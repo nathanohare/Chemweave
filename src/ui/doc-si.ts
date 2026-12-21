@@ -413,7 +413,10 @@ export class DocSiUI {
       // (from the last place in a cell to the first, so a value of another length doesn't move the places still to come)
       const last = [...fixable].sort((a, b) => (a.at?.table ?? 0) - (b.at?.table ?? 0) || (a.at?.row ?? 0) - (b.at?.row ?? 0) || (a.at?.col ?? 0) - (b.at?.col ?? 0) || (b.at?.start ?? 0) - (a.at?.start ?? 0));
       if (this.f?.box) this.host.stopBox?.();
-      this.f?.ed.together(() => { for (const x of last) if (this.useSiValue(x)) n++; }); this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.`); }
+      this.f?.ed.together(() => { for (const x of last) if (this.useSiValue(x)) n++; });
+      const left = last.length - n;
+      this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.${left ? ` ${left} left as ${left === 1 ? 'it was' : 'they were'}: the table changed after it was checked.` : ''}`);
+    }
   }
 
   /** The SI field, or compound number linked to an SI compound, under a point (its object id), from the laid-out text. */
@@ -469,6 +472,9 @@ const pc = (v: string, what: string): string => (what === 'yield' && /^\d+(\.\d+
  * to a bare number: "85%" or "quant." stay as they are).
  */
 export const useSiLabel = (x: { si: string; what: string }, t?: DocText): string => `Use ${(t && writtenBy(t, x as SiFinding)) ?? pc(x.si, x.what)} Here`;
+
+/** Said when the table is no longer as it was checked, so a value is not put in what may be another compound's row. */
+const SI_MOVED = 'Not replaced: the table changed after it was checked. Check the values again.';
 
 /** The value Use SI Value puts in the finding's place (undefined when it can't). */
 function writtenBy(t: DocText, x: SiFinding): string | undefined {
@@ -600,7 +606,11 @@ export class DocSiPanel {
         const box = el('div', 'msi-finding');
         box.append(el('div', 'muted', `${cur.id}${x.where ? ' · ' + x.where : ''}`), el('div', '', x.message));
         const btns = el('div', 'msi-btns');
-        if (x.at) btns.append(button(useSiLabel(x, f.t), 'Put the SI’s value in the manuscript', () => { if (this.ui.useSiValue(x)) this.refresh(); }));
+        // (not offered for a value that can't be put in: the button would do nothing)
+        if (x.at && writtenBy(f.t, x) !== undefined) btns.append(button(useSiLabel(x, f.t), 'Put the SI’s value in the manuscript', () => {
+          if (!this.ui.useSiValue(x)) this.host.flash(SI_MOVED, 5000);
+          this.refresh();
+        }));
         if (x.what === 'id') btns.append(button('Renumber SI', 'Give the SI’s compounds the manuscript’s IDs', () => void this.ui.renumberSi().then(() => this.refresh())));
         if (x.key) btns.append(button('Open in SI', 'Show the compound’s page in the SI', () => si.openCompound(link, x.key)));
         if (btns.childElementCount) box.append(btns);

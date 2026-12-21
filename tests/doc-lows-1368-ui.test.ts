@@ -5,12 +5,12 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-type Field = { name: string; value?: string };
+type Field = { name: string; value?: string; options?: { value: string; label: string }[] };
 // (each window answers with what it holds, or with `reply`, after `during` ran while it was open)
-const win = vi.hoisted(() => ({ reply: {} as Record<string, string>, choice: 'no', during: () => {}, asked: [] as string[] }));
+const win = vi.hoisted(() => ({ reply: {} as Record<string, string>, choice: 'no', during: () => {}, asked: [] as string[], fields: [] as Field[] }));
 vi.mock('../src/ui/ask', async (orig) => ({
   ...(await orig<object>()),
-  ask: async (title: string, fields: Field[]) => { win.asked.push(title); win.during(); return { ...Object.fromEntries(fields.map((f) => [f.name, f.value ?? ''])), ...win.reply }; },
+  ask: async (title: string, fields: Field[]) => { win.asked.push(title); win.fields = fields; win.during(); return { ...Object.fromEntries(fields.map((f) => [f.name, f.value ?? ''])), ...win.reply }; },
   askChoice: async (title: string) => { win.asked.push(title); win.during(); return win.choice; },
 }));
 
@@ -18,12 +18,13 @@ import { docMode } from './doc-mode-harness';
 import type { TextRun } from '../src/model';
 import * as rt from '../src/richtext';
 import { DocFile } from '../src/document/doc-file';
-import { newDocument, objectRun, type DocText } from '../src/document/document';
+import { COMPOUND, newDocument, objectRun, type DocText } from '../src/document/document';
+import { blankRef } from '../src/document/references';
 import { sectionsOf } from '../src/document/sections';
 import { protection } from '../src/document/protect';
 import { revText, setTrackFormatting } from '../src/document/revisions';
 import type { SiFinding, SiView } from '../src/si/manuscript';
-import { DocSiUI, useSiLabel, type DocSiHost } from '../src/ui/doc-si';
+import { DocSiPanel, DocSiUI, useSiLabel, type DocSiHost } from '../src/ui/doc-si';
 import { DocTablesUI } from '../src/ui/doc-tables-ui';
 
 const del = revText({ kind: 'del', author: 'Researcher', date: '2026-12-16T10:00:00Z' });
@@ -76,6 +77,27 @@ describe('Escape in Header from Top and Footer from Bottom', () => {
       key(el, 'Enter');
       expect(f.t.page[name]).toBe(90);
     }
+  }, 60000);
+  it('Enter with something that is no distance shows the distance again', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Text' }], paras: [{}] });
+    (dm as never as { startHf(page: number, kind: string): boolean }).startHf(0, 'header');
+    for (const [id, name] of [['#doc-hf-top', 'header'], ['#doc-hf-bottom', 'footer']] as const) {
+      const el = field(id), was = f.t.page[name], shown = el.value;
+      expect(shown).not.toBe('');
+      for (const bad of ['', 'abc', '-1 in']) {
+        el.focus();
+        el.value = bad;
+        key(el, 'Enter');
+        expect([el.value, f.t.page[name]]).toEqual([shown, was]);
+      }
+    }
+    // (Layout ▸ Indent works the same way)
+    (dm as never as { closeHf(): void }).closeHf();
+    const el = field('#doc-ind-left'), shown = el.value;
+    el.focus();
+    el.value = 'abc';
+    key(el, 'Enter');
+    expect(el.value).toBe(shown);
   }, 60000);
 });
 
@@ -145,6 +167,92 @@ describe('the Use SI Value button\'s label', () => {
     expect(useSiLabel(finding('80', 0, 2), make('70'))).toBe('Use 85% Here');
     expect(useSiLabel(finding('80', 0, 2), newDocument())).toBe('Use 85% Here');
   });
+});
+
+describe('the Use SI Value button after the table changed', () => {
+  it('says so and checks again, instead of doing nothing', async () => {
+    const compounds = [['c1', '2a', '85'], ['c2', '2b', '90']] as const;
+    const view = { title: 'Example SI', pages: new Map(), targets: compounds.map(([k, label]) => ({ key: k, kind: 'compound', label, caption: 'Example', mark: k })), data: new Map(compounds.map(([k, , y]) => [k, { yield: y }])) } as never as SiView;
+    const rows = (...ids: string[]) => ({ kind: 'table', table: { cols: [90, 90], head: 1, rows: [['Compound', 'Yield (%)'], ...ids.map((id) => [id, '80'])].map((row) => row.map((text, i) => ({ runs: [{ text, ...(i ? {} : { bold: true }) }] }))) } });
+    const f = new DocFile({ ...newDocument(), runs: [{ text: 'T\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 2: rows('2a', '2b') } as never, siLink: { path: 'si', title: 'Example SI' } } as never);
+    const said: string[] = [];
+    const link = { path: 'si', title: 'Example SI' };
+    const si = { view: async () => view, open: () => [link], openCompound: () => {}, pick: async () => null, renumber: async () => null };
+    const host = { file: () => f, ed: () => f.ed, insertObject: () => 1, flash: (m: string) => { said.push(m); }, focus: () => {}, si: () => si, picture: async () => null } as never;
+    const sec = document.createElement('section'), body = document.createElement('div');
+    const panel = new DocSiPanel(sec, body, new DocSiUI(host), host);
+    const settle = () => new Promise((r) => setTimeout(r, 5));
+    (panel as never as { picked: string }).picked = 'c1';
+    panel.refresh();
+    await settle();
+    const use = () => [...body.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Use '))!;
+    expect(use().textContent).toBe('Use 85 Here');
+    // (sorted before the panel is drawn again)
+    const old = use();
+    f.ed.update({ ...f.t, objects: { 2: rows('2b', '2a') } as never }, 'Sort');
+    old.click();
+    expect(said.join(' ')).toContain('Not replaced');
+    expect(JSON.stringify(f.t.objects[2])).not.toContain('"85"');
+    await settle();
+    expect(use()).not.toBe(old);
+    use().click();
+    expect(JSON.stringify(f.t.objects[2])).toContain('"85"');
+  });
+});
+
+describe('numbers given to people in No Markup, with the first caption deleted', () => {
+  const reviewed = (): Partial<DocText> => ({
+    runs: [
+      { text: 'Figure ', rev: del }, { ...objectRun(1, {}), rev: del }, { text: '. Old ', rev: del }, { ...objectRun(4, {}), rev: del }, { ...objectRun(6, {}), rev: del }, { text: '\n', rev: del },
+      { text: 'Figure ' }, objectRun(2, {}), { text: '. New ' }, objectRun(5, {}), objectRun(7, {}),
+    ],
+    paras: [{}, {}],
+    objects: {
+      1: { kind: 'seq', name: 'Figure' }, 2: { kind: 'seq', name: 'Figure' }, 4: { kind: 'seq', name: COMPOUND }, 5: { kind: 'seq', name: COMPOUND },
+      6: { kind: 'cite', refs: ['r1'] }, 7: { kind: 'cite', refs: ['r2'] },
+    } as never,
+    references: ['r1', 'r2'].map((id) => ({ ...blankRef(), id, title: `Title ${id}` })),
+  });
+  const shown = async (mode: string) => {
+    const { dm, f } = await docMode(reviewed());
+    f.review = { mode } as never;
+    return { dm: dm as never as Record<string, (...x: unknown[]) => unknown> & { inserts: { crossReference(): Promise<void> } }, f };
+  };
+  const labels = () => win.fields[0].options!.map((o) => o.label);
+
+  it('are the page\'s in copied text', async () => {
+    for (const [mode, said] of [['none', 'Figure 1. New'], ['all', 'Figure 2. New']]) {
+      const { dm, f } = await shown(mode);
+      f.ed.select(f.ed.text.indexOf('\n') + 1, f.ed.text.length);
+      const data = new Map<string, string>();
+      dm.copy({ preventDefault: () => {}, clipboardData: { setData: (k: string, v: string) => data.set(k, v) } }, false);
+      expect(data.get('text/plain')).toContain(said);
+      expect(data.get('text/html')!.replace(/<[^>]*>/g, '')).toContain(said);
+    }
+  }, 60000);
+  it('are the page\'s in Cross-reference and Compound Number, which leave the deleted ones out', async () => {
+    const none = await shown('none');
+    await none.dm.inserts.crossReference();
+    expect(labels().filter((x) => x.startsWith('Caption'))).toEqual([expect.stringContaining('Figure 1. New')]);
+    await none.dm.compoundNumber();
+    expect(labels().slice(1).map((x) => x.split(':')[0])).toEqual(['1']);
+    const all = await shown('all');
+    await all.dm.inserts.crossReference();
+    expect(labels().filter((x) => x.startsWith('Caption'))).toHaveLength(2);
+  }, 60000);
+  it('are the page\'s in Insert Citation', async () => {
+    // (jsdom has no modal windows)
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); };
+    for (const [mode, nums] of [['none', ['', '1']], ['all', ['1', '2']]] as const) {
+      const { dm } = await shown(mode);
+      const done = dm.insertCitation();
+      expect([...document.querySelectorAll('.cite-row .cite-num')].map((x) => x.textContent)).toEqual(nums);
+      const d = document.querySelector('.cite-list')!.closest('dialog')!;
+      [...d.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();
+      await done;
+    }
+  }, 60000);
 });
 
 describe('Restrict Editing to filling in forms', () => {

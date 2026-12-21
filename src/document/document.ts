@@ -1408,13 +1408,14 @@ function romanValue(text: string): number | null {
  * "label and number" does: the caption's text from its start up to the number ("Figure S3").
  * A reference to a compound shows just its number. A citation shows the numbers of the
  * references it cites (in the order references are first cited).
- * Text the markup view leaves out (`gone`: deleted text in No Markup) takes no number, and is given none here.
+ * Text the markup view leaves out (`gone`: deleted text in No Markup) takes no number, and is given none here;
+ * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
 export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
-  const top = t.runs;
+  const top = t.runs, whole = t;
   const resets = headingResets(t);
   // numbers inside tables count in their place too
   t = { ...t, runs: flatRuns(t, false, gone) };
@@ -1450,13 +1451,18 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const lined = flatRuns({ runs: top, objects: t.objects }, true, gone);
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
+    let everything: Map<number, string> | null = null;
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
       // (a hidden caption number shows nothing, in a reference to it too: no invisible character in its text)
       if (standIns?.has(o.target)) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       const target = at.get(o.target);
-      if (target === undefined || !shown.has(o.target)) { shown.set(id, 'Error! Reference source not found.'); continue; }
+      if (target === undefined || !shown.has(o.target)) {
+        if (gone) everything ??= fieldTexts(whole);
+        shown.set(id, everything?.get(id) ?? 'Error! Reference source not found.');
+        continue;
+      }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).split(SEQ_HIDDEN_TEXT).join('').trim());

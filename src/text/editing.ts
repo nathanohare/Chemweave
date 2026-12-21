@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
-import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackingFormatting } from '../document/revisions';
+import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
 import { paintParas, paintRange, paintRuns, paraLook, picksParagraph, runLook, type TextLook } from '../format-painter';
 
@@ -807,7 +807,29 @@ export class TextEditing {
       }
       runs = trackFormattingIn(this.t.runs, runs, places, who);
     }
-    for (const e of [...edits].filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start)) {
+    let words = edits.filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start);
+    // (many words changed with changes tracked, as Change All does: in one pass, not one over the whole text for each)
+    if (who && words.length > 1) {
+      const text = rt.plainText(runs);
+      const asc = [...words].reverse();
+      if (asc.every((e, i) => e.start >= 0 && e.end > e.start && e.end <= text.length && (!i || asc[i - 1].end <= e.start) && !e.text!.includes('\n') && !text.slice(e.start, e.end).includes('\n'))) {
+        const got = trackedReplaceAll(runs, asc.map((e) => ({ start: e.start, end: e.end, text: (was) => [{ ...rt.typingStyle(was, 0, e.end - e.start, this.defaults), text: e.text! }] })), who);
+        const shift = (at: number): number => {
+          // (the last place that starts before it)
+          let lo = 0, hi = asc.length;
+          while (lo < hi) { const m = (lo + hi) >> 1; if (asc[m].start < at) lo = m + 1; else hi = m; }
+          if (!lo) return at;
+          const e = asc[lo - 1];
+          return got.carets[lo - 1] + Math.max(0, at - e.end);
+        };
+        anchor = shift(anchor);
+        focus = shift(focus);
+        runs = got.runs;
+        paras = fitParas(paras, paraCount(text));
+        words = [];
+      }
+    }
+    for (const e of words) {
       const text = rt.plainText(runs);
       const style = rt.typingStyle(runs, e.start, e.end, this.defaults);
       if (who) {

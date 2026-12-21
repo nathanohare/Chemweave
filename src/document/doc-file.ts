@@ -41,10 +41,13 @@ export const paragraphPages = new WeakMap<DocText, string[]>();
 export const pageTotals = new WeakMap<DocText, number>();
 /** The markup view each document was last laid out in. */
 const reviewViews = new WeakMap<DocText, ReviewView>();
-/** Which text the markup view a document was last laid out in leaves out, so a saved file's numbers are those shown (none when nothing is tracked). */
+/**
+ * Which text the markup view a document was last laid out in leaves out, so a saved file's numbers are those shown: deleted text only.
+ * None when nothing is tracked, and none in Original: the file holds the insertions that view hides as live text, which needs numbers of its own.
+ */
 export function goneAsShown(t: DocText): ((r: TextRun) => boolean) | undefined {
   const v = reviewViews.get(t);
-  return v && hasChangesAnywhere(t) ? (r) => goneInView(r, v) : undefined;
+  return v && v.mode !== 'original' && hasChangesAnywhere(t) ? (r) => goneInView(r, v) : undefined;
 }
 
 /**
@@ -120,6 +123,12 @@ export class DocFile {
     if (this.printer) { this.printer.layouter.review = v; this.printer.memo = null; }
     this.memo = null;
     this.ed.relayout();
+  }
+
+  /** Which text the markup view shown leaves out, for numbers given to people as the page shows them (none when nothing is tracked). */
+  get gone(): ((r: TextRun) => boolean) | undefined {
+    const v = this.review;
+    return hasChangesAnywhere(this.t) ? (r) => goneInView(r, v) : undefined;
   }
 
   /** Where typing and the text buttons go: the text box being typed into, or the document. */

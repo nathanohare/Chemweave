@@ -325,7 +325,12 @@ export function citationFromCode(code: string, list: Reference[]): { list: Refer
     const rid = placeRef(refs, it.ref);
     // what Zotero says of the item now (a title corrected in Zotero shows here)
     const at = refs.findIndex((r) => r.id === rid);
-    if (at >= 0 && refs[at].live?.app === 'zotero' && it.ref.live?.item) refs[at] = { ...it.ref, id: rid, ...(refs[at].typed !== undefined ? { typed: refs[at].typed } : {}) };
+    const had = refs[at];
+    if (had?.live?.app === 'zotero' && it.ref.live?.item) {
+      refs[at] = { ...it.ref, id: rid, ...(had.typed !== undefined ? { typed: had.typed } : {}) };
+      // (an item with no title says only part of what it is: it fills in what it has, and empties nothing)
+      if (!it.ref.title && had.title) for (const [k, v] of Object.entries(had)) if (k !== 'live' && !it.ref[k as Exclude<keyof Reference, 'live'>]?.length) Object.assign(refs[at], { [k]: v });
+    }
     if (!ids.includes(rid)) ids.push(rid);
     if (Object.keys(it.extra).length) items[rid] = it.extra;
   }

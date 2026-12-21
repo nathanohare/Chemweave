@@ -107,6 +107,33 @@ describe('numbers in No Markup, with a caption and a citation deleted while chan
     const whole = new TextDecoder().decode(unzipSync(await writeDocx(f.t, deps))['word/document.xml']);
     expect([...whole.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')).toContain('See Figure 2');
   });
+  it('a reference to a caption that is deleted, itself still shown, keeps the caption it names until the deletion is accepted', async () => {
+    const t = doc([
+      { text: 'Figure ', rev: del }, obj(1, { rev: del }), { text: '. Old\n', rev: del }, { text: 'Figure ' }, obj(2), { text: '. New\nSee ' }, obj(3),
+    ], { 1: { kind: 'seq', name: 'Figure' }, 2: { kind: 'seq', name: 'Figure' }, 3: { kind: 'ref', target: 1 } });
+    const f = new DocFile(t);
+    f.review = NO_MARKUP;
+    expect(f.layout().fields.get(3)).toBe('Figure 1');
+    expect(savedFieldTexts(t, undefined, undefined, goneAsShown(f.t)).get(3)).toBe('Figure 1');
+    const xml = new TextDecoder().decode(unzipSync(await writeDocx(f.t, { picture: async () => null, gone: goneAsShown } as never))['word/document.xml']);
+    expect(xml).not.toContain('Reference source not found');
+    // (the caption gone for good: as Word says it)
+    expect(fieldTexts(decideEverywhere(t, true)).get(3)).toMatch(/^Error!/);
+    // (and one to a caption that is nowhere, in any view)
+    expect(fieldTexts(doc([obj(1)], { 1: { kind: 'ref', target: 9 } }), undefined, undefined, hides).get(1)).toMatch(/^Error!/);
+  });
+  it('saved from Original, whose hidden insertions are live text in the file, count everything', () => {
+    const ins = revText({ kind: 'ins', ...who });
+    const t = doc([
+      { text: 'Figure ', rev: ins }, obj(1, { rev: ins }), { text: '. New\n', rev: ins }, { text: 'Figure ' }, obj(2), { text: '\nCited ' }, obj(4, { rev: ins }), obj(5),
+    ], { 1: { kind: 'seq', name: 'Figure' }, 2: { kind: 'seq', name: 'Figure' }, 4: { kind: 'cite', refs: ['r1'] }, 5: { kind: 'cite', refs: ['r2'] } }, { references: refs });
+    const f = new DocFile(t);
+    f.review = { mode: 'original' } as ReviewView;
+    expect(f.layout().fields.get(2)).toBe('1');
+    const saved = savedFieldTexts(t, undefined, undefined, goneAsShown(f.t));
+    expect([saved.get(1), saved.get(2)]).toEqual(['1', '2']);
+    expect(bibliography(t, goneAsShown(f.t)).map((e) => e.ref.id)).toEqual(['r1', 'r2']);
+  });
   it('kept from a manager\'s Word file saved in No Markup are not shown for all the citations', async () => {
     const t = { ...reviewed(), citeManager: 'zotero' } as DocText;
     const bytes = await writeDocx(t, { picture: async () => null, gone: () => hides } as never);
@@ -136,6 +163,42 @@ describe('Check Chemistry\'s formatting while changes are tracked', () => {
     expect(ed.t.runs.some((r) => r.fmt)).toBe(false);
     expect(ed.t.runs.find((r) => r.sub)?.text).toBe('2');
   });
+  it('changes many words in one pass, as one at a time does', () => {
+    const rnd = ((s) => () => (s = (s * 16807) % 2147483647) / 2147483647)(1368);
+    const other = { author: 'Example Lab', date: who.date };
+    for (let round = 0; round < 60; round++) {
+      const runs: TextRun[] = Array.from({ length: 12 }, () => ({
+        text: 'abcdefghij\n'.slice(Math.floor(rnd() * 5), 6 + Math.floor(rnd() * 6)), ...(rnd() < 0.3 ? { bold: true } : {}),
+        ...(rnd() < 0.4 ? { rev: revText({ kind: rnd() < 0.5 ? 'ins' : 'del', ...(rnd() < 0.5 ? who : other) }) } : {}),
+      }));
+      const text = rt.plainText(runs);
+      const edits: { start: number; end: number; text: string }[] = [];
+      for (let at = 0; at < text.length - 4;) {
+        const start = at + Math.floor(rnd() * 4), end = Math.min(text.length, start + 1 + Math.floor(rnd() * 5));
+        if (end > start && !text.slice(start, end).includes('\n')) edits.push({ start, end, text: rnd() < 0.2 ? '' : 'XYZ'.slice(Math.floor(rnd() * 3)) });
+        at = end;
+      }
+      const start = () => { const ed = new TextEditing({ runs, justify: 'left' }, { size: 10 } as never, (x, z) => x.length * z * 0.5, 10); ed.track = () => who as never; return ed; };
+      const all = start(), each = start();
+      const caret = Math.floor(rnd() * text.length);
+      all.setCaret(caret);
+      each.setCaret(caret);
+      all.fix(edits as never, 'spell');
+      for (const e of [...edits].reverse()) each.fix([e] as never, 'spell');
+      expect(all.t.runs).toEqual(each.t.runs);
+      expect(all.focus).toBe(each.focus);
+    }
+  });
+  it('changes thousands of words with changes tracked quickly', () => {
+    const n = 4000;
+    const ed = make('teh cat '.repeat(n));
+    ed.track = () => who as never;
+    const t0 = performance.now();
+    ed.fix(Array.from({ length: n }, (_v, i) => ({ start: 8 * i, end: 8 * i + 3, text: 'the' })) as never, 'spell');
+    // (one pass takes a fraction of a second; one for each word took over a minute)
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(decideEverywhere(doc(ed.t.runs), true).runs.map((r) => r.text).join('')).toBe('the cat '.repeat(n));
+  });
   it('takes one pass however many places it changes', () => {
     const n = 6000;
     const ed = make('H2O '.repeat(n), false);
@@ -157,6 +220,17 @@ describe('Combine with a formatting change the reviewer tracked', () => {
     expect([run.italic, !!run.fmt]).toEqual([true, true]);
     expect(decideFormatting(got.runs, false).some((r) => r.italic)).toBe(false);
     expect(rt.plainText(got.runs)).toBe('Dried in vacuo overnight.');
+  });
+  it('joins a change the original has on the same words, and rejecting puts back the look before both', () => {
+    const base = doc([{ text: 'in vacuo', bold: true, fmt: look }]);
+    const theirs = doc([{ text: 'in vacuo', italic: true, fmt: fmtText({ author: 'Example Lab', date: who.date, old: {} } as never) }]);
+    const run = combineDocuments(base, theirs, { author: 'Researcher' }).doc.runs[0];
+    expect([run.bold, run.italic, run.fmt]).toEqual([true, true, look]);
+    const back = decideFormatting([run], false)[0];
+    expect([back.bold, back.italic]).toEqual([undefined, undefined]);
+    // (the reviewer took the same formatting off again: nothing is left to decide)
+    const off = combineDocuments(base, doc([{ text: 'in vacuo', fmt: fmtText({ author: 'Example Lab', date: who.date, old: { bold: true } } as never) }]), { author: 'Researcher' }).doc.runs[0];
+    expect([off.bold, off.fmt]).toEqual([undefined, undefined]);
   });
   it('keeps it in a table cell too, and leaves text no one formatted alone', () => {
     const cell = (runs: TextRun[]) => doc([{ text: 'T\n' }, obj(1)], { 1: { kind: 'table', table: { cols: [90], head: 0, rows: [[{ runs }]] } } });
@@ -183,6 +257,29 @@ describe('comparing when a caption number a reference goes to was replaced', () 
       }
     });
   }
+  const holders: Record<string, (runs: TextRun[]) => DocObject> = {
+    'a table cell': (runs) => ({ kind: 'table', table: { cols: [90, 90], head: 0, rows: [[{ runs: [{ text: 'x' }] }, { runs }]] } }) as never,
+    'a footnote': (runs) => ({ kind: 'note', runs, paras: [{}] }) as never,
+    'a text box': (runs) => ({ kind: 'textbox', runs, paras: [{}], w: 90 }) as never,
+  };
+  for (const [where, hold] of Object.entries(holders)) for (const [name, run] of [['Compare', compareDocuments], ['Combine', combineDocuments]] as const) {
+    it(`${name}: so does one in ${where}, and in one inside another`, () => {
+      for (const deep of [false, true]) {
+        const inner = (switches?: string) => doc([{ text: 'Figure ' }, obj(1), { text: '. Yields\nText ' }, obj(4), { text: ' here.' }], {
+          1: { kind: 'seq', name: 'Figure', ...(switches ? { switches } : {}) }, 2: { kind: 'ref', target: 1 },
+          3: hold([{ text: 'See ' }, obj(2), { text: '.' }]),
+          4: deep ? holders['a table cell']([obj(3)]) : hold([{ text: 'See ' }, obj(2), { text: '.' }]),
+        });
+        const { doc: got } = run(inner(), inner('\\r 5'), { author: 'Researcher' });
+        for (const accept of [true, false]) {
+          const t = decideEverywhere(got, accept);
+          const texts = fieldTexts(t);
+          const refs = [...texts].filter(([id]) => t.objects[id]?.kind === 'ref').map(([, s]) => s);
+          expect(refs).toEqual([accept ? 'Figure 5' : 'Figure 1']);
+        }
+      }
+    });
+  }
   it('leaves a reference whose caption did not change untracked', () => {
     expect(compareDocuments(make(), make(), { author: 'Researcher' }).changes).toBe(0);
   });
@@ -193,12 +290,16 @@ describe('a Zotero citation that names its item without the item\'s details', ()
     const uri = 'http://zotero.org/users/local/abc/items/EXAMPLE1';
     const had: Reference = { ...blankRef(), id: 'r1', title: 'NMR Chemical Shifts of Trace Impurities', authors: ['Fulmer, Gregory R.'], year: '2010', live: { app: 'zotero', id: '7', uris: [uri], item: { id: 7, title: 'NMR Chemical Shifts of Trace Impurities' } } as never };
     const code = (item: object) => `ITEM CSL_CITATION ${JSON.stringify({ citationID: 'x', citationItems: [{ id: 7, uris: [uri], ...item }] })}`;
-    for (const item of [{}, { itemData: {} }, { itemData: { id: 7, type: 'article-journal' } }, { itemData: null }]) {
+    for (const item of [{}, { itemData: {} }, { itemData: { id: 7, type: 'article-journal' } }, { itemData: null },
+      { itemData: { id: 7, title: '', author: [], DOI: '' } }, { itemData: { id: 7, type: 'article-journal', language: 'en' } }]) {
       const got = citationFromCode(code(item), [had])!;
       expect(got.ids).toEqual(['r1']);
       expect(got.list.find((r) => r.id === 'r1')!.title).toBe(had.title);
       expect(got.list.find((r) => r.id === 'r1')!.authors).toEqual(had.authors);
     }
+    // (one that gives only part, without a title, fills that in and empties nothing)
+    const part = citationFromCode(code({ itemData: { id: 7, type: 'article-journal', title: '', volume: '29' } }), [had])!.list[0];
+    expect([part.title, part.authors, part.year, part.volume]).toEqual([had.title, had.authors, had.year, '29']);
     // (one with details still brings the reference up to date)
     expect(citationFromCode(code({ itemData: { id: 7, type: 'article-journal', title: 'A New Title' } }), [had])!.list[0].title).toBe('A New Title');
   });
@@ -213,6 +314,20 @@ describe('an equation as plain text, as in a table cell', () => {
     expect(mathText('x^{n+1}')).toBe('x^(n + 1)');
     expect(mathText('x^2')).toBe('x^2');
     expect(mathText('')).toBe('');
+  });
+  it('keeps the limits of a sum or integral, and what is over or under a term', () => {
+    expect(mathText('\\sum_{i=1}^{n} i')).toBe('∑_(i = 1)^n i');
+    expect(mathText('\\int_0^1 x')).toBe('∫_0^1 x');
+    expect(mathText('\\int x')).toBe('∫x');
+    expect(mathText('\\overset{a}{X}')).toBe('X^a');
+    expect(mathText('\\underset{x+1}{A}')).toBe('A_(x + 1)');
+  });
+  it('reads a charge or a negative power as one term, and an accent over nothing as nothing', () => {
+    expect(mathText('Ca^{2+}')).toBe('Ca^2+');
+    expect(mathText('SO_4^{2-}')).toBe('SO_4^2−');
+    expect(mathText('10^{-3}')).toBe('10^−3');
+    expect(mathText('x^{-n+1}')).toBe('x^(−n + 1)');
+    expect(mathText('\\bar{}')).toBe('');
   });
 });
 

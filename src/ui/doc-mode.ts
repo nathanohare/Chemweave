@@ -129,7 +129,7 @@ import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
 import { dragPress } from './drag-press';
 import {
-  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
+  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, savedFieldTexts, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
   WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
@@ -236,11 +236,11 @@ export interface DocPaste {
 }
 
 /**
- * What the fields copied in a box show: as numbered in the document's text, and those not in it (a
- * header's or footer's page number or title) as the copied text shows them.
+ * What the fields copied in a box show: as numbered in the document's text, in the markup view shown
+ * (`gone`), and those not in it (a header's or footer's page number or title) as the copied text shows them.
  */
-function copiedFieldTexts(t: DocText, runs: TextRun[]): Map<number, string> {
-  const all = fieldTexts(t);
+function copiedFieldTexts(t: DocText, runs: TextRun[], gone?: (r: TextRun) => boolean): Map<number, string> {
+  const all = savedFieldTexts(t, undefined, undefined, gone);
   if (runs.some((r) => r.obj !== undefined && !all.has(r.obj))) for (const [k, v] of fieldTexts({ ...t, runs })) if (!all.has(k)) all.set(k, v);
   return all;
 }
@@ -2356,7 +2356,7 @@ export class DocumentMode {
     // as a drawing's chart does, ownDrawing)
     const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
     // (copied in a header, note or text box: which, and the text its fields showed)
-    const all = box ? copiedFieldTexts(f.t, sel.runs) : null;
+    const all = box ? copiedFieldTexts(f.t, sel.runs, f.gone) : null;
     const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
     const where = box ? { box } : {};
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
@@ -2378,7 +2378,7 @@ export class DocumentMode {
       // (other programs get the numbers a list shows here, copied from partway down too)
       const shown = shownOnly({ runs: picked.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], picked.paras) }, f.review);
       // (its fields as the text they show, its pictures left out, as the document's text is copied)
-      const texts = sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f.t, sel.runs) : null;
+      const texts = sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f.t, sel.runs, f.gone) : null;
       const asText = (r: TextRun): TextRun => (r.obj === undefined ? r : { ...r, obj: undefined, text: ((x) => (x === SEQ_HIDDEN_TEXT ? '' : x))(texts?.get(r.obj) ?? '') });
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
@@ -2440,7 +2440,7 @@ export class DocumentMode {
     this.clipPicture = null;
     this.clipFigure = null;
     const sel = ed.selected();
-    const shown = fieldTexts(f.t);
+    const shown = savedFieldTexts(f.t, undefined, undefined, f.gone);
     // (a caption number shown as nothing is nothing in other programs, not an invisible character)
     for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
     // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
@@ -5927,11 +5927,12 @@ export class DocumentMode {
    */
   private async compoundNumber(): Promise<void> {
     const f = this.file!;
-    const shown = fieldTexts(f.t);
+    // (numbered as the page shows them; one deleted in text the markup view hides is not offered)
+    const shown = fieldTexts(f.t, undefined, undefined, f.gone);
     const at = objectOffsets(f.t.runs);
     const text = f.ed.text;
     const ed = f.ed;
-    const compounds = [...at.entries()].filter(([id]) => { const o = f.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND; })
+    const compounds = [...at.entries()].filter(([id]) => { const o = f.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND && shown.has(id); })
       .sort((a, b) => a[1] - b[1]);
     // where each is first mentioned, to tell them apart: the words before its number, with the numbers in them
     const idAt = new Map([...at.entries()].map(([id, off]) => [off, id]));
@@ -5985,7 +5986,7 @@ export class DocumentMode {
     const refs = await chooseReferences(f.t, cur?.o.refs ?? [], async () => {
       await this.host.openReferences();
       return this.file === f ? f.t : null;
-    });
+    }, f.gone);
     this.focus();
     if (!refs || this.file !== f) return;
     if (cur && f.t.objects[cur.id]?.kind === 'cite') {
@@ -6809,11 +6810,13 @@ export class DocumentMode {
       // and a change event with the box as it was applies nothing, so neither what was typed nor the
       // shown value is put on the selection then, and Enter applies once)
       let before = el.value;
+      // (once the box is left it shows what the document has: text that could not be applied doesn't stay in it)
+      const leave = () => { this.focus(); if (this.file) this.updateRibbon(); };
       el.addEventListener('focus', () => { before = el.value; });
-      el.addEventListener('change', () => { if (el.value !== before) { before = el.value; f(); } this.focus(); });
+      el.addEventListener('change', () => { if (el.value !== before) { before = el.value; f(); } leave(); });
       el.addEventListener('keydown', (e) => {
         e.stopPropagation();
-        if (e.key === 'Enter') { e.preventDefault(); before = el.value; f(); this.focus(); }
+        if (e.key === 'Enter') { e.preventDefault(); before = el.value; f(); leave(); }
         if (e.key === 'Escape') { e.preventDefault(); el.value = before; this.focus(); }
       });
     };
@@ -6825,7 +6828,6 @@ export class DocumentMode {
         const n = parseLength(el.value, 'in');
         const sec = this.pageSection(), pg = sec.page;
         if (n !== null && n >= 0 && Math.abs(n - pg[key]) >= 0.01) this.setSection({ page: { ...pg, [key]: n } }, key === 'header' ? 'Header from Top' : 'Footer from Bottom', sec.index);
-        this.updateRibbon();
       });
     }
     go(font, () => { if (font.value.trim() && this.file) this.setTextStyle({ font: font.value.trim() }); });

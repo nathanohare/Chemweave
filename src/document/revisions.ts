@@ -191,6 +191,41 @@ export function trackedReplace<T extends Revisable>(t: T, start: number, end: nu
 }
 
 /**
+ * trackedReplace for many places at once (sorted, apart, none empty, with no paragraph mark taken out
+ * or put in, so the paragraphs stay as they are), in one pass over the text. `text` gives the runs to
+ * put in from the ones there. `carets`: for each, trackedReplace's caret.
+ */
+export function trackedReplaceAll(runs: TextRun[], places: readonly { start: number; end: number; text: (was: TextRun[]) => TextRun[] }[], who: { author: string; date: string }): { runs: TextRun[]; carets: number[] } {
+  const out: TextRun[] = [];
+  const carets: number[] = [];
+  let i = 0, at = 0, grown = 0;
+  // (the runs up to `end`, the one it falls in cut there)
+  let rest: TextRun | undefined;
+  const upTo = (end: number): TextRun[] => {
+    const got: TextRun[] = [];
+    while (at < end) {
+      const r = rest ?? runs[i];
+      if (!r) break;
+      const n = Math.min(r.text.length, end - at);
+      got.push(n === r.text.length ? r : { ...r, text: r.text.slice(0, n) });
+      if (n === r.text.length) { rest = undefined; i++; } else rest = { ...r, text: r.text.slice(n) };
+      at += n;
+    }
+    return got;
+  };
+  for (const p of places) {
+    for (const r of upTo(p.start)) out.push(r);
+    const was = upTo(p.end);
+    const got = trackedReplace({ runs: was, paras: [{}] }, 0, p.end - p.start, p.text(was), undefined, who);
+    for (const r of got.t.runs) out.push(r);
+    carets.push(p.start + grown + got.caret);
+    grown += got.t.runs.reduce((n, r) => n + r.text.length, 0) - (p.end - p.start);
+  }
+  for (const r of upTo(Infinity)) out.push(r);
+  return { runs: rt.normalizeRuns(out), carets };
+}
+
+/**
  * Accept (or reject) the changes between two places (all of them when not given): accepting
  * keeps inserted text and takes deleted text away; rejecting does the opposite. A change only
  * partly inside the range is decided for the part inside.
@@ -472,17 +507,21 @@ export function trackFormattingIn(before: TextRun[], after: TextRun[], places: r
 /**
  * A run of one copy of a text with the tracked formatting change a reviewer made to the same run of
  * another copy (Combine): what they changed, on the look it has here, which is what rejecting puts
- * back. The run as it is when it has a formatting change of its own, or theirs changes nothing here.
+ * back. A run holds one formatting change: when it has one already, theirs joins it (rejecting puts
+ * back the look before both). The run as it is when theirs changes nothing here.
  */
 export function withFormatChange(run: TextRun, theirs: TextRun): TextRun {
-  const f = run.fmt ? null : parseFmt(theirs.fmt);
+  const f = parseFmt(theirs.fmt), own = parseFmt(run.fmt);
   if (!f || parseRev(run.rev)?.kind === 'ins') return run;
   const here = lookOf(rt.styleOf(run)) as Record<string, unknown>;
   const now = lookOf(rt.styleOf(theirs)) as Record<string, unknown>, was = lookOf(f.old) as Record<string, unknown>;
   const look = { ...here };
   for (const k of new Set([...Object.keys(now), ...Object.keys(was)])) if (now[k] !== was[k]) look[k] = now[k];
   if (rt.sameStyle(rt.cleanStyle(look), rt.cleanStyle(here))) return run;
-  return { ...revertFmt(run, look), fmt: fmtText({ ...f, old: here }) };
+  const out = revertFmt(run, look);
+  // (theirs undoes ours: as it was before both, so nothing is left to decide)
+  if (own && rt.sameStyle(lookOf(own.old), lookOf(rt.styleOf(out)))) return out;
+  return { ...out, fmt: own ? run.fmt : fmtText({ ...f, old: here }) };
 }
 
 /** Accept (keep the new look) or reject (put back the old look) the formatting changes between two places. */
