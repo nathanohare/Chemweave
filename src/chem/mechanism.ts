@@ -44,6 +44,12 @@ export interface PushArrow {
 export interface PushOpts {
   /** +1 or −1: bend (the first bend, for an S) to the left or right of the line from start to end. */
   side?: number;
+  /**
+   * Where the pointer went on its way (when it swung out, and no `side` is given): bend to the
+   * side of the line from the arrow's tail to what it points at that the point of this path
+   * farthest from that line is on.
+   */
+  swungPath?: readonly Vec[];
   /** Draw it as an S (two bends); otherwise an S only where one curve can't keep clear. */
   s?: boolean;
   /** Never an S (a single curve, even through the structure). */
@@ -328,7 +334,7 @@ export function pushArrow(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, opts
 function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOpts): PushArrow | null {
   // a shape to keep is drawn as given (through the S branch, which takes its controls)
   if (o.keep?.length) o = { ...o, s: true, arcOnly: false };
-  const side = o.side;
+  let side = o.side;
   const L = doc.style.bondLength;
   let c0 = centreOf(doc, from);
   const c1 = centreOf(doc, to);
@@ -365,6 +371,13 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   if (chord < 1e-6) return null;
   const u = norm(sub(c1, tail));
   const left = perp(u);
+  // (a swing of the pointer: towards the side its farthest point is on, from this line, the one the
+  // arrow bends from, so the two never disagree; coordinators #1174)
+  if (side === undefined && o.swungPath?.length) {
+    let most = 0;
+    for (const q of o.swungPath) { const v = dot(sub(q, tail), left); if (Math.abs(v) > Math.abs(most)) most = v; }
+    if (Number.isFinite(most) && most !== 0) side = Math.sign(most);
+  }
 
   // which way it bends: as asked; else the way the lone pair points; else away from the structure
   let bend = side;

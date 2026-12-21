@@ -385,7 +385,7 @@ import type { ArrowKind, OleMark, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
 import type { PreflightPane } from './ui/preflight-pane';
-import { arrowBox, paintedBox, shapeBox } from './objects';
+import { arrowBox, paintedBox, shapeBox, shapeRect } from './objects';
 import { SlideComparePane } from './ui/slide-compare';
 import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templateChem } from './ui/file-templates';
 import { unitPrefs } from './sheet/template-units';
@@ -1518,7 +1518,7 @@ function textSelected(): boolean {
 /** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
-  return copyDrawing(doc, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  return copyDrawing(doc, editor.copySelection()).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
 async function cut(): Promise<void> {
@@ -1535,7 +1535,9 @@ async function cut(): Promise<void> {
   if (smart && !s.atoms.size && !s.captions.size && !s.shapes.size && !s.arrows.size) { editor.deleteSelection(); return; }
   // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
   const notes = editor.selectionNotes();
-  const took = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
+  // (a bond Shift+clicked out, which the delete leaves, is left off the clipboard too)
+  const out = notes ? [...notes.out].filter((id) => !s.bonds.has(id)) : [];
+  const took: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes), ...(out.length ? { leftOut: new Set(out) } : {}) };
   // (a stand-in for a picture from a ChemDraw file goes on no clipboard, so it isn't deleted either)
   const left = notCopied(doc, took);
   for (const id of left) took.shapes.delete(id);
@@ -21508,7 +21510,8 @@ function arrowTargets(): Target[] {
   if (orientPrefs.arrowsTo === 'everything') {
     for (const c of doc.captions.values()) list.push({ what: 'text', box: { x1: c.x, y1: c.y - 10, x2: c.x + (c.width ?? 40), y2: c.y + 4 } });
     for (const r of doc.arrows.values()) list.push({ what: 'arrow', box: box([r.tail, r.head]) });
-    for (const sh of doc.shapes.values()) list.push({ what: 'shape', box: { x1: Math.min(sh.x1, sh.x2), y1: Math.min(sh.y1, sh.y2), x2: Math.max(sh.x1, sh.x2), y2: Math.max(sh.y1, sh.y2) } });
+    // (a turned shape by its box as it shows, turned with it; coordinators #1151)
+    for (const sh of doc.shapes.values()) list.push({ what: 'shape', box: shapeRect(sh) });
   }
   targetsCache = { version: doc.version, to: orientPrefs.arrowsTo, list };
   return list;

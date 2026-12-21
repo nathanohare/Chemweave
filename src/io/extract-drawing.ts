@@ -121,6 +121,11 @@ export function holdsRef(d: Doc, ref: string): boolean {
 export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // (a compound object's parts as Delete takes them, a diagram's structures and their linked text
   // too, so a cut copies all it deletes; coordinators #796, from #350)
+  // (bonds Shift+clicked out of the selection, which Delete leaves: not copied, coordinators #1158)
+  const leftOut = sel?.leftOut;
+  // (a variable attachment point picked on its own, as a Variable Attachment drag leaves it, brings
+  // the group bonded to it, which Delete takes with it: the copy is what Cut deletes, coordinators #1158)
+  const points = sel ? [...sel.atoms].filter((id) => doc.atoms.get(id)?.variable) : [];
   if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
@@ -129,13 +134,14 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
     const b = doc.bonds.get(id);
     if (b) { atoms.add(b.a1); atoms.add(b.a2); }
   }
+  for (const id of points) for (const n of doc.neighbors(id)) atoms.add(n.id);
   // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
   for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);
   if (sel) for (const id of [...atoms]) for (const c of doc.centresOf.get(id) ?? []) {
     const ca = doc.atoms.get(c);
     if (ca?.multi?.every((m) => atoms.has(m)) && doc.neighbors(c).some((n) => atoms.has(n.id))) atoms.add(c);
   }
-  if (sel) for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
+  if (sel) for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2) && !leftOut?.has(b.id)) bonds.add(b.id);
   // ring fills come along with their rings, picked or not
   const shapes = new Set<number>(sel ? sel.shapes : doc.shapes.keys());
   if (sel) for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring?.length && s.ring.every((a) => atoms.has(a))) shapes.add(s.id);

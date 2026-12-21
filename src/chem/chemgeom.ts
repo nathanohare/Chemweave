@@ -4,7 +4,7 @@
 
 import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
-import { tablePosition } from './elements';
+import { SYMBOLS, tablePosition } from './elements';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
@@ -129,8 +129,47 @@ function crowding(doc: Doc, p: Vec, L: number, ignore: Set<number>): number {
 export function linearOrders(z: number, orders: number[], charge = 0): boolean {
   if (orders.length !== 2) return false;
   if (orders.includes(3)) return true;
-  // (a C or N with a lone pair left, C2− or N−, is bent too: the same rule Clean Up uses; #797 review)
-  return orders[0] === 2 && orders[1] === 2 && (z === 6 || z === 7) && !lonePairBent(z, charge);
+  // (a C or N with a lone pair left, C2− or N−, is bent too: the same rule Clean Up uses; #797 review.
+  // Any other main-group atom with no lone pair left, Si, P or S⁺, is straight too, as Clean Up
+  // draws it; coordinators #1151. A transition metal gets no answer here, so it is left as drawn)
+  return orders[0] === 2 && orders[1] === 2 && mainGroup(z) && !lonePairBent(z, charge);
+}
+
+/** Whether element `z` is a main-group element (groups 1, 2 and 13 to 18; not helium's 1s shell alone). */
+function mainGroup(z: number): boolean {
+  const at = tablePosition(z);
+  return !!at && at.row <= 7 && z !== 2 && (at.col <= 2 || at.col >= 13);
+}
+
+const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const digitOf = (c: string): number => (c >= '0' && c <= '9' ? c.charCodeAt(0) - 48 : SUP_DIGITS.indexOf(c));
+const PLUS = '+⁺', MINUS = '-−⁻';
+
+/**
+ * The element and charge an atom's label shows when it is the atom's own element, with a mass
+ * number typed before it or a charge after it (³⁴S, S+, S2+, S⁻): the bent rule and straightening
+ * read these, not the label's text (coordinators #1174). Null for a group label (SO, Ph, CO2Me).
+ * A charge set on the atom counts over one typed into the label.
+ */
+export function labelElement(a: { z: number; label?: string | null; charge?: number }): { z: number; charge: number } | null {
+  const own = a.charge ?? 0;
+  const t = a.label?.trim();
+  const sym = SYMBOLS[a.z];
+  if (!t || t === sym) return { z: a.z, charge: own };
+  let i = 0, j = t.length;
+  while (i < j && digitOf(t[i]) >= 0) i++;
+  // (bounded: j only goes down, to i)
+  while (j > i && (digitOf(t[j - 1]) >= 0 || PLUS.includes(t[j - 1]) || MINUS.includes(t[j - 1]))) j--;
+  if (t.slice(i, j) !== sym) return null;
+  const tail = t.slice(j);
+  if (own || !tail) return { z: a.z, charge: own };
+  let n = 0, signs = 0, sign = 0;
+  for (const c of tail) {
+    const d = digitOf(c);
+    if (d >= 0) n = n * 10 + d;
+    else { signs++; sign = PLUS.includes(c) ? 1 : -1; }
+  }
+  return { z: a.z, charge: sign * (n || signs) };
 }
 
 /**
@@ -155,7 +194,8 @@ export function linearDir(doc: Doc, atomId: number, order = 1): Vec | null {
   if (!a || bids.length !== 1) return null;
   const b = doc.bonds.get(bids[0])!;
   const n = doc.atoms.get(b.a1 === atomId ? b.a2 : b.a1)!;
-  if (n.multi || !linearOrders(a.z, [b.order, order], a.charge)) return null;
+  const el = labelElement(a);
+  if (n.multi || !el || !linearOrders(el.z, [b.order, order], el.charge)) return null;
   return norm(sub(a, n));
 }
 
@@ -494,7 +534,9 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
   const x = doc.atoms.get(id);
   if (!x || x.xyz || x.depth !== undefined) return;
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
-  if (!linearOrders(x.z, bonds.map((b) => b.order), x.charge)) return;
+  // (a label that is its element with a charge typed in, S+, read as the charge it shows; a group label is left as drawn)
+  const el = labelElement(x);
+  if (!el || !linearOrders(el.z, bonds.map((b) => b.order), el.charge)) return;
   const [p, q] = bonds.map((b) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!);
   if (p.multi || q.multi || p.xyz || q.xyz) return;
   // the turn that puts q opposite p
