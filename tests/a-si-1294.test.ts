@@ -225,10 +225,26 @@ describe('Import SI: a dash after an ion or a formula', () => {
     expect(formula('C10H14NO2 + 180.1019, found 180.1015')).toBe('C10H14NO2+');
   });
 
+  it('is still the charge with a radical\'s dot, before a colon, or before the number with no ion that says otherwise', () => {
+    const formula = (line: string, ion = ''): string => parseHrms(`HRMS (ESI) m/z: ${ion}calcd for ${line}`)[2].replace('-', '−');
+    for (const dash of ['−', '-']) {
+      for (const [ion, f] of [['C6F6', 'C6F6'], ['[C6F6]', 'C6F6'], ['(C6F6)', 'C6F6']]) {
+        for (const tail of [` •${dash} 185.9903`, ` ${dash}• 185.9903`, `•${dash} 185.9903`, ` •${dash} found 185.9901`, ` ${dash}: 185.9903`, ` ${dash} : 185.9903`, ` ${dash} 185.9903`, ` ${dash}, found 185.9901`]) {
+          expect(formula(ion + tail), ion + tail).toBe(`${f}−`);
+        }
+        for (const word of ['found', 'requires', 'm/z']) expect(formula(`${ion} ${dash} ${word} 185.9901`), word).toBe(f);
+      }
+      expect(formula(`C10H10NO2 ${dash} 176.0717`, '[M−H]− ')).toBe('C10H10NO2−');
+      expect(formula(`C10H14NO2 ${dash} 180.1019`, '[M+H]+ ')).toBe('C10H14NO2');
+    }
+  });
+
   it('is not read as a second charge of the ion', () => {
     const adduct = (s: string): unknown => parseHrms(s)[0].adduct;
     expect(adduct('HRMS (ESI) m/z: [M+H]+– found 180.1019')).toBe('[M+H]+');
     expect(adduct('HRMS (ESI) m/z: [M+H]+ found 180.1019')).toBe('[M+H]+');
+    // (as an ion written with no charge at all has always been read)
+    expect(adduct('HRMS (ESI) m/z: [M+H] found 180.1019')).toBe('[M+H]+');
     expect(adduct('HRMS (ESI) m/z: [M+H] − found 180.1019')).toBe('[M+H]+');
     expect(adduct('HRMS (ESI) m/z: [M−H]−− found 178.0861')).toBe('[M−H]−');
     expect(adduct('HRMS (ESI) m/z: [M−H]− found 178.0861')).toBe('[M−H]−');

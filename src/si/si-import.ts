@@ -366,11 +366,14 @@ export function parseHrms(textIn: string): [Values, string, string] {
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
   // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off);
-  // a dash that stands apart from the formula is the sentence's own ("C10H12NO2 − found")
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?(?:\\s*[•·]?[+⁺⁻]|[•·]?[\\-−]|\\s*[•·])?[•·]?)?', 'i'), text);
+  // a dash that stands apart from the formula with a word after it is the sentence's own ("C10H12NO2 − found")
+  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?(?:\\s*[•·]?[+⁺⁻]|\\s*[•·][\\-−]|[\\-−]|\\s+[\\-−](?!\\s*[A-Za-z])|\\s*[•·])?[•·]?)?', 'i'), text);
   if (c) {
     // (a charge written as a superscript, C6F6⁻, is read as one written on the line)
-    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    let printed = c.group('f') ?? '';
+    // (a dash apart from the formula, right before the m/z: the sentence's own when the ion read is a cation)
+    if (/\+[•·]?$/.test(value.adduct ?? '') && /^\s*\d/.test(text.slice(c.end))) printed = printed.replace(/\s+[-−]$/, '');
+    let f = printed.replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
     const bracketed = /\[\d+[A-Z]/.test(f);
