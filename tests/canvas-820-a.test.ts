@@ -296,6 +296,7 @@ describe('Curved arrows onto an atom of a ring drawn with aromatic bonds', () =>
 
 describe('Draw Next Intermediate with bar and dot lone pairs on one atom', () => {
   it('keeps the pairs the arrows did not start at', () => {
+    // (bromomethane's Br is neutral and has one drawn, so the product shows neutral atoms' pairs too)
     // hydroxide's O has three lone pairs (OpenStax Chemistry 2e, “Lewis Symbols and Structures”);
     // one goes into the new O–C bond of an SN2 step on bromomethane
     const doc = new Doc();
@@ -314,6 +315,8 @@ describe('Draw Next Intermediate with bar and dot lone pairs on one atom', () =>
       const bar = pair('LonePairBar', 1, 0);
       pair('LonePair', 0, -1);
       pair('LonePair', 0, 1);
+      const x = 100 + 3 * BL, s = doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: x - 1.12, y1: 94, x2: x + 1.12, y2: 94 } as never);
+      doc.updateShape(s.id, { pin: symbolPin(doc, s)! });
       return { o, c, br, bar };
     });
     push(doc, { kind: 'pair', id: ids.bar }, { kind: 'atom', id: ids.c });

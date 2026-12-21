@@ -168,7 +168,8 @@ describe('the lone pair an arrow starts from', () => {
     const drag = { start: { x: N.x, y: N.y }, last: { x: C.x, y: C.y }, path: [{ x: N.x, y: N.y }, { x: C.x, y: C.y }], hit: { kind: 'atom', id: n }, alt: false };
     const push = p.pushFor(drag, C)!;
     doc.edit('Arrow', () => p.addPushArrow(push, style));
-    const pair = [...doc.shapes.values()];
+    // (its charge may be drawn beside it, clear of the arrow: Plus or Minus)
+    const pair = [...doc.shapes.values()].filter((s) => s.symbol !== 'Minus');
     expect(pair).toHaveLength(1);
     expect(pair[0].symbol).toBe('LonePair');
     expect(pairOwner(doc, pair[0])).toBe(n);
@@ -199,12 +200,12 @@ describe('how textbook arrows are placed', () => {
     expect(r.tail.y).toBeCloseTo((C.y + low) / 2, 0);
     expect(Math.abs(r.tail.x - C.x)).toBeLessThan(0.3 * L);
     const { off } = ways(r);
-    // within 35° of square to the (upright) bond
-    expect(Math.abs(off.x)).toBeGreaterThan(Math.cos((35 * Math.PI) / 180));
+    // within 45° of square to the (upright) bond: it turns in to point right at the O
+    expect(Math.abs(off.x)).toBeGreaterThan(Math.cos((45 * Math.PI) / 180));
     // its head beside the O, clear of the label, turned toward it
     for (const b of label) expect(r.head.x > b.x2 || r.head.x < b.x1 || r.head.y > b.y2 || r.head.y < b.y1).toBe(true);
     expect(dist(r.head, O)).toBeLessThan(0.75 * L);
-    expect(dot(ways(r).into, norm(sub(O, r.head)))).toBeGreaterThan(0.3);
+    expect(dot(ways(r).into, norm(sub(O, r.head)))).toBeGreaterThan(Math.cos((15 * Math.PI) / 180));
   });
 
   it('hydroxide to C=O: the head points at the carbon\'s middle and the curve keeps off the other bonds', () => {
@@ -292,7 +293,7 @@ describe('the rules hold however an arrow is drawn or changed', () => {
     p.finishRoute(atom(c));
     const r = [...doc.arrows.values()][0];
     expect(dist(r.tail, { x: 200 - 3 * L, y: 200 + 0.65 * L })).toBeLessThan(0.3 * L);
-    expect(doc.shapes.size).toBe(1);
+    expect([...doc.shapes.values()].filter((s) => s.symbol === 'LonePair')).toHaveLength(1);
   });
 
   it('uses a drawn lone pair facing away rather than the minus charge or a second pair', () => {

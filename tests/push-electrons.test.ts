@@ -263,7 +263,7 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(errors[0].text).toMatch(/This carbon has no lone pair to give/);
   });
 
-  it('keeps drawn lone pairs: one fewer on the atom that gave a pair', () => {
+  it('gives the atom that took a pair its lone pair, and leaves a neutral atom without those no arrow needs', () => {
     const { doc, o, c, br } = sn2();
     // three lone pairs on the hydroxide's O
     doc.edit('pairs', () => {
@@ -280,7 +280,8 @@ describe('drawing the next intermediate from curved arrows', () => {
     const onO = pairs.filter((s) => dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, out.atoms.get(o)!) < 0.6 * L);
     // (a pair on the diagonal sits off the corner of Br's label, a little further out)
     const onBr = pairs.filter((s) => dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, out.atoms.get(br)!) < 0.7 * L);
-    expect(onO.length).toBe(2);
+    // the alcohol's O is neutral now
+    expect(onO.length).toBe(0);
     // the drawing shows lone pairs, so the bromide gets the pair it took
     expect(onBr.length).toBe(1);
   });
@@ -299,7 +300,7 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(errors).toEqual([]);
     const bars = [...out.shapes.values()].filter((s) => s.symbol === 'LonePairBar');
     const centre = (s: { x1: number; y1: number; x2: number; y2: number }) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
-    expect(bars.filter((s) => dist(centre(s), out.atoms.get(o)!) < 0.6 * L)).toHaveLength(2);
+    expect(bars.filter((s) => dist(centre(s), out.atoms.get(o)!) < 0.6 * L)).toHaveLength(0);
     expect(bars.filter((s) => dist(centre(s), out.atoms.get(br)!) < 0.7 * L)).toHaveLength(1);
     expect([...out.shapes.values()].some((s) => s.symbol === 'LonePair')).toBe(false);
   });

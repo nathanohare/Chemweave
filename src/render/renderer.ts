@@ -20,6 +20,8 @@ import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type 
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
+import { carbonCharge } from './carbon-charge';
+export { carbonCharge };
 import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
@@ -175,17 +177,6 @@ const shadowAreas = new WeakMap<object, { sig: string; paints: FxPaint[] }>();
 const patternPaths = new WeakMap<Shape, { kind: unknown; sig: string; path: Path2D }>();
 /** Design shapes' effects, worked out once for each shape as it is. */
 const geoFx = new WeakMap<Shape, ShapeFxPaints>();
-
-/** Where a carbon drawn without a label shows its charge: its text and size, and the sign's middle (away from its bonds). */
-export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; at: Vec } {
-  let sx = 0, sy = 0;
-  for (const n of doc.neighbors(a.id)) { const d = norm(sub(n, a)); sx += d.x; sy += d.y; }
-  const away = len({ x: sx, y: sy }) > 0.1 ? norm({ x: -sx, y: -sy }) : { x: 0.7, y: -0.7 };
-  // (at the atom's own size, as its label and radical dots are, for a resized structure)
-  const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
-  const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
-  return { text, size, at: { x: a.x + away.x * size * 0.8, y: a.y + away.y * size * 0.8 } };
-}
 
 export class Renderer {
   view: View = { scale: 2, ox: 40, oy: 40 };

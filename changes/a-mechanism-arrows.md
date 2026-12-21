@@ -1,5 +1,8 @@
 Changed: Canvas: mechanism arrows are drawn as in a textbook. An arrow from a double bond leaves the middle of the part of the bond that shows, heads point at the middle of the atom, arrows in a ring curve inside it, short arrows curl more than long ones, and arrows keep clear of bonds, labels, charges and each other. Arrows already in a drawing stay as they are until you use Clean Up Arrow.
 Changed: Canvas: the curved arrow tools light up and snap only to places an arrow can start (a lone pair, a bond, or an unpaired electron for a fishhook) and end. Hold Alt to draw one anywhere.
+Changed: Canvas: lone pairs clicked onto an atom stay evenly spaced (two 120° apart where there is room, three at right angles) and close to the atom, never past its hydrogens. One you have moved stays where it is.
+Changed: Canvas: when a mechanism arrow or lone pair is drawn, a charge that sits after the hydrogens of its label or in the way moves to a corner of the atom that has it. You can drag it elsewhere.
+Changed: Canvas: Draw Next Intermediate leaves lone pairs off neutral atoms, unless the starting structure shows some that no arrow starts from.
 Added: Canvas: a mechanism arrow started at an atom with no lone pair drawn adds the lone pair it starts from. To start arrows at a minus charge instead, check Allow arrows to start from a minus charge in Edit ▸ Settings ▸ Structure Drawing.
 Fixed: Canvas: an arrow or symbol stuck to a nitrile, alkyne or other straight part of a structure no longer jumps to the other side when the structure moves.
 Fixed: Canvas: Draw Next Intermediate keeps a charge whose plus or minus sign was moved off its label.

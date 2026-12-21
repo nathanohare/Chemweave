@@ -74,7 +74,8 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
-import { arrowClash, bendSide, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
+import { arrowClash, bendSide, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, onePairMore, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
+import { chargesByAtoms, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
@@ -3508,7 +3509,12 @@ export class Editor {
       : { ...rest, sweep: Math.abs(push.sweep), ...(push.small ? { headLength: lw * SMALL_HEAD.length, headWidth: lw * SMALL_HEAD.width } : {}) };
     this.addPairOf(push);
     const pin = pushPins(this.doc, push);
-    return this.addArrow(push.tail, push.head, { ...look, ...(pin ? { pin } : {}) }, push.bez ? 1 : Math.sign(push.sweep));
+    const made = this.addArrow(push.tail, push.head, { ...look, ...(pin ? { pin } : {}) }, push.bez ? 1 : Math.sign(push.sweep));
+    // a charge of the structures it joins goes by its own atom (the + of R–OH2+ by the O), clear of the arrow
+    const joined = new Set<number>();
+    for (const at of [made.pin?.tail, made.pin?.head]) for (const id of at?.ref ?? []) if (this.doc.atoms.has(id) && !joined.has(id)) for (const x of this.doc.fragmentOf(id)) joined.add(x);
+    chargesByAtoms(this.doc, this.measure(), joined);
+    return made;
   }
 
   /** Draws the lone pair an arrow starts from, stuck to its atom, where none was drawn (PushArrow.pair). */
@@ -4318,10 +4324,19 @@ export class Editor {
     const circled = kind === 'CirclePlus' || kind === 'CircleMinus';
     const size = this.symbolSize(kind);
     let at = p, dir = { x: 0, y: -1 };
-    if (atom && aim) ({ at, dir } = { at: symbolAt(doc, this.measure(), atom.id, aim, size), dir: aim });
+    if (atom && aim) { dir = symbolDir(doc, this.measure(), atom.id, aim); at = symbolAt(doc, this.measure(), atom.id, dir, size); }
     else if (atom) ({ at, dir } = this.openSpot(atom, size));
+    // one more lone pair: those already there make room, so they stay evenly spaced
+    const more = atom && !aim && kind === 'LonePair' && !this.besidesPairs(atom) ? onePairMore(doc, this.measure(), atom.id) : null;
+    if (atom && more) { dir = more.dir; at = symbolAt(doc, this.measure(), atom.id, dir, size); }
     doc.edit('Symbol', () => {
       this.sel = emptySel();
+      for (const { pair, dir: way } of more?.move ?? []) {
+        const c = symbolAt(doc, this.measure(), atom!.id, way, size), n = mul(perp(way), dist({ x: pair.x1, y: pair.y1 }, { x: pair.x2, y: pair.y2 }) / 2);
+        doc.updateShape(pair.id, { x1: c.x - n.x, y1: c.y - n.y, x2: c.x + n.x, y2: c.y + n.y });
+        const pin = symbolPin(doc, doc.shapes.get(pair.id)!);
+        if (pin) doc.updateShape(pair.id, { pin });
+      }
       if (delta) {
         const c = doc.addCaption({ x: at.x, y: at.y, runs: [{ text: 'δ' }, { text: kind === 'DeltaPlus' ? '+' : '−', sup: true }], justify: 'left' });
         // centre it on the spot
@@ -4373,6 +4388,8 @@ export class Editor {
       // a radical's dot makes the atom a radical (one hydrogen fewer)
       if (atom && kind === 'Electron' && !atom.radical) doc.updateAtom(atom.id, { radical: 'doublet' });
       if (atom && circled) doc.updateAtom(atom.id, { charge: atom.charge + (kind === 'CirclePlus' ? 1 : -1), hideCharge: true });
+      // (with its lone pairs or dot drawn, its charge goes by the atom too, not after its hydrogens)
+      if (atom && (kind === 'LonePair' || kind === 'Electron')) chargesByAtoms(doc, this.measure(), [atom.id]);
     });
     this.changed();
   }
@@ -4410,6 +4427,13 @@ export class Editor {
       if (b && p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad) return a.id;
     }
     return null;
+  }
+
+  /** Whether something other than lone pairs and a charge's sign (a radical dot, a circled charge, a short caption) is drawn by an atom. */
+  private besidesPairs(atom: Atom): boolean {
+    const doc = this.doc, L = doc.style.bondLength, near = (b: Rect) => dist({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, atom) < 0.8 * L;
+    return [...doc.shapes.values()].some((s) => s.kind === 'symbol' && s.symbol !== 'Plus' && s.symbol !== 'Minus' && !isLonePair(s) && near(s))
+      || [...doc.captions.values()].some((c) => plainText(c.runs).length <= 3 && near(this.r.captionBox(c)));
   }
 
   /** The most open place round an atom for a symbol this big, clear of other symbols and short captions near it. */
@@ -11031,7 +11055,8 @@ export class Editor {
     if (t.kind === 'symbol') {
       // the symbol where it will go, turned toward the pointer
       const aim = startAtom && this.symbolAim(d, d.last);
-      if (aim) this.drawSymbolGhost(ctx, t.symbol, t.symbol === 'Lobe' ? startAtom : symbolAt(doc, this.measure(), startAtom.id, aim, this.symbolSize(t.symbol)), aim);
+      if (aim && t.symbol === 'Lobe') this.drawSymbolGhost(ctx, t.symbol, startAtom, aim);
+      else if (aim) { const m = this.measure(), dir = symbolDir(doc, m, startAtom.id, aim); this.drawSymbolGhost(ctx, t.symbol, symbolAt(doc, m, startAtom.id, dir, this.symbolSize(t.symbol)), dir); }
     } else if (t.kind === 'text') {
       ctx.setLineDash([4 / this.r.view.scale, 3 / this.r.view.scale]);
       ctx.lineWidth = 1 / this.r.view.scale;
@@ -11434,7 +11459,7 @@ export function applyCharge(doc: Doc, id: number, charge: number, circled: boole
  */
 export function freeCharge(doc: Doc, id: number, box: Rect): number {
   const a = doc.atoms.get(id)!;
-  const size = Math.max(3, Math.min(box.x2 - box.x1, box.y2 - box.y1) * 0.8);
+  const size = signSize(box);
   const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
   const pin = makePin(doc, 'atom', [id], c) ?? undefined;
   const s = doc.addShape({ kind: 'symbol', symbol: a.charge > 0 ? 'Plus' : 'Minus', x1: c.x - size / 2, y1: c.y - size / 2, x2: c.x + size / 2, y2: c.y + size / 2, ...(a.color ? { color: a.color } : {}), ...(pin ? { pin } : {}) });

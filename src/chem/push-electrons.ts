@@ -15,7 +15,8 @@ import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
-import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAtom, symbolPin, symbolSpot, type PushEnd } from './mechanism';
+import { chargesByAtoms } from './charge-signs';
+import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairDirs, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
@@ -280,6 +281,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   // Otherwise use dots.
   const drawnPairs = [...symbols.values()].flatMap((l) => l.filter(isLonePair));
   const showsPairs = drawnPairs.length > 0;
+  // Whether it shows lone pairs on a neutral atom beyond those the arrows start from: then the product does too.
+  const starting = new Map<number, number>();
+  for (const st of reading.steps) if (st.from.kind === 'atom') starting.set(st.from.id, (starting.get(st.from.id) ?? 0) + 1);
+  const showsAll = [...symbols].some(([id, l]) => !doc.atoms.get(id)!.charge && l.filter(isLonePair).length > (starting.get(id) ?? 0));
   const pairLook: 'LonePair' | 'LonePairBar' = showsPairs && drawnPairs.every((s) => s.symbol === 'LonePairBar') ? 'LonePairBar' : 'LonePair';
   let maxId = 0;
   for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of doc[k].keys()) maxId = Math.max(maxId, id);
@@ -427,11 +432,13 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // one electron onto a radical makes its dot a pair.
       const nDots = x.radical === 'doublet' ? 1 : 0;
       const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
-      const nPairs = pairLooks.length || (showsPairs && dnA > 0) ? Math.max(0, Math.floor(drawn / 2)) : 0;
+      // (a neutral atom is left without the pairs no arrow starts from, unless the starting drawing shows such pairs)
+      const shows = now.charge || showsAll ? pairLooks.length || (showsPairs && dnA > 0) : false;
+      const nPairs = shows ? Math.max(0, Math.floor(drawn / 2)) : 0;
       const circle = now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
       const taken: Vec[] = [];
-      const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number) => {
-        const { dir, at } = symbolSpot(out, pm, id, taken, size);
+      const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number, way?: Vec) => {
+        const spot = way ? { dir: way, at: symbolAt(out, pm, id, way, size) } : symbolSpot(out, pm, id, taken, size), { dir, at } = spot;
         taken.push(at);
         const n = perp(dir);
         const two = kind === 'LonePair' || kind === 'LonePairBar';
@@ -445,9 +452,13 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         if (pin) out.updateShape(sh.id, { pin });
       };
       if (circle) put(circle, 4.5);
-      for (let i = 0; i < nPairs; i++) put(pairLooks[i] ?? pairLooks[0] ?? pairLook, 2.6);
+      // (a circled charge or a dot takes room of its own: then each goes in the most open place left)
+      const ways = circle || nDots || !nPairs ? [] : pairDirs(out, pm, id, nPairs);
+      for (let i = 0; i < nPairs; i++) put(pairLooks[i] ?? pairLooks[0] ?? pairLook, 2.6, ways[i]);
       for (let i = 0; i < nDots; i++) put('Electron', 1.4);
     }
+    // each charge by its own atom, not after its hydrogens
+    chargesByAtoms(out, pm, atoms);
   });
 
   // Four sigma bonds fill the valence shell of an octet-limited atom, leaving no orbital for the ring.
