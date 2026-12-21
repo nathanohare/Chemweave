@@ -28,7 +28,7 @@ import { parseMarkup } from './markup';
 import { squareUp, tableFile } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
-import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, partText, type FieldDef, type FieldEntry } from './fields';
+import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
 import { newProjectStyleLooks, SI_STYLES_FILE, styleLooksJson } from './si-styles';
@@ -1897,6 +1897,8 @@ export class SiProject {
       v = values[key] = out;
     }
     v[part] = text;
+    // (typed or chosen on the page, so never taken for the [M+H]+ earlier versions stored: Import SI and the assistant leave it)
+    if (key === 'hrms' && part === 'adduct') markAdductTyped(v);
     await this.setValue(c, key, v);
   }
 

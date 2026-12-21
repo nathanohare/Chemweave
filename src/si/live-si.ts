@@ -13,13 +13,12 @@ import { cloneJson } from './pyjson';
 import { newId } from './ids';
 import { compoundAnchor } from './flag-threads';
 import { parseAdduct, parseMFormulaAndCharge } from './chem';
-import { NMR_HEADING } from './blocks';
-import { plainMarkup } from './markup';
+import { headingInText, nearHeading, nucleusOf } from './nmr-heading';
 import { allBoxes } from './scheme-edit';
 import { customShown, readCustomText } from './custom-text';
 import { parseNumber, type SiWarning } from './checks';
 import { displayId, normalizeId, type IdReport } from './compound-ids';
-import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
+import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, markAdductTyped, nucleusLabel, partText, typedPart, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
 import { countQueries, queryNotes, readMolfile } from '../io/chem-formats';
 import { v2000Counts } from '../chem/engine-guard';
 import { elementNumber } from '../chem/elements';
@@ -219,12 +218,6 @@ export async function readSi(ctx: LiveSiContext, what: SiReadWhat = {}): Promise
 
 // ---------------------------------------------------------------- setting a field
 
-/** A part's stored text that counts as typed: not empty and not the part's default (a new field's ESI and [M+H]+). */
-const typed = (part: Part | undefined, v: unknown): string => {
-  const t = partText(v).trim();
-  return t && t !== (part?.default ?? '') ? t : '';
-};
-
 /** The problems with one part's new text, as the page's box would show them. */
 function partProblems(def: FieldDef, part: Part, text: string): string[] {
   const where = `${def.label}${(def.parts?.length ?? 0) > 1 ? ` ▸ ${part.label || part.key}` : ''}`;
@@ -313,6 +306,7 @@ const FIXED_PARTS: Record<string, Record<string, string>> = {
     ion_label: 'HRMS ▸ ion_label is the ion typed in “Printed as” on the compound\'s page, which can\'t be set through the live link: ask the user to change it there.',
     print_reports: 'HRMS ▸ print_reports is the compound\'s own choice whether its HRMS reports are printed, which can\'t be set through the live link: ask the user to change it on the compound\'s page.',
     found_from: 'HRMS ▸ found_from names the report file "found" was filled from, which can\'t be set through the live link.',
+    adduct_typed: 'HRMS ▸ adduct_typed says the adduct was typed or chosen, not filled in by an earlier version: Chemweave sets it when "adduct" is set, so it can\'t be set here.',
   },
 };
 
@@ -362,9 +356,10 @@ function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unkn
     else if (def.key === 'hrms' && text && text !== partText(cur[k]) && !MARKER.test(text)) problems.push(...hrmsExtraProblems(ctx, c, k, text));
     if (!part && MARKER.test(text)) problems.push(`${def.label} ▸ ${k}: a marker such as [MISSING] prints in a box as it is. Leave the box empty and flag the field (app_flag_si_field) instead.`);
     if (partText(cur[k]) === text) continue;
-    const now = typed(part, cur[k]);
+    const now = typedPart(def, part, cur, k);
     if (now && now !== text.trim() && !replace) conflicts.push(keepTyped(`${fieldOf(ctx, c, def)}${parts.length > 1 ? ` ▸ ${k}` : ''}`, now));
     next[k] = text;
+    if (def.key === 'hrms' && k === 'adduct') markAdductTyped(next);
     changed = true;
   }
   if (problems.length) throw new LiveSiError(problems.join('\n'));
@@ -637,47 +632,7 @@ export function planField(ctx: LiveSiContext, args: Json): Planned {
 
 // ---------------------------------------------------------------- NMR reports
 
-/** "1H", "¹H", "1H NMR", "1H-NMR", "13C{1H}", "H1" → "1H" or "13C"; '' when it isn't a nucleus Chemweave lists. */
-export function nucleusOf(v: unknown): string {
-  const sup: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
-  let t = partText(v).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => sup[d]).replace(/\^\{(\d+)\}/g, '$1').replace(/\{[^}]*\}/g, '').replace(/[\s\-‐‑–−]*NMR\b.*$/i, '').replace(/\s+/g, '');
-  const flipped = /^([A-Z][a-z]?)(\d+)$/.exec(t);
-  if (flipped) t = flipped[2] + flipped[1];
-  return (NUCLEI as readonly string[]).find((n) => n.toLowerCase() === t.toLowerCase()) ?? '';
-}
-
-/**
- * The heading a report's text starts with, as printing reads it (blocks.ts NMR_HEADING: "13C{1H} NMR
- * (101 MHz…", "13 C NMR", "1H-NMR"), and its nucleus ("13C"; '' for one Chemweave doesn't list,
- * such as 7Li); null when the text starts with no heading.
- */
-const headingInText = (text: string): { heading: string; nucleus: string } | null => {
-  // (read as printing reads it, from the text the markup gives: "13C{1H\} NMR" as stored, with its escaped brace, too)
-  const m = NMR_HEADING.exec(plainMarkup(text));
-  return m ? { heading: m[0].trim(), nucleus: nucleusOf(m[0]) } : null;
-};
-
-/**
- * A text that starts with an NMR heading printing doesn't read as one: in lower case ("1h nmr (400 MHz"), without
- * its mass number ("H NMR (", "proton NMR: δ") or with it after the element ("H1 NMR"). The report
- * would print it after a heading of its own, so it is refused, with how to write it. Only with what
- * follows a heading after it (a bracket, a colon, δ, the frequency): "P NMR spectroscopy showed…" is a
- * sentence. The heading and its nucleus, or null.
- */
-const NEAR_HEADING = /^(\d{0,3})[\s\-‐‑–−]{0,3}([a-z]{1,10}?)[\s\-‐‑–−]{0,3}(\d{0,3})(?:\s?\{[^{}]{0,40}\})?[\s\-‐‑–−]{0,5}nmr(?=[\s\-‐‑–−—]{0,5}(?:[(:δ]|\d{2,4}(?:\.\d{1,3})?\s?MHz))/i;
-/** The elements by name, as a report may start with them ("proton NMR", "carbon-13 NMR"). */
-const ELEMENT_NUCLEI = new Map<string, string>([['proton', '1H'], ['hydrogen', '1H'], ['deuterium', '2H'], ['boron', '11B'], ['carbon', '13C'], ['nitrogen', '15N'],
-  ['fluorine', '19F'], ['silicon', '29Si'], ['phosphorus', '31P'], ['selenium', '77Se'], ['tin', '119Sn'], ['platinum', '195Pt'], ['d', '2H']]);
-const nearHeading = (text: string): { heading: string; nucleus: string } | null => {
-  const t = plainMarkup(text).trimStart();
-  const m = NEAR_HEADING.exec(t.slice(0, 200).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))));
-  if (!m) return null;
-  // (the nucleus Chemweave lists, or the first one of the element; another word before NMR, "by NMR", is no heading)
-  const element = m[2].toLowerCase(), digits = m[1] || m[3];
-  const known = [ELEMENT_NUCLEI.get(element), ...NUCLEI.filter((n) => n.replace(/^\d+/, '').toLowerCase() === element)];
-  const nucleus = known.find((n) => n && (!digits || /^\d+/.exec(n)![0] === digits));
-  return nucleus ? { heading: t.slice(0, m[0].length), nucleus } : null;
-};
+export { nucleusOf } from './nmr-heading';
 
 /** `label` undefined: none given (a report kept keeps its own); '' given: emptied. */
 interface NmrItem { c: SiCompound; nucleus: string; text: string; label?: string; id?: string }
@@ -750,9 +705,13 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
       continue;
     }
     const empties = mine.filter((r) => !partText(r.text).trim() && !l!.touched.has(r));
-    const empty = empties[0];
+    // (a label given names the report that has it, when just one does)
+    const labeled = (rs: Json[]): Json | undefined => { const same = it.label ? rs.filter((r) => partText(r.label).trim() === it.label) : []; return same.length === 1 ? same[0] : undefined; };
+    const emptyNamed = labeled(empties);
+    const empty = emptyNamed ?? empties[0];
     const typedOnes = mine.filter((r) => !l!.touched.has(r) && r !== empty);
-    const typedOne = typedOnes[0];
+    const typedNamed = labeled(typedOnes);
+    const typedOne = typedNamed ?? typedOnes[0];
     let into = (it.id ? undefined : sameText) ?? empty ?? (replace ? typedOne : undefined);
     if (it.id) {
       // (the report named by its id, as app_read_si lists it)
@@ -761,11 +720,11 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
       if (l.touched.has(named)) { conflicts.push(`${id}: the ${it.nucleus} report "${it.id}" is set twice in this call (named twice, or filled by another report of the call): give each report once.`); continue; }
       if (partText(named.text).trim() && partText(named.text).trim() !== it.text && !replace) { conflicts.push(keepTyped(what, partText(named.text).trim())); continue; }
       into = named;
-    } else if (!sameText && empties.length > 1 && new Set(empties.map((r) => partText(r.label).trim())).size > 1) {
+    } else if (!sameText && !emptyNamed && empties.length > 1 && new Set(empties.map((r) => partText(r.label).trim())).size > 1) {
       // (empty reports of the nucleus with labels of their own, "major isomer" and "minor isomer" say: which one to fill can't be told)
       conflicts.push(`${id} has ${empties.length} empty ${it.nucleus} reports (${listed(empties.map((r) => `"${partText(r.id)}"${partText(r.label).trim() ? ` (${partText(r.label).trim()})` : ''}`))}), so which one to fill can't be told: give the "id" of the one to fill, as app_read_si lists it.`);
       continue;
-    } else if (!empty && !sameText && replace && typedOnes.length > 1) {
+    } else if (!empty && !sameText && replace && typedOnes.length > 1 && !typedNamed) {
       // (two reports of the nucleus, in two solvents say: which one is meant can't be told)
       conflicts.push(`${id} has ${typedOnes.length} ${it.nucleus} reports (${listed(typedOnes.map((r) => `"${partText(r.id)}"`))}), so which one to replace can't be told: give the "id" of the one to replace, as app_read_si lists it, or set the whole list with app_set_si_field.`);
       continue;

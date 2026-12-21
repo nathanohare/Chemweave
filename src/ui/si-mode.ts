@@ -95,7 +95,7 @@ import { nativeClipboard, nativeText, pastedElementLists, readClipboardText, typ
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
-import { allWarnings, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
+import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
@@ -4329,7 +4329,9 @@ export class SiMode {
       return;
     }
     const [r, problem] = compoundHrms(p, c, facts);
-    if (!r) { calc.textContent = problem || ''; calc.classList.toggle('bad', !!problem); return; }
+    // (an M formula typed "Fe2+", its count read as atoms: how to write a charge of 2+, in case that is meant)
+    const hint = sp.manual ? chargeCountHint(partText(value.formula), facts) : '';
+    if (!r) { calc.textContent = [problem, hint].filter(Boolean).join(' '); calc.classList.toggle('bad', !!problem); return; }
     const mono = monoisotopic(r);
     const adduct = hrmsAdduct(value);
     calc.replaceChildren();
@@ -4348,8 +4350,12 @@ export class SiMode {
     }
     const label = printedIonLabel(p.settings, facts, value);
     if (label.trim() !== adduct.trim()) calc.append(`; printed as ${adductDisplay(label)}`);
-    // a salt drawn with its counter-ion, still on [M+H]+: offer the adduct that names it ([M−Br]⁺), never set by itself
-    const salt = !sp.manual && (sp.key === '' || sp.key === 'whole') && adduct.trim() === '[M+H]+' && !p.readOnly ? suggestedSaltAdduct(facts) : null;
+    if (hint) calc.append(' · ', el('span', 'si-charge-hint', hint));
+    // a salt drawn with its counter-ion, still on [M+H]+ (or negative ESI's automatic [M−H]−): offer the adduct that names it ([M−Br]⁺), never set by itself
+    const automatic = !partText(value.adduct).trim();
+    const offered = !sp.manual && (sp.key === '' || sp.key === 'whole') && (adduct.trim() === '[M+H]+' || (automatic && adduct === '[M−H]−')) && !p.readOnly ? suggestedSaltAdduct(facts) : null;
+    // (in negative mode only one that gives an anion)
+    const salt = offered && adduct === '[M−H]−' && !/[−-]$/.test(offered) ? null : offered;
     if (salt) {
       const use = el('button', 'si-link', `Use ${adductDisplay(salt)}`);
       use.title = `A salt drawn with its counter-ion is usually reported as ${adductDisplay(salt)}: M is then the whole salt as drawn, which loses that counter-ion.`;
@@ -6046,6 +6052,7 @@ export class SiMode {
       if (part.label && (def.parts?.length ?? 0) > 1) {
         const plab = el('span', 'si-plabel');
         plab.append(...(part.htmlLabel ? richLabelNodes(part.htmlLabel) : [document.createTextNode(part.label)]));
+        if (part.info) addInfo(plab, part.info);
         cell.append(plab);
       }
       const now = partText(value[part.key]);
@@ -6083,7 +6090,7 @@ export class SiMode {
       wrap.append(cell);
     }
     body.append(wrap);
-    // (an HRMS adduct left empty is read by the ionization, EI as [M]+•: the empty box shows which, as typed now)
+    // (an HRMS adduct left empty is read by the ionization, EI as [M]+•, negative ESI as [M−H]−: the empty box shows which, as typed now)
     if (def.key === 'hrms') {
       const ion = wrap.querySelector<HTMLInputElement>('[data-part="ionization"] input');
       const adduct = wrap.querySelector<HTMLInputElement>('[data-part="adduct"] input');
