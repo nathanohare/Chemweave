@@ -105,7 +105,7 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   if (isGenericLabel(a.label)) return null;
   // (an N2 or O2 label given a charge, on a dative bond or none: the N–N or O–O chain the charge goes
   // on, as the molfile writer reads it, not N≡N or O=O with a charged atom; outside review of PR #1318)
-  const g = labelGraph(a.label, ext === 0 && a.charge && diatomicOrder(a.label) ? 1 : ext);
+  const g = ext === 0 && a.charge && diatomicOrder(a.label) ? labelGraph(a.label, 1) : atomLabelGraph(a, ext);
   if (!g || !g.atoms.length || g.atoms.some((x) => x.dummy)) return null;
   // (a metal with neutral ligands written in it, PtCl2(en), PdCl2(PPh3)2, Fe(CO)5: drawn as a text
   // box of it is (Species.drawn), each ligand's lone pair a dative bond from its donor atom (carbon
