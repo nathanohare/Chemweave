@@ -451,10 +451,24 @@ function columnAligns(rows: TableCell[][], m: number): Justify[] | null {
   return out.every((j, c) => j === (c === 0 ? 'left' : 'center')) ? null : out;
 }
 
-function unstyle(t: TableData): TableData {
+/**
+ * A table read from PowerPoint with only what its style doesn't give: fills, colors and bold that repeat it are left to
+ * it. Text with no color of its own (see Reader.text, inCell) has the style's, else `plain`, the color the deck's plain
+ * text has; black text, and Bold turned off, are kept where the style gives another (`oldBlack`: not black, which files
+ * saved here once had on every run with no color of its own).
+ */
+function unstyle(t: TableData, plain: string, oldBlack = false): TableData {
   const rows = t.rows.map((row, r) => row.map((cell, c) => {
     const look = slideCellLook(t, r, c);
-    const out: TableCell = { ...cell, runs: unstyledRuns(cell.runs, look) };
+    const runs = unstyledRuns(cell.runs, look).map((x) => {
+      const y = { ...x };
+      if (!look?.color && y.color === undefined && y.text.trim()) y.color = plain;
+      if (y.color === '#000000' && (!look?.color || oldBlack)) delete y.color;
+      if (y.bold === false && !look?.bold) delete y.bold;
+      // (what it kept goes with its color as it is now)
+      return y.color === x.color ? y : finishRunKept(y);
+    });
+    const out: TableCell = { ...cell, runs: merge(runs) };
     if (out.fill && look?.fill && out.fill.toLowerCase() === look.fill.toLowerCase()) delete out.fill;
     // (a cell with no fill in a style that gives it none, or in no style, says nothing more by it)
     if (out.noFill && !look?.fill) delete out.noFill;
@@ -3426,6 +3440,9 @@ class Reader {
       borders.push(bs);
     }
     if (!rows.length) return;
+    // (the color text has with none of its own or its table style's: the presentation's, then the master's, 19.2.1.8
+    // defaultTextStyle and 19.3.1.35 otherStyle)
+    const plainColor = this.color(inheritEl(null, [this.defaultText, kid(this.styleMaster.doc.documentElement, 'txStyles', 'otherStyle')], 0, ['solidFill'], true)) ?? '#000000';
     const colAlign = columnAligns(rows, m);
     rows.forEach((row, r) => row.forEach((c) => { if (c.rowSpan !== undefined) { if (c.rowSpan > rows.length - r) c.rowSpan = rows.length - r; if (c.rowSpan < 2) delete c.rowSpan; } }));
     // the size most of the text is in becomes the table's
@@ -3442,7 +3459,7 @@ class Reader {
     if (size !== undefined) read.size = size;
     // (what was saved here, for a table of ours)
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
-    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown } | null = null;
+    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown; tc?: unknown } | null = null;
     try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
     // (JSON that isn't a table of ours is no table of ours)
     if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
@@ -3453,9 +3470,11 @@ class Reader {
     const filled = () => kids(tbl, 'tr').every((tr) => kids(tr, 'tc').every((tc) => kid(tc, 'tcPr', 'solidFill') ?? kid(tc, 'tcPr', 'noFill')));
     const asSaved = !!ours && saved?.table.style === ours && filled();
     const styleColor = asSaved ? saved?.table.styleColor : ours && themeStyleColor(ours, this.theme.colors);
+    // (saved here before `tc` in the tag: a run with no color was written black, also where the style gives one)
+    const oldBlack = !!saved && saved.tc !== 1;
     if (ours) {
       // one of the styles kept here: the cells' fills and text colours that only repeat it go
-      read = unstyle({ ...read, lines: 'acs', style: ours, ...(styleColor ? { styleColor } : {}), look: { total: flag('lastRow'), bandRows: flag('bandRow'), firstCol: flag('firstCol'), lastCol: flag('lastCol'), bandCols: flag('bandCol') } });
+      read = unstyle({ ...read, lines: 'acs', style: ours, ...(styleColor ? { styleColor } : {}), look: { total: flag('lastRow'), bandRows: flag('bandRow'), firstCol: flag('firstCol'), lastCol: flag('lastCol'), bandCols: flag('bandCol') } }, plainColor, oldBlack);
     } else {
       // (a table with no style has the lines its cells give themselves, read below, and no others: "No Style, No Grid",
       // the id written here for a table with no style, and a table that names none)
@@ -3466,7 +3485,7 @@ class Reader {
         read = baked.table;
         if (!lines) color = baked.line;
       }
-      read = unstyle(read);
+      read = unstyle(read, plainColor);
       if (lines) {
         read = { ...read, ...linesFromBorders(borders) };
         // (the cells' line width, kept: PowerPoint's 2 pt borders stay 2 pt)
@@ -3556,7 +3575,7 @@ class Reader {
       const { title: _t, notes: _n, ...rest } = saved.table;
       const table = { ...rest, cols: widths, rows: own };
       // text changed in PowerPoint carries the style's colours written out on it
-      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table))), frame, color, ...shown });
+      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, plainColor, oldBlack))), frame, color, ...shown });
       return;
     }
     // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
@@ -4131,6 +4150,8 @@ class Reader {
         r.size = runSizePt(sz) * scale;
         r.size = Math.round(r.size * 10) / 10;
         if (get('b') === '1' || get('b') === 'true') r.bold = true;
+        // (Bold turned off in a table cell, whose style may turn it on: unstyle keeps it where it does)
+        else if (this.inCell && inherit(rPr, ownChain, lvl, (e) => e.getAttribute('b'), true) !== null) r.bold = false;
         if (get('i') === '1' || get('i') === 'true') r.italic = true;
         const u = get('u');
         // the underline's kind by Word's name for it, and a double line through (21.1.2.3.9)
@@ -4154,7 +4175,9 @@ class Reader {
         // a shape's own text formatting, then its style's (fontRef: the white text on a filled
         // shape), then the deck's
         const fillEl = inheritEl(rPr, ownChain, lvl, ['solidFill'], true) ?? (fontRef?.firstElementChild ? fontRef : null) ?? inheritEl(null, chain.slice(ownChain.length), lvl, ['solidFill'], true);
-        r.color = this.color(fillEl) ?? '#000000';
+        const color = this.color(fillEl) ?? '#000000';
+        // (a table cell's text with no color of its own has its table style's: unstyle gives it one where there is none)
+        if (!this.inCell || inheritEl(rPr, ownChain, lvl, ['solidFill'], true)) r.color = color;
         // the Font box's text effects: no fill, a see-through fill, an outline, a shadow
         if (rPr) {
           if (kid(rPr, 'noFill')) r.noFill = true;
@@ -4174,7 +4197,7 @@ class Reader {
         const link = this.hlinkOf(kid(rPr, 'hlinkClick'));
         if (link) {
           r.link = link;
-          Object.assign(r, this.linkLook(kid(rPr, 'hlinkClick'), r.color));
+          Object.assign(r, this.linkLook(kid(rPr, 'hlinkClick'), color));
         }
         // what PowerPoint has that isn't read here (a gradient, glow, a double underline, a theme font...)
         const keptRun = readRunKept(rPr);
@@ -4208,7 +4231,7 @@ class Reader {
     if (base) out = stripBase(out, base);
     else out = out.map((r) => {
       const x = { ...r };
-      if (x.color === '#000000') delete x.color;
+      if (x.color === '#000000' && !this.inCell) delete x.color;
       if (x.font === 'Arial') delete x.font;
       return x;
     });

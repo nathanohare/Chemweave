@@ -416,3 +416,51 @@ describe('a filled PowerPoint box holding only an equation', () => {
     expect(words.filter((s: Shape) => s.kind !== 'picture')).toHaveLength(1);
   });
 });
+
+describe('black, not-bold and theme-colored text in the cells of a styled PowerPoint table', () => {
+  const head = (attrs: string, inner: string, pr = solid('DDEBF7')) => tableXml(MEDIUM2_1, ' firstRow="1" bandRow="1"', plainRows({ t: r('A', attrs, inner), pr }));
+
+  it('keeps black text and Bold off, also saved and changed in PowerPoint', async () => {
+    const got = readPptx(deck(() => head(' b="0"', solid('000000'))));
+    const look = (g: PptxRead, col = 0) => shown(tableOf(g), 0, col)[0];
+    expect(look(got)).toMatchObject({ color: '#000000', bold: false });
+    expect(look(got, 1)).toMatchObject({ color: '#ffffff', bold: true });
+    const saved = await saveAgain(got);
+    expect(look(readPptx(saved))).toMatchObject({ color: '#000000', bold: false });
+    const edited = readPptx(withSlide(saved, (x) => x.replace('<a:t>4</a:t>', '<a:t>5</a:t>')));
+    expect(look(edited)).toMatchObject({ color: '#000000', bold: false });
+    expect(look(edited, 1)).toMatchObject({ color: '#ffffff', bold: true });
+  });
+
+  it('leaves the header\'s text to its style in the saved file, not black', async () => {
+    const xml = slideOf(await saveAgain(readPptx(deck(() => head('', '')))));
+    const run = /<a:r><a:rPr[^>]*>((?:(?!<\/a:rPr>).)*)<\/a:rPr><a:t>B<\/a:t>/.exec(xml)![1];
+    expect(run).not.toContain('000000');
+  });
+
+  it('takes a run with no color from the style, whatever the theme\'s text color is', () => {
+    const got = readPptx(deck(() => head('', ''), { dk1: '222222' }));
+    expect(shown(tableOf(got), 0, 0)[0].color?.toLowerCase()).toBe('#ffffff');
+    expect(shown(tableOf(got), 1, 0)[0].color?.toLowerCase()).toBe('#222222');
+  });
+
+  it('keeps the theme\'s text color in a table with no style, and nothing extra on plain text', () => {
+    const none = '{2D5ABB26-0587-4C30-8999-92F81FD0307C}';
+    expect(tableOf(readPptx(deck(() => tableXml(none, '', plainRows()), { dk1: '222222' }))).rows[0][0].runs[0].color).toBe('#222222');
+    const plain = tableOf(readPptx(deck(() => tableXml(none, '', plainRows({ t: r('A', ' b="0"', solid('000000')) }))))).rows[0][0].runs[0];
+    expect(plain.color).toBeUndefined();
+    expect(plain.bold).toBeUndefined();
+  });
+
+  it('reads an older file\'s header, whose text was written black, as its style\'s', async () => {
+    // (files saved before this wrote every cell's text without a color as black, and their tag has no `tc`)
+    const saved = await saveTable({ cols: [60, 60], rows: [[{ runs: [{ text: 'A' }] }, { runs: [{ text: 'B' }] }], [{ runs: [{ text: '1' }] }, { runs: [{ text: '2' }] }]], head: 1, lines: 'acs', style: 'pp-medium2-1' });
+    const files = unzipSync(saved);
+    const tags = Object.keys(files).find((k) => /^ppt\/tags\/tag/.test(k) && strFromU8(files[k]).includes('medium2-1'))!;
+    files[tags] = strToU8(strFromU8(files[tags]).replace(/&quot;tc&quot;:1,?/, ''));
+    files[S] = strToU8(strFromU8(files[S]).replace(/(<a:rPr[^>]*>)(?=(?:(?!<\/a:rPr>).)*<\/a:rPr><a:t>[AB]<)/g, `$1${solid('000000')}`).replace('<a:t>2</a:t>', '<a:t>7</a:t>'));
+    const t = tableOf(readPptx(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, new Uint8Array(v)])))));
+    expect(t.rows[1][1].runs[0].text).toBe('7');
+    expect(shown(t, 0, 0)[0].color?.toLowerCase()).toBe('#ffffff');
+  });
+});
