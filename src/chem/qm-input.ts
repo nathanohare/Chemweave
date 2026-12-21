@@ -175,10 +175,28 @@ export function xyzFile(m: Model3d, conf: number, comment = ''): string {
   return `${m.atoms.length}\n${comment.replace(/\s+/g, ' ').slice(0, 200)}\n${cartesianLines(m, conf).join('\n')}\n`;
 }
 
+/**
+ * Short solvent names that ORCA takes (ORCA 6.0 manual, "Implicit Solvation Models", the table of
+ * solvents) and Gaussian's own list doesn't have, with the name it does (https://gaussian.com/scrf/, Solvents).
+ */
+const GAUSSIAN_SOLVENTS: Record<string, string> = {
+  dmf: 'n,n-DiMethylFormamide', dimethylformamide: 'n,n-DiMethylFormamide', dimethylacetamide: 'n,n-DiMethylAcetamide',
+  dmso: 'DiMethylSulfoxide', thf: 'TetraHydroFuran', dcm: 'Dichloromethane', ch2cl2: 'Dichloromethane', chcl3: 'Chloroform',
+  ccl4: 'CarbonTetraChloride', cs2: 'CarbonDiSulfide', mecn: 'Acetonitrile', ch3cn: 'Acetonitrile', meno2: 'NitroMethane', phno2: 'NitroBenzene',
+  h2o: 'Water', dioxane: '1,4-Dioxane', ethylacetate: 'EthylEthanoate', isopropanol: '2-Propanol',
+  hexane: 'n-Hexane', pentane: 'n-Pentane', octanol: 'n-Octanol',
+};
+
+/** The solvent as Gaussian spells it: a short name of ORCA's is written out, any other name is as typed. */
+export function gaussianSolvent(typed: string): string {
+  const t = typed.trim(), key = t.toLowerCase();
+  return Object.hasOwn(GAUSSIAN_SOLVENTS, key) ? GAUSSIAN_SOLVENTS[key] : t;
+}
+
 /** A Gaussian input file (.gjf) for one conformer. */
 export function gaussianInput(m: Model3d, conf: number, o: QmOptions, chk = 'conformer'): string {
   const job = o.job === 'sp' ? 'SP' : o.job === 'opt freq' ? 'Opt Freq' : o.job === 'opt' ? 'Opt' : 'Freq';
-  const scrf = o.solvent ? ` SCRF=(SMD,Solvent=${o.solvent})` : '';
+  const scrf = o.solvent ? ` SCRF=(SMD,Solvent=${gaussianSolvent(o.solvent)})` : '';
   const title = (o.title || 'Conformer').replace(/[\r\n]+/g, ' ').trim() || 'Conformer';
   return [
     `%nprocshared=${Math.max(1, Math.round(o.cores))}`,

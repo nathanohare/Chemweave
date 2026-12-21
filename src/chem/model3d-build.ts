@@ -45,8 +45,12 @@ export function absoluteMolfile(molblock: string): string {
 
 /** A molecule's atoms and bonds (the drawn atoms first, in molfile order) and its conformers, lowest energy first. */
 export interface Model3d {
-  /** Each atom: element, charge, and its mass number when it is labeled with an isotope (¹³C, D). */
-  atoms: { z: number; charge: number; mass?: number }[];
+  /**
+   * Each atom: element, charge, its mass number when it is labeled with an isotope (¹³C, D), and its
+   * radical state when it has one, as a molfile numbers it (1 singlet, 2 doublet, 3 triplet).
+   */
+  atoms: { z: number; charge: number; mass?: number; radical?: number }[];
+  /** Each bond; order 0 is a coordination bond, a donor's lone pair on a metal. */
   bonds: { a: number; b: number; order: number; aromatic: boolean }[];
   conformers: Conformer[];
   /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
@@ -118,6 +122,7 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
     out.setAtomCharge(a, c.getAtomCharge(k));
     // (and its isotope label, which a QM input asks for)
     out.setAtomMass(a, c.getAtomMass(k));
+    out.setAtomRadical(a, c.getAtomRadical(k));
     out.setAtomX(a, c.getAtomX(k)); out.setAtomY(a, c.getAtomY(k)); out.setAtomZ(a, c.getAtomZ(k));
     at[k] = a;
   };
@@ -176,6 +181,7 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
     const a = out.addAtom(mol.getAtomicNo(i));
     out.setAtomCharge(a, q);
     out.setAtomMass(a, mol.getAtomMass(i));
+    out.setAtomRadical(a, mol.getAtomRadical(i));
     out.setAtomX(a, spot[0]); out.setAtomY(a, spot[1]); out.setAtomZ(a, spot[2]);
   }
   for (let k = coreHeavy; k < n; k++) copyAtom(k);
@@ -314,7 +320,10 @@ function describe(shape: Molecule): Omit<Model3d, 'conformers'> {
   for (let i = 0; i < shape.getAllAtoms(); i++) {
     // (an isotope label kept, so a QM input asks for that nuclide's mass: 0 is the natural mixture)
     const mass = shape.getAtomMass(i);
-    atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i), ...(mass ? { mass } : {}) });
+    // (a radical kept too, so a molfile says it: a reader would fill the atom's valence with a hydrogen.
+    // OpenChemLib keeps a molfile's 1, 2 or 3 as bits 4 and 5)
+    const radical = (shape.getAtomRadical(i) & Molecule.cAtomRadicalState) >> 4;
+    atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i), ...(mass ? { mass } : {}), ...(radical ? { radical } : {}) });
   }
   const bonds = [];
   for (let b = 0; b < shape.getAllBonds(); b++) {

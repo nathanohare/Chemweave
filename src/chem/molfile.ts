@@ -148,7 +148,7 @@ const GENERIC_STAND_IN = 'Og';
 
 /** A molfile atom: an element symbol (or R#, *, or a label kept as an alias), position in bond lengths. */
 export interface MAtom {
-  sym: string; x: number; y: number; charge: number; iso: number; rad?: number; map?: number; alias?: string;
+  sym: string; x: number; y: number; /** Depth, in a 3-D molfile (a conformer); a drawing is flat. */ z?: number; charge: number; iso: number; rad?: number; map?: number; alias?: string;
   /**
    * The atom's whole valence, its bonds and hydrogens together, when its hydrogens are fixed as
    * written rather than worked out (N on its own is N, not NH3): V2000's vvv, V3000's VAL. 0 is
@@ -226,7 +226,7 @@ function atomFieldsV3000(atoms: MAtom[]): string | null {
   if (atoms.some((a) => a.iso > 999)) why.push('isotope numbers over 999');
   if (atoms.some((a) => (a.rg ?? 0) > 999)) why.push('R-group numbers over 999');
   // (V2000's coordinates have ten columns each, four decimals: fitsV2000)
-  if (atoms.some((a) => !fitsV2000(a.x) || !fitsV2000(a.y))) why.push('coordinates this far from the origin');
+  if (atoms.some((a) => !fitsV2000(a.x) || !fitsV2000(a.y) || !fitsV2000(a.z ?? 0))) why.push('coordinates this far from the origin');
   return why.length ? why.join(' and ') : null;
 }
 
@@ -281,7 +281,7 @@ export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {})
     ...atoms.flatMap((a, i) => (a.alias ? [{ atoms: [i], label: oneLine(a.alias) }] : []))];
   const reps = extra.repeats ?? [];
   const out = ['BEGIN CTAB', `COUNTS ${atoms.length} ${bonds.length} ${sgroups.length + reps.length} 0 ${extra.chiral ? 1 : 0}`, 'BEGIN ATOM'];
-  atoms.forEach((a, i) => out.push([i + 1, type(a), n(a.x), n(a.y), n(0), a.map ?? 0,
+  atoms.forEach((a, i) => out.push([i + 1, type(a), n(a.x), n(a.y), n(a.z ?? 0), a.map ?? 0,
     ...(a.charge ? [`CHG=${a.charge}`] : []), ...(a.rad ? [`RAD=${a.rad}`] : []), ...(a.val !== undefined ? [`VAL=${a.val || -1}`] : []), ...(a.iso ? [`MASS=${a.iso}`] : []),
     ...(a.rg ? [`RGROUPS=(1 ${a.rg})`] : [])].join(' ')));
   out.push('END ATOM');
@@ -357,7 +357,7 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
   for (const a of atoms) {
     // (after the symbol, the sixth number is the valence, 15 for none, and the tenth the atom-atom map number)
     const val = a.val === undefined ? 0 : a.val || 15;
-    lines.push(`${molCoord(a.x).padStart(10)}${molCoord(a.y).padStart(10)}${molCoord(0).padStart(10)} ${a.sym.padEnd(3)} 0  0  0  0  0${i3(val)}  0  0  0${i3(a.map ?? 0)}  0  0`);
+    lines.push(`${molCoord(a.x).padStart(10)}${molCoord(a.y).padStart(10)}${molCoord(a.z ?? 0).padStart(10)} ${a.sym.padEnd(3)} 0  0  0  0  0${i3(val)}  0  0  0${i3(a.map ?? 0)}  0  0`);
   }
   for (const b of bonds) lines.push(`${i3(b.a + 1)}${i3(b.b + 1)}${i3(b.order)}${i3(b.stereo)}`);
   // (an alias on its own line that would read as a line of the file, $$$$ ending an SD record or
