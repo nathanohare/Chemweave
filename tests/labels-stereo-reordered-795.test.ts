@@ -264,6 +264,7 @@ describe('review fixes: Contract Label and Define Abbreviation refuse a label wh
       ids = [c.id, l.id];
     });
     const own = selectedGroup(doc, ids);
+    // (no source needed: the abbreviations' own SMILES, with the atoms drawn beside them written on by hand)
     expect(['smiles' in own && canon('Cl' + own.smiles), groupStereoLoss(doc, ids)]).toEqual([canon('ClC[C@H](C)c1ccccc1'), null]);
     const plain = group('CH2Ph');
     expect(groupStereoLoss(plain.doc, plain.ids)).toBeNull();
@@ -533,6 +534,7 @@ describe('third review fixes: copies of a group, a ring-closure mark, a line to 
     });
     // (#1375: refused before, now kept in the new group's SMILES)
     const got = selectedGroup(d2, ids);
+    // (no source needed: the abbreviations' own SMILES, with the atoms drawn beside them written on by hand)
     expect(['smiles' in got && canon('Cl' + got.smiles), groupStereoLoss(d2, ids)]).toEqual([canon('ClCC1=C/CCCCCCCC/1'), null]);
   });
 

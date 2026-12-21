@@ -173,6 +173,7 @@ describe('a label keeps its abbreviation\'s R/S and E/Z in files and for the eng
     addNicknames({ Xrc: 'C1=C/CCCCCCCC/1' });
     try {
       // ((E)-1-chlorocyclodecene with its E or Z not given)
+      // (no source needed: Xrc's own SMILES, its marks left out)
       expect(engine(onCl('Xrc').doc)).toBe(canon('ClC1=CCCCCCCCC1'));
     } finally { removeNickname('Xrc'); }
   });
@@ -240,6 +241,7 @@ describe('Contract Label and Define Abbreviation keep a label\'s stereo', () => 
       doc.addBond(v.id, f.id, 1, 'solid');
       alone = [v.id, f.id];
     });
+    // (no source needed: the abbreviations' own SMILES, with the atoms drawn beside them written on by hand)
     const two = selectedGroup(doc, ids), one = selectedGroup(doc, alone);
     expect(groupStereoLoss(doc, ids)).toBeNull();
     expect('smiles' in two && canon(`Cl${two.smiles}`)).toBe(canon('ClN([C@@H](C)c1ccccc1)[C@H](C)c1ccccc1'));
@@ -260,6 +262,7 @@ describe('Contract Label and Define Abbreviation keep a label\'s stereo', () => 
       ids = [...ring, x, y];
     });
     const got = selectedGroup(doc, ids);
+    // (no source needed: the abbreviations' own SMILES, with the atoms drawn beside them written on by hand)
     expect([groupStereoLoss(doc, ids), 'smiles' in got && canon(`Cl${got.smiles}`)]).toEqual([null, canon('ClC1CCC(/C=C/C)=C(/C=C/C)C1')]);
   });
 
@@ -351,6 +354,7 @@ describe('Expand Label shows only the E or Z the group gives', () => {
     const { doc, lab } = onCl('Xos');
     expect(expand(doc, lab).map((b) => b.display).sort()).toEqual(['solid', 'wavy']);
     // (the marked one keeps its E or Z, the other has none)
+    // (no source needed: Xos's own SMILES on the Cl, without the mark that says nothing)
     expect(engine(doc)).toBe(canon('Cl/C=C(/C)C(C)=CC'));
     // (a group with no marks at all is drawn as it was)
     const plain = onCl('Xun');
@@ -366,6 +370,7 @@ describe('Expand Label shows only the E or Z the group gives', () => {
     m.delete();
     doc.edit('Expand Label', () => { expandWithMolblock(doc, lab, mb); });
     expect([...doc.bonds.values()].filter((b) => b.order === 2).map((b) => b.display)).toEqual(['wavy']);
+    // (no source needed: the unmarked SMILES the engine was given, on the Cl)
     expect(engine(doc)).toBe(canon('ClC=CC'));
   });
 
