@@ -45,7 +45,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
@@ -367,6 +367,8 @@ const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'b
 
 /** The settings of an axis Excel can change and its file says. */
 const AXIS_SETTINGS = ['min', 'max', 'step', 'log', 'reverse', 'grid', 'numFmt'] as const;
+/** The settings of a series' data labels Excel can change and its file says. */
+const LABEL_SETTINGS = ['labels', 'labelX', 'pieLabels', 'labelFmt'] as const;
 
 /** A chart as Excel's file has it once written here and read back (its axes and the like; no data); null when it doesn't read. */
 function asExcelReads(c: Chart): Chart | null {
@@ -388,8 +390,9 @@ function ownNumber(rec: Record<string, number> | undefined, name: string): numbe
 
 /**
  * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
- * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' error bars
- * (our copy can say more, so it is kept where Excel's says the same).
+ * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each
+ * series' data labels (LABEL_SETTINGS) and error bars (our copy can say more, so it is kept where
+ * Excel's says the same).
  */
 function withExcelEdits(was: Chart, excel: Chart): Chart {
   // a column chart turned into bars in Excel (or bars into columns): ours, turned the same way (a
@@ -443,6 +446,17 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
       if (excel.stacked) out.stacked = true; else delete out.stacked;
       if (excel.percent) out.percent = true; else delete out.percent;
     }
+    // (the data labels: shown or not, what a pie's hold and their number format)
+    if (given.kind === excel.kind) {
+      out.series = out.series.map((sr, i) => {
+        const was = given.series[i], theirs = excel.series[i];
+        const changed = was && theirs ? LABEL_SETTINGS.filter((f) => was[f] !== theirs[f]) : [];
+        if (!changed.length) return sr;
+        const s: Series = { ...sr };
+        for (const f of changed) { if (theirs[f] === undefined) delete s[f]; else Object.assign(s, { [f]: theirs[f] }); }
+        return s;
+      });
+    }
     // (the second value axis wherever Excel was given one, xlsx-chart.ts: for a series on it, our copy with no settings of its own too)
     for (const k of ['x', 'y', 'y2'] as const) {
       const theirs = excel[k], was = given[k];
@@ -460,7 +474,7 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
   // (error bars go to Excel only on the charts and series it draws them for, errBarsXml: the
   // others keep ours)
   const writesErrors = !isChartEx(mine.kind) && mine.kind !== 'pie' && mine.kind !== 'radar';
-  out.series = mine.series.map((sr, i) => {
+  out.series = out.series.map((sr, i) => {
     const theirs = excel.series[i];
     if (!writesErrors || sr.sticks || !theirs || errorsKey(sr.errors) === errorsKey(theirs.errors)) return sr;
     const { errors: _was, ...rest } = sr;

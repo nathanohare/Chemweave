@@ -2,10 +2,15 @@
 // Seven chart problems found by using the app in a browser (issue 1579): each test failed before its fix.
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
-import { chartData, chartFromRange, type Chart, type ChartKind } from '../src/sheet/chart';
+import { chartData, chartFromRange, type Chart, type ChartKind, type Series } from '../src/sheet/chart';
 import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { drawChart, hitPart, type ChartHits } from '../src/render/chart-draw';
 import { VectorContext, type Item } from '../src/render/vector';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { Package, PackageReader } from '../src/io/ooxml';
+import { addChart, readChart } from '../src/io/office-chart';
+import { newChartBox } from '../src/sheet/chart-box';
 import { rig, settleFrames, stubBrowser } from './review-batch12-harness';
 
 /** A sheet of typed cells and a chart of all of them. */
@@ -119,7 +124,29 @@ describe('L5-05 ▸ settings opened while the side panel is closed', () => {
   });
 });
 
+/** A chart picked on a sheet, and its settings in the side panel: a checkbox by its words, read or set. */
+function panelOf(chart: Chart) {
+  stubBrowser();
+  const r = rig(['Sheet1'], {});
+  r.wb.edit('x', () => r.wb.sheet.setCharts([chart]));
+  r.mode.view.pickChart(chart.id);
+  const now = () => r.wb.sheet.charts[0];
+  const rows = () => (r.mode as unknown as { charts: { panel(c: Chart): HTMLElement[] } }).charts.panel(now());
+  const input = (words: string) => rows().flatMap((el) => [el, ...el.querySelectorAll('*')]).filter((el) => el.textContent?.trim() === words)
+    .map((el) => (el.closest('label') ?? el.parentElement)?.querySelector('input')).find((x) => !!x)!;
+  const tick = (words: string, on?: boolean) => { const b = input(words); if (on !== undefined) { b.checked = on; b.dispatchEvent(new Event('change')); } return b.checked; };
+  const type = (words: string, t: string) => { const b = input(words); b.value = t; b.dispatchEvent(new Event('change')); };
+  return { r, chart: now, tick, type, words: () => rows().map((x) => x.textContent ?? '') };
+}
+
 const AT = { row: 0, col: 0, dx: 0, dy: 0 };
+const NO_PICTURES: XlsxPictures = { box: () => ({ w: 0, h: 0 }), picture: async () => null };
+/** A saved file with one of its parts changed, as another program would change it. */
+const editedZip = (file: Uint8Array, part: RegExp, edit: (x: string) => string): Uint8Array => {
+  const files = unzipSync(file);
+  const name = Object.keys(files).find((f) => part.test(f))!;
+  return zipSync({ ...files, [name]: strToU8(edit(strFromU8(files[name]))) });
+};
 const parse = (x: string) => new DOMParser().parseFromString(x, 'application/xml');
 /** The chart as an Excel, Word or PowerPoint file's chart part holds it, read back. */
 const reread = (c: ReturnType<typeof charted>, edit = (x: string) => x) => readChartXml(parse(edit(chartXml(c.chart, chartData(c.wb, c.sheet, c.chart)))), AT, c.chart.w, c.chart.h, 1)!;
@@ -164,5 +191,112 @@ describe('L5-06 ▸ the order of a bar chart\'s categories', () => {
     expect(bins[0].h).toBeGreaterThan(bins[bins.length - 1].h);
     const tree = drawn(charted([['Solvent', 'Liters'], ['Ether', '9'], ['Ester', '5'], ['Alcohol', '2']], 'decomp'));
     expect(down(tree, ['Ether', 'Ester', 'Alcohol'])).toEqual(['Ether', 'Ester', 'Alcohol']);
+  });
+});
+
+describe('L5-09 ▸ data labels and the cells\' number format', () => {
+  const RATES = [['Run', 'k'], ['A', '0.594495075'], ['B', '0.271828183'], ['C', '0.133676742']];
+  const formatted = (kind: ChartKind, look: (c: Chart) => Chart = (c) => c, numFmt = '0.00') => {
+    const got = charted(RATES, kind, (c) => look(labeled(c)));
+    got.wb.edit('f', () => got.sheet.patchStyle({ r1: 1, c1: 1, r2: 3, c2: 1 }, { numFmt }));
+    return got;
+  };
+  const words = (c: Parameters<typeof drawn>[0]) => drawn(c).texts.map((t) => t.t);
+
+  const again = (...a: Parameters<typeof reread>): Chart => reread(...a).chart;
+
+  for (const kind of ['column', 'bar', 'line', 'area', 'radar'] as const) {
+    it(`are shown as the cells are: ${kind}`, () => {
+      expect(words(formatted(kind))).toEqual(expect.arrayContaining(['0.59', '0.27', '0.13']));
+    });
+  }
+
+  it('each follow their own cell, and a format of the labels\' own wins', () => {
+    const c = formatted('column');
+    c.wb.edit('f', () => c.sheet.patchStyle({ r1: 2, c1: 1, r2: 2, c2: 1 }, { numFmt: '0.0%' }));
+    expect(words(c)).toEqual(expect.arrayContaining(['0.59', '27.2%', '0.13']));
+    expect(words(formatted('column', (x) => ({ ...x, series: x.series.map((s) => ({ ...s, labelFmt: '0.0000' })) })))).toContain('0.5945');
+  });
+
+  it('of 100% stacked columns too, and of the x values of a scatter chart', () => {
+    expect(words(formatted('column', (c) => ({ ...c, stacked: true, percent: true })))).toContain('0.59');
+    // (no source needed: numbers typed to be rounded, not checked as masses)
+    const c = charted([['m/z', 'I'], ['78.04695', '100'], ['51.02347', '37']], 'scatter', (x) => ({ ...x, series: x.series.map((s) => ({ ...s, labels: true, labelX: true })) }));
+    c.wb.edit('f', () => c.sheet.patchStyle({ r1: 1, c1: 0, r2: 2, c2: 0 }, { numFmt: '0.000' }));
+    expect(words(c)).toContain('78.047');
+  });
+
+  it('of a histogram count its cells, not show them in the cells\' format', () => {
+    const c = charted([['k'], ['1'], ['2'], ['2.5'], ['3']], 'histogram', labeled);
+    c.wb.edit('f', () => c.sheet.patchStyle({ r1: 1, c1: 0, r2: 4, c2: 0 }, { numFmt: '0.00%' }));
+    expect(words(c).some((t) => /%/.test(t))).toBe(false);
+  });
+
+  it('set to General in the file, not linked to the source, stay General', () => {
+    const c = formatted('column');
+    const back = again(c, (x) => x.replace('<c:dLbls>', '<c:dLbls><c:numFmt formatCode="General" sourceLinked="0"/>'));
+    expect(words({ ...c, chart: back })).toContain('0.594495075');
+    expect(chartXml(back, chartData(c.wb, c.sheet, back))).toContain('<c:dLbls><c:numFmt formatCode="General" sourceLinked="0"/>');
+    // (linked to the source, whatever code stands beside it: the cells')
+    const linked = again(c, (x) => x.replace('<c:dLbls>', '<c:dLbls><c:numFmt formatCode="0.0000" sourceLinked="1"/>'));
+    expect(words({ ...c, chart: linked })).toContain('0.59');
+  });
+
+  it('give Excel the cells\' format beside their values', () => {
+    const c = formatted('column');
+    expect(chartXml(c.chart, chartData(c.wb, c.sheet, c.chart))).toContain('<c:formatCode>0.00</c:formatCode>');
+  });
+
+  const YIELDS = [['Product', 'mmol'], ['Major', '7.2'], ['Minor', '1.8'], ['Recovered', '1']];
+  const pie = (look: Partial<Series> = {}) => charted(YIELDS, 'pie', (c) => ({ ...c, series: c.series.map((s) => ({ ...s, labels: true, ...look })) }));
+
+  it('of a pie are the share, the value, or both, as the file says', () => {
+    const c = pie();
+    expect(words(c)).toContain('72%');
+    const value = again(c, (x) => x.replace('<c:showVal val="0"/>', '<c:showVal val="1"/>').replace('<c:showPercent val="1"/>', '<c:showPercent val="0"/>'));
+    expect(value.series[0].pieLabels).toBe('value');
+    expect(words({ ...c, chart: value })).toEqual(expect.arrayContaining(['7.2', '1.8', '1']));
+    const both = again(c, (x) => x.replace('<c:showVal val="0"/>', '<c:showVal val="1"/>'));
+    expect(both.series[0].pieLabels).toBe('both');
+    expect(words({ ...c, chart: both })).toContain('7.2; 72%');
+    // (and saved and read again as they were)
+    for (const chart of [value, both, again(c)]) expect(again({ ...c, chart }).series[0].pieLabels).toBe(chart.series[0].pieLabels);
+  });
+
+  it('of a pie take the cells\' format for the value, and a percent format for the share', () => {
+    const c = pie({ pieLabels: 'both' });
+    c.wb.edit('f', () => c.sheet.patchStyle({ r1: 1, c1: 1, r2: 3, c2: 1 }, { numFmt: '0.00' }));
+    expect(words(c)).toContain('7.20; 72%');
+    expect(words(pie({ labelFmt: '0.00%' }))).toContain('72.00%');
+  });
+
+  it('of a pie are set in the panel as Excel\'s Label Contains has them, each change undone in one step', () => {
+    const { chart, tick, r } = panelOf(pie().chart);
+    expect(tick('Value')).toBe(false);
+    tick('Value', true);
+    expect(chart().series[0]).toMatchObject({ labels: true, pieLabels: 'both' });
+    tick('Percentage', false);
+    expect(chart().series[0]).toMatchObject({ labels: true, pieLabels: 'value' });
+    tick('Value', false);
+    expect(chart().series[0].labels).toBeUndefined();
+    r.wb.undo();
+    expect(chart().series[0]).toMatchObject({ labels: true, pieLabels: 'value' });
+  });
+
+  it('changed in Excel are taken from Excel, not from the copy kept here', async () => {
+    const c = pie();
+    c.sheet.setCharts([c.chart]);
+    const back = await readXlsx(editedZip(await writeXlsx(c.wb, NO_PICTURES), /charts\/chart\d+\.xml$/, (x) => x.replace('<c:showVal val="0"/>', '<c:showVal val="1"/>').replace('<c:showPercent val="1"/>', '<c:showPercent val="0"/>')));
+    expect(back.book.sheet.charts[0].series[0].pieLabels).toBe('value');
+  });
+
+  it('in Word and PowerPoint, linked to the source, take the format the file keeps beside the numbers', async () => {
+    const box = newChartBox('column');
+    const chart = { ...box.chart, series: box.chart.series.map((s) => ({ ...s, labels: true })) };
+    const pkg = new Package();
+    await addChart(pkg, 'word/document.xml', 'word', 1, { ...box, chart }, 300, 200);
+    const file = editedZip(pkg.build(), /word\/charts\/chart1\.xml$/, (x) => x.replace(/(<c:val>.*?<c:formatCode>)General/g, '$10.000'));
+    const got = readChart(new PackageReader(file), 'word/charts/chart1.xml', 300, 200)!;
+    expect(got.box.chart.series[0].labelFmt).toBe('0.000');
   });
 });

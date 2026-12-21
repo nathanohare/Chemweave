@@ -272,6 +272,7 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const own = chartColorMap(doc);
   const map = own ? { ...clrMap, ...own } : clrMap;
   if (theme) themeLook(got.chart, theme, map);
+  sourceFormats(got.chart, doc);
   // (and whether some of its numbers were too many to keep: the reader says so)
   const cut = { values: 0 };
   let box = boxFromCaches(got.chart, cachesOf(doc, cut), cut);
@@ -282,6 +283,24 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const moved = JSON.stringify(chartRefs(box.chart)) !== JSON.stringify(chartRefs(got.chart));
   if (xlsx && !cut.values && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
   return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}) };
+}
+
+/**
+ * Labels linked to their source, in the format the file keeps beside the cached numbers (c:formatCode,
+ * ECMA-376 Part 1, 21.2.2): the cells the numbers are put back in here have no format of their own.
+ */
+function sourceFormats(chart: Chart, doc: Document): void {
+  const linked = chart.series.filter((s) => s.labels && !s.labelFmt);
+  if (!linked.length) return;
+  const codes = new Map<string, string>();
+  for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'numRef'))) {
+    const f = kids(el, 'f')[0]?.textContent?.trim().replace(/^=/, ''), code = kids(kids(el, 'numCache')[0] ?? null, 'formatCode')[0]?.textContent;
+    if (f && code && code !== 'General') codes.set(f, code);
+  }
+  for (const s of linked) {
+    const code = codes.get((s.labelX ? s.x ?? '' : s.y).replace(/^=/, ''));
+    if (code) s.labelFmt = code;
+  }
 }
 
 /** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */

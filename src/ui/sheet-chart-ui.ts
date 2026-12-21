@@ -629,8 +629,14 @@ export class SheetCharts {
           numberBox(s.lineWidth, (v) => this.patchSeries(i, { lineWidth: v !== undefined ? Math.max(0, v) : undefined }, 'Line Width'), '2', 'px', 0)));
       }
       const remove = () => row('', button('Remove Series', () => this.patch((x) => ({ ...x, series: x.series.filter((_, j) => j !== i) }), 'Remove Series')));
-      if (c.kind !== 'box') out.push(row('Values shown', check(!!s.labels, (v) => this.patchSeries(i, { labels: v || undefined }, 'Data Labels')),
+      if (c.kind === 'pie') {
+        // (Excel's Format Data Labels ▸ Label Contains: with neither, no labels)
+        const has = { value: !!s.labels && !!s.pieLabels, pct: !!s.labels && s.pieLabels !== 'value' };
+        const hold = (q: Partial<typeof has>) => { const h = { ...has, ...q }; this.patchSeries(i, { labels: h.value || h.pct || undefined, pieLabels: !h.value ? undefined : h.pct ? 'both' : 'value' }, 'Data Labels'); };
+        out.push(row('Label Contains', check(has.value, (v) => hold({ value: v }), 'Value'), check(has.pct, (v) => hold({ pct: v }), 'Percentage')));
+      } else if (c.kind !== 'box') out.push(row('Values shown', check(!!s.labels, (v) => this.patchSeries(i, { labels: v || undefined }, 'Data Labels')),
         c.kind === 'scatter' ? check(!!s.labelX, (v) => this.patchSeries(i, { labelX: v || undefined, ...(v ? { labels: true } : {}) }, 'Data Labels'), 'Show x (m/z)') : null));
+      if (s.labels && c.kind !== 'box' && c.kind !== 'histogram') out.push(row('Label Number Format', text(s.labelFmt ?? '', (v) => this.patchSeries(i, { labelFmt: v || undefined }, 'Data Labels'), 'Linked to Source')));
       if (!FITTED.has(c.kind)) { if (c.series.length > 1 && c.kind !== 'pie') out.push(remove()); return; }
       // error bars
       const e = s.errors;

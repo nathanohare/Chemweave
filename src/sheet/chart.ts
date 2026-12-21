@@ -85,8 +85,10 @@ export interface Series {
   labels?: boolean;
   /** Scatter: labels show each point's x value (m/z over a mass spectrum's peaks) in place of y. */
   labelX?: boolean;
-  /** An Excel number format for the labels (unset: the axis's). */
+  /** An Excel number format for the labels (unset: the cells' own, as Excel's Linked to Source, and the axis's where the cells have none). */
   labelFmt?: string;
+  /** Pie charts: what the labels hold, the numbers themselves or both (unset: each slice's percentage). */
+  pieLabels?: 'value' | 'both';
   /**
    * Scatter: draw each point as a line up (or down) from zero, as peaks in a mass spectrum. Saved
    * for Excel as error bars running from each point to zero.
@@ -375,12 +377,12 @@ export const MAX_REF_CELLS = MAX_ROWS;
  * The values of a reference in reading order, leaving out hidden rows and columns unless asked.
  * A union of blocks (see `unionParts`) gives each block's values in turn. At most MAX_REF_CELLS cells are read.
  */
-export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): Value[] | null {
+export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>, /** Told the cell of each value given, in the same order. */ each?: (s: Sheet, row: number, col: number) => void): Value[] | null {
   const parts = unionParts(text);
   if (parts) {
     const out: Value[] = [];
     for (const part of parts) {
-      const got = refValues(wb, part, home, showHidden, leaveOut);
+      const got = refValues(wb, part, home, showHidden, leaveOut, each);
       if (!got) return null;
       for (const v of got) { if (out.length >= MAX_REF_CELLS) break; out.push(v); }
     }
@@ -399,6 +401,7 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
     for (let col = r.c1; col <= c2 && seen < MAX_REF_CELLS; col++, seen++) {
       if (!showHidden && s.hiddenCols.has(col)) continue;
       out.push(s.values.get(keyOf(row, col)) ?? null);
+      each?.(s, row, col);
     }
   }
   return out;
@@ -435,6 +438,8 @@ export interface SeriesData {
   sizes?: number[];
   color: string;
   index: number;
+  /** The number format of the cell each label shows, for labels with none of their own (unset: the cells have none). */
+  fmts?: (string | undefined)[];
 }
 
 const toNum = (v: Value): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
@@ -538,8 +543,13 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
   // (outer labels read for the whole chart, all its series together: MAX_LEVEL_LABELS)
   let budget = MAX_LEVEL_LABELS, chars = 0;
   return chart.series.map((s, i) => {
-    const yv = refValues(wb, s.y, home, chart.showHidden, leaveOut) ?? [];
-    const xv = s.x ? refValues(wb, s.x, home, chart.showHidden, leaveOut) ?? [] : null;
+    // (the number formats of the cells the labels show, for labels linked to their source: c:numFmt's
+    // sourceLinked, ECMA-376 Part 1, 21.2.2)
+    const linked = !!s.labels && !s.labelFmt, fmts: (string | undefined)[] = [];
+    const fmtOf = (sh: Sheet, row: number, col: number): void => { fmts.push(sh.styleAt(row, col)?.numFmt); };
+    const ofX = chart.kind === 'scatter' && !!s.labelX;
+    const yv = refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined) ?? [];
+    const xv = s.x ? refValues(wb, s.x, home, chart.showHidden, leaveOut, linked && ofX ? fmtOf : undefined) ?? [] : null;
     const ys = yv.map(toNum);
     const xs = xv ? xv.map(toNum) : ys.map((_, j) => j + 1);
     const cats = xv ? xv.map(cellLabel) : ys.map((_, j) => String(j + 1));
@@ -554,6 +564,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     // (levels past the budget are kept without their labels, as those past the characters' below)
     const room = Math.floor(budget / per);
     const outer = refs?.slice(0, MAX_OUTER_LEVELS);
+    if (fmts.some((f) => f && !/^general$/i.test(f))) d.fmts = fmts;
     if (outer?.length) budget -= Math.min(room, outer.length) * per;
     // (nor more than MAX_LEVEL_CHARS characters in all: many cells of one long shared text would be
     // written out in full for each when the chart is saved; a level past it kept without its labels, so the

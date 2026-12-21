@@ -2,7 +2,7 @@
 // or EMF picture for documents and slides. Everything is laid out in the chart's own pixels at
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
-import type { Chart, ChartAxis, CategoryPick, SeriesData, MarkerShape } from '../sheet/chart';
+import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
 import { niceTicks, logTicks, chartPalette, isXY, hasLevels, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -388,7 +388,7 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   if (!d) return [];
   const h = histogram(d.ys, chart.bins);
   // (the bins are its categories now: the rows' outer category levels are not theirs)
-  return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined }];
+  return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
 }
 
 /** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
@@ -1073,7 +1073,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     d.ys.forEach((v, j) => {
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
-      const fmt = chart.series[i].labelFmt;
+      const fmt = labelFormat(chart.series[i], d, j);
       const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : stackedLines(chart) ? formatValue(raw[i].ys[j], fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
       const e = endOf(i, j, v);
       if (stackable && bars) {
@@ -1260,7 +1260,7 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
     d.ys.forEach((v, j) => {
       if (!Number.isFinite(v)) return;
       const [x, y] = at(j, v);
-      text(ctx, formatValue(v, chart.series[i].labelFmt ?? chart.y.numFmt).text, x, y - 6, opt(tickFs, { align: 'center', plain: true }));
+      text(ctx, formatValue(v, labelFormat(chart.series[i], d, j) ?? chart.y.numFmt).text, x, y - 6, opt(tickFs, { align: 'center', plain: true }));
     });
   });
   // the scale up the first spoke, and the categories round the outside
@@ -1271,6 +1271,22 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
     text(ctx, c, x, y, opt(tickFs, { plain: true, align: Math.abs(cos) < 0.2 ? 'center' : cos > 0 ? 'left' : 'right' }));
   });
   return { plot, fitLabels: [], fits: [] };
+}
+
+/** The number format of a data label: its own, else that of the cell it shows (Excel's Linked to Source); undefined where neither has one. */
+function labelFormat(s: Series, d: SeriesData, j: number): string | undefined {
+  const cell = d.fmts?.[j];
+  return s.labelFmt ?? (cell && !/^general$/i.test(cell) ? cell : undefined);
+}
+
+/** What a pie's label says: its slice's percentage, its number, or both. */
+function pieLabel(s: Series, d: SeriesData, j: number, share: number): string {
+  const value = () => formatValue(d.ys[j], labelFormat(s, d, j)).text;
+  if (s.pieLabels === 'value') return value();
+  // (a format with a percent sign is the share's; any other would show it as a fraction)
+  if (!s.pieLabels && s.labelFmt?.includes('%')) return formatValue(share, s.labelFmt).text;
+  const pct = `${Math.round(share * 1000) / 10}%`;
+  return s.pieLabels === 'both' ? `${value()}; ${pct}` : pct;
 }
 
 function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: number, family: string, shown?: SeriesData[]): ChartHits {
@@ -1296,7 +1312,7 @@ function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: numb
     if (cat) wedges.push({ shape: 'wedge', cx, cy, r, from: a0, to: a1, pick: [{ level: 0, value: cat }] });
     if (chart.series[0]?.labels) {
       const m = (a0 + a1) / 2;
-      const t = `${Math.round((v / total) * 1000) / 10}%`;
+      const t = pieLabel(chart.series[0], d, j, v / total);
       text(ctx, t, cx + Math.cos(m) * r * 0.65, cy + Math.sin(m) * r * 0.65 + fs * 0.35, { size: fs * 0.92, family, align: 'center', color: '#ffffff', bold: true });
     }
     a0 = a1;

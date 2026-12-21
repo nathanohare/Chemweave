@@ -94,9 +94,11 @@ function richText(text: string, sizePt: number, bold = false, own?: readonly Tit
 
 const titleXml = (text: string | undefined, sizePt: number, bold = false, own?: readonly TitleRun[]) => (text ? `<c:title>${richText(text, sizePt, bold, own)}<c:overlay val="0"/></c:title>` : '');
 
-function numRef(f: string | undefined, values: number[]): string {
-  const pts = values.map((x, i) => (Number.isFinite(x) ? `<c:pt idx="${i}"><c:v>${x}</c:v></c:pt>` : '')).join('');
-  const cache = `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`;
+function numRef(f: string | undefined, values: number[], /** The cells' number formats, where the data has them. */ fmts?: (string | undefined)[]): string {
+  // (one format for the cache and the cells' own beside the points that differ: c:pt's formatCode, ECMA-376 Part 1, 21.2.2)
+  const code = fmts?.find((x) => x) ?? 'General';
+  const pts = values.map((x, i) => (Number.isFinite(x) ? `<c:pt idx="${i}"${fmts && (fmts[i] ?? 'General') !== code ? ` formatCode="${xml(fmts[i] ?? 'General')}"` : ''}><c:v>${x}</c:v></c:pt>` : '')).join('');
+  const cache = `<c:numCache><c:formatCode>${xml(code)}</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`;
   return f ? `<c:numRef><c:f>${xml(ref(f))}</c:f>${cache}</c:numRef>` : `<c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numLit>`;
 }
 
@@ -205,10 +207,10 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const lblFmt = s.labelFmt ? `<c:numFmt formatCode="${xml(s.labelFmt)}" sourceLinked="0"/>` : '';
   // labels of peaks drawn downwards go under them
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
-  const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', !pie && !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie)}${v('showBubbleSize', false)}</c:dLbls>` : '';
+  const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
   const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
   const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble) : '';
-  const xs = d?.xs ?? [], ys = d?.ys ?? [];
+  const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = scatter && s.labelX ? undefined : d?.fmts;
   // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
   // and only where the label is that number: rows of the same label combined (groupSeries) are
   // plotted at 1, 2, ... under labels such as Pd and Ni; outside review of PR #1300)
@@ -216,15 +218,15 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const isNumber = (t: string, x: number) => Number.isFinite(x) && t.trim() !== '' && Math.abs(Number(t) - x) <= 1e-9 * Math.max(1, Math.abs(x));
   const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || isNumber(t, xs[j])) : false;
   // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
-  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, d.cats, d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs) : strRef(s.x, d?.cats ?? [])) : '';
+  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, d.cats, d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs, s.labelX ? d?.fmts : undefined) : strRef(s.x, d?.cats ?? [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
   if (bubble) {
     const sizes = `<c:bubbleSize>${numRef(s.size, d?.sizes ?? ys.map(() => 1))}</c:bubbleSize>`;
-    return `<c:ser>${head}${v('invertIfNegative', false)}${dLbls}${trend}${errs}${cat ? `<c:xVal>${cat}</c:xVal>` : ''}<c:yVal>${numRef(s.y, ys)}</c:yVal>${sizes}${v('bubble3D', false)}</c:ser>`;
+    return `<c:ser>${head}${v('invertIfNegative', false)}${dLbls}${trend}${errs}${cat ? `<c:xVal>${cat}</c:xVal>` : ''}<c:yVal>${numRef(s.y, ys, yFmts)}</c:yVal>${sizes}${v('bubble3D', false)}</c:ser>`;
   }
   const xy = scatter
-    ? `${cat ? `<c:xVal>${cat}</c:xVal>` : ''}<c:yVal>${numRef(s.y, ys)}</c:yVal>${v('smooth', !!s.smooth)}`
-    : `${cat ? `<c:cat>${cat}</c:cat>` : ''}<c:val>${numRef(s.y, ys)}</c:val>${kind === 'line' ? v('smooth', !!s.smooth) : ''}`;
+    ? `${cat ? `<c:xVal>${cat}</c:xVal>` : ''}<c:yVal>${numRef(s.y, ys, yFmts)}</c:yVal>${v('smooth', !!s.smooth)}`
+    : `${cat ? `<c:cat>${cat}</c:cat>` : ''}<c:val>${numRef(s.y, ys, yFmts)}</c:val>${kind === 'line' ? v('smooth', !!s.smooth) : ''}`;
   if (kind === 'column' || kind === 'bar') return `<c:ser>${head}${v('invertIfNegative', false)}${dLbls}${trend}${errs}${xy}</c:ser>`;
   if (kind === 'area') return `<c:ser>${head}${dLbls}${trend}${errs}${xy}</c:ser>`;
   if (pie) return `<c:ser>${head}${dLbls}${xy}</c:ser>`;
@@ -661,7 +663,9 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   if (dl && (bool(dl, 'showVal') || bool(dl, 'showPercent'))) s.labels = true;
   else if (dl && kind === 'scatter' && bool(dl, 'showCatName')) { s.labels = true; s.labelX = true; }
   const lf = kid(dl, 'numFmt');
-  if (s.labels && lf?.getAttribute('sourceLinked') !== '1' && lf?.getAttribute('formatCode') && lf.getAttribute('formatCode') !== 'General') s.labelFmt = lf.getAttribute('formatCode')!;
+  // (a format linked to the source is the cells', chartData; General not linked is a format of the labels' own, kept)
+  if (s.labels && !/^(1|true)$/.test(lf?.getAttribute('sourceLinked') ?? '') && lf?.getAttribute('formatCode')) s.labelFmt = lf.getAttribute('formatCode')!;
+  if (s.labels && kind === 'pie' && bool(dl, 'showVal')) s.pieLabels = bool(dl, 'showPercent') ? 'both' : 'value';
   const tl = kid(ser, 'trendline');
   if (tl && kind !== 'pie') {
     const t = val(tl, 'trendlineType') ?? 'linear';
