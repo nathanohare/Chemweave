@@ -437,6 +437,9 @@ export function findTables(lines: Line[]): Table[] {
   return tables;
 }
 
+/** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r."): RATIO, labelled. */
+const ANY_RATIO = /(?:\bd\.?r\.?\s*[=:]?\s*)?(?:[<>≥≤]\s*)?\d{1,3}(?:\.\d+)?\s*:\s*\d{1,3}(?:\.\d+)?(?:\s*d\.?r\.?(?![a-z]))?/gi;
+
 /** An er labelled as one in a cell ("97:3 er", "er = 97:3"): the prose patterns' own. */
 function labelledEr(text: string): RegExpExecArray | null {
   for (const [k, re] of COMPILED) {
@@ -465,9 +468,11 @@ export function rowFields(cells: Record<string, string>): Values {
       const er = labelled?.groups?.v ?? (whole ? ratio[0] : undefined);
       if (er && !('er' in parsed)) parsed.er = er.replace(/\s+/g, '');
       if (whole) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
-      // (the ee read from what is left once a labelled er is taken out)
+      // (the ee read from what is left once a labelled er is taken out, and any other ratio, such as a
+      // dr beside it: "97:3 er (dr 10:1)" has no ee of 10)
       if (labelled) vv = (vv.slice(0, labelled.index) + vv.slice(labelled.index + labelled[0].length)).trim();
-      if (labelled && !/\d/.test(vv)) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
+      vv = vv.replace(ANY_RATIO, ' ').trim();
+      if (!/\d/.test(vv)) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
     }
     if (['yield', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;

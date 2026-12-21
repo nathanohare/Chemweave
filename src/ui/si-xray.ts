@@ -79,22 +79,37 @@ export class SiXrayPage {
     // (nothing is changed in a project open read-only, not even the section as it is held here)
     if (this.readOnly()) { if (redraw !== 'kept') this.host.redraw(); return false; }
     const data = this.data;
-    const before = Object.fromEntries(Object.keys(change).map((k) => [k, Object.hasOwn(data, k) ? data[k] : undefined]));
+    const keys = Object.keys(change);
+    const now = (k: string): unknown => (Object.hasOwn(data, k) ? data[k] : undefined);
+    // (what is saved of each key, kept while saves overlap: a failed save goes back to it, not to
+    // a value an earlier save still being written set, which may fail too)
+    for (const k of keys) if (!this.saved.has(k)) this.saved.set(k, now(k));
+    this.saving++;
     const set = (to: Json): void => { for (const [k, v] of Object.entries(to)) { if (v === undefined) delete data[k]; else data[k] = v; } };
     set(change);
     const s = this.s;
-    const write = (): Promise<void> => this.host.project.saveSection(s);
+    const write = async (): Promise<void> => {
+      // (the section is written as it is when the save starts: saveSection reads it at once)
+      const wrote = keys.map((k) => [k, now(k)] as const);
+      await this.host.project.saveSection(s);
+      for (const [k, v] of wrote) this.saved.set(k, v);
+    };
     let ok = true;
     try { await (this.host.change ? this.host.change(write) : write()); } catch (e) {
       ok = false;
-      // (as it was, so the page shows what is saved; a key changed again since, by a later change
+      // (as it is saved, so the page shows that; a key changed again since, by a later change
       // still being saved, keeps that one)
-      set(Object.fromEntries(Object.entries(before).filter(([k]) => data[k] === change[k])));
+      set(Object.fromEntries(keys.filter((k) => data[k] === change[k]).map((k) => [k, this.saved.get(k)])));
       this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
+    } finally {
+      if (--this.saving === 0) this.saved.clear();
     }
     if (redraw === true || (!ok && redraw !== 'kept')) this.host.redraw();
     return ok;
   }
+  /** Saves still being written, and what is saved of the keys they change (see save). */
+  private saving = 0;
+  private readonly saved = new Map<string, unknown>();
 
   /** Whether the project is open read-only (said to the person when it is). */
   private readOnly(): boolean {

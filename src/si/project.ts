@@ -109,6 +109,8 @@ export class SiProjectError extends Error {}
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** Whether a line of a Custom section's text places figure or table `id`, read as the text prints it (its id trimmed, after an !align{…}). */
+const placesObject = (line: string, kind: 'figure' | 'table', id: string): boolean => parseMarkup(line)[0][kind] === id;
 
 /** The settings a new project starts with (and that a project missing one of them gets). */
 export function defaultSettings(title: string): Json {
@@ -497,7 +499,7 @@ export class SiProject {
     const notList = refs.ok && refs.data !== undefined && !(Array.isArray(refs.data) && refs.data.every(isObj));
     if (notList) this.warnings.push(`${REFERENCES_FILE} is not a list of references; the reference list is shown empty and is not saved over.`);
     this.references = refs.ok && Array.isArray(refs.data) ? refs.data.filter(isObj) : [];
-    this.refsUnread = !refs.ok || notList;
+    this.refsUnread = !refs.ok ? 'could not be read when the project opened' : notList ? 'is not a list of references' : '';
     const flagText = await this.folder.readText(FLAGS_FILE).catch(() => undefined);
     const flagFile = flagText === undefined ? null : parseFlagFile(flagText);
     this.flagFile = flagFile ?? emptyFlagFile();
@@ -527,7 +529,8 @@ export class SiProject {
       this.warnings.unshift(`This project was saved by a newer version (file format ${this.savedFormat}), so it is open read-only here: saving could lose what that version added.`);
     }
   }
-  private refsUnread = false;
+  /** Why references.json is not saved over ('' when it is read): as said when the project opened. */
+  private refsUnread = '';
 
   private async loadSections(tree: unknown[], files: string[]): Promise<SiSection[]> {
     const found = new Map<string, SiSection>();
@@ -965,7 +968,7 @@ export class SiProject {
 
   async saveReferences(): Promise<void> {
     this.checkWritable();
-    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} could not be read when the project opened, so it is not saved over. Repair it, then reopen the project.`);
+    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`);
     await this.writeJson(REFERENCES_FILE, this.references);
   }
 
@@ -1544,8 +1547,7 @@ export class SiProject {
 
   /** How many paragraphs of a Custom section's text place a figure or table (two or more for a paragraph copied). */
   async textObjectUses(s: SiSection, kind: 'figure' | 'table', id: string): Promise<number> {
-    const mark = `!${kind}{${id}}`;
-    return (await this.readSectionText(s)).split('\n').filter((l) => l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark)).length;
+    return (await this.readSectionText(s)).split('\n').filter((l) => placesObject(l, kind, id)).length;
   }
 
   /**
@@ -1559,12 +1561,11 @@ export class SiProject {
     this.checkThere(s, s.name);
     const text = await this.readSectionText(s);
     const lines = text.split('\n');
-    const mark = `!${kind}{${id}}`;
-    const at = lines.findIndex((l) => l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark));
+    const at = lines.findIndex((l) => placesObject(l, kind, id));
     const line = at >= 0 ? lines[at] : '';
     // (a paragraph copied, so the figure or table shows in two places: only this use goes, and its
     // record and file stay for the other)
-    if (at >= 0 && lines.some((l, i) => i !== at && l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark))) {
+    if (at >= 0 && lines.some((l, i) => i !== at && placesObject(l, kind, id))) {
       lines.splice(at, 1);
       await this.writeSectionText(s, lines.join('\n'));
       return;
@@ -2505,7 +2506,7 @@ export class SiProject {
   /** Add a reference (from My Library, or typed): it gets an id of its own; one already there with the same DOI is used instead. */
   async addReference(ref: Json): Promise<string> {
     this.checkWritable();
-    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} could not be read when the project opened, so it is not saved over. Repair it, then reopen the project.`);
+    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`);
     const doi = str(ref.doi).trim().toLowerCase();
     const same = doi ? this.references.find((r) => str(r.doi).trim().toLowerCase() === doi) : undefined;
     if (same) return str(same.id);

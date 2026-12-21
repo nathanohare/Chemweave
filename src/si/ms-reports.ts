@@ -654,6 +654,12 @@ const ASDF_CHARS = /[@A-DF-Ia-df-i%J-Rj-rS-Zs]/;
 
 const signed = (first: number, digits: string): number => Number(`${Math.abs(first)}${digits}`) * (first < 0 ? -1 : 1);
 
+/** A JCAMP-DX line up to its "$$" comment (indexOf, not split: a line of many "$$" makes no list of them). */
+function beforeComment(line: string): string {
+  const at = line.indexOf('$$');
+  return at < 0 ? line : line.slice(0, at);
+}
+
 /** One line of JCAMP-DX XYDATA in AFFN or ASDF form: its numbers (X first), and whether it ended in DIF form (the next line's first Y is then a check value). */
 export function decodeAsdfLine(line: string): [number[], boolean] {
   const values: number[] = [];
@@ -719,7 +725,7 @@ export function readJcamp(text: string): ReportData {
     if (s.startsWith('##')) {
       const eq = s.indexOf('=');
       const label = (eq >= 0 ? s.slice(2, eq) : s.slice(2)).trim().toUpperCase();
-      const value = (eq >= 0 ? s.slice(eq + 1) : '').split('$$')[0].trim();
+      const value = beforeComment(eq >= 0 ? s.slice(eq + 1) : '').trim();
       if (['PEAK TABLE', 'XYPOINTS', 'DATA TABLE', 'XYDATA', 'END', 'PAGE', 'TITLE'].includes(label)) finish();
       const compact = value.toUpperCase().replace(/ /g, '');
       if (label === 'PEAK TABLE' || label === 'XYPOINTS' || (label === 'DATA TABLE' && compact.includes('XY..XY'))) mode = 'pairs';
@@ -731,7 +737,7 @@ export function readJcamp(text: string): ReportData {
       continue;
     }
     // (a comment after the data on a line, "$$ …", is not data)
-    const data = s.split('$$')[0].trim();
+    const data = beforeComment(s).trim();
     if (mode === 'pairs') append(rows, numbersIn(data));
     else if (mode === 'xydata' && data) {
       const [values, endsDif] = ASDF_CHARS.test(data) ? decodeAsdfLine(data) : [numbersIn(data), false];
