@@ -31,6 +31,7 @@ import { fp } from './pyrepr';
 import { allBoxes } from './scheme-edit';
 import { compoundsOf, printedName, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
 import { oneSpace } from '../text/space-runs';
+import { withoutBom } from '../text/bom';
 
 export const MANUSCRIPT_DIR = 'manuscript';
 export const CACHE_FILE = 'check.json';
@@ -306,7 +307,7 @@ async function loadDismissed(p: SiProject): Promise<Json | null> {
   const text = await p.folder.readText(join(MANUSCRIPT_DIR, DISMISSED_FILE));
   if (text === null) return {};
   try {
-    const v = parsePyJson(text.replace(/^﻿/, ''));
+    const v = parsePyJson(withoutBom(text));
     return isObj(v) ? v : null;
   } catch { return null; }
 }

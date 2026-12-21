@@ -452,6 +452,7 @@ const pickTemplate = later(() => import('./ui/template-gallery'), 'pickTemplate'
 const askEnergy = later(() => import('./ui/energy-dialog'), 'askEnergy');
 import type { EnergyStructureHooks } from './ui/energy-dialog';
 import { dragPress } from './ui/drag-press';
+import { withoutBom } from './text/bom';
 
 /** The kind of tab last brought to the front (null: none yet): a new mode fades in (enterTab). */
 let enteredMode: Tab['mode'] | null = null;
@@ -8719,7 +8720,7 @@ async function clipboardObject(): Promise<{ embed: Embedded; picture: { bytes: U
 async function pickReferenceFile(): Promise<{ name: string; text: string } | null> {
   const f = await openBytesDialog('BibTeX or RIS references', [], ['bib', 'ris', 'txt']);
   if (!f) return null;
-  return { name: f.name, text: new TextDecoder().decode(f.bytes).replace(/^\uFEFF/, '') };
+  return { name: f.name, text: withoutBom(new TextDecoder().decode(f.bytes)) };
 }
 
 // ---------------------------------------------------------------- your library (compounds and references)

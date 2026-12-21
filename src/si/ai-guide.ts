@@ -10,6 +10,7 @@
 //   fingerprint of the rest, so a note someone changed (or wrote) is never replaced.
 
 import type { SiProject } from './project';
+import { withoutBom } from '../text/bom';
 
 export const AI_NOTES_FILE = 'AGENTS.md';
 /** Where the guide is on the web (the page AI assistants are pointed at). */
@@ -85,7 +86,7 @@ export type AiNotesResult = 'written' | 'updated' | 'same' | 'kept';
 /** What writing the note to a project with `existing` as its AGENTS.md (null: none) would do. */
 export function aiNotesAction(existing: string | null, notes: string): AiNotesResult {
   if (existing === null) return 'written';
-  const text = existing.replace(/\r\n/g, '\n').replace(/^\uFEFF/, '');
+  const text = withoutBom(existing.replace(/\r\n/g, '\n'));
   if (text === notes) return 'same';
   // (Chemweave's, unchanged since it was written: its first line's fingerprint is the rest's)
   const nl = text.indexOf('\n');
