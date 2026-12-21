@@ -1,5 +1,5 @@
 Fixed: Document: in No Markup, captions, citations and the bibliography are numbered without the ones deleted with Track Changes: on the page, in copied text, in the lists to choose from, and in the Word or RTF file saved from it. Live Zotero citations keep Zotero's numbers.
-Fixed: Document: with Track Changes on, the subscripts, superscripts and italics put in by chemistry corrections (Spelling & Grammar), Italicize Stereodescriptors and Raise Charge Digits are tracked, so they can be rejected.
+Fixed: Document: with Track Changes on, the subscripts, superscripts and italics put in by chemistry corrections (Spelling & Grammar), Stereodescriptors in Italics and Raise Charge Digits are tracked, so they can be rejected.
 Fixed: Document: Combine keeps the formatting changes a reviewer tracked, in the text, table cells, notes and text boxes, also on words the original has a tracked formatting change on.
 Fixed: Document: after Compare or Combine, a cross-reference to a caption number that was replaced still finds its caption when all changes are accepted or rejected, also one in a table cell, note or text box.
 Fixed: Document: a Zotero citation that names its item without the item's details no longer blanks the title, authors and year of the reference it is linked to.
