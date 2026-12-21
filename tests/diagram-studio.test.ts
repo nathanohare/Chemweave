@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Doc, type Contents } from '../src/model';
 import { recordPicture, pictureSvg } from '../src/render/picture';
 import {
-  DIAGRAM_CATEGORIES, DIAGRAM_LAYOUTS, diagramParts, newDiagram, renderDiagramDoc, type DiagramData,
+  DIAGRAM_CATEGORIES, DIAGRAM_LAYOUTS, diagramParts, heldLines, newDiagram, renderDiagramDoc, type DiagramData,
 } from '../src/design/diagrams';
 import {
   fromRows, mirrorDiagramRows, moveDiagramBlock, rowDate, rowFlowKind, rowIcon, rowLane, rowsOf,
@@ -163,7 +163,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
     expect(asTerm.label).toBe('Facility: Start');
 
     const geos = diagramParts(newDiagram('swimlane', `${asTerm.label}\n${backStep.label}\n${asDec.label}`))
-      .shapes.filter((s) => s.name)
+      .shapes.filter((s) => heldLines(s))
       .map((s) => s.geo);
     expect(geos).toEqual(['fcTerminator', 'roundRect', 'fcDecision']);
   });

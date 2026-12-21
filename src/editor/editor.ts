@@ -87,7 +87,7 @@ import { followDrawn } from '../design/dsplit';
 import { drawEyeMark, newmanCentre, newmanFrameOf, putMark, putNewman, refitNewman, type NewmanData } from '../design/newman';
 import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../design/torsion';
 import {
-  applyDiagramStructures, diagramContents, diagramFrameOf, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
+  applyDiagramStructures, diagramContents, diagramFrameOf, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
 import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
@@ -2252,7 +2252,7 @@ export class Editor {
     const smart = h && (h.kind === 'arrow' || h.kind === 'shape') ? diagramFrameOf(this.doc, h.kind, h.id) : null;
     if (smart !== null) {
       const part = h!.kind === 'shape' && h!.id !== smart ? this.doc.shapes.get(h!.id) : undefined;
-      if (part?.kind === 'geo' && heldLines(part)) { this.sel = emptySel(); this.sel.shapes.add(part.id); this.editGeoText(part.id, p); return; }
+      if (part?.kind === 'geo' && (heldLines(part) || heldLane(part))) { this.sel = emptySel(); this.sel.shapes.add(part.id); this.editGeoText(part.id, p); return; }
       this.selectOnly({ kind: 'shape', id: smart });
       this.onDiagram(smart);
       return;
