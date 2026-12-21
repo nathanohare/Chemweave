@@ -195,12 +195,12 @@ describe('Import Structures from PDF: a page that fails', () => {
 
 describe('Peptide from a FASTA record', () => {
   const codes = (text: string) => parsePeptide(text).residues.map((r) => r.code).join('');
-  it('short lines under a > line are one-letter codes, though they spell three-letter ones', () => {
+  it('short lines of capitals in a record are one-letter codes, though they spell three-letter ones', () => {
     // one-letter codes: IUPAC-IUB, Eur. J. Biochem. 1984, 138, 9
     expect(codes('>made up\nALA\nGLY\n')).toBe('ALAGLY');
     expect(codes('>made up\nALA\n')).toBe('ALA');
   });
-  it('the same lines with no > line, or typed Ala, are three-letter codes', () => {
+  it('the same lines with no header line, or typed Ala, are three-letter codes', () => {
     expect(codes('ALA\nGLY')).toBe('AG');
     expect(codes('>made up\nAla-Gly')).toBe('AG');
   });

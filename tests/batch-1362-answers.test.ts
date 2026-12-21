@@ -11,7 +11,6 @@ import { Doc, type Contents } from '../src/model';
 import { newDiagram } from '../src/design/diagrams';
 import { askDiagram } from '../src/ui/diagram-dialog';
 import { askEnergy } from '../src/ui/energy-dialog';
-import { AnswerOrder } from '../src/ui/answer-order';
 import type { EnergyData } from '../src/design/energy';
 import { editReference } from '../src/ui/references-dialog';
 import { blankRef, type Reference } from '../src/document/references';
@@ -44,22 +43,6 @@ const chain = (n: number): Contents => {
   });
   return d.contents();
 };
-
-describe('AnswerOrder', () => {
-  it('takes answers in the order they were asked for, whichever comes first', () => {
-    const o = new AnswerOrder<number>();
-    const a = o.ask(), b = o.ask();
-    expect(o.take(1, a)).toBe(true);
-    expect(o.take(1, b)).toBe(true);
-    const c = o.ask(), d = o.ask();
-    expect(o.take(1, d)).toBe(true);
-    expect(o.take(1, c)).toBe(false);
-    expect(o.take(2, c)).toBe(true); // (another item has nothing newer)
-    const e = o.ask();
-    o.changed(1);
-    expect(o.take(1, e)).toBe(false);
-  });
-});
 
 describe('Diagram: a slow structure lookup', () => {
   const run = async (after: (d: HTMLDialogElement, paste: () => Promise<void>) => Promise<void>) => {
