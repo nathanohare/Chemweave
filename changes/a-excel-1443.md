@@ -1,0 +1,4 @@
+Fixed: Spreadsheet: opening an Excel combo chart whose columns or lines are stacked now says the stacking isn't shown here (they are drawn side by side), instead of dropping it without a word.
+Fixed: Spreadsheet: a dashboard's chart renamed in Excel's Selection Pane stays the dashboard's own on opening, instead of being copied to the sheet beside it; and a chart made in Excel under a dashboard chart's name that charts other cells is kept on that sheet, instead of being dropped.
+Fixed: Spreadsheet: a chemistry formula over a block of rows with relative ends, sorted to another row in Excel, now takes its rows with it as Excel's sort does.
+Under the hood: tests for a block of rows with both its ends deleted in Excel, and for the message about a chart's data workbook over 32 MB in PowerPoint and Word files, now opening real files instead of reading source text.

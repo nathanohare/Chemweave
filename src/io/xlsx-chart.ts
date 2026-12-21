@@ -780,6 +780,9 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const comboable = (g: Element) => g.localName === 'lineChart' || (g.localName === 'barChart' && val(g, 'barDir') !== 'bar');
   if (found.length > 1 && found.every(comboable) && (new Set(found.map((g) => g.localName)).size > 1 || found.some(isRight))) kind = 'combo';
   const lost = new Set<string>();
+  // (a combo chart's columns and lines are drawn side by side and saved unstacked: a stacked group of Excel's
+  // is said on opening, not lost without a word)
+  if (kind === 'combo' && found.some((g) => /^(stacked|percentStacked)$/.test(val(g, 'grouping') ?? ''))) lost.add('stacking of columns or lines in combo charts (drawn side by side)');
   // (a category axis set to show its labels in one level only: no outer levels, c:noMultiLvlLbl)
   const noLevels = catAxes.some((a) => bool(a, 'noMultiLvlLbl'));
   const series = kind === 'combo'

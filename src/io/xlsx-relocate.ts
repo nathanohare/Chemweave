@@ -108,6 +108,8 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
       if (!onSheet(r, sheet) || r.broken) continue;
       if (r.b && r.kind !== 'cols') for (const c of [r.a, r.b]) if (!c.absRow) rel.add(c.row);
       if (cellRow !== undefined && !r.b && r.kind !== 'cols' && !r.a.absRow) single.push([cellRow, r.a.row]);
+      // (a block's relative ends with the formula's own row, so a cell a sort moved in Excel is told from one left in place, restoreSheet's `sorted`)
+      if (cellRow !== undefined && r.b && r.kind !== 'cols') for (const c of [r.a, r.b]) if (!c.absRow) single.push([cellRow, c.row]);
       for (const c of [r.a, r.b]) {
         if (!c) continue;
         cols.add(c.col);
@@ -335,7 +337,13 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
    * it, not with the formula's own cell (rows taken out between the two move only one of them); with the cell when
    * the name doesn't list it.
    */
-  cells = false): string | null {
+  cells = false,
+  /**
+   * A chemistry formula in a cell whose own row the grid's name lists but not where the cell is now: a sort in Excel moved
+   * it, and a sort takes the formula's relative rows with it. Its blocks' relative ends then go with the formula's own cell
+   * too (as its single cells do, `cells` being false then), not where the name lists their rows.
+   */
+  sorted = false): string | null {
   if (m === STILL && from.row === to.row && from.col === to.col) return text;
   let lost = false;
   const out = mapRefs(text, (r) => {
@@ -349,7 +357,7 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // or taken out between the two cells would make it too long or too short, and the formula's cell staying put says
     // nothing of rows taken out above its end. Its end is where the grid's name lists its row, else not known
     // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
-    const listedEnds = here && !whole && !!r.b && !!o.rowListed && (!r.a.absRow || !r.b.absRow);
+    const listedEnds = !sorted && here && !whole && !!r.b && !!o.rowListed && (!r.a.absRow || !r.b.absRow);
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
     // (`listed`: only as the grid's name lists it, nothing guessed, for the places looked through to find what is left of a block)
     const rowNow = (c: CellRef, i: number, listed = false): number | null => {
@@ -705,7 +713,9 @@ export function restoreSheet(
       // above the formula moves the formula's cell but not a row the name doesn't list)
       const own = m.rowListed ? m.rowListed(x.r) : m.row(x.r);
       const placed = own !== undefined && own === p.r && m.col(x.c) === p.c;
-      const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed);
+      // (its blocks' relative ends too, once the name says where its own row went and the cell isn't there: a sort moved it)
+      const sorted = own !== undefined && own !== null && !placed;
+      const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed, sorted);
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
       // the array it spilled was saved as values: the formula fills those cells again

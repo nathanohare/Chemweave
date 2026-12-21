@@ -45,7 +45,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun, type Series } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
@@ -615,6 +615,8 @@ export interface ModelSheet {
   dashboard?: Dashboard;
   /** The stand-in's cells and the values they were saved with, to tell cells added or changed in Excel. */
   standIn?: [number, Wrote][];
+  /** The stand-in's charts as Excel was given them, to tell them from charts added in Excel (by their data, not only their names). */
+  tileCharts?: Chart[];
   /** Data tables and PivotTables as this program holds them (with their ids, which charts point at). */
   dataTables?: DataTable[];
   pivots?: PivotTable[];
@@ -1053,6 +1055,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     if (own.dashboard) ms.dashboard = own.dashboard;
     const standWrote: [number, Wrote][] | null = standIn ? [] : null;
     if (standWrote) ms.standIn = standWrote;
+    if (standIn?.sheet.charts.length) ms.tileCharts = standIn.sheet.charts.map(({ file: _file, ...c }) => c);
     if (s.dataTables.length) ms.dataTables = s.dataTables;
     if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots;
     // a data table's TABLE() formula sits on its first result cell
@@ -2855,10 +2858,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!mine || dupId) foreignCharts.push(made);
         }
         // (on a dashboard's stand-in, the charts added in Excel: they go to the sheet beside it, with the cells they read)
-        if (ms?.dashboard) {
-          const own = new Set(ms.dashboard.tiles.flatMap((t) => (t.kind === 'chart' ? [`Chart ${t.chart.id}`] : [])));
-          dashCharts.set(s, charts.filter((c) => !own.has(frameNames.get(c) ?? '')));
-        }
+        if (ms?.dashboard) dashCharts.set(s, addedToStandIn(ms, charts, frameNames, excelFitKind));
         if (charts.length) s.setCharts(charts);
       }
       // a dashboard: the stand-in Excel was given goes, and the dashboard comes back
@@ -3169,6 +3169,38 @@ const stableText = (v: unknown): string => {
   }
   return JSON.stringify(v) ?? 'null';
 };
+
+/** The most series a stand-in chart kept in the saved model is looked at with (a chart of more was not written here). */
+const MAX_STAND_IN_SERIES = 1000;
+
+/**
+ * The charts on a dashboard's stand-in that Excel added (not the stand-in's own, made for its tiles' charts). One of its own
+ * is the frame named for its tile's chart that charts the same cells as the stand-in was given, else (renamed in Excel's
+ * Selection Pane) one charting the same cells as a stand-in chart no other frame is; each stand-in chart is claimed once,
+ * so a copy made in Excel is an added one. A file saved before the stand-in's charts were kept goes by the names only.
+ */
+function addedToStandIn(ms: ModelSheet, charts: Chart[], names: Map<Chart, string>, fitOf: (f: Series['fit']) => string): Chart[] {
+  const tiles = ms.dashboard!.tiles.flatMap((t) => (t.kind === 'chart' ? [t.chart.id] : []));
+  // (only charts as this program writes them: a damaged or made-up one is not compared, its tile's chart then known by its name
+  // only, as in an older file, and can't stop the file opening)
+  const str = (t: unknown) => t === undefined || typeof t === 'string';
+  const fine = (k: Chart) => !!k && typeof k === 'object' && typeof k.kind === 'string' && Array.isArray(k.series) && k.series.length <= MAX_STAND_IN_SERIES
+    && k.series.every((x) => !!x && typeof x === 'object' && str(x.y) && str(x.x) && str(x.size) && str(x.xLevels) && (x.fit === undefined || (!!x.fit && typeof x.fit === 'object')));
+  const kept = Array.isArray(ms.tileCharts) ? ms.tileCharts.slice(0, tiles.length).filter(fine) : [];
+  // each tile's chart by its frame's name, with the stand-in chart it was given (null: not known)
+  const left = new Map<string, Chart | null>(tiles.map((id) => [`Chart ${id}`, kept.find((k) => k.id === id) ?? null]));
+  const ours = new Set<Chart>();
+  for (const c of charts) {
+    const name = names.get(c) ?? '', k = left.get(name);
+    if (k === null || (k && sameChartData(k, c, fitOf))) { ours.add(c); left.delete(name); }
+  }
+  for (const c of charts) {
+    if (ours.has(c)) continue;
+    const hit = [...left].find(([, k]) => !!k && sameChartData(k, c, fitOf));
+    if (hit) { ours.add(c); left.delete(hit[0]); }
+  }
+  return charts.filter((c) => !ours.has(c));
+}
 
 /** A chart's print, to tell whether it was changed here: all of it but where it sits, its size and its alt text (which its part doesn't hold). */
 function keptChartPrint(c: Chart): string {
