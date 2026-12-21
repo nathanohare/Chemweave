@@ -233,8 +233,9 @@ function deepGroupShapes(group: Element): DeepShape[] {
   return out;
 }
 const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
+const PH_PIC_FILL_WARNING = 'Picture fills in placeholders were left out.';
 const CELL_PIC_FILL_WARNING = 'Picture fills in table cells were left out.';
-const CELL_FILL_WARNING = 'Gradient and pattern fills in table cells came in as no fill.';
+const CELL_FILL_WARNING = 'Gradient and pattern fills in table cells were left out.';
 
 /** DrawingML's fills (ECMA-376 Part 1, 20.1.8: EG_FillProperties). */
 const FILL_KINDS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill']);
@@ -970,8 +971,20 @@ class Reader {
   }
 
   /** The text of a shape as plain text (paragraphs on lines of their own). */
-  private plain(sp: Element): string {
-    return paragraphsOf(kid(sp, 'txBody')).map((p) => unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br').map((k) => (k.localName === 'br' ? '\n' : runText(k))).join('')).join('\n');
+  private plain(sp: Element, raw = false): string {
+    return paragraphsOf(kid(sp, 'txBody')).map((p) => unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br').map((k) => (k.localName === 'br' ? '\n' : raw ? kid(k, 't')?.textContent ?? '' : runText(k))).join('')).join('\n');
+  }
+
+  /**
+   * A shape's text to match against the text its tag saved: as PowerPoint shows it, or as it is
+   * written where that is what was saved (a file from before _x000B_ in a run was read as a line
+   * break, whose text typed with one saved it as written).
+   */
+  private plainAs(sp: Element, saved: unknown): string {
+    const now = this.plain(sp);
+    if (now === saved || typeof saved !== 'string') return now;
+    const raw = this.plain(sp, true);
+    return raw === saved ? raw : now;
   }
 
   // ---------------------------------------------------------------- the template's artwork
@@ -1252,13 +1265,16 @@ class Reader {
    */
   private slideOrWhatWasRead(path: string): PptxSlide {
     const doc = new Doc();
-    // (what the slide adds to the ChemDraw objects and structure pictures kept, taken back if it fails)
-    const oleBefore = new Set(this.oleKept.keys());
-    const picBefore = new Map(this.picKept), ambiguousBefore = new Set(this.picAmbiguous);
+    // (the ChemDraw objects kept so far: those the slide adds, only ever after these, are taken back if it fails;
+    // the structure pictures it adds are taken back by slide() itself)
+    const olesBefore = this.oleKept.size;
+    // (one of the reader's own refusals: the file is refused, never read in part)
+    const refused = (e: unknown) => !(e instanceof Error) || e instanceof PartRefused || e instanceof PackageError;
     try {
       return this.slide(path, doc);
     } catch (e) {
-      if (!(e instanceof Error) || e instanceof PartRefused || e instanceof PackageError) throw e;
+      if (refused(e)) throw e;
+      const targets = this.spidTargets;
       // (what reading one slide sets for the time being, back as it is between slides)
       this.clrMap = { ...this.masterClrMap };
       this.spidTargets = null;
@@ -1269,36 +1285,60 @@ class Reader {
       this.zoomBack = null;
       this.zoomSummary = false;
       this.picPending.splice(0);
-      for (const id of [...this.oleKept.keys()]) if (!oleBefore.has(id)) this.oleKept.delete(id);
-      this.picKept = picBefore;
-      this.picAmbiguous = ambiguousBefore;
-      // its layout, background, Hide Slide and transition, each read on its own, so one that can't be read costs only itself
+      let n = 0;
+      for (const id of [...this.oleKept.keys()]) if (n++ >= olesBefore) this.oleKept.delete(id);
+      // (a slide not read whole is not one whose canvas settings can be told to be as saved)
+      this.partsRead[this.slideAt] = null;
+      // the rest of what slide() reads, each part on its own, so one that can't be read costs only itself (and is named)
       const lost: string[] = [];
       const tryRead = <T>(what: string | null, read: () => T): T | undefined => {
-        try { return read(); } catch { if (what) lost.push(what); return undefined; }
+        try { return read(); } catch (x) { if (refused(x)) throw x; if (what) lost.push(what); return undefined; }
       };
       const s = tryRead(null, () => this.part(path));
       const layout = tryRead(null, () => this.part(this.r.relOfType(path, REL.slideLayout))) ?? null;
       const root = s?.doc.documentElement;
       const tags = tryRead(null, () => (s ? this.tagsOf(path, kid(root!, 'cSld')) : {})) ?? {};
+      // (the steps that finish the slide's things, those that had not run: a step that failed part way is not run again)
+      if (s) {
+        doc.bulk(() => {
+          for (const [step, what, run] of this.finishSteps(doc, tags)) {
+            if (this.stepsDone.has(step)) continue;
+            if (this.stepsBegun.has(step)) { if (what) lost.push(what); continue; }
+            tryRead(what, run);
+          }
+        });
+      }
       const blank: LayoutId = hasLayout(this.masterOut, 'blank') ? 'blank' : 'title-content';
       const id = tryRead('layout', () => (tags[TAG.layout] as LayoutId | undefined) ?? this.artLayout(layout, this.layoutId(layout, doc)));
+      if (layout && id && !this.layoutOf.has(layout.path)) this.layoutOf.set(layout.path, id);
       const lay: LayoutId = !id ? blank : hasLayout(this.masterOut, id) ? id : 'title-content';
       const shows = s ? tryRead('background', () => this.slideShows(s, layout, lay)) ?? {} : {};
       this.clrMap = { ...this.masterClrMap };
       const flags = root ? this.slideFlags(root) : {};
-      const transition = root ? tryRead('transition', () => readTransition(root, (w) => this.warnings.add(w))) : undefined;
+      const warn = (w: string) => this.warnings.add(w);
+      const transition = root ? tryRead('transition', () => readTransition(root, warn)) : undefined;
+      // its animations, of the things that were read
+      let anims: Anim[] = [];
+      if (root && kids(root, 'timing').length) {
+        if (targets) anims = tryRead('animations', () => readTiming(root, (spid) => targets.get(spid) ?? null, warn)) ?? [];
+        else lost.push('animations');
+      }
+      const comments = tryRead('comments', () => this.comments(path)) ?? [];
+      const hf = s ? tryRead('header and footer', () => this.slideHF(s, tags, lay)) : undefined;
+      const refs = this.slideRefs(tags);
       // (a slide saved here: its things given back the ids they were saved with, when that can be done)
       const ours = tags[TAG.layout] !== undefined;
       const back = ours ? tryRead(null, () => savedIdsBack(doc, this.savedIds)) ?? null : null;
       const contents = (back && tryRead(null, () => followIds(doc.contents(), back))) || doc.contents();
-      this.warnings.add(`Part of slide ${this.slideAt + 1} could not be read; the rest of it came in${lost.length ? `, but not its ${lost.length > 1 ? `${lost.slice(0, -1).join(', ')} or ${lost[lost.length - 1]}` : lost[0]}` : ''}.`);
+      const animsOut = back && anims.length ? tryRead(null, () => followIds(anims, back)) ?? [] : anims;
       // (and its notes, when they can be read)
-      let notes: ReturnType<Reader['notes']> = { notes: '' };
-      try { notes = this.notes(path); } catch { /* none */ }
+      const notes = tryRead('notes', () => this.notes(path)) ?? { notes: '' };
+      const names = [...new Set(lost)];
+      this.warnings.add(`Part of slide ${this.slideAt + 1} could not be read; what was read of it came in${names.length ? `, but not its ${names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0]}` : ''}.`);
       return {
-        layout: lay, contents, ...notes, ...shows, ...flags,
+        ...refs, layout: lay, contents, ...notes, ...shows, ...flags,
         ...(transition && (transition.kind !== 'none' || transition.advanceAfter) ? { transition } : {}),
+        ...(animsOut.length ? { anims: animsOut } : {}), ...(comments.length ? { comments } : {}), ...(hf ? { hf } : {}),
       };
     }
   }
@@ -1323,6 +1363,40 @@ class Reader {
     // Hide Slide: PowerPoint's show="0"
     const hidden = /^(0|false)$/.test(root.getAttribute('show') ?? '');
     return { ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}) };
+  }
+
+  /** The finishing steps begun and done on the slide being read (so one read again after a failure runs each once at most). */
+  private stepsBegun = new Set<string>();
+  private stepsDone = new Set<string>();
+
+  /**
+   * What a slide's things are finished with once its tree is read, in order: each with its name, what
+   * a note calls it when it can't be done (null: nothing the note need name), and the step.
+   */
+  private finishSteps(doc: Doc, tags: Record<string, string>): [string, string | null, () => void][] {
+    return [
+      // (each structure's enhanced stereo groups numbered apart from those of the others: &1 of one is not &1 of another)
+      ['stereo', 'stereo groups', () => this.resolveStereoGroups(doc)],
+      ['groups', null, () => groupsNumbered(doc)],
+      ['ownGroups', null, () => ownGroupsAlone(doc, this.ownGroups)],
+      ['tables', 'tables', () => this.placeTables(doc)],
+      // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
+      ['stack', null, () => this.stackAsPlaced(doc)],
+      // a scheme saved over several pictures (a Smart Scheme built step by step, each step a
+      // picture): its steps are joined up again, and its frame finds what it surrounds
+      ['steps', null, () => { if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]); }],
+      // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
+      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds); }],
+      // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
+      // text at its layout's sizes, as it was read)
+      ['frames', null, () => fillFrameMembers(doc, this.slideMeasure(doc))],
+    ];
+  }
+
+  /** The references a slide's lines show (the lines themselves are made again from them). */
+  private slideRefs(tags: Record<string, string>): SlideRefs {
+    if (!tags[TAG.slideRefs]) return {};
+    try { return cleanSlideRefs(JSON.parse(tags[TAG.slideRefs])); } catch { return {}; }
   }
 
   private slide(path: string, doc: Doc): PptxSlide {
@@ -1361,22 +1435,11 @@ class Reader {
     this.placed = [];
     this.tableSeq.clear();
     this.ownGroups = [];
+    this.stepsBegun.clear();
+    this.stepsDone.clear();
     doc.bulk(() => {
       this.tree(s, layout, s.tree, IDENTITY, doc);
-      this.resolveStereoGroups(doc);
-      groupsNumbered(doc);
-      ownGroupsAlone(doc, this.ownGroups);
-      this.placeTables(doc);
-      // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
-      this.stackAsPlaced(doc);
-      // a scheme saved over several pictures (a Smart Scheme built step by step, each step a
-      // picture): its steps are joined up again, and its frame finds what it surrounds
-      if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]);
-      // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
-      if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds);
-      // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
-      // text at its layout's sizes, as it was read)
-      fillFrameMembers(doc, this.slideMeasure(doc));
+      for (const [step, , run] of this.finishSteps(doc, tags)) { this.stepsBegun.add(step); run(); this.stepsDone.add(step); }
     });
     const id = (tags[TAG.layout] as LayoutId | undefined) ?? this.artLayout(layout, this.layoutId(layout, doc));
     if (layout && !this.layoutOf.has(layout.path)) this.layoutOf.set(layout.path, id);
@@ -1404,6 +1467,59 @@ class Reader {
     const comments = this.comments(path);
     const lay: LayoutId = hasLayout(this.masterOut, id) ? id : 'title-content';
     const { background, hideGraphics, hidden } = { ...this.slideShows(s, layout, lay), ...this.slideFlags(root) };
+    const hf = this.slideHF(s, tags, lay);
+    // a canvas slide saved here
+    const canvas = readCanvasTag(tags[TAG.canvas]);
+    // its keyframe moves (which PowerPoint can't hold) back among its animations
+    if (canvas) anims = withCameraMoves(anims, tags[TAG.canvas]);
+    // Turn in 3-D (written for PowerPoint as a Spin of next to nothing): its views back
+    if (tags[TAG.turn3d]) anims = withTurns(anims, tags[TAG.turn3d]);
+    const refs = this.slideRefs(tags);
+    // what its ChemDraw objects read as, with the slide finished
+    for (const [id, k] of this.oleKept) if (!k.print) Object.assign(k, olePrint(doc, oleItems(doc, id)));
+    // (with the slide read, its things' ids for good: those saved, then new ones)
+    const back = ours ? savedIdsBack(doc, this.savedIds) : null;
+    const out: PptxSlide = {
+      ...refs,
+      layout: lay, contents: back ? followIds(doc.contents(), back) : doc.contents(), ...this.notes(path),
+      ...(background ? { background } : {}), ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}), ...(hf ? { hf } : {}),
+      ...(transition && (transition.kind !== 'none' || transition.advanceAfter) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
+      ...(comments.length ? { comments } : {}), ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
+    };
+    // and its structure pictures, by what they show, last of all (so a slide that fails before
+    // this adds none; one that fails in it takes back what it added)
+    const undo: (() => void)[] = [];
+    try {
+      for (const p of this.picPending.splice(0)) {
+        const sel = {
+          atoms: new Set([...p.sel.atoms].filter((id) => doc.atoms.has(id))), bonds: new Set([...p.sel.bonds].filter((id) => doc.bonds.has(id))),
+          captions: new Set([...p.sel.captions].filter((id) => doc.captions.has(id))), arrows: new Set([...p.sel.arrows].filter((id) => doc.arrows.has(id))), shapes: new Set([...p.sel.shapes].filter((id) => doc.shapes.has(id))),
+        };
+        const got = picturePrint(doc, sel);
+        // the same print for pictures that differ (the same structure drawn twice, each with its own
+        // picture): which one a structure of that print had can't be told, so none is kept for it
+        // and every such structure is drawn afresh, never with another one's picture
+        const was = this.picKept.get(got.print);
+        if (this.picAmbiguous.has(got.print)) continue;
+        // (the SVG holds where the structure stood, so only the PNG and the size tell pictures apart)
+        if (was && (!sameBytes(was.png, p.png) || Math.abs((was.frame.x2 - was.frame.x1) - (p.frame.x2 - p.frame.x1)) > 1e-6 || Math.abs((was.frame.y2 - was.frame.y1) - (p.frame.y2 - p.frame.y1)) > 1e-6)) {
+          undo.push(() => { this.picKept.set(got.print, was); this.picAmbiguous.delete(got.print); });
+          this.picKept.delete(got.print);
+          this.picAmbiguous.add(got.print);
+          continue;
+        }
+        undo.push(() => { if (was) this.picKept.set(got.print, was); else this.picKept.delete(got.print); });
+        this.picKept.set(got.print, { svg: p.svg, png: p.png, x: got.x, y: got.y, frame: p.frame });
+      }
+    } catch (e) {
+      for (const u of undo.reverse()) u();
+      throw e;
+    }
+    return out;
+  }
+
+  /** The slide number, footer and date a slide shows, where they differ from what the master says. */
+  private slideHF(s: Part, tags: Record<string, string>, lay: LayoutId): SlideHF | undefined {
     // the slide number, footer and date it shows, where they differ from what the master says
     const has = (t: string) => kids(s.tree, 'sp').some((sp) => phOf(sp)?.type === t);
     const m = this.masterOut;
@@ -1444,49 +1560,7 @@ class Reader {
       if (typeof dateTag.dateFormat === 'string') own.dateFormat = safeDateFormat(dateTag.dateFormat);
       if (typeof dateTag.dateFixed === 'string') own.dateFixed = dateTag.dateFixed;
     }
-    const hf = Object.keys(own).length ? own : undefined;
-    // a canvas slide saved here
-    const canvas = readCanvasTag(tags[TAG.canvas]);
-    // its keyframe moves (which PowerPoint can't hold) back among its animations
-    if (canvas) anims = withCameraMoves(anims, tags[TAG.canvas]);
-    // Turn in 3-D (written for PowerPoint as a Spin of next to nothing): its views back
-    if (tags[TAG.turn3d]) anims = withTurns(anims, tags[TAG.turn3d]);
-    // the references its lines show (the lines themselves are made again from them)
-    let refs: SlideRefs = {};
-    if (tags[TAG.slideRefs]) {
-      try { refs = cleanSlideRefs(JSON.parse(tags[TAG.slideRefs])); } catch { /* none */ }
-    }
-    // what its ChemDraw objects read as, with the slide finished
-    for (const [id, k] of this.oleKept) if (!k.print) Object.assign(k, olePrint(doc, oleItems(doc, id)));
-    // and its structure pictures, by what they show
-    for (const p of this.picPending.splice(0)) {
-      const sel = {
-        atoms: new Set([...p.sel.atoms].filter((id) => doc.atoms.has(id))), bonds: new Set([...p.sel.bonds].filter((id) => doc.bonds.has(id))),
-        captions: new Set([...p.sel.captions].filter((id) => doc.captions.has(id))), arrows: new Set([...p.sel.arrows].filter((id) => doc.arrows.has(id))), shapes: new Set([...p.sel.shapes].filter((id) => doc.shapes.has(id))),
-      };
-      const got = picturePrint(doc, sel);
-      // the same print for pictures that differ (the same structure drawn twice, each with its own
-      // picture): which one a structure of that print had can't be told, so none is kept for it
-      // and every such structure is drawn afresh, never with another one's picture
-      const was = this.picKept.get(got.print);
-      if (this.picAmbiguous.has(got.print)) continue;
-      // (the SVG holds where the structure stood, so only the PNG and the size tell pictures apart)
-      if (was && (!sameBytes(was.png, p.png) || Math.abs((was.frame.x2 - was.frame.x1) - (p.frame.x2 - p.frame.x1)) > 1e-6 || Math.abs((was.frame.y2 - was.frame.y1) - (p.frame.y2 - p.frame.y1)) > 1e-6)) {
-        this.picKept.delete(got.print);
-        this.picAmbiguous.add(got.print);
-        continue;
-      }
-      this.picKept.set(got.print, { svg: p.svg, png: p.png, x: got.x, y: got.y, frame: p.frame });
-    }
-    // (with the slide read, its things' ids for good: those saved, then new ones)
-    const back = ours ? savedIdsBack(doc, this.savedIds) : null;
-    return {
-      ...refs,
-      layout: lay, contents: back ? followIds(doc.contents(), back) : doc.contents(), ...this.notes(path),
-      ...(background ? { background } : {}), ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}), ...(hf ? { hf } : {}),
-      ...(transition && (transition.kind !== 'none' || transition.advanceAfter) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
-      ...(comments.length ? { comments } : {}), ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
-    };
+    return Object.keys(own).length ? own : undefined;
   }
 
   /** The slide's comments (PowerPoint's of either kind). */
@@ -2752,7 +2826,7 @@ class Reader {
     // an empty picture placeholder isn't text (it is saved again with its layout's picture placeholders)
     // (one with a picture fill has none kept: said, as for another placeholder below)
     if (ph?.type === 'pic' && !this.plain(sp).trim()) {
-      if (shownFill(kid(sp, 'spPr'), this.inherited(layout, ph))?.localName === 'blipFill') this.warnings.add(PIC_FILL_WARNING);
+      if (shownFill(kid(sp, 'spPr'), this.inherited(layout, ph))?.localName === 'blipFill') this.warnings.add(PH_PIC_FILL_WARNING);
       return;
     }
     // reference lines saved here are made again from the references
@@ -2790,7 +2864,7 @@ class Reader {
     const hasText = !!this.plain(sp).trim();
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
     // (a placeholder keeps no picture fill: said, as for a shape, also for one it has from its layout or master)
-    if (ph && shownFill(spPr, from)?.localName === 'blipFill') this.warnings.add(PIC_FILL_WARNING);
+    if (ph && shownFill(spPr, from)?.localName === 'blipFill') this.warnings.add(PH_PIC_FILL_WARNING);
     if (!ph) {
       const look = this.look(sp, spPr);
       // (a picture fill that is not kept above: the shape comes in without it, as a pattern comes in as a color, and that is said)
@@ -2970,7 +3044,7 @@ class Reader {
     let saved: { s: Partial<Shape>; plain: string; sid?: unknown; pr?: { g?: unknown; l?: unknown; t?: unknown } } | null = null;
     try { saved = tag ? JSON.parse(tag) : null; } catch { saved = null; }
     const where = { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, rot: turn(box).rot };
-    const now = this.plain(sp);
+    const now = this.plainAs(sp, saved?.plain);
     const theirText = () => {
       if (!now.trim()) return undefined;
       const c = this.text(sp, box, null, []);
@@ -3046,6 +3120,13 @@ class Reader {
         sh = { ...saved.s, ...where, kind: 'geo' } as Omit<Shape, 'id'>;
         // (the writer leaves the shape's id out of its tag; one found there is not taken: it would be the shape's id here, which a second shape or a temporary one may have)
         delete (sh as { id?: number }).id;
+        // (what it names, its ring, pin or frame, only as a list or object of ids: a damaged tag's is left off, never drawn from)
+        const named = sh as Record<string, unknown>;
+        for (const f of REF_FIELDS.s) {
+          if (named[f] === undefined) continue;
+          const v = wellFormedField('s', f, named[f]) ? remapField('s', f, named[f], (_k, x) => x, false) : undefined;
+          if (v === undefined) delete named[f]; else named[f] = v;
+        }
         if (sh.orb) { const orb = soundOrbital(sh.orb); if (orb) sh.orb = orb; else delete sh.orb; }
         // (flipped as PowerPoint has it now)
         delete sh.flipH;
@@ -3674,7 +3755,7 @@ class Reader {
     }
     // (a tag that is JSON but not one of ours, null or a number, is no text of ours: never a failed open)
     if (!saved || typeof saved !== 'object' || typeof saved.plain !== 'string' || !saved.c || typeof saved.c !== 'object') return null;
-    const now = this.plain(sp);
+    const now = this.plainAs(sp, saved.plain);
     if (now !== saved.plain) return null;
     if (typeof saved.pr === 'string' && saved.pr !== textPrint(kid(sp, 'txBody'))) {
       const theirs = turned(this.text(sp, box, ph, from), box);

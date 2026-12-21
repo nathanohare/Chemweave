@@ -72,7 +72,8 @@ export function withoutDoctype(text: string, subsets?: string[]): string {
   return got;
 }
 
-const doctypeRefused = () => new Error('This file declares XML entities, which are not allowed.');
+// (one of the reader's own refusals: a file that declares entities is refused, never read in part)
+const doctypeRefused = () => new PartRefused('This file declares XML entities, which are not allowed.');
 
 /** The text with each DOCTYPE cut out (withoutDoctype), once over. */
 function cutDoctypes(text: string, subsets?: string[]): string {

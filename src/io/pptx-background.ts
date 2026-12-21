@@ -139,7 +139,7 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
           const algn = tile.getAttribute('algn') ?? 'tl';
           // (a tiled picture's crop is kept for the next save, and said: the slide here shows the whole picture tiled)
           const cut = pic.crop && !isZero(pic.crop) ? pic.crop : null;
-          if (cut) x.warn('A tiled background picture that is cropped shows uncropped here; the crop is kept when it is saved.');
+          if (cut) x.warn('A tiled background picture that is cropped shows uncropped here; the crop is kept when the file is saved.');
           return {
             kind: 'picture', src: pic.src, px: pic.px, fit: 'tile', ...transparency, ...(cut ? { crop: cut } : {}),
             tile: {

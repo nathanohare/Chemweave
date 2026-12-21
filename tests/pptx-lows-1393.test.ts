@@ -18,6 +18,7 @@ import { bgXml } from '../src/io/pptx-background';
 import { formatBackground } from '../src/ui/background-dialog';
 import type { Background } from '../src/deck/background';
 import { readModernComments } from '../src/io/pptx-comments';
+import { textPrint } from '../src/io/native-print';
 import { isPlaceholderPng, placeholderPng } from '../src/io/picture-placeholder';
 import { Package, NS, REL, kids } from '../src/io/ooxml';
 import { crc32 } from '../src/render/emf-read';
@@ -128,6 +129,34 @@ describe('PowerPoint writer ▸ typed text that looks like an _xHHHH_ escape', (
   it('reads _x005f_ in lower case as the typed underscore too', () => {
     const got = readPptx(powerPointDeck(textBox(`<a:p>${run('Lower _x005f_x000B_ case_x000b_next')}</a:p>`)));
     expect([...got.slides[0].contents.captions.values()][0].runs.map((r) => r.text).join('')).toBe('Lower _x000B_ case\nnext');
+  });
+});
+
+describe('PowerPoint reader ▸ a caption saved by an earlier version with _x000B_ typed in it', () => {
+  it('still matches its tag and opens as typed', async () => {
+    const typed = 'Typed _x000B_ here';
+    const files = await saved((d) => { d.addCaption({ x: 100, y: 100, runs: [{ text: typed }], justify: 'left' }); });
+    // (an earlier version wrote the typed text into a:t as it was, with no _x005F_ before it)
+    const path = 'ppt/slides/slide1.xml';
+    files[path] = new TextEncoder().encode(strFromU8(files[path]).replace('_x005F_x000B_', '_x000B_'));
+    expect(strFromU8(files[path])).toContain(`<a:t>${typed}</a:t>`);
+    // (with the print of its text as that version wrote it beside it in its tag)
+    const body = new DOMParser().parseFromString(strFromU8(files[path]), 'application/xml').getElementsByTagNameNS(NS.p, 'txBody')[0];
+    let retagged = 0;
+    for (const name of Object.keys(files).filter((n) => n.startsWith('ppt/tags/'))) {
+      const xml = new DOMParser().parseFromString(strFromU8(files[name]), 'application/xml');
+      for (const tag of Array.from(xml.getElementsByTagNameNS('*', 'tag'))) {
+        if (tag.getAttribute('name') !== 'CHEMILLUSTRATOR_TEXT') continue;
+        const v = JSON.parse(tag.getAttribute('val')!);
+        if (typeof v.pr === 'string') v.pr = textPrint(body);
+        tag.setAttribute('val', JSON.stringify(v));
+        retagged++;
+      }
+      files[name] = new TextEncoder().encode(new XMLSerializer().serializeToString(xml));
+    }
+    expect(retagged).toBe(1);
+    const back = [...readPptx(zipSync(files)).slides[0].contents.captions.values()].map((c) => c.runs.map((r) => r.text).join(''));
+    expect(back).toEqual([typed]);
   });
 });
 
@@ -254,7 +283,7 @@ describe('PowerPoint reader ▸ fills it leaves out are said', () => {
     const pic = readPptx(powerPointDeck(table('<a:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>'), { media: PNG }));
     expect(pic.warnings).toContain('Picture fills in table cells were left out.');
     const grad = readPptx(powerPointDeck(table('<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>')));
-    expect(grad.warnings).toContain('Gradient and pattern fills in table cells came in as no fill.');
+    expect(grad.warnings).toContain('Gradient and pattern fills in table cells were left out.');
     // (a plain one says nothing)
     const plain = readPptx(powerPointDeck(table('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>')));
     expect(plain.warnings.filter((w) => w.includes('table cells'))).toEqual([]);
@@ -266,10 +295,10 @@ describe('PowerPoint reader ▸ fills it leaves out are said', () => {
     const ph = (spPr: string, text: string) => `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:spPr>${spPr}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>${text}</a:p></p:txBody></p:sp>`;
     const layoutTree = ph(`${xf(50, 100, 400, 300)}<a:blipFill><a:blip r:embed="rIdMissing"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>`, '');
     const got = readPptx(powerPointDeck(ph('', run('Results')), { layoutTree }));
-    expect(got.warnings).toContain('Picture fills in shapes were left out.');
+    expect(got.warnings).toContain('Picture fills in placeholders were left out.');
     // (and one whose own fill is none shows none: nothing to say)
     const none = readPptx(powerPointDeck(ph('<a:noFill/>', run('Results')), { layoutTree }));
-    expect(none.warnings).not.toContain('Picture fills in shapes were left out.');
+    expect(none.warnings).not.toContain('Picture fills in placeholders were left out.');
   });
 });
 
@@ -317,6 +346,29 @@ describe('PowerPoint background ▸ a tiled picture that is cropped', () => {
     expect(sizes('stretch', ['tile'])).toBeUndefined();
     // (from Stretch to Fill and back the crop is still the picture's own)
     expect(sizes('stretch', ['fill', 'stretch'])).toEqual(crop);
+  });
+});
+
+describe('PowerPoint background ▸ Choose Picture with a cropped picture', () => {
+  it('drops the crop when Choose Picture puts another picture in', async () => {
+    const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+    dlg.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    dlg.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+    HTMLCanvasElement.prototype.getContext = (() => null) as never;
+    const shown: Background[] = [];
+    void formatBackground({
+      current: { kind: 'picture', src: 'data:image/png;base64,', px: { w: 40, h: 30 }, fit: 'stretch', crop: { l: 0.1, t: 0.2, r: 0.05, b: 0 } },
+      own: true, hideGraphics: false, count: 1, textColour: '#000000', aspect: 16 / 9,
+      pickPicture: async () => ({ src: 'data:image/png;base64,AA==', px: { w: 80, h: 20 } }),
+      preview: (_c, _w, _h, bg) => { shown.push(bg); },
+    });
+    const d = document.querySelector<HTMLDialogElement>('dialog.bg-dialog')!;
+    [...d.querySelectorAll('button')].find((b) => b.textContent === 'Choose Picture…')!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    const last = shown[shown.length - 1];
+    d.remove();
+    expect(last.kind === 'picture' && last.src).toBe('data:image/png;base64,AA==');
+    expect(last.kind === 'picture' && last.crop).toBeUndefined();
   });
 });
 
