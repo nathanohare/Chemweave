@@ -64,7 +64,7 @@ import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, themeColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, systemColorHex, themeColorHex } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -3446,7 +3446,7 @@ class DocxReader {
     let hex: string | null = null;
     // (a system color without the color it last was: the window's is white, the rest black; a preset color by its name,
     // ST_PresetColorVal, ECMA-376 Part 1, 20.1.10.48)
-    if (c.localName === 'sysClr') hex = c.hasAttribute('lastClr') ? ok(c.getAttribute('lastClr')) : c.getAttribute('val') === 'window' ? 'ffffff' : '000000';
+    if (c.localName === 'sysClr') hex = systemColorHex(c);
     else if (c.localName === 'prstClr') hex = presetColorHex(c.getAttribute('val') ?? '');
     else if (c.localName === 'schemeClr') {
       const theme = this.themeColors();

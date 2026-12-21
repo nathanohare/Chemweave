@@ -42,7 +42,7 @@ import { dataUrl, imageSize, pictureMime, pictureDataUrl } from '../render/image
 import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
-import { applyColorMods, dmlFraction, hslHex, linearHex, opacityOf, themeColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, hslHex, linearHex, opacityOf, systemColorHex, themeColorHex } from './dml-color';
 import { readAdjustGd, readPictureFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
@@ -236,6 +236,15 @@ function deepGroupShapes(group: Element): DeepShape[] {
   }
   return out;
 }
+/** Whether an error is one of the reader's own refusals: the file is refused, never read in part. */
+const refusal = (e: unknown): boolean => !(e instanceof Error) || e instanceof PartRefused || e instanceof PackageError;
+const LAYOUT_WARNING = 'A slide layout could not be read and was left out; its slides use the nearest usual layout.';
+const THEME_WARNING = 'Some of the presentation\'s theme could not be read, so the usual colors and fonts were used for it.';
+const ART_WARNING = 'Some of the template\'s artwork could not be read, so it isn\'t shown here.';
+const ART_LOST_WARNING = 'Some of the template\'s artwork could not be read and was left out.';
+const STYLE_FILL_WARNING = 'Gradient, pattern and picture fills from table styles came in as plain colors or were left out.';
+const THEME_FILL_WARNING = 'Gradient, pattern and picture fills that shapes take from the theme came in as plain colors.';
+const GROUP_FILL_WARNING = 'Fills that shapes take from their group came in as plain colors or were left out.';
 const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
 const PH_PIC_FILL_WARNING = 'Picture fills in placeholders were left out.';
 const CELL_PIC_FILL_WARNING = 'Picture fills in table cells were left out.';
@@ -243,6 +252,16 @@ const CELL_FILL_WARNING = 'Gradient and pattern fills in table cells were left o
 
 /** DrawingML's fills (ECMA-376 Part 1, 20.1.8: EG_FillProperties). */
 const FILL_KINDS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill']);
+/** Those that aren't one color. */
+const FANCY_FILLS = new Set(['gradFill', 'blipFill', 'pattFill']);
+/** Whether a group a shape takes its fill from (a:grpFill) has one: its own, or that of the group round it. */
+function groupFilled(sp: Element): boolean {
+  for (let g = sp.parentElement; g; g = g.parentElement) {
+    const f = kids(kid(g, 'grpSpPr')).find((k) => FILL_KINDS.has(k.localName));
+    if (g.localName === 'grpSp' && f?.localName !== 'grpFill') return !!f && f.localName !== 'noFill';
+  }
+  return false;
+}
 /**
  * The fill a placeholder shows: its own, else the one of the nearest placeholder it takes after (its layout's, then
  * its master's, whose properties it takes where it has none of its own), else none.
@@ -392,7 +411,7 @@ function colorIn(el: Element | null, theme: Theme, clrMap: Record<string, string
     case 'schemeClr': hex = v === 'phClr' ? ph : themeColorHex(theme.colors, v, clrMap); break;
     // (every preset ECMA-376 names, ltGray as much as black: ST_PresetColorVal, 20.1.10.48)
     case 'prstClr': hex = presetColorHex(v) ?? '000000'; break;
-    case 'sysClr': hex = c.getAttribute('lastClr') ?? (v === 'window' ? 'FFFFFF' : '000000'); break;
+    case 'sysClr': hex = systemColorHex(c); break;
     case 'scrgbClr': hex = linearHex(dmlFraction(c.getAttribute('r')), dmlFraction(c.getAttribute('g')), dmlFraction(c.getAttribute('b'))); break;
     case 'hslClr': hex = hslHex(Number(c.getAttribute('hue') ?? 0), dmlFraction(c.getAttribute('sat')), dmlFraction(c.getAttribute('lum'))); break;
     default: return null;
@@ -648,7 +667,8 @@ class Reader {
     if (!master) throw new Error('This PowerPoint file has no slide master.');
     this.master = master;
     this.readTheme();
-    this.masterOut = this.readMaster(slidePaths);
+    this.masterOut = this.orElse('Some of the slide master could not be read, so the usual title and text settings were used for the rest of it.',
+      () => this.readMaster(slidePaths), () => ({ ...defaultMaster(), ...this.ourMaster, drawing: { ...(this.ourMaster ? defaultMaster().drawing : slideDrawingStyle()), ...(this.ourMaster?.drawing ?? {}) } }));
     this.readArt();
     if (!this.ourMaster) {
       // notes pages' and handouts' header and footer, as PowerPoint's masters have them
@@ -742,6 +762,26 @@ class Reader {
   private themeOf(masterPath: string): { theme: Theme; fills: Element | null; path: string | null; clrMap: Record<string, string> } {
     const had = this.themes.get(masterPath);
     if (had) return had;
+    const out = this.orElse(THEME_WARNING,
+      () => this.readThemeOf(masterPath), () => ({ theme: { colors: {}, major: 'Arial', minor: 'Arial' }, fills: null, path: this.r.relOfType(masterPath, REL.theme), clrMap: {} }));
+    this.themes.set(masterPath, out);
+    return out;
+  }
+
+  /**
+   * What `read` gives, or, when something in it can't be read (a damaged part no check here foresaw), what `otherwise`
+   * gives, with a note: one layout, master or theme never costs the whole deck, as one slide doesn't (slideOrWhatWasRead).
+   * A file this reader refuses (too deep, too big, damaged) is still refused.
+   */
+  private orElse<T>(note: string, read: () => T, otherwise: () => T): T {
+    try { return read(); } catch (e) {
+      if (refusal(e)) throw e;
+      this.warnings.add(note);
+      return otherwise();
+    }
+  }
+
+  private readThemeOf(masterPath: string): { theme: Theme; fills: Element | null; path: string | null; clrMap: Record<string, string> } {
     const clrMap: Record<string, string> = {};
     const map = kid(this.part(masterPath)?.doc.documentElement ?? null, 'clrMap');
     if (map) for (const a of Array.from(map.attributes)) clrMap[a.name] = a.value;
@@ -753,14 +793,12 @@ class Reader {
       const v = kids(c)[0];
       if (!v) continue;
       // (a system color without the color it last was: the window's is white, the rest black, as colorIn reads one)
-      theme.colors[c.localName] = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? (v.getAttribute('val') === 'window' ? 'FFFFFF' : '000000') : v.getAttribute('val') ?? '000000';
+      theme.colors[c.localName] = v.localName === 'sysClr' ? systemColorHex(v) : v.getAttribute('val') ?? '000000';
     }
     const fonts = kid(el, 'fontScheme');
     theme.major = kid(fonts, 'majorFont', 'latin')?.getAttribute('typeface') || 'Arial';
     theme.minor = kid(fonts, 'minorFont', 'latin')?.getAttribute('typeface') || 'Arial';
-    const out = { theme, fills: kid(el, 'fmtScheme'), path: themePath, clrMap };
-    this.themes.set(masterPath, out);
-    return out;
+    return { theme, fills: kid(el, 'fmtScheme'), path: themePath, clrMap };
   }
 
   /**
@@ -1007,7 +1045,8 @@ class Reader {
     if (this.ourMaster && !ids) return; // made here, with no template's artwork
     const art: TemplateArt = { size: { ...this.size } };
     if (this.themePath && (!this.ourMaster || ids?.theme)) {
-      const t = this.keepPart(this.themePath);
+      const path = this.themePath;
+      const t = this.orElse(THEME_WARNING, () => this.keepPart(path), () => null);
       if (t) art.theme = t;
     }
     if (!sameMap(this.masterClrMap, USUAL_CLRMAP)) art.clrMap = { ...this.masterClrMap };
@@ -1168,7 +1207,9 @@ class Reader {
     const xml: string[] = [], rels: KeptRel[] = [];
     const kept: { part: Part; el: Element }[] = [];
     for (const sh of shapes) {
-      const x = this.keepXml(sh.part.path, sh.el, rels);
+      const had = rels.length;
+      const x = this.orElse(ART_LOST_WARNING, () => this.keepXml(sh.part.path, sh.el, rels), () => undefined);
+      if (x === undefined) { rels.length = had; continue; }
       if (x === null) { this.warnings.add('Some of the template\'s objects (charts, embedded objects) were left off its slide master.'); continue; }
       xml.push(x);
       kept.push(sh);
@@ -1200,14 +1241,20 @@ class Reader {
       doc.bulk(() => {
         for (const { part, el } of shapes) {
           this.curPath = part.path;
-          this.element(part, null, el, IDENTITY, doc);
+          const pending = this.picPending.length;
+          // (one that can't be drawn here is still kept in the file)
+          this.orElse(ART_WARNING, () => this.element(part, null, el, IDENTITY, doc), () => {
+            this.picPending.length = pending;
+            this.inlineMath = null;
+            this.zoomBack = null;
+            this.zoomSummary = false;
+          });
         }
-        this.resolveStereoGroups(doc);
-        groupsNumbered(doc);
-        this.placeTables(doc);
-        this.stackAsPlaced(doc);
+        for (const finish of [() => this.resolveStereoGroups(doc), () => groupsNumbered(doc), () => this.placeTables(doc), () => this.stackAsPlaced(doc)]) this.orElse(ART_WARNING, finish, () => undefined);
       });
     } finally {
+      // (what it can't show isn't said, but what could not be read is)
+      if (this.warnings.has(ART_WARNING)) saved.warnings.add(ART_WARNING);
       Object.assign(this, saved);
     }
     return doc.contents();
@@ -1273,12 +1320,10 @@ class Reader {
     // (the ChemDraw objects kept so far: those the slide adds, only ever after these, are taken back if it fails;
     // the structure pictures it adds are taken back by slide() itself)
     const olesBefore = this.oleKept.size;
-    // (one of the reader's own refusals: the file is refused, never read in part)
-    const refused = (e: unknown) => !(e instanceof Error) || e instanceof PartRefused || e instanceof PackageError;
     try {
       return this.slide(path, doc);
     } catch (e) {
-      if (refused(e)) throw e;
+      if (refusal(e)) throw e;
       const targets = this.spidTargets;
       // (what reading one slide sets for the time being, back as it is between slides)
       this.clrMap = { ...this.masterClrMap };
@@ -1297,7 +1342,7 @@ class Reader {
       // the rest of what slide() reads, each part on its own, so one that can't be read costs only itself (and is named)
       const lost: string[] = [];
       const tryRead = <T>(what: string | null, read: () => T): T | undefined => {
-        try { return read(); } catch (x) { if (refused(x)) throw x; if (what) lost.push(what); return undefined; }
+        try { return read(); } catch (x) { if (refusal(x)) throw x; if (what) lost.push(what); return undefined; }
       };
       const s = tryRead(null, () => this.part(path));
       const layout = tryRead(null, () => this.part(this.r.relOfType(path, REL.slideLayout))) ?? null;
@@ -1615,6 +1660,10 @@ class Reader {
   private customLayout(layout: Part, force = false): LayoutId | null {
     const got = this.ownLayouts.get(layout.path);
     if (got !== undefined && (!force || got !== 'blank')) return got;
+    return this.orElse(LAYOUT_WARNING, () => this.readCustomLayout(layout, force), () => null);
+  }
+
+  private readCustomLayout(layout: Part, force: boolean): LayoutId | null {
     const boxes: PlaceholderBox[] = [];
     const pics: PicturePlaceholder[] = [];
     const r = (v: number) => +v.toFixed(4);
@@ -3322,6 +3371,8 @@ class Reader {
     };
     // (places covered by a joined cell)
     const covered = new Set<string>();
+    // the cells with a fill of their own, of any kind (noFill too): their style's doesn't show
+    const filled = new Set<string>();
     for (const tr of kids(tbl, 'tr')) {
       const tcs = kids(tr, 'tc');
       const row: TableCell[] = [];
@@ -3338,11 +3389,12 @@ class Reader {
         const cell: TableCell = { runs: cap?.runs ?? [] };
         const down = Number(tc.getAttribute('rowSpan') ?? 1);
         if (down > 1) cell.rowSpan = down;
+        if (kids(tcPr).some((k) => FILL_KINDS.has(k.localName))) filled.add(`${rows.length},${c}`);
         const fill = this.color(kid(tcPr, 'solidFill'));
         if (fill) cell.fill = fill;
         // (a cell's fill of another kind, which a:tcPr can hold, is left out, and said)
         else if (kid(tcPr, 'blipFill')) this.warnings.add(CELL_PIC_FILL_WARNING);
-        else if (kid(tcPr, 'gradFill') || kid(tcPr, 'pattFill')) this.warnings.add(CELL_FILL_WARNING);
+        else if (kid(tcPr, 'gradFill') || kid(tcPr, 'pattFill') || kid(tcPr, 'grpFill')) this.warnings.add(CELL_FILL_WARNING);
         if (cap?.paras) cell.paras = cap.paras;
         // (a cell with no algn is left aligned, PowerPoint's default, ECMA-376 part 1, 21.1.2.2.7;
         // which columns that makes is worked out below)
@@ -3378,7 +3430,7 @@ class Reader {
       if (style === '{5940675A-B579-460E-94D1-54222C63F5DA}') read.lines = 'grid';
       else if (style && style !== '{2D5ABB26-0587-4C30-8999-92F81FD0307C}') {
         // a PowerPoint style: its fills and text colours, under any lines the cells give themselves
-        const baked = this.bakeStyle(read, style, { firstRow: !!head, lastRow: flag('lastRow'), band1H: flag('bandRow'), band1V: flag('bandCol'), firstCol: flag('firstCol'), lastCol: flag('lastCol') });
+        const baked = this.bakeStyle(read, style, { firstRow: !!head, lastRow: flag('lastRow'), band1H: flag('bandRow'), band1V: flag('bandCol'), firstCol: flag('firstCol'), lastCol: flag('lastCol') }, new Set([...filled, ...covered]));
         read = baked.table;
         if (!lines) color = baked.line;
       }
@@ -3481,9 +3533,10 @@ class Reader {
 
   /**
    * A table in a PowerPoint style not kept here: the style's fills and text colours (from the
-   * file's table styles) written onto the cells, and its inside lines as a grid.
+   * file's table styles) written onto the cells, and its inside lines as a grid. `filled`: the cells
+   * ("row,column") that show none of the style's fill.
    */
-  private bakeStyle(t: TableData, id: string, on: Record<string, boolean>): { table: TableData; line?: string } {
+  private bakeStyle(t: TableData, id: string, on: Record<string, boolean>, filled: ReadonlySet<string>): { table: TableData; line?: string } {
     const def = kids(this.r.xml(this.r.relOfType(this.r.relOfType('', REL.officeDocument) ?? '', REL.tableStyles) ?? '')?.documentElement ?? null, 'tblStyle')
       .find((e) => e.getAttribute('styleId') === id);
     if (!def) {
@@ -3508,12 +3561,14 @@ class Reader {
     const inside = kid(def, 'wholeTbl', 'tcStyle', 'tcBdr');
     const insideLines = ['insideH', 'insideV'].map((k) => this.styleLine(kid(inside, k))).filter((x): x is string => !!x);
     const rows = t.rows.map((row, r) => row.map((cell, c) => {
-      let fill: string | undefined, color: string | undefined, bold: boolean | undefined;
+      let fill: string | undefined, color: string | undefined, bold: boolean | undefined, fancy = false;
       for (const name of partsAt(r, c)) {
         const p = kid(def, name);
         if (!p) continue;
         const f = this.styleFill(kid(p, 'tcStyle'));
+        const kind = this.styleFillKind(kid(p, 'tcStyle'));
         if (f !== undefined) fill = f ?? undefined;
+        if (f !== undefined || kind) fancy = FANCY_FILLS.has(kind ?? '');
         const tx = kid(p, 'tcTxStyle');
         if (tx) {
           // its colour, or the one its font reference gives
@@ -3524,6 +3579,7 @@ class Reader {
         }
       }
       const out: TableCell = { ...cell };
+      if (fancy && !filled.has(`${r},${c}`)) this.warnings.add(STYLE_FILL_WARNING);
       if (fill && out.fill === undefined) out.fill = fill;
       if (color || bold) out.runs = cell.runs.map((x) => ({ ...x, ...(color && x.color === undefined ? { color } : {}), ...(bold && x.bold === undefined ? { bold: true } : {}) }));
       return out;
@@ -3549,12 +3605,22 @@ class Reader {
     const idx = Number(ref.getAttribute('idx') ?? 0);
     if (!idx) return null;
     // the theme's fill style, with its placeholder colour (phClr) the one given here
-    const style = kids(kid(this.themeFills, idx > 1000 ? 'bgFillStyleLst' : 'fillStyleLst'))[idx > 1000 ? idx - 1001 : idx - 1];
+    const style = this.themeFill(idx);
     if (style?.localName === 'noFill') return null;
     if (style?.localName === 'solidFill') return this.solidOnWhite(style, ref);
     const stops = [...(kid(style ?? null, 'gsLst')?.children ?? [])];
     if (stops.length) return this.solidOnWhite(stops[Math.floor(stops.length / 2)], ref);
     return this.solidOnWhite(ref);
+  }
+
+  /** The theme's fill style a fillRef names by its number (ECMA-376 Part 1, 20.1.4.2.10): 1 on for the fills, 1001 on for the backgrounds. */
+  private themeFill(idx: number): Element | undefined {
+    return kids(kid(this.themeFills, idx > 1000 ? 'bgFillStyleLst' : 'fillStyleLst'))[idx > 1000 ? idx - 1001 : idx - 1];
+  }
+
+  /** Which kind of fill a table style part has, its own or the theme's it refers to (its element's name). */
+  private styleFillKind(tcStyle: Element | null): string | undefined {
+    return kids(kid(tcStyle, 'fill')).find((k) => FILL_KINDS.has(k.localName))?.localName ?? this.themeFill(Number(kid(tcStyle, 'fillRef')?.getAttribute('idx') ?? 0))?.localName;
   }
 
   /** A table style's line (a border side): the colour of its own line or of the theme line it refers to; null for none. */
@@ -3845,6 +3911,11 @@ class Reader {
     } else if (!kid(spPr, 'noFill') && !kid(spPr, 'blipFill')) {
       const ref = kid(style, 'fillRef');
       if (ref && ref.getAttribute('idx') !== '0') fill = this.color(ref);
+      // (a line or connector shows no fill)
+      if (sp.localName !== 'cxnSp') {
+        if (kid(spPr, 'grpFill')) { if (groupFilled(sp)) this.warnings.add(GROUP_FILL_WARNING); }
+        else if (FANCY_FILLS.has(this.themeFill(Number(ref?.getAttribute('idx') ?? 0))?.localName ?? '')) this.warnings.add(THEME_FILL_WARNING);
+      }
     }
     const ln = kid(spPr, 'ln');
     let line: string | null = null;

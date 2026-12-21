@@ -31,7 +31,6 @@ export const KNOWN: Record<string, number> = {
   'src/io/workspace-file.ts': 1,
   'src/keep/shared.ts': 1,
   'src/library/online.ts': 2,
-  'src/main.ts': 1,
   'src/recognise/reader.ts': 1,
   'src/si/folder.ts': 2,
   'src/si/ids.ts': 3,

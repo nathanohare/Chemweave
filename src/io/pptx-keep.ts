@@ -12,6 +12,7 @@
 import { dmlFraction } from './dml-color';
 import { elementXml } from './kept-parts';
 import { kid, kids, emuOf } from './ooxml';
+import { parseNoDoctype } from './xml';
 import { turnAbout } from '../geom';
 import type { Caption, ParaStyle, TextRun } from '../model';
 
@@ -120,6 +121,44 @@ export function readRunKept(rPr: Element | null): RunKept | null {
   return Object.keys(k).some((x) => x !== 'cs') || k.cs ? k : null;
 }
 
+/** Texts checked by `fits`, so a deck's many runs with the same fonts are checked once (emptied when it grows long). */
+const checked = new Map<string, boolean>();
+
+/**
+ * Whether XML kept in one of our tags (which a damaged or changed file may hold anything in) can be written back:
+ * attributes that say none of those the writer writes itself (`not`), or elements of DrawingML's with these names
+ * (`names`) and nothing else, naming no other part.
+ */
+function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: ReadonlySet<string> }): boolean {
+  if (typeof text !== 'string') return false;
+  if (!text) return true;
+  const attrs = 'not' in want;
+  const key = `${[...(attrs ? want.not : want.names)].join()}|${attrs}|${text}`;
+  const had = checked.get(key);
+  if (had !== undefined) return had;
+  const root = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}"${attrs ? ` ${text}/>` : `>${text}</x>`}`).documentElement;
+  const ok = root.localName === 'x' && (attrs
+    ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name)))
+    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) : !n.textContent?.trim())));
+  if (checked.size > 2000) checked.clear();
+  checked.set(key, ok);
+  return ok;
+}
+
+/** A kept object with the fields that don't fit what `want` says of each left out. */
+function onlyFitting<T extends object>(k: T, want: { [K in keyof T]?: Parameters<typeof fits>[1] }): T {
+  const out = { ...k };
+  for (const f of Object.keys(want) as (keyof T)[]) if (out[f] !== undefined && !fits(out[f], want[f]!)) delete out[f];
+  return out;
+}
+
+const RUN_XML: Parameters<typeof onlyFitting<RunKept>>[1] = {
+  a: { not: RUN_ATTRS }, fill: { names: FILLS }, fx: { names: new Set(['effectLst', 'effectDag']) }, ul: { names: new Set(['uLnTx', 'uLn', 'uFillTx', 'uFill']) },
+  lat: { names: new Set(['latin']) }, ea: { names: new Set(['ea']) }, cs: { names: new Set(['cs']) }, sym: { names: new Set(['sym']) }, end: { names: new Set(['rtl', 'extLst']) },
+};
+
+const XFRM = new Set(['xfrm']), BODY_PR = new Set(['bodyPr']);
+
 /** The run's looks as read, set on what it kept once the run's own values are final. */
 export function finishRunKept(r: TextRun): TextRun {
   if (!r.pfx) return r;
@@ -130,7 +169,12 @@ export function finishRunKept(r: TextRun): TextRun {
 
 export function runKept(r: TextRun): RunKept | null {
   if (!r.pfx) return null;
-  try { return JSON.parse(r.pfx) as RunKept; } catch { return null; }
+  try {
+    const k = JSON.parse(r.pfx) as RunKept | null;
+    if (!k || typeof k !== 'object') return null;
+    if (typeof k.c !== 'string') k.c = null;
+    return onlyFitting(k, RUN_XML);
+  } catch { return null; }
 }
 
 const sameColour = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
@@ -187,6 +231,8 @@ export interface ParaKept {
 }
 
 const PARA_ATTRS = new Set(['algn', 'lvl', 'marL', 'indent']);
+const PARA_XML: Parameters<typeof onlyFitting<ParaKept>>[1] = { a: { not: PARA_ATTRS }, bu: { names: new Set(['buClr', 'buClrTx', 'buSzPct', 'buSzPts', 'buSzTx']) } };
+const wholeText = (v: unknown) => typeof v === 'string' && /^-?\d{1,11}$/.test(v);
 
 /**
  * What a paragraph's own a:pPr has that isn't read here, with the margins it sets itself (those it
@@ -245,7 +291,12 @@ export function finishParaKept(ps: ParaStyle, justify: string): ParaStyle {
 export function paraKept(ps: ParaStyle, justify: string): { k: ParaKept | null; same: boolean } {
   if (!ps.ppx) return { k: null, same: false };
   try {
-    const k = JSON.parse(ps.ppx) as ParaKept;
+    const got = JSON.parse(ps.ppx) as ParaKept | null;
+    if (!got || typeof got !== 'object') return { k: null, same: false };
+    const k = onlyFitting(got, PARA_XML);
+    if (!wholeText(k.marL)) delete k.marL;
+    if (!wholeText(k.indent)) delete k.indent;
+    if (!Number.isInteger(k.lvl)) delete k.lvl;
     return { k, same: sameSig(k.sig, paraSig(ps, justify)) };
   } catch { return { k: null, same: false }; }
 }
@@ -362,6 +413,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   if (!c.pbox) return null;
   let k: FrameKept;
   try { k = JSON.parse(c.pbox) as FrameKept; } catch { return null; }
+  // (a damaged tag's frame, that can't be written back as it is: placed afresh)
+  if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp) return null;
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;

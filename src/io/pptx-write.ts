@@ -50,7 +50,7 @@ import { FADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
 import { effectsXml } from './pptx-effects';
-import { applyColorMods } from './dml-color';
+import { applyColorMods, systemColorHex } from './dml-color';
 import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
@@ -535,10 +535,10 @@ export function swapBox(b: Rect): Rect {
  */
 const WINGDINGS_BULLETS: Record<string, string> = { '➢': 'Ø', '✓': 'ü', '☑': 'þ', '➔': 'è', '❑': 'q', '❖': 'v', '◆': 'u' };
 
-/** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable, or SVG). */
-function summaryStill(p: Shape): { mime: string; bytes: Uint8Array; ext: string } | null {
+/** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable, or an SVG that couldn't be drawn). */
+function summaryStill(src: string): { mime: string; bytes: Uint8Array; ext: string } | null {
   let still: { mime: string; bytes: Uint8Array; ext?: string };
-  try { still = fromDataUrl(p.src!); } catch { return null; }
+  try { still = fromDataUrl(src); } catch { return null; }
   const ext = mediaExt(still);
   return ext && ext !== 'svg' ? { ...still, ext } : null;
 }
@@ -794,7 +794,7 @@ class Writer {
       const scheme = doc.getElementsByTagName('parsererror').length ? null : doc.getElementsByTagNameNS(NS.a, 'clrScheme')[0];
       for (const slot of Array.from(scheme?.children ?? [])) {
         const v = slot.firstElementChild;
-        if (v) this.themeSlots[slot.localName] = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? (v.getAttribute('val') === 'window' ? 'FFFFFF' : '000000') : v.getAttribute('val') ?? '';
+        if (v) this.themeSlots[slot.localName] = v.localName === 'sysClr' ? systemColorHex(v) : v.getAttribute('val') ?? '';
       }
     }
     const slots = this.themeSlots;
@@ -1306,12 +1306,13 @@ class Writer {
     // a Summary Zoom's parts go in one frame, PowerPoint's, where the first of them is
     // (each part as a Slide Zoom of its own when one of their pictures can't go in the frame, so none is lost)
     const parts0 = this.summaryParts(parts.pictures);
-    const summary = parts0 && parts0.every((z) => summaryStill(z.p)) ? parts0 : null;
+    const zoomed = parts0 ? await Promise.all(parts0.map((z) => this.drawnStill(z.p))) : [];
+    const summary = parts0 && zoomed.every((s) => summaryStill(s.poster)) ? parts0 : null;
     // pictures and shapes in their order front to back (the Selection Pane's), back first
     shapeOrder([...parts.pictures, ...parts.shapes]).forEach((p, k) => job(rank ? rank.of('shape', p.id) : 1e6 + k, async () => {
       if (summary?.some((x) => x.p === p)) {
         if (p !== summary[0].p) return;
-        const z = this.summaryZoomXml(path, summary, id);
+        const z = this.summaryZoomXml(path, summary, zoomed, id);
         if (z) { mark({ shapes: new Set(summary.map((x) => x.p.id)) }, id); out.push(z); id++; return; }
       }
       mark({ shapes: new Set([p.id]) }, id);
@@ -1323,7 +1324,7 @@ class Writer {
       const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
       if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src, p.alt, p.name, p.hidden)); return; }
       if (p.math) { out.push(await this.equation(path, p, box, id++)); return; }
-      if (p.zoom && p.link) { const z = this.zoomXml(path, p, box, id); if (z) { out.push(z); id++; return; } }
+      if (p.zoom && p.link) { const z = this.zoomXml(path, p, await this.drawnStill(p), box, id); if (z) { out.push(z); id++; return; } }
       const still = p.video ? await this.rasterPoster(p.src!, box) : null;
       const v = p.video && still ? this.video(path, p.video, still.poster, box, id, p, still.svg) : '';
       if (v) { videos.push({ spid: id, media: p.video! }); out.push(v); id++; return; }
@@ -1745,20 +1746,32 @@ class Writer {
     return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:a14="${NS_A14}" Requires="a14">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
   }
 
+  /** A zoom's still picture as one that can go in its frame: an SVG one drawn as a PNG, its SVG beside it (see rasterPoster). */
+  private drawnStill(p: Shape): Promise<{ poster: string; svg?: Uint8Array }> {
+    return this.rasterPoster(p.src!, { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
+  }
+
+  /** A zoom's picture as its a:blip: for its frame, and for the picture older programs show, which has the SVG it was drawn from beside it (so it comes back as the SVG). */
+  private stillBlips(from: string, still: { mime: string; bytes: Uint8Array; ext: string }, svg?: Uint8Array): { blip: string; old: string } {
+    const blip = `<a:blip r:embed="${this.addMedia(from, still.bytes, still.ext, still.mime)}"`;
+    return {
+      blip: `${blip}/>`,
+      old: svg ? `${blip}><a:extLst><a:ext uri="${SVG_EXT}"><asvg:svgBlip xmlns:asvg="${NS_SVG}" r:embed="${this.addMedia(from, svg, 'svg')}"/></a:ext></a:extLst></a:blip>` : `${blip}/>`,
+    };
+  }
+
   /**
    * A Slide Zoom: PowerPoint 2019 and 365's own zoom, with a picture that goes to the slide when
    * clicked for older ones (and other programs). A tag keeps how it comes back and where a
    * Summary Zoom's part ends.
    */
-  private zoomXml(from: string, p: Shape, box: Rect, id: number): string {
+  private zoomXml(from: string, p: Shape, shown: { poster: string; svg?: Uint8Array }, box: Rect, id: number): string {
     const target = slideOfLink(p.link ?? '');
     const i = target === null ? -1 : this.deck.slides.findIndex((s) => s.id === target);
     if (i < 0 || !p.src) return '';
-    let still: { mime: string; bytes: Uint8Array; ext?: string };
-    try { still = fromDataUrl(p.src); } catch { return ''; }
-    const ext = mediaExt(still);
-    if (!ext || ext === 'svg') return '';
-    const blip = this.addMedia(from, still.bytes, ext, still.mime);
+    const still = summaryStill(shown.poster);
+    if (!still) return '';
+    const { blip, old } = this.stillBlips(from, still, shown.svg);
     const rel = this.pkg.relate(from, REL.slide, relativeTarget(from, `ppt/slides/slide${i + 1}.xml`));
     const tags = this.addTags(from, { [TAG.zoom]: JSON.stringify({ v: 1, zoom: p.zoom, link: p.link }) });
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
@@ -1772,12 +1785,12 @@ class Writer {
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="${NS_SLIDEZOOM}"><pslz:sldZm><pslz:sldZmObj sldId="${256 + i}" cId="${creationId(i)}">` +
       `<pslz:zmPr id="${guid}" returnToParent="${p.zoom?.back ? 1 : 0}" transitionDur="1000">` +
-      `<p166:blipFill xmlns:p166="${P166}"><a:blip r:embed="${blip}"/><a:stretch><a:fillRect/></a:stretch></p166:blipFill>` +
+      `<p166:blipFill xmlns:p166="${P166}">${blip}<a:stretch><a:fillRect/></a:stretch></p166:blipFill>` +
       `<p166:spPr xmlns:p166="${P166}"><a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p166:spPr>` +
       `</pslz:zmPr></pslz:sldZmObj></pslz:sldZm></a:graphicData></a:graphic></p:graphicFrame>`;
     const fallback = `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${name}"${hide}><a:hlinkClick r:id="${rel}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr><a:picLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvPicPr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr></p:nvPicPr>` +
-      `<p:blipFill><a:blip r:embed="${blip}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+      `<p:blipFill>${old}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
       `<p:spPr>${xfrm(box)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p:spPr></p:pic>`;
     return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:pslz="${NS_SLIDEZOOM}" Requires="pslz">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
   }
@@ -1809,16 +1822,16 @@ class Writer {
    * to its section (by the section's id in presentation.xml), with the pictures as a group that
    * go to the slides when clicked for older programs. Each picture keeps its own tag.
    */
-  private summaryZoomXml(from: string, zs: { p: Shape; section: number; i: number }[], id: number): string {
+  private summaryZoomXml(from: string, zs: { p: Shape; section: number; i: number }[], shown: { poster: string; svg?: Uint8Array }[], id: number): string {
     const P166 = 'http://schemas.microsoft.com/office/powerpoint/2016/6/main';
     const line = '<a:ln w="3175"><a:solidFill><a:prstClr val="ltGray"/></a:solidFill></a:ln>';
     const boxOf = (p: Shape) => ({ x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
-    const items: { box: Rect; blip: string; rel: string; tags: string; back: boolean; section: number; k: number }[] = [];
+    const items: { box: Rect; blip: string; old: string; rel: string; tags: string; back: boolean; section: number; k: number }[] = [];
     for (const [k, z] of zs.entries()) {
-      const still = summaryStill(z.p);
+      const still = summaryStill(shown[k].poster);
       if (!still) return '';
       items.push({
-        box: boxOf(z.p), blip: this.addMedia(from, still.bytes, still.ext, still.mime), rel: this.pkg.relate(from, REL.slide, relativeTarget(from, `ppt/slides/slide${z.i + 1}.xml`)),
+        box: boxOf(z.p), ...this.stillBlips(from, still, shown[k].svg), rel: this.pkg.relate(from, REL.slide, relativeTarget(from, `ppt/slides/slide${z.i + 1}.xml`)),
         tags: this.addTags(from, { [TAG.zoom]: JSON.stringify({ v: 1, zoom: z.p.zoom, link: z.p.link }) }), back: !!z.p.zoom?.back, section: z.section, k,
       });
     }
@@ -1829,7 +1842,7 @@ class Writer {
     const zmId = (k: number) => `{${(0x5b00 + id).toString(16).padStart(8, '0').toUpperCase()}-0000-4000-8000-${(2000000 + k).toString(16).padStart(12, '0').toUpperCase()}}`;
     const objs = items.map((x) =>
       `<psuz:summaryZmObj sectionId="${sectionGuid(x.section)}"><psuz:zmPr id="${zmId(x.k)}" returnToParent="${x.back ? 1 : 0}" transitionDur="1000">` +
-      `<p166:blipFill xmlns:p166="${P166}"><a:blip r:embed="${x.blip}"/><a:stretch><a:fillRect/></a:stretch></p166:blipFill>` +
+      `<p166:blipFill xmlns:p166="${P166}">${x.blip}<a:stretch><a:fillRect/></a:stretch></p166:blipFill>` +
       `<p166:spPr xmlns:p166="${P166}"><a:xfrm><a:off x="${emu(x.box.x1 - all.x1)}" y="${emu(x.box.y1 - all.y1)}"/><a:ext cx="${emu(x.box.x2 - x.box.x1)}" cy="${emu(x.box.y2 - x.box.y1)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p166:spPr>` +
       `</psuz:zmPr></psuz:summaryZmObj>`).join('');
     const choice = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${named}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
@@ -1840,7 +1853,7 @@ class Writer {
       const pid = 10000 + id * 100 + k;
       return `<p:pic><p:nvPicPr><p:cNvPr id="${pid}"${nameAttrs(`Zoom ${k + 1}`, zs[k]?.p.hidden)}><a:hlinkClick r:id="${x.rel}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr><a:picLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvPicPr>` +
         `<p:nvPr><p:custDataLst><p:tags r:id="${x.tags}"/></p:custDataLst></p:nvPr></p:nvPicPr>` +
-        `<p:blipFill><a:blip r:embed="${x.blip}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+        `<p:blipFill>${x.old}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
         `<p:spPr>${xfrm(x.box)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p:spPr></p:pic>`;
     }).join('');
     const fallback = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}"${named}/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
@@ -2072,6 +2085,12 @@ class Writer {
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
       return Object.keys(t).length || pic?.plate ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, orig.mime) } : {}), ...plate }) : null;
     };
+    if (baked) {
+      // (the original kept is the file's own, an SVG as the SVG itself, not a drawing of it at one size: it comes back as
+      // sharp as it went, and no PNG of it is needed)
+      const blip = this.addMedia(from, baked, 'png');
+      return picXml(id, name, blip, null, box, crop, tagFor({ bytes, mime }), look, descr, fx, more());
+    }
     if (ext === 'svg') {
       // PowerPoint shows the SVG; older programs the PNG beside it (300 dots per inch)
       const k = 300 / 72;
@@ -2083,16 +2102,7 @@ class Writer {
         this.pictureLost();
         return '';
       }
-      if (baked) {
-        const blip = this.addMedia(from, baked, 'png');
-        // (the original kept is the SVG itself, not a drawing of it at one size: it comes back as sharp as it went)
-        return picXml(id, name, blip, null, box, crop, tagFor({ bytes, mime }), look, descr, fx, more());
-      }
       return picXml(id, name, this.addMedia(from, png, 'png'), this.addMedia(from, bytes, 'svg'), box, crop, tagFor(undefined, png), look, descr, fx, more());
-    }
-    if (baked) {
-      const blip = this.addMedia(from, baked, 'png');
-      return picXml(id, name, blip, null, box, crop, tagFor({ bytes, mime }), look, descr, fx, more());
     }
     const own = this.addMedia(from, bytes, ext, mime);
     return picXml(id, name, own, null, box, crop, tagFor(undefined, bytes), look, descr, fx, more());
