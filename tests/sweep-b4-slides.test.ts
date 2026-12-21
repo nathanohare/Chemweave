@@ -184,6 +184,10 @@ describe('Presentation Compare, structures and arrows', () => {
     expect(slideDifferences(same, { ...base, show: { hidden: false } })).toEqual([]);
     expect(slideDifferences(same, { ...base, show: { hidden: true } })).toEqual(['Slide hidden']);
     expect(slideDifferences(same, { ...base, show: { transition: { kind: 'fade', dur: 1 } } })).toEqual(['Transition changed']);
+    // (no effect but an After time, 0 seconds as much as 5, is a change; no effect and no time is none)
+    expect(slideDifferences(same, { ...base, show: { transition: { kind: 'none', dur: 0, advanceAfter: 0 } } })).toEqual(['Transition changed']);
+    expect(slideDifferences(same, { ...base, show: { transition: { kind: 'none', dur: 0, advanceAfter: 5 } } })).toEqual(['Transition changed']);
+    expect(slideDifferences(same, { ...base, show: { transition: { kind: 'none', dur: 1 } } })).toEqual([]);
     expect(slideDifferences(same, { ...base, show: { anims: [{ target: { kind: 'caption', id: 1 }, effect: 'fade', start: 'click', dur: 1, delay: 0 } as never] } })).toEqual(['Animations changed']);
   });
 });

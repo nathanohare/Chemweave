@@ -1847,8 +1847,10 @@ export class Sheet {
       // a Compound card goes with its name, and a legacy array formula stays one
       const compound = same && src?.compound ? { compound: src.compound } : {};
       const array = what === 'all' && src?.array && input?.startsWith('=') ? { array: { ...src.array } } : {};
-      // a picture placed in the cell goes with it, as in Excel (within the workbook that holds the picture)
-      const rich = same && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
+      // a picture placed in the cell goes with it, as in Excel (within the workbook that holds the picture), with
+      // Paste Values too, as a picture in a cell is its value (not a formula's, whose value is pasted in its place)
+      const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
+      const rich = asIs && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
       this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
       const note = block.notes?.[i]?.[j];
       if (what === 'all' && note) this.setNote(row, col, copyNote(note));

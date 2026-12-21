@@ -862,7 +862,7 @@ function trimComma(ps: Piece[]): Piece[] {
 
 /** The entry with its full stop, and any note after it. */
 function finishNote(ps: Piece[], r: Reference): Piece[] {
-  const out = finish(ps.map((p) => ({ ...p, text: p.text })).filter((p) => p.text).map((p, i, all) => (i === all.length - 1 ? { ...p, text: p.text.replace(/\s+$/, '') } : p)));
+  const out = finish(ps.map((p) => ({ ...p, text: p.text })).filter((p) => p.text).map((p, i, all) => (i === all.length - 1 ? { ...p, text: p.text.trimEnd() } : p)));
   const note = r.note.trim();
   if (note) out.push(...finish([{ text: (out.length ? ' ' : '') + note }]));
   return out;

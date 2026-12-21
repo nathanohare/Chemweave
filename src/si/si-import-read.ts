@@ -238,17 +238,31 @@ function styleInfo(z: Record<string, Uint8Array>): Styles {
     own.set(sid, { look, base: based ? wAttr(based, 'val') ?? '' : '' });
     if (wAttr(st, 'type') === 'paragraph' && ['1', 'true', 'on'].includes(wAttr(st, 'default') ?? '')) out.defaultPara = sid;
   }
-  const resolve = (id: string, seen: Set<string>): Look => {
-    const hit = out.look.get(id);
-    if (hit) return hit;
-    const s = own.get(id);
-    if (!s || seen.has(id)) return {};
-    seen.add(id);
-    const look = over(s.base ? resolve(s.base, seen) : {}, s.look);
-    out.look.set(id, look);
-    return look;
+  // Each style's look over the look of the style it is based on, and so on down the chain. The chain is
+  // followed in a loop, not by a call for each link: a file can base thousands of styles each on the
+  // next, which would run out of stack. It stops at a style already worked out, a missing one or one
+  // seen before in the chain (a loop), and the looks are then laid over each other from its far end.
+  const resolve = (id: string): void => {
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    let under: Look = {};
+    // bounded: each turn adds a new style to `seen`, so at most as many turns as there are styles
+    // (a style's own id may be '': read like any other, as before; an empty basedOn is no base)
+    for (let at: string | null = id; at !== null;) {
+      const hit = out.look.get(at);
+      if (hit) { under = hit; break; }
+      const s = own.get(at);
+      if (!s || seen.has(at)) break;
+      seen.add(at);
+      chain.push(at);
+      at = s.base || null;
+    }
+    for (let k = chain.length - 1; k >= 0; k--) {
+      under = over(under, own.get(chain[k])!.look);
+      out.look.set(chain[k], under);
+    }
   };
-  for (const id of own.keys()) resolve(id, new Set());
+  for (const id of own.keys()) resolve(id);
   return out;
 }
 
