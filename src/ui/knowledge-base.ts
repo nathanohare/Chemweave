@@ -571,6 +571,30 @@ export class KnowledgeBaseWindow {
     this.showFound();
   }
 
+  /** Refresh an active structure search after importing a personal table, staying on the imported table. */
+  private async refreshImportedStructureSearch(q: string): Promise<void> {
+    const token = ++this.searchToken;
+    const c = this.queryCanon ?? await this.host.canonical(q);
+    if (token !== this.searchToken || !c) return;
+    for (const t of this.tables) {
+      for (const r of t.rows) {
+        if ((t.canonicalSmiles || CANONICAL_ROWS.has(r)) && typeof r.smiles === 'string') this.canon.set(r.smiles, r.smiles);
+      }
+    }
+    await this.canonicalRows();
+    if (token !== this.searchToken) return;
+    this.queryCanon = c;
+    this.lookingInside = !!this.host.contains;
+    this.matchMemo.clear();
+    if (!this.host.contains) return;
+    const all = [...new Set(this.tables.flatMap((t) => t.rows.map((r) => r.smiles)).filter((s): s is string => typeof s === 'string'))];
+    const hits = await this.host.contains(c, all).catch(() => null);
+    if (token !== this.searchToken) return;
+    this.lookingInside = false;
+    this.containing = new Set((hits ?? []).map((i) => all[i]));
+    this.matchMemo.clear();
+  }
+
   /** The pass that works out every row's canonical SMILES (one at a time, shared by every search that wants it). */
   private canonPass: Promise<void> | null = null;
 
@@ -1225,9 +1249,14 @@ export class KnowledgeBaseWindow {
     const t = parseUserTable(text, name || 'My table', id);
     if (!t) { this.host.flash('That table couldn\'t be read: the first line should name the columns, separated by tabs or commas.'); return; }
     if (!(await this.saveImported((kept) => [...kept.filter((x) => x.id !== t.id), { ...t, personal: true }]))) return;
+    this.matchMemo.clear();
     this.current = this.tables.find((x) => x.id === t.id) ?? this.tables[0];
     this.picked = {};
     this.sort = null;
+    const q = this.search.value.trim();
+    if (q && (this.queryCanon !== null || q === this.structureText || looksLikeSmiles(q))) {
+      await this.refreshImportedStructureSearch(q);
+    }
     this.showList();
     this.showTable();
     this.host.flash(`Imported ${t.rows.length} rows into ${prettyChem(t.title)}.`);
@@ -1239,6 +1268,7 @@ export class KnowledgeBaseWindow {
     const ok = await ask('Remove Table', [], { ok: 'Remove', note: `Remove ${prettyChem(t.title)} (${t.rows.length} rows) from this computer? The file it came from is not changed.` });
     if (!ok) return;
     if (!(await this.saveImported((kept) => kept.filter((x) => x.id !== t.id)))) return;
+    this.matchMemo.clear();
     this.tables = this.tables.filter((x) => x !== t && x.id !== t.id);
     this.current = this.tables[0];
     // (the removed table's filters and sort mean nothing to the one now showing)

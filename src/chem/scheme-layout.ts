@@ -11,7 +11,7 @@ import { isHidden } from '../live/visible';
 import { figureHeld } from '../editor/frames';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
-import { moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
+import { moveSchemeItem, structureShapes, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
 import { plainText } from '../richtext';
 import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../style';
 import type { ArrowTextSide, Caption } from '../model';
@@ -590,13 +590,12 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
   doc.edit(label, () => {
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
+    const owned = structureShapes(doc, items), movedShapes = new Set<number>();
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
-      if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
-      else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-      else if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
+      moveSchemeItem(doc, it, d, owned, movedShapes);
     }
     for (const [id, j] of plan.justify ?? []) if (doc.captions.has(id)) doc.updateCaption(id, { justify: j });
     const added = new Map<number, string[]>();

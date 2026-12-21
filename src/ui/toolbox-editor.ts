@@ -50,6 +50,7 @@ export class ToolboxEditor {
   private shutSet = false;
   /** The list on the left, read once each time the window opens. */
   private cat: { name: string; items: Pickable[] }[] = [];
+  private cancelActiveDrag: (() => void) | null = null;
   private els!: {
     list: HTMLElement; board: HTMLElement; size: HTMLElement; cols: HTMLInputElement; rows: HTMLInputElement; preset: HTMLSelectElement;
     overflow: HTMLSelectElement; fit: HTMLElement; pick: HTMLSelectElement; name: HTMLInputElement; shown: HTMLInputElement;
@@ -151,8 +152,8 @@ export class ToolboxEditor {
       e.stopPropagation();
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target as Element).matches('input[type=text], input[type=search], input[type=number]')) { e.preventDefault(); this.takeBack(); }
     });
-    d.addEventListener('close', () => { this.folder = null; });
-    this.els.pick.addEventListener('change', () => { this.box = this.els.pick.value; this.folder = null; this.draw(); this.say(''); });
+    d.addEventListener('close', () => { this.cancelActiveDrag?.(); this.folder = null; });
+    this.els.pick.addEventListener('change', () => { this.cancelActiveDrag?.(); this.box = this.els.pick.value; this.folder = null; this.draw(); this.say(''); });
     this.els.name.addEventListener('change', () => this.change((s) => withTitle(s, this.box, this.els.name.value)));
     this.els.shown.addEventListener('change', () => this.change((s) => ({ ...s, places: { ...s.places, [this.box]: { ...s.places[this.box], shown: this.els.shown.checked } } })));
     q('[data-act=new]').addEventListener('click', () => this.newBox());
@@ -651,14 +652,19 @@ export class ToolboxEditor {
    */
   private press(e: PointerEvent, key: string, from: number | null, el: HTMLElement): void {
     if (!dragPress(e)) return;
+    if (this.cancelActiveDrag) return;
     const { board } = this.els;
     const d = this.d!;
+    const pointerId = e.pointerId;
     const x0 = e.clientX, y0 = e.clientY;
     let ghost: HTMLElement | null = null;
     let over: HTMLElement | null = null;
     let into = false, out = false;
+    let canceled = false;
     const light = (on: boolean) => { over?.classList.toggle(into ? 'drop-in' : 'drop-at', on); };
     const move = (m: PointerEvent) => {
+      if (canceled || !d.open) { cancel(); return; }
+      if (pointerId !== undefined && m.pointerId !== undefined && m.pointerId !== pointerId) return;
       if (!ghost) {
         if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
         if (!this.fits(key)) { done(); return; }
@@ -687,16 +693,21 @@ export class ToolboxEditor {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      if (this.cancelActiveDrag === cancel) this.cancelActiveDrag = null;
       d.classList.remove('dragging');
       el.classList.remove('hole');
       light(false);
       ghost?.remove();
     };
+    const cancel = () => { canceled = true; done(); };
     const up = (ev?: Event) => {
+      const pe = ev as PointerEvent | undefined;
+      if (pe && pointerId !== undefined && pe.pointerId !== undefined && pe.pointerId !== pointerId) return;
       const was = ghost;
+      const closed = canceled || !d.open;
       done();
       // (a drag the system cancelled changes nothing)
-      if (ev?.type === 'pointercancel') return;
+      if (closed || ev?.type === 'pointercancel') return;
       if (!was) { if (from !== null && key.startsWith('pal:')) this.openFolder(key.slice(4)); return; }
       if (out) { if (from !== null) this.remove(from); return; }
       if (!over) return;
@@ -704,6 +715,7 @@ export class ToolboxEditor {
       if (into) this.dropInto(key, from, this.grid().cells[at]!.slice(4));
       else if (at !== from) this.putAt(key, at);
     };
+    this.cancelActiveDrag = cancel;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);

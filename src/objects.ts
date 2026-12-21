@@ -232,26 +232,38 @@ export function gluePoint(s: Shape, port: number): Vec {
 
 /** The connection point nearest `p` within `tol`, on any shape that has them (the top one first). */
 export function portNear(shapes: Iterable<Shape>, p: Vec, tol: number, skip?: number): (Glue & { at: Vec }) | null {
-  let best: (Glue & { at: Vec }) | null = null, bd = tol;
+  let best: (Glue & { at: Vec }) | null = null, bd = Infinity;
   for (const s of shapes) {
     if (s.id === skip) continue;
     const ps = shapePorts(s);
     if (!ps) continue;
     ps.forEach((q, i) => {
       const d = dist(q, p);
-      if (d <= bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
+      if (d <= tol && d < bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
     });
   }
   return best;
+}
+
+/** Outward cardinal direction of a connection point, rotated with its shape when `shapeOf` finds it. */
+function portDirection(g: Glue | undefined, shapeOf?: (id: number) => Shape | undefined): Vec | null {
+  if (!g) return null;
+  const base = PORT_OUT[g.port];
+  if (!base) return null;
+  const s = shapeOf?.(g.shape);
+  const rot = s ? shapeTurn(s) : 0;
+  if (!rot) return base;
+  const v = turnAbout(base, { x: 0, y: 0 }, rot);
+  return Math.abs(v.x) >= Math.abs(v.y) ? { x: v.x >= 0 ? 1 : -1, y: 0 } : { x: 0, y: v.y >= 0 ? 1 : -1 };
 }
 
 /**
  * An elbow connector's corners, tail to head: out of each shape square to its side (a short
  * stub), then across and along, as Visio and PowerPoint route them.
  */
-export function elbowRoute(r: Curve): Vec[] {
+export function elbowRoute(r: Curve, shapeOf?: (id: number) => Shape | undefined): Vec[] {
   const stub = 12;
-  const outT = r.from ? PORT_OUT[r.from.port] : null, outH = r.to ? PORT_OUT[r.to.port] : null;
+  const outT = portDirection(r.from, shapeOf), outH = portDirection(r.to, shapeOf);
   const dx = r.head.x - r.tail.x, dy = r.head.y - r.tail.y;
   const horiz = (v: Vec | null, fallback: boolean) => (v ? v.x !== 0 : fallback);
   const across = Math.abs(dx) >= Math.abs(dy);
@@ -301,8 +313,8 @@ export function sweepThrough(tail: Vec, head: Vec, p: Vec): number {
 }
 
 /** Points along an arrow's line (two for a straight arrow), for highlighting and bounds. */
-export function arrowPoints(r: Curve, steps = 24): Vec[] {
-  if (r.elbow) return elbowRoute(r);
+export function arrowPoints(r: Curve, steps = 24, shapeOf?: (id: number) => Shape | undefined): Vec[] {
+  if (r.elbow) return elbowRoute(r, shapeOf);
   const bz = bezPoints(r);
   if (bz) {
     const n = (bz.length - 1) / 3;
@@ -321,19 +333,19 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
   return r.equilibrium ? 1.5 : r.shaftSpacing ? r.shaftSpacing / 2 : 0;
 }
 
-export function arrowBox(r: Arrow): Rect {
+export function arrowBox(r: Arrow, shapeOf?: (id: number) => Shape | undefined): Rect {
   const pad = Math.max(r.headWidth, shaftOffset(r)) + 1;
-  return padRect(boxOf(arrowPoints(r)), pad);
+  return padRect(boxOf(arrowPoints(r, 24, shapeOf)), pad);
 }
 
-export function arrowHit(r: Arrow, p: Vec, tol: number): boolean {
+export function arrowHit(r: Arrow, p: Vec, tol: number, shapeOf?: (id: number) => Shape | undefined): boolean {
   if (r.elbow) {
-    const pts = elbowRoute(r);
+    const pts = elbowRoute(r, shapeOf);
     for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
     return false;
   }
   if (r.bez?.length) {
-    const pts = arrowPoints(r, 48);
+    const pts = arrowPoints(r, 48, shapeOf);
     for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
     return false;
   }

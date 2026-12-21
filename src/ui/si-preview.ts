@@ -2009,7 +2009,7 @@ export class SiPreview {
     if (link) {
       const ed = this.file.ed;
       const here = linkAt(this.file.t.runs, at);
-      if (here && (ed.collapsed || ed.start > here.start || ed.end < here.end)) ed.select(here.start, here.end);
+      if (here && (ed.collapsed || ed.start !== here.start || ed.end !== here.end)) ed.select(here.start, here.end);
       items.push(...linkMenuLines(link, () => void this.editLink(), () => void this.removeLink()));
     }
     if (eq !== null) items.push(...(items.length ? [null] : []), { label: 'Edit Equation…', run: () => void this.editEquation(eq), title: 'Change it in the equation window (or double-click it)' });

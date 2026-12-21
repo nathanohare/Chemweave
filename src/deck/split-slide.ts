@@ -102,7 +102,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   // (a plain structure's arrows as any structure's, unless it is hidden: OleMark.plain)
   const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || r.elbow) || pptLine(r));
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && own(r)) connectors.push(r);
-  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(r.ole ? { ole: r.ole } : {}) });
+  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12, (id) => doc.shapes.get(id))), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(r.ole ? { ole: r.ole } : {}) });
   for (const sh of doc.shapes.values()) {
     if (sh.picture) continue; // a stand-in for a picture from a ChemDraw file
     if (dia.shapes.has(sh.id)) continue;
@@ -183,7 +183,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
 export function roughBox(doc: Doc, it: StackItem): Rect | null {
   switch (it.kind) {
     case 'shape': { const s = doc.shapes.get(it.ids[0]); return s ? shapeBox(s) : null; }
-    case 'arrow': { const r = doc.arrows.get(it.ids[0]); return r ? boxOf(arrowPoints(r, 12)) : null; }
+    case 'arrow': { const r = doc.arrows.get(it.ids[0]); return r ? boxOf(arrowPoints(r, 12, (id) => doc.shapes.get(id))) : null; }
     case 'caption': {
       const c = doc.captions.get(it.ids[0]);
       if (!c) return null;

@@ -495,7 +495,8 @@ export class CaptionEditor {
     const near = (a: number, b: number) => o >= a && o <= b;
     const word = c.spell.find(([a, b]) => near(a, b));
     const issue = c.issues.find((i) => near(i.start, i.end));
-    const link = this.linkAt(p) ?? (this.ed.collapsed ? null : this.ed.linkHere()?.link ?? null);
+    const hitLink = linkAtPoint(this.ed.layout(), this.ed.t.runs, q.x - this.at.x, q.y - this.at.y);
+    const link = hitLink?.link ?? (this.ed.collapsed ? null : this.ed.linkHere()?.link ?? null);
     if (!word && !issue && !link) return;
     const d = this.h.host.ownerDocument;
     const menu = d.createElement('div');
@@ -529,8 +530,13 @@ export class CaptionEditor {
     }
     if (link) {
       if (word || issue) menu.appendChild(d.createElement('hr'));
-      // the caret goes into the link, so the commands below act on all of it
-      if (this.ed.collapsed || !this.ed.linkHere()) this.ed.setCaret(hit);
+      // the cursor goes into the right-clicked link, so the commands below act on all of it and not on another selected link
+      if (hitLink) {
+        if (this.ed.collapsed || this.ed.start !== hitLink.start || this.ed.end !== hitLink.end) {
+          const at = Math.max(hitLink.start + 1, Math.min(o, hitLink.end));
+          this.ed.select(at, at);
+        }
+      } else if (this.ed.collapsed || !this.ed.linkHere()) this.ed.setCaret(hit);
       for (const l of linkMenuLines(link, () => void this.editLink(), () => this.ed.removeLink())) item(l.label, l.run, l.title);
     }
     this.menuDone = placeTextMenu(menu, clientX, clientY, d, () => { this.closeMenu(); this.ta.focus({ preventScroll: true }); });

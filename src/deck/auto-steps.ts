@@ -61,7 +61,7 @@ export function stepPieces(doc: Doc, m: Measure, scope: Scope): StepPiece[] | nu
     const rs: Rect[] = [];
     for (const id of s.atoms) { const a = doc.atoms.get(id)!; rs.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y }); }
     for (const id of s.captions) rs.push(m.captionBox(doc.captions.get(id)!));
-    for (const id of s.arrows) { const ps = arrowPoints(doc.arrows.get(id)!, 12); rs.push({ x1: Math.min(...ps.map((p) => p.x)), y1: Math.min(...ps.map((p) => p.y)), x2: Math.max(...ps.map((p) => p.x)), y2: Math.max(...ps.map((p) => p.y)) }); }
+    for (const id of s.arrows) { const ps = arrowPoints(doc.arrows.get(id)!, 12, (k) => doc.shapes.get(k)); rs.push({ x1: Math.min(...ps.map((p) => p.x)), y1: Math.min(...ps.map((p) => p.y)), x2: Math.max(...ps.map((p) => p.x)), y2: Math.max(...ps.map((p) => p.y)) }); }
     for (const id of s.shapes) { const sh = doc.shapes.get(id)!; rs.push({ x1: Math.min(sh.x1, sh.x2), y1: Math.min(sh.y1, sh.y2), x2: Math.max(sh.x1, sh.x2), y2: Math.max(sh.y1, sh.y2) }); }
     return { x1: Math.min(...rs.map((r) => r.x1)), y1: Math.min(...rs.map((r) => r.y1)), x2: Math.max(...rs.map((r) => r.x2)), y2: Math.max(...rs.map((r) => r.y2)) };
   };

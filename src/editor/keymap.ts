@@ -458,6 +458,7 @@ export class Keymap {
    * before, if it was something else, so the window can say that action lost its key.
    */
   bind(ctx: KeyContext, chord: string, action: string | null): string | undefined {
+    if (chord === 'Escape') return undefined;
     const before = this.maps[ctx].get(chord);
     const def = DEFAULT_KEYS[ctx][chord];
     const ch = (this.changes[ctx] ??= {});
@@ -510,7 +511,7 @@ export class Keymap {
       if (!src || typeof src !== 'object') continue;
       const ch: Record<string, string | null> = {};
       for (const [k, v] of Object.entries(src)) {
-        if (!k) continue;
+        if (!k || k === 'Escape') continue;
         if (v === null) { if (k in DEFAULT_KEYS[ctx]) ch[k] = null; }
         else if (typeof v === 'string' && validAction(ctx, v)) ch[k] = v;
       }

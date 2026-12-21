@@ -78,6 +78,43 @@ export function chargeAndMultiplicity(m: Model3d): { charge: number; multiplicit
 }
 
 /**
+ * Validate the charge and spin multiplicity (2S+1) typed for a Gaussian or ORCA input file against
+ * the molecule's nuclear charges: charge must be a whole number leaving 0 or more electrons, and
+ * multiplicity must be a whole number >= 1 matching the electron parity and not exceeding N_e + 1.
+ */
+export function qmSpinState(m: Model3d, typedCharge: string, typedMult: string): { charge: number; multiplicity: number } | { error: string } {
+  const def = chargeAndMultiplicity(m);
+  const protons = m.atoms.reduce((s, a) => s + a.z, 0);
+  const tc = typedCharge.trim().replace(/[−–]/g, '-');
+  let charge = def.charge;
+  if (tc) {
+    const c = Number(tc);
+    if (!Number.isFinite(c) || !Number.isInteger(c)) return { error: 'The charge must be a whole number (0 for neutral, +1, −1 …).' };
+    charge = c;
+  }
+  const electrons = protons - charge;
+  const shownCharge = charge > 0 ? `+${charge}` : charge < 0 ? `−${-charge}` : '0';
+  if (electrons < 0) return { error: `A charge of ${shownCharge} removes more electrons than these atoms have (${protons}).` };
+  const lowest = electrons % 2 ? 2 : 1;
+  const tm = typedMult.trim().replace(/[−–]/g, '-');
+  let multiplicity = charge === def.charge ? def.multiplicity : lowest;
+  if (tm) {
+    const v = Number(tm);
+    if (!Number.isFinite(v) || !Number.isInteger(v) || v < 1) {
+      return { error: 'The multiplicity must be a whole number, 1 or more: 1 for a closed shell, 2 for a radical, 3 for a triplet.' };
+    }
+    multiplicity = v;
+  }
+  if ((multiplicity - lowest) % 2) {
+    return { error: `At charge ${shownCharge} this molecule has ${electrons % 2 ? 'an odd' : 'an even'} number of electrons (${electrons}), so its multiplicity must be ${electrons % 2 ? 'even (2, 4 …)' : 'odd (1, 3, 5 …)'}.` };
+  }
+  if (multiplicity - 1 > electrons) {
+    return { error: `At charge ${shownCharge} this molecule has only ${electrons} electron${electrons === 1 ? '' : 's'}, too few for a multiplicity of ${multiplicity}.` };
+  }
+  return { charge, multiplicity };
+}
+
+/**
  * The conformer's atoms as "El  x  y  z" lines (Å), in a right-handed frame (OpenChemLib's y and z
  * turned back). An atom labeled with an isotope is written the way each program takes it: Gaussian's
  * "C(Iso=13)" (Gaussian 16 manual, Molecule Specification, Iso), ORCA's "M = 13.0033548" after the

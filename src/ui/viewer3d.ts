@@ -20,7 +20,7 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
-import { chargeAndMultiplicity, qmInput, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { chargeAndMultiplicity, qmInput, qmSpinState, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
@@ -858,15 +858,19 @@ export class Viewer3d {
     const prog = got.program === 'gaussian' ? 'gaussian' : 'orca';
     // a method spelled for the other program is swapped for this one's usual one
     const method = methodFor(prog, got.method);
+    const job = (['opt freq', 'opt', 'sp', 'freq'] as const).find((j) => j === got.job) ?? 'opt freq';
+    const solvent = got.solvent.trim().replace(/[^\w,-]/g, '');
+    const cores = Math.max(1, Math.round(parseFloat(got.cores) || 1));
+    const memory = Math.max(1, Math.round(parseFloat(got.memory) || 4));
+    Object.assign(t.prefs.qm, { program: prog, method, job, solvent, cores, memory });
+    t.prefs.save();
+    const spin = qmSpinState(m, got.charge, got.mult);
+    if ('error' in spin) { this.flash(spin.error); return; }
     // (a safety net: the Method box already follows the Program box, so this only catches a method typed in the other program's spelling)
     if (got.method.trim() && method !== got.method.trim()) this.flash(`“${got.method.trim()}” is not spelled for ${prog === 'gaussian' ? 'Gaussian' : 'ORCA'}: wrote ${method} instead. Type another method in Method to change it.`);
     const o: QmOptions = {
-      program: prog, method, job: (['opt freq', 'opt', 'sp', 'freq'] as const).find((j) => j === got.job) ?? 'opt freq',
-      solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: Math.round(parseFloat(got.charge) || 0), multiplicity: Math.max(1, Math.round(parseFloat(got.mult) || 1)),
-      cores: Math.max(1, Math.round(parseFloat(got.cores) || 1)), memory: Math.max(1, Math.round(parseFloat(got.memory) || 4)), title: '',
+      program: prog, method, job, solvent, charge: spin.charge, multiplicity: spin.multiplicity, cores, memory, title: '',
     };
-    Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
-    t.prefs.save();
     const base = (this.box.title || 'conformer').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformer';
     const which = got.which === 'all' ? m.conformers.map((_, i) => i) : [this.conf];
     const files = which.map((i) => {

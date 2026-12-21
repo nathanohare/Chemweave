@@ -2624,7 +2624,10 @@ class Reader {
       // turned a quarter when it sets off up or down and flipped to run from top left to bottom
       // right, or the route's box). A point is the frame's middle plus its place in the frame,
       // flipped, then turned about the middle (ECMA-376 Part 1, 20.1.7.6 xfrm); coordinators #231
-      const route = elbowRoute(a);
+      const route = elbowRoute(a, (oldId) => {
+        const id = this.geoIds.get(oldId);
+        return id !== undefined ? doc.shapes.get(id) : undefined;
+      });
       const bent = bentConnector(route);
       const rb = pointsBox(route);
       const old = (bent ? boxOf(fragment(bent.frame), IDENTITY) : null) ?? { x1: rb.x1, y1: rb.y1, x2: rb.x2, y2: rb.y2, rot: 0, flipH: false, flipV: false };

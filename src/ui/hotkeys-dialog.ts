@@ -508,6 +508,7 @@ export class HotkeysDialog {
 
   /** Give `action` the key; returns what to tell the person. */
   private assign(ctx: KeyContext, action: string, chord: string): string {
+    if (chord === 'Escape') return 'Escape is reserved to cancel a drag, close a menu or window, or clear the selection.';
     const shown = displayChord(chord, this.opts.mac);
     const before = keymap.lookup(ctx, chord);
     if (before === action) return `${shown} already does “${actionName(action)}”.`;

@@ -124,6 +124,49 @@ function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
   return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
 }
 
+export function inPolygon(p: Vec, poly: Vec[]): boolean {
+  return inside(p, poly);
+}
+
+/** Every bracket pair (labeled or not) or lone bracket in the drawing, with its enclosed region and atoms. */
+export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[]; inner: number[] }[] {
+  const out: { shapes: Shape[]; poly: Vec[]; inner: number[] }[] = [];
+  const seen = new Set<number>();
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'bracket' || seen.has(s.id)) continue;
+    let pr: { other: Shape; spine: [Vec, Vec] } | null = null;
+    if (s.bracketPair !== undefined && !s.pair) {
+      for (const o of doc.shapes.values()) {
+        if (o.id !== s.id && o.kind === 'bracket' && o.bracketPair === s.bracketPair) {
+          pr = { other: o, spine: spineOf(o) };
+          break;
+        }
+      }
+    }
+    pr ??= partner(doc, s);
+    const a = spineOf(s);
+    let poly: Vec[];
+    let shapes: Shape[];
+    if (pr) {
+      seen.add(s.id);
+      seen.add(pr.other.id);
+      const b = pr.spine;
+      const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
+      poly = sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
+      shapes = pr.other.id === s.id ? [s] : [s, pr.other];
+    } else {
+      seen.add(s.id);
+      const lip = lipDirection(s);
+      const reach = Math.max(Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y), doc.style.bondLength * 2);
+      poly = [a[0], a[1], add(a[1], mul(lip, reach)), add(a[0], mul(lip, reach))];
+      shapes = [s];
+    }
+    const inner = [...doc.atoms.values()].filter((at) => inside(at, poly)).map((at) => at.id);
+    out.push({ shapes, poly, inner });
+  }
+  return out;
+}
+
 /** Every labeled repeat group in the drawing. */
 export function repeatGroups(doc: Doc): RepeatGroup[] {
   const out: RepeatGroup[] = [];

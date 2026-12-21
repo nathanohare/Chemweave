@@ -721,6 +721,6 @@ export function boxOf(doc: Doc, atoms: Iterable<number>, arrows: Iterable<number
   let b: Rect | null = null;
   const grow = (p: Vec) => { b = b ? { x1: Math.min(b.x1, p.x), y1: Math.min(b.y1, p.y), x2: Math.max(b.x2, p.x), y2: Math.max(b.y2, p.y) } : { x1: p.x, y1: p.y, x2: p.x, y2: p.y }; };
   for (const id of atoms) { const a = doc.atoms.get(id); if (a) grow(a); }
-  for (const id of arrows) { const r = doc.arrows.get(id); if (r) for (const p of arrowPoints(r, 12)) grow(p); }
+  for (const id of arrows) { const r = doc.arrows.get(id); if (r) for (const p of arrowPoints(r, 12, (s) => doc.shapes.get(s))) grow(p); }
   return b;
 }

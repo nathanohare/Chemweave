@@ -46,7 +46,7 @@ import { DocFind } from './doc-find';
 import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
-import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
+import { bookmarkName, linkAtPoint, linkSpans, shownLinkAt } from '../links';
 import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
@@ -1867,10 +1867,14 @@ export class DocumentMode {
       item('Ignore', () => { ignored.add(text.toLowerCase()); this.speller?.ignore(text); this.checkCache.clear(); this.checked = null; this.redraw(); }, 'Accept this word until Chemweave is closed');
     }
     // a link here
-    const linkHere = rt.sliceRuns(ed.t.runs, offset, offset + 1)[0]?.link ?? (offset > 0 ? rt.sliceRuns(ed.t.runs, offset - 1, offset)[0]?.link : undefined);
+    const spans = linkSpans(ed.t.runs);
+    const spanHere = spans.find((s) => s.start <= offset && offset < s.end) ?? (offset > 0 ? spans.find((s) => s.end === offset) : undefined);
+    const linkHere = spanHere?.link;
     if (linkHere) {
       if (word || issue) line();
-      if (ed.collapsed || !ed.linkHere()) ed.setCaret(offset);
+      if (spanHere && (ed.collapsed || ed.start !== spanHere.start || ed.end !== spanHere.end)) {
+        ed.setCaret(Math.max(spanHere.start + 1, Math.min(offset, spanHere.end)));
+      } else if (ed.collapsed || !ed.linkHere()) ed.setCaret(offset);
       for (const l of linkMenuLines(linkHere, () => void this.editLink(), () => ed.removeLink())) item(l.label, l.run, l.title);
     }
     // the usual commands, as on the ribbon

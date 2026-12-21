@@ -49,7 +49,7 @@ let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'yLabel'
 
 /** A cell of the table: what is typed, and what came from a Gaussian or ORCA file. */
 /** `key`: the species' own number while the window is open, so a structure looked up for it finds it again after the table changes. */
-interface Cell { key?: number; label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView }
+interface Cell { key?: number; label: string; rich?: LabelPart[]; g: string; typedUnit?: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView }
 
 /** Drawing a species' structure from the window: in the drawing area, from the clipboard, from a name or SMILES, and a small picture of one. */
 export interface EnergyStructureHooks {
@@ -613,6 +613,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           if (was?.key !== undefined) cell.key = was.key;
           // an energy typed over is the one wanted, not the file's
           if (was?.eh !== undefined && gi && gi.value === gi.dataset.v) cell.eh = was.eh;
+          if (was?.typedUnit !== undefined && gi && gi.value === gi.dataset.v) cell.typedUnit = was.typedUnit;
           return cell;
         }));
       }
@@ -620,6 +621,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (selEnergyInput.dataset.synced !== undefined && selEnergyInput.value !== selEnergyInput.dataset.synced && rows[activeCol]?.[lastJ]) {
         rows[activeCol][lastJ].g = selEnergyInput.value;
         delete rows[activeCol][lastJ].eh;
+        delete rows[activeCol][lastJ].typedUnit;
         selEnergyInput.dataset.synced = selEnergyInput.value;
         const gi = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLInputElement>(`input[data-g="${lastJ}"]`);
         if (gi) gi.value = selEnergyInput.value;
@@ -1201,6 +1203,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (!cell) return;
       cell.g = selEnergyInput.value;
       delete cell.eh;
+      delete cell.typedUnit;
       selEnergyInput.dataset.synced = selEnergyInput.value;
       selEnergyInput.title = 'Energy of the selected state';
       const gi = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLInputElement>(`input[data-g="${lastJ}"]`);
@@ -1586,6 +1589,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             const nextG = Math.round((pt.g + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
             rows[pt.col][pt.path].g = String(nextG);
             delete rows[pt.col][pt.path].eh;
+            delete rows[pt.col][pt.path].typedUnit;
             const gi = table.tBodies[0]?.rows[pt.col]?.querySelector<HTMLInputElement>(`input[data-g="${pt.path}"]`);
             if (gi) gi.value = String(nextG);
             syncPathBar();
@@ -1765,6 +1769,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (!cell) return;
       cell.g = String(newG);
       delete cell.eh;
+      delete cell.typedUnit;
       const gi = table.tBodies[0]?.rows[dragState.col]?.querySelector<HTMLInputElement>(`input[data-g="${dragState.path}"]`);
       if (gi) gi.value = String(newG);
       selEnergyInput.value = String(newG);
@@ -1843,6 +1848,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           if (fieldKind === 'g' || (isNumericCell(v) && v !== '')) {
             rows[rIdx][startPath].g = v;
             delete rows[rIdx][startPath].eh;
+            delete rows[rIdx][startPath].typedUnit;
           } else {
             rows[rIdx][startPath].label = v;
             delete rows[rIdx][startPath].rich;
@@ -1853,6 +1859,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             if (pIdx < paths.length) {
               rows[rIdx][pIdx].g = v;
               delete rows[rIdx][pIdx].eh;
+              delete rows[rIdx][pIdx].typedUnit;
             }
           });
         } else {
@@ -1872,6 +1879,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             if (gVal !== undefined) {
               rows[rIdx][pIdx].g = gVal;
               delete rows[rIdx][pIdx].eh;
+              delete rows[rIdx][pIdx].typedUnit;
             }
           }
         }
@@ -2078,25 +2086,29 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const kind = kinds.find((x) => rows.some((r) => r[j]?.eh !== undefined && r[j]?.ehs?.[x] === r[j]?.eh)) ?? axis;
         const ref = rows.map((r) => r[j]?.eh ?? r[j]?.ehs?.[kind]).find((v) => v !== undefined);
         if (ref === undefined) return;
-        for (const r of rows) if (r[j]?.eh !== undefined) r[j].g = String(Math.round((r[j].eh! - ref) * k * 1000) / 1000);
+        for (const r of rows) {
+          if (r[j]?.eh !== undefined) {
+            r[j].g = String(Math.round((r[j].eh! - ref) * k * 1000) / 1000);
+            delete r[j].typedUnit;
+          }
+        }
       });
     };
 
-    /** The text a change of unit put in a cell, and the value typed with its unit that it was worked out from. */
-    const converted = new Map<string, string>();
     $<HTMLSelectElement>('select[name=unit]').addEventListener('change', () => {
       read();
-      // a value typed with its own unit ("52 kJ/mol") is turned into the new unit, not blanked because it no longer reads
-      // (worked out from the value as typed, not from the last conversion, so going through other units and back gives it exactly)
+      // a value typed with its own unit ("52 kJ/mol") is converted into the new unit, not blanked because it no longer reads
+      // (calculated from the value as typed on that cell, not from a shared text map, so distinct values that round alike stay distinct)
       const to = $<HTMLSelectElement>('select[name=unit]').value;
       for (const c of rows.flat()) {
         if (!c) continue;
-        const from = converted.get(c.g) ?? c.g;
+        const from = c.typedUnit ?? c.g;
         const v = convertTypedUnit(from, to) ?? (from !== c.g && numberText(from)?.unit === to ? from : null);
         if (v === null) continue;
         c.g = v;
         delete c.eh;
-        if (v !== from) converted.set(v, from);
+        if (v !== from) c.typedUnit = from;
+        else delete c.typedUnit;
       }
       relative();
       draw();

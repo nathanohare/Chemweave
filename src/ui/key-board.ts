@@ -212,6 +212,7 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
 
   const describe = (chord: string, action: string | undefined) =>
     `${chord}: ${action ? actionName(action) : 'nothing here'}`;
+  const reservedEscape = 'Escape: cancels a drag, closes a menu or window, or clears the selection (cannot be reassigned)';
 
   const makeKeyEl = (b: BoardKey, used: Set<string>): HTMLButtonElement => {
     const el = document.createElement('button');
@@ -234,6 +235,13 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       else if (b.key === 'Control') el.addEventListener('click', () => { state.ctrl = !state.ctrl; state.picked = null; draw(); });
       else if (b.key === 'Alt') el.addEventListener('click', () => { state.alt = !state.alt; state.picked = null; draw(); });
       else el.disabled = true;
+    } else if (chord === 'Escape') {
+      el.classList.add('kb-modkey');
+      el.disabled = true;
+      el.title = reservedEscape;
+      el.setAttribute('aria-label', reservedEscape);
+      el.addEventListener('mouseenter', () => { info.textContent = reservedEscape; });
+      el.addEventListener('focus', () => { info.textContent = reservedEscape; });
     } else {
       const action = keymap.lookup(state.ctx, chord);
       el.dataset.chord = chord;
@@ -293,7 +301,7 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
   const drawEdit = (focusSearch = false) => {
     edit.replaceChildren();
     const chord = state.picked;
-    if (!chord) return;
+    if (!chord || chord === 'Escape') return;
     const now = keymap.lookup(state.ctx, chord);
     const shownChord = displayChord(chord, o.mac);
 

@@ -2065,7 +2065,7 @@ class CdxmlWriter {
     // still the arc of an ellipse ChemDraw drew (moved, turned or scaled whole): its arc arrow again,
     // whose head and line ChemDraw draws its own way, not a curve
     const ell = r.elbow ? null : arrowEllipse(r);
-    const pts = ell ? null : r.elbow ? elbowBez(r) : bezPoints(r);
+    const pts = ell ? null : r.elbow ? elbowBez(r, (id) => this.doc.shapes.get(id)) : bezPoints(r);
     const el = this.el(pts ? 'curve' : 'arrow', { id: (e?.nodeName === 'graphic' && e.getAttribute('id')) || r.id });
     if (ell) {
       this.fillArrow(el, { ...r, sweep: 0, bez: undefined });
@@ -3906,8 +3906,8 @@ function turnedBox(r: Rect, at: Vec, deg: number): Rect {
 }
 
 /** An elbow connector's bends as a Bézier path of straight pieces (each handle on its own point), for ChemDraw. */
-function elbowBez(r: Arrow): Vec[] | null {
-  const route = elbowRoute(r);
+function elbowBez(r: Arrow, shapeOf?: (id: number) => Shape | undefined): Vec[] | null {
+  const route = elbowRoute(r, shapeOf);
   if (route.length < 2) return null;
   const out: Vec[] = [route[0]];
   for (let i = 1; i < route.length; i++) out.push(route[i - 1], route[i], route[i]);

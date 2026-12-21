@@ -69,7 +69,8 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     type Lane = { label: string; labelRich?: PlateLane['labelRich']; spots: SpotRow[]; ladder?: boolean };
     const toRows = (ls: PlateLane[]): Lane[] => ls.map((l) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), spots: spotRows(l.marks), ...(l.ladder ? { ladder: true } : {}) }));
     let tl = toRows(lanes);
-    const read = () => { lanes = tl.map((l) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), marks: spotText(l.spots), ...(l.ladder ? { ladder: true } : {}) })); };
+    const cleanSpots = (spots: SpotRow[]): SpotRow[] => spots.map((s) => ({ ...s, rf: s.rf.trim().replace(/^(\d+),(\d+)$/, '$1.$2') }));
+    const read = () => { lanes = tl.map((l) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), marks: spotText(cleanSpots(l.spots)), ...(l.ladder ? { ladder: true } : {}) })); };
     const draw = () => { body.innerHTML = ''; drawSpots(); };
     const mark = tlc ? 'spot' : 'band';
     let menu: HTMLElement | null = null;
@@ -219,13 +220,25 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     });
     form.querySelector('[data-act=co]')?.addEventListener('click', () => {
       // the co-spot of the last two lanes: every spot of both, once
-      read();
-      const a = lanes[lanes.length - 2]?.marks ?? '', b = lanes[lanes.length - 1]?.marks ?? '';
+      const expand = (s: SpotRow): SpotRow[] => {
+        const trimmed = s.rf.trim();
+        if (!trimmed) return [];
+        const single = trimmed.replace(/^(\d+),(\d+)$/, '$1.$2');
+        return single !== trimmed ? [{ ...s, rf: single }] : spotRows(spotText([s]));
+      };
+      const a = (tl[tl.length - 2]?.spots ?? []).flatMap(expand);
+      const b = (tl[tl.length - 1]?.spots ?? []).flatMap(expand);
       const seen = new Set<string>();
-      const marks = [...a.split(','), ...b.split(',')].map((x) => x.trim()).filter((x) => x && !seen.has(x.split(/\s+/)[0]) && seen.add(x.split(/\s+/)[0]));
-      lanes.splice(Math.max(0, lanes.length - 1), 0, { label: 'co', marks: marks.join(', ') });
-      tl = toRows(lanes);
+      const spots = [...a, ...b].filter((s) => {
+        const key = Number.isFinite(Number(s.rf)) ? String(Number(s.rf)) : s.rf;
+        if (!s.rf || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      tl.splice(Math.max(0, tl.length - 1), 0, { label: 'co', spots });
+      read();
       draw();
+      redraw();
     });
     const ladderSel = form.querySelector<HTMLSelectElement>('select[name=ladder]');
     const ladderNote = el('p', { className: 'muted small plate-ladder-note' });
