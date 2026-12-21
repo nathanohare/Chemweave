@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+//
+// App shell lows (batch 1175), what can lose someone's work: My Library's move with a PDF attached or
+// the library edited meanwhile, Zotero sync across two libraries, typing left in a new blank drawing,
+// and the recovery copies offered after a crash.
+
+import { describe, expect, it, vi } from 'vitest';
+
+type Fields = { name: string; value: string }[];
+let answer: (f: Fields) => Record<string, string> | null = () => null;
+vi.mock('../src/ui/ask', () => ({ ask: async (_t: string, f: Fields) => answer(f) }));
+
+import { applyRefList, emptyLibrary, libraryText, parseLibrary, type LibReference } from '../src/library/library';
+import { Library, type LibraryPlace } from '../src/library/library-store';
+import { applyZotero, type ZoteroLink } from '../src/library/online';
+import { blankRef } from '../src/document/references';
+import { libraryHolder, type LibraryRefsHost } from '../src/ui/library-refs';
+import type { HolderPanelContext } from '../src/ui/references-dialog';
+import { Recovery } from '../src/keep/recovery';
+import { memoryStore, type KeepStore } from '../src/keep/store';
+import { Doc } from '../src/model';
+import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { gate } from './mid-await';
+
+const ref = (id: string, over: Partial<LibReference> = {}): LibReference => ({ ...blankRef('article', id), title: id, added: 1, modified: 1, ...over });
+const bytes = (...b: number[]) => new Uint8Array(b);
+
+/** A place in memory; `onWrite` runs before the library is written there. */
+function place(refs: LibReference[] = [], onWrite: () => Promise<void> | void = () => {}) {
+  const files = new Map<string, Uint8Array>();
+  const p = {
+    files,
+    text: refs.length ? libraryText({ ...emptyLibrary(), references: refs }) : null as string | null,
+    async read() { return p.text; },
+    async write(t: string) { await onWrite(); p.text = t; },
+    async readFile(n: string) { return files.get(n) ?? null; },
+    async writeFile(n: string, b: Uint8Array) { files.set(n, b); },
+    async removeFile() {}, async where() { return 'memory'; }, async filePath() { return null; },
+  };
+  return p as typeof p & LibraryPlace;
+}
+const refsIn = (p: { text: string | null }) => parseLibrary(p.text).references;
+
+describe('Library Location: a PDF attached while the library is being moved', () => {
+  const setUp = async (fails: boolean) => {
+    const here = place([ref('r-1')]);
+    const reached = gate(), go = gate();
+    const there = place([], async () => { reached.open(); await go.promise; if (fails) throw new Error('Access is denied'); });
+    const lib = new Library(here, 0, 60_000);
+    await lib.load();
+    const moved = lib.moveTo(there).then(() => 'moved', () => 'not moved');
+    await reached.promise;
+    // (Attach PDF… in the References window, with the reference selected)
+    const said: string[] = [];
+    const host = { files: () => [], flash: () => {}, pickPdf: async () => ({ name: 'paper.pdf', bytes: bytes(1, 2, 3) }) } as unknown as LibraryRefsHost;
+    const panel = libraryHolder(lib, host).panel!({ picked: () => lib.now.references.filter((r) => r.id === 'r-1'), select: () => {}, refresh: () => {}, flash: (m: string) => { said.push(m); } } as unknown as HolderPanelContext);
+    [...panel.el.querySelectorAll('button')].find((b) => b.textContent === 'Attach PDF…')!.click();
+    await new Promise((r) => setTimeout(r, 5));
+    go.open();
+    expect(await moved).toBe(fails ? 'not moved' : 'moved');
+    await vi.waitFor(() => expect(said.some((m) => m.startsWith('Kept paper.pdf'))).toBe(true));
+    await lib.flush();
+    return { here, there };
+  };
+  it('is kept in the old place when the move fails', async () => {
+    const { here, there } = await setUp(true);
+    expect([...here.files.get('r-1.pdf')!]).toEqual([1, 2, 3]);
+    expect(refsIn(here)[0].pdf).toBe('r-1.pdf');
+    expect(there.files.size).toBe(0);
+  });
+  it('is kept in the new place when the move works', async () => {
+    const { there } = await setUp(false);
+    expect([...there.files.get('r-1.pdf')!]).toEqual([1, 2, 3]);
+    expect(refsIn(there)[0].pdf).toBe('r-1.pdf');
+  });
+  it('goes along when the move starts while it is still being written', async () => {
+    const here = place([ref('r-1')]), there = place();
+    const go = gate();
+    const write = here.writeFile;
+    here.writeFile = async (n, b) => { await go.promise; await write(n, b); };
+    const lib = new Library(here, 0, 60_000);
+    await lib.load();
+    const attached = lib.attachPdf('r-1', bytes(7));
+    const moved = lib.moveTo(there);
+    go.open();
+    await Promise.all([attached, moved]);
+    await lib.flush();
+    expect([...there.files.get('r-1.pdf')!]).toEqual([7]);
+    expect(refsIn(there)[0].pdf).toBe('r-1.pdf');
+  });
+  it('a PDF that can’t be written says why, and a later move still runs', async () => {
+    const here = place([ref('r-1')]), there = place();
+    here.writeFile = async () => { throw new Error('disk full'); };
+    const lib = new Library(here, 0, 60_000);
+    await lib.load();
+    await expect(lib.attachPdf('r-1', bytes(1))).rejects.toThrow('disk full');
+    await lib.moveTo(there);
+    expect(lib.place).toBe(there);
+    expect(refsIn(there)[0].pdf).toBeUndefined();
+  });
+  it('writes nothing for a reference deleted while it waited', async () => {
+    const here = place([ref('r-1')]);
+    const lib = new Library(here, 0, 60_000);
+    await lib.load();
+    lib.change((l) => applyRefList(l, []));
+    expect(await lib.attachPdf('r-1', bytes(1))).toBe(false);
+    expect(here.files.size).toBe(0);
+  });
+});
+
+describe('Library Location: a failed move while the References window changes the library', () => {
+  it('leaves nothing of the new place’s library in the old one', async () => {
+    const here = place([ref('r-1')]);
+    let lib!: Library;
+    const there = place([ref('theirs')], () => {
+      // (the References window gives the whole list back, as it sees it, with one changed)
+      lib.change((l) => applyRefList(l, lib.now.references.map((r) => ({ ...r, title: `${r.title}, edited` }))));
+      throw new Error('Access is denied');
+    });
+    lib = new Library(here, 0, 60_000);
+    await lib.load();
+    await expect(lib.moveTo(there)).rejects.toThrow(/not moved/);
+    await lib.flush();
+    expect(lib.now.references.map((r) => r.title)).toEqual(['r-1, edited']);
+    expect(refsIn(here).map((r) => r.title)).toEqual(['r-1, edited']);
+  });
+  it('a change made while a move that works is written goes to the new place', async () => {
+    const here = place([ref('r-1')]);
+    let lib!: Library, once = true;
+    const there = place([ref('theirs')], () => {
+      if (once) { once = false; lib.change((l) => ({ ...l, references: [...l.references, ref('r-2')] })); }
+    });
+    lib = new Library(here, 0, 60_000);
+    await lib.load();
+    await lib.moveTo(there);
+    await lib.flush();
+    expect(refsIn(there).map((r) => r.id).sort()).toEqual(['r-1', 'r-2', 'theirs']);
+    expect(refsIn(here).map((r) => r.id)).toEqual(['r-1']);
+  });
+});
+
+describe('Sync with Zotero: two Zotero libraries', () => {
+  const item = (key: string, version: number, title: string, collections: string[] = []) => ({ key, version, data: { itemType: 'journalArticle', title, collections } });
+  const A: ZoteroLink = { library: 'users/1', key: 'k', version: 0 }, B: ZoteroLink = { library: 'groups/2', key: 'k', version: 0 };
+  /** My Library as an early version saved it: an empty collection from A that doesn't say its library. */
+  const old = { ...emptyLibrary(), collections: [{ id: 'z-AAA', name: 'Reading', kind: 'references' as const, modified: 5 }] };
+
+  it('an empty collection of the first library outlives the save and the next sync of the second', async () => {
+    const p = place();
+    p.text = libraryText(old);
+    const lib = new Library(p, 0, 60_000);
+    await lib.load();
+    lib.change((l) => applyZotero(l, { collections: [], items: [] }, B, 100, 'users/1').lib);
+    await lib.saveNow();
+    lib.change((l) => applyZotero(l, { collections: [], items: [] }, { ...B, version: 3 }, 200, 'groups/2').lib);
+    await lib.saveNow();
+    expect(parseLibrary(p.text).collections.map((c) => [c.id, c.zotero])).toEqual([['z-AAA', 'users/1']]);
+  });
+  it('a reference that doesn’t say its library leaves its collection to the library synced last', () => {
+    const lib = { ...old, references: [ref('r-1', { zotero: { key: 'I1', version: 1, library: '' }, collections: ['z-AAA'] })] };
+    const gone = applyZotero(lib, { collections: [], items: [] }, A, 100, 'users/1').lib;
+    expect(gone.collections).toEqual([]);
+    const kept = applyZotero(lib, { collections: [], items: [] }, B, 100, 'users/1').lib;
+    expect(kept.collections[0].zotero).toBe('users/1');
+    expect(kept.references[0].zotero!.library).toBe('users/1');
+  });
+  it('an item with the same key as one of the other library’s is a reference of its own', () => {
+    const first = applyZotero(emptyLibrary(), { collections: [], items: [item('SAMEKEY1', 1, 'From A')] }, A, 100).lib;
+    const second = applyZotero(first, { collections: [], items: [item('SAMEKEY1', 1, 'From B')] }, B, 200, 'users/1');
+    expect(second.added).toBe(1);
+    expect(second.lib.references.map((r) => r.title).sort()).toEqual(['From A', 'From B']);
+    // and each is still brought up to date by its own library
+    const third = applyZotero(second.lib, { collections: [], items: [item('SAMEKEY1', 2, 'From A, corrected')] }, { ...A, version: 1 }, 300, 'groups/2');
+    expect(third.updated).toBe(1);
+    expect(third.lib.references.map((r) => r.title).sort()).toEqual(['From A, corrected', 'From B']);
+  });
+  it('a reference saved before libraries were recorded is still updated by its key', () => {
+    const lib = { ...emptyLibrary(), references: [ref('r-1', { title: 'Old', zotero: { key: 'I1', version: 1, library: '' } })] };
+    for (const last of ['users/1', null]) {
+      const r = applyZotero(lib, { collections: [], items: [item('I1', 2, 'New')] }, A, 100, last);
+      expect([r.added, r.updated, r.lib.references[0].title, r.lib.references[0].id]).toEqual([0, 1, 'New', 'r-1']);
+    }
+  });
+  it('the second library isn’t recorded as synced last when My Library couldn’t be saved', async () => {
+    const p = place([], () => { throw new Error('Access is denied'); });
+    const lib = new Library(p, 0, 60_000);
+    await lib.load();
+    const written: (ZoteroLink | null)[] = [];
+    const host = {
+      files: () => [], flash: () => {}, get: async () => '[]',
+      zotero: { read: async () => ({ ...A, version: 7 }), write: async (l: ZoteroLink | null) => { written.push(l); } },
+    } as unknown as LibraryRefsHost;
+    const refresh = vi.fn();
+    const panel = libraryHolder(lib, host).panel!({ picked: () => [], select: () => {}, refresh, flash: () => {} } as unknown as HolderPanelContext);
+    const sync = async (library: string) => {
+      refresh.mockClear();
+      answer = () => ({ library, key: 'k', again: 'false', forget: 'false' });
+      [...panel.el.querySelectorAll('button')].find((b) => b.textContent === 'Sync with Zotero…')!.click();
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    lib.change((l) => ({ ...l, references: [ref('r-1')] }));
+    await sync('groups/2');
+    expect(written).toEqual([]);
+    // (the same library again: its link is kept, at the version it had)
+    await sync('users/1');
+    expect(written).toEqual([{ ...A, version: 7 }]);
+  });
+});
+
+describe('a new blank drawing with typing in it', () => {
+  const setUp = (typed: boolean) => {
+    const doc = new Doc();
+    const hooks = {
+      leave: (tab: { mode: string }) => {
+        // (a caption being typed is put into the drawing as the tab is left; one left empty is taken away again)
+        if (tab.mode !== 'drawing') return;
+        doc.edit('Text', () => { const { id } = doc.addCaption({ x: 0, y: 0, runs: [{ text: 'note' }], justify: 'left' }); if (!typed) doc.removeCaption(id); });
+      },
+      enter: () => {}, changed: () => {}, flash: () => {}, pptx: {}, measure: () => 0,
+    } as unknown as WorkspaceHooks;
+    return { doc, ws: new Workspace(doc, hooks) };
+  };
+  it('is kept when another kind of file is made over it', () => {
+    const { ws } = setUp(true);
+    const drawing = ws.active;
+    ws.newDocument();
+    expect(ws.tabs).toContain(drawing);
+    expect(drawing.dirty).toBe(true);
+    expect(drawing.stash.captions.size).toBe(1);
+  });
+  it('still gives way when the caption was left empty', () => {
+    const { ws } = setUp(false);
+    const drawing = ws.active;
+    ws.newDocument();
+    expect(ws.tabs).not.toContain(drawing);
+  });
+});
+
+describe('Recover Unsaved Work: the copies offered after a crash', () => {
+  const tab = (id: number, name: string, token: number, data = 'work') => ({ id, name, mode: 'drawing', path: null, stamp: null, dirty: true, token, copy: async () => ({ name, data: new TextEncoder().encode(data) }) });
+  const crash = async () => {
+    let now = 1000;
+    const mem = memoryStore(() => now);
+    // (the old copy can't be deleted when the tab's copy becomes a file of another kind)
+    const store: KeepStore = { ...mem, remove: async (k) => { if (k.endsWith('tab-1.cdxml')) throw new Error('locked'); return mem.remove(k); } };
+    const was = new Recovery(store, 'old', () => now);
+    await was.copy([tab(1, 'Canvas 1.cdxml', 1)]);
+    now += 60_000;
+    await was.copy([tab(1, 'Canvas 1.cdx', 2)]);
+    const next = new Recovery(mem, 'next', () => now);
+    next.oneCopy = true;
+    return { mem, next, later: (ms: number) => { now += ms; } };
+  };
+  it('leaves out an older copy that its tab’s listed one took the place of', async () => {
+    const { mem, next } = await crash();
+    expect(mem.files.has('recovery/old/tab-1.cdxml')).toBe(true);
+    const [s] = await next.leftOver(7);
+    expect(s.tabs.map((t) => t.name)).toEqual(['Canvas 1.cdx']);
+    // (and answering Later is remembered)
+    await next.markOffered(s);
+    expect((await next.leftOver(7))[0].offered).toBe(true);
+  });
+  it('still offers a copy newer than its tab’s listed one, and gives no two the same name', async () => {
+    const { mem, next, later } = await crash();
+    later(1000);
+    await mem.put('recovery/old/tab-1.sdf', new TextEncoder().encode('newer'));
+    const [s] = await next.leftOver(7);
+    expect(s.tabs.map((t) => t.name)).toEqual(['Canvas 1.cdx', 'Recovered 1.sdf']);
+    await next.markOffered(s);
+    later(1000);
+    await mem.put('recovery/old/tab-2.cdxml', new TextEncoder().encode('another'));
+    const [again] = await next.leftOver(7);
+    expect(again.tabs.map((t) => t.name)).toEqual(['Canvas 1.cdx', 'Recovered 1.sdf', 'Recovered 2.cdxml']);
+    expect(again.offered).toBe(false);
+  });
+});

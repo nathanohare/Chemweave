@@ -197,7 +197,15 @@ export const UNKNOWN_LIBRARY = 'unknown';
 export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLink, now = Date.now(), lastLibrary: string | null = link.library): ZoteroSync {
   const cols = zoteroCollections(got.collections, now, link.library);
   const colIds = new Map(cols.map((c) => [c.id.slice(2), c.id]));
-  const byKey = new Map(lib.references.filter((r) => r.zotero?.key).map((r) => [r.zotero!.key, r]));
+  // (an item's key is its library's own: a reference from another library that has the same key is another
+  // paper. One brought in before the library was recorded is the library synced last's; with none known, its key decides)
+  const libraryOf = (r: LibReference): string => r.zotero!.library || (lastLibrary ?? '');
+  const byKey = new Map<string, LibReference>();
+  for (const r of lib.references) {
+    if (!r.zotero?.key) continue;
+    const from = libraryOf(r);
+    if (from === link.library || (!from && !byKey.has(r.zotero.key))) byKey.set(r.zotero.key, r);
+  }
   /** Zotero items already counted in this sync (paging can list an item twice when it changes between pages). */
   const counted = new Set<string>();
   let added = 0, updated = 0, version = link.version;
@@ -230,7 +238,8 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   // none of its references names is recorded as no library's, so no sync ever takes it for its own.
   const legacyOwner = (c: LibCollection): string | null => {
     if (c.zotero || !c.id.startsWith('z-')) return null;
-    const ref = lib.references.find((r) => r.zotero && r.collections?.includes(c.id));
+    // (a reference that doesn't say its library tells nothing)
+    const ref = lib.references.find((r) => r.zotero?.library && r.collections?.includes(c.id));
     return ref ? ref.zotero!.library : lastLibrary ?? UNKNOWN_LIBRARY;
   };
   const mine = (c: LibCollection) => (c.zotero ? c.zotero === link.library : legacyOwner(c) === link.library);
@@ -239,8 +248,14 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     const own = cols.find((x) => x.id === c.id);
     if (own) return own;
     const owner = legacyOwner(c);
-    return owner ? { ...c, zotero: owner } : c;
+    // (a change like any other, just newer than the one kept on disk: at the same time as it, the save's merge
+    // would keep that one, without its library, and the next sync would take it for this library's)
+    return owner ? { ...c, zotero: owner, modified: c.modified + 1 } : c;
   });
+  // (and so for the references that don't say their library: the one synced last, when it is another)
+  if (lastLibrary && lastLibrary !== link.library) {
+    refs.forEach((r, i) => { if (r.zotero && !r.zotero.library) refs[i] = { ...r, zotero: { ...r.zotero, library: lastLibrary }, modified: r.modified + 1 }; });
+  }
   for (const c of cols) if (!known.has(c.id)) collections.push(c);
   // collections Zotero no longer has are marked deleted, so the next save's merge doesn't bring them back
   const deleted = { ...lib.deleted };

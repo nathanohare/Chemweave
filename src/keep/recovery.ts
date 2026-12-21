@@ -85,14 +85,19 @@ const COPY_FILE = /^tab-(\d+)\.([a-z0-9]+)$/;
 /**
  * A session made up from what its folder holds, for one whose list of tabs can't be read: one tab
  * for each copy, named "Recovered 1.cdxml" and so on (its own name and file are in the list), or
- * null when it holds no copies.
+ * null when it holds no copies. `taken`: names its other tabs have (a list kept from an earlier
+ * start can hold a "Recovered 1" already), which no copy is given again.
  */
-export function rebuiltSession(session: string, files: { name: string; modified: number; folder: boolean }[], listThere: boolean): Session | null {
+export function rebuiltSession(session: string, files: { name: string; modified: number; folder: boolean }[], listThere: boolean, taken: string[] = []): Session | null {
   const copies = files.filter((f) => !f.folder && COPY_FILE.test(f.name)).sort((a, b) => a.modified - b.modified);
   if (!copies.length) return null;
-  const tabs: CopiedTab[] = copies.map((f, i) => {
+  const stem = (name: string) => name.replace(/\.[^.]*$/, '');
+  const used = new Set(taken.map(stem));
+  let k = 0;
+  const tabs: CopiedTab[] = copies.map((f) => {
     const [, id, ext] = COPY_FILE.exec(f.name)!;
-    return { id: Number(id), name: `Recovered ${i + 1}.${ext}`, mode: '', path: null, stamp: null, file: f.name, copied: f.modified };
+    do k++; while (used.has(`Recovered ${k}`)); // bounded: one step past each name in `used`
+    return { id: Number(id), name: `Recovered ${k}.${ext}`, mode: '', path: null, stamp: null, file: f.name, copied: f.modified };
   });
   const last = Math.max(...copies.map((f) => f.modified));
   return { session, started: Math.min(...copies.map((f) => f.modified)), beat: last, tabs, rebuilt: listThere ? 'unreadable' : 'none' };
@@ -348,7 +353,11 @@ export class Recovery {
       if (!s && this.alive({ session: e.name, beat: last }, now, held)) continue;
       if (s) {
         const named = new Set(s.tabs.map((t) => t.file));
-        const extra = rebuiltSession(e.name, inside.filter((f) => !named.has(f.name)), false);
+        // (a copy its tab's listed one took the place of, of another kind and written after it, which couldn't
+        // be deleted then: it is only an older state of that tab, so it isn't offered beside it)
+        const listed = new Map(s.tabs.map((t) => [Number(COPY_FILE.exec(t.file)?.[1] ?? NaN), inside.find((f) => !f.folder && f.name === t.file)?.modified]));
+        const replaced = (f: { name: string; modified: number }) => (listed.get(Number(COPY_FILE.exec(f.name)?.[1] ?? NaN)) ?? -Infinity) > f.modified;
+        const extra = rebuiltSession(e.name, inside.filter((f) => !named.has(f.name) && !replaced(f)), false, s.tabs.map((t) => t.name));
         if (extra) {
           s.tabs.push(...extra.tabs);
           s.beat = last = Math.max(last, extra.beat);

@@ -521,11 +521,13 @@ export class Workspace {
   }
 
   private putAway(tab: Tab): void {
+    const before = this.host.version;
     this.hooks.leave(tab);
     // (leaving commits the cell or text being typed, which can be the first change to a new
-    // workbook, document or deck: counted now, so opening a file doesn't drop it as untouched. A
-    // drawing's edits are counted as they are made.)
-    if (tab.fresh && !tab.dirty && tab.mode !== 'drawing') this.noteChange(tab);
+    // workbook, document, deck or drawing: counted now, so opening a file doesn't drop it as
+    // untouched. A drawing is counted only when leaving changed it, and a new one only when
+    // something is in it now: a caption left empty is no change.)
+    if (tab.mode === 'drawing' ? this.host.version !== before && !(tab.fresh && this.hostBlank()) : tab.fresh && !tab.dirty) this.noteChange(tab);
     this.paneOut();
     if (tab.deck) tab.deck.detach();
     else this.host.swap(tab.stash);
@@ -1063,6 +1065,12 @@ export class Workspace {
     return true;
   }
 
+  /** Whether nothing is drawn in the app's document. */
+  private hostBlank(): boolean {
+    const d = this.host;
+    return !d.atoms.size && !d.captions.size && !d.arrows.size && !d.shapes.size;
+  }
+
   /** The tab showing (or `t`), when it is new and untouched (an opened file takes its place). */
   private spare(t: Tab = this.active): Tab | null {
     if (!this.tabs.includes(t)) return null;
@@ -1070,7 +1078,7 @@ export class Workspace {
     if (!t.fresh || this.held.includes(t) || t.dirty || t.ref.kind !== 'none' || !isNewName(t.name)) return null;
     // another window still shows its document or sheet
     if (this.tabs.some((x) => x.windowOf === t)) return null;
-    if (t.mode === 'drawing') return this.host.atoms.size || this.host.captions.size || this.host.arrows.size || this.host.shapes.size ? null : t;
+    if (t.mode === 'drawing') return this.hostBlank() ? t : null;
     if (t.mode === 'sheet') return t.book?.edits === 0 ? t : null;
     if (t.mode === 'document') return t.document?.edits === 0 ? t : null;
     return t.deck?.edits === 0 ? t : null;
