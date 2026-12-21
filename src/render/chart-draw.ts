@@ -722,13 +722,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const X = (f: number) => plot.x + f * plot.w;
   const Y = (f: number) => plot.y + plot.h - f * plot.h;
   const band = (horizontal ? plot.h : plot.w) / Math.max(1, ncat);
-  const catAt = (j: number) => (horizontal ? (catAxisDef.reverse ? plot.y + plot.h - (j + 0.5) * band : plot.y + (j + 0.5) * band) : catAxisDef.reverse ? plot.x + plot.w - (j + 0.5) * band : plot.x + (j + 0.5) * band);
+  // (categories run from the axis' start: left to right, and on a bar chart from the bottom up, as Excel draws an axis whose
+  // c:orientation is minMax; the other way when it is reversed, maxMin: ECMA-376 Part 1, 21.2.2)
+  const back = horizontal !== !!catAxisDef.reverse;
+  const catAt = (j: number) => { const at = (back ? ncat - j - 0.5 : j + 0.5) * band; return horizontal ? plot.y + at : plot.x + at; };
   const valAt = (v: number, i = -1) => (horizontal ? X(vAxis.frac(v)) : Y((i >= 0 ? axisOf(i) : vAxis).frac(v)));
   const ptX = (d: SeriesData, j: number) => (xAxis ? X(xAxis.frac(d.xs[j])) : catAt(j));
   // columns side by side in each category (a histogram's touch)
   const groupW = kind === 'histogram' ? Math.max(1, band - 1) : band / 1.8;
   const each = stackable ? groupW : groupW / (boxes ? Math.max(1, data.length) : nBars);
-  const barMid = (i: number, j: number) => catAt(j) - groupW / 2 + (stackable ? 0 : (boxes ? i : barNo[i]) * each) + each / 2;
+  // (the series in each category run the same way as the categories do)
+  const barMid = (i: number, j: number) => catAt(j) + (back ? -1 : 1) * ((stackable ? 0 : (boxes ? i : barNo[i]) * each) + each / 2 - groupW / 2);
   /**
    * Where a point's value ends on its axis: on a stacked chart the top of its piece of the stack
    * (positive and negative values stack apart on columns and bars, as the bars are drawn), so data
@@ -1074,7 +1078,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       const e = endOf(i, j, v);
       if (stackable && bars) {
         // in the middle of its own piece, however small, where Excel puts it when a file gives no place of its own
-        // (c:dLblPos, ECMA-376 Part 1, 21.2.2.48); a zero has no piece, only a place on the stack
+        // (c:dLblPos, ECMA-376 Part 1, 21.2.2); a zero has no piece, only a place on the stack
         const [zx, zy] = horizontal ? [valAt(e), barMid(i, j)] : [barMid(i, j), valAt(e)];
         const at = pieceOf[i][j] ?? (v === 0 && inside(zx, zy) ? { x: zx, y: zy, w: 0, h: 0 } : null);
         if (at) text(ctx, t, at.x + at.w / 2, at.y + at.h / 2 + tickFs * 0.35, opt(tickFs, { align: 'center', plain: true }));

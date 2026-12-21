@@ -241,6 +241,7 @@ A **PivotChart** (Insert tab, or the PivotTable tab) charts the report and chang
 Select a block of cells and choose **Insert** tab ▸ **Scatter**, **Line**, **Column**, **Bar**, **Area** or **Pie**. Click a chart to open the **Chart** tab; double-click it, or click **All Settings**, for every setting in the panel on the right.
 
 - **Change Type** and **Add Series…** change what is plotted.
+- A **Bar** chart lists its categories from the bottom up, as Excel does. **Reverse** under **Vertical (Category) Axis** in the panel puts the first one at the top.
 - **Titles…**, **Legend**, **Colors**, **Axes…** (limits, log scale, grid lines, number format) and **Data Labels**. Titles take subscripts and superscripts: `k_{obs}` and `s^{-1}`.
 - **Error Bars**: a fixed amount, a percentage, standard deviations, or amounts from cells (a column of standard deviations from repeat runs). In the panel, **Direction** draws them both ways, or up (**Plus**) or down (**Minus**) only, as Excel's Direction does; it is saved with the chart for Excel, Word and PowerPoint.
 - **Fit Line**: straight line, polynomial (x² or x³), exponential, logarithmic or power. The equation and R² appear in an empty corner of the chart, and you can drag the label. In the panel, **Put in cells…** writes the slope, intercept, R² and standard error to the sheet as live formulas.

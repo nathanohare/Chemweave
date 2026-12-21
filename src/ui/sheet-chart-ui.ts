@@ -271,8 +271,8 @@ export class SheetCharts {
       // (Excel's Font for the title: Bold and Italic on the whole title, F8b)
       { name: 'titleBold', label: 'Chart title: Bold', value: String(titleIs(c, 'bold')), type: 'checkbox' },
       { name: 'titleItalic', label: 'Chart title: Italic', value: String(titleIs(c, 'italic')), type: 'checkbox' },
-      { name: 'x', label: c.kind === 'bar' ? 'Value axis (across)' : 'Horizontal axis', value: c.x.title ?? '' },
-      { name: 'y', label: c.kind === 'bar' ? 'Category axis (down)' : 'Vertical axis', value: c.y.title ?? '' },
+      { name: 'x', label: c.kind === 'bar' ? 'Horizontal (Value) Axis' : 'Horizontal axis', value: c.x.title ?? '' },
+      { name: 'y', label: c.kind === 'bar' ? 'Vertical (Category) Axis' : 'Vertical axis', value: c.y.title ?? '' },
       ...(c.kind === 'combo' ? [{ name: 'y2', label: 'Second vertical axis (right)', value: c.y2?.title ?? '' }] : []),
     ], { ok: 'Apply', note: 'k_{obs} writes a subscript and s^{-1} a superscript; one character needs no braces (H_2O). Leave a box empty for no title.' });
     if (!got) return;
@@ -589,8 +589,8 @@ export class SheetCharts {
           out.push(row('Multi-level Category Labels', check(!c.oneLevel, (v) => this.patch((x) => clean({ ...x, oneLevel: v ? undefined : true }), 'Multi-level Category Labels'))));
         }
       };
-      if (c.kind !== 'radar') axis('x', c.kind === 'bar' ? 'Value axis (across)' : 'Horizontal axis');
-      axis('y', c.kind === 'bar' ? 'Category axis (down)' : c.kind === 'radar' ? 'Values (along the spokes)' : 'Vertical axis');
+      if (c.kind !== 'radar') axis('x', c.kind === 'bar' ? 'Horizontal (Value) Axis' : 'Horizontal axis');
+      axis('y', c.kind === 'bar' ? 'Vertical (Category) Axis' : c.kind === 'radar' ? 'Values (along the spokes)' : 'Vertical axis');
       if (c.kind === 'combo' && c.series.some((s, i) => onSecondAxis(s, i))) axis('y2', 'Second vertical axis (right)');
     }
 

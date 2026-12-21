@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { chartData, chartFromRange, type Chart, type ChartKind } from '../src/sheet/chart';
+import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { drawChart, hitPart, type ChartHits } from '../src/render/chart-draw';
 import { VectorContext, type Item } from '../src/render/vector';
 import { rig, settleFrames, stubBrowser } from './review-batch12-harness';
@@ -115,5 +116,53 @@ describe('L5-05 ▸ settings opened while the side panel is closed', () => {
     const { priv, panel } = closed();
     priv.dashUi.focusPanel();
     expect(panel.open).toBe(true);
+  });
+});
+
+const AT = { row: 0, col: 0, dx: 0, dy: 0 };
+const parse = (x: string) => new DOMParser().parseFromString(x, 'application/xml');
+/** The chart as an Excel, Word or PowerPoint file's chart part holds it, read back. */
+const reread = (c: ReturnType<typeof charted>, edit = (x: string) => x) => readChartXml(parse(edit(chartXml(c.chart, chartData(c.wb, c.sheet, c.chart)))), AT, c.chart.w, c.chart.h, 1)!;
+
+describe('L5-06 ▸ the order of a bar chart\'s categories', () => {
+  /** The labels asked for, from the top of the chart down. */
+  const down = (d: ReturnType<typeof drawn>, names: string[]) => d.texts.filter((t) => names.includes(t.t)).sort((a, b) => a.y - b.y).map((t) => t.t);
+  const names = ['THF', 'MeOH', 'DMF'];
+  const flip = (c: Chart): Chart => ({ ...c, y: { ...c.y, reverse: true } });
+
+  it('runs up from the bottom, as Excel draws an axis with orientation minMax, its bars, series and clicks with it', () => {
+    const d = drawn(charted(SOLVENTS, 'bar'));
+    expect(down(d, names)).toEqual(['DMF', 'MeOH', 'THF']);
+    // (each bar beside its own label: THF's 70 is the longest blue one)
+    const thf = d.texts.find((t) => t.t === 'THF')!;
+    const blue = d.fills.filter((f) => f.color === BLUE && f.w > 12), longest = blue.reduce((a, b) => (b.w > a.w ? b : a));
+    expect(Math.abs(longest.y + longest.h - thf.y)).toBeLessThan(longest.h * 1.5);
+    // (and the first series under the second within a category)
+    const orange = d.fills.filter((f) => f.color === ORANGE && f.w > 12).reduce((a, b) => (Math.abs(a.y - longest.y) < Math.abs(b.y - longest.y) ? a : b));
+    expect(longest.y).toBeGreaterThan(orange.y);
+    expect(hitPart(d.hits, longest.x + 5, longest.y + longest.h / 2)?.pick).toEqual([{ level: 0, value: 'THF' }]);
+  });
+  it('runs down from the top when the axis says reversed (orientation maxMin), in a file too', () => {
+    const c = charted(SOLVENTS, 'bar', flip);
+    expect(down(drawn(c), names)).toEqual(names);
+    const xml = chartXml(c.chart, chartData(c.wb, c.sheet, c.chart));
+    expect(/<c:catAx>.*?<\/c:catAx>/.exec(xml)![0]).toContain('<c:orientation val="maxMin"/>');
+    expect(reread(c).chart.y.reverse).toBe(true);
+    // (a chart that isn't reversed is saved as before: it is the drawing that changed)
+    expect(chartXml(charted(SOLVENTS, 'bar').chart, chartData(c.wb, c.sheet, c.chart))).not.toContain('maxMin');
+  });
+  it('mirrors the series in each category of a reversed column chart too, as Excel does', () => {
+    const d = drawn(charted(SOLVENTS, 'column', (c) => ({ ...c, x: { ...c.x, reverse: true } })));
+    const thf = d.texts.find((t) => t.t === 'THF')!;
+    const near = (color: string) => d.fills.filter((f) => f.color === color && f.w > 12).reduce((a, b) => (b.x > a.x ? b : a));
+    expect(near(BLUE).x).toBeGreaterThan(near(ORANGE).x);
+    expect(thf.x).toBeGreaterThan(d.texts.find((t) => t.t === 'DMF')!.x);
+  });
+  it('leaves a histogram and a decomposition tree as they were', () => {
+    const h = drawn(charted([['Yield'], ['1'], ['2'], ['2'], ['3'], ['9']], 'histogram', (c) => ({ ...c, bins: { width: 4 } })));
+    const bins = h.fills.filter((f) => f.color === BLUE && f.h > 12).sort((a, b) => a.x - b.x);
+    expect(bins[0].h).toBeGreaterThan(bins[bins.length - 1].h);
+    const tree = drawn(charted([['Solvent', 'Liters'], ['Ether', '9'], ['Ester', '5'], ['Alcohol', '2']], 'decomp'));
+    expect(down(tree, ['Ether', 'Ester', 'Alcohol'])).toEqual(['Ether', 'Ester', 'Alcohol']);
   });
 });
