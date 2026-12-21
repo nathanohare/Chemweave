@@ -7,7 +7,7 @@
 // turned the Assistant on once, having been told what goes where.
 
 import { aiAsk, aiName, aiBase, isLocalAddress, localOnlyBlock, type AiPrefs, type AssistantLook } from '../ai/link';
-import { buildQuestion, clearRequestLog, logRequest, parseAnswer, requestLog, requestLogPlace, sendSummary, type AssistantAction, type AssistantMode, type SendItem } from '../ai/assistant';
+import { buildQuestion, clearRequestLog, logRequest, parseAnswer, proposalWillLeaveOut, requestLog, requestLogPlace, sendSummary, type AssistantAction, type AssistantMode, type SendItem } from '../ai/assistant';
 import { showDialog } from './dialog-host';
 import { dragPress } from './drag-press';
 
@@ -421,6 +421,9 @@ export class AssistantBar {
       c.append(head);
       if (a.name) c.append(h('div', '', a.name));
       c.append(h('code', 'ai-smiles', a.smiles));
+      // (what the drawing would leave out of it, said before Accept as well as after)
+      const lost = proposalWillLeaveOut(a.smiles);
+      if (lost) c.append(h('div', 'ai-muted ai-left-out', lost));
     } else {
       head.append(h('b', '', a.replace ? 'Proposed: in place of the selected text' : 'Proposed: text to add'));
       c.append(head, h('div', 'ai-text', a.text));

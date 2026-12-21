@@ -407,7 +407,7 @@ import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
 import { type OrientPrefs, DEFAULT_ORIENT } from './orientation-prefs';
-import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, fixedCount, crossesWalls, clampMove, insetWalls, wrapPieces } from './page-grid';
+import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, printLimitNote, fixedCount, crossesWalls, clampMove, insetWalls, wrapPieces } from './page-grid';
 import { paintPages, GRAY_ROOM_EXTRA } from './ui/page-grid-view';
 import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
@@ -4468,26 +4468,28 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   // place of the one last edited, which chosenStructures() falls back to)
   const old = a.replace && editor.sel.atoms.size ? chosenStructures() : [];
   let ids: number[] = [];
+  // (query bonds and the like, which a drawing can't hold, counted as the structure is drawn)
+  const query: QueryCounts = {};
   if (old.length) {
     const atoms = old.flatMap((f) => [...f]);
     const xs = atoms.map((id) => doc.atoms.get(id)!.x), ys = atoms.map((id) => doc.atoms.get(id)!.y);
     const c = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
     doc.edit('Assistant: Replace Structure', () => {
       for (const id of atoms) doc.removeAtom(id);
-      ids = addMolfile(doc, mb, c.x, c.y);
+      ids = addMolfile(doc, mb, c.x, c.y, { query });
     });
   } else {
     const c = pastePoint();
     doc.edit('Assistant: Draw Structure', () => {
-      ids = addMolfile(doc, mb, c.x, c.y);
+      ids = addMolfile(doc, mb, c.x, c.y, { query });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
   }
   selectNewAtoms(ids);
   await keepPasteInside();
-  // (a CXSMILES's polymer brackets and the like are not drawn: said, as pasting one says)
-  return (old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.') + proposalLeftOut(a.smiles);
+  // (a CXSMILES's polymer brackets, a query bond and the like are not drawn: said, as pasting one says)
+  return (old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.') + proposalLeftOut(a.smiles, query);
 }
 
 
@@ -4803,9 +4805,9 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   }
   // every species is read before any is placed: one that can't be read leaves the page as it was,
   // not the species before it pasted in a step of their own
-  // (an RXN file's atom lists and query bonds, which a drawing can't hold, counted from this one reading, and said)
+  // (an RXN file's atom lists and query bonds, or a reaction SMILES's any-bonds, which a drawing can't hold, counted from this one reading, and said)
   const query: QueryCounts = {};
-  const readable = (mb: string) => { try { const m = readMolfile(mb); if (m && rxnFile) countQueries(m, query); return !!m; } catch { return false; } };
+  const readable = (mb: string) => { try { const m = readMolfile(mb); if (m) countQueries(m, query); return !!m; } catch { return false; } };
   if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
   // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
   // (on a quiet paste, text that only looks like a reaction SMILES, such as Menu>Edit>Settings, is left for a text box without a message)
@@ -10861,11 +10863,12 @@ async function printNow(): Promise<void> {
     missed += await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
     return pages.map((p) => p.items);
   };
-  const print = (what: { pages: string[]; w: number; h: number }) => {
+  const print = (what: { pages: string[]; w: number; h: number }, note: string | null = null) => {
     // (the tab gone to or closed while its pictures were cut: nothing printed for it)
     if (focusTab() !== tab) return;
     printPages(what);
-    if (missed) flash(`${missed === 1 ? 'One cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out of the printout.`, 8000);
+    const said = [...(note ? [note] : []), ...(missed ? [`${missed === 1 ? 'One cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out of the printout.`] : [])];
+    if (said.length) flash(said.join(' '), 8000);
   };
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
@@ -10933,6 +10936,7 @@ async function printNow(): Promise<void> {
     if (v.layout === 'pages') {
       const e = pageExtent(pg, doc.bounds());
       const list = pagesToPrint(e, pagesInUse(pg), v.skip === 'true');
+      const cutNote = printLimitNote(e, pagesInUse(pg), v.skip === 'true');
       if (!list.length) { flash('There is nothing on the pages to print.'); return; }
       // the paper: the page with its half-inch margins (a named paper at its true size)
       const sheet = pg.name ? SHEETS[pg.name] : undefined;
@@ -10940,7 +10944,7 @@ async function printNow(): Promise<void> {
       const mx = (W - pg.w) / 2, my = (H - pg.h) / 2;
       const [items] = await cut([pic.items]);
       const pages = list.map(({ c, r }) => pageSvg(W, H, [placeSvg(itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }), { x: mx, y: my, w: pg.w, h: pg.h })]));
-      print({ pages, w: W, h: H });
+      print({ pages, w: W, h: H }, cutNote);
       return;
     }
   }

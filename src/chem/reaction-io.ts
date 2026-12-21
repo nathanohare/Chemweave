@@ -94,10 +94,12 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
  */
 export function cxSmilesLeftOut(extras: string): string[] {
   const out: string[] = [];
+  // (the atoms' labels, $…$, are their own words: "LN:" in one is no link node)
+  const fields = extras.replace(/(^|,)(\s*)\$[^$]*\$/g, '$1$2');
   // (a field may follow a space: "| Sg:n:1|", "|a:1, Sg:…|")
-  if (/(^|,)\s*Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
-  if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
-  if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
+  if (/(^|,)\s*Sg[DH]?:/.test(fields)) out.push('S-groups (polymer brackets, data)');
+  if (/(^|,)\s*LN:/.test(fields)) out.push('link nodes');
+  if (/(^|,)\s*LO:/.test(fields)) out.push('ligand orders');
   if (/\$_AV:/.test(extras)) out.push('atom values');
   return out;
 }

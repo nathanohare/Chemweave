@@ -177,6 +177,25 @@ export function pagesToPrint(e: Extent, used: Set<string>, skipEmpty: boolean): 
   return out;
 }
 
+/**
+ * What is said when `pagesToPrint` stops at the most pages printed at once: how many of the pages
+ * asked for are printed. Null when every one of them is.
+ */
+export function printLimitNote(e: Extent, used: Set<string>, skipEmpty: boolean): string | null {
+  const grid = (e.r1 - e.r0 + 1) * (e.c1 - e.c0 + 1);
+  if (grid <= MAX_PRINT_PAGES) return null;
+  let n = grid;
+  if (skipEmpty) {
+    n = 0;
+    for (const k of used) {
+      const [c, r] = k.split(',').map(Number);
+      if (r >= e.r0 && r <= e.r1 && c >= e.c0 && c <= e.c1) n++;
+    }
+  }
+  const num = (v: number) => v.toLocaleString('en-US');
+  return n > MAX_PRINT_PAGES ? `Only the first ${num(MAX_PRINT_PAGES)} of the drawing's ${num(n)} ${skipEmpty ? 'pages in use' : 'pages'} are printed.` : null;
+}
+
 /** The fixed edges after ticking or unticking one: a newly fixed edge is fixed where the grid's edge is now. */
 export function setWall(p: PageSetup, content: Rect | null, side: Side, on: boolean): PageWalls {
   const w: PageWalls = { ...wallsOf(p) };
