@@ -216,6 +216,12 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
 const FNS: PivotFn[] = ['sum', 'count', 'average', 'max', 'min', 'product', 'countNums', 'stdDev', 'stdDevp', 'var', 'varp'];
 const SHOWS: ShowAs[] = ['normal', 'percentOfTotal', 'percentOfRow', 'percentOfCol'];
 
+/** The file a link to another workbook points at, by its name ("Inventory 2.xlsx"). */
+export function linkedName(target: string): string {
+  const name = target.split(/[\\/]/).pop() ?? '';
+  try { return decodeURIComponent(name); } catch { return name; }
+}
+
 /** A shared item's label. */
 function readItem(el: Element): string {
   const v = el.getAttribute('v');
@@ -250,7 +256,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   const ref = ws.getAttribute('ref') ? parseRange(ws.getAttribute('ref')!) : null;
   // (records in another workbook, 18.10.1.95 r:id: named as Excel names them, never taken for a sheet here)
   const link = ws.getAttributeNS(RNS, 'id');
-  const other = link ? `[${(links?.get(link)?.target ?? '').split(/[\\/]/).pop() ?? ''}]` : '';
+  const other = link ? `[${linkedName(links?.get(link)?.target ?? '')}]` : '';
   const source = sourceName !== null ? (other ? `${quoteSheet(other)}!${sourceName}` : sourceName) : ref ? refersTo(other + (ws.getAttribute('sheet') ?? sheetName), ref) : null;
   if (!source) return null;
   const cacheFields = kids(kid(c, 'cacheFields'), 'cacheField');

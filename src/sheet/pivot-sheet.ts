@@ -5,7 +5,7 @@ import type { Sheet, Workbook, CellStyle } from './workbook';
 import { mergeStyle, valueInput } from './workbook';
 import { Range, fitsOnSheet, rangesOverlap, inRange, rangeName, keyOf, rowOf, colOf } from './refs';
 import { nameTarget, resolveName, refersTo } from './names';
-import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChartSeries, filePivot } from './pivot';
+import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChartSeries, filePivot, fieldItems } from './pivot';
 import type { Value } from './values';
 import type { Chart } from './chart';
 import { DEFAULT_COL_W } from './layout';
@@ -63,6 +63,34 @@ export function reportOf(wb: Workbook, s: Sheet, pt: PivotTable): PivotReport | 
   if (typeof src === 'string') return src;
   return layoutPivot(pt, src);
 }
+
+/**
+ * A changed PivotTable without the fields Excel made that its source doesn't have (groups of dates,
+ * calculated fields), so it can be laid out here, and with no groups among a field's hidden items.
+ */
+export function withoutExcelFields(wb: Workbook, s: Sheet, pt: PivotTable): PivotTable {
+  const made = pt.file?.made;
+  if (!made || filePivot(pt)) return pt;
+  const src = readSource(wb, pt, s);
+  if (typeof src === 'string') return pt;
+  const has = new Set(src.fields);
+  const gone = new Set(made.filter((f) => !has.has(f)));
+  const stays = (f: string) => !gone.has(f);
+  const hidden: Record<string, string[]> = Object.create(null);
+  for (const f of Object.keys(pt.hidden).filter(stays)) {
+    const items = made.includes(f) ? new Set(fieldItems(src, f).map((it) => it.text)) : null;
+    const list = items ? pt.hidden[f].filter((t) => items.has(t)) : pt.hidden[f];
+    if (list.length) hidden[f] = list;
+  }
+  return {
+    ...pt, rows: pt.rows.filter(stays), cols: pt.cols.filter(stays), filters: pt.filters.filter(stays), values: pt.values.filter((v) => stays(v.field)),
+    hidden, ...(pt.descending ? { descending: pt.descending.filter(stays) } : {}),
+  };
+}
+
+/** What laying a PivotTable out here took away of what Excel made for it (null when nothing). */
+export const excelFieldsNote = (pt: PivotTable): string | null =>
+  (pt.file?.made ? `${pt.name} no longer has its grouped or calculated fields from Excel (${pt.file.made.join(', ')}). Undo brings them back.` : null);
 
 /** The cells a report fills at a PivotTable's place. */
 export function reportRange(pt: PivotTable, rep: PivotReport): Range {

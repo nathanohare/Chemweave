@@ -3,11 +3,15 @@
 // another workbook) keep their parts from Excel's file (ECMA-376 Part 1, 18.10: databaseField and
 // fieldGroup on cacheField, calculated fields' formula, worksheetSource's r:id). coordinators #1494.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { reportOf, writePivot, removePivot } from '../src/sheet/pivot-sheet';
+import { filePivot } from '../src/sheet/pivot';
+import { SheetPivots } from '../src/ui/sheet-pivot-ui';
+import { pictureNoteOf } from '../src/workspace';
+import { PackageReader } from '../src/io/ooxml';
 
 const opts: XlsxPictures = { box: () => ({ w: 0, h: 0 }), picture: async () => null };
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -173,16 +177,17 @@ describe('PivotTables whose records are not where they can be read', () => {
     const plain = '<cacheFields count="2"><cacheField name="Date" numFmtId="0"><sharedItems/></cacheField><cacheField name="Yield" numFmtId="0"><sharedItems/></cacheField></cacheFields>';
     const table = tableXml().replace(/<pivotFields[\s\S]*<\/colItems>/, '<pivotFields count="2"><pivotField showAll="0"/><pivotField dataField="1" showAll="0"/></pivotFields>').replace('fld="3"', 'fld="1"');
     const src = '<worksheetSource ref="A1:B4" sheet="Data" r:id="rId2"/>';
-    const link = `<Relationship Id="rId2" Type="${R}/externalLinkPath" Target="runs.xlsx" TargetMode="External"/>`;
+    const link = `<Relationship Id="rId2" Type="${R}/externalLinkPath" Target="runs%202.xlsx" TargetMode="External"/>`;
     const { book } = await readXlsx(await excelFile([table], cacheXml(src, plain), {}, link));
     const s = book.sheets[1];
     expect(typeof reportOf(book, s, s.pivots[0])).toBe('string');
+    expect(s.pivots[0].source).toContain('[runs 2.xlsx]Data');
     book.edit('t', () => book.sheets[0].rename('Runs'));
     const { p, notes } = await save(book);
     expect(notes).toEqual([]);
     const ws = dom(p[C1]).getElementsByTagName('worksheetSource')[0];
     expect([ws.getAttribute('sheet'), ws.getAttributeNS(R, 'id')]).toEqual(['Data', 'rId2']);
-    expect(p['xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels']).toMatch(/Id="rId2"[^>]*Target="runs\.xlsx"[^>]*TargetMode="External"/);
+    expect(p['xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels']).toMatch(/Id="rId2"[^>]*Target="runs%202\.xlsx"[^>]*TargetMode="External"/);
   });
 
   it('whose source is gone and that was made here: the save says only its cells were kept', async () => {
@@ -197,5 +202,116 @@ describe('PivotTables whose records are not where they can be read', () => {
     });
     const { notes } = await save(wb);
     expect(notes.join()).toMatch(/PivotTable "Yields"/);
+    // (AutoSave shows only these notes: this one too)
+    expect(pictureNoteOf(notes).pictureNote).toMatch(/PivotTable "Yields"/);
+  });
+});
+
+/** The table with only Date on rows and Sum of Yield: none of the fields Excel made. */
+const plainTable = () => tableXml().replace(/(<pivotField) axis="axisRow"( showAll="0" defaultSubtotal="0"><items)/, '$1$2').replace('<field x="2"/>', '').replace('rowFields count="2"', 'rowFields count="1"')
+  .replace('name="Sum of Double" fld="3"', 'name="Sum of Yield" fld="1"');
+
+describe('reviews of the kept PivotTables', () => {
+  /** The PivotTable's own commands on the Report sheet. */
+  function commands(book: Workbook, active = { r: 2, c: 0 }) {
+    const flash = vi.fn();
+    const view = { wb: book, sheet: book.sheets[1], sel: { active, range: { r1: active.r, c1: active.c, r2: active.r, c2: active.c } }, commitEdit() {}, refresh() {}, place: () => undefined, select() {}, goSheet() {} };
+    const ui = new SheetPivots({ view: view as never, flash });
+    return { ui, flash };
+  }
+  const pick = async (label: string) => {
+    [...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent === label)!.click();
+    await new Promise((r) => setTimeout(r, 20));
+  };
+
+  it('one change in the Fields window lays it out from its source, without every field Excel made, and says which', async () => {
+    const { book } = await readXlsx(await excelFile());
+    const { ui, flash } = commands(book);
+    ui.subtotalsMenu(0, 0);
+    await pick('Show All Subtotals');
+    const pt = book.sheets[1].pivots[0];
+    expect([pt.rows, pt.values, pt.subtotals, !!pt.file]).toEqual([['Date'], [], true, false]);
+    expect(flash.mock.calls.at(-1)![0]).toMatch(/Months, Double.*Undo/);
+    book.undo();
+    expect(filePivot(book.sheets[1].pivots[0])?.grouped).toBe(true);
+  });
+
+  it('a group left out by a filter does not stay among the hidden items once laid out here', async () => {
+    const fields = '<cacheFields count="2"><cacheField name="Date" numFmtId="0"><sharedItems/></cacheField><cacheField name="Yield" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" count="3"><n v="50"/><n v="60"/><n v="70"/></sharedItems>'
+      + '<fieldGroup base="1"><rangePr startNum="50" endNum="70" groupInterval="20"/><groupItems count="3"><s v="&lt;50"/><s v="50-70"/><s v="&gt;70"/></groupItems></fieldGroup></cacheField></cacheFields>';
+    const table = tableXml().replace(/<pivotFields[\s\S]*<\/colItems>/, '<pivotFields count="2"><pivotField dataField="1" showAll="0"/><pivotField axis="axisRow" showAll="0"><items count="4"><item x="0"/><item h="1" x="1"/><item x="2"/><item t="default"/></items></pivotField></pivotFields><rowFields count="1"><field x="1"/></rowFields>').replace('fld="3"', 'fld="0"');
+    const { book } = await readXlsx(await excelFile([table], cacheXml(SOURCE, fields)));
+    const { ui, flash } = commands(book);
+    ui.subtotalsMenu(0, 0);
+    await pick('Do Not Show Subtotals');
+    const pt = book.sheets[1].pivots[0];
+    expect([pt.rows, Object.keys(pt.hidden)]).toEqual([['Yield'], []]);
+    expect(flash.mock.calls.at(-1)![0]).toMatch(/\(Yield\)/);
+  });
+
+  it('Show Details says why there are no records to show', async () => {
+    const { book } = await readXlsx(await excelFile());
+    const { ui, flash } = commands(book, { r: 3, c: 1 });
+    ui.showDetails();
+    expect(flash.mock.calls.at(-1)![0]).toMatch(/Refresh it in Excel/);
+  });
+
+  it('a PivotTable that shows none of the fields Excel made refreshes here, and until then keeps them in the file', async () => {
+    const { book } = await readXlsx(await excelFile([plainTable()]));
+    const s = book.sheets[1];
+    expect(s.pivots[0].rows).toEqual(['Date']);
+    expect(typeof reportOf(book, s, s.pivots[0])).toBe('object');
+    expect((await save(book)).p[C1]).toContain('formula="Yield*2"');
+    const { problems } = commands(book).ui.refreshAll(true);
+    expect(problems.join()).toMatch(/Months, Double/);
+    expect(s.pivots[0].last).toBeTruthy();
+    const { p, notes } = await save(book);
+    expect(p[C1]).not.toContain('formula=');
+    expect(notes).toEqual([]);
+  });
+
+  it('a calculated item counts for the field it is in', async () => {
+    const items = '<calculatedItems count="1"><calculatedItem field="0" formula="1"><pivotArea cacheIndex="1" outline="0" fieldPosition="0"><references count="1"><reference field="0" count="1"><x v="0"/></reference></references></pivotArea></calculatedItem></calculatedItems>';
+    const { book } = await readXlsx(await excelFile([plainTable()], cacheXml().replace('</cacheFields>', `</cacheFields>${items}`)));
+    expect(book.sheets[1].pivots[0].file?.grouped).toBe(true);
+  });
+
+  it('databaseField="off" is a field Excel made', async () => {
+    const { book } = await readXlsx(await excelFile([tableXml()], cacheXml().replace(/ formula="Yield\*2" databaseField="0"/, ' databaseField="off"')));
+    expect(book.sheets[1].pivots[0].file?.made).toEqual(['Months', 'Double']);
+  });
+
+  it('rows or columns deleted from inside the report: its cells are saved, with a word, never a report with no room for its values', async () => {
+    for (const cut of ['row', 'col'] as const) {
+      const { book } = await readXlsx(await excelFile());
+      const s = book.sheets[1];
+      book.edit('t', () => { if (cut === 'row') s.deleteRows(3, 2); else s.deleteCols(1, 1); });
+      const { p, notes } = await save(book);
+      expect(p[T1]).toBeUndefined();
+      expect(p[C1]).toBeUndefined();
+      expect(notes.join()).toMatch(/PivotTable1.*rows or columns deleted/);
+      book.undo();
+      expect((await save(book)).p[C1]).toContain('groupBy="months"');
+    }
+  });
+
+  it('a number format of a value is a change to it', async () => {
+    const { book } = await readXlsx(await excelFile());
+    const pt = book.sheets[1].pivots[0];
+    expect(filePivot({ ...pt, values: pt.values.map((v) => ({ ...v, numFmt: '0.0' })) })).toBeUndefined();
+  });
+
+  it('the records are not compared at each edit, nor read for a PivotTable laid out here', async () => {
+    const { book } = await readXlsx(await excelFile());
+    const pt = book.sheets[1].pivots[0];
+    expect(pt.file!.cache.records).toBe(RECORDS);
+    expect(JSON.stringify(pt)).not.toMatch(/pivotCache|pivotTableDefinition/);
+    const text = vi.spyOn(PackageReader.prototype, 'text');
+    const plain = '<cacheFields count="2"><cacheField name="Date" numFmtId="0"><sharedItems/></cacheField><cacheField name="Yield" numFmtId="0"><sharedItems/></cacheField></cacheFields>';
+    const table = tableXml().replace(/<pivotFields[\s\S]*<\/colItems>/, '<pivotFields count="2"><pivotField showAll="0"/><pivotField dataField="1" showAll="0"/></pivotFields>').replace('fld="3"', 'fld="1"');
+    const own = await readXlsx(await excelFile([table], cacheXml(SOURCE, plain)));
+    expect(own.book.sheets[1].pivots[0].file).toBeUndefined();
+    expect(text.mock.calls.filter(([p]) => /pivotCacheRecords/.test(p))).toEqual([]);
+    text.mockRestore();
   });
 });

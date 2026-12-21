@@ -88,22 +88,28 @@ export interface KeptPivotCache {
 export interface KeptPivot {
   /** What the PivotTable said when it was read (pivotPrint). */
   print: string;
-  /** Some of its fields are grouped or calculated: laying it out from its source would lose them. */
+  /** The fields of its cache that Excel made (groups of another field's items, calculated fields) or put items of its own in, by name. */
+  made?: string[];
+  /** The report shows some of those: laying it out from its source would lose them. */
   grouped?: boolean;
   table: string;
   cache: KeptPivotCache;
   /** Its source and place as read. */
   source: string;
   at: { row: number; col: number };
+  /** How big its report was when it was read. */
+  size?: { rows: number; cols: number };
   /** The file's number formats and differential formats its XML points at by number. */
   numFmts: Record<string, string>;
   dxfs: Record<string, string>;
+  /** Compared as what it says, not by the text of its parts, whose records can be many megabytes (Workbook.edit compares PivotTables by value). */
+  toJSON?(): unknown;
 }
 
 /** What a PivotTable's fields and options say, other than its name, source and place, which are followed. */
 export function pivotPrint(pt: PivotTable): string {
   return JSON.stringify([
-    pt.rows, pt.cols, pt.filters, pt.values.map((v) => [v.field, v.fn, v.name ?? '', v.showAs ?? 'normal']),
+    pt.rows, pt.cols, pt.filters, pt.values.map((v) => [v.field, v.fn, v.name ?? '', v.showAs ?? 'normal', v.numFmt ?? '']),
     Object.keys(pt.hidden).sort().map((f) => [f, [...pt.hidden[f]].sort()]).filter(([, l]) => l.length),
     pt.layout, pt.subtotals, pt.grandRows, pt.grandCols, !!pt.valuesOnRows, [...(pt.descending ?? [])].sort(), pt.emptyText ?? null,
   ]);

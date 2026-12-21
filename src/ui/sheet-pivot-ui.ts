@@ -19,7 +19,7 @@ import {
   filePivot,
   PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
-import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange } from '../sheet/pivot-sheet';
+import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange, withoutExcelFields, excelFieldsNote } from '../sheet/pivot-sheet';
 
 export interface PivotUiHost {
   readonly view: SheetView;
@@ -105,7 +105,8 @@ export class SheetPivots {
    * Write a PivotTable again with a change made to it, as one undoable step. Asks before the
    * report grows over cells in use, and refuses when it would run into another PivotTable.
    */
-  private async apply(s: Sheet, pt: PivotTable, label: string, quiet = false): Promise<boolean> {
+  private async apply(s: Sheet, changed: PivotTable, label: string, quiet = false): Promise<boolean> {
+    const pt = withoutExcelFields(this.wb, s, changed);
     const rep = reportOf(this.wb, s, pt);
     if (typeof rep === 'string') { this.host.flash(rep, 6000); return false; }
     const R = reportRange(pt, rep);
@@ -119,7 +120,8 @@ export class SheetPivots {
     this.wb.edit(label, () => writePivot(s, pt), this.view.place());
     this.view.refresh();
     if (this.fieldsWin && ToolWindow.open === this.fieldsWin && this.fieldsOf?.id === pt.id) this.renderFields();
-    if (pt.file?.grouped) this.host.flash(`${pt.name} no longer has its grouped or calculated fields from Excel. Undo brings them back.`, 8000);
+    const lost = excelFieldsNote(pt);
+    if (lost) this.host.flash(lost, 8000);
     return true;
   }
 
@@ -268,6 +270,8 @@ export class SheetPivots {
         // cells a grown report would cover are asked about when it is refreshed on its own, never taken silently
         if (wouldCover(s, pt, R)) { problems.push(`${pt.name}: refreshing would overwrite existing cell data (${rangeName(R)}). Refresh it individually to replace them.`); continue; }
         writePivot(s, pt);
+        const lost = excelFieldsNote(pt);
+        if (lost) problems.push(lost);
       }
     }, this.view.place());
     this.view.refresh();
@@ -591,7 +595,12 @@ export class SheetPivots {
   /** Show Details: the records behind a number, on a new sheet (Excel's double-click on a value). */
   showDetails(): void {
     const b = this.bodyCell();
-    if (!b) { this.host.flash('Click a number in the PivotTable to see the records behind it.'); return; }
+    if (!b) {
+      // (a report that can't be laid out here has no records to show: why)
+      const c = this.focusHere(), why = c ? reportOf(this.wb, c.sheet, c.pt) : null;
+      this.host.flash(typeof why === 'string' ? why : 'Click a number in the PivotTable to see the records behind it.', 6000);
+      return;
+    }
     const src = readSource(this.wb, b.pt, b.sheet);
     const rep = reportOf(this.wb, b.sheet, b.pt);
     if (typeof src === 'string' || typeof rep === 'string') return;

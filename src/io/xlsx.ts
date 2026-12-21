@@ -57,10 +57,10 @@ import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/ta
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
-import { keepPivot, needsFile, writeKeptPivot, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
-import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
+import { keepPivot, needsFile, keepFile, writeKeptPivot, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
+import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
-import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, pivotPrint, seenPivotId, newPivotId } from '../sheet/pivot';
+import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
 import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme, themeSlotHex } from './xlsx-view';
@@ -261,9 +261,7 @@ function readsOtherWorkbook(text: string): boolean {
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
 function linkedFile(t: KeptTree): string {
   const target = t.rels.find((r) => r.from === t.path && r.external)?.target ?? '';
-  let name = target.split(/[\\/]/).pop() ?? '';
-  try { name = decodeURIComponent(name); } catch { /* left as written */ }
-  return name;
+  return linkedName(target);
 }
 
 /** Does a formula use a chemistry function (which Excel can't work out)? */
@@ -1490,13 +1488,18 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     }
     // PivotTables: a cache (the records) and a pivot table part for each, refreshed when Excel opens them
     for (const pt of standIn ? [] : s.pivots) {
-      const parts = pivotParts(book, s, pt, pivotNo + 1);
-      if (!parts) {
-        // one that can't be laid out here: its parts as Excel's file had them, or a word that it is gone
-        const file = filePivot(pt);
+      // one with fields Excel made, or that can't be laid out here: its parts as Excel's file had them, or a word that it is gone
+      const file = filePivot(pt);
+      const asKept = () => {
         const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }) : null;
         if (written) { pivotNo++; if (written.cache) pivotCaches.push(written.cache); }
-        else if (pt.last && opts.notes) opts.notes.push(pivotLostNote(pt));
+        return !!written;
+      };
+      if (file?.made && asKept()) continue;
+      const parts = pivotParts(book, s, pt, pivotNo + 1);
+      if (!parts) {
+        if (!file?.made && asKept()) continue;
+        if (pt.last && opts.notes) opts.notes.push(pivotLostNote(pt));
         continue;
       }
       pivotNo++;
@@ -3161,7 +3164,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   // (once every sheet, table and name a PivotTable's source can be in is read)
   for (const s of book.sheets) for (const pt of s.pivots) {
     const file = pivotFiles.get(pt);
-    if (file && needsFile(book, s, pt, file)) pt.file = { ...file, print: pivotPrint(pt) };
+    if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches);
   }
 
   // (only pictures, unless some are data types or the like)
