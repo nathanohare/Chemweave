@@ -2778,6 +2778,7 @@ const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C10H7', 'C6H4', 'C5H5', 'C2H3'
 const FORMULA_RINGS = /^C(?:6|10)/;
 
 /** Atoms whose bracketed, counted O are the O of the same formula without the brackets (plainOxo). */
+// duplicate-ok: elements that hold an oxo in a condensed label, not the ones an NMR shift rule knows
 const PLAIN_OXO = new Set(['C', 'N', 'P', 'S', 'Se', 'Cl', 'Br', 'I']);
 
 /**
