@@ -811,7 +811,16 @@ function nearlyHexagon(doc: Doc, ring: number[]): boolean {
  * itself is not touched). Null when there are none. A substituent that is itself a shaped ring
  * keeps its drawing.
  */
-export function flatStandIn(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<number, Face>> = new Map()): RingLayout | null {
+export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
+  return standInPass(doc, atoms, new Map());
+}
+
+/**
+ * One pass of `flatStandIn`. `asDrawn` holds, by ring (its atoms sorted), the faces of a ring that an
+ * earlier pass's redrawing moves, read where it is drawn and kept by the page's faces; null where
+ * it wasn't read as a chair or boat there.
+ */
+function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<number, Face> | null>): RingLayout | null {
   // (most structures have no ring drawn other than as a regular hexagon: found at once, without
   // looking for rings, which takes long in a large lattice)
   if (onHexGrid(doc, atoms)) return null;
@@ -820,7 +829,8 @@ export function flatStandIn(doc: Doc, atoms: Set<number>, asDrawn: Map<string, M
   const pageTurn = (vr: ViewRing) => Math.sign(normalOf(vr.ring.map((id): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; }))[2]) || 1;
   // a ring drawn as a chair or boat, read where it is drawn: its view ring and its groups' faces
   // (null where it isn't one; 'kept' where it is fused or bridged)
-  const readRing = (r: number[]): { vr: ViewRing; faces: Map<number, Face> } | 'kept' | null => {
+  // (`faces` false where they are known already: only the view ring is wanted)
+  const readRing = (r: number[], faces = true): { vr: ViewRing; faces: Map<number, Face> } | 'kept' | null => {
     // (quick looks first, at the ring's own atoms and bonds: almost every ring is drawn flat,
     // and finding a ring's substituents walks the rest of its structure)
     if (!ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1) || nearlyHexagon(doc, r)) return null;
@@ -830,7 +840,7 @@ export function flatStandIn(doc: Doc, atoms: Set<number>, asDrawn: Map<string, M
     if (!('ring' in got)) return 'kept';
     const fit = fitView(doc, got.ring);
     if (fit.view === 'flat' || fit.misfit >= FITS) return null;
-    return { vr: got.ring, faces: facesOf(doc, got.ring, fit) };
+    return { vr: got.ring, faces: faces ? facesOf(doc, got.ring, fit) : new Map() };
   };
   let out: RingLayout | null = null;
   // (atoms of the rings redrawn flat)
@@ -864,15 +874,16 @@ export function flatStandIn(doc: Doc, atoms: Set<number>, asDrawn: Map<string, M
           // would hang on the ring the reading started from)
           if (!asDrawn.has(key)) {
             const g = readRing(r);
-            if (g && g !== 'kept') { const t = pageTurn(g.vr); asDrawn.set(key, new Map([...g.faces].map(([k, f]) => [k, (f * t) as Face]))); }
+            const t = g && g !== 'kept' ? pageTurn(g.vr) : 0;
+            asDrawn.set(key, g && g !== 'kept' ? new Map([...g.faces].map(([k, f]) => [k, (f * t) as Face])) : null);
           }
           continue;
         }
-        const g = readRing(r);
+        const drawnFaces = asDrawn.get(key);
+        const g = readRing(r, !drawnFaces);
         if (!g) continue;
         if (g === 'kept') { kept.push(r); continue; }
         const vr = g.vr;
-        const drawnFaces = asDrawn.get(key);
         const faces = drawnFaces ? new Map([...drawnFaces].map(([k, f]) => [k, (f * pageTurn(vr)) as Face])) : g.faces;
         if (![...faces.values()].some((f) => f !== 0)) continue;
         const ats = vr.ring.map((x) => doc.atoms.get(x)!);
@@ -909,7 +920,7 @@ export function flatStandIn(doc: Doc, atoms: Set<number>, asDrawn: Map<string, M
       for (const b of doc.bonds.values()) if (keep.has(b.a1) && keep.has(b.a2)) copy.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
       applyLayout(copy, out!);
     });
-    const more = flatStandIn(copy, atoms, asDrawn);
+    const more = standInPass(copy, atoms, asDrawn);
     if (more) {
       for (const [k, v] of more.moves) out.moves.set(k, v);
       for (const [k, v] of more.bonds) out.bonds.set(k, v);

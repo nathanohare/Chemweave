@@ -12,6 +12,13 @@
 // the anomeric oxygen, as in cellotriose (cellobiose is β-D-Glcp-(1→4)-D-Glcp: IUPAC-IUBMB,
 // Nomenclature of Carbohydrates, 1996, oligosaccharides), with a 2-propyl group on the last
 // anomeric oxygen, one of its bonds drawn as a plain hashed bond.
+//
+// The configuration it must read as: β-D-glucopyranose as PubChem lists it (CID 64689), each unit
+// written here the same way round so that a unit's O1 or O4 can be given its neighbour in place of
+// its H (OpenSMILES specification, 3.9: a centre's neighbours in the order written, so swapping the
+// group written in one place keeps the centre's tag).
+// The trans-decalin chain counts its stereocentres: five on the sugar, the two fusion carbons
+// and the decalin carbon the sugar is bonded to.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
@@ -23,6 +30,12 @@ import { cdxmlDrawing } from '../src/io/clipboard';
 import { drawnDepthWedges } from '../src/chem/ring-views';
 import { toMolfile } from '../src/chem/molfile';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
+
+const BETA_GLUCOSE = 'C([C@@H]1[C@H]([C@@H]([C@H]([C@@H](O1)O)O)O)O)O';
+// (the same, from O1 round the ring: O1, C1, O5, C5 (C6), C4 (O4), C3, C2)
+const unit = (o1: string, o4: string, n: number) => `${o1}[C@@H]${n}O[C@H](CO)[C@@H](${o4})[C@H](O)[C@H]${n}O`;
+// (the drawing's chain: 2-propyl on the last sugar's O1, each sugar's O4 the next one's O1)
+const CHAIN = unit('CC(C)O', unit('O', unit('O', 'O', 3), 2), 1);
 
 /** The template's atoms: 2–4, 6, 8, 10 the ring (C5, O5, C1, C2, C3, C4), 5 O1, 11 O4. */
 function sugarChain(turns: number[]): Doc {
@@ -77,6 +90,64 @@ describe('a chain of sugars drawn as chairs', () => {
     const forward = smilesOf(doc, ids);
     expect(forward).toContain('@');
     expect(smilesOf(doc, [...ids].reverse())).toBe(forward);
+  });
+
+  it('reads each chair as the β-D-glucose it is drawn as, β-(1→4) linked', () => {
+    const canon = (smi: string) => { const m = RDKit.get_mol(smi); try { return m.get_smiles(); } finally { m.delete(); } };
+    // (the unit as written here is PubChem's β-D-glucopyranose)
+    expect(canon(unit('O', 'O', 1))).toBe(canon(BETA_GLUCOSE));
+    for (const turns of [TURNS, [0, 0, 0], [0, -45, 30], [20, 60, -70]]) {
+      const doc = sugarChain(turns);
+      const ids = [...doc.atoms.keys()];
+      expect(smilesOf(doc, ids), turns.join()).toBe(canon(CHAIN));
+      expect(smilesOf(doc, [...ids].reverse()), turns.join()).toBe(canon(CHAIN));
+    }
+  });
+
+  it('reads the same whatever order its rings were drawn in', () => {
+    // (the same drawing, its atoms and bonds made again in another order, so its rings are come to
+    // in another order)
+    const doc = sugarChain(TURNS);
+    const atoms = [...doc.atoms.values()];
+    const order = atoms.map((_, k) => (k * 17) % atoms.length);
+    expect(new Set(order).size).toBe(atoms.length);
+    const other = new Doc();
+    const id = new Map<number, number>();
+    other.bulk(() => {
+      for (const k of order) { const { id: was, ...a } = atoms[k]; id.set(was, other.addAtom(a.x, a.y, a.z, a).id); }
+      for (const b of [...doc.bonds.values()].reverse()) other.addBond(id.get(b.a1)!, id.get(b.a2)!, b.order, b.display);
+    });
+    const smi = smilesOf(doc, [...doc.atoms.keys()]);
+    expect(smilesOf(other, [...other.atoms.keys()])).toBe(smi);
+    const back = readCdxml(writeCdxml(other)).doc;
+    expect(stereoBonds(back)).toBe(0);
+    expect(smilesOf(back, [...back.atoms.keys()])).toBe(smi);
+  });
+
+  it('a sugar drawn as a chair on a trans-decalin drawn as two chairs reads the same from every atom', () => {
+    // (the decalin keeps its template's depths, as fused chairs are read by them; the sugar, shape
+    // alone, bonded through its anomeric oxygen to a decalin carbon that isn't at the fusion)
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    doc.bulk(() => {
+      const dec = placeTemplate(doc, templateById('trans-decalin')!, freePlacement({ x: 0, y: 0 }, L, 0));
+      const sug = placeTemplate(doc, templateById('b-glc-chair')!, freePlacement({ x: 0, y: 0 }, L, 0));
+      const at = (id: number) => doc.atoms.get(id)!;
+      const c = dec.filter((id) => doc.degree(id) === 2).sort((p, q) => at(q).x - at(p).x)[0];
+      const minX = Math.min(...sug.map((id) => at(id).x));
+      const dx = at(c).x + L - minX, dy = at(c).y - at(sug[5]).y;
+      for (const id of sug) doc.updateAtom(id, { x: at(id).x + dx, y: at(id).y + dy, depth: undefined });
+      doc.addBond(c, sug[5], 1, 'solid');
+    });
+    const got = new Set([...doc.atoms.keys()].map((id) => sig(drawnDepthWedges(doc, doc.fragmentOf(id)))));
+    expect(got.size).toBe(1);
+    const ids = [...doc.atoms.keys()];
+    const forward = smilesOf(doc, ids);
+    expect(forward.match(/@+/g)!.length).toBe(8);
+    expect(smilesOf(doc, [...ids].reverse())).toBe(forward);
+    const back = readCdxml(writeCdxml(doc)).doc;
+    expect(stereoBonds(back)).toBe(0);
+    expect(smilesOf(back, [...back.atoms.keys()])).toBe(forward);
   });
 
   it('opens again from CDXML with its bonds plain, as drawn, and saves the same again', () => {
