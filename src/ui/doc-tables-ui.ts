@@ -278,9 +278,11 @@ export class DocTablesUI {
     if (!tg || !f) { this.host.flash('Click in a table first.'); return; }
     const r = coveringCell(tg.t, tg.r, tg.c).r;
     if (r === 0) { this.host.flash('Click in the row the new table should start with (not the first row).'); return; }
-    const got = splitTable(f.t, tg.id, r);
-    if (!got) { this.host.flash('Split Table works on a table in the text (not one inside a cell).'); return; }
+    if (!splitTable(f.t, tg.id, r)) { this.host.flash('Split Table works on a table in the text (not one inside a cell).'); return; }
+    // (the cell left first: leaving it finishes the word typed last, which may change its look, and the split is made of the table as it is then)
     this.host.leaveCell();
+    const got = splitTable(f.t, tg.id, r);
+    if (!got) return;
     // the caret in the empty paragraph between the two, as in Word
     const at = objectOffsets(got.t.runs).get(tg.id) ?? 0;
     f.ed.update(got.t, 'Split Table', at + 2, at + 2);

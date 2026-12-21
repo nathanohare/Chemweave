@@ -5,7 +5,7 @@
 
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { bmpOfDib, rasterSize } from './image-header';
+import { rasterSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -41,11 +41,61 @@ function forgetOld(now: number): void {
 }
 const listeners: (() => void)[] = [];
 
+/** How many are waiting for pictures to load (onImageReady), to check that a view closed lets go of its own. */
+export const imageWaiters = (): number => listeners.length;
+
 /** Call `fn` whenever a picture finishes loading (to redraw). */
 export function onImageReady(fn: () => void): () => void {
   listeners.push(fn);
   return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
 }
+
+/** Tell every listener a picture is ready: a copy of the list, so one that stops listening (picturesDecoded) doesn't make the next one missed. */
+function tellReady(): void {
+  for (const f of [...listeners]) f();
+}
+
+/**
+ * Paint a picture of a page again a moment after pictures stop arriving (one drawn before its
+ * pictures had loaded shows them as grey boxes), while `alive` holds (an element: while it is on
+ * the page); once it no longer does this stops by itself. A few times at most, so pictures more
+ * than the picture store keeps can't go round forever (as Reuse Slides does). Returns what stops it sooner.
+ */
+export function repaintWhenPictures(alive: Element | (() => boolean), paint: () => void, wait = 150, passes = 8): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined, n = 0;
+  const live = typeof alive === 'function' ? alive : () => alive.isConnected;
+  const off = onImageReady(() => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!live() || n >= passes) { stop(); return; }
+      n++;
+      try { paint(); } catch { /* left as it was */ }
+    }, wait);
+  });
+  const stop = () => { clearTimeout(timer); off(); };
+  return stop;
+}
+
+/**
+ * Run paints a few at a time (`budget` milliseconds of them, then the rest after the page has had
+ * its turn), while `alive` holds, so a long list of slide pictures doesn't hold up the page.
+ */
+export function paintFewAtATime(jobs: (() => void)[], alive: () => boolean, budget = 30): void {
+  const todo = [...jobs];
+  const some = () => {
+    if (!alive()) return;
+    const t0 = performance.now();
+    while (todo.length && performance.now() - t0 < budget) {
+      try { todo.shift()!(); } catch { /* left as it was */ }
+    }
+    if (todo.length) setTimeout(some, 0);
+  };
+  some();
+}
+
+let missed = 0;
+/** A count of the times a picture was asked for and wasn't ready yet: one painted while it went up has grey boxes in it. */
+export function picturesMissed(): number { return missed; }
 
 const shown = new Map<string, string | null>();
 
@@ -88,11 +138,12 @@ export function imageFor(src: string): HTMLImageElement | null {
     e = { img, ready: false, failed: false, used: now };
     cache.set(src, e);
     const entry = e;
-    img.onload = () => { entry.ready = true; for (const f of listeners) f(); };
-    img.onerror = () => { entry.failed = true; for (const f of listeners) f(); };
+    img.onload = () => { entry.ready = true; tellReady(); };
+    img.onerror = () => { entry.failed = true; tellReady(); };
     const s = showableSrc(src);
     if (s) img.src = s; else entry.failed = true;
   }
+  if (!e.ready && !e.failed) missed++;
   return e.ready ? e.img : null;
 }
 
@@ -101,7 +152,8 @@ export function imageFor(src: string): HTMLImageElement | null {
  * ChemDraw a PNG of each (rasterPng) has them: a picture added just before saving isn't left out.
  */
 export function picturesDecoded(srcs: string[], ms = 5000): Promise<void> {
-  const waiting = () => srcs.some((s) => imageLoading(s));
+  // (every picture asked for at once, each starting to load: not one at a time as each before it finishes)
+  const waiting = () => srcs.map((s) => imageLoading(s)).some(Boolean);
   if (!waiting()) return Promise.resolve();
   return new Promise((resolve) => {
     let stop = () => {};
@@ -199,10 +251,6 @@ export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array; ext
  * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name.
  */
 export function pictureDataUrl(bytes: Uint8Array, mime: string, ext: string | undefined): string {
-  if (mime === 'image/bmp' && (bytes[0] !== 66 || bytes[1] !== 77)) {
-    const bmp = bmpOfDib(bytes);
-    if (bmp) return dataUrl(bmp.bytes, bmp.type);
-  }
   const url = dataUrl(bytes, mime);
   return ext && /^[a-z0-9]{1,12}$/i.test(ext) ? url.replace(';base64,', `;ext=${ext.toLowerCase()};base64,`) : url;
 }
@@ -244,8 +292,8 @@ export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: numb
   /** The size it is shown at (points): a picture shown stretched is turned as it is seen, not as its pixels are. */ shown?: { w: number; h: number }): Promise<Uint8Array | null> {
   try {
     const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
-    const sx = Math.round(bmp.width * crop.l), sy = Math.round(bmp.height * crop.t);
-    const w = Math.max(1, Math.round(bmp.width * (1 - crop.l - crop.r))), h = Math.max(1, Math.round(bmp.height * (1 - crop.t - crop.b)));
+    // (inside the picture, at least one pixel a side: a near-total crop rounded past the edge gave an empty picture)
+    const { x: sx, y: sy, w, h } = croppedPixels(bmp.width, bmp.height, crop);
     const rot = turn && Number.isFinite(turn.rot) ? turn.rot : 0, fh = !!turn?.flipH, fv = !!turn?.flipV;
     // (drawn at its own pixels, or stretched to the shape it is shown at when turned; kept to what a canvas can hold)
     const dh = (rot || fh || fv) && shown && shown.w > 0 && shown.h > 0 ? Math.min(16384, Math.max(1, Math.round((w * shown.h) / shown.w))) : h;
@@ -310,7 +358,7 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
       const w = dv.getInt32(16, true) - dv.getInt32(8, true), h = dv.getInt32(20, true) - dv.getInt32(12, true);
       if (w > 0 && h > 0) return { w, h };
     }
-    if (mime === 'image/svg+xml') return svgSize(new TextDecoder().decode(b.subarray(0, 2000)));
+    if (mime === 'image/svg+xml') return svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
   } catch {
     return null;
   }

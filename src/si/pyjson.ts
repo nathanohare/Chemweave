@@ -6,6 +6,8 @@
 // which Python keeps as a float): reading remembers where those were, and writing puts the
 // ".0" back, also when the value there has been changed since.
 
+import { withoutBom } from '../text/bom';
+
 /** Values read as decimals: the objects and arrays they are in, and their keys ("*" in a list: every number in it). */
 const floats = new WeakMap<object, Set<string>>();
 
@@ -42,8 +44,7 @@ export function copyFloats(from: object, to: object): void {
 export function cloneJson<T>(v: T): T {
   if (v === null || typeof v !== 'object') return v;
   const out = (Array.isArray(v) ? v.map((x) => cloneJson(x)) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cloneJson(x)]))) as object;
-  // ("__proto__" stays an ordinary key, as when it was read)
-  if (!Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, '__proto__')) Object.defineProperty(out, '__proto__', { value: cloneJson((v as Record<string, unknown>).__proto__), enumerable: true, writable: true, configurable: true });
+  // ("__proto__" stays an ordinary key, as when it was read: Object.fromEntries makes it an own key, each value copied once)
   copyFloats(v, out);
   return out as T;
 }
@@ -57,7 +58,7 @@ export const isFloat = (holder: object, key: string | number): boolean => {
 
 /** Read JSON text (a byte-order mark at the start is skipped, as Python's utf-8-sig does). */
 export function parsePyJson(text: string): unknown {
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  text = withoutBom(text);
   let i = 0;
   const n = text.length;
   const fail = (what: string): never => { throw new SyntaxError(`${what} at character ${i}`); };

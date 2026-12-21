@@ -9,12 +9,13 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { alignCells, DocBuilder, fromCp1252, headingId } from './doc-build';
-import { maxOf } from './min-max';
+import { DocBuilder, fromCp1252, headingId } from './doc-build';
+import { maxOf, pushAll } from './min-max';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
+import { trimEndNewlines } from '../text/space-runs';
 
 export { isDoc } from './doc-sniff';
 
@@ -214,20 +215,29 @@ class FieldStack {
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: { inCode: boolean; code: string; link?: string }[] = [];
   private links: { inCode: boolean; code: string; link?: string }[] = [];
-  /** Fields begun past the cap, not kept: their ends and separators are matched to them first. */
-  private flat = 0;
+  /** Fields begun past the cap, not kept: their ends and separators are matched to them first; each is true while still in its instruction. */
+  private flatCode: boolean[] = [];
+  /** How many of those are still in their instruction (what is read then is that instruction, not text). */
+  private flatInCode = 0;
+  /** Where the instruction of a field past the cap is read to and dropped. */
+  private sink = { inCode: true, code: '' };
+
+  private get flat(): number { return this.flatCode.length; }
 
   get length(): number { return this.all.length + this.flat; }
 
   begin(): void {
-    if (this.all.length >= MAX_FIELD_DEPTH) { this.flat++; return; }
+    if (this.all.length >= MAX_FIELD_DEPTH) { this.flatCode.push(true); this.flatInCode++; return; }
     const f = { inCode: true, code: '' };
     this.all.push(f);
     this.codes.push(f);
   }
 
   separate(): void {
-    if (this.flat) return;
+    if (this.flat) {
+      if (this.flatCode[this.flat - 1]) { this.flatCode[this.flat - 1] = false; this.flatInCode--; }
+      return;
+    }
     const f = this.all[this.all.length - 1];
     if (!f || !f.inCode) return;
     f.inCode = false;
@@ -237,7 +247,7 @@ class FieldStack {
   }
 
   end(): void {
-    if (this.flat) { this.flat--; return; }
+    if (this.flat) { if (this.flatCode.pop()) this.flatInCode--; return; }
     const f = this.all.pop();
     if (!f) return;
     if (f.inCode) this.codes.pop();
@@ -245,7 +255,10 @@ class FieldStack {
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
-  code(): { code: string } | undefined { return this.codes[this.codes.length - 1]; }
+  code(): { code: string } | undefined {
+    if (this.flatInCode) { this.sink.code = ''; return this.sink; }
+    return this.codes[this.codes.length - 1];
+  }
 
   /** The link the text read now is in, if any. */
   link(): string | undefined { return this.links[this.links.length - 1]?.link; }
@@ -690,6 +703,7 @@ class DocReader {
   private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[]): Map<number, DocObject> {
     const out = new Map<number, DocObject>();
     if (!ref.lcb || !txt.lcb || !ccpFtn) return out;
+    const storyEnd = Math.min(chars.length, ccpText + ccpFtn);
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
     const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
@@ -701,7 +715,8 @@ class DocReader {
       const breaks: boolean[] = [];
       // fields as in the text: their codes left out, what they show kept (a link's text links)
       const fields = new FieldStack();
-      for (let cp = a; cp < b && cp < chars.length; cp++) {
+      // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
+      for (let cp = a; cp < b && cp < storyEnd; cp++) {
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }
@@ -722,7 +737,7 @@ class DocReader {
       }
       let r = rt.normalizeRuns(runs);
       const text = rt.plainText(r);
-      const trimmed = text.replace(/^\s+/, '').replace(/\n+$/, '');
+      const trimmed = trimEndNewlines(text.trimStart());
       const lead = text.length - text.replace(/^\s+/, '').length;
       r = rt.sliceRuns(r, lead, lead + trimmed.length);
       // (each paragraph after the first follows a break: those cut from its start are passed over)
@@ -800,7 +815,6 @@ class DocReader {
       const n = Math.min(widest, most);
       const widths = Array.from({ length: n }, (_, i) => cols[i] ?? 72);
       const table: TableData = { cols: widths, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head: 0, lines: 'grid' };
-      alignCells(table);
       this.b.table({ kind: 'table', table });
       // (a table ends a numbered list: what follows it counts again)
       this.counter.step({});
@@ -861,7 +875,7 @@ class DocReader {
       const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
       const code = ch.charCodeAt(0);
       const started = bookmarks.get(cp);
-      if (started) pendingMarks.push(...started);
+      if (started) pushAll(pendingMarks, started);
       if (code === 0x13) { fields.begin(); continue; }
       if (code === 0x14 && fields.length) { fields.separate(); continue; }
       if (code === 0x15 && fields.length) { fields.end(); continue; }
@@ -879,6 +893,15 @@ class DocReader {
         if (p.rowEnd) {
           if (cell.length) endCell();
           if (p.cols && p.cols.length > cols.length) cols = p.cols;
+          // (a bookmark that starts at the row's end mark is on the last paragraph of the row's last cell, not on the paragraph after the table)
+          const lastCell = row[row.length - 1];
+          if (pendingMarks.length && lastCell) {
+            const n = paraCount(rt.plainText(lastCell.runs));
+            const paras = Array.from({ length: n }, (_, i) => lastCell.paras?.[i] ?? {});
+            paras[n - 1] = { ...paras[n - 1], marks: [...(paras[n - 1].marks ?? []), ...pendingMarks] };
+            lastCell.paras = paras;
+            pendingMarks = [];
+          }
           rows.push(row);
           row = [];
         } else endCell(cellEnding(p));
@@ -932,7 +955,9 @@ class DocReader {
     flushTable();
     // (bookmarks that started after the last paragraph mark: on the last paragraph, as the text there is its own, not dropped)
     if (pendingMarks.length) {
-      if (this.b.hasText) this.b.endPara({ marks: pendingMarks });
+      // (after a line break they are the paragraph's, on its first line; with no paragraph before, an empty one holds them)
+      if (lineOf) this.b.addMarks(lineAt, pendingMarks);
+      else if (this.b.hasText || !this.b.paraCount) this.b.endPara({ marks: pendingMarks });
       else this.b.addMarks(this.b.paraCount - 1, pendingMarks);
       pendingMarks = [];
     }

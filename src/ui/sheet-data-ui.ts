@@ -10,7 +10,7 @@ import { askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
-  FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
+  cellsToAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
   PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
@@ -293,8 +293,11 @@ export class SheetData {
     const here = hits.findIndex((h) => h.s === s && after(h));
     const firstOther = hits.findIndex((h) => h.s !== s);
     const h = hits[here >= 0 ? here : firstOther >= 0 ? firstOther : 0];
+    // (wrapped only when it went back: to an earlier cell of this sheet, or to a sheet before it; on to a later sheet is forward)
+    const sheets = v.wb!.sheets;
+    const wrapped = h.s === s ? here < 0 : sheets.indexOf(h.s) < sheets.indexOf(s);
     this.show(h.s, h.r, h.c);
-    say(`${hits.length} found. ${h.s !== s || here < 0 ? 'Wrapped to the beginning. ' : ''}${h.s.name === s.name ? '' : `On ${h.s.name}: `}${cellName(h.r, h.c)}`);
+    say(`${hits.length} found. ${wrapped ? 'Wrapped to the beginning. ' : ''}${h.s.name === s.name ? '' : `On ${h.s.name}: `}${cellName(h.r, h.c)}`);
   }
 
   /** Find All: a list of every match; click one to go to it, or select them all. */
@@ -323,7 +326,8 @@ export class SheetData {
       const v = this.view;
       const mine = hits.filter((h) => h.s === v.sheet);
       if (!mine.length) { status.textContent = 'None of the matches are on this sheet.'; return; }
-      v.selectAreas(mine.map((h) => ({ r1: h.r, c1: h.c, r2: h.r, c2: h.c })));
+      // (the first match in the search's order is the active cell)
+      v.selectAreas(cellsToAreas(mine.map((h) => keyOf(h.r, h.c))), { r: mine[0].r, c: mine[0].c });
       status.textContent = `Selected ${mine.length} cell${mine.length === 1 ? '' : 's'}.`;
     });
     list.append(table, pickAll);
@@ -757,6 +761,7 @@ export class SheetData {
     v.commitEdit();
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
+    if (t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
     const w = windowOf('Sort', 'sd-sort', 'Sort');
     const header = check('My data has headers', t.header !== null);

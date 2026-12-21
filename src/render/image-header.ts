@@ -1,88 +1,8 @@
 // A bitmap's size in pixels, read from its file's header (no decoding). Kept free of imports so
 // the metafile readers can use it too (images.ts reads metafiles, so it can't be imported there).
 
-/** Packed DIB ([MS-WMF] 2.2.2.9), including core palettes and BITMAPINFOHEADER masks. */
-export function bmpOfDib(dib: Uint8Array): { bytes: Uint8Array; type: string } | null {
-  if (dib.length < 12) return null;
-  const v = new DataView(dib.buffer, dib.byteOffset, dib.byteLength);
-  const head = v.getUint32(0, true), core = head === 12;
-  if (head > dib.length || ![12, 40, 52, 56, 64, 108, 124].includes(head)) return null;
-  const bits = v.getUint16(core ? 10 : 14, true), compression = core ? 0 : v.getUint32(16, true);
-  if (head !== 64 && (compression === 4 || compression === 5)) {
-    const bytes = dib.subarray(head);
-    if (compression === 4 && bytes[0] === 255 && bytes[1] === 216) return { bytes, type: 'image/jpeg' };
-    if (compression === 5 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return { bytes, type: 'image/png' };
-    return null;
-  }
-  if (!bits) return null;
-  const masks = head === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
-  const colors = (!core && v.getUint32(32, true)) || (bits <= 8 ? 1 << bits : 0);
-  const pixels = head + masks + colors * (core ? 3 : 4);
-  if (pixels >= dib.length) return null;
-  const w = core ? v.getUint16(4, true) : v.getInt32(4, true);
-  const h = core ? v.getUint16(6, true) : Math.abs(v.getInt32(8, true));
-  if (w <= 0 || !h || v.getUint16(core ? 8 : 12, true) !== 1) return null;
-  if ([0, 3, 6].includes(compression) && Math.ceil(w * bits / 32) * 4 * h > dib.length - pixels) return null;
-  const bytes = new Uint8Array(14 + dib.length), file = new DataView(bytes.buffer);
-  bytes.set([0x42, 0x4d]);
-  file.setUint32(2, bytes.length, true);
-  file.setUint32(10, 14 + pixels, true);
-  bytes.set(dib, 14);
-  return { bytes, type: 'image/bmp' };
-}
-
-/** Resolution of a JPEG in pixels per inch, JFIF first, then Exif IFD0 (TIFF 6.0). */
-export function jpegDensity(b: Uint8Array): { x: number; y: number } | null {
-  if (b[0] !== 255 || b[1] !== 216) return null;
-  let exif: { x: number; y: number } | null = null;
-  for (let i = 2; i + 4 <= b.length && b[i] === 255;) {
-    while (i < b.length && b[i] === 255) i++;
-    const marker = b[i++];
-    if (marker === 218 || marker === 217) break;
-    if (marker === 1 || (marker >= 208 && marker <= 215)) continue;
-    const length = b[i] * 256 + b[i + 1], end = i + length;
-    if (!(length >= 2 && end <= b.length)) break;
-    const data = b.subarray(i + 2, end);
-    i = end;
-    if (marker === 224 && data.length >= 12 && String.fromCharCode(...data.subarray(0, 5)) === 'JFIF\0') {
-      const k = data[7] === 1 ? 1 : data[7] === 2 ? 2.54 : 0;
-      const x = data[8] * 256 + data[9], y = data[10] * 256 + data[11];
-      // A 1 by 1 placeholder is also used with centimeter units. Try Exif before falling back.
-      if (k && x > 1 && y > 1) return { x: x * k, y: y * k };
-    }
-    if (marker !== 225 || data.length < 14 || String.fromCharCode(...data.subarray(0, 6)) !== 'Exif\0\0') continue;
-    // All offsets are relative to the TIFF header and confined to this APP1 segment.
-    const v = new DataView(data.buffer, data.byteOffset + 6, data.length - 6);
-    const le = v.getUint16(0) === 0x4949;
-    const short = (p: number) => v.getUint16(p, le), long = (p: number) => v.getUint32(p, le);
-    if ((!le && short(0) !== 0x4d4d) || short(2) !== 42) continue;
-    const dir = long(4);
-    if (dir < 8 || dir + 2 > v.byteLength) continue;
-    const n = short(dir);
-    if (dir + 2 + n * 12 > v.byteLength) continue;
-    let unit = 2, x = 0, y = 0;
-    for (let j = 0; j < n; j++) {
-      const p = dir + 2 + j * 12, tag = short(p);
-      if (long(p + 4) !== 1) continue;
-      if (tag === 0x128 && short(p + 2) === 3) unit = short(p + 8);
-      if ((tag !== 0x11a && tag !== 0x11b) || short(p + 2) !== 5) continue;
-      const a = long(p + 8);
-      if (a < 8 || a + 8 > v.byteLength || !long(a + 4)) continue;
-      const dpi = long(a) / long(a + 4);
-      if (tag === 0x11a) x = dpi; else y = dpi;
-    }
-    const k = unit === 2 ? 1 : unit === 3 ? 2.54 : 0;
-    if (k && x > 1 && (y || x) > 1) exif = { x: x * k, y: (y || x) * k };
-  }
-  return exif;
-}
-
 /** A PNG, GIF, BMP, JPEG or WebP picture's size in pixels from its header; null when it can't be read. */
 export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
-  if (mime === 'image/bmp' && (b[0] !== 66 || b[1] !== 77)) {
-    const bmp = bmpOfDib(b);
-    return bmp ? rasterSize(bmp.bytes, bmp.type) : null;
-  }
   const got = headerSize(b, mime);
   // (a size of nothing, from a damaged or unusual header, is no size)
   return got && got.w > 0 && got.h > 0 ? got : null;
@@ -91,7 +11,8 @@ export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number 
 function headerSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    if (mime === 'image/png' && b.length >= 24) return { w: dv.getUint32(16), h: dv.getUint32(20) };
+    // (each only with its signature: a TIFF or other file named .png is no PNG; PNG, section 5.2)
+    if (mime === 'image/png' && b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { w: dv.getUint32(16), h: dv.getUint32(20) };
     if (mime === 'image/gif' && b.length > 10) return { w: dv.getUint16(6, true), h: dv.getUint16(8, true) };
     // (an OS/2 BMP's BITMAPCOREHEADER, 12 bytes, holds its size as two 16-bit words at 18 and 20;
     // the later headers, 40 bytes and up, as two 32-bit numbers at 18 and 22, the height negative

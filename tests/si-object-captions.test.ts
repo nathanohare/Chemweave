@@ -143,7 +143,8 @@ describe('an older project’s captions', () => {
   it('a figure’s moves into its entry in section.json, and prints the same', async () => {
     const p = await SiProject.open(folder());
     const s = p.section(TEXT);
-    const path = await p.addSectionPicture(s, 'plot.png', new Uint8Array([1, 2, 3]));
+    // (a picture that can be drawn: a figure whose picture can't be is left out with its caption)
+    const path = await p.addSectionPicture(s, 'plot.svg', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"/>'));
     s.data.figures = { 'f-1': { file: path, label: '' } };
     await p.saveSection(s);
     await p.writeSectionText(s, 'Text.\n!figure{f-1} The **plot**.');

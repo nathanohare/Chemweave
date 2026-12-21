@@ -18,6 +18,14 @@ export function elementNumber(sym: string): number | undefined {
 }
 
 /**
+ * The usual valence of an atom of an η-bonded ring or chain on a metal (B, C, N, O, Si, P, S, Ge,
+ * As, Se, Sb, Te), by atomic number: what the molfile writer writes such a ligand out Kekulé with
+ * (toMolfile), what its reader takes back (chem-formats haptoRings) and what the hydrogen count of
+ * an η³ chain's O or S end goes by (Doc.valenceSum), so all three agree.
+ */
+export const ETA_LIGAND_VALENCE: Readonly<Record<number, number>> = { 5: 3, 6: 4, 7: 3, 8: 2, 14: 4, 15: 3, 16: 2, 32: 4, 33: 3, 34: 2, 51: 3, 52: 2 };
+
+/**
  * The mass number of each element's most abundant isotope (IUPAC CIAAW, Isotopic Compositions of the
  * Elements 2021), by atomic number from hydrogen to uranium; 0 for an element with no stable isotope
  * and no terrestrial isotopic composition (Tc, Pm, Po to Ac), and none past uranium.
@@ -248,13 +256,31 @@ export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 
  */
 const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/;
 
+/** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
+export function metalFormula(label: string): string {
+  const t = label.replace(/^RHCL(?=\(COD\))/, 'RhCl');
+  if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
+  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
+  if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
+    const ligand = lead[1] === 'Ph3P' ? 'PPh3' : lead[1];
+    // (the ligands straight after the metal, Pd(PPh3)2Cl2: put after the rest, (PPh3)2NiPr2 would read as an amine)
+    // (a count or charge written on the metal stays on it, (PPh3)2Pd2+ as Pd2(PPh3)2+, not run into
+    // the ligands' count as Pd(PPh3)22+)
+    const own = /^\d*/.exec(lead[4])![0];
+    return `${lead[3]}${own}(${ligand})${lead[2]}${lead[4].slice(own.length)}`;
+  }
+  const first = /^([A-Z][a-z]?)/.exec(t)?.[1];
+  if (!first || !isMetal(elementNumber(first) ?? 0)) return t;
+  return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)');
+}
+
 /**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
  * [M], M, MLn? The first element written decides, after any L or Ln before it (Lₙ, L_n and L₂ too); letters that run
  * on past a symbol make a word, not that element (Ala, Alloc are not aluminum).
  */
 export function isMetalLabel(label: string): boolean {
-  const t = label.trim();
+  const t = metalFormula(label.trim()).replace(/^\(RhCl\(COD\)\)2$/, 'RhCl(COD)');
   if (startsAsGroup(t)) return false;
   const m = LEADING_SYMBOL.exec(t);
   const sym = m?.[1];
@@ -279,7 +305,7 @@ export function startsAsGroup(label: string): boolean {
  * group-like symbol (Am, Pr, Ac) or a non-metal first, or a group that only starts like a metal.
  */
 export function leadingMetal(label: string): number | null {
-  const t = label.trim();
+  const t = metalFormula(label.trim()).replace(/^\(RhCl\(COD\)\)2$/, 'RhCl(COD)');
   if (startsAsGroup(t)) return null;
   const sym = LEADING_SYMBOL.exec(t)?.[1];
   if (!sym || GROUP_LIKE.has(sym)) return null;

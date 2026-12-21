@@ -293,8 +293,13 @@ export class JournalFolder implements SiFolder {
     for (const c of step.changes) {
       if (c.kind === 'write') expect.set(c.path, c.after);
       else {
-        for (const k of [...expect.keys()]) if (under(k, c.from)) expect.delete(k);
-        expect.set(c.to, true);
+        // (a file the step wrote, then moved, as a new copy written under a passing name and moved
+        // into place: its bytes are checked where it went, not only that something is there)
+        const moved: [string, string | true][] = [];
+        for (const k of [...expect.keys()]) if (under(k, c.from)) { moved.push([c.to + k.slice(c.from.length), expect.get(k)!]); expect.delete(k); }
+        for (const k of [...expect.keys()]) if (under(k, c.to)) expect.delete(k);
+        for (const [k, v] of moved) if (v !== true) expect.set(k, v);
+        if (!expect.has(c.to)) expect.set(c.to, true);
       }
     }
     const out: string[] = [];
@@ -321,8 +326,10 @@ export class JournalFolder implements SiFolder {
           if (c.to.startsWith('trash/')) await this.prune(parentOf(c.to), back);
         } else if (c.before) {
           // (a file that is there but can't be read: what it holds is not known, so the step that reverses this can't put it back, and must not take it away as a file that was not there)
+          // (nor one read as absent though it is there, as wroteNow reads it)
           let unreadable = false;
-          const before = await this.inner.readBytes(c.path).catch(async () => { unreadable = await this.inner.exists(c.path).catch(() => false); return null; });
+          const before = await this.inner.readBytes(c.path).catch(() => null);
+          if (before === null) unreadable = await this.inner.exists(c.path).catch(() => false);
           await this.inner.writeBytes(c.path, c.before);
           if (!unreadable) back.changes.push({ kind: 'write', path: c.path, before, after: fingerprint(c.before) });
         } else await this.takeAway(c.path, back);
@@ -415,8 +422,17 @@ export class JournalFolder implements SiFolder {
     // (read every time: the step may end while the file is being written, and the next step then needs what the file held)
     // (a file that is there but can't be read: what it held is not known, so the step can't put it back, and must not take it away)
     let unreadable = false;
-    const before = await this.inner.readBytes(path).catch(async () => { unreadable = await this.inner.exists(path).catch(() => false); return null; });
+    const got = await (this.inner.readOrLink?.(path) ?? this.inner.readBytes(path)).catch(async () => { unreadable = await this.inner.exists(path).catch(() => false); return null; });
     await write();
+    // (nor one reached through a link below the project folder, never read through (folder.ts
+    // DiskFolder.readOrLink), that still reads so once written: a file in a linked folder, there
+    // before or new, which the write puts in the place the link leads to, outside the project.
+    // Taking it away would take that file away, and what it held isn't known. A file that is a link
+    // itself is replaced by a file of the project's own (the write puts its temporary file in its
+    // place), which reads now: that is recorded as a new file, so Undo takes it away with the
+    // step's other changes)
+    if (got === 'link') unreadable = (await this.inner.readBytes(path).catch(() => null)) === null;
+    const before = got === 'link' ? null : got;
     const touches = (c: Change): boolean => (c.kind === 'write' ? c.path === path : under(path, c.from) || under(path, c.to));
     const last = this.open ? [...this.open.changes].reverse().find(touches) : undefined;
     // (the step's earlier write of this file keeps what the file held before the step)

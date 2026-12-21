@@ -47,8 +47,9 @@ export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): 
     for (const bid of doc.adj.get(a.id) ?? []) {
       if (seen.has(bid)) continue;
       seen.add(bid);
-      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond)
-      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
+      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond, nor through an atom that can't be picked: a hidden
+      // shortcut atom inside a ring would otherwise make every shortest ring pass through it)
+      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
         if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
         // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
         if (ok && !ring.every(ok)) continue;

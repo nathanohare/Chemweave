@@ -34,6 +34,30 @@ const formulaOf = (molblock: string) => {
 };
 
 describe('R-group tables', () => {
+  it('counts numbered repeats before weighing a row and refuses an unknown repeat', async () => {
+    const { bracketsAround } = await import('../src/objects');
+    const build = (repeat: string) => {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const a = doc.addAtom(0, 0);
+        const b = doc.addAtom(14, 0);
+        const r = doc.addAtom(28, 0, 0, { label: 'R1' });
+        doc.addBond(a.id, b.id);
+        doc.addBond(b.id, r.id);
+        const [left, right] = bracketsAround({ x1: 7, y1: -9, x2: 21, y2: 9 }, 'square');
+        doc.addShape(left);
+        doc.addShape({ ...right, repeat });
+      });
+      return doc;
+    };
+    const row = (d: Doc) => rowMolfiles(d, [...d.atoms.keys()], ['R1'], [{ values: ['Me'] }])[0];
+    const d = build('2');
+    // CH3–[CH2]2–CH3 is butane, C4H10 (PubChem CID 7843).
+    expect(formulaOf(row(d)!.molblock)).toBe('C4H10');
+    expect(d.atoms.size).toBe(3);
+    expect(row(build('n'))).toBeNull();
+  });
+
   it('finds the R groups in order', () => {
     const { doc, ids } = core();
     expect(rGroupsOf(doc, ids).map((g) => g.label)).toEqual(['R1', 'R2']);

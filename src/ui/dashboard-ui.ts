@@ -6,12 +6,13 @@ import type { SheetView } from './sheet-view';
 import type { SheetCharts } from './sheet-chart-ui';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
-import { refText, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs } from '../sheet/chart';
+import { refText, readRef, nameIsRef, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs, type Chart } from '../sheet/chart';
+import type { Workbook } from '../sheet/workbook';
 import { qualifyRefs } from '../sheet/formula';
 import {
   Dashboard, Tile, TileKind, Source, Aggregate, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
   AGGREGATE_NAMES, TILE_NAMES, resolveSource, sourceKey, sourceName, columnOf, newTileId, freeSpot, chartOfColumns,
-  levelChartOfSource, hasFilters, withoutFilters, describePick, labelsName, tileChartData, tileMask, type Resolved,
+  levelChartOfSource, GALLERY_CARDS, hasFilters, withoutFilters, describePick, labelsName, tileChartData, tileMask, type Resolved,
 } from '../sheet/dashboard';
 
 export interface DashUiHost {
@@ -28,6 +29,29 @@ export const DASH_CHART_KINDS: ChartKind[] = [
 ];
 const KINDS = DASH_CHART_KINDS;
 const AGGS = Object.keys(AGGREGATE_NAMES) as Aggregate[];
+/** A chart's vertical axis title for rows combined by label ("Average Yield"; one of several columns: only the statistic). */
+const groupTitle = (group: Aggregate, ys: string[]): string => `${AGGREGATE_NAMES[group]}${group === 'count' ? '' : ` ${ys.length === 1 ? ys[0] : ''}`}`.trim();
+/** The axis that shows a chart's values, where the title its rows' combining gives goes: the horizontal one of a bar chart. */
+export const valueAxis = (kind: ChartKind): 'x' | 'y' => (kind === 'bar' ? 'x' : 'y');
+/**
+ * A chart's series' names as its data names its columns, as the axis title was made from them: a
+ * blank header is Column2, a repeated one Score2, spaces around a name go. (A table's columns by
+ * its own naming; a block of cells counted from the chart's leftmost column, its labels as a rule.)
+ */
+function seriesNames(wb: Workbook, chart: Chart): string[] {
+  const refs = [...chart.series.map((x) => (nameIsRef(x) ? x.name : undefined)), ...chart.series.map((x) => x.x)];
+  const places = refs.map((ref) => (ref ? readRef(wb, ref, wb.sheet) : null));
+  return chart.series.map((x, i) => {
+    if (!nameIsRef(x)) return x.name ?? '';
+    const at = places[i];
+    if (!at) return '';
+    const { r1: r, c1: c } = at.range;
+    const table = at.sheet.tables.find((t) => t.header && t.range.r1 === r && c >= t.range.c1 && c <= t.range.c2);
+    const left = Math.min(c, ...places.filter((p) => p && p.sheet === at.sheet).map((p) => p!.range.c1));
+    const res = resolveSource(wb, table ? { table: table.name } : { range: refText(at.sheet.name, { r1: r, c1: left, r2: r, c2: c }) });
+    return res?.names[c - res.range.c1] ?? at.sheet.shownText(r, c).trim();
+  });
+}
 const num = (s: string): number | undefined => (s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : undefined);
 
 /** Tiles' usual sizes, in grid squares. */
@@ -155,8 +179,9 @@ export class DashboardUi {
         const chart = chartOfColumns(res, got.kind as ChartKind, got.x || undefined, ys, newTileId());
         const xc = columnOf(res, got.x);
         const repeats = xc !== null && new Set(res.rows.map((r) => res.sheet.shownText(r, xc))).size < res.rows.length;
-        const group = got.group === 'auto' ? (repeats && !isXY(chart.kind) ? 'average' : undefined) : (got.group as Aggregate) || undefined;
-        if (group && chart.kind !== 'pie') chart.y = { ...chart.y, title: `${AGGREGATE_NAMES[group]}${group === 'count' ? '' : ` ${ys.length === 1 ? ys[0] : ''}`}`.trim() };
+        // (a scatter chart shows every row, so it combines none: no aggregation, and no axis title for one)
+        const group = isXY(chart.kind) ? undefined : got.group === 'auto' ? (repeats ? 'average' : undefined) : (got.group as Aggregate) || undefined;
+        if (group && chart.kind !== 'pie') { const a = valueAxis(chart.kind); chart[a] = { ...chart[a], title: groupTitle(group, ys) }; }
         this.add({ ...base, kind: 'chart', chart, ...(group ? { group } : {}) });
         return;
       }
@@ -170,7 +195,8 @@ export class DashboardUi {
           { name: 'high', label: 'Higher is better', value: 'true', type: 'checkbox' },
         ], { ok: 'Add', note: 'The number follows the slicers. Its settings can also take any formula instead.' });
         if (!got) return;
-        const t: KpiTile = { ...base, kind: 'kpi', source: src, column: got.col, agg: got.agg as Aggregate, title: `${AGGREGATE_NAMES[got.agg as Aggregate]}${got.agg === 'count' ? '' : ` ${got.col}`}` };
+        // (no title of its own: the tile names its statistic and column, and follows when they are changed)
+        const t: KpiTile = { ...base, kind: 'kpi', source: src, column: got.col, agg: got.agg as Aggregate };
         if (got.fmt.trim()) t.numFmt = got.fmt.trim();
         if (got.suffix) t.suffix = got.suffix;
         if (num(got.target) !== undefined) { t.target = num(got.target); if (got.high !== 'true') t.higherIsBetter = false; }
@@ -225,7 +251,9 @@ export class DashboardUi {
     if (!levels.length) { this.host.flash('Select at least one column of categories.'); return; }
     const chart = levelChartOfSource(res, levels, answers.weights || undefined, newTileId(), kind);
     const title = kind === 'decomp' ? `${answers.weights || 'Rows'} by ${levels.join(', ')}` : levels.join(' → ');
-    this.add({ ...base, kind: 'chart', chart, title, w: Math.min(12, this.dash!.cols), h: kind === 'decomp' ? 7 : 6 });
+    // (placed for its own size: the spot found for a usual chart can overlap the tiles beside it)
+    const d = this.dash!, w = Math.min(12, d.cols), h = kind === 'decomp' ? 7 : 6;
+    this.add({ ...base, ...freeSpot(d, w, h), kind: 'chart', chart, title, w, h });
   }
 
   clearFilters(): void {
@@ -267,12 +295,25 @@ export class DashboardUi {
     if (id === null) { this.host.charts.target = null; return; }
     this.host.charts.target = {
       get: () => (this.dash?.tiles.find((x) => x.id === id && x.kind === 'chart') as ChartTile | undefined)?.chart ?? null,
-      set: (chart, label) => {
+      set: (given, label) => {
+        let chart = given;
         // a decomposition tree filters by the node it is opened up to, so the filter follows the chart's path
         const before = (this.dash?.tiles.find((x) => x.id === id) as ChartTile | undefined)?.chart.path ?? [];
         const after = chart.path ?? [];
         const follow = chart.kind === 'decomp' && (after.length !== before.length || after.some((v, i) => v !== before[i]));
         const pick = after.length ? after.map((value, level) => ({ level, value })) : undefined;
+        // a chart changed to scatter shows every row, so it combines none: its grouping goes, and
+        // the axis title the grouping gave with it (one typed by hand stays)
+        const t = this.dash?.tiles.find((x): x is ChartTile => x.id === id && x.kind === 'chart');
+        const was = t ? valueAxis(t.chart.kind) : 'y';
+        const auto = !!t?.group && chart[was].title === groupTitle(t.group, seriesNames(this.wb, t.chart));
+        if (t?.group && isXY(chart.kind)) {
+          this.update(id, { chart: auto ? { ...chart, [was]: { ...chart[was], title: undefined } } : chart, group: undefined } as Partial<ChartTile>, label);
+          return;
+        }
+        // (a column chart made a bar chart, or back: the automatic title goes to the axis that now shows the values)
+        const now = valueAxis(chart.kind);
+        if (auto && now !== was && chart[now].title === undefined) chart = { ...chart, [was]: { ...chart[was], title: undefined }, [now]: { ...chart[now], title: chart[was].title } };
         this.update(id, (follow ? { chart, pick } : { chart }) as Partial<ChartTile>, label);
       },
       remove: () => this.view.dash.remove(id),
@@ -356,7 +397,16 @@ export class DashboardUi {
         // the tile sets the chart's size, background and border, so those rows go
         const tileSets = new Set(['Size', 'Background', 'Border']);
         if (!hasLevels(t.chart.kind) && !isXY(t.chart.kind)) {
-          const same = row('Same labels', select([['', 'One bar or point per row'], ...(['average', 'sum', 'count', 'median', 'min', 'max'] as Aggregate[]).map((a): [string, string] => [a, `${AGGREGATE_NAMES[a]} of each`])], t.group ?? '', (v) => this.update(t.id, { group: (v as Aggregate) || undefined } as Partial<ChartTile>, 'Combine Rows')));
+          const same = row('Same labels', select([['', 'One bar or point per row'], ...(['average', 'sum', 'count', 'median', 'min', 'max'] as Aggregate[]).map((a): [string, string] => [a, `${AGGREGATE_NAMES[a]} of each`])], t.group ?? '', (v) => {
+            // (the vertical axis title the rows' combining gave follows it; one typed by hand stays)
+            const group = (v as Aggregate) || undefined;
+            const ys = seriesNames(this.wb, t.chart);
+            const a = valueAxis(t.chart.kind);
+            const was = t.chart[a].title;
+            const auto = t.group ? was === groupTitle(t.group, ys) : was === undefined;
+            const chart = auto && t.chart.kind !== 'pie' ? { ...t.chart, [a]: { ...t.chart[a], title: group ? groupTitle(group, ys) : undefined } } : t.chart;
+            this.update(t.id, { group, chart } as Partial<ChartTile>, 'Combine Rows');
+          }));
           if (t.group === 'average' || t.group === 'median') addInfo(same.firstElementChild, 'Turn on error bars to show the standard deviation of each label.');
           out.push(same);
         }
@@ -366,8 +416,10 @@ export class DashboardUi {
       }
       case 'kpi': {
         out.push(sourceRow(t.source, (s) => this.update(t.id, { source: s } as Partial<KpiTile>)));
-        out.push(row('Show the', select(AGGS.map((a) => [a, AGGREGATE_NAMES[a]]), t.agg, (v) => this.update(t.id, { agg: v as Aggregate } as Partial<KpiTile>))));
-        out.push(row('Of', select(names, t.column ?? '', (v) => this.update(t.id, { column: v } as Partial<KpiTile>))));
+        // (a title that only named the old statistic and column, as one added before gets, goes: the automatic one follows)
+        const autoTitle = t.title !== undefined && t.title === `${AGGREGATE_NAMES[t.agg]}${t.agg === 'count' ? '' : ` ${t.column}`}` ? { title: undefined } : {};
+        out.push(row('Show the', select(AGGS.map((a) => [a, AGGREGATE_NAMES[a]]), t.agg, (v) => this.update(t.id, { agg: v as Aggregate, ...autoTitle } as Partial<KpiTile>))));
+        out.push(row('Of', select(names, t.column ?? '', (v) => this.update(t.id, { column: v, ...autoTitle } as Partial<KpiTile>))));
         out.push(row('Or a formula', text(t.formula ?? '', (v) => this.update(t.id, { formula: v ? (v.startsWith('=') ? v : '=' + v) : undefined } as Partial<KpiTile>, 'Tile Formula'), '=AVERAGE(Sheet1!C2:C30)', true)));
         out.push(row('Number format', text(t.numFmt ?? '', (v) => this.update(t.id, { numFmt: v || undefined } as Partial<KpiTile>), 'automatic')));
         out.push(row('Suffix', text(t.suffix ?? '', (v) => this.update(t.id, { suffix: v || undefined } as Partial<KpiTile>), ' %')));
@@ -403,6 +455,7 @@ export class DashboardUi {
         out.push(sourceRow(t.source, (s) => this.update(t.id, { source: s } as Partial<GalleryTile>)));
         out.push(row('Structures in', select(names, t.structure, (v) => this.update(t.id, { structure: v } as Partial<GalleryTile>))));
         out.push(row('Card width', numberBox(t.size, (v) => this.update(t.id, { size: v } as Partial<GalleryTile>), '120', 'px')));
+        out.push(row('Most cards', numberBox(t.maxCards, (v) => this.update(t.id, { maxCards: v === undefined ? undefined : Math.max(1, Math.round(v)) } as Partial<GalleryTile>), String(GALLERY_CARDS))));
         const labels = new Set(t.labels ?? []);
         out.push(withInfo(head('Card Labels'), 'Choose the columns shown under each structure.'));
         for (const [n] of names) if (n !== t.structure) out.push(row('', check(labels.has(n), (v) => this.update(t.id, { labels: (res?.names ?? []).filter((m) => (m === n ? v : labels.has(m))) } as Partial<GalleryTile>, 'Gallery Labels'), n)));

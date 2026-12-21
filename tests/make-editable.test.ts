@@ -411,6 +411,35 @@ describe('Make Editable: boxes round structures, and formulas as the text reader
     expect(findFrames(p)).toHaveLength(0);
   });
 
+  it('keeps punctuation after hydrogen chloride while repairing dichloromethane', () => {
+    // PubChem CID 313, hydrogen chloride (HCl), and CID 6344, dichloromethane (CH2Cl2).
+    expect(chemWord('HCl,')).toBe('HCl,');
+    expect(chemWord('HCI,')).toBe('HCl,');
+    expect(chemWord('CH,Cl,')).toBe('CH2Cl2');
+    expect(chemWord('CH,Cl,,')).toBe('CH2Cl2,');
+  });
+
+  it('repairs the dropped subscript of 1,1-dichloroethane read as CH3CHCl,', () => {
+    // PubChem CID 6365, 1,1-dichloroethane, C2H4Cl2 (CH3CHCl2).
+    expect(chemWord('CH3CHCl,')).toBe('CH3CHCl2');
+    expect(chemWord('CH3CHCl,,')).toBe('CH3CHCl2,');
+  });
+
+  it('keeps the comma after a formula read right that only ends like dichloromethane or a carbonate', () => {
+    // PubChem CID 11, 1,2-dichloroethane, C2H4Cl2 (ClCH2CH2Cl); CID 7503, benzyl chloride, C7H7Cl
+    // (PhCH2Cl); CID 6344, dichloromethane, CH2Cl2 (also written ClCH2Cl); CID 180, acetone, C3H6O
+    // (Me2CO); CID 3102, benzophenone, C13H10O (Ph2CO). None gains a second chlorine or a third oxygen.
+    expect(chemWord('ClCH2CH2Cl,')).toBe('ClCH2CH2Cl,');
+    expect(chemWord('PhCH2Cl,')).toBe('PhCH2Cl,');
+    expect(chemWord('ClCH,Cl,')).toBe('ClCH2Cl,');
+    expect(chemWord('Me2CO,')).toBe('Me2CO,');
+    expect(chemWord('Ph2CO,')).toBe('Ph2CO,');
+    // CID 11430, potassium carbonate, CK2O3; CID 10796, caesium carbonate, CCs2O3: still repaired
+    expect(chemWord('K2CO,')).toBe('K2CO3');
+    expect(chemWord('Cs,CO,')).toBe('Cs2CO3');
+    expect(chemWord('CH2Cl,')).toBe('CH2Cl2');
+  });
+
   it('puts formulas right: subscripts read as commas, Cl read as CI, O read as a nought', () => {
     const cases: [string, string][] = [
       ['CO,Me', 'CO2Me'], ['Et,0', 'Et2O'], ['H,0', 'H2O'], ['CH,Cl,', 'CH2Cl2'], ['LiBH,', 'LiBH4'], ['CICO,Et', 'ClCO2Et'],

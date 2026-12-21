@@ -18,6 +18,7 @@ import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
+import { fragRef } from './kept-refs';
 import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
@@ -31,7 +32,7 @@ import { DEG, boundArcDegrees } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype, nestingDepth, MAX_NESTING, MAX_OBJECT_ID } from './xml';
+import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
@@ -44,6 +45,7 @@ import { cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
 import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
+import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
@@ -52,7 +54,8 @@ import { stereoAnchor, stereoSense } from '../chem/stereo';
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
-import { minOf, maxOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
+import { cutTo } from '../text/space-runs';
 import { plainMeasure } from '../chem/reaction';
 
 export interface ReadStats {
@@ -122,6 +125,15 @@ const SKIPPED_WORDS: Record<string, [string, string]> = {
   step: ['reaction step', 'reaction steps'],
 };
 const OTHER_OBJECT: [string, string] = ['other ChemDraw object', 'other ChemDraw objects'];
+
+/**
+ * Adds n to a count kept under a name read from a file: as the object's own key, so a name like
+ * constructor starts at 0 and __proto__ is counted (not set as the object's prototype).
+ */
+export function addCount(counts: Record<string, number>, name: string, n: number): void {
+  const was = Object.hasOwn(counts, name) ? counts[name] : 0;
+  Object.defineProperty(counts, name, { value: was + n, enumerable: true, writable: true, configurable: true });
+}
 
 /**
  * What a ChemDraw file had that is not shown yet (ReadStats.skipped), in plain words with plurals:
@@ -229,6 +241,9 @@ function innerHasStereo(inner: Element): boolean {
   return false;
 }
 
+/** The error for a ChemDraw file nested more than `levels` deep, naming the limit. */
+const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read: it has objects nested too deeply (more than ${levels.toLocaleString('en-US')} levels).`);
+
 /**
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
  * names by those ids, such as a slide's own references kept beside its drawings, find them again).
@@ -241,7 +256,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
-  const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
+  // (nested deeper than is read, MAX_NESTING below, or than the command line's --max-nesting: refused
+  // before it is parsed, which took the command line minutes. The root element is a level of the text
+  // but not of nestingDepth, hence the one more. Counted in the text as it is parsed, its DOCTYPEs cut
+  // out: one written where no declaration goes would hide what follows it from the count)
+  const most = Math.min(partNestingLimit(), MAX_NESTING + 1);
+  const parse = (t: string) => {
+    const cut = withoutDoctype(t);
+    if (nestedDeeperThan(cut, most)) throw tooDeep(most - (most > MAX_NESTING ? 1 : 0));
+    return new DOMParser().parseFromString(cut, 'application/xml');
+  };
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
   let xml = parse(text);
   /** The text that was read: the source a save starts from (not the bytes after the drawing, nor a damaged file's unreadable end). */
@@ -267,7 +291,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const root = xml.documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('This does not look like a CDXML file.');
   // (the drawing is read by walks that call themselves once per level: a file nested thousands deep is refused, not read until the stack overflows)
-  if (nestingDepth(root) > MAX_NESTING) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
+  if (nestingDepth(root) > MAX_NESTING) throw tooDeep(MAX_NESTING);
   decodeTags(root);
   hoistOwnTags(root);
   const doc = new Doc();
@@ -327,7 +351,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   let highOrders = 0;
   // (element lists, which a drawing holds as plain text labels: said once on opening)
   let elementLists = 0, unlabelledLists = 0;
-  const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
+  // (counted as own keys: an element named like an object's own key, constructor, starts at 0 too)
+  const skip = (what: string) => addCount(stats.skipped, what, 1);
   /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
   let movedVariable = 0;
   /** What the file's compressed pictures may unpack to in all. */
@@ -432,7 +457,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
 
   const fonts = new Map<string, string>();
   const ft = all.find((e) => e.nodeName === 'fonttable');
-  if (ft) for (const f of kids(ft)) if (f.nodeName === 'font') fonts.set(f.getAttribute('id') ?? '', f.getAttribute('name') ?? 'Arial');
+  // (a font's name is cut to 80 characters, as the style's fonts are: a damaged file can make it any length)
+  if (ft) for (const f of kids(ft)) if (f.nodeName === 'font') fonts.set(f.getAttribute('id') ?? '', cutTo(f.getAttribute('name') ?? 'Arial', 80));
   // the drawing's label and caption fonts (a Symbol font is only for single characters)
   for (const [attr, key] of [['LabelFont', 'labelFont'], ['CaptionFont', 'captionFont']] as const) {
     const name = fonts.get(root.getAttribute(attr) ?? '');
@@ -622,7 +648,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (n.getAttribute('ShowAtomStereo') === 'yes') extra.showStereo = true;
       const enh = n.getAttribute('EnhancedStereoType');
       if (enh === 'Absolute') extra.enhStereo = { type: 'abs' };
-      else if (enh === 'And' || enh === 'Or') extra.enhStereo = { type: enh === 'And' ? 'and' : 'or', group: num(n, 'EnhancedStereoGroupNum', 1) };
+      else if (enh === 'And' || enh === 'Or') {
+        // (a group number is a whole number from 1: one such as 2.5 or -1 would make a molfile's
+        // STERAC2.5 collection, which no reader takes; read as group 1; outside review of #1285)
+        const g = num(n, 'EnhancedStereoGroupNum', 1);
+        extra.enhStereo = { type: enh === 'And' ? 'and' : 'or', group: Number.isInteger(g) && g >= 1 ? g : 1 };
+      }
       const groupTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === GROUP_TAG)?.getAttribute('Value');
       // (a group saved with its label text counts only while ChemDraw shows that text: a label
       // retyped there, OMe to OEt, means a different group)
@@ -1002,7 +1033,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const c = captionOf(t);
       if (!c) return;
       if (cell.runs.length) cell.runs.push({ text: '\n' });
-      cell.runs.push(...c.runs);
+      pushAll(cell.runs, c.runs);
       if (c.paras) cell.paras = c.paras;
       // text lined up on purpose keeps it; ChemDraw's own text sits where it was clicked, so
       // it takes its column's alignment here
@@ -1262,6 +1293,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     try { look = own ? JSON.parse(own) : {}; } catch { look = {}; }
     // heads, dashes or weight changed in ChemDraw since we wrote it: its own bits win, and only what
     // they can't say (head shape and size) comes from our tag
+    // (the no-go mark and dipole stroke only the tag holds: kept whatever ChemDraw changed)
+    const marks = look as { noGo?: unknown; noGoKind?: unknown; dipole?: unknown };
+    const noGo = marks.noGo === true, noGoHash = marks.noGoKind === 'hash', dipole = marks.dipole === true;
     const seen = (look as { seen?: { curveType?: unknown } }).seen;
     if (seen && typeof seen.curveType === 'number' && seen.curveType !== type) look = { headType: look.headType, headLength: look.headLength, headWidth: look.headWidth };
     // the head's size or shape changed there: the curve's own (read below) win over the tag's
@@ -1271,7 +1305,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       id: idFor(c), tail, head,
       headStyle: type & 8 ? 'full' : type & 32 ? 'halfLeft' : 'none',
       tailStyle: type & 16 ? 'full' : type & 64 ? 'halfLeft' : 'none',
-      headType: 'solid', line: type & 2 ? 'dashed' : type & 4 ? 'bold' : 'solid', noGo: false, equilibrium: false, sweep: 0,
+      headType: 'solid', line: type & 2 ? 'dashed' : type & 4 ? 'bold' : 'solid', noGo, ...(noGo && noGoHash ? { noGoKind: 'hash' as const } : {}), ...(dipole ? { dipole: true } : {}), equilibrium: false, sweep: 0,
       headLength: lw * 10, headWidth: lw * 2.5, color: color(c),
       bez: path.slice(1, -1).map((p) => chordLocal(tail, head, p)),
     };
@@ -1507,6 +1541,18 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (!byXmlIdMap) { byXmlIdMap = new Map(); for (const e of all) { const id = e.getAttribute('id'); if (id) byXmlIdMap.set(id, e); } }
     return byXmlIdMap;
   };
+  // (each fragment's key made once, not once for each kept object naming it)
+  const fragKeys = new Map<Element, string | null>();
+  const fragKey = (f: Element): string | null => {
+    let got = fragKeys.get(f);
+    if (got === undefined) {
+      const ns = kids(f).filter((c) => c.nodeName === 'n' && refOf().has(c)).map((c) => refOf().get(c)!).filter((k) => k[0] === 'a');
+      // (as spans of atom ids, "frag:a10-a40": a large structure named by many objects is not its atom list in each)
+      got = ns.length ? fragRef(ns.map((k) => Number(k.slice(1)))) : null;
+      fragKeys.set(f, got);
+    }
+    return got;
+  };
   const keepXml = (el: Element) => {
     const byId = xmlById();
     const refs: Record<string, string> = {};
@@ -1518,11 +1564,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           if (!/^\d+$/.test(tok) || refs[tok]) continue;
           const target = byId.get(tok);
           let key = target ? refOf().get(target) : undefined;
-          // a structure is named by its first atom ("frag:a10")
-          if (!key && target?.nodeName === 'fragment') {
-            const n = kids(target).find((c) => c.nodeName === 'n' && refOf().has(c));
-            if (n) key = `frag:${refOf().get(n)}`;
-          }
+          // a structure is named by its atoms ("frag:a10-a12"): it is there while any of them is (holdsRef)
+          if (!key && target?.nodeName === 'fragment') key = fragKey(target) ?? undefined;
           if (key) refs[tok] = key;
         }
       }
@@ -2464,6 +2507,8 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
     }
     // (a list's items are what its key says: an MO diagram's titles are texts, its levels hold them)
     if (Array.isArray(v)) return v.map((x) => swap(x, key));
+    // (an MO level whose text was erased draws nothing in the file: its name is not one of the texts)
+    if (v && typeof v === 'object' && (v as { noText?: unknown }).noText === true) return v;
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x, k)]));
     return v;
   };
@@ -2472,9 +2517,19 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
   // an MO diagram's molecular orbitals name the atomic orbitals they come from (`from`): renamed with them
   const mo = patch.plate?.mo;
   if (mo && s.plate?.mo) {
-    const renamed = new Map<string, string>();
-    s.plate.mo.levels.forEach((l, i) => { const now = mo.levels[i]?.label; if (now !== undefined && now !== l.label) renamed.set(shown(l.label), shown(now)); });
-    if (renamed.size) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map((l) => (l.from ? { ...l, from: l.from.split(/,\s*/).map((x) => renamed.get(shown(x)) ?? x).join(', ') } : l)) } };
+    // (each renamed level goes through withLevel, which keeps a hidden level of the old name, and what the
+    // molecular orbitals made from it name, as they were)
+    let via = s.plate.mo;
+    mo.levels.forEach((l, i) => { if (via.levels[i] && l.label !== via.levels[i].label) via = withLevel(via, i, { label: l.label }); });
+    // (what an orbital is made from is via's, its side too: an orbital of one of each side whose two sides now share one
+    // name is made from that name alone, with no side, so its fromSide 'each' goes as well)
+    const made = (l: MoLevel, i: number): MoLevel => {
+      const v = via.levels[i];
+      if (l.from === undefined || v?.from === undefined) return l;
+      const { fromSide: _side, ...rest } = l;
+      return { ...rest, from: v.from, ...(v.fromSide ? { fromSide: v.fromSide } : {}) };
+    };
+    if (via !== s.plate.mo) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map(made) } };
   }
   // every changed text must be one the data holds, or none is taken
   if (hits.size !== pairs.length) return false;
@@ -2508,14 +2563,17 @@ export const ORBITAL_TAG = 'Chem Illustrator orbital';
 
 /** An orbital part's tag read back, or undefined when it isn't one. */
 export function orbitalTag(json: string | null | undefined): OrbitalTag | undefined {
-  try {
-    const v = JSON.parse(json ?? '') as Partial<OrbitalTag>;
-    if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
-    const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
-    // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
-    const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
-    return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
-  } catch { return undefined; }
+  try { return soundOrbitalTag(JSON.parse(json ?? '')); } catch { return undefined; }
+}
+
+/** An orbital part's tag made sound (whatever a file or script put in it): undefined when it isn't one. */
+export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
+  const v = value as Partial<OrbitalTag> | null;
+  if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
+  const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
+  // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
+  const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
+  return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
 }
 /** The tag on a reaction step listing the captions written inside a catalytic cycle (its step names). */
 export const INSIDE_TAG = 'Chem Illustrator inside';
@@ -2543,7 +2601,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
 export const HIGHLIGHT_TAG = 'Chem Illustrator highlight';
 /** A hapto bond drawn as a line to each of its atoms rather than to their middle. */
 export const SPOKES_TAG = 'Chem Illustrator spokes';
-/** A ring S=O's =O that a chair or boat placed with no face given (Bond.faceGuessed). */
+/** A bond to a group that a chair or boat placed with no face given: a ring S=O's =O, or a vinyl, acyl or carboxyl group's single bond (Bond.faceGuessed). */
 export const FACE_GUESSED_TAG = 'Chem Illustrator face guessed';
 /** A wavy bond a chair or boat drew for a group of no given face (Bond.shapeWavy). */
 export const SHAPE_WAVY_TAG = 'Chem Illustrator shape wavy';
@@ -2607,6 +2665,12 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
     if (k === 'smart') {
       const smart = cleanSmart(v);
       if (smart) out.smart = smart;
+      continue;
+    }
+    // (an orbital's lobe: its tag as an orbital part's is read, its number held to a file's ids)
+    if (k === 'orb') {
+      const orb = soundOrbitalTag(v);
+      if (orb) out.orb = orb;
       continue;
     }
     const want = GEO_KINDS[k];

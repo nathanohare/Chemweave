@@ -24,7 +24,8 @@ export interface ChartBox {
    * the chart cached. Changing the data or what the chart charts makes a new one from the cells.
    * (In a file's own kept copy of the chart, `xlsx` is empty: the file has the workbook embedded.)
    */
-  book?: { xlsx: string; key: string };
+  /** `part`: which part of which file it was read from, so charts sharing one part share one copy when saved (never told by content). */
+  book?: { xlsx: string; key: string; part?: string };
 }
 
 /**
@@ -279,18 +280,41 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   // where they are when that is clear of the sheets before (a column apart), else in the first clear
   // columns from the left, so the grid stays as small as the data; a sheet with no clear columns left
   // is not shown
+  // (the columns the chart's references name on each sheet, caches or none: a reference to a column with no cache has no
+  // cells, but must keep a column of its own, and not read the columns of another sheet put beside it; room is kept for
+  // those within REF_ROOM columns of the cached ones, and a farther one stops in the empty column between)
+  const REF_ROOM = 16;
+  const refCols = new Map<string, [number, number]>();
+  if (bySheet.size > 1) {
+    mapChartRefs(chart, (f) => mapRefs(f, (r) => {
+      if (!r.broken) {
+        const key = (r.sheet ?? sheetName ?? 'Sheet1').toLowerCase();
+        const lo = Math.min(r.a.col, r.b?.col ?? r.a.col), hi = Math.max(r.a.col, r.b?.col ?? r.a.col);
+        const got = refCols.get(key);
+        refCols.set(key, got ? [Math.min(got[0], lo), Math.max(got[1], hi)] : [lo, hi]);
+      }
+      return r;
+    }));
+  }
+  /** A sheet's columns as the chart uses them: its cached ones with the room kept for references past them. */
+  const reach = (key: string, bs: (typeof blocks)[number][]): [number, number] => {
+    const left = bs.reduce((m, b) => Math.min(m, b.c1), Infinity), right = bs.reduce((m, b) => Math.max(m, b.c2), -Infinity);
+    const ext = refCols.get(key);
+    return ext ? [Math.min(left, Math.max(ext[0], left - REF_ROOM, 0)), Math.max(right, Math.min(ext[1], right + REF_ROOM))] : [left, right];
+  };
   const asTheyAre = (): Map<string, Moves | null> => {
     const out = new Map<string, Moves | null>();
     const taken: [number, number][] = [];
     const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
     for (const [key, bs] of bySheet) {
-      const left = bs.reduce((m, b) => Math.min(m, b.c1), Infinity), right = bs.reduce((m, b) => Math.max(m, b.c2), -Infinity);
+      const [left, right] = reach(key, bs);
       const w = right - left;
       const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
       if (at === undefined) { out.set(key, null); continue; }
       taken.push([at, at + w]);
       const by = at - left;
-      out.set(key, { col: (c) => c + by, row: (r) => r });
+      // (a reference farther out than the room kept stops in the empty column on its side, never reaching another sheet's columns)
+      out.set(key, { col: (c) => (bySheet.size > 1 ? Math.min(Math.max(c, left - 1), right + 1) : c) + by, row: (r) => r });
     }
     return out;
   };
@@ -298,12 +322,19 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   const closedUp = (): Map<string, Moves | null> => {
     const out = new Map<string, Moves | null>();
     let base = 0;
-    for (const [key, bs] of bySheet) {
+    const sheets = [...bySheet];
+    for (let i = 0; i < sheets.length; i++) {
+      const [key, bs] = sheets[i];
       const spans = bs.map(used).filter((u): u is [[number, number], [number, number]] => !!u);
       const cols = squeeze(spans.map((u) => u[1]), base), rows = squeeze(spans.map((u) => u[0]), 0);
       if (spans.length && cols.end >= MAX_COLS) { out.set(key, null); continue; }
-      out.set(key, { col: cols.at, row: rows.at });
-      if (spans.length) base = cols.end + 2;
+      // (a reference past this sheet's last cached column keeps its own column, within the room kept, before the next
+      // sheet's columns; a farther one stops in the empty column after that room)
+      const next = spans.length > 0 && sheets.slice(i + 1).some(([, later]) => later.some((b) => used(b)));
+      const lastCol = spans.reduce((m, u) => Math.max(m, u[1][1]), 0), ext = refCols.get(key);
+      const room = next && ext ? Math.max(0, Math.min(ext[1], lastCol + REF_ROOM) - lastCol) : 0;
+      out.set(key, { col: next ? (c, start) => Math.min(cols.at(c, start), cols.end + room + 1) : cols.at, row: rows.at });
+      if (spans.length) base = cols.end + room + 2;
     }
     return out;
   };

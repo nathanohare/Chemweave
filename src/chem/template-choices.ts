@@ -11,7 +11,7 @@
 // same ring count as one: an atom's double bonds are counted, not where they go.
 
 import type { Doc } from '../model';
-import { type Template, type Placement, templatePoints, rematch } from './templates';
+import { type Template, type Placement, templatePoints, rematch, placedHDot, templateEnhStereo } from './templates';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { elementNumber } from './elements';
 
@@ -42,13 +42,13 @@ function hash(s: string): string {
 }
 
 /** Where the template's atoms would go: the drawn atom each lands on, or null for a new one. */
-function landing(doc: Doc, t: Template, c: ChoiceLike): (number | null)[] {
+function landing(doc: Doc, t: Template, c: ChoiceLike, ok?: (atomId: number) => boolean): (number | null)[] {
   const pts = templatePoints(t, c.pl);
   const tol = c.pl.scale * MERGE_FRACTION;
   const used = new Set<number>(c.existing.values());
   return t.atoms.map((_, i) => {
     let id = c.existing.get(i);
-    if (id === undefined && !c.noMerge) id = atomAt(doc, pts[i], tol, used)?.id;
+    if (id === undefined && !c.noMerge) id = atomAt(doc, pts[i], tol, used, ok)?.id;
     if (id === undefined) return null;
     used.add(id);
     return id;
@@ -94,7 +94,17 @@ export function drawnSignature(t: Template, pl: Placement): string {
   const pts = templatePoints(t, pl);
   const tol = Math.max(1e-6, pl.scale * 0.05);
   const at = pts.map((p) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)}`);
-  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
+  // (an AND or OR group by the places of its atoms, not its number, which placing renumbers: &1, &1,
+  // &2 turned round is another drawing when it groups other centres together; read as placing reads
+  // it, so a hand-edited settings file's odd value is no mark here either)
+  const es = t.atoms.map((a) => templateEnhStereo(a[5]));
+  const group = (i: number) => {
+    const e = es[i];
+    if (!e || e.type === 'abs') return e?.type ?? '';
+    const g = e.group ?? 1;
+    return `${e.type}[${es.flatMap((f, k) => (f && f.type === e.type && (f.group ?? 1) === g ? [at[k]] : [])).sort().join(';')}]`;
+  };
+  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''},${placedHDot(t.atoms[i][5], pl.mirror) ?? ''},${group(i)},${t.atoms[i][4] ? grpOf(t.atoms[i][5]) : ''}`).sort().join(' ');
   // (the bonds too: the same atoms joined another way, a wedge turned round, or a C=C moved round a
   // cyclohexene or cyclopentadiene, are another drawing)
   const kekule = aromaticBonds(t);
@@ -112,8 +122,11 @@ export function drawnSignature(t: Template, pl: Placement): string {
  * structures it touches, and the template), as a hash; null when that can't be told cheaply.
  * '' when the template would add nothing.
  */
-export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string | null {
-  const land = landing(doc, t, c);
+/** A saved template atom's contracted-label group as text, '' when it is missing or not a string (a hand-edited settings file; placing reads it the same way, moreOf). */
+const grpOf = (more: { grp?: unknown } | undefined): string => (typeof more?.grp === 'string' ? more.grp : '');
+
+export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (atomId: number) => boolean): string | null {
+  const land = landing(doc, t, c, ok);
   const ids: (number | string)[] = land.map((id, i) => id ?? `n${i}`);
   // the drawn structures the template touches
   const seeds = land.filter((id): id is number => id !== null);
@@ -134,10 +147,10 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string 
   const label = new Map<number | string, string>();
   for (const id of drawn) {
     const a = doc.atoms.get(id)!;
-    label.set(id, `${a.z}|${a.charge}|${a.label ?? ''}|${a.isotope}|${a.radical ?? ''}|${a.multi ? 'm' : ''}`);
+    label.set(id, `${a.z}|${a.charge}|${a.label ?? ''}|${a.isotope}|${a.radical ?? ''}|${a.multi ? 'm' : ''}|${a.label ? a.group ?? '' : ''}`);
   }
-  // (a saved template's atom keeps its isotope and radical: a ¹³C makes another molecule)
-  t.atoms.forEach(([, , el, charge, lab, more], i) => { if (land[i] === null) label.set(`n${i}`, `${elementNumber(el) ?? 6}|${charge ?? 0}|${lab ?? ''}|${more?.iso ?? 0}|${more?.rad ?? ''}|`); });
+  // (a saved template's atom keeps its isotope, radical and a contracted label's group: a ¹³C makes another molecule)
+  t.atoms.forEach(([, , el, charge, lab, more], i) => { if (land[i] === null) label.set(`n${i}`, `${elementNumber(el) ?? 6}|${charge ?? 0}|${lab ?? ''}|${more?.iso ?? 0}|${more?.rad ?? ''}||${lab ? grpOf(more) : ''}`); });
   const key = (a: number | string, b: number | string) => (String(a) < String(b) ? `${a}~${b}` : `${b}~${a}`);
   const edges = new Map<string, [number | string, number | string, number]>();
   for (const id of drawn) {
@@ -225,12 +238,12 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string 
  * molecules made, as well as the drawing (for a template joined to a structure; a template put
  * down on its own is turned and mirrored for the look, so only drawings that match are repeats).
  */
-export function distinctChoices<C extends ChoiceLike>(doc: Doc, t: Template, choices: C[], chemistry: boolean): C[] {
+export function distinctChoices<C extends ChoiceLike>(doc: Doc, t: Template, choices: C[], chemistry: boolean, ok?: (atomId: number) => boolean): C[] {
   if (choices.length < 2) return choices;
   // wedges and depths: the molecule's graph can't tell the ways apart, so compare drawings only
-  const stereo = !!t.z || t.bonds.some(([, , , d]) => d && d !== 'solid' && d !== 'bold');
+  const stereo = !!t.z || t.bonds.some(([, , , d]) => d && d !== 'solid' && d !== 'bold') || t.atoms.some((a) => a[5]?.hd || templateEnhStereo(a[5]));
   const sigs = choices.map((c) => {
-    const m = chemistry && !stereo ? moleculeSignature(doc, t, c) : null;
+    const m = chemistry && !stereo ? moleculeSignature(doc, t, c, ok) : null;
     return m === null ? `d:${drawnSignature(t, c.pl)}` : m === '' ? '' : `m:${m}`;
   });
   // ways that add nothing, or overload an atom, are left out while there are better ones

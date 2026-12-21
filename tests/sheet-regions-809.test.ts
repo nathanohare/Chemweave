@@ -111,5 +111,5 @@ describe('Sort and Filter with everything selected on a blank sheet', () => {
     r.wb.edit('Bold', () => r.wb.sheet.patchStyle({ r1: 50, c1: 20, r2: 50, c2: 20 }, { bold: true }));
     r.mode.view.select(ALL, { r: 0, c: 0 });
     expect(r.priv.tableAt().data).toEqual({ r1: 1, c1: 0, r2: 2, c2: 0 });
-  });
+  }, 30_000); // (up to 3.0 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 });

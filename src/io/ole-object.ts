@@ -6,6 +6,7 @@
 
 import { cfbAllStreams, cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
 import { isCdx } from './cdx';
+import { zipHas } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import type { Embedded } from '../document/document';
 
@@ -18,19 +19,25 @@ export const PACKAGE_REL = 'http://schemas.openxmlformats.org/officeDocument/200
 /** The content type of an OLE object's part (embeddings/oleObject1.bin). */
 export const OLE_TYPE = 'application/vnd.openxmlformats-officedocument.oleObject';
 
+/**
+ * A table looked up by a name from a file (an extension, a program's name, a class id): with no
+ * prototype, so "constructor" or "toString" finds nothing.
+ */
+const fileKeyed = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
+
 /** Office files Word embeds as parts of their own: their program's name for them, Word's name for the part, and the content type. */
-const OFFICE: Record<string, { prog: string; part: string; type: string; kind: string }> = {
+const OFFICE: Record<string, { prog: string; part: string; type: string; kind: string }> = fileKeyed({
   xlsx: { prog: 'Excel.Sheet.12', part: 'Microsoft_Excel_Worksheet', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', kind: 'Excel worksheet' },
   xlsm: { prog: 'Excel.SheetMacroEnabled.12', part: 'Microsoft_Excel_Macro-Enabled_Worksheet', type: 'application/vnd.ms-excel.sheet.macroEnabled.12', kind: 'Excel worksheet' },
   docx: { prog: 'Word.Document.12', part: 'Microsoft_Word_Document', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', kind: 'Word document' },
   docm: { prog: 'Word.DocumentMacroEnabled.12', part: 'Microsoft_Word_Macro-Enabled_Document', type: 'application/vnd.ms-word.document.macroEnabled.12', kind: 'Word document' },
   pptx: { prog: 'PowerPoint.Show.12', part: 'Microsoft_PowerPoint_Presentation', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', kind: 'PowerPoint presentation' },
   pptm: { prog: 'PowerPoint.ShowMacroEnabled.12', part: 'Microsoft_PowerPoint_Macro-Enabled_Presentation', type: 'application/vnd.ms-powerpoint.presentation.macroEnabled.12', kind: 'PowerPoint presentation' },
-};
+});
 /** Older Office objects whose whole compound file is the program's own file (an .xls, .doc or .ppt). */
-const BINARY: Record<string, string> = { 'Excel.Sheet.8': 'xls', 'Excel.Sheet.5': 'xls', 'Word.Document.8': 'doc', 'Word.Document.6': 'doc', 'PowerPoint.Show.8': 'ppt' };
+const BINARY: Record<string, string> = fileKeyed({ 'Excel.Sheet.8': 'xls', 'Excel.Sheet.5': 'xls', 'Word.Document.8': 'doc', 'Word.Document.6': 'doc', 'PowerPoint.Show.8': 'ppt' });
 /** Class ids of common objects, for compound files that don't name their program. */
-const CLASSES: Record<string, string> = {
+const CLASSES: Record<string, string> = fileKeyed({
   '{0003000C-0000-0000-C000-000000000046}': 'Package',
   '{00020830-0000-0000-C000-000000000046}': 'Excel.Sheet.12',
   '{00020820-0000-0000-C000-000000000046}': 'Excel.Sheet.8',
@@ -38,7 +45,7 @@ const CLASSES: Record<string, string> = {
   '{00020906-0000-0000-C000-000000000046}': 'Word.Document.8',
   '{CF4F55F4-8F87-4D47-80BB-5808164BB3F8}': 'PowerPoint.Show.12',
   '{64818D10-4F9B-11CF-86EA-00AA00B929E8}': 'PowerPoint.Show.8',
-};
+});
 const PACKAGE_CLASS = '{0003000C-0000-0000-C000-000000000046}';
 
 /** The extension of a file name, in lower case ("" if none). */
@@ -152,7 +159,7 @@ export function withFile(e: Embedded, file: { name: string; bytes: Uint8Array })
   if (e.part === 'package') return { ...e, data: dataUrl(file.bytes, OFFICE[e.ext]?.type ?? OCTET) };
   const ext = extOf(file.name);
   if (e.prog === 'Package') return { ...e, data: dataUrl(packageObject(e.name ?? file.name, file.bytes), OCTET) };
-  if (OFFICE[ext]) return { ...embedFile(e.name ?? file.name, file.bytes), name: e.name, ...keep };
+  if (OFFICE[ext]) return { ...embedFile(file.name, file.bytes), name: e.name, ...keep };
   if (BINARY[e.prog] === ext && isCfb(file.bytes)) return { ...e, data: dataUrl(file.bytes, OCTET) };
   return null;
 }
@@ -237,7 +244,11 @@ function readNative(s: Uint8Array): { name: string; bytes: Uint8Array } | null {
   // name then, which has one)
   const base = (t: string) => t.split(/[\\/]/).pop() ?? '';
   const typed = (t: string) => /\.[A-Za-z0-9]{1,10}$/.test(base(t));
-  const name = base([label, path].find(typed) ?? (label || path)) || 'Embedded file';
+  // (control characters taken out: a line break in a made-up name could make the question asked
+  // before the file is opened say something else)
+  // eslint-disable-next-line no-control-regex
+  const [shown, from] = [label, path].map((t) => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, ''));
+  const name = base([shown, from].find(typed) ?? (shown || from)).trim() || 'Embedded file';
   return { name, bytes: s.slice(at, at + size) };
 }
 
@@ -414,6 +425,12 @@ function isZip(b: Uint8Array): boolean {
 
 /** Which Office file a zip is, from the names of its parts (read straight from the zip's headers). */
 function zipKind(b: Uint8Array): string | null {
+  // (the zip's own list of contents, at its end, names every part wherever its data is: a file whose
+  // pictures come first has its workbook or document part far past the start)
+  // (read from that list alone, nothing unpacked; a damaged one: its first part read below)
+  if (zipHas(b, 'xl/workbook.xml')) return 'xlsx';
+  if (zipHas(b, 'word/document.xml')) return 'docx';
+  if (zipHas(b, 'ppt/presentation.xml')) return 'pptx';
   const text = new TextDecoder('latin1').decode(b.subarray(0, Math.min(b.length, 1 << 20)));
   if (text.includes('xl/workbook.xml')) return 'xlsx';
   if (text.includes('word/document.xml')) return 'docx';

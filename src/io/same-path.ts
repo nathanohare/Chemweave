@@ -27,3 +27,17 @@ export function pathKey(path: string, ignoreCase = pathsIgnoreCase()): string {
 export function samePath(a: string, b: string, ignoreCase = pathsIgnoreCase()): boolean {
   return a === b || pathKey(a, ignoreCase) === pathKey(b, ignoreCase);
 }
+
+/**
+ * A Map by path in which two spellings of one file's path (as samePath compares them) are one
+ * key: what is kept for C:\SI\Project is found again from c:/si/project. Its keys are the paths
+ * as pathKey gives them.
+ */
+export class PathMap<V> extends Map<string, V> {
+  constructor(private ignoreCase?: boolean) { super(); }
+  private k(path: string): string { return pathKey(path, this.ignoreCase ?? pathsIgnoreCase()); }
+  override get(path: string): V | undefined { return super.get(this.k(path)); }
+  override set(path: string, value: V): this { return super.set(this.k(path), value); }
+  override has(path: string): boolean { return super.has(this.k(path)); }
+  override delete(path: string): boolean { return super.delete(this.k(path)); }
+}

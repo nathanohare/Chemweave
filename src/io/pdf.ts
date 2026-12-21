@@ -316,8 +316,24 @@ function attachmentsOf(o: Objects, files: PdfAttachment[]): string {
     const ef = o.stream(`/Type /EmbeddedFile /Subtype /${subtype} /Params << /Size ${f.data.length} >>`, f.data);
     const name = infoString(f.name);
     return { key: f.name, id: o.put(`<< /Type /Filespec /F ${name} /UF ${name}${f.description ? ` /Desc ${infoString(f.description)}` : ''} /AFRelationship /Source /EF << /F ${ef} 0 R /UF ${ef} 0 R >> >>`) };
-  }).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  }).sort((a, b) => byKeyBytes(a.key, b.key));
   return ` /Names << /EmbeddedFiles << /Names [${specs.map((s) => `${infoString(s.key)} ${s.id} 0 R`).join(' ')}] >> >> /AF [${specs.map((s) => `${s.id} 0 R`).join(' ')}]`;
+}
+
+/**
+ * Two name-tree keys in the order a name tree lists them: by the bytes of the strings as written
+ * (ISO 32000-1, 7.9.6), so a name written in UTF-16 (FE FF first) comes after every plain one.
+ */
+function byKeyBytes(a: string, b: string): number {
+  const bytes = (t: string): number[] => {
+    if ([...t].every((ch) => winAnsi(ch) !== null && ch.charCodeAt(0) < 0x80)) return [...t].map((ch) => ch.charCodeAt(0));
+    const out = [0xfe, 0xff];
+    for (let i = 0; i < t.length; i++) out.push(t.charCodeAt(i) >> 8, t.charCodeAt(i) & 255);
+    return out;
+  };
+  const x = bytes(a), y = bytes(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return x.length - y.length;
 }
 
 /** Characters 0–255 as single bytes (the file's own text is plain ASCII apart from the header comment). */

@@ -102,12 +102,36 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
     if (b.shifts !== undefined && !twos(b.shifts)) throw new MappingFileError(`${where} lists its shifts in the wrong form.`);
     if (b.slides !== undefined && !twos(b.slides)) throw new MappingFileError(`${where} lists its slides in the wrong form.`);
   }
-  return blocks.map((b) => {
+  const nn = (id: number) => atomNumbers(doc).get(id);
+  return blocks.map((b, i) => {
     const m: MorphStep = {};
-    if (b.pairs && Object.keys(b.pairs).length) m.pairs = Object.entries(b.pairs).map(([x, y]) => [at(x), at(y)]);
+    const where = blocks.length > 1 ? `Step ${i + 1} of the file` : 'The file';
+    if (b.pairs && Object.keys(b.pairs).length) {
+      m.pairs = Object.entries(b.pairs).map(([x, y]) => [at(x), at(y)]);
+      // (an atom named twice as a start, or two starting atoms paired with one product atom, would make the whole step fail when it is run: said here instead)
+      const starts = new Set<number>(), ends = new Set<number>();
+      for (const [s, e] of m.pairs) {
+        if (starts.has(s)) throw new MappingFileError(`${where} pairs atom ${nn(s)} twice.`);
+        if (ends.has(e)) throw new MappingFileError(`${where} pairs two atoms with atom ${nn(e)}.`);
+        starts.add(s); ends.add(e);
+      }
+    }
     if (b.exact) m.exact = true;
-    if (b.shifts?.length) m.shifts = b.shifts.map(([bond, d]) => [...pair(bond), at(d)] as [number, number, number]);
-    if (b.slides?.length) m.slides = b.slides.map(([s, t]) => [pair(s), pair(t)]);
+    // (a bond from an atom to itself, and a shift to an end of its own bond, are not moves: said here, naming the atom, rather than failing when the step runs)
+    const bond = (s: string, what: string): [number, number] => {
+      const e = pair(s);
+      if (e[0] === e[1]) throw new MappingFileError(`${where} has a ${what} of atom ${nn(e[0])} with itself ("${s}").`);
+      return e;
+    };
+    if (b.shifts?.length) {
+      m.shifts = b.shifts.map(([x, d]) => {
+        const [u, v] = bond(x, 'shift');
+        const w = at(d);
+        if (w === u || w === v) throw new MappingFileError(`${where} shifts bond ${x} to atom ${nn(w)}, one of its own atoms.`);
+        return [u, v, w] as [number, number, number];
+      });
+    }
+    if (b.slides?.length) m.slides = b.slides.map(([x, t]) => [bond(x, 'slide'), bond(t, 'slide')]);
     return m;
   });
 }

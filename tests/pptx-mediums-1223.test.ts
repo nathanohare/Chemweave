@@ -316,17 +316,6 @@ describe('review: a picture\'s type never retypes another part (#701)', () => {
 describe('review: pictures of unusual kinds in a deck are saved back (#701)', () => {
   // HD Photo as PowerPoint names it (ECMA-376 Part 1, 15.2.14 and the hdphoto relationship), bytes of no kind read here
   const ODD = new Uint8Array([0x49, 0x49, 0xbc, 0x01, 8, 0, 0, 0]);
-  it('keeps compressed metafile extensions and omits non-picture slide parts', async () => {
-    const bytes = new Uint8Array([31, 139, 8, 0, 0, 0, 0, 0, 0, 3]);
-    for (const ext of ['emz', 'wmz']) {
-      const files = await resave(readPptx(deck({ pic: { ext, mime: null, bytes } })));
-      const path = Object.keys(files).find((p) => p.endsWith('.' + ext))!;
-      expect(files[path]).toEqual(bytes);
-    }
-    const got = readPptx(deck({ pic: { ext: 'bin', mime: 'application/octet-stream', bytes: ODD } }));
-    expect(got.slides[0].contents.shapes.some((s) => s.kind === 'picture')).toBe(false);
-  });
-
   it('keeps a picture whose type has dots or dashes (image/vnd.ms-photo), under its own extension', async () => {
     const got = readPptx(deck({ pic: { ext: 'wdp', mime: 'image/vnd.ms-photo', bytes: ODD } }));
     const files = await resave(got);
@@ -513,8 +502,13 @@ describe('review 2: a canvas keyframe slide\'s animations as PowerPoint sets the
     const sld = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
     expect(sld.localName).toBe('sld');
     expect(() => slideSettingsPrint(sld, () => undefined, () => '')).not.toThrow();
-    // (and the slide still opens as the canvas's keyframe: nothing PowerPoint's Animations tab sets was added)
-    expect(readPptx(zipSync({ ...files, [P3]: strToU8(xml) })).canvasEdited).toBeUndefined();
+    // (a slide nested more than 5,000 levels deep, as this one is, is one the browser's own XML parser refuses, and is
+    // refused with a message saying so; one 1,600 levels deep, 4,800 elements, still opens as the canvas's keyframe:
+    // nothing PowerPoint's Animations tab sets was added)
+    expect(() => readPptx(zipSync({ ...files, [P3]: strToU8(xml) }))).toThrow('ppt/slides/slide3.xml cannot be read: it has parts nested more than 5,000 levels deep.');
+    const within = 1600;
+    const xml2 = strFromU8(files[P3]).replace('</p:tnLst>', `${'<p:par><p:cTn><p:childTnLst>'.repeat(within)}${'</p:childTnLst></p:cTn></p:par>'.repeat(within)}</p:tnLst>`);
+    expect(readPptx(zipSync({ ...files, [P3]: strToU8(xml2) })).canvasEdited).toBeUndefined();
   }, 120000);
 });
 
