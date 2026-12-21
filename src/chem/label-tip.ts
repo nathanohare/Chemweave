@@ -37,7 +37,7 @@ export const GROUP_NAMES: Record<string, string> = {
   OBn: 'benzyloxy', OPMB: '4-methoxybenzyloxy', OMOM: 'methoxymethoxy', OBz: 'benzoyloxy', OPiv: 'pivaloyloxy',
   OTs: 'tosyloxy', OMs: 'mesyloxy', SPh: 'phenylsulfanyl', SMe: 'methylsulfanyl', NMe2: 'dimethylamino', NHAc: 'acetamido',
   allyl: 'allyl (prop-2-en-1-yl)', C3H5: 'allyl (prop-2-en-1-yl)', methallyl: '2-methylallyl (2-methylprop-2-en-1-yl)',
-  C2H3: 'vinyl (ethenyl)', C10H7: 'naphthalen-1-yl', 'N2+': 'diazonio (a diazonium cation)',
+  C2H3: 'vinyl (ethenyl)', C10H7: 'naphthalen-1-yl', C5H5: 'cyclopentadienyl', 'N2+': 'diazonio (a diazonium cation)',
   'B(pin)': 'pinacolatoboryl', Bcat: 'catecholatoboryl', 'B(cat)': 'catecholatoboryl',
 };
 
@@ -69,7 +69,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
   const sum = ext.length ? ext.reduce((s, o) => s + o, 0) : 1;
   const own = !!group && !nameStandsForGroup({ label: text, group });
-  const g = own ? atomLabelGraph({ label: text, group }, 0) : labelGraph(text, Math.round(sum));
+  const g = own ? atomLabelGraph({ label: text, group }, 0) : labelGraph(text, Math.round(sum), ext.length);
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;

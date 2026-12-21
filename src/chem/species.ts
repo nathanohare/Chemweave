@@ -15,7 +15,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { atomLabelGraph, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
@@ -75,9 +75,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   // (a bracket round the charge only with its closing one; brackets in the formula itself are its own: B(C6F5)4 −)
   m = /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
   if (m && (m[2] === '(') === (m[4] === ')')) { const q = chargeOf(m[3]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
-  // Fe3+, Cu2+: one element with its charge
+  // Fe3+, Cu2+: one element with its charge (not Br3−, tribromide, whose digit counts atoms)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
-  if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
+  if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2]) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
   // BF4−, NBu4+, N+ (a sign only; digits before it count atoms)
   m = /^(.*?)([+-]+)$/.exec(t);
   if (m && m[1]) { const q = chargeOf(m[2]); return Number.isNaN(q) ? null : { body: unbracket(m[1]), charge: q }; }

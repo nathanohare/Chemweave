@@ -1240,14 +1240,17 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // M←C⁻≡O⁺: M←C≡O with a neutral O is refused by every reader; review of the #1300 fix. A CO
       // with a bond to another atom too is an acyl, M–C(=O)–R, its metal bond an ordinary one
       // (labelDonates): read from its text, C=O, in a file and for the engine; outside review of PR #1232)
-      g = carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own - later);
+      g = carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own - later, doc.degree(id));
       // (an N2 or O2 label given a charge, its own or an ate complex's, is the N–N or O–O chain the
       // charge goes on, as before: N≡N or O=O with a charged atom has a valence no atom has)
       if (g && !a.group && own - later === 0 && a.charge + (charged.get(id) ?? 0) !== 0 && diatomicOrder(a.label)) g = labelGraph(a.label, 1);
       // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
       // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
       // drawn one is, and the giving atom keeps its own hydrogens)
-      if (g && !a.group && !carbonyl) g = givenPairs(g, a.label, { files, ext: own }) ?? g;
+      // (and one inside a contracted label's group, the [NH3], [OH2] or [PH3] of [Pd](Cl)[NH3], which its
+      // SMILES can only join by an ordinary bond: else it would lose a hydrogen. Written as a drawn line from such a
+      // ligand is, a coordination bond, for the engine too; #1503)
+      if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files, ext: own })) ?? g;
       if (!g) unknown.push(a.label);
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)
@@ -1282,7 +1285,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a label read from its text: a bond that meets another of its characters goes to that atom)
     // (also one with its group kept from the file, where that group is the label read as written,
     // atom for atom: then its atoms are the label's in the same order)
-    const asWritten = (): boolean => readAsWritten(labelGraph(a.label!, own), g!);
+    const asWritten = (): boolean => readAsWritten(labelGraph(a.label!, own, doc.degree(id)), g!);
     if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, n: g.atoms.length });
     // For a file, the group's atoms laid out at bond length, away from the atoms it is bonded to, and
     // marked as a superatom S-group with the label, so other programs (and this one) show the label.

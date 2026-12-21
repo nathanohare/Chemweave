@@ -7,11 +7,11 @@ import data from './templates.json';
 import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
-import { enhancedGroupsFor, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
+import { enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
 import { mirrorRule, possibleStereocentres, turnedHDot } from './stereo';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
-import { elementNumber, implicitHydrogens, SYMBOLS } from './elements';
+import { elementNumber, implicitHydrogens, isMetal, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { circledRingsThroughBond, circleRing, takesBonds } from './aromatic';
 import { bondHapto } from './hapto';
@@ -442,7 +442,8 @@ function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined
 /**
  * The order each of the template's bonds has once it is put down: `at` is the drawn atom each
  * template atom lands on, `skip` the bond ends left out. A bond that is drawn already has its own
- * order, or 2 where the template's double bond is to go on it. Shared with moleculeSignature
+ * order, or on the bond the template is fused by the template's double or aromatic one where that is to
+ * go on it (never on a bond to a metal). Shared with moleculeSignature
  * (template-choices.ts), so Tab's choices are told apart by what is really drawn.
  */
 export function placedOrders(doc: Doc, t: Template, at: readonly (number | null | undefined)[], skip: ReadonlySet<number> = new Set()): number[] {
@@ -455,9 +456,11 @@ export function placedOrders(doc: Doc, t: Template, at: readonly (number | null 
     return a === undefined || b === undefined || a === b ? undefined : doc.bondBetween(a, b);
   });
   const satisfied = (i: number): boolean => full[i];
-  const full = t.atoms.map((_, i) => {
+  const full = t.atoms.map((m, i) => {
     const a = doc.atoms.get(at[i] ?? -1);
     if (!a) return false;
+    // (a drawn metal takes none of a ring's double bonds: pyrrole on a Pd–C bond makes no Pd=C)
+    if (isMetalAtom(a) && !isMetal(elementNumber(m[2]) ?? 6)) return true;
     let used = radicalElectrons(a);
     for (const bid of doc.adj.get(a.id) ?? []) {
       const bb = doc.bonds.get(bid)!;
@@ -476,13 +479,26 @@ export function placedOrders(doc: Doc, t: Template, at: readonly (number | null 
   // (not moved in a template with two double bonds on one atom, an SO2 or an N3, which rematch would lose)
   const one = t.atoms.every((_, i) => t.bonds.filter(([p, q, o]) => o === 2 && (p === i || q === i)).length <= 1);
   if (one && t.bonds.some(([i, j, o, d], k) => single(k) && !d && !satisfied(i) && !satisfied(j) && (doubles ? doubles.has(k) : o === 2))) doubles = rematch(t, satisfied, single) ?? doubles;
+  // (only the bond it is fused by, not each bond of a drawn ring it is put down over)
+  const down = t.bonds.flatMap(([i, j], k) => (drawn[k] ? [[i, j, k]] : []));
+  const fused = (i: number, j: number, own: number): boolean => {
+    if (down.length === 1) return true;
+    if (!t.fuse?.includes(i) || !t.fuse.includes(j)) return false;
+    // (a ring of the template's drawn already, from one end round to the other)
+    const reach = new Set([i]);
+    for (let n = -1; n !== reach.size;) { n = reach.size; for (const [p, q, k] of down) if (k !== own && (reach.has(p) || reach.has(q))) { reach.add(p); reach.add(q); } }
+    return !reach.has(j);
+  };
   return t.bonds.map(([i, j, order, display], k) => {
     let o = order;
     if (doubles && (o === 1 || o === 2) && !display) o = doubles.has(k) ? 2 : 1;
     else if (o === 2 && (satisfied(i) || satisfied(j))) o = 1;
     const b = drawn[k];
     if (!b) return o;
-    return o === 2 && b.order === 1 && b.display === 'solid' && !display && !satisfied(i) && !satisfied(j) ? 2 : b.order;
+    // (an aromatic bond, of a ring saved with aromatic bonds and no circle, as a double one: tetralin, not
+    // decalin; and onto a double bond too, whose atoms have no other)
+    if (o === 1.5 && b.order === 2 && b.display === 'solid' && fused(i, j, k) && [b.a1, b.a2].every((id) => (doc.adj.get(id) ?? []).every((x) => x === b.id || doc.bonds.get(x)!.order < 1.5))) return 1.5;
+    return (o === 2 || o === 1.5) && fused(i, j, k) && b.order === 1 && b.display === 'solid' && !display && !satisfied(i) && !satisfied(j) ? o : b.order;
   });
 }
 
@@ -545,7 +561,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     if (skip.has(i) || skip.has(j) || a === b) return;
     const o = orders[k], drawn = doc.bondBetween(a, b);
     if (drawn) {
-      if (o !== drawn.order) doc.updateBond(drawn.id, { order: o });
+      if (o !== drawn.order) doc.updateBond(drawn.id, { order: o, ...(o === 1.5 && t.plain?.includes(k) ? { plain: true } : {}) });
       return;
     }
     // (a mirror image needs its stereo bonds turned over to keep the same molecule: below, once

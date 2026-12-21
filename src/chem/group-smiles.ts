@@ -48,13 +48,13 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // (a contracted label by its own group, whatever nicknames this session has)
       // (less a bond at a later atom of it, which is that atom's, as the molfile writer reads it)
       const read = a.group ? inner : inner - laterJoinValence(doc, id, a.label, inner, (b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1));
-      const asRead = atomLabelGraph(a, read);
+      const asRead = atomLabelGraph(a, read, doc.degree(id));
       if (!asRead) return null;
       const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false }) ?? asRead;
       const base = g.atoms.length;
       // (also one with its group kept from the file, where that group is the label read as written)
       // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)
-      const asWritten = readAsWritten(labelGraph(a.label, read), asRead);
+      const asWritten = readAsWritten(labelGraph(a.label, read, doc.degree(id)), asRead);
       if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
       // (the group joins the rest at its first atom: a start label whose bond to the rest meets
       // another of its atoms can't be written from there, so it is refused, not joined wrongly; a
@@ -211,18 +211,21 @@ export function graphSmiles(whole: MiniGraph, ext0 = 0): string {
 }
 
 /**
- * Does a drawn-out atom of the group give its lone pair to a metal in the group by an ordinary line
- * (the P of PMe3 or the N of pyridine on Pd)? The drawing counts that line as the pair (valenceSum);
- * the group's SMILES would count it as one more bond, giving the P a hydrogen or the N a fourth bond.
+ * Does a drawn-out atom of the group give its lone pair to a metal in the group by an ordinary line that
+ * the group's SMILES would count as one more bond, giving it a hydrogen (the P of PMe3, the S of SMe2, the
+ * carbene C of an NHC)? Not an N with three bonds of its own (pyridine, NMe3): it has room for no
+ * hydrogen, and its line to the metal is read back as the lone pair it is.
  */
 function givesMetalPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
   const a = doc.atoms.get(id)!;
   if (a.label) return false;
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
   if (!bonds.some((b) => otherIsMetal(doc, b, id) && ids.has(b.a1 === id ? b.a2 : b.a1))) return false;
+  // (a carbene carbon between two N, one line to the metal and no other bond: as the molfile writer tells it)
+  const off = bonds.filter((b) => !otherIsMetal(doc, b, id));
+  if (a.z === 6 && !a.charge && !a.radical && bonds.length === 3 && off.length === 2 && off.every((b) => b.order === 1 && doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.z === 7)) return true;
   const used = valenceOfBonds(bonds.map((b) => b.order), a.z, a.charge);
-  const drawn = implicitHydrogens(a.z, doc.valenceSum(id), a.charge);
-  return drawn !== implicitHydrogens(a.z, used, a.charge) || used + drawn > (maxValence(a.z, a.charge) ?? Infinity);
+  return implicitHydrogens(a.z, doc.valenceSum(id), a.charge) !== implicitHydrogens(a.z, used, a.charge);
 }
 
 /**

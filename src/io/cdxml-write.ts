@@ -1286,7 +1286,7 @@ class CdxmlWriter {
     const donations = headDonations(this.doc, a);
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
       .filter((b) => !outsideValence(b) && !donations.has(b.id)).map((b) => b.order));
-    const g = labelGraph(label, ext);
+    const g = labelGraph(label, ext, this.doc.degree(a.id));
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:

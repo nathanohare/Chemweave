@@ -94,8 +94,11 @@ export function placeFreeLigand(doc: Doc, t: Template, at: Vec, scale = 1, color
   return ids;
 }
 
-/** SMILES (the first atom where the label joins) for what a label stands for, or null. */
-export function labelSmiles(a: Atom, ext: number): string | null {
+/** N2 on one bond with a + from the charge tool: a diazonium (atomLabelGraph). */
+const isChargedN2 = (a: Atom, ext: number): boolean => ext === 1 && a.charge === 1 && !a.group && a.label?.trim() === 'N2';
+
+/** SMILES (the first atom where the label joins) for what a label stands for, or null. `bonds`: how many lines its valence `ext` is (labelGraph). */
+export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null {
   if (!a.label) return null;
   if (a.group) return a.group;
   // (a nickname first, a group someone defined under a name that looks generic, Ar1 or PG, included;
@@ -105,12 +108,15 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   if (isGenericLabel(a.label)) return null;
   // (an N2 or O2 label given a charge, on a dative bond or none: the N–N or O–O chain the charge goes
   // on, as the molfile writer reads it, not N≡N or O=O with a charged atom; outside review of PR #1318)
-  const g = ext === 0 && a.charge && diatomicOrder(a.label) ? labelGraph(a.label, 1) : atomLabelGraph(a, ext);
+  const g = ext === 0 && a.charge && diatomicOrder(a.label) ? labelGraph(a.label, 1) : atomLabelGraph(a, ext, bonds);
   if (!g || !g.atoms.length || g.atoms.some((x) => x.dummy)) return null;
   // (a metal with neutral ligands written in it, PtCl2(en), PdCl2(PPh3)2, Fe(CO)5: drawn as a text
   // box of it is (Species.drawn), each ligand's lone pair a dative bond from its donor atom (carbon
   // monoxide as C≡O), so every ligand keeps the hydrogens it has as a free molecule, as the label's
   // formula counts them; a side-on ligand (cod) is drawn free beside the metal)
+  // (N2 with the charge tool's + is a diazonium's N≡N: its + written in, as N≡N on a bond is no
+  // structure without it; expandWithMolblock doesn't add it again)
+  if (isChargedN2(a, ext)) return '[N+]#N';
   const given = givenPairs(g, a.label, { ext });
   if (given) return miniSmiles(drawnComplex(g, a.label, ext) ?? given);
   return miniSmiles(g);
@@ -125,10 +131,11 @@ export function labelSmiles(a: Atom, ext: number): string | null {
  */
 export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
-  const smi = labelSmiles(a, deg);
-  if (!smi || deg !== 1 || !a.label) return smi;
-  const b = doc.bonds.get((doc.adj.get(a.id) ?? [])[0]);
-  if (!b) return smi;
+  const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
+  // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
+  const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
+  const smi = labelSmiles(a, double ? 2 : deg, deg);
+  if (!smi || !b || !a.label || double) return smi;
   const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
   // (the label read for the valence the bond really gives it, as the writer reads it: none for a
   // dative bond, or for a metal's line to a later donor atom, so CH2O on a metal at its O is
@@ -626,11 +633,13 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const ids: number[] = [];
   // the label's own charge (kept apart from its text: PPh3 with a +) goes on its first atom, or a
   // negative one on the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻; review F398)
-  const site = labelChargeSite(raw, f, a.charge ?? 0, dummy);
+  // (none to add where its SMILES has it already, [N+]#N: labelSmiles)
+  const q = isChargedN2(a, 1) && raw.atoms[f]?.chg === 1 ? 0 : a.charge ?? 0;
+  const site = labelChargeSite(raw, f, q, dummy);
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }
     const z = elementNumber(p.sym);
-    const charge = p.chg + (i === site.at ? a.charge ?? 0 : 0);
+    const charge = p.chg + (i === site.at ? q : 0);
     ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...(a.color ? { color: a.color } : {}) }).id);
   });
   // (a wedge or hashed wedge as the engine drew it, from its first atom, swapped when the group
