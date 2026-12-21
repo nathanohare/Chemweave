@@ -46,6 +46,10 @@ export const STALE_MS = 4 * BEAT_MS;
 const MAX_ENTRIES = 200;
 /** How much of the log file is kept from earlier sessions. */
 const MAX_LOG_CHARS = 200_000;
+/** Logs kept beside a main log that can't be read, this session's included (the oldest go first). */
+const MAX_SIDE_LOGS = 5;
+/** A log kept beside the main one, not written for this long, is from a copy of the app that has gone (where more than one can run). */
+const SIDE_LOG_IDLE_MS = 24 * 3_600_000;
 
 /**
  * File paths name the person (C:\Users\jdoe\…): shorten the home folder to ~. An account's folder can
@@ -223,13 +227,16 @@ export class Diagnostics {
   }
 
   /** Save the log now. */
-  async write(): Promise<void> {
+  async write(): Promise<void> { await this.put(); }
+
+  /** Save the log now; whether it was. */
+  private async put(): Promise<boolean> {
     if (this.writeTimer) { clearTimeout(this.writeTimer); this.writeTimer = null; }
     // (before start() has read the earlier log, writing would put this session alone over it)
-    if (!this.loaded) return;
+    if (!this.loaded) return false;
     // (an earlier log that couldn't be read isn't written over: this session's goes beside it)
     const key = this.unread ? `${FOLDER}/log-${this.session}.txt` : LOG;
-    try { await putText(this.opts.store, key, tail(this.logText(), MAX_LOG_CHARS + 50_000)); } catch { /* nowhere to keep it: the log stays in memory */ }
+    try { await putText(this.opts.store, key, tail(this.logText(), MAX_LOG_CHARS + 50_000)); return true; } catch { return false; /* nowhere to keep it: the log stays in memory */ }
   }
 
   private async writeMarker(): Promise<void> {
@@ -248,6 +255,7 @@ export class Diagnostics {
       const b = await getChecked(store, LOG);
       this.earlier = tail(b ? new TextDecoder().decode(b) : '', MAX_LOG_CHARS);
     } catch { this.earlier = ''; this.unread = true; }
+    const beside = await this.sideLogs();
     this.loaded = true;
     let found: UnexpectedClose | null = null;
     // what the Rust side wrote when it panicked
@@ -291,8 +299,34 @@ export class Diagnostics {
       await this.writeMarker();
       this.beatTimer = setInterval(() => void this.writeMarker(), BEAT_MS);
     }
-    await this.write();
+    // (the logs kept beside this one go once their text is saved in it, never before)
+    if (await this.put()) for (const key of beside) { try { await store.remove(key); } catch { /* next time */ } }
     return found;
+  }
+
+  /**
+   * The logs earlier sessions kept beside the main one while it couldn't be read. Once it can be,
+   * their text joins it, oldest first, and these files are to be taken away (their keys, given back)
+   * when it is saved. While it still can't be, only the newest are kept.
+   */
+  private async sideLogs(): Promise<string[]> {
+    const store = this.opts.store;
+    try {
+      const logs = (await store.list(FOLDER)).filter((e) => !e.folder && /^log-.+\.txt$/.test(e.name)).sort((a, b) => a.modified - b.modified);
+      if (this.unread) return logs.slice(0, Math.max(0, logs.length - (MAX_SIDE_LOGS - 1))).map((e) => `${FOLDER}/${e.name}`);
+      const joined: string[] = [];
+      for (const e of logs) {
+        // (another copy of the app, in another browser tab, may still be writing it)
+        if (!this.opts.oneCopy && this.now() - e.modified < SIDE_LOG_IDLE_MS) continue;
+        const key = `${FOLDER}/${e.name}`;
+        let b: Uint8Array | null;
+        try { b = await getChecked(store, key); } catch { continue; } // (kept until it can be read)
+        const text = b ? new TextDecoder().decode(b).trim() : '';
+        if (text) this.earlier = tail(`${this.earlier.trimEnd()}\n${text}`, MAX_LOG_CHARS);
+        joined.push(key);
+      }
+      return joined;
+    } catch { return []; }
   }
 
   /** The app is closing normally: save the log and take away the marker. */

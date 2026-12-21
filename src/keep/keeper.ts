@@ -619,18 +619,29 @@ export class Keeper {
       }
       return true;
     };
-    if (busy()) return false;
+    // (nor while the tab is being saved: the save would go on writing the file for the tab taken away,
+    // over what was reloaded, and the new tab would take that for someone else's change)
+    const isSaving = () => this.isWriting(t) || !!this.ws.saving?.(t);
+    const saving = () => {
+      if (!isSaving()) return false;
+      if (!auto) {
+        this.host.flash(`${t.name} was not reloaded: it is being saved.`, 6000);
+        this.told.delete(t.id);
+      }
+      return true;
+    };
+    if (busy() || saving()) return false;
     const ref = t.ref;
     const wasDirty = t.dirty && !auto;
     // what the tab held when the reload was asked for: only those changes were agreed to be thrown away
     const asked = wasDirty ? this.ws.token(t) : 0;
     // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
-    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
+    const still = () => this.ws.tabs.includes(t) && !isSaving() && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
     // (the stamp is taken before the bytes are read: a change made between the two then shows as a
     // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
     const stamp = await stampOf(ref);
     const bytes = await readRef(ref);
-    if (busy()) return false;
+    if (busy() || saving()) return false;
     if (!still()) {
       if (!auto && this.ws.tabs.includes(t) && t.dirty) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
       return false;
@@ -639,6 +650,7 @@ export class Keeper {
     const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
     // (refused because a structure was started while the file was read: said, and offered again, as above)
     if (!n && busy()) { this.told.delete(t.id); return false; }
+    if (!n && saving()) return false;
     // (refused because something was typed while the file was read, in another window of it say: said, and offered again)
     if (!n && this.ws.tabs.includes(t) && t.dirty && !wasDirty) {
       if (!auto) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
