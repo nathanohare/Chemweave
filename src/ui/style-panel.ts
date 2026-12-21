@@ -654,8 +654,11 @@ export class StylePanel {
     if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
     if (l) {
       const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
-      if (l.kind === 'line' || l.kind === 'geo') {
-        const dotted = this.check('Dotted', !!l.dotted, (v) => set('Dotted', (x) => x.kind === 'line' || x.kind === 'geo', () => ({ dotted: v, dashed: v })));
+      // (whichever shape was selected first: a box before a line doesn't hide the line's setting)
+      const dots = (x: Shape) => x.kind === 'line' || x.kind === 'geo';
+      const d = any(dots);
+      if (d) {
+        const dotted = this.check('Dotted', !!d.dotted, (v) => set('Dotted', dots, () => ({ dotted: v, dashed: v })));
         // (side by side: no row more than Dashed alone)
         const row = document.createElement('div');
         row.className = 'style-checks';

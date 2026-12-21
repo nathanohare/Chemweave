@@ -1797,7 +1797,7 @@ class Reader {
    * custom show, a macro), any on mouse over, and a sound on either.
    */
   private noteActions(el: Element, doc: Doc, mark: number): void {
-    if (this.warnings.has(ACTION_WARNING)) return;
+    if (this.warnings.has(ACTION_WARNING) && this.warnings.has(PROGRAM_WARNING)) return;
     const c = kid(kids(el).find((k) => /^nv/.test(k.localName)) ?? null, 'cNvPr');
     if (!c) return;
     const kept = () => {
@@ -4054,7 +4054,7 @@ class Reader {
           const w = this.inlineMath!.list[i].w;
           const n = Math.min(10000, Math.max(1, Math.ceil(w / (size / 2)) || 1));
           const short = Number.isFinite(w) ? w / n - size / 2 : 0;
-          runs.push({ text: '\u2002'.repeat(n), size, ...(short > 0 ? { spacing: Math.min(4000, Math.ceil(short * 100) / 100) } : {}) });
+          runs.push({ text: '\u2002'.repeat(n), size, ...(short > 0 ? { spacing: Math.min(4000, Math.ceil(short * 1e4) / 1e4) } : {}) });
           continue;
         }
         const rPr = mathTex !== null ? k.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(k, 'rPr');

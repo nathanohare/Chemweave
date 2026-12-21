@@ -252,9 +252,10 @@ const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
  * names by those ids, such as a slide's own references kept beside its drawings, find them again).
  * A damaged file throws DamagedCdxml, unless `damaged` is 'open': then what could be read is
- * returned, with `stats.damaged` set.
+ * returned, with `stats.damaged` set. With `pictures` false, pictures are not unpacked: each is
+ * read as one that can't be shown.
  */
-export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
+export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
   const t0 = performance.now();
   let damaged = false;
   /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
@@ -1735,7 +1736,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           // pictures: ChemDraw keeps a PNG copy of each (with Windows metafiles beside it)
           const bb = pts(ch.getAttribute('BoundingBox'));
           if (bb.length === 4) {
-            const pic = pictureOf(ch, pictureBudget);
+            const pic = opts.pictures === false ? null : pictureOf(ch, pictureBudget);
             // the picture's other settings, and whether ChemDraw still holds the picture written
             // for its chart, equation or crystal structure (else the picture ChemDraw has wins)
             let extra: Partial<Shape> = {};

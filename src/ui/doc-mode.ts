@@ -5684,14 +5684,10 @@ export class DocumentMode {
     // (saved as a ChemDraw object again, so it still opens in ChemDraw from Word)
     const next: DocObject = { ...got, ole: o.embed.prog };
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit ChemDraw Object');
-    this.sayObjectNotes(notes);
-    return true;
-  }
-
-  /** What reading ChemDraw objects made drawings here had to say (an abbreviation's stereochemistry not kept...) and how many couldn't be read, in one message: a second would take the first one's place. */
-  private sayObjectNotes(notes: ObjectNotes, failed = 0): void {
-    const told = [...(failed ? [`${failed} ChemDraw object${failed === 1 ? '' : 's'} couldn't be read and stay${failed === 1 ? 's' : ''} unchanged.`] : []), ...notes.texts()];
+    // (in one message: a second would take the first one's place)
+    const told = notes.texts();
     if (told.length) this.host.flash(told.join(' '), 9000);
+    return true;
   }
 
   /** A ChemDraw object's drawing, at the size the object was shown, with its look, place and alt text (and what there is to say about it added to `notes`); null when it can't be read. */
@@ -5721,9 +5717,10 @@ export class DocumentMode {
   /**
    * Save As with structures saved as pictures (asked first): every ChemDraw object from ChemDraw
    * made a structure here that is saved as a picture, in one step to undo. Those that couldn't be
-   * read stay as they are, which is said with what the others had to say.
+   * read stay as they are: returned, with what the others had to say (an abbreviation's
+   * stereochemistry not kept...), for the save's own message, which would take the place of one here.
    */
-  convertChemdrawObjects(f: DocFile): void {
+  convertChemdrawObjects(f: DocFile): string[] {
     const objects: Record<number, DocObject> = { ...f.t.objects };
     let failed = 0, changed = false;
     const notes = new ObjectNotes();
@@ -5740,7 +5737,7 @@ export class DocumentMode {
       }
     }
     if (changed) f.ed.update({ ...f.t, objects } as DocText, 'Convert ChemDraw Objects to Pictures');
-    this.sayObjectNotes(notes, failed);
+    return [...(failed ? [`${failed} ChemDraw object${failed === 1 ? '' : 's'} couldn't be read and stay${failed === 1 ? 's' : ''} unchanged.`] : []), ...notes.texts()];
   }
 
   /** An embedded object's file was saved in its program: take it back, with a new picture. */

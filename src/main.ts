@@ -16925,14 +16925,15 @@ async function drawingPreferences(): Promise<void> {
 /**
  * Save As a Word or PowerPoint file while structures are saved there as pictures: ChemDraw objects
  * from ChemDraw stay ChemDraw objects unless converted, which is asked here (keeping them is the default).
+ * Returns what converting them has to say, for the save's message.
  */
-async function offerChemdrawToPictures(tab: Tab, name: string): Promise<void> {
+async function offerChemdrawToPictures(tab: Tab, name: string): Promise<string[]> {
   const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase();
   const word = !!tab.document && /^(docx|docm|dotx|dotm)$/.test(ext) && officeStructures.docx === 'pictures';
   const slides = !!tab.deck && /^(pptx|pptm|potx|potm|ppsx|ppsm)$/.test(ext) && officeStructures.pptx === 'pictures';
-  if (!word && !slides) return;
+  if (!word && !slides) return [];
   const n = word ? (docMode?.chemdrawObjectCount(tab.document!) ?? 0) : deckChemdrawObjects(tab.deck!).size;
-  if (!n) return;
+  if (!n) return [];
   const what = word ? 'document' : tab.mode === 'design' ? 'design' : 'presentation';
   const app = word ? 'Word' : 'PowerPoint';
   const them = n === 1 ? 'it' : 'them';
@@ -16940,10 +16941,11 @@ async function offerChemdrawToPictures(tab: Tab, name: string): Promise<void> {
     `This ${what} has ${n} ChemDraw object${n === 1 ? '' : 's'}. Save ${them} as pictures (SVG and PNG) like the rest of its structures, or keep ${them} as ChemDraw objects?`,
     [{ value: 'convert', label: 'Convert to Pictures' }, { value: 'keep', label: 'Keep as ChemDraw Objects', primary: true }], 'keep',
     `Convert: each is redrawn from its ChemDraw data and saved as a picture that still opens here as a structure, but no longer opens in ChemDraw from ${app}. Keep: they stay unchanged. Edit ▸ Settings ▸ Documents, Sheets and Export ▸ Save structures in ${app} files as sets the default.`);
-  if (got !== 'convert') return;
-  if (word) {
-    docMode?.convertChemdrawObjects(tab.document!);
-  } else convertDeckChemdraw(tab.deck!);
+  if (got !== 'convert') return [];
+  if (word) return docMode?.convertChemdrawObjects(tab.document!) ?? [];
+  // (what a deck's objects had to say was said as it opened)
+  convertDeckChemdraw(tab.deck!);
+  return [];
 }
 
 /** The ChemDraw objects from ChemDraw on a deck's slides (their structures carry its mark), by id. */

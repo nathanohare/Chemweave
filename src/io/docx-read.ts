@@ -4047,7 +4047,8 @@ class DocxReader {
       contents = null;
     }
     const placed = this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn);
-    if (placed) this.oleNotes.join(notes);
+    // (in a table cell the drawing is left out, which is said: nothing of it to tell of)
+    if (placed && !ctx.cell) this.oleNotes.join(notes);
     return placed;
   }
 

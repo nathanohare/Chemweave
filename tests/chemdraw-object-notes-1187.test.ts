@@ -5,19 +5,23 @@
 // Word files, the command line, a paste from an Office program, and an object opened in a document. Counts
 // are added up over the file's objects. The files are built here in code (ECMA-376 Part 1; [MS-CFB]).
 
-import { describe, it, expect } from 'vitest';
-import { strToU8, unzipSync, zipSync } from 'fflate';
+import { beforeAll, describe, it, expect } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { readPptx } from '../src/io/pptx-read';
 import { readOffice } from '../src/cli/office';
 import { chemdrawObject } from '../src/io/ole-object';
 import { cdxToCdxml, cdxmlToCdx } from '../src/io/cdx';
 import { readCdxml } from '../src/io/cdxml';
+import { Doc } from '../src/model';
+import { newDocument, objectRun } from '../src/document/document';
+import { writeDocx } from '../src/io/docx';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook, makeStructure } from '../src/sheet/workbook';
 import { analyse } from '../src/si/si-import';
 import { mergeRuns, newPara } from '../src/si/si-import-read';
 import { parseMarkup } from '../src/si/markup';
 import { assignStructures } from '../src/si/si-import-structures';
+import { cdxmlMolfile, loadCdxmlReader } from '../src/si/ms-read';
 import { chemdrawObjectDrawing, pastedElementListNote } from '../src/io/clipboard';
 import { deckOfObjects, PNG } from './powerpoint-deck';
 import { docxOf, PROG } from './chemdraw-docx';
@@ -68,7 +72,32 @@ describe('notes about ChemDraw objects in a Word document', () => {
   it('reads an object that holds CDXML text, not CDX, with what isn\'t shown yet said', async () => {
     const { got, warnings } = await read([object(REF)]);
     expect(got.map((d) => d?.doc.atoms.size)).toEqual([2]);
-    expect(warnings).toContain('Not shown yet from the ChemDraw objects: 1 cross-reference.');
+    expect(warnings).toContain('Not shown yet from a ChemDraw object: 1 cross-reference.');
+  });
+});
+
+describe('notes about a ChemDraw object put in a cell of a table made here', () => {
+  it('are not said: only that it was left out', async () => {
+    // (a drawn table saved here, then a ChemDraw object pasted into its cell in Word)
+    const t = newDocument();
+const d = new Doc();
+    d.bulk(() => { d.addShape({ kind: 'table', x1: 0, y1: 0, x2: 180, y2: 40, table: { cols: [90, 90], rows: [[{ runs: [{ text: 'Entry' }] }, { runs: [{ text: 'Yield' }] }]], head: 0, lines: 'acs' } }); });
+    t.objects[1] = { kind: 'drawing', contents: d.contents() };
+    t.runs = [objectRun(1, t.style)];
+    t.paras = [{}];
+    const ours = unzipSync(await writeDocx(t, { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } }));
+    const word = unzipSync(docxOf([cdxObject(LOST)]));
+    const main = 'word/document.xml', rels = 'word/_rels/document.xml.rels';
+    const object = /<w:r><w:object[\s\S]*?<\/w:object><\/w:r>/.exec(strFromU8(word[main]))![0].replace(/r:id="/g, 'r:id="ole');
+    const put = (part: string, from: string, to: string) => { const x = strFromU8(ours[part]); expect(x).toContain(from); ours[part] = strToU8(x.replace(from, to)); };
+    put(main, '</w:tc>', `<w:p xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">${object}</w:p></w:tc>`);
+    put(rels, '</Relationships>', [...strFromU8(word[rels]).matchAll(/<Relationship [^>]*>/g)].map((m) => m[0].replace('Id="', 'Id="ole').replace('media/image1', 'media/ole1')).join('') + '</Relationships>');
+    ours['word/media/ole1.png'] = PNG;
+    ours['word/embeddings/oleObject1.bin'] = word['word/embeddings/oleObject1.bin'];
+    const warnings: string[] = [];
+    await readOffice('a.docx', zipSync(ours), 'a', warnings);
+    expect(warnings).toContain('Pictures and structures inside table cells were left out.');
+    expect(warnings.filter((w) => w.includes('“Xq”'))).toEqual([]);
   });
 });
 
@@ -126,10 +155,30 @@ describe('notes about ChemDraw objects in an SI being imported', () => {
   });
 });
 
+describe('the structure in a ChemDraw object of an SI being imported', () => {
+  beforeAll(() => loadCdxmlReader(), 60000);
+  const ETHENE = page('<fragment BoundingBox="100 95 114 105"><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2" Order="2"/></fragment>');
+  const structureOf = async (cdx: Uint8Array) => {
+    const plan = analyse([newPara(mergeRuns(parseMarkup('**Ethene (3a).** Gas (10 mg, 50%).')[0].runs))]);
+    plan.objects = [{ kind: 'chemdraw' as const, prog: PROG, name: '', picture: null, picture_name: '', group: 0, width_in: null, cdx }];
+    plan.own_objects = plan.compounds.map(() => plan.objects);
+    await assignStructures(plan, { facts: async (ms) => ms.map(() => null), molfileOf: cdxmlMolfile });
+    return plan.compounds[0].structure;
+  };
+
+  it('is taken where the object holds CDXML text, also with padding after it', async () => {
+    for (const data of [strToU8(ETHENE), strToU8(ETHENE + '\0'.repeat(100))]) expect(await structureOf(data)).toMatch(/^ {2}1 {2}2 {2}2 /m);
+  });
+
+  it('is taken from CDX with no file header', async () => {
+    expect(await structureOf(cdxmlToCdx(ETHENE).subarray(28))).toMatch(/^ {2}1 {2}2 {2}2 /m);
+  });
+});
+
 describe('notes about a ChemDraw object pasted from an Office program', () => {
   it('say what isn\'t kept or shown, and its element lists once', () => {
     expect(pastedElementListNote(chemdrawObjectDrawing(object(LOST))!)).toContain('“Xq”');
-    expect(pastedElementListNote(chemdrawObjectDrawing(object(REF))!)).toBe('Not shown yet from the ChemDraw objects: 1 cross-reference.');
+    expect(pastedElementListNote(chemdrawObjectDrawing(object(REF))!)).toBe('Not shown yet from a ChemDraw object: 1 cross-reference.');
     expect(pastedElementListNote(chemdrawObjectDrawing(object(LIST))!).match(/element list/gi)).toHaveLength(1);
     expect(pastedElementListNote(chemdrawObjectDrawing(object(page('<fragment><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2"/></fragment>')))!)).toBe('');
   });

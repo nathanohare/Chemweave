@@ -181,7 +181,7 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools, note
   objects.forEach((obj, index) => {
     if (obj.kind !== 'chemdraw' || !obj.cdx) return;
     let read: ReturnType<typeof readChemdrawObject>;
-    try { read = readChemdrawObject(obj.cdx); } catch { return; }
+    try { read = readChemdrawObject(obj.cdx, undefined, { pictures: false }); } catch { return; }
     const cdxml = read.text;
     const structures = drawingStructures(cdxml, tools);
     // (its element lists are said with the compound; what isn't shown yet is no part of a structure)
@@ -238,7 +238,7 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
   const objects = plan.objects;
   const notes = new ObjectNotes();
   const drawn = await drawnStructures(objects, tools, notes);
-  plan.warnings.push(...notes.texts());
+  plan.warnings.push(...notes.texts('si'));
   if (!drawn.length) return;
   const byLabel = new Map<string, Drawn[]>();
   for (const d of drawn) if (d.label) { const k = d.label.trim(); byLabel.set(k, [...(byLabel.get(k) ?? []), d]); }

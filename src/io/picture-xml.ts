@@ -147,10 +147,11 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
       }
       case 'clrChange': {
         // Set Transparent Color: the color made see-through (its clrTo with alpha 0, as Office writes it).
-        // A color changed to another opaque one, as other programs may write, isn't that: not kept here
+        // A color changed to another opaque one, or made only partly see-through, as other programs may write,
+        // isn't that: not kept here
         const from = colourIn(kids(kid(el, 'clrFrom'))[0] ?? null);
         const to = kids(kid(el, 'clrTo'))[0] ?? null;
-        if (from && opacityOf(to) < 1) fx.clear = from;
+        if (from && opacityOf(to) < 0.01) fx.clear = from;
         else dropped = true;
         break;
       }

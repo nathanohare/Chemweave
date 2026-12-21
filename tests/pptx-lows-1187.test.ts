@@ -15,6 +15,7 @@ import { readMasterHF } from '../src/deck/notes-pages';
 import { readPictureFx } from '../src/io/picture-xml';
 import { diagramShapesXml } from '../src/io/docx-write';
 import { layoutText } from '../src/text/layout';
+import { drawLayout } from '../src/text/draw';
 import type { Selection } from '../src/editor/editor';
 import { StylePanel } from '../src/ui/style-panel';
 import { REL } from '../src/io/ooxml';
@@ -67,6 +68,16 @@ describe('see-through colors changed by alphaMod or alphaOff', () => {
     // (ECMA-376 Part 1, 20.1.8.16 clrChange: the color changed to one with no opacity left)
     const blip = dml('<a:blip><a:clrChange><a:clrFrom><a:srgbClr val="FFFFFF"/></a:clrFrom><a:clrTo><a:srgbClr val="FFFFFF"><a:alphaMod val="0"/></a:srgbClr></a:clrTo></a:clrChange></a:blip>').firstElementChild!;
     expect(readPictureFx(blip, null).fx?.clear?.toLowerCase()).toBe('#ffffff');
+  });
+
+  it('a picture\'s color made only partly see-through is said to be left out, not made clear', () => {
+    const to = (alpha: string) => readPictureFx(dml(`<a:blip><a:clrChange><a:clrFrom><a:srgbClr val="FFFFFF"/></a:clrFrom><a:clrTo><a:srgbClr val="FFFFFF">${alpha}</a:srgbClr></a:clrTo></a:clrChange></a:blip>`).firstElementChild!, null);
+    for (const alpha of ['<a:alpha val="50000"/>', '<a:alphaMod val="90000"/>', '<a:alpha val="2000"/>']) {
+      expect(to(alpha).fx?.clear).toBeUndefined();
+      expect(to(alpha).dropped).toBe(true);
+    }
+    expect(to('<a:alpha val="0"/>').fx?.clear).toBeDefined();
+    expect(to('<a:alpha val="0"/>').dropped).toBeFalsy();
   });
 });
 
@@ -139,6 +150,30 @@ describe('a design shape\'s dotted outline', () => {
     expect(doc.shapes.get(s.id)!.dotted).toBe(true);
     doc.undo();
     expect(doc.shapes.get(s.id)!.dotted).toBeFalsy();
+  });
+
+  it('is offered whichever shape was selected first, and sets only the lines and design shapes', () => {
+    const doc = new Doc();
+    const ids: number[] = [];
+    const o = { x1: 0, y1: 0, x2: 80, y2: 40, color: '#000000' };
+    doc.edit('Draw', () => { for (const s of [{ kind: 'rect' as const }, { kind: 'line' as const }, { kind: 'geo' as const, geo: 'hexagon' }]) ids.push(doc.addShape({ ...o, ...s }).id); });
+    const section = document.createElement('section'), body = document.createElement('div');
+    section.append(Object.assign(document.createElement('h2'), { textContent: 'Style' }));
+    const sel = (shapes: number[]) => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(shapes) }) as unknown as Selection;
+    let now = sel(ids);
+    const p = new StylePanel(section, body, doc, () => now, () => p.refresh());
+    p.refresh(true);
+    const dotted = () => [...body.querySelectorAll('label')].find((l) => l.textContent === 'Dotted')?.querySelector('input');
+    const box = dotted()!;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect(ids.map((id) => !!doc.shapes.get(id)!.dotted)).toEqual([false, true, true]);
+    p.refresh(true);
+    expect(dotted()!.checked).toBe(true);
+    now = sel([ids[0]]);
+    p.refresh(true);
+    expect(dotted()).toBeUndefined();
   });
 });
 
@@ -213,6 +248,16 @@ describe('actions PowerPoint has on items that have none here', () => {
     expect(warnings(shape('hexagon', fill, { nv: sound('', 'WEB') })).some((w) => LOST.test(w))).toBe(true);
   });
 
+  it('are said beside a macro, whichever comes first on the slide', () => {
+    const macro = shape('rect', '<a:noFill/>', { id: 5, box: ' txBox="1"', text: run('Go'), nv: '<a:hlinkHover r:id="" action="ppaction://macro?name=Go"/>' });
+    const link = shape('rect', '<a:noFill/>', { id: 6, box: ' txBox="1"', text: run('Hello'), nv: click });
+    for (const body of [macro + link, link + macro]) {
+      const said = warnings(body);
+      expect(said.filter((w) => LOST.test(w))).toHaveLength(1);
+      expect(said.filter((w) => /run programs or macros were left out/.test(w))).toHaveLength(1);
+    }
+  });
+
   it('are not said of a deck saved here, with links, a sound and a table on its slide', async () => {
     const doc = new Doc();
     doc.edit('Draw', () => {
@@ -266,6 +311,23 @@ describe('text beside an equation wider than 10,000 en spaces', () => {
     const above = (runs: typeof c.runs) => layoutText({ runs, paras: c.paras }, 1, (t, size) => t.length * size * 0.5).lines[0].ascent;
     expect(c.runs.length).toBeGreaterThan(1);
     expect(above(c.runs)).toBeCloseTo(above(c.runs.filter((r) => !r.text.startsWith('\u2002'))), 6);
+    // (its room is as wide as the equation, to a point: spacing kept only to a hundredth of a point could be 100 points out)
+    const room = c.runs.find((r) => r.text.startsWith('\u2002'))!;
+    expect(room.text).toHaveLength(10000);
+    const exact = room.spacing! * 1e4;
+    expect(exact).toBeCloseTo(Math.round(exact), 6);
+    expect(room.spacing! * 100).not.toBeCloseTo(Math.round(room.spacing! * 100), 6);
+  });
+
+  it('draws that room without measuring it space by space', () => {
+    let measured = 0;
+    const lay = layoutText({ runs: [{ text: '\u2002'.repeat(10000), size: 1, spacing: 0.5 }, { text: ' a b', size: 1, spacing: 0.5 }] }, 1, (t, size) => { measured += t.length; return t.length * size * 0.5; });
+    measured = 0;
+    const drawn: string[] = [];
+    const ctx = { fillText: (t: string) => { drawn.push(t); }, fillRect: () => {}, save: () => {}, restore: () => {} };
+    drawLayout(ctx as unknown as CanvasRenderingContext2D, lay, 0, 0);
+    expect(drawn.join('').trim()).toBe('ab');
+    expect(measured).toBeLessThan(20000);
   });
 });
 
