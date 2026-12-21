@@ -180,6 +180,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         const cx = last.x - rx * Math.cos(a0), cy = last.y - ry * Math.sin(a0);
         const parts = Math.max(1, Math.ceil(Math.abs(da) / (Math.PI / 2)));
         const d = da / parts, k = (4 / 3) * Math.tan(d / 4);
+        // budget: the sweep is two turns at most (turns, above), so a few quarter turns
         for (let i = 0; i < parts; i++) {
           const t0 = a0 + i * d, t1 = t0 + d;
           c.pts.push(

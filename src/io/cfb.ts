@@ -61,6 +61,7 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<
     if (s !== FREE && s !== END) fatSectors.push(s);
   }
   const seenDifat = new Set<number>();
+  // budget: no more than the sectors the file has (its length over their size)
   for (let difat = u32(0x44); difat !== END && difat !== FREE && !seenDifat.has(difat) && fatSectors.length < sectors; difat = u32(sectorAt(difat) + size - 4)) {
     seenDifat.add(difat);
     const at = sectorAt(difat);
