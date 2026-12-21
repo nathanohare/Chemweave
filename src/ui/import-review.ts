@@ -52,6 +52,8 @@ interface Row {
   settled?: number;
   /** A SMILES was typed for it: the background reading leaves it alone. */
   typed?: boolean;
+  /** The reading asked for with the row's own button, while it runs: the background reading waits for it rather than taking its place. */
+  asked?: Promise<void>;
   /** The check of a typed correction still running (Place waits for it), and the text it checks. */
   pending?: Promise<void>;
   typedText?: string;
@@ -119,7 +121,7 @@ export function openReview(o: ReviewOptions): void {
     const side = el('div', { className: 'import-side' }, el('div', { className: 'import-where', textContent: found.where }), smiles, notes);
     if (o.alt) {
       row.aiButton = el('button', { type: 'button', textContent: `Read with ${o.alt.name}`, title: sends });
-      row.aiButton.addEventListener('click', () => void readRow(row, o.alt!.read));
+      row.aiButton.addEventListener('click', () => { row.asked = readRow(row, o.alt!.read); });
       side.append(row.aiButton);
     }
     row.el.append(tick, img, out, side);
@@ -306,10 +308,18 @@ export function openReview(o: ReviewOptions): void {
 
   void (async () => {
     let i = 0;
+    // (a picture the person is already having read with its own button is left to that reading, and
+    // read here only when it fails: started now, this one would take its place)
+    const asked: Row[] = [];
     for (const row of rows) {
       if (closed) return;
       status.textContent = `Reading ${++i} of ${rows.length}…`;
-      if (!row.result && !row.typed) await readRow(row, o.read);
+      if (busy(row)) { if (!row.typed) asked.push(row); } else if (!row.result && !row.typed) await readRow(row, o.read);
+    }
+    for (const row of asked) {
+      await row.asked;
+      if (closed) return;
+      if (!row.result && !row.typed && !busy(row)) await readRow(row, o.read);
     }
     if (!closed) {
       const doubtful = rows.filter((r) => r.checked?.problems.length).length;

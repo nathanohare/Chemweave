@@ -286,13 +286,25 @@ function crossMap(pairs: Map<number, number | null>, max: number): (i: number) =
   };
 }
 
+/** A name's areas, split at the commas outside a sheet's quoted name (in one pass: the name may be a damaged file's, of any length). */
+function splitAreas(text: string): string[] {
+  const out: string[] = [];
+  let from = 0, quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "'") quoted = !quoted;
+    else if (text[i] === ',' && !quoted) { out.push(text.slice(from, i)); from = i + 1; }
+  }
+  out.push(text.slice(from));
+  return out;
+}
+
 /**
  * Where the grid's columns and rows are now, from the hidden name's formula as the file has it
  * (B:B, 5:5, or #REF! for one taken out). STILL when the name doesn't list as many as the grid.
  */
 export function readGridName(text: string | null | undefined, grid: Grid | undefined): Mover {
   if (!text || !grid) return STILL;
-  const whole = text.split(/,(?=(?:[^']*'[^']*')*[^']*$)/);
+  const whole = splitAreas(text);
   const areas = whole.map((a) => a.slice(a.lastIndexOf('!') + 1).trim());
   if (areas.length !== grid.cols.length + grid.rows.length) return STILL;
   const cols = new Map<number, number | null>(), rows = new Map<number, number | null>();

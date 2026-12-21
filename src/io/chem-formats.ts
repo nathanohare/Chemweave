@@ -1092,6 +1092,7 @@ export function readRxnFile(text: string): FScene | null {
     let role: FRole | null = null;
     // (the COUNTS line: reactants, products and, optionally, agents; BIOVIA CTfile Formats, V3000 RXN)
     let want: number[] | null = null;
+    const had: Record<FRole, number> = { reactant: 0, product: 0, agent: 0 };
     for (let i = head + 1; i < lines.length; i++) {
       const w = v30Words(lines[i]);
       if (w === null) continue;
@@ -1107,7 +1108,8 @@ export function readRxnFile(text: string): FScene | null {
         // opened as a molecule with its atoms or bonds missing; outside review of PR #1318)
         const own = lines.slice(i + 1, got.end).map(v30Words);
         if (!own.some((x) => x !== null && /^COUNTS\s/.test(x)) || own[own.length - 1] !== 'END CTAB') return null;
-        // (an empty one, its atom block left out, is no molecule: not counted, below, nor drawn)
+        // (an empty one, its atom block left out, is counted, as the file counts it, but not drawn)
+        had[role]++;
         if (got.mol.atoms.length) mols.push({ ...got.mol, role });
         i = got.end - 1;
       }
@@ -1116,8 +1118,7 @@ export function readRxnFile(text: string): FScene | null {
     // has no COUNTS line, or ends inside a reactant, product or agent block: not read, as the V2000
     // branch does, rather than opened with products missing; outside review of PR #1318)
     if (!want || role) return null;
-    const has = (r: FRole) => mols.filter((x) => x.role === r).length;
-    if (has('reactant') < want[0] || has('product') < want[1] || has('agent') < want[2]) return null;
+    if (had.reactant < want[0] || had.product < want[1] || had.agent < want[2]) return null;
   } else {
     const counts = rxnV2000Counts(lines[head + 4] ?? '');
     if (!counts) return null;
@@ -2704,7 +2705,7 @@ const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment
  * Hapto and variable attachment bonds are kept (as molfile multicentre bonds) only with
  * `multicentres`; otherwise left out (a hapto complex then in the engine's ionic form) and counted in `multicentreLeft`.
  */
-export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; ionicLeftInStep: number; partialLeftInStep: number; quadrupleLeftInStep: number; numberedLeft: number; numberedLeftInStep: number; textLeft?: string[] } {
+export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean } = {}): { scene: FScene; unknown: string[]; unknownInStep: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; ionicLeftInStep: number; partialLeftInStep: number; quadrupleLeftInStep: number; numberedLeft: number; numberedLeftInStep: number; textLeft?: string[] } {
   let multicentreLeft = 0, quadrupleLeft = 0, ionicLeft = 0, partialLeft = 0;
   // (those of the first step's structures apart, for an RXN file, which holds only them)
   let ionicLeftInStep = 0, partialLeftInStep = 0, quadrupleLeftInStep = 0;
@@ -2714,7 +2715,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
   const numberedSeen = new Set<number>(), numberedInStep = new Set<number>();
   const multicentres = !!o.multicentres;
   const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1 };
-  const unknown = new Set<string>();
+  // (and, for an RXN file, those of the first step's structures apart)
+  const unknown = new Set<string>(), unknownInStep = new Set<string>();
   const m = plainMeasure(doc);
   // (hidden structures and arrows too: a file keeps what is hidden)
   const items = schemeItems(doc, m, { keepHidden: true });
@@ -2780,7 +2782,7 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     // document: two racemates never both and1, which reads back as one; outside review of #1285)
     const ex = x ? toMolfile(x.doc, x.ids, '', { maps: true, files: true, v3000: true, flagOwners: owners, multicentres, groupsAcross: true, drawing: doc })
       : toMolfile(doc, it.atoms, '', { maps: true, files: true, v3000: true, flagOwners: owners, multicentres, groupsAcross: true });
-    for (const u of ex.unknownLabels) unknown.add(u);
+    for (const u of ex.unknownLabels) { unknown.add(u); if (roleOf.has(it.ref)) unknownInStep.add(u); }
     multicentreLeft += ex.multicentreLeft ?? 0;
     quadrupleLeft += ex.quadrupleAsSingle ?? 0;
     ionicLeft += ex.ionicLeft ?? 0;
@@ -2832,7 +2834,7 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     else scene.texts.push({ x: cx, y: cy, text: plainText(c.runs).trim() });
   }
   if (grown.length) moveClearOfGrown(scene, grown);
-  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, ionicLeftInStep, partialLeftInStep, quadrupleLeftInStep, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size, ...(textLeft.length ? { textLeft } : {}) };
+  return { scene, unknown: [...unknown], unknownInStep: [...unknownInStep], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, ionicLeftInStep, partialLeftInStep, quadrupleLeftInStep, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size, ...(textLeft.length ? { textLeft } : {}) };
 }
 
 /** The box round these points (file units), or null for none. */
@@ -3049,9 +3051,9 @@ const RXN_PROGRAM_LINE = '      Chemweave';
 
 /** A drawing's first reaction step as an RXN file; throws when there is none. */
 export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
-  // (the notes count only the first step's structures, which the file holds: a quadruple, ionic or
+  // (the notes count only the first step's structures, which the file holds: a label, or a quadruple, ionic or
   // partial bond of a structure beside the reaction is not left out of it. Multicentre bonds are kept)
-  const { scene, unknown, step, ...left } = docToScene(doc, { multicentres: true });
+  const { scene, unknownInStep: unknown, step, ...left } = docToScene(doc, { multicentres: true });
   const quadrupleLeft = left.quadrupleLeftInStep;
   if (!step) throw new Error('There is no reaction to save as RXN: draw the starting materials, an arrow and the products.');
   const of = (role: FRole) => scene.mols.filter((m) => m.role === role);

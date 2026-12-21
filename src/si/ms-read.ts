@@ -21,6 +21,7 @@ import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
+import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
 export const READER_VERSION = 7;
@@ -368,11 +369,12 @@ function children(parent: Element, local: string): Element[] {
   return out;
 }
 
+/** How many columns a cell spans, held to the 63 a Word table can have (a damaged count would make a row of billions of cells). */
 function gridSpan(tc: Element): number {
   const g = find(find(tc, W, 'tcPr'), W, 'gridSpan');
   if (!g) return 1;
   const n = Number(wAttr(g, 'val'));
-  return Number.isInteger(n) ? Math.max(1, n) : 1;
+  return Number.isInteger(n) ? Math.min(WORD_MAX_COLS, Math.max(1, n)) : 1;
 }
 
 /** Is this cell merged with the one above it (w:vMerge without "restart")? */

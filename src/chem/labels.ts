@@ -2766,6 +2766,13 @@ export function diatomicOrder(label: string): number | undefined {
   return m ? DIATOMIC_ORDER[m[1]] : undefined;
 }
 
+/**
+ * The valence to read a label's structure with: what its bonds from the structure use, `ext`, but one
+ * for an N2 or O2 label with a charge that takes none (on a dative bond, or alone), which is the
+ * N–N or O–O chain the charge goes on: N≡N or O=O with a charged atom has a valence no atom has.
+ */
+export const readingBonds = (label: string, ext: number, charge: number): number => (ext === 0 && charge !== 0 && diatomicOrder(label) ? 1 : ext);
+
 /** Group 13 metals, which take a fourth bond as an acceptor (an ate complex). */
 const ATE_METALS = new Set(['Al', 'Ga', 'In', 'Tl']);
 

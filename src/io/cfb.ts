@@ -39,6 +39,9 @@ export function cfbPeek(b: Uint8Array, heads: Readonly<Record<string, number>>):
   return read(b, 'streams', heads) as Map<string, Uint8Array>;
 }
 
+/** How many times the file's own length its streams may add up to before it is refused. */
+const MOST_TIMES = 4;
+
 function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<Record<string, number>>): Map<string, Uint8Array> | string | null {
   if (!isCfb(b)) throw new Error('Not a compound file');
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -121,13 +124,18 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<
   const mini = () => (miniStream ??= root ? chain(root.start, fat, sector) : new Uint8Array(0));
 
   const out = new Map<string, Uint8Array>();
+  // (a sound file's streams share no sectors, so together they are no longer than the file: a damaged
+  // one's thousands of entries all on one long chain would be copied into gigabytes)
+  let taken = 0;
   const stream = (e: Entry) => {
     // (a look at the start of a stream: only the sectors that hold it are joined up, and the others' streams are left empty)
-    const most = peek ? (Object.hasOwn(peek, e.name) ? peek[e.name] : 0) : Infinity;
+    const most = peek ? (Object.hasOwn(peek, e.name) ? Math.min(peek[e.name], e.size) : 0) : e.size;
     if (most === 0) return new Uint8Array(0);
-    return (e.size < cutoff
+    const got = e.size < cutoff
       ? chain(e.start, miniFat, (n) => mini().subarray(n * miniSize, (n + 1) * miniSize), most)
-      : chain(e.start, fat, sector, most)).subarray(0, Math.min(e.size, most));
+      : chain(e.start, fat, sector, most);
+    if ((taken += got.length) > MOST_TIMES * b.length) throw new Error('Damaged compound file: its streams are longer than the file');
+    return got.subarray(0, most);
   };
   // the folder tree: each storage's entries hang off its child as a tree of siblings (left and
   // right); a damaged file can point back at an entry already seen, which is read only once
