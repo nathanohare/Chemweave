@@ -15,9 +15,10 @@ import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { circledRingsThroughBond } from '../chem/aromatic';
 import type { Rect, Vec } from '../geom';
-import { piLooksOf } from '../chem/hapto';
+import { piLooksOf, type PiLook } from '../chem/hapto';
 import { carbonCharge, FONT_STACK, measureText, type Renderer } from '../render/renderer';
 import { hDotOver } from '../render/atom-marks';
+import { colorChannels } from '../render/css-color';
 import { radicalDotSpots, RADICAL_DOT } from '../render/radical-dots';
 
 export type RGB = [number, number, number];
@@ -160,6 +161,8 @@ export class MScene {
   bonds = new Map<string, MBond>();
   /** Rings drawn with a circle inside, as atom keys in order round the ring. */
   circles: string[][] = [];
+  /** Open ligands bonded to a metal as one (an allyl, a diene), drawn with an arc along them: atom keys in order. */
+  arcs: string[][] = [];
   private nbrMemo: Map<string, string[]> | null = null;
   ringMemo = new Map<string, string[] | null>();
   /**
@@ -227,6 +230,7 @@ export class MScene {
     for (const [k, n] of this.nodes) out.nodes.set(k, { ...n, p: { x: n.p.x + dx, y: n.p.y + dy } });
     out.bonds = this.bonds;
     out.circles = this.circles;
+    out.arcs = this.arcs;
     return out;
   }
 
@@ -263,9 +267,8 @@ export class MScene {
 
 export function hexRgb(hex: string | undefined): RGB {
   if (!hex) return [0, 0, 0];
-  const h = hex.replace('#', '');
-  if (h.length === 3) return [0, 1, 2].map((i) => parseInt(h[i] + h[i], 16) / 255) as RGB;
-  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as RGB;
+  const c = colorChannels(hex);
+  return c ? [c[0] / 255, c[1] / 255, c[2] / 255] : [0, 0, 0];
 }
 
 export function styleOf(doc: Doc, font: string): MStyle {
@@ -302,14 +305,15 @@ export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: M
   }
   // rings drawn with a circle
   const seen = new Set<string>();
-  // (a ring bonded to a metal as one, drawn delocalized, is drawn with a circle too)
+  // (a ring bonded to a metal as one, drawn delocalized, is drawn with a circle too, and an allyl with an arc)
   for (const b of doc.bonds.values()) {
     if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
-    for (const look of delocalRings(doc, b) ?? []) {
-      const key = [...look].sort((x, y) => x - y).join(',');
-      if (seen.has(key) || !look.every((id) => ids.has(id))) continue;
+    for (const look of delocalIn(doc, b)) {
+      const list = look.kind === 'ring' ? look.ring : look.chain;
+      const key = [...list].sort((x, y) => x - y).join(',');
+      if (seen.has(key) || !list.every((id) => ids.has(id))) continue;
       seen.add(key);
-      sc.circles.push(look.map(String));
+      (look.kind === 'ring' ? sc.circles : sc.arcs).push(list.map(String));
     }
   }
   for (const b of doc.bonds.values()) {
@@ -420,13 +424,9 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
   return out;
 }
 
-/** The rings a bond is drawn delocalized in, each bonded to a metal as one; null for any other bond. */
-function delocalRings(doc: Doc, b: Bond): number[][] | null {
-  if (b.display !== 'solid' || (b.order !== 1 && b.order !== 2 && !(b.order === 1.5 && !b.circle))) return null;
-  const rings: number[][] = [];
-  // (an allyl's arc is not drawn in the animation: its bonds stay single and double)
-  for (const look of piLooksOf(doc, b)) { if (look.kind !== 'ring') return null; rings.push(look.ring); }
-  return rings.length ? rings : null;
+/** The rings and open chains, each bonded to a metal as one, that a bond is drawn delocalized in (none for any other bond). */
+function delocalIn(doc: Doc, b: Bond): PiLook[] {
+  return b.display === 'solid' && (b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) ? piLooksOf(doc, b) : [];
 }
 
 /** What the renderer draws a bond's main line as (Renderer.bondPaths), by its order and side. */
@@ -465,7 +465,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   const st = doc.style, w = bondWidths(st, b);
   const own = { ...st, boldWidth: w.boldWidth, bondLength: w.bondLength, bondSpacing: w.bondSpacing };
   const look: BondLook = { line: w.lineWidth, bold: w.boldWidth, hash: w.hashSpacing, gap: doubleBondGap(own), wedge: wedgeWidth(own), len: w.bondLength };
-  const ringed = !!delocalRings(doc, b);
+  const ringed = delocalIn(doc, b).length > 0;
   // (a dative bond is one arrow whatever its order; an aromatic bond with a circle, or drawn as one line, is one line)
   const one = b.display === 'dative' || ringed || (b.order === 1.5 && (!!b.circle || !!b.plain));
   const order = one ? 1 : b.order === 1.5 ? 2 : b.order;

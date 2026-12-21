@@ -9,11 +9,13 @@ import { Doc, type Atom, type Bond, type BondDisplay } from '../src/model';
 import { bondHapto } from '../src/chem/hapto';
 import { writeMark } from '../src/chem/label-marks';
 import { Clip, DEFAULT_TIMING, buildSteps, planOf, type Step } from '../src/morph/clip';
+import { frame } from '../src/morph/frame';
+import type { Mapping } from '../src/morph/mapping';
 import { fitFrom, rotation } from '../src/morph/rotate';
-import { SchemeClip, schemeCopy } from '../src/morph/scheme-clip';
-import type { MScene } from '../src/morph/scene';
+import { changeColor, SchemeClip, schemeCopy } from '../src/morph/scheme-clip';
+import { hexRgb, type MScene } from '../src/morph/scene';
 import { readColor, type Item } from '../src/render/vector';
-import { arial, frameOf, inkApart, newRenderer, pixels, sameIds, startPixels, stillItems, wholeScene } from './morph-still-ink';
+import { arial, frameItems, frameOf, inkApart, newRenderer, pixels, sameIds, startPixels, stillItems, wholeScene } from './morph-still-ink';
 
 beforeAll(startPixels);
 
@@ -59,7 +61,8 @@ const words = (items: Item[]) => items.flatMap((it) => (it.kind === 'text' ? [`$
 
 describe('bonds in the animation look as drawn', () => {
   it('a partial bond', () => expect(differences(0.5, DISPLAYS)).toEqual([]), 60000);
-  it('hydrogen and ionic bonds, hollow and wavy wedges', () => expect(differences(1, ['hydrogen', 'ionic', 'hollowWedge', 'wavyWedge'])).toEqual([]), 60000);
+  it('hydrogen and ionic bonds', () => expect(differences(1, ['hydrogen', 'ionic'])).toEqual([]), 60000);
+  it('hollow and wavy wedges', () => expect(differences(1, ['hollowWedge', 'wavyWedge'])).toEqual([]), 60000);
   it('hashed wedges, hashed and dashed bonds have the still drawing\'s marks', () => expect(differences(1, ['hashWedge', 'hash', 'dash'])).toEqual([]), 60000);
   it('solid, wedged, bold, wavy and dative bonds', () => expect(differences(1, ['solid', 'wedge', 'bold', 'wavy', 'dative'])).toEqual([]), 60000);
   it('a double bond\'s main line', () => {
@@ -110,11 +113,116 @@ describe('bonds in the animation look as drawn', () => {
     }
   });
 
-  it('a double bond that changes from centered to one side opens smoothly, without a jump after the first frame', () => {
-    const make = (dpos: 'center' | 'left') => wholeScene(drawing((d) => { const [a, b] = PLACES['in a chain'](d); d.addBond(a, b, 2, 'solid', { dpos }); }));
-    const A = make('center'), B = make('left');
-    expect(inkApart(frameOf(A, B, 0), frameOf(A, B, 0.004), BOX)).toBeLessThan(5);
-    expect(inkApart(frameOf(A, B, 1), frameOf(A, B, 0.996), BOX)).toBeLessThan(5);
+  it('an open ligand bonded face on: the arc along it', () => {
+    for (const n of [3, 4, 5]) for (const colors of [[undefined], ['#0000ff', '#ff0000']]) expect(apart(openLigand(n, colors)), `${n} atoms ${colors.join()}`).toBeLessThan(5);
+    // half way to the same one 20 pt over it is as drawn 10 pt over; from a ligand with no metal it fades in
+    const A = wholeScene(openLigand(3)), F = frameOf(A, wholeScene(openLigand(3, [undefined], 20)), 0.5);
+    expect(inkApart(stillItems(openLigand(3, [undefined], 10)), F, { x1: -20, y1: -30, x2: 60, y2: 50 })).toBeLessThan(5);
+    const free = wholeScene(drawing((d) => { const [a, b, c] = [at(d, 0, 0), at(d, W, -H), at(d, 2 * W, 0)]; d.addBond(a, b, 2); d.addBond(b, c); }));
+    expect(free.arcs).toEqual([]);
+    const some = frame(free, A, sameIds(free, A), 0.5).arcs;
+    expect(some.map((x) => x.alpha > 0.2 && x.alpha < 0.8)).toEqual([true]);
+  });
+});
+
+/** An allyl or a longer open chain bonded to a metal as one, its bonds in `colors` in turn. */
+const openLigand = (n: number, colors: (string | undefined)[] = [undefined], dx = 0) => drawing((d) => {
+  const c = Array.from({ length: n }, (_, i) => at(d, dx + i * W, i % 2 ? -H : 0));
+  c.slice(1).forEach((a, i) => d.addBond(c[i], a, i % 2 ? 1 : 2, 'solid', { color: colors[i % colors.length] }));
+  bondHapto(d, at(d, dx + ((n - 1) * W) / 2, 28, 26), c);
+});
+
+describe('a step starts from the first drawing and ends in the second without a jump', () => {
+  /** Ink that moves between the first drawing and just after it, and between just before the last and it. */
+  const jumps = (A: MScene, B: MScene, M: Mapping, box = BOX): [number, number] => {
+    const f = (t: number) => frameItems(frame(A, B, M, t), A, t);
+    return [inkApart(f(0), f(0.0015), box), inkApart(f(1), f(0.9985), box)];
+  };
+  type Kind = [number, BondDisplay, Partial<Bond>?];
+  const KINDS: Kind[] = [
+    [0.5, 'dash'], [1, 'solid'], [1, 'wedge'], [1, 'bold'], [1.5, 'solid'], [1.5, 'dash'], [2, 'solid', { dpos: 'left' }], [2, 'solid', { dpos: 'right' }],
+    [2, 'solid', { dpos: 'center' }], [2, 'dash'], [2, 'dash', { dpos: 'center' }], [2, 'bold', { dpos: 'center' }], [2, 'hash', { dpos: 'center' }], [2, 'wavy'],
+    [2, 'solid', { line2: 'dash' }], [2, 'solid', { line2: 'bold', dpos: 'center' }], [3, 'solid'], [3, 'bold'], [4, 'solid'],
+  ];
+  const other = { left: 'right', right: 'left' } as Record<string, Bond['dpos']>;
+
+  it('for every kind of bond becoming every other, stored either way round', () => {
+    for (const label of [false, true]) {
+      const make = ([order, display, extra = {}]: Kind, back: boolean) => wholeScene(drawing((d) => {
+        const a = at(d, 0, 0), b = at(d, W, -H), c = at(d, 2 * W, 0, label ? 7 : 6);
+        d.addBond(a, b);
+        // (the other way round, its left is its right)
+        if (back) d.addBond(c, b, order, display, { ...extra, ...(extra.dpos && other[extra.dpos] ? { dpos: other[extra.dpos] } : {}) }); else d.addBond(b, c, order, display, extra);
+        if (!label) d.addBond(c, at(d, 3 * W, -H));
+      }));
+      const from = KINDS.map((k) => make(k, false)), off: string[] = [];
+      for (const back of [false, true]) {
+        const to = KINDS.map((k) => make(k, back));
+        from.forEach((A, i) => to.forEach((B, j) => { const [p, q] = jumps(A, B, sameIds(A, B)); if (p > 7 || q > 7) off.push(`${JSON.stringify(KINDS[i])} to ${JSON.stringify(KINDS[j])}, back ${back}: ${p} ${q}`); }));
+      }
+      expect(off, `label ${label}`).toEqual([]);
+    }
+  }, 120000);
+
+  it('for a line that travels from a double bond to the bond beside it, past labels', () => {
+    const off: string[] = [];
+    for (const [u, v, w] of [[6, 6, 6], [8, 6, 6], [6, 7, 6], [6, 6, 8], [8, 6, 8]]) for (const back of [false, true]) for (const dA of ['auto', 'center'] as const) for (const dB of ['auto', 'center'] as const) for (const formed of [false, true]) {
+      const make = (after: boolean) => wholeScene(drawing((d) => {
+        const a = at(d, 0, 0, u), b = at(d, W, -H, v), c = at(d, 2 * W, 0, w);
+        d.addBond(a, b, after ? 1 : 2, 'solid', after ? {} : { dpos: dA });
+        // (a pair that forms a new bond, or one that makes a single bond double)
+        if (after || !formed) { const [x, y] = back && after ? [c, b] : [b, c]; d.addBond(x, y, after && !formed ? 2 : 1, 'solid', after && !formed ? { dpos: dB } : {}); }
+        if (u === 6) d.addBond(at(d, -W, -H), a);
+      }));
+      const A = make(false), B = make(true), id = (s: MScene, x: string, y: string) => s.bondBetween(x, y)!;
+      const M = sameIds(A, B);
+      M.bmap = new Map([[id(A, '1', '2'), id(B, '1', '2')], ...(formed ? [] : [[id(A, '2', '3'), id(B, '2', '3')] as [string, string]])]);
+      if (u === 6) M.bmap.set(id(A, '1', '4'), id(B, '1', '4'));
+      M.slides = [{ src: id(A, '1', '2'), tu: '2', tv: '3', tgtA: formed ? null : id(A, '2', '3'), tgtB: id(B, '2', '3') }];
+      const [p, q] = jumps(A, B, M);
+      if (p > 7 || q > 7) off.push(`${u} ${v} ${w} back ${back} ${dA} ${dB} formed ${formed}: ${p} ${q}`);
+    }
+    expect(off).toEqual([]);
+  }, 60000);
+
+  it('for a charge whose sign changes place as bonds form', () => {
+    const make = (n: number) => wholeScene(drawing((d) => {
+      const c = at(d, 0, 0, 7, { charge: 1 });
+      for (const [x, y] of [[-W, H], [W, H], [0, -L], [W, -H]].slice(0, n)) d.addBond(c, at(d, x, y));
+    }));
+    const A = make(1), B = make(4);
+    for (const [p, q] of [[A, B], [B, A]]) { const [i, j] = jumps(p, q, sameIds(p, q)); expect(Math.max(i, j)).toBeLessThan(8); }
+  });
+
+  it('for lines to each atom of a ligand that change color, look and number', () => {
+    const make = (color: string, display: BondDisplay, held = 5) => wholeScene(drawing((d) => {
+      const ring = [0, 1, 2, 3, 4].map((i) => at(d, L * Math.cos((i * 2 * Math.PI) / 5), 0.4 * L * Math.sin((i * 2 * Math.PI) / 5)));
+      ring.forEach((a, i) => d.addBond(a, ring[(i + 1) % 5], i === 0 || i === 2 ? 2 : 1));
+      const m = at(d, 0, 30, 26), b = bondHapto(d, m, ring.slice(0, held))!;
+      d.updateBond(b.id, { spokes: true, color, display });
+    }));
+    const A = make('#0000ff', 'solid'), B = make('#ff0000', 'dash'), C = make('#0000ff', 'solid', 3);
+    const box = { x1: -20, y1: -10, x2: 20, y2: 40 };
+    for (const [p, q] of [[A, B], [B, A], [A, C], [C, A]]) { const [i, j] = jumps(p, q, sameIds(p, q), box); expect(Math.max(i, j)).toBeLessThan(8); }
+    const spokes = (t: number) => frame(A, B, sameIds(A, B), t).lines.filter((l) => l.grp.includes('/')).map((l) => l.color.map((c) => Math.round(c * 10) / 10));
+    expect(spokes(0.5)).toEqual(Array(5).fill([0.5, 0, 0.5]));
+  });
+});
+
+describe('colors not written as #rrggbb', () => {
+  it('are read in the animation, and see-through ones keep that in Whole Scheme', () => {
+    // CSS Color Module Level 4: green is #008000, and hsl(240 100% 50%) is blue
+    expect(hexRgb('green').map((c) => Math.round(c * 255))).toEqual([0, 128, 0]);
+    expect(hexRgb('hsl(240, 100%, 50%)')).toEqual([0, 0, 1]);
+    expect(hexRgb('rgb(255, 0, 0)')).toEqual([1, 0, 0]);
+    expect(hexRgb('no color')).toEqual([0, 0, 0]);
+    for (const kind of ['break', 'form'] as const) for (const t of [0, 1]) {
+      const c = changeColor(kind, t, undefined, 'rgba(0, 0, 255, 0.5)');
+      // (a forming bond is left as drawn at first)
+      if (c === undefined) { expect([kind, t]).toEqual(['form', 0]); continue; }
+      const k = readColor(c)!;
+      expect([k.r, k.g, k.b, k.a], `${kind} ${t}`).toEqual([0, 0, 255, 0.5]);
+    }
   });
 });
 

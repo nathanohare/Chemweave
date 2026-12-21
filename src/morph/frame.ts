@@ -9,7 +9,9 @@
 
 import type { BondDisplay } from '../model';
 import type { GlyphRun } from '../chem/labels';
-import type { Rect, Vec } from '../geom';
+import { exitParam, type Rect, type Vec } from '../geom';
+import { chainArc } from '../chem/hapto';
+import { meetBeside } from '../render/bond-joins';
 import { doubleSide, doubleRing, alternating, lookOf, type BondLook, type Face, type MBond, type MLabel, type MScene, type RGB, type MNode, type MCharge, type Glyph, type SecondLook } from './scene';
 import { turnAt, type TurnPlan } from './turn';
 import type { Mapping } from './mapping';
@@ -21,12 +23,12 @@ export interface Inner {
   off: number;
   /** Positions of the other bonds at each end, which the line stops short of. */
   nbrs: [Vec[], Vec[]] | null;
-  /** Runs the whole length (a pair centred on the bond, a triple's lines); with `nbrs`, on to meet the bonds beside it at a bare atom. */
-  full?: boolean;
   /** Its offset at the bond's second end, where that isn't `off` (one of an either double bond's crossed lines). */
   off1?: number;
-  /** Fraction of the usual shortening (a line that is a triple's flank at one end and a double's inner line at the other). */
+  /** Fraction of the usual shortening (1 when left out; 0 for a line that runs the whole length, such as a triple's). */
   trim?: number;
+  /** How far it is carried on to meet the bonds beside it at a bare atom (1 for one of a pair centred on the bond, 0 when left out). */
+  meet?: number;
 }
 
 export interface Stereo {
@@ -58,6 +60,8 @@ export interface Stroke {
   base?: [Vec, Vec];
   inner?: Inner;
   dashed?: boolean;
+  /** Its dashes are laid from its second end (a bond the product stores the other way round). */
+  dashFromEnd?: boolean;
   /** The bond's widths, where they aren't the drawing's. */
   look?: BondLook;
   /**
@@ -66,6 +70,8 @@ export interface Stroke {
    * into a label that is still faint.
    */
   whole?: boolean;
+  /** Already where it is drawn (a line travelling between bonds): not cut back at the labels again. */
+  placed?: boolean;
 }
 
 export interface TextPiece { text: string; x: number; y: number; size: number; color: RGB; alpha: number; italic?: boolean; bold?: boolean; underline?: boolean; /** Its font, where it isn't the drawing's label font. */ font?: string }
@@ -79,6 +85,8 @@ export interface RingPiece {
   /** The color and width of the stretch facing each bond (from atom i to the next), where they aren't all the same. */
   edges?: { color: RGB; w: number }[];
 }
+/** The arc along an allyl or a longer open chain bonded face on: each bond's stretch of it, in the bond's color and width. */
+export interface ArcPiece { stretches: { curves: { from: Vec; ctrl: Vec; to: Vec }[]; color: RGB; w: number }[]; alpha: number }
 /** A ring-fusion H (H-Dot or H-Dash) on its atom. */
 export interface HMark { kind: 'dot' | 'dash'; at: Vec; lw: number; over: boolean; color: RGB; alpha: number }
 
@@ -87,6 +95,7 @@ export interface FrameData {
   texts: TextPiece[];
   boxes: Map<string, LabelBox>;
   rings: RingPiece[];
+  arcs: ArcPiece[];
   marks: HMark[];
 }
 
@@ -215,7 +224,7 @@ function neighbours(sc: MScene, bid: string, P: Map<string, Vec>): [Vec[], Vec[]
 }
 
 /** How a bond's main line is drawn: a line of its own kind, evenly dashed, or crossed with its second. */
-interface Main { stereo: Stereo | null; dashed: boolean; cross: boolean }
+interface Main { stereo: Stereo | null; dashed: boolean; cross: boolean; fromEnd?: boolean }
 
 /** `begin`: the atom (in P) its first atom stands at, where that isn't the bond's own. */
 function mainOf(sc: MScene, bid: string, P: Map<string, Vec>, begin?: Vec): Main {
@@ -239,74 +248,79 @@ function sideFor(B: MScene, bidB: string, PB: Map<string, Vec>, aBegin: string, 
   return nmap.get(aBegin) !== B.bonds.get(bidB)!.b ? -s : s;
 }
 
-/** One line of a changing bond: its offset (in units of the line spacing), opacity and inner-line details, and whether it is the bond's main line or a double's second. */
-type Track = [number, number, Inner | null, ('main' | 'second')?];
+/** What a line of a multiple bond is drawn as: the bond's main line, a double's second, or a plain one. */
+type Role = 'main' | 'second' | 'plain';
+/**
+ * One line of a bond in one drawing: its offsets at the bond's two ends (in units of the line
+ * spacing), its opacity, its role (none: a line only the other drawing has, here where it opens
+ * from or closes to), and how far it stops short as a double's inner line does (`trim`) or is
+ * carried on to meet the bonds beside it as one of a centred pair (`meet`).
+ */
+interface Lane { o: [number, number]; alpha: number; role?: Role; trim: number; meet: number }
 
-/** Where a double bond's two lines run, each at the bond's two ends, in units of the line spacing: `side` as doubleSide, `to` the side its second line is on or goes to. */
-function pairAt(order: number, side: number, cross: boolean, to: number): { main: [number, number]; second: [number, number] } {
-  if (order < 2) return { main: [0, 0], second: [0, 0] };
-  if (side) return { main: [0, 0], second: [side, side] };
-  const h = to / 2, k = cross ? -h : h;
-  return { main: [-h, -k], second: [h, k] };
-}
+const lane = (o: number, role?: Role, trim = 0): Lane => ({ o: [o, o], alpha: role ? 1 : 0, role, trim, meet: 0 });
 
 /**
- * The parallel lines of a bond whose ORDER changes through a triple (centre, near flank, far
- * flank), so the lines both drawings share stay put and only the others fade. Each track is
- * (offset in units of the line spacing, opacity, inner-line details).
+ * A bond's lines in one drawing, in the slots that take them to the other drawing's: two for bonds
+ * up to double (`most` 2), three up to triple (middle, then either side), four up to quadruple
+ * (inner two, then outer two). The lines both drawings share so stay put and only the others fade.
+ * `side` as doubleSide, in the start bond's direction; `flip`: the bond is stored the other way
+ * round (its main line is then the other one of a centred pair).
  */
-function orderTracks(oa: number, ob: number, t: number, sideA: number, sideB: number, gap: number, nbrs: [Vec[], Vec[]] | null): Track[] {
-  const ref = sideB || sideA || 1;
-  if (oa === 4 || ob === 4) return fourTracks(oa, ob, t, sideA * ref, sideB * ref, gap, nbrs, ref);
-  const sideOf = (order: number, s: number): [number, number][] => {
-    if (order >= 3) return [[0, 1], [1, 1], [-1, 1]];
-    if (order === 2) {
-      if (s) { const near = s * ref > 0 ? 1 : -1; return [[0, 1], [near, 1], [-near, 0]]; }
-      return [[0, 0], [0.5, 1], [-0.5, 1]];
-    }
-    return [[0, 1], [1, 0], [-1, 0]];
-  };
-  const fa = sideOf(oa, sideA), fb = sideOf(ob, sideB);
-  let innerAt = -1, trim = 1;
-  if (ob === 2 && sideB) { innerAt = 1; trim = t; } else if (oa === 2 && sideA) { innerAt = 1; trim = 1 - t; }
-  return fa.map(([ma, aa], i) => {
-    const [mb, ab] = fb[i];
-    const m = lerp(ma, mb, t), al = lerp(aa, ab, t);
-    const inner = i === innerAt && nbrs ? { off: m * ref * gap, trim, nbrs } : null;
-    return [m * ref, al, inner, i === 0 ? 'main' : i === innerAt ? 'second' : undefined];
+function lanesOf(order: number, side: number, cross: boolean, flip: boolean, most: number): Lane[] {
+  if (order === 2 && !side) {
+    const pair = (o: [number, number], role: Role): Lane => ({ o, alpha: 1, role, trim: 0, meet: 1 });
+    const main = pair(cross ? [0.5, -0.5] : flip ? [-0.5, -0.5] : [0.5, 0.5], 'main'), second = pair(cross ? [-0.5, 0.5] : flip ? [0.5, 0.5] : [-0.5, -0.5], 'second');
+    if (most <= 2) return [main, second];
+    const two = flip && !cross ? [second, main] : [main, second];
+    return most === 3 ? [lane(0), ...two] : [...two, lane(0.5), lane(-0.5)];
+  }
+  const s = Math.sign(side);
+  if (most <= 2) return [lane(0, 'main'), order === 2 ? lane(s, 'second', 1) : lane(0)];
+  if (most === 3) {
+    if (order === 3) return [lane(0, 'main'), lane(1, 'plain'), lane(-1, 'plain')];
+    return [lane(0, 'main'), order === 2 && s > 0 ? lane(1, 'second', 1) : lane(1), order === 2 && s < 0 ? lane(-1, 'second', 1) : lane(-1)];
+  }
+  if (order >= 4) return [lane(0.5, 'plain'), lane(-0.5, 'plain'), lane(1.5, 'plain'), lane(-1.5, 'plain')];
+  if (order === 3) return [lane(0, 'main'), lane(0), lane(1, 'plain'), lane(-1, 'plain')];
+  if (order === 2) return s > 0 ? [lane(1, 'second', 1), lane(0, 'main'), lane(1), lane(0)] : [lane(0, 'main'), lane(-1, 'second', 1), lane(0), lane(-1)];
+  return [lane(0, 'main'), lane(0), lane(0), lane(0)];
+}
+
+/** How the lines of a bond are drawn in one drawing, by their role. */
+type LaneLook = Pick<Stroke, 'w' | 'stereo' | 'dashed' | 'dashFromEnd'>;
+type LaneLooks = Record<Role, LaneLook>;
+/** One line of a bond at a moment: where it is, and how it is drawn. */
+interface LaneRow { o: [number, number]; alpha: number; trim: number; meet: number; look: LaneLook }
+
+/** The lines of a bond on their way from one drawing's to the other's, each drawn as in the drawing `useB` says. */
+function laneRows(la: Lane[], lb: Lane[], t: number, looksA: LaneLooks, looksB: LaneLooks, useB: boolean): LaneRow[] {
+  const off = (x: Lane, y: Lane) => Math.abs(x.o[0] - y.o[0]) + Math.abs(x.o[1] - y.o[1]);
+  // (of a pair, each line goes to the nearer of the other pair's two)
+  if (la.length === 2 && off(la[0], lb[1]) + off(la[1], lb[0]) < off(la[0], lb[0]) + off(la[1], lb[1]) - 1e-9) lb = [lb[1], lb[0]];
+  return la.map((a, i) => {
+    const b = lb[i], ka = a.role && looksA[a.role], kb = b.role && looksB[b.role];
+    const look = (useB ? kb ?? ka : ka ?? kb) ?? looksA.plain;
+    return { o: [lerp(a.o[0], b.o[0], t), lerp(a.o[1], b.o[1], t)], alpha: lerp(a.alpha, b.alpha, t), trim: lerp(a.trim, b.trim, t), meet: lerp(a.meet, b.meet, t), look: { ...look, w: lerp((ka ?? look).w, (kb ?? look).w, t) } };
   });
 }
 
-/**
- * orderTracks for a bond that is quadruple at one end: its two inner lines, then its two outer
- * ones, which close onto the lines that stay as it becomes a bond of a lower order.
- */
-function fourTracks(oa: number, ob: number, t: number, sideA: number, sideB: number, gap: number, nbrs: [Vec[], Vec[]] | null, ref: number): Track[] {
-  const of = (order: number, s: number): [number, number][] => {
-    if (order >= 4) return [[0.5, 1], [-0.5, 1], [1.5, 1], [-1.5, 1]];
-    if (order === 3) return [[0, 1], [0, 0], [1, 1], [-1, 1]];
-    if (order === 2 && s > 0) return [[1, 1], [0, 1], [1, 0], [0, 0]];
-    if (order === 2 && s < 0) return [[0, 1], [-1, 1], [0, 0], [-1, 0]];
-    if (order === 2) return [[0.5, 1], [-0.5, 1], [0.5, 0], [-0.5, 0]];
-    return [[0, 1], [0, 0], [0, 0], [0, 0]];
-  };
-  const fa = of(oa, sideA), fb = of(ob, sideB);
-  const s = ob === 2 ? sideB : oa === 2 ? sideA : 0, trim = ob === 2 ? t : 1 - t;
-  const innerAt = s > 0 ? 0 : s < 0 ? 1 : -1;
-  return fa.map(([ma, aa], i) => {
-    const m = lerp(ma, fb[i][0], t) * ref;
-    return [m, lerp(aa, fb[i][1], t), i === innerAt && nbrs ? { off: m * gap, trim, nbrs } : null, i === (s > 0 ? 1 : 0) ? 'main' : i === innerAt ? 'second' : undefined];
-  });
+/** A double bond's second line of its own kind: even dashes, a bold band, or hashes across it. */
+function secondLane(sl: SecondLook | undefined, look: BondLook, begin: Vec, fromEnd?: boolean): LaneLook {
+  return { w: sl === 'bold' ? look.bold : look.line, dashed: sl === 'dashed', dashFromEnd: fromEnd, stereo: sl === 'bold' || sl === 'hash' ? { display: sl, begin, rungs: 0, second: true } : null };
 }
+const looksOf = (main: Main, w: number, sl: SecondLook | undefined, look: BondLook, begin: Vec): LaneLooks => ({
+  main: { w, stereo: main.stereo, dashed: main.dashed, dashFromEnd: main.fromEnd }, second: secondLane(sl, look, begin, main.fromEnd), plain: { w: look.line },
+});
 
 interface EmitArgs {
   p0: Vec; p1: Vec; side: number; color: RGB; z: number; alpha: number; w: number; ends: string[]; grp: string;
-  second: number; nbrs: [Vec[], Vec[]] | null; main: Main; look: BondLook; order: number;
-  flanks: Track[] | null; secondLook?: SecondLook; whole?: boolean;
+  second: number; nbrs: [Vec[], Vec[]] | null; main: Main; look: BondLook;
+  secondLook?: SecondLook; secondFromEnd?: boolean; whole?: boolean;
+  /** Every line of the bond, where it is more than a line and a double's second one on one side of it. */
+  lanes?: LaneRow[] | null;
   /** The main line of a double bond whose second line is travelling: how far it still is from the bond, as one of a centred pair. */
   nudge?: number;
-  /** The two lines of a double bond changing how it is drawn (a centred, crossed or one-sided pair): each one's offsets at the bond's two ends, and how far its second line stops short of a full one. */
-  pair?: { main: [number, number]; second: [number, number]; trim: number };
 }
 
 /** The strokes of one bond: one line, a double's two, a triple's three or a quadruple's four. */
@@ -318,60 +332,33 @@ function emit(lines: Stroke[], a: EmitArgs): void {
 
 function emitLines(lines: Stroke[], a: EmitArgs): void {
   const { p0, p1, side, color, z, alpha, w, ends, grp, second, nbrs, look } = a;
-  const { stereo, dashed, cross } = a.main;
+  const { stereo, dashed, fromEnd } = a.main;
   const gap = look.gap;
-  // a second line of its own kind: even dashes, a bold band, or hashes across it
-  const sl = a.secondLook;
-  const own = { w: sl === 'bold' ? look.bold : look.line, dashed: sl === 'dashed', stereo: sl === 'bold' || sl === 'hash' ? { display: sl, begin: p0, rungs: 0, second: true } as Stereo : null };
   const d = { x: p1.x - p0.x, y: p1.y - p0.y };
   const L = Math.hypot(d.x, d.y) || 1;
   const n = { x: -d.y / L, y: d.x / L };
-  const at = (k: number): [Vec, Vec] => [{ x: p0.x + k * n.x, y: p0.y + k * n.y }, { x: p1.x + k * n.x, y: p1.y + k * n.y }];
-  // how "double" the bond is now: the spacing grows with it, so a forming line opens out of the bond
-  const frac = alpha > 1e-6 ? Math.min(1, second / alpha) : 1;
-  if (a.order >= 3) {
-    const tracks = a.flanks ?? (a.order >= 4 ? [0.5, -0.5, 1.5, -1.5].map((k): Track => [k, alpha, null]) : [[0, alpha, null, 'main'], [1, second, null], [-1, second, null]] as Track[]);
-    for (const [sgn, al, inner, part] of tracks) {
-      if (al <= 0.004) continue;
-      const off = sgn * frac * gap;
-      const [q0, q1] = at(off);
-      // (only the middle line of a bold triple is bold)
-      const row: Stroke = { p0: q0, p1: q1, color, z, alpha: al, ends, grp, ...(part === 'main' ? { w, stereo } : part === 'second' ? own : { w: look.line }) };
-      if (sgn !== 0) { row.base = [p0, p1]; row.inner = inner ?? { off, nbrs: null, full: true }; }
+  const at = (p: Vec, k: number): Vec => ({ x: p.x + k * n.x, y: p.y + k * n.y });
+  if (a.lanes) {
+    for (const r of a.lanes) {
+      if (r.alpha * alpha <= 0.004) continue;
+      const off = r.o[0] * gap, off1 = r.o[1] * gap;
+      const row: Stroke = { p0: at(p0, off), p1: at(p1, off1), color, z, alpha: r.alpha * alpha, ends, grp, ...r.look };
+      if (off || off1 || r.trim || r.meet) { row.base = [p0, p1]; row.inner = { off, ...(off1 !== off ? { off1 } : {}), nbrs, trim: r.trim, meet: r.meet }; }
       lines.push(row);
     }
     return;
   }
+  const row: Stroke = { p0, p1, color, z, alpha, w, ends, grp, stereo, dashed, dashFromEnd: fromEnd };
+  lines.push(row);
   if (second <= 0.01) {
-    const row: Stroke = { p0, p1, color, z, alpha, w, ends, grp, stereo, dashed };
-    if (a.nudge) { [row.p0, row.p1] = at(a.nudge); row.base = [p0, p1]; row.inner = { off: a.nudge, nbrs, full: true }; }
-    lines.push(row);
+    if (a.nudge) { row.p0 = at(p0, a.nudge); row.p1 = at(p1, a.nudge); row.base = [p0, p1]; row.inner = { off: a.nudge, nbrs, trim: 0, meet: 1 }; }
     return;
   }
-  if (a.pair) {
-    const line = ([o0, o1]: [number, number], trim?: number): Pick<Stroke, 'p0' | 'p1' | 'base' | 'inner'> => {
-      const off = o0 * gap, off1 = o1 * gap;
-      return { p0: at(off)[0], p1: at(off1)[1], base: [p0, p1], inner: { off, off1, nbrs, ...(trim === undefined ? { full: true } : { trim }) } };
-    };
-    lines.push({ ...line(a.pair.main), color, z, alpha, w, ends, grp, stereo, dashed });
-    lines.push({ ...line(a.pair.second, a.pair.trim), color, z, alpha: second, ends, grp, ...own });
-    return;
-  }
-  if (Math.abs(side) < 1e-9) {
-    // a pair centred on the bond (C=O): both lines run the whole length, and on to meet the bonds beside them
-    for (const sgn of [1, -1]) {
-      const off = (sgn * frac * gap) / 2;
-      const [q0] = at(off), [, q1] = at(cross ? -off : off);
-      const inner: Inner = { off, nbrs, full: true, ...(cross ? { off1: -off } : {}) };
-      lines.push({ p0: q0, p1: q1, color, z, alpha: sgn > 0 ? alpha : second, ends, grp, base: [p0, p1], inner, ...(sgn > 0 || cross ? { w: cross ? look.line : w, stereo: cross ? null : stereo, dashed } : own) });
-    }
-    return;
-  }
-  lines.push({ p0, p1, color, z, alpha, w, ends, grp, stereo, dashed });
+  // how "double" the bond is now: the spacing grows with it, so a forming line opens out of the bond
+  const frac = alpha > 1e-6 ? Math.min(1, second / alpha) : 1;
   const off = side * frac * gap;
-  const [q0, q1] = at(off);
   // the inner line is rebuilt once the main line has been trimmed at its labels
-  lines.push({ p0: q0, p1: q1, color, z, alpha: second, ends, grp, base: [p0, p1], inner: { off, nbrs }, ...own });
+  lines.push({ p0: at(p0, off), p1: at(p1, off), color, z, alpha: second, ends, grp, base: [p0, p1], inner: { off, nbrs }, ...secondLane(a.secondLook, look, p0, a.secondFromEnd) });
 }
 
 /** How far the second line of a double bond stops short at `at`, in gaps: as far as the bond beside it there (the still drawing's rule). */
@@ -424,6 +411,9 @@ function unionRel(rs: Rect[]): Rect {
 const lerpR = (a: Rect, b: Rect, t: number): Rect => ({ x1: lerp(a.x1, b.x1, t), y1: lerp(a.y1, b.y1, t), x2: lerp(a.x2, b.x2, t), y2: lerp(a.y2, b.y2, t) });
 const shiftR = (r: Rect, p: Vec): Rect => ({ x1: r.x1 + p.x, y1: r.y1 + p.y, x2: r.x2 + p.x, y2: r.y2 + p.y });
 
+/** How each line from a metal to a ligand's atoms is drawn. */
+const spokeMain = (b: MBond, begin: Vec): Main => ({ stereo: b.display === 'solid' ? null : { display: b.display, begin, rungs: 0 }, dashed: false, cross: false });
+
 /** One bond as its own drawing has it, its atoms at P. */
 function drawBond(lines: Stroke[], sc: MScene, bid: string, P: Map<string, Vec>, key: (k: string) => string, grp: string, z: number, alpha: number, whole?: boolean): void {
   const b = sc.bonds.get(bid)!, look = lookOf(sc, b);
@@ -433,14 +423,17 @@ function drawBond(lines: Stroke[], sc: MScene, bid: string, P: Map<string, Vec>,
     to.forEach((k, i) => {
       const p1 = P.get(k);
       if (!p0 || !p1) return;
-      const main: Main = { stereo: b.display === 'solid' ? null : { display: b.display, begin: p0, rungs: 0 }, dashed: false, cross: false };
-      emit(lines, { p0, p1, side: 0, color: b.color, z, alpha, w: b.display === 'bold' ? look.bold : look.line, ends: [key(from), key(k)], grp: grp + '/' + i, second: 0, nbrs: null, main, look, order: 1, flanks: null, whole });
+      const main = spokeMain(b, p0);
+      emit(lines, { p0, p1, side: 0, color: b.color, z, alpha, w: b.display === 'bold' ? look.bold : look.line, ends: [key(from), key(k)], grp: grp + '/' + i, second: 0, nbrs: null, main, look, whole });
     });
     return;
   }
+  const side = b.order === 2 ? doubleSide(sc, bid, P) : 0, main = mainOf(sc, bid, P), p0 = P.get(b.b)!;
+  const own = b.order > 2 || (b.order === 2 && !side) ? lanesOf(b.order, side, main.cross, false, b.order) : null, looks = own && looksOf(main, b.w, secondOf(b), look, p0);
   emit(lines, {
-    p0: P.get(b.b)!, p1: P.get(b.e)!, side: b.order === 2 ? doubleSide(sc, bid, P) : 0, color: b.color, z, alpha, w: b.w, ends: [key(b.b), key(b.e)], grp,
-    second: b.order >= 2 ? alpha : 0, nbrs: neighbours(sc, bid, P), main: mainOf(sc, bid, P), look, order: b.order, flanks: null, secondLook: secondOf(b), whole,
+    p0, p1: P.get(b.e)!, side, color: b.color, z, alpha, w: b.w, ends: [key(b.b), key(b.e)], grp,
+    second: b.order >= 2 ? alpha : 0, nbrs: neighbours(sc, bid, P), main, look, secondLook: secondOf(b), whole,
+    lanes: own && laneRows(own, own, 0, looks!, looks!, false),
   });
 }
 
@@ -449,8 +442,7 @@ function drawCharge(texts: TextPiece[], n: MNode, at: Vec, alpha: number): void 
   if (c && alpha > 0.01) texts.push({ text: c.glyph.text, x: at.x + c.glyph.dx, y: at.y + c.glyph.dy, size: c.glyph.size, color: c.color, alpha, ...styleOfRun(c.glyph, c) });
 }
 /** A charge's sign put on its label's box, for the bonds to stop at. */
-function putSign(box: LabelBox | undefined, n: MNode, at: Vec, alpha: number): void {
-  const g = n.charge?.sign;
+function putSign(box: LabelBox | undefined, g: MCharge['sign'], at: Vec, alpha: number): void {
   if (box && g && alpha > (box.sign?.alpha ?? 0.01)) box.sign = { hit: g.hit.map((r) => shiftR(r, at)), cut: g.cut.map((r) => shiftR(r, at)), alpha };
 }
 function drawDots(texts: TextPiece[], n: MNode, at: Vec, alpha: number): void {
@@ -473,9 +465,21 @@ function circleOf(sc: MScene, ring: string[], P: Map<string, Vec>, alpha: number
   return { pts: ring.map((k) => P.get(k)!), color: e0.color, alpha, w: e0.w, ...(alikeAll ? {} : { edges }) };
 }
 
+/** An open chain's arc, each stretch in the color of the bond it lies along (mixed towards its partner's, `to`, when it carries over). */
+function arcOf(sc: MScene, chain: string[], P: Map<string, Vec>, alpha: number, to?: { sc: MScene; chain: string[]; t: number }): ArcPiece {
+  const pts = chain.map((k) => P.get(k)!);
+  const at = (s: MScene, ks: string[], i: number) => { const id = s.bondBetween(ks[i], ks[i + 1]); return id === undefined ? undefined : s.bonds.get(id); };
+  const stretches = chain.slice(1).map((_, i) => {
+    const a = at(sc, chain, i)!, b = to && at(to.sc, to.chain, i);
+    const la = lookOf(sc, a), look = b ? lerpLook(la, lookOf(to!.sc, b), to!.t) : la;
+    return { curves: chainArc(pts, look.gap)?.[i] ?? [], color: b ? lerpC(a.color, b.color, to!.t) : a.color, w: look.line };
+  });
+  return { stretches, alpha };
+}
+
 /** One drawing by itself, as its atoms stand in it: the first or last frame of a step. */
 function still(sc: MScene, key: (k: string) => string, grp: (bid: string) => string): FrameData {
-  const out: FrameData = { lines: [], texts: [], boxes: new Map(), rings: [], marks: [] };
+  const out: FrameData = { lines: [], texts: [], boxes: new Map(), rings: [], arcs: [], marks: [] };
   const P = sc.positions(), z = znorm(sc);
   for (const [id, b] of sc.bonds) drawBond(out.lines, sc, id, P, key, grp(id), z.get(b.z)!, 1);
   for (const n of sc.nodes.values()) {
@@ -485,9 +489,10 @@ function still(sc: MScene, key: (k: string) => string, grp: (bid: string) => str
       out.boxes.set(key(n.key), { rects: L.boxes.map((r) => shiftR(r, n.p)), alpha: 1, at: n.p });
     }
   }
-  for (const n of sc.nodes.values()) putSign(out.boxes.get(key(n.key)), n, n.p, 1);
+  for (const n of sc.nodes.values()) putSign(out.boxes.get(key(n.key)), n.charge?.sign, n.p, 1);
   for (const n of sc.nodes.values()) { drawCharge(out.texts, n, n.p, 1); drawDots(out.texts, n, n.p, 1); drawHMark(out.marks, n, n.p, 1); }
   for (const ring of sc.circles) out.rings.push(circleOf(sc, ring, P, 1));
+  for (const chain of sc.arcs) out.arcs.push(arcOf(sc, chain, P, 1));
   return out;
 }
 
@@ -545,7 +550,7 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
   const hushArrive = new Set<string>();
   for (const s of slides) { hushSecond.add(s.src); if (s.tgtA !== null) hushSecond.add(s.tgtA); else hushArrive.add(s.tgtB); }
 
-  const lines: Stroke[] = [], texts: TextPiece[] = [], rings: RingPiece[] = [], marks: HMark[] = [];
+  const lines: Stroke[] = [], texts: TextPiece[] = [], rings: RingPiece[] = [], arcs: ArcPiece[] = [], marks: HMark[] = [];
   const boxes = new Map<string, LabelBox>();
 
   for (const [aid, a] of A.bonds) {
@@ -559,7 +564,15 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     const z = depth && !sh ? zTurnA(aid) : lerp(zA.get(a.z)!, zB.get(bb.z)!, t);
     if (a.spokes || bb.spokes) {
       // (lines to each of a ligand's atoms on both sides travel; to one drawn as a single bond, they dissolve)
-      if (a.spokes && bb.spokes) drawBond(lines, A, aid, PA, ka, 'A' + aid, z, 1);
+      if (a.spokes && bb.spokes) {
+        const sa = a.spokes, sb = bb.spokes, look = lerpLook(lookOf(A, a), lookOf(B, bb), t), to = new Set(sb.to);
+        const p0 = PA.get(sa.from)!, main = spokeMain(t < 0.5 ? a : bb, p0);
+        const wOf = (sc: MScene, b: MBond) => (b.display === 'bold' ? lookOf(sc, b).bold : lookOf(sc, b).line);
+        const spoke = (p1: Vec, k: string, i: string, alpha: number) => { if (alpha > 0.01) emit(lines, { p0, p1, side: 0, color: lerpC(a.color, bb.color, t), z, alpha, w: lerp(wOf(A, a), wOf(B, bb), t), ends: [ka(sa.from), k], grp: 'A' + aid + '/' + i, second: 0, nbrs: null, main, look }); };
+        // (one to an atom that is held in one of the drawings only comes or goes)
+        sa.to.forEach((k, i) => { const p = PA.get(k), kept = to.delete(nmap.get(k) ?? ''); if (p) spoke(p, ka(k), String(i), kept ? 1 : fadeOut); });
+        [...to].forEach((k, i) => { const p = PB.get(k); if (p) spoke(p, kb(k), 'b' + i, fadeIn); });
+      }
       else {
         if (fadeOut > 0.01) drawBond(lines, A, aid, PA, ka, 'A' + aid, z, fadeOut);
         if (fadeIn > 0.01) drawBond(lines, B, tgt, PB, kb, 'A' + aid, z, fadeIn);
@@ -579,37 +592,27 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     // (the product may store the bond the other way round)
     const along = nmap.get(first) === bb.b;
     const col = lerpC(a.color, bb.color, t), wid = lerp(a.w, bb.w, t), look = lerpLook(lookOf(A, a), lookOf(B, bb), t);
-    let order = Math.max(a.order, bb.order);
+    const most = Math.max(a.order, bb.order);
     let second = a.order >= 2 ? 1 : 0;
     let side = a.order === 2 ? doubleSide(A, aid, PA) : 0;
     const [near, other] = t < 0.5 ? [a, bb] : [bb, a];
-    let secondLook = near.order === 2 ? secondOf(near) : order < 3 ? secondOf(other) : undefined;
-    let flanks: Track[] | null = null;
-    const sideB = bb.order === 2 ? sideFor(B, tgt, PB, first, nmap) : 0;
+    let from = near.order === 2 ? near : other;
+    const sideA = side, sideB = bb.order === 2 ? sideFor(B, tgt, PB, first, nmap) : 0;
     const kek = !sh && !!opt.kekule?.[0].has(aid);
-    const crossA = a.main === 'cross', crossB = bb.main === 'cross';
-    let pair: EmitArgs['pair'];
+    const mainA = mainOf(A, aid, PA, p0), mainB = { ...mainOf(B, tgt, PB, along ? p0 : p1), fromEnd: !along };
+    // the lines of a bond of three or four, or of a pair centred on it (crossed or not), each go
+    // from their place in the one drawing to their place in the other
+    const centred = (a.order === 2 && !sideA) || (bb.order === 2 && !sideB);
+    let lanes = most > 2 && (a.order !== bb.order || a.order > 2) || centred ? { a: lanesOf(a.order, sideA, mainA.cross, false, most), b: lanesOf(bb.order, sideB, mainB.cross, !along, most) } : null;
     if (kek) {
       // the ring's double bonds hold where drawn and change in one frame
       const useB = t >= opt.kekule![1];
-      const src = useB ? bb : a;
-      order = src.order;
-      second = src.order >= 2 ? 1 : 0;
-      side = src.order === 2 ? (useB ? sideB : side) : 0;
-      secondLook = secondOf(src);
-    } else if (order >= 3) {
-      if (a.order !== bb.order) {
-        flanks = orderTracks(a.order, bb.order, t, side, sideB, look.gap, neighbours(A, aid, PA));
-        second = 1;
-      }
-    } else if (a.order + bb.order > 2 && (crossA !== crossB || (a.order === 2 && bb.order === 2 && !side !== !sideB))) {
-      // a pair drawn another way (centred on the bond, crossed, or on one side of it): each line
-      // travels from its place in the one to its place in the other
-      const to = side || sideB || -1;
-      const pa = pairAt(a.order, side, crossA, to), pb = pairAt(bb.order, sideB, crossB, to);
-      const mix = (u: [number, number], v: [number, number]): [number, number] => [lerp(u[0], v[0], t), lerp(u[1], v[1], t)];
-      pair = { main: mix(pa.main, pb.main), second: mix(pa.second, pb.second), trim: lerp(side ? 1 : 0, sideB ? 1 : 0, t) };
-      second = lerp(a.order >= 2 ? 1 : 0, bb.order >= 2 ? 1 : 0, t);
+      from = useB ? bb : a;
+      second = from.order >= 2 ? 1 : 0;
+      side = useB ? sideB : side;
+      if (lanes) { const l = useB ? lanes.b : lanes.a; lanes = { a: l, b: l }; }
+    } else if (lanes) {
+      // (nothing else to work out)
     } else if (bb.order >= 2 && a.order < 2) {
       second = t;
       side = sideB;
@@ -637,25 +640,26 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     let nudge = 0;
     if (hushSecond.has(aid)) {
       second = 0;
-      pair = undefined;
+      lanes = null;
       // (the line it keeps moves between its place in a centred pair and the bond itself)
-      if (Math.abs(side) < 1e-9) nudge = (look.gap / 2) * Math.max(a.order === 2 ? 1 - ramp(t, 0, 0.3) : 0, bb.order === 2 ? ramp(t, 0.7, 1) : 0);
+      nudge = (look.gap / 2) * ((a.order === 2 && !sideA ? 1 - ramp(t, 0, 0.3) : 0) + (bb.order === 2 && !sideB ? (along ? 1 : -1) * ramp(t, 0.7, 1) : 0));
     }
-    const mainA = mainOf(A, aid, PA, p0), mainB = mainOf(B, tgt, PB, along ? p0 : p1);
-    const args = { p0, p1, side, color: col, z, w: wid, look, order, ends, grp: 'A' + aid, nbrs: neighbours(A, aid, PA), secondLook, nudge, pair };
+    const args = { p0, p1, side, color: col, z, w: wid, look, ends, grp: 'A' + aid, nbrs: neighbours(A, aid, PA), secondLook: from.order === 2 ? secondOf(from) : undefined, secondFromEnd: from === bb && !along, nudge };
+    const looksA = looksOf(mainA, a.w, secondOf(a), lookOf(A, a), p0), looksB = looksOf(mainB, bb.w, secondOf(bb), lookOf(B, bb), along ? p0 : p1);
+    const rows = (useB: boolean) => lanes && laneRows(lanes.a, lanes.b, t, looksA, looksB, useB);
     const differs = pairKind(mainA) !== pairKind(mainB) || (!!mainA.stereo && !!mainB.stereo && !along);
     if (differs && depth) {
       // turning, a wedge becomes a plain line (or the reverse) by cross-dissolving: both shapes,
       // one fading as the other comes
       const f = ramp(t, 0, 1);
-      for (const [main, al] of [[mainA, 1 - f], [mainB, f]] as const) if (al > 0.004) emit(lines, { ...args, alpha: al, second: second * al, main, flanks: flanks && flanks.map(([m, x, ...rest]): Track => [m, x * al, ...rest]) });
+      for (const [main, al] of [[mainA, 1 - f], [mainB, f]] as const) if (al > 0.004) emit(lines, { ...args, alpha: al, second: second * al, main, lanes: rows(main === mainB) });
       continue;
     }
     // a wedge has no halfway shape: change it in one frame, at the midpoint, or where its group
     // passes edge-on if it turns
     let tSw = 0.5;
     if (differs && turn && Math.abs(turn.theta) > 1e-6 && turn.group.includes(a.b) && turn.group.includes(a.e)) tSw = Math.min(1, Math.max(0, (Math.PI / 2) / Math.abs(turn.theta)));
-    emit(lines, { ...args, alpha: 1, second, main: t >= tSw ? mainB : mainA, flanks });
+    emit(lines, { ...args, alpha: 1, second, main: t >= tSw ? mainB : mainA, lanes: rows(t >= tSw) });
   }
 
   for (const [bid, b] of B.bonds) {
@@ -664,31 +668,47 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
   }
 
   // ---- lines that travel from one bond to another (a drawing choice; nothing models electrons)
-  const offsetLine = (sc: MScene, bid: string, P: Map<string, Vec>, sSide: number): [Vec, Vec] => {
+  // (each end of the way is where the drawing has the line: `side` the side it is on, 0 for the bond itself)
+  const placed = (sc: MScene, bid: string, P: Map<string, Vec>, side: number, centred: boolean, label: (k: string) => MLabel | null | undefined): [Vec, Vec] => {
     const bd = sc.bonds.get(bid)!;
-    const q0 = P.get(bd.b)!, q1 = P.get(bd.e)!;
+    const at0 = P.get(bd.b)!, at1 = P.get(bd.e)!, l0 = label(bd.b), l1 = label(bd.e);
+    const out = (l: MLabel | null | undefined, at: Vec, far: Vec) => Math.min(0.45, Math.max(0, ...(l?.boxes ?? []).map((r) => exitParam(at, far, shiftR(r, at)))));
+    const q0 = lerpV(at0, at1, out(l0, at0, at1)), q1 = lerpV(at1, at0, out(l1, at1, at0));
     const L = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1e-9;
-    const n = { x: -(q1.y - q0.y) / L, y: (q1.x - q0.x) / L };
-    // (of a centred pair, the line that travels is the one on its other side, full length)
-    const s = (sSide || -0.5) * lookOf(sc, bd).gap;
-    const r0 = { x: q0.x + s * n.x, y: q0.y + s * n.y }, r1 = { x: q1.x + s * n.x, y: q1.y + s * n.y };
-    if (!sSide) return [r0, r1];
-    // (from where the drawing's own inner line starts and stops)
-    const nb = neighbours(sc, bid, P), g = Math.abs(s), sg = Math.sign(s);
-    const cut = (k: string, at: Vec, far: Vec, sd: number, ns: Vec[]) => (sc.nodes.get(k)!.label ? 0 : Math.min((g * insetAt(at, far, sd, ns)) / L, 0.3));
-    return [lerpV(r0, r1, cut(bd.b, q0, q1, sg, nb[0])), lerpV(r1, r0, cut(bd.e, q1, q0, -sg, nb[1]))];
+    const u = { x: (q1.x - q0.x) / L, y: (q1.y - q0.y) / L };
+    const s = side * lookOf(sc, bd).gap;
+    const r0 = { x: q0.x - s * u.y, y: q0.y + s * u.x }, r1 = { x: q1.x - s * u.y, y: q1.y + s * u.x };
+    if (!side) return [r0, r1];
+    const nb = neighbours(sc, bid, P);
+    // (one of a centred pair runs on to meet the bonds beside it; an inner line stops short of them)
+    if (centred) return [(l0 ? null : meetBeside(at0, r0, u, nb[0])) ?? r0, (l1 ? null : meetBeside(at1, r1, { x: -u.x, y: -u.y }, nb[1])) ?? r1];
+    const g = Math.abs(s), sg = Math.sign(s);
+    const cut = (l: MLabel | null | undefined, at: Vec, far: Vec, sd: number, ns: Vec[]) => (l ? 0 : Math.min((g * insetAt(at, far, sd, ns)) / L, 0.3));
+    return [lerpV(r0, r1, cut(l0, at0, at1, sg, nb[0])), lerpV(r1, r0, cut(l1, at1, at0, -sg, nb[1]))];
   };
+  const labelA = (k: string) => A.nodes.get(k)!.label, labelB = (k: string) => { const b = nmap.get(k); return b === undefined ? null : B.nodes.get(b)!.label; };
   for (const s of slides) {
-    let [a0, a1] = offsetLine(A, s.src, PA, doubleSide(A, s.src, PA));
-    let b0: Vec, b1: Vec;
-    if (s.tgtA !== null) [b0, b1] = offsetLine(A, s.tgtA, PA, sideFor(B, s.tgtB, PB, A.bonds.get(s.tgtA)!.b, nmap));
-    else {
-      b0 = PA.get(s.tu)!; b1 = PA.get(s.tv)!;
-      if (Math.hypot(b0.x - a0.x, b0.y - a0.y) > Math.hypot(b1.x - a0.x, b1.y - a0.y)) [b0, b1] = [b1, b0];
+    const sa = A.bonds.get(s.src)!, tb = B.bonds.get(s.tgtB)!, ta = s.tgtA !== null ? A.bonds.get(s.tgtA)! : null;
+    const sideA = doubleSide(A, s.src, PA);
+    // (of a centred pair, the line that travels is its second one)
+    let [a0, a1] = placed(A, s.src, PA, sideA || -0.5, !sideA, labelA);
+    let b0: Vec, b1: Vec, ends: string[];
+    // whether the way starts, and ends, at the first atom of the bond as each drawing stores it
+    let fromA = true, fromB: boolean;
+    if (ta) {
+      const sideB = sideFor(B, s.tgtB, PB, ta.b, nmap);
+      fromB = nmap.get(ta.b) === tb.b;
+      [b0, b1] = placed(A, s.tgtA!, PA, sideB || (fromB ? -0.5 : 0.5), !sideB, labelB);
+      ends = [ka(ta.b), ka(ta.e)];
+    } else {
+      const inB = (k: string) => PA.get(inv.get(k)!)!;
+      [b0, b1] = placed(B, s.tgtB, new Map([[tb.b, inB(tb.b)], [tb.e, inB(tb.e)]]), 0, false, (k) => B.nodes.get(k)!.label);
+      fromB = true;
+      ends = [ka(inv.get(tb.b)!), ka(inv.get(tb.e)!)];
+      if (Math.hypot(b0.x - a0.x, b0.y - a0.y) > Math.hypot(b1.x - a0.x, b1.y - a0.y)) { [b0, b1] = [b1, b0]; ends.reverse(); fromB = false; }
     }
     let piv: Vec | null = null;
-    if (s.tgtA !== null) {
-      const sa = A.bonds.get(s.src)!, ta = A.bonds.get(s.tgtA)!;
+    if (ta) {
       const shared = [sa.b, sa.e].filter((k) => k === ta.b || k === ta.e);
       if (shared.length === 1) piv = PA.get(shared[0])!;
     }
@@ -697,8 +717,11 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       // pivot about the shared atom, keeping the line's length, rather than cutting the chord
       const p = piv;
       const near = (u: Vec, v: Vec): [Vec, Vec] => (Math.hypot(u.x - p.x, u.y - p.y) <= Math.hypot(v.x - p.x, v.y - p.y) ? [u, v] : [v, u]);
+      const wasA = a0, wasB = b0;
       [a0, a1] = near(a0, a1);
       [b0, b1] = near(b0, b1);
+      if (a0 !== wasA) fromA = !fromA;
+      if (b0 !== wasB) { fromB = !fromB; ends.reverse(); }
       const swing = (pa: Vec, pb: Vec): Vec => {
         const da = { x: pa.x - p.x, y: pa.y - p.y }, db = { x: pb.x - p.x, y: pb.y - p.y };
         const tha = Math.atan2(da.y, da.x), thb = Math.atan2(db.y, db.x);
@@ -709,10 +732,11 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       };
       q0 = swing(a0, b0); q1 = swing(a1, b1);
     } else { q0 = lerpV(a0, b0, t); q1 = lerpV(a1, b1, t); }
-    const sa = A.bonds.get(s.src)!, tb = B.bonds.get(s.tgtB)!;
+    // (drawn as the second line it was, then as the one it becomes)
+    const wasSecond = secondLane(secondOf(sa), lookOf(A, sa), q0, !fromA), isSecond = secondLane(ta ? secondOf(tb) : undefined, lookOf(B, tb), q0, !fromB);
     lines.push({
-      p0: q0, p1: q1, color: lerpC(sa.color, tb.color, t), z: lerp(zA.get(sa.z)!, zB.get(tb.z)!, t), alpha: 1, w: lerp(lookOf(A, sa).line, lookOf(B, tb).line, t),
-      ends: s.tgtA === null ? [ka(s.tu), ka(s.tv)] : [ka(A.bonds.get(s.tgtA)!.b), ka(A.bonds.get(s.tgtA)!.e)], grp: 'S' + s.src, stereo: null,
+      p0: q0, p1: q1, color: lerpC(sa.color, tb.color, t), z: lerp(zA.get(sa.z)!, zB.get(tb.z)!, t), alpha: 1, ends, grp: 'S' + s.src, placed: true,
+      ...(t < 0.5 ? wasSecond : isSecond), w: lerp(wasSecond.w, isSecond.w, t), look: lerpLook(lookOf(A, sa), lookOf(B, tb), t),
     });
   }
 
@@ -802,15 +826,19 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     // (the same charge written the same way: a radical-ion sign •+ that becomes a plain + crossfades)
     const same = !!nb?.charge && sameCharge(na.charge, nb.charge);
     pushCharge(na, PA, same ? 1 : fadeOut, same ? nb : undefined);
-    putSign(boxes.get(ka(a)), na, PA.get(a)!, same ? 1 : fadeOut);
+    // (the place bonds stop at travels with the sign, or comes and goes with the label it is beside)
+    const g = na.charge.sign, h = same ? nb!.charge!.sign : undefined;
+    const moved = (x: Rect[], y: Rect[]) => (x.length === y.length ? x.map((r, i) => lerpR(r, y[i], t)) : t < 0.5 ? x : y);
+    if (g && h) putSign(boxes.get(ka(a)), { hit: moved(g.hit, h.hit), cut: moved(g.cut, h.cut) }, PA.get(a)!, 1);
+    else putSign(boxes.get(ka(a)), g, PA.get(a)!, fadeOut);
   }
   for (const [b, nb] of B.nodes) {
     if (!nb.charge) continue;
     const a = inv.get(b);
     const ca = a !== undefined ? A.nodes.get(a)!.charge : null;
-    if (ca && sameCharge(ca, nb.charge)) continue;
-    pushCharge(nb, PB, fadeIn);
-    putSign(boxes.get(kb(b)), nb, PB.get(b)!, fadeIn);
+    const same = !!ca && sameCharge(ca, nb.charge);
+    if (!same) pushCharge(nb, PB, fadeIn);
+    if (!same || !ca.sign) putSign(boxes.get(kb(b)), nb.charge.sign, PB.get(b)!, fadeIn);
   }
 
   // ---- radical dots: as the charges, travelling with their atom, or fading where the radical comes or goes
@@ -864,23 +892,23 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     drawHMark(marks, nb, PB.get(b)!, fadeIn);
   }
 
-  // ---- aromatic circles
-  const circleKey = (keys: string[]) => [...keys].sort().join(',');
-  const bCircles = new Set(B.circles.map(circleKey));
-  const carried = new Set<string>();
-  for (const ring of A.circles) {
-    const mapped = ring.map((k) => nmap.get(k));
-    const kept = mapped.every((k) => k !== undefined) && bCircles.has(circleKey(mapped as string[]));
-    if (kept) carried.add(circleKey(mapped as string[]));
-    const alpha = kept ? 1 : fadeOut;
-    if (alpha > 0.01) rings.push(circleOf(A, ring, PA, alpha, kept ? { sc: B, ring: mapped as string[], t } : undefined));
-  }
-  for (const ring of B.circles) {
-    if (carried.has(circleKey(ring)) || fadeIn <= 0.01) continue;
-    rings.push(circleOf(B, ring, PB, fadeIn));
-  }
+  // ---- aromatic circles, and the arcs along open ligands
+  const keyOf = (keys: string[]) => [...keys].sort().join(',');
+  const carry = <T>(as: string[][], bs: string[][], out: T[], draw: (sc: MScene, ks: string[], P: Map<string, Vec>, alpha: number, mapped?: string[]) => T) => {
+    const inB = new Set(bs.map(keyOf)), carried = new Set<string>();
+    for (const ks of as) {
+      const mapped = ks.map((k) => nmap.get(k));
+      const kept = mapped.every((k) => k !== undefined) && inB.has(keyOf(mapped as string[]));
+      if (kept) carried.add(keyOf(mapped as string[]));
+      const alpha = kept ? 1 : fadeOut;
+      if (alpha > 0.01) out.push(draw(A, ks, PA, alpha, kept ? (mapped as string[]) : undefined));
+    }
+    for (const ks of bs) if (!carried.has(keyOf(ks)) && fadeIn > 0.01) out.push(draw(B, ks, PB, fadeIn));
+  };
+  carry(A.circles, B.circles, rings, (sc, ring, P, alpha, mapped) => circleOf(sc, ring, P, alpha, mapped && { sc: B, ring: mapped, t }));
+  carry(A.arcs, B.arcs, arcs, (sc, chain, P, alpha, mapped) => arcOf(sc, chain, P, alpha, mapped && { sc: B, chain: mapped, t }));
 
-  return { lines, texts, boxes, rings, marks };
+  return { lines, texts, boxes, rings, arcs, marks };
 }
 
 /** What Save PNG Frames says it saved: the frames it could make, and how many it could not. */

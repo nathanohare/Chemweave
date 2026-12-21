@@ -14,7 +14,7 @@ import { orbitalPartsOf } from '../chem/orbitals';
 import { shapeBox } from '../objects';
 import type { Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
-import { readColor } from '../render/vector';
+import { colorChannels } from '../render/css-color';
 import { plainMeasure } from '../chem/reaction';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
 
@@ -62,10 +62,10 @@ type RGB = [number, number, number];
 export const DEFAULT_CHANGE_COLORS = { breaking: '#d62828', forming: '#1e9e4a' };
 export interface ChangeColors { breaking: string; forming: string }
 const BLACK: RGB = [0, 0, 0];
-/** A bond's own color as the drawing has it (black when it has none). */
-function ownRgb(c: string | undefined): RGB {
-  const k = c ? readColor(c) : null;
-  return k ? [k.r, k.g, k.b] : BLACK;
+/** A bond's own color as the drawing has it (black when it has none), and how opaque it is. */
+function ownRgb(c: string | undefined): { rgb: RGB; alpha: number } {
+  const k = colorChannels(c);
+  return k ? { rgb: [k[0], k[1], k[2]], alpha: k[3] } : { rgb: BLACK, alpha: 1 };
 }
 
 export function hexRgb(hex: string, fallback: string): RGB {
@@ -85,19 +85,19 @@ const ramp = (t: number, lo: number, hi: number) => (t <= lo ? 0 : t >= hi ? 1 :
  * still drawn as it is.
  */
 export function changeColor(kind: 'break' | 'form', t: number, colors: ChangeColors = DEFAULT_CHANGE_COLORS, drawn?: string): string | undefined {
-  const own = ownRgb(drawn);
+  const { rgb: own, alpha } = ownRgb(drawn);
   const settle = ramp(t, 0.85, 1);
   if (kind === 'break') {
     const c = hexRgb(colors.breaking, DEFAULT_CHANGE_COLORS.breaking);
     const on = ramp(t, 0, 0.3), fade = ramp(t, 0.35, 0.65);
-    if (settle > 0) return css(mix(c, own, settle), 0.25 + 0.75 * settle);
-    if (on < 1) return css(mix(own, c, on));
+    if (settle > 0) return css(mix(c, own, settle), 0.25 + (alpha - 0.25) * settle);
+    if (on < 1) return css(mix(own, c, on), alpha + (1 - alpha) * on);
     return css(c, 1 - 0.75 * fade);
   }
   const c = hexRgb(colors.forming, DEFAULT_CHANGE_COLORS.forming);
   const on = ramp(t, 0.35, 0.65);
-  if (settle > 0) return css(mix(c, own, settle));
-  return on > 0 ? css(mix(own, c, on)) : undefined;
+  if (settle > 0) return css(mix(c, own, settle), 1 + (alpha - 1) * settle);
+  return on > 0 ? css(mix(own, c, on), alpha + (1 - alpha) * on) : undefined;
 }
 
 /**

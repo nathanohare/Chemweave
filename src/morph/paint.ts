@@ -203,7 +203,7 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
     let t0 = 0, t1 = 0;
     ln.ends.slice(0, 2).forEach((k, i) => {
       const bx = F.boxes.get(k);
-      if (!bx || bx.alpha <= 0.01) return;
+      if (!bx || bx.alpha <= 0.01 || ln.placed) return;
       // the box grows out of the atom with the label's opacity, so the bond end travels smoothly;
       // a bond fading in or out stops at the label's full box, as it is drawn at its own end
       const la = ln.whole ? 1 : Math.min(1, Math.max(0, bx.alpha));
@@ -235,28 +235,33 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
         let u = 0, v = 0;
         if (labelled[0]) for (const r of F.boxes.get(ln.ends[0])!.rects) u = Math.max(u, passParam(a, b, r));
         if (labelled[1]) for (const r of F.boxes.get(ln.ends[1])!.rects) v = Math.max(v, passParam(b, a, r));
+        // (as far as it slants: crossed lines on their way to level ones)
+        const k = Math.min(1, Math.abs(far - off) / (ln.look?.gap || style.gap));
+        u *= k; v *= k;
         if (u + v < 0.95) {
           q0 = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
           q1 = { x: b.x + (a.x - b.x) * v, y: b.y + (a.y - b.y) * v };
         }
       }
-      if (ln.inner.full && ln.inner.nbrs) {
-        // one of a centred pair, carried in to meet the bond beside it at a bare atom
-        const l = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1, dir = { x: (q1.x - q0.x) / l, y: (q1.y - q0.y) / l };
-        const m0 = labelled[0] ? null : meetBeside(at0, q0, dir, ln.inner.nbrs[0]);
-        const m1 = labelled[1] ? null : meetBeside(at1, q1, { x: -dir.x, y: -dir.y }, ln.inner.nbrs[1]);
-        q0 = m0 ?? q0; q1 = m1 ?? q1;
-      } else if (!ln.inner.full && ln.inner.nbrs) {
+      const { nbrs, trim = 1, meet = 0 } = ln.inner;
+      const s0 = q0, s1 = q1;
+      if (nbrs && trim > 0) {
         const side = Math.sign(off + far) || 1;
         const g = Math.abs(off + far) / 2;
         // (back only as far as the bond beside it on that side, so a free end is full length)
-        let u = labelled[0] ? 0 : Math.min(g * insetAt(at0, at1, side, ln.inner.nbrs[0]), L * 0.3);
-        let v = labelled[1] ? 0 : Math.min(g * insetAt(at1, at0, -side, ln.inner.nbrs[1]), L * 0.3);
-        const k = ln.inner.trim ?? 1;
-        u *= k; v *= k;
+        const u = labelled[0] ? 0 : trim * Math.min(g * insetAt(at0, at1, side, nbrs[0]), L * 0.3);
+        const v = labelled[1] ? 0 : trim * Math.min(g * insetAt(at1, at0, -side, nbrs[1]), L * 0.3);
         const ux = (p1.x - p0.x) / L, uy = (p1.y - p0.y) / L;
         q0 = { x: q0.x + ux * u, y: q0.y + uy * u };
         q1 = { x: q1.x - ux * v, y: q1.y - uy * v };
+      }
+      if (nbrs && meet > 0) {
+        // one of a centred pair, carried in to meet the bond beside it at a bare atom
+        const l = Math.hypot(s1.x - s0.x, s1.y - s0.y) || 1, dir = { x: (s1.x - s0.x) / l, y: (s1.y - s0.y) / l };
+        const m0 = labelled[0] ? null : meetBeside(at0, s0, dir, nbrs[0]);
+        const m1 = labelled[1] ? null : meetBeside(at1, s1, { x: -dir.x, y: -dir.y }, nbrs[1]);
+        if (m0) q0 = { x: q0.x + (m0.x - s0.x) * meet, y: q0.y + (m0.y - s0.y) * meet };
+        if (m1) q1 = { x: q1.x + (m1.x - s1.x) * meet, y: q1.y + (m1.y - s1.y) * meet };
       }
     }
     // a line that would run under a charge starts past it
@@ -323,8 +328,9 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
     for (const [a, b, wt] of segs) {
       ctx.strokeStyle = rgba(r.color, r.alpha * wt);
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
+      const [u, v] = r.dashFromEnd ? [b, a] : [a, b];
+      ctx.moveTo(u.x, u.y);
+      ctx.lineTo(v.x, v.y);
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -363,6 +369,22 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
       }
     } else ctx.arc(c.center.x, c.center.y, c.radius, 0, 2 * Math.PI);
     ctx.stroke();
+  }
+
+  // ---- arcs along open ligands (an allyl's)
+  for (const arc of F.arcs) {
+    const [s0] = arc.stretches;
+    const alike = arc.stretches.every((s) => s.w === s0.w && s.color.every((c, i) => c === s0.color[i]));
+    // (in one color, a single path, so a fading arc has no darker spots where its stretches meet)
+    ctx.lineCap = alike ? 'round' : 'butt';
+    for (const part of alike ? [{ ...s0, curves: arc.stretches.flatMap((s) => s.curves) }] : arc.stretches) {
+      if (!part.curves.length) continue;
+      ctx.strokeStyle = rgba(part.color, arc.alpha);
+      ctx.lineWidth = part.w;
+      ctx.beginPath();
+      part.curves.forEach((q, k) => { if (!k) ctx.moveTo(q.from.x, q.from.y); ctx.quadraticCurveTo(q.ctrl.x, q.ctrl.y, q.to.x, q.to.y); });
+      ctx.stroke();
+    }
   }
 
   // ---- ring-fusion Hs on their atoms
@@ -618,6 +640,7 @@ export function framesBox(datas: FrameData[], pad: number): Rect {
       const m = (l.stereo ? Math.max(l.look?.wedge ?? 0, l.look?.bold ?? 0, l.w) : l.w) / 2;
       for (const p of [l.p0, l.p1]) { take({ x: p.x - m, y: p.y - m }); take({ x: p.x + m, y: p.y + m }); }
     }
+    for (const a of F.arcs) for (const s of a.stretches) for (const q of s.curves) { take(q.from); take(q.ctrl); take(q.to); }
     for (const m of F.marks) { take({ x: m.at.x - 7 * m.lw, y: m.at.y - 7 * m.lw }); take({ x: m.at.x + 7 * m.lw, y: m.at.y + 7 * m.lw }); }
     for (const b of F.boxes.values()) for (const r of b.rects) { take({ x: r.x1, y: r.y1 }); take({ x: r.x2, y: r.y2 }); }
     for (const tx of F.texts) { take({ x: tx.x, y: tx.y - tx.size }); take({ x: tx.x + tx.size * tx.text.length * (tx.bold ? 0.78 : 0.7), y: tx.y + tx.size * 0.3 }); }
