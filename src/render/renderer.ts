@@ -20,7 +20,8 @@ import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type 
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { besidePath, pathPoints } from '../arrow-path';
+import { bracketPath, isCurved, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
@@ -2306,14 +2307,15 @@ export class Renderer {
       const d = sub(head, tail);
       const l = len(d);
       if (l < 0.1) return;
-      if (r.bez?.length && this.bezArrow(ctx, r)) return;
+      const bz = bezPoints(r);
+      if (bz) { this.bezArrow(ctx, r, bz); return; }
       if (r.sweep) { this.arcArrow(ctx, r, tail, head); return; }
       const dir = mul(d, 1 / l);
       const hl = Math.min(r.headLength, l * 0.6);
       const into = (style: Arrow['headStyle']) => style === 'none' ? 0 : shaftInto(hl, r.headType, ctx.lineWidth, isHalf(style) ? r.headWidth : undefined, r.headCenter);
       const back = into(headStyle);
       const tback = into(tailStyle);
-      ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
+      ctx.setLineDash(shaftDash(r, lw));
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
       ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
@@ -2325,12 +2327,22 @@ export class Renderer {
     };
     if (r.elbow && !r.equilibrium && !r.shaftSpacing) {
       this.elbowArrow(ctx, r, lw);
+    } else if ((r.equilibrium || r.shaftSpacing) && isCurved(r)) {
+      // bent: the two shafts run side by side along the curve
+      if (len(sub(r.head, r.tail)) >= 0.1) {
+        const path = pathPoints(r);
+        if (r.equilibrium) {
+          const half: Arrow = { ...r, headStyle: 'halfLeft', tailStyle: 'none', ellipse: undefined };
+          this.bezArrow(ctx, half, besidePath(path, -shaftOffset(r)));
+          this.bezArrow(ctx, half, besidePath(path, shaftOffset(r)).reverse());
+        } else this.bentRetroArrow(ctx, r, lw, path);
+      }
     } else if (r.equilibrium) {
       const d = norm(sub(r.head, r.tail));
       const off = mul(perp(d), -shaftOffset(r));
       shaft(add(r.tail, off), add(r.head, off), 'halfLeft', 'none');
       shaft(sub(r.head, off), sub(r.tail, off), 'halfLeft', 'none');
-    } else if (r.shaftSpacing && !r.sweep) {
+    } else if (r.shaftSpacing) {
       this.retroArrow(ctx, r, lw);
     } else {
       shaft(r.tail, r.head, r.headStyle, r.tailStyle);
@@ -2346,7 +2358,7 @@ export class Renderer {
     const L = route ? polylineLength(route) : len(d);
     if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
-      const arc = r.sweep && !route && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
+      const arc = r.sweep && !route ? arcCenter(r.tail, r.head, r.sweep) : null;
       let u = mul(d, 1 / Math.max(len(d), 1e-9)), n = perp(u);
       const at = (t: number) => {
         if (route) { const q = polylineAt(route, t); u = q.dir; n = perp(u); return q.at; }
@@ -2395,7 +2407,7 @@ export class Renderer {
     const lastLen = len(sub(pts[n - 1], pts[n - 2])), firstLen = len(sub(pts[1], pts[0]));
     const e = r.headStyle === 'none' ? pts[n - 1] : sub(pts[n - 1], mul(dirEnd, Math.min(hl * 0.7, lastLen * 0.6)));
     const s0 = r.tailStyle === 'none' ? pts[0] : sub(pts[0], mul(dirStart, Math.min(hl * 0.7, firstLen * 0.6)));
-    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
+    ctx.setLineDash(shaftDash(r, lw));
     ctx.lineJoin = 'miter';
     ctx.beginPath();
     ctx.moveTo(s0.x, s0.y);
@@ -2420,7 +2432,7 @@ export class Renderer {
     const hw = h + r.headWidth;
     const stop = sub(r.head, mul(dir, (hl * h) / hw));
     const base = sub(r.head, mul(dir, hl));
-    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
+    ctx.setLineDash(shaftDash(r, lw));
     ctx.beginPath();
     for (const k of [h, -h]) {
       ctx.moveTo(r.tail.x + n.x * k, r.tail.y + n.y * k);
@@ -2428,6 +2440,38 @@ export class Renderer {
     }
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.lineJoin = 'miter';
+    ctx.beginPath();
+    ctx.moveTo(base.x + n.x * hw, base.y + n.y * hw);
+    ctx.lineTo(r.head.x, r.head.y);
+    ctx.lineTo(base.x - n.x * hw, base.y - n.y * hw);
+    ctx.stroke();
+  }
+
+  /** A retrosynthetic arrow bent along `path`: its two shafts beside the curve, each to where it meets the open head. */
+  private bentRetroArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, path: Vec[]): void {
+    const h = shaftOffset(r), hw = h + r.headWidth;
+    // the head points from where its base meets the curve to its tip, as on any curved arrow
+    const t = bezHeadBack(path, r.headLength, false);
+    const back = sub(r.head, bezPathAt(path, t));
+    const dir = norm(back), hl = Math.min(r.headLength, len(back)), n = perp(dir);
+    ctx.setLineDash(shaftDash(r, lw));
+    ctx.beginPath();
+    for (const k of [h, -h]) {
+      const side = besidePath(path, k), m = (side.length - 1) / 3;
+      // (more than 0 behind the head's arms, less past them)
+      const behind = (u: number) => { const q = sub(r.head, bezPathAt(side, u)); return dot(q, dir) - (hl * Math.abs(dot(q, n))) / hw; };
+      let lo = m, hi = m;
+      while (lo > 0 && behind(lo) < 0) { hi = lo; lo = Math.max(0, lo - 0.25); }
+      for (let i = 0; i < 20 && lo < hi; i++) { const mid = (lo + hi) / 2; if (behind(mid) < 0) hi = mid; else lo = mid; }
+      const part = bezSlice(side, 0, lo);
+      if (!part.length) continue;
+      ctx.moveTo(part[0].x, part[0].y);
+      for (let i = 1; i + 2 < part.length; i += 3) ctx.bezierCurveTo(part[i].x, part[i].y, part[i + 1].x, part[i + 1].y, part[i + 2].x, part[i + 2].y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const base = sub(r.head, mul(dir, hl));
     ctx.lineJoin = 'miter';
     ctx.beginPath();
     ctx.moveTo(base.x + n.x * hw, base.y + n.y * hw);
@@ -2455,7 +2499,7 @@ export class Renderer {
     const start = hasTail ? sub(tail, mul(tDir, into(r.tailStyle))) : tail;
     const end = hasHead ? sub(head, mul(hDir, into(r.headStyle))) : head;
     ctx.lineJoin = 'round';
-    ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
+    ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.arc(center.x, center.y, radius, a0 + (hasTail ? s * back : 0), a1 - (hasHead ? s * back : 0), sweep < 0);
@@ -2470,24 +2514,24 @@ export class Renderer {
   /**
    * An S-shaped arrow (Bézier curves). As on an arc, each head points from where its base meets
    * the curve to its tip, and the line runs along the curve to there and then straight into the
-   * head, so it can't show past its point. False when its curves don't add up (drawn as an arc then).
+   * head, so it can't show past its point. `pts` is its path on the page (its own, or one of an
+   * equilibrium arrow's two shafts).
    */
-  private bezArrow(ctx: CanvasRenderingContext2D, r: Arrow): boolean {
-    const pts = bezPoints(r);
-    if (!pts) return false;
+  private bezArrow(ctx: CanvasRenderingContext2D, r: Arrow, pts: Vec[]): void {
+    const tail = pts[0], head = pts[pts.length - 1];
     const n = (pts.length - 1) / 3;
     const hasHead = r.headStyle !== 'none', hasTail = r.tailStyle !== 'none';
     // (a head with ChemDraw's notch points from the curve where its notch sits, as ChemDraw draws it)
     const reach = r.headLength * (r.headCenter ?? 0.8);
     const tH = hasHead ? bezHeadBack(pts, reach, false) : n;
     const tT = hasTail ? bezHeadBack(pts, reach, true) : 0;
-    const hDir = norm(sub(r.head, bezPathAt(pts, tH))), tDir = norm(sub(r.tail, bezPathAt(pts, tT)));
+    const hDir = norm(sub(head, bezPathAt(pts, tH))), tDir = norm(sub(tail, bezPathAt(pts, tT)));
     const into = (style: Arrow['headStyle']) => shaftInto(r.headLength, r.headType, ctx.lineWidth, isHalf(style) ? r.headWidth : undefined, r.headCenter);
-    const start = hasTail ? sub(r.tail, mul(tDir, into(r.tailStyle))) : r.tail;
-    const end = hasHead ? sub(r.head, mul(hDir, into(r.headStyle))) : r.head;
+    const start = hasTail ? sub(tail, mul(tDir, into(r.tailStyle))) : tail;
+    const end = hasHead ? sub(head, mul(hDir, into(r.headStyle))) : head;
     const path = bezSlice(pts, tT, tH);
     ctx.lineJoin = 'round';
-    ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
+    ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     if (path.length) {
@@ -2497,10 +2541,9 @@ export class Renderer {
     ctx.lineTo(end.x, end.y);
     ctx.stroke();
     ctx.setLineDash([]);
-    if (r.ellipse) this.roundTail(ctx, r, hasTail, r.tail);
-    this.arrowHead(ctx, r.head, hDir, r.headStyle, r);
-    this.arrowHead(ctx, r.tail, tDir, r.tailStyle, r);
-    return true;
+    if (r.ellipse) this.roundTail(ctx, r, hasTail, tail);
+    this.arrowHead(ctx, head, hDir, r.headStyle, r);
+    this.arrowHead(ctx, tail, tDir, r.tailStyle, r);
   }
 
   /** ChemDraw rounds the end of an arc arrow's line where it has no head (its tail, usually). */
@@ -3542,6 +3585,9 @@ export function turnAt(ctx: CanvasRenderingContext2D, at: Vec, deg: number): voi
   ctx.rotate(deg * DEG);
   ctx.translate(-at.x, -at.y);
 }
+
+/** An arrow's dashes, the same on a straight, bent, curved or double shaft: its own spacing, else by the width of its line. */
+const shaftDash = (r: Pick<Arrow, 'line' | 'hashSpacing'>, lw: number): number[] => (r.line !== 'dashed' ? [] : r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]);
 
 const isHalf = (style: Arrow['headStyle']): boolean => style === 'halfLeft' || style === 'halfRight';
 

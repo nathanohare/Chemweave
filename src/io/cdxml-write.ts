@@ -2166,6 +2166,8 @@ class CdxmlWriter {
       // (and its no-go cross or hash and dipole stroke, which a ChemDraw curve has no attribute for)
       const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth,
         ...(r.noGo ? { noGo: true, ...(r.noGoKind === 'hash' ? { noGoKind: 'hash' } : {}) } : {}), ...(r.dipole ? { dipole: true } : {}),
+        // (and a double shaft's spacing, a dashed one's dashes and a bold one's width)
+        ...(r.shaftSpacing && !r.equilibrium ? { shaftSpacing: r.shaftSpacing } : {}), ...(r.line === 'dashed' && r.hashSpacing ? { hashSpacing: r.hashSpacing } : {}), ...(r.line === 'bold' && r.boldWidth ? { boldWidth: r.boldWidth } : {}),
         seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
       el.appendChild(this.el('objecttag', { TagType: 'String', Name: CURVE_ARROW_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     } else {

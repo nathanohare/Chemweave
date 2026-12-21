@@ -1316,7 +1316,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (c.hasAttribute('ArrowheadWidth')) arrow.headWidth = (num(c, 'ArrowheadWidth', 250) / 100) * lw;
     const ht = c.getAttribute('ArrowheadType');
     if (ht === 'Hollow' || ht === 'Angle') arrow.headType = ht === 'Hollow' ? 'hollow' : 'angle';
-    for (const k of ['headStyle', 'tailStyle', 'headType', 'line', 'headLength', 'headWidth'] as const) if (lookOk(k, look[k])) (arrow as Record<string, unknown>)[k] = look[k];
+    for (const k of ['headStyle', 'tailStyle', 'headType', 'line', 'headLength', 'headWidth', 'shaftSpacing', 'hashSpacing', 'boldWidth'] as const) if (lookOk(k, look[k])) (arrow as Record<string, unknown>)[k] = look[k];
+    // (no finer than 0.1 pt, as an arrow's own)
+    if (arrow.hashSpacing) arrow.hashSpacing = Math.max(0.1, arrow.hashSpacing);
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     const textLook = arrowLookFrom(c), kind = arrowKindFrom(c);
     if (textLook) arrow.textLook = textLook;
@@ -2643,7 +2645,7 @@ function colorsFar(a: string, b: string): boolean {
 }
 
 /** A curve arrow's look from our tag, only where it is one the arrow can have. */
-function lookOk(k: 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'headLength' | 'headWidth', v: unknown): boolean {
+function lookOk(k: 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'headLength' | 'headWidth' | 'shaftSpacing' | 'hashSpacing' | 'boldWidth', v: unknown): boolean {
   if (k === 'headStyle' || k === 'tailStyle') return v === 'none' || v === 'full' || v === 'halfLeft' || v === 'halfRight';
   if (k === 'headType') return v === 'solid' || v === 'hollow' || v === 'angle';
   if (k === 'line') return v === 'solid' || v === 'dashed' || v === 'bold' || v === 'wavy';
