@@ -10,14 +10,14 @@ import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
-import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
+import { isStepArrow, isStep, plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
-import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
+import { labelBonds, labelSpec, layoutLabel, labelDir, atomLabelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
-import { kids, descendants, wellFormed, withoutDoctype } from './xml';
+import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
-import { withoutCdxOnly } from './cdx';
+import { fitCdxIds, remapObjectRefs, withoutCdxOnly } from './cdx';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
@@ -276,6 +276,14 @@ class CdxmlWriter {
     if (src && !this.changed) return src.text;
     if (b) this.root.setAttribute('BoundingBox', box(b));
     if (!src || doc.page) this.sizePage(b);
+    // Renumber the output tree only. The drawing and its history keep their ids.
+    if (this.nextId > MAX_OBJECT_ID) {
+      const renamed = fitCdxIds(this.root);
+      if (renamed.size) {
+        this.renameRefs(renamed);
+        this.keptEls = this.keptEls.map((id) => id ? renamed.get(id) ?? id : id);
+      }
+    }
     // characters XML 1.0 can't hold (from text pasted out of Word or a PDF) would make the file
     // unreadable: Word's line break (U+000B) becomes a line break, half an emoji U+FFFD, and the rest are dropped
     // (our page and step tags on objects ChemDraw keeps them on)
@@ -750,6 +758,20 @@ class CdxmlWriter {
     return false;
   }
 
+  // All nodes are written before bonds. During that pass only nodes move, so
+  // the first bond and graphic in each fragment remain valid insertion points.
+  private atomAnchors = new Map<Element, { bond: Element | null; graphic: Element | null }>();
+
+  private atomAnchor(target: Element, beforeGraphic: boolean): Element | null {
+    let anchors = this.atomAnchors.get(target);
+    if (!anchors) {
+      const children = kids(target);
+      anchors = { bond: children.find((e) => e.nodeName === 'b') ?? null, graphic: children.find((e) => e.nodeName === 'graphic') ?? null };
+      this.atomAnchors.set(target, anchors);
+    }
+    return anchors.bond ?? (beforeGraphic ? anchors.graphic : null);
+  }
+
   /** Returns true when the atom's element was written or changed. */
   private writeAtom(a: Atom): boolean {
     const target = this.fragOfAtom.get(a.id)!;
@@ -757,13 +779,13 @@ class CdxmlWriter {
     const o = this.orig<Atom>('a', a.id);
     if (!e || !o) {
       const n = this.buildNode(a, target);
-      target.insertBefore(n, this.child(target, 'b') ?? this.child(target, 'graphic'));
+      target.insertBefore(n, this.atomAnchor(target, true));
       this.changed = true;
       return true;
     }
     let wrote = false;
     if (e.parentElement !== target) {
-      target.insertBefore(e, this.child(target, 'b'));
+      target.insertBefore(e, this.atomAnchor(target, false));
       wrote = true;
     }
     if (this.untouched(a) && !a.showStereo && !a.stereoLabel) {
@@ -1234,16 +1256,16 @@ class CdxmlWriter {
     if (a.cdxInner?.type === 'Unspecified' && a.cdxInner.label === label) { n.setAttribute('NodeType', 'Unspecified'); n.removeAttribute('Element'); return; }
     if (this.keptInner(n, a)) return;
     const toks = tokenize(label);
-    if (isGenericLabel(label) || (toks.length === 1 && toks[0].kind === 'generic')) {
+    if (!a.group && (isGenericLabel(label) || (toks.length === 1 && toks[0].kind === 'generic'))) {
       n.setAttribute('NodeType', 'GenericNickname');
       n.setAttribute('GenericNickname', label);
       return;
     }
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
       .filter((b) => !outsideValence(b)).map((b) => b.order));
-    const g = labelGraph(label, ext);
+    const g = atomLabelGraph(a, ext);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
-    const heavy = g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el');
+    const heavy = !a.group && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el');
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1335,12 +1357,7 @@ class CdxmlWriter {
     if (points !== Math.max(1, this.doc.neighbors(a.id).length) && points !== this.doc.neighbors(a.id).length) return false;
     const fresh = new Map<string, string>();
     for (const e of all) { const id = e.getAttribute('id'); if (id) { const v = this.id(); fresh.set(id, v); e.setAttribute('id', v); } }
-    for (const e of all) {
-      for (const name of ['B', 'E', 'Attachments', 'BondCircularOrdering', 'SupersededBy']) {
-        const v = e.getAttribute(name);
-        if (v !== null) e.setAttribute(name, v.trim().split(/\s+/).map((x) => fresh.get(x) ?? x).join(' '));
-      }
-    }
+    for (const e of all) remapObjectRefs(e, fresh);
     // (the fragment moves with its atom)
     if (k.x !== undefined && k.y !== undefined && (Math.abs(a.x - k.x) > 0.005 || Math.abs(a.y - k.y) > 0.005)) shift(f, a.x - k.x, a.y - k.y);
     n.removeAttribute('Element');
@@ -1369,6 +1386,7 @@ class CdxmlWriter {
       f.appendChild(this.el('n', {
         id, p: pt(p),
         Element: m.dummy || m.z === 6 ? null : m.z,
+        Isotope: m.iso || null,
         Charge: m.charge || null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,
@@ -2987,17 +3005,15 @@ class CdxmlWriter {
       }
     }
     const rewriting = !src || this.changed;
-    let items: Item[] | null = null;
     /** Every reaction arrow's roles as worked out, a row's first arrow going on from the row above. */
     let linked: Map<number, StepRoles> | null = null;
     const worked = (r: Arrow): StepRoles => {
       if (!linked) {
-        items ??= schemeItems(doc, plainMeasure(doc), { keepHidden: true });
-        const all = [...doc.arrows.values()].filter((a) => isStepArrow(doc, a)).map((a) => ({ arrow: a, roles: rolesOf(a, items!, doc.style.bondLength, doc) }));
-        linkRows(all, items, doc.style.bondLength);
+        const items = schemeItems(doc, plainMeasure(doc), { keepHidden: true });
+        const all = reactionSteps(doc, items, { keepHidden: true, includeIncomplete: true });
         linked = new Map(all.map((x) => [x.arrow.id, x.roles]));
       }
-      return linked.get(r.id) ?? interpretArrow(r, items!, doc.style.bondLength);
+      return linked.get(r.id)!;
     };
     const steps: { arrow: Element; roles: StepRoles }[] = [];
     for (const r of doc.arrows.values()) {
@@ -3009,8 +3025,7 @@ class CdxmlWriter {
       // (and that reads no more now: a starting material or product drawn in line since is saved too)
       // (only for one added to what the file's step names, so a file's step is never rewritten otherwise)
       const grew = (st: StepRoles) => {
-        items ??= schemeItems(doc, plainMeasure(doc), { keepHidden: true });
-        const now = rolesOf(r, items, doc.style.bondLength, doc);
+        const now = worked(r);
         const had = new Set([...st.reactants, ...st.products]), has = new Set([...now.reactants, ...now.products]);
         return [...had].every((x) => has.has(x)) && [...has].some((x) => !had.has(x));
       };

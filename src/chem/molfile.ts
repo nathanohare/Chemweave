@@ -110,6 +110,12 @@ export interface MolfileOptions {
 /** Stands in for R groups when working out R/S: oganesson, heavier than any atom in a real drawing. */
 const GENERIC_STAND_IN = 'Og';
 
+/** Only use a numeric R-group field when it can reproduce the label exactly. */
+export function numberedRGroup(label: string): RegExpExecArray | null {
+  const m = /^R([1-9]\d*)$/.exec(label);
+  return m && Number.isSafeInteger(Number(m[1])) ? m : null;
+}
+
 /** A molfile atom: an element symbol (or R#, *, or a label kept as an alias), position in bond lengths. */
 export interface MAtom {
   sym: string; x: number; y: number; charge: number; iso: number; rad?: number; map?: number; alias?: string;
@@ -763,7 +769,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (ends.includes(m) && x.label && !x.charge && labelHydrogens(x.label, x.z) === 1 && all(m).length === 1) return true;
       // (or such an end drawn plain on a 1½ bond, its one hydrogen the rule's: an NH typed there is
       // kept as the plain N, as the label box does for an N whose hydrogens the rule gives)
-      if (ends.includes(m) && (!x.label || x.label === SYMBOLS[x.z]) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
+      // A bare symbol used to state zero hydrogens must keep that count.
+      const automatic = !x.label || (x.label === SYMBOLS[x.z] && x.fileLabel && x.hByRule);
+      if (ends.includes(m) && automatic && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
       return (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2;
     };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
@@ -997,7 +1005,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (sym === generic) genericAt.push([atoms.length, (a.label ?? '').trim()]);
       const iso = opts.attachKinds && a.attach ? attachCode(a.attach, a.attachNum) : a.isotope;
       // an R group numbered as drawn (R1) is an R# atom with its number (BIOVIA CTfile: M  RGP, RGROUPS=)
-      const rg = files && dummyLabel ? /^R(\d+)$/.exec(a.label!) : null;
+      const rg = files && dummyLabel ? numberedRGroup(a.label!) : null;
       atoms.push({
         sym: rg ? 'R#' : sym, x, y, charge: a.charge + (charged.get(id) ?? 0), iso, rad, ...(opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(hapticValence.has(id) ? { val: hapticValence.get(id)! } : {}),
         ...(rg ? { rg: +rg[1] } : aliases && dummyLabel ? { alias: a.label! } : {}), ...((files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}),

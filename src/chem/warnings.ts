@@ -157,6 +157,13 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
       // (a contracted group's valence was checked as drawn before it was contracted)
       // (a bond at a later atom of the label, the far CH2 of NH2CH2CH2, takes that atom's room, as the
       // writer joins it there: only the rest count on the first atom, and the later ones on theirs)
+      // An aluminate label with four ligands already written in can acquire a fifth
+      // bond when joined to a bridging chloride. Ask for a check without changing it.
+      if (!a.group && ext > 0 && a.label.includes('Al')) {
+        const g = labelGraph(a.label, 0);
+        if (g?.atoms[0]?.z === 13 && g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 4)
+          out.push('Al already has four bonds in the label. Check the additional bond.');
+      }
       const later = metal || a.group ? null : laterJoins(doc, a, ext, ext !== bonds);
       const headExt = later ? Math.max(0, ext - later.taken) : ext;
       const over = metal || a.group ? [] : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? [])];

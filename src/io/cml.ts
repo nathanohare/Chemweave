@@ -201,7 +201,7 @@ export function readCml(text: string): Contents | null {
     // (an N-heterocyclic carbene's aromatic carbon: no hydrogen left over, or none stated where the
     // file marks only what it means and the carbon sits between two N, O or S atoms, as an NHC's
     // does, so a marked benzene CH is not one; review of the #1078 fixes)
-    const noH = n === drawn || (some && n === undefined && heteroBetween(id, bonds, byId));
+    const noH = n === drawn || (some && n === undefined && (stats.get(id)?.hetero ?? 0) >= 2);
     if ((some || n !== undefined) && (spinOneIsSinglet(a.z, used, some ? ownUsed : used, some, n !== undefined) || (a.z === 6 && aromatic && noH && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
   }
   for (const [id, n] of hTotal) {
@@ -213,19 +213,8 @@ export function readCml(text: string): Contents | null {
   return { atoms, bonds, captions: [], arrows: [], shapes: [] };
 }
 
-/** Two of an atom's neighbours by aromatic bonds are N, O or S (an N-heterocyclic carbene's carbon). */
-function heteroBetween(id: number, bonds: Bond[], byId: Map<number, Atom>): boolean {
-  let n = 0;
-  for (const b of bonds) {
-    if (b.order !== 1.5 || (b.a1 !== id && b.a2 !== id)) continue;
-    const z = byId.get(b.a1 === id ? b.a2 : b.a1)?.z;
-    if (z === 7 || z === 8 || z === 16) n++;
-  }
-  return n >= 2;
-}
-
-interface BondStat { sum: number; drawn: number; aromatic: boolean; /** The bonds that count for a singlet: double bonds to metals (a Fischer carbene's) left out, single ones kept. */ own: number }
-const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, own: 0 };
+interface BondStat { sum: number; drawn: number; aromatic: boolean; hetero: number; /** The bonds that count for a singlet: double bonds to metals (a Fischer carbene's) left out, single ones kept. */ own: number }
+const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, hetero: 0, own: 0 };
 
 /**
  * Each atom's bond orders that count toward its valence, its hydrogen atoms drawn, and whether it
@@ -235,12 +224,15 @@ const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, own: 0 };
  */
 function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   const at = new Map(atoms.map((a) => [a.id, a]));
-  const acc = new Map<number, { own: number; toMetal: number; metalOne: number; drawn: number; aromatic: boolean; arom: number }>();
-  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, metalOne: 0, drawn: 0, aromatic: false, arom: 0 }); return s; };
+  const acc = new Map<number, { own: number; toMetal: number; metalOne: number; drawn: number; aromatic: boolean; arom: number; hetero: number }>();
+  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, metalOne: 0, drawn: 0, aromatic: false, arom: 0, hetero: 0 }); return s; };
   for (const b of bonds) {
     for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
       const s = get(id), other = at.get(otherId);
-      if (b.order === 1.5) s.aromatic = true;
+      if (b.order === 1.5) {
+        s.aromatic = true;
+        if (other?.z === 7 || other?.z === 8 || other?.z === 16) s.hetero++;
+      }
       // (a hydrogen or ionic bond to a drawn H isn't that atom's H: only bonds that count do)
       if (outsideValence(b)) continue;
       if (other?.z === 1 && !other.label) s.drawn++;
@@ -252,7 +244,11 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   const counted = new Map<number, { other: Atom | undefined; order: number }[]>();
   for (const b of bonds) {
     if (outsideValence(b)) continue;
-    for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) counted.set(id, [...(counted.get(id) ?? []), { other: at.get(otherId), order: b.order }]);
+    for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
+      const list = counted.get(id);
+      const entry = { other: at.get(otherId), order: b.order };
+      if (list) list.push(entry); else counted.set(id, [entry]);
+    }
   }
   const nextToOnium = (id: number) => (counted.get(id) ?? []).some(({ other: n }) => {
     if (!n || n.label || isMetalAtom(n)) return false;
@@ -270,7 +266,7 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
       if (room !== undefined) toMetal = Math.min(toMetal, room);
       if (a.charge < 0 && givesPairToMetal(a.z, a.charge, (counted.get(id) ?? []).filter((b) => isMetalAtom(b.other)).map((b) => b.order), nextToOnium(id))) toMetal = 0;
     }
-    out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic, own: s.own + s.metalOne });
+    out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic, hetero: s.hetero, own: s.own + s.metalOne });
   }
   return out;
 }
@@ -407,7 +403,7 @@ function chemSig(atoms: SigAtom[], bonds: SigBond[]): string {
   return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';') + '|' + geo.sort().join(';');
 }
 /** `spin`: d or t for a doublet or triplet (a singlet's 1 is every ordinary atom's too, so not told); `h`: its hydrogenCount, '' when not given. */
-interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; x: number; y: number; rad?: boolean }
+interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; x: number; y: number; rad?: boolean; enh?: Atom['enhStereo'] }
 interface SigBond { a: string; b: string; order: string; stereo: string; kind?: string }
 
 /** A short hash of a text (two FNV-1a 32-bit hashes), standing for it in the next round. */
@@ -430,7 +426,9 @@ function shortHash(t: string): string {
 const hasWay = (stereo: string, kind?: string): boolean => stereo === 'W' || stereo === 'H' || kind === 'dative';
 
 function refinedTypes(atoms: SigAtom[], bonds: SigBond[]): Map<string, string> {
-  let type = new Map(atoms.map((a) => [a.key, `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}${a.spin ? `^${a.spin}` : ''}${a.h ? `H${a.h}` : ''}`]));
+  // Include both group kind and membership in the strict and loose signatures.
+  const group = (e: Atom['enhStereo']) => !e ? '' : e.type === 'abs' ? ':abs' : `:${e.type}${e.group ?? 1}`;
+  let type = new Map(atoms.map((a) => [a.key, `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}${a.spin ? `^${a.spin}` : ''}${a.h ? `H${a.h}` : ''}${group(a.enh)}`]));
   const near = new Map<string, { to: string; mark: string }[]>(atoms.map((a) => [a.key, []]));
   // (with the smallest ring through each bond: rounds of neighbors alone can't tell some ring
   // systems apart, decalin from bicyclopentyl, whose atoms all have alike neighbors)
@@ -583,6 +581,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
         key: a.getAttribute('id') ?? '', type: cmlElementType({ z: z ?? 6, label: z === undefined ? type : null } as Atom),
         charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
         iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
+        enh: enhIn(a.getAttribute('mrvStereoGroup')),
         spin: SIG_SPIN[a.getAttribute('spinMultiplicity')?.trim() ?? ''] ?? '', h: a.getAttribute('hydrogenCount')?.trim() ?? '',
         x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
         // (a count left out, rather than one given in a form not read; and a spin or radical of any kind, a singlet's too)
@@ -715,6 +714,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     // and, for a file that left some out, without them)
     const sigAtoms = (withH: boolean) => atoms.map((a) => ({
       key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0,
+      enh: a.enhStereo,
       spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', rad: !!a.radical,
       h: withH && hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
     }));

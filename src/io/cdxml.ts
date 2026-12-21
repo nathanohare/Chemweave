@@ -1053,10 +1053,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const at = grid.rows[r]?.[c];
       if (at) addText(at.cell, t);
     }
-    // the size most of the text is set in becomes the table's own; runs keep any other size
+    // Resolve the table default before removing any run sizes. An override
+    // can account for most of the text in a table saved here.
+    const tagEl = kids(tbl).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_TAG);
+    const tag = parseTableTag(tagEl?.getAttribute('Value') ?? null);
     const sizes = new Map<number, number>();
     for (const row of grid.rows) for (const c of row) for (const r of c.cell.runs) if (r.size !== undefined && r.text.trim()) sizes.set(r.size, (sizes.get(r.size) ?? 0) + r.text.length);
-    const common = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? st.captionSize;
+    const common = tag ? tag.size ?? st.captionSize : [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? st.captionSize;
     const plain = (runs: TextRun[], size: number) => runs.map((r) => { if (r.size !== size) return r; const { size: _, ...rest } = r; return rest; });
     let table: NonNullable<Shape['table']> = {
       cols: grid.cols,
@@ -1069,8 +1072,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       lines: 'acs',
     };
     if (common !== st.captionSize) table.size = common;
-    const tagEl = kids(tbl).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_TAG);
-    const tag = parseTableTag(tagEl?.getAttribute('Value') ?? null);
     const cellBorders = grid.rows.map((row) => row.map((c) => c.borders));
     table = applyTableTag(table, tag, linesFromBorders(cellBorders), cellBorders);
     // with the tag, cells line up as their columns do unless they were set on their own
@@ -1864,8 +1865,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // with no group kept: its wedges and R/S are lost, as the label is read by its name)
         if (atom.group && smilesHasStereo(atom.group)) stereoNicknames.add(groupName ?? atom.label ?? text);
         else if (!atom.group && innerStereo) lostStereoNicknames.add(groupName ?? atom.label ?? text);
-        if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
+        if (hShown === null && !atom.group && (atom.z === 6 || (atom.z === 1 && (text === 'D' || text === 'T'))) && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
+          if (!atom.isotope) {
+            if (text === 'D') atom.isotope = 2;
+            else if (text === 'T') atom.isotope = 3;
+          }
           atom.label = null;
         }
       }

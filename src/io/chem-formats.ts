@@ -30,14 +30,14 @@ import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPag
 import type { DocStyle } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
-import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
+import { bondsByAtomIndex, molProgramLine, needsV3000, numberedRGroup, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
-import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
+import { rxnV2000Counts, rxnV3000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
 import { givenPairs } from '../chem/given-pairs';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { withoutDoctype } from './xml';
-import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
+import { CARBONYL_AS_DRAWN, isCarbonylLabel, isDiatomicLabel, kekuleForms, kekulize, labelGraph, labelGraphWithMass, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
@@ -75,7 +75,7 @@ export interface FAtom {
    * for a list of no elements, read as A (any atom).
    */
   list?: true | 'not' | 'empty';
-  /** A query atom with query properties (Marvin mrvQueryProps), read as a plain atom. */
+  /** A query atom with CTfile or Marvin query properties, read as a plain atom. */
   query?: true;
 }
 export type FStereo = 'wedge' | 'hash' | 'wavy';
@@ -118,6 +118,8 @@ export interface FMol {
   absAsFlags?: boolean;
   /** Atoms of this molecule the file gives no place, left out (review F554). */
   leftOut?: number;
+  /** Queries in the original connection table, before contracting abbreviations. */
+  sourceQueries?: QueryCounts;
 }
 export type FArrowKind = 'synthesis' | 'retro' | 'equilibrium' | 'resonance';
 export interface FScene {
@@ -307,6 +309,8 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     // the old charge column: 1 = +3, 2 = +2, 3 = +1, 4 = doublet radical, 5 = −1, 6 = −2, 7 = −3
     if (ccc >= 1 && ccc <= 7 && ccc !== 4) a.charge = 4 - ccc;
     if (ccc === 4) a.rad = 2;
+    // BIOVIA CTfile Formats, V2000 atom block: H count and stereo care are query fields.
+    if (parseInt(l.slice(42, 45), 10) > 0 || parseInt(l.slice(45, 48), 10) === 1) a.query = true;
     // the mass difference (columns 35 and 36: -3 to 4 from the most abundant isotope's mass number); any M  ISO line below
     // drops them all, as M  CHG does the charge column
     const dm = v2000LineMass(l);
@@ -360,12 +364,15 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       i++;
       continue;
     }
-    const pairs = (field: 'charge' | 'iso' | 'rad') => {
+    const pairs = (field: 'charge' | 'iso' | 'rad' | 'query') => {
       const n = parseInt(l.slice(6, 9), 10);
       for (let k = 0; k < n; k++) {
         const idx = parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1;
         const v = parseInt(l.slice(14 + k * 8, 17 + k * 8), 10);
-        if (atoms[idx] && Number.isFinite(v)) atoms[idx][field] = v;
+        if (!atoms[idx] || !Number.isFinite(v)) continue;
+        if (field === 'query') {
+          if (v) atoms[idx].query = true;
+        } else atoms[idx][field] = v;
       }
     };
     if (l.startsWith('M  CHG')) {
@@ -377,6 +384,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       for (const a of massDiff.splice(0)) delete a.iso;
       pairs('iso');
     } else if (l.startsWith('M  RAD')) pairs('rad');
+    else if (/^M  (SUB|UNS|RBC)/.test(l)) pairs('query');
     else if (l.startsWith('M  ALS')) {
       if (!alsSeen) { lists.clear(); alsSeen = true; }
       const n = Math.min(parseInt(l.slice(10, 13), 10) || 0, 20);
@@ -579,6 +587,8 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       const a: FAtom = { ...got, x: parseFloat(x) || 0, y: parseFloat(y) || 0 };
       const s = a.sym;
       const rest = aw.slice(6);
+      // V3000 query constraints are independent of VAL, the atom's stated valence.
+      if (rest.some((w) => /^(?:SUBST|UNSAT|RBCNT|HCOUNT|STBOX)=-?[1-9]\d*$/.test(w))) a.query = true;
       const chg = parseInt(v3Field(rest, 'CHG') ?? '', 10), mass = parseInt(v3Field(rest, 'MASS') ?? '', 10), rad = parseInt(v3Field(rest, 'RAD') ?? '', 10);
       const map = parseInt(aw[5] ?? '', 10);
       if (chg) a.charge = chg;
@@ -649,6 +659,12 @@ function withSup(mol: FMol, groups: SupGroup[]): FMol {
  * label, so a group spelling an element (Ts, Ac, Pr, Np) stays the group (F1-R01).
  */
 function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
+  // Keep the original counts for every consumer, including RXN paste and SD records.
+  // A contracted atom no longer exposes the lists and bonds inside its group.
+  if (groups.length && !mol.sourceQueries) {
+    const original = countQueries(mol, {});
+    if (Object.keys(original).length) mol.sourceQueries = original;
+  }
   const drop = new Set<number>();
   // (each atom put into a label: the label's atom, for a multicentre bond's ends)
   const headOf = new Map<number, number>();
@@ -684,7 +700,14 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     let ext = labelValence(crossing, false);
     let reading = labelAsWritten(g.label, ext, outside);
     const ownExt = labelValence(crossing);
-    if (ownExt !== ext && !(reading && sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near))) {
+    const mass = !ownExt && isDiatomicLabel(g.label) && g.atoms.length === 2 ? mol.atoms[head]?.iso : undefined;
+    if (mass) {
+      // A single mass on the label represents both atoms. Leave mixed isotopes drawn out.
+      if (g.atoms.some((k) => mol.atoms[k]?.iso !== mass)) continue;
+      ext = ownExt;
+      reading = labelGraphWithMass(g.label, mass, ext);
+      if (!reading) continue;
+    } else if (ownExt !== ext && !(reading && sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near))) {
       const own = labelAsWritten(g.label, ownExt, outside, true);
       if (own && sameAsLabel(g.label, own, mol, g.atoms, ownExt, crossing.length ? head : undefined, near)) { ext = ownExt; reading = own; }
     }
@@ -695,7 +718,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     if (!was || g.atoms.some((k) => !mol.atoms[k])) continue;
     // (a label written here with the drawn atom's own isotope or radical, a ¹⁸O OMe, has them on its
     // first atom, which the label's text doesn't say: matched without them, and given back below)
-    let carried: Pick<FAtom, 'iso' | 'rad'> = {};
+    let carried: Pick<FAtom, 'iso' | 'rad'> = mass ? { iso: mass } : {};
     if (reading && !sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near)) {
       if (!ours || !(was.iso || was.rad) || reading.atoms[0]?.iso) continue;
       const bare: FAtom = { ...was };
@@ -931,20 +954,26 @@ export function readRxnFile(text: string): FScene | null {
   const ours = /^.{6}Chemweav/.test(lines[head + 2] ?? '');
   const mols: FMol[] = [];
   if (lines[head].includes('V3000')) {
+    const counts = rxnV3000Counts(lines[head + 4] ?? '');
+    if (!counts) return null;
+    const remaining: Record<FRole, number> = { reactant: counts[0], product: counts[1], agent: counts[2] };
     let role: FRole | null = null;
-    for (let i = head + 1; i < lines.length; i++) {
+    for (let i = head + 5; i < lines.length; i++) {
       const w = v30Words(lines[i]);
       if (w === null) continue;
       const m = /^BEGIN (REACTANT|PRODUCT|AGENT)$/.exec(w);
       if (m) { role = m[1] === 'REACTANT' ? 'reactant' : m[1] === 'PRODUCT' ? 'product' : 'agent'; continue; }
       if (/^END (REACTANT|PRODUCT|AGENT)$/.test(w)) { role = null; continue; }
-      if (role && w === 'BEGIN CTAB') {
+      if (w === 'BEGIN CTAB') {
+        if (!role || !remaining[role]) return null;
+        remaining[role]--;
         const got = v3000At(lines, i, '', false, ours);
-        if (!got) return null;
+        if (!got || v30Words(lines[got.end - 1] ?? '') !== 'END CTAB') return null;
         mols.push({ ...got.mol, role });
         i = got.end - 1;
       }
     }
+    if (remaining.reactant || remaining.product || remaining.agent) return null;
   } else {
     const counts = rxnV2000Counts(lines[head + 4] ?? '');
     if (!counts) return null;
@@ -952,14 +981,15 @@ export function readRxnFile(text: string): FScene | null {
     let i = head + 5, k = 0;
     while (i < lines.length) {
       if (!lines[i].startsWith('$MOL')) { i++; continue; }
+      if (k >= nr + np + na) return null;
       const got = molAt(lines, i + 1);
       if (!got) return null;
       const role: FRole = k < nr ? 'reactant' : k < nr + np ? 'product' : 'agent';
-      if (k < nr + np + na) mols.push({ ...got.mol, role });
+      mols.push({ ...got.mol, role });
       k++;
       i = got.end;
     }
-    if (k < nr + np + na) return null;
+    if (k !== nr + np + na) return null;
   }
   // (every program's molecules are kept where they stand, as this program's are, unless the file
   // gives them no usable places: the maintainer, 2026-11-23, F7b Needs Owner 1)
@@ -1176,11 +1206,16 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     let reading = labelAsWritten(placeholder.sym, ext, outside);
     const ownExt = labelValence(crossing);
     const childIds0 = child.atoms.map((_, k) => k);
-    if (ownExt !== ext && !(reading && sameAsLabel(placeholder.sym, reading, child, childIds0, ext, crossing.length ? head : undefined, child.bonds))) {
+    const mass = !ownExt && isDiatomicLabel(placeholder.sym) && child.atoms.length === 2 && first.iso && child.atoms.every((a) => a.iso === first.iso) ? first.iso : undefined;
+    if (mass) {
+      ext = ownExt;
+      reading = labelGraphWithMass(placeholder.sym, mass, ext);
+    } else if (ownExt !== ext && !(reading && sameAsLabel(placeholder.sym, reading, child, childIds0, ext, crossing.length ? head : undefined, child.bonds))) {
       const own = labelAsWritten(placeholder.sym, ownExt, outside, true);
       if (own && sameAsLabel(placeholder.sym, own, child, childIds0, ownExt, crossing.length ? head : undefined, child.bonds)) { ext = ownExt; reading = own; }
     }
     if (reading && !child.leftOut && sameAsLabel(placeholder.sym, reading, child, child.atoms.map((_, k) => k), ext, crossing.length ? head : undefined, child.bonds)) {
+      if (mass) placeholder.iso = mass;
       // The label keeps the group's charge, less the charge already in its text.
       const net = child.atoms.reduce((t, a) => t + (a.charge ?? 0), 0);
       const own = reading.atoms.reduce((t, a) => t + a.charge, 0);
@@ -1543,6 +1578,7 @@ export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEm
 
 /** A molecule's atom lists and query bonds added to `into` (every reader's count goes through this one). */
 export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
+  if (m.sourceQueries) return addQueryCounts(into, m.sourceQueries);
   for (const a of m.atoms) {
     if (a.list === true) into.queryAtoms = (into.queryAtoms ?? 0) + 1;
     else if (a.list === 'not') into.queryNotLists = (into.queryNotLists ?? 0) + 1;
@@ -2190,7 +2226,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
     // (only beside an Abs structure, written as the absolute collection, is an and group one that the writer made)
     const mixed = m.atoms.some((a) => a.enh?.type === 'abs');
     for (const b of m.bonds) {
-      if ((b.stereo !== 'wedge' && b.stereo !== 'hash') || b.order !== 1) continue;
+      if (!hasWedge(b)) continue;
       const l = centres.get(top(b.a));
       if (l) l.push(b.a); else centres.set(top(b.a), [b.a]);
     }
@@ -2218,7 +2254,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
   // (only for a file's text: the chemistry engine writes 0 for every structure it makes, and a SMILES with @ is one enantiomer)
   const flag: ChiralFlag | null = absFlag(m) ? 'Absolute' : fromFile && !m.chiral && chiralPrefs.unflagged === 'absolute' ? 'Racemic' : null;
   if (!flag) return;
-  // (a wedge describes a centre only on a single bond: one read on a double bond, as a ChemDoodle file may have, is none)
+  // ChemDoodle can also put a wedge on a double bond, where it describes no centre.
   const wedged = new Set(m.bonds.filter((b) => wedgedCentre(m, b)).map((b) => top(b.a)));
   for (const p of wedged) {
     const atoms = members.get(p) ?? [];
@@ -2235,9 +2271,14 @@ function absFlag(m: FMol): boolean {
   return !!m.chiral && m.bonds.some((b) => wedgedCentre(m, b));
 }
 
-/** A wedge or hash on a single bond, its centre in no stereo group. */
+/** The orders on which a wedge carries stereo, as stereoSense reads them. */
+function hasWedge(b: FBond): boolean {
+  return (b.stereo === 'wedge' || b.stereo === 'hash') && (b.order === 1 || b.order === 1.5) && !b.dative && !b.hbond;
+}
+
+/** A wedged centre in no stereo group. */
 function wedgedCentre(m: FMol, b: FBond): boolean {
-  return (b.stereo === 'wedge' || b.stereo === 'hash') && b.order === 1 && !m.atoms[b.a]?.enh;
+  return hasWedge(b) && !m.atoms[b.a]?.enh;
 }
 
 // ---------------------------------------------------------------- drawing → scene
@@ -2327,7 +2368,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
       kind: r.shaftSpacing ? 'retro' : r.equilibrium ? 'equilibrium' : r.tailStyle === 'full' ? 'resonance' : 'synthesis' });
   }
   for (const it of items) {
-    if (it.caption === undefined || used.has(it.caption)) continue;
+    // MRV and KET have no visibility flag for these text boxes or plus signs.
+    if (it.caption === undefined || it.hidden || used.has(it.caption)) continue;
     const c = doc.captions.get(it.caption)!;
     const cx = (it.box.x1 + it.box.x2) / 2 / L, cy = -(it.box.y1 + it.box.y2) / 2 / L;
     if (it.plus) scene.pluses.push({ x: cx, y: cy });
@@ -2369,7 +2411,7 @@ function ctabOf(mols: FMol[]): [MAtom[], MBond[], CtabExtra] {
     const sums = bondSums(m.bonds);
     for (const [i, a] of m.atoms.entries()) {
       const z = a.label ? undefined : elementNumber(a.sym);
-      const rg = z === undefined ? /^R(\d+)$/.exec(a.sym) : null;
+      const rg = z === undefined ? numberedRGroup(a.sym) : null;
       const sym = z !== undefined ? a.sym : rg ? 'R#' : '*';
       // (hydrogens the drawing states, as the atom's valence: V2000 vvv, V3000 VAL=)
       const val = a.hCount !== undefined && z !== undefined ? a.hCount + Math.round(sums.get(i) ?? 0) : undefined;
@@ -2561,7 +2603,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
   const rAtom = groups.map(() => aid(extra++));
   const atomXml = (a: FAtom, i: number, ind: string, attach = '') => {
     const z = a.label ? undefined : elementNumber(a.sym);
-    const r = /^R(\d+)$/.exec(a.sym);
+    const r = numberedRGroup(a.sym);
     const el = z !== undefined ? a.sym : r || a.sym === 'R' ? 'R' : mrv ? 'R' : 'Du';
     // (a label kept as an alias: Marvin's mrvAlias; in CML the atom's label)
     const label = z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && !mrv ? `<label value="${att(a.sym)}"/>` : '';
@@ -2735,7 +2777,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
       type: 'molecule',
       atoms: m.atoms.map((a, i) => {
         const z = a.label ? undefined : elementNumber(a.sym);
-        const r = /^R(\d+)$/.exec(a.sym);
+        const r = numberedRGroup(a.sym);
         if (r && !a.charge && !a.iso && !a.rad && !a.map && !a.enh) return { type: 'rg-label', location: [+fx(a.x), +fx(a.y), 0], $refs: [`rg-${r[1]}`] };
         if (r) rLabels++;
         return {

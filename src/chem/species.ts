@@ -8,6 +8,7 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { atomCharge } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
@@ -552,11 +553,14 @@ function onlyMoved(doc: Doc, s: Memo): boolean {
 function arrowCaptions(doc: Doc, m: Measure): Set<number> {
   const out = new Set<number>();
   if (!doc.arrows.size) return out;
-  let items: Item[] | null = null;
+  let shown: Item[] | null = null, all: Item[] | null = null;
+  const held = figureHeld(doc).hidden.arrows;
   for (const r of doc.arrows.values()) {
     if (!isStepArrow(doc, r)) continue;
-    // one pass over the drawing for all the arrows
-    const t = arrowTexts(doc, m, r, items ??= schemeItems(doc, m));
+    // A hidden reaction's conditions still belong to its arrow when saving the drawing.
+    const items = isHidden(r) || held.has(r.id)
+      ? (all ??= schemeItems(doc, m, { keepHidden: true })) : (shown ??= schemeItems(doc, m));
+    const t = arrowTexts(doc, m, r, items);
     for (const c of [...t.above, ...t.below, ...t.results]) out.add(c.id);
   }
   return out;

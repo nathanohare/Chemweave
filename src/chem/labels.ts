@@ -2429,10 +2429,20 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
   return r;
 }
 
+/** A diatomic molecule written as a counted element, with no covalent bond outside it. */
+export function isDiatomicLabel(label: string): boolean {
+  return !NICKNAMES[label] && /^[NOPS]2$/.test(label);
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
+  if (!ext && isDiatomicLabel(label)) {
+    const atom = { z: elementNumber(label[0])!, charge: 0, aromatic: false, ...(mass ? { iso: mass } : {}) };
+    const order = label[0] === 'N' || label[0] === 'P' ? 3 : 2;
+    return { g: { atoms: [atom, { ...atom }], bonds: [{ a: 0, b: 1, order }] }, over: [] };
+  }
   if (!nick && (isGenericLabel(label) || isElementList(label))) r.g = { atoms: [{ z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [] };
   else if (!nick && ext === 0 && (items = groupItems(formulaGroups(tokenize(label)))) && items.length > 1 && 'tok' in items[0] && ALKALI.has(items[0].tok.text) && items[0].tok.count <= 1 && !items[0].tok.charge && !items.slice(1).every(isH)) {
     // a salt written as one label (NaBH4, KOtBu, LiAlH4): the metal cation and the anion, not bonded
@@ -2725,7 +2735,7 @@ const groupGraphs = new Map<string, MiniGraph>();
  * when it was contracted, whatever nicknames this session has), otherwise the label read as
  * text (see labelGraph). Null when it can't be read.
  */
-export function atomLabelGraph(a: { label?: string | null; group?: string }, ext = 1): MiniGraph | null {
+export function atomLabelGraph(a: { label?: string | null; group?: string; isotope?: number; z?: number }, ext = 1): MiniGraph | null {
   if (a.group) {
     let g = groupGraphs.get(a.group);
     if (!g) {
@@ -2735,6 +2745,9 @@ export function atomLabelGraph(a: { label?: string | null; group?: string }, ext
     }
     return g.atoms.length ? g : null;
   }
+  // A mass before a counted element belongs to each copy of that element.
+  if (!ext && a.label && a.isotope && isDiatomicLabel(a.label) && a.z === elementNumber(a.label[0]))
+    return labelGraphWithMass(a.label, a.isotope, ext);
   return a.label ? labelGraph(a.label, ext) : null;
 }
 

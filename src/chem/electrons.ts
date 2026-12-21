@@ -179,14 +179,20 @@ const MAX_LABEL_LIGANDS = 24;
 
 /**
  * Formula-style metal labels with their ligands written in (PdCl2, Pd(PPh3)4, RhCl(PPh3)3): the
- * metal and its ligands, or null when the label isn't one metal followed by ligands.
+ * metal and its ligands, or null when the label can't be split into them.
  */
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
-  const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
+  let text = label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, '');
+  // The drawing has already identified this as a metal label. Move a final metal
+  // ahead of its ligands so the same group parsing and count limits apply.
+  const last = /([A-Z][a-z]?)$/.exec(text);
+  if (last && last.index && leadingMetal(text) === null && leadingMetal(last[1]) !== null)
+    text = last[1] + text.slice(0, last.index);
+  const m = /^([A-Z][a-z]?)(.*)$/.exec(text);
   if (!m) return null;
-  const z = elementNumber(m[1]);
-  if (z === undefined) return null;
+  const z = leadingMetal(m[1]);
+  if (z === null) return null;
   const ligands: string[] = [];
   /** How many bonds to the metal each ligand makes (2 for a methylidene, CH₂; otherwise 1). */
   const orders: number[] = [];
