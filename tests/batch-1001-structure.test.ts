@@ -322,7 +322,9 @@ describe('pasting a copy with a stereo abbreviation says what opening it says (f
     setPasteFallback(doc, async () => cdxmlDrawing(text));
     let first = true;
     const got = await pasteDrawing(into, doc, () => ({ x: 0, y: 0 }), () => { if (first) { first = false; throw new Error('broken'); } });
-    expect('sel' in got && got.note).toMatch(/its CDXML copy was pasted instead\. .*“Xq” in this copy has stereochemistry/);
+    expect('sel' in got && got.note).toMatch(/its CDXML copy was pasted instead\.$/);
+    // (said once, after the note: the paste shows both)
+    expect('sel' in got && got.listNote).toMatch(/“Xq” in this copy has stereochemistry/);
   });
   it('notes on paste a copy abbreviation kept for another group than the person\'s own of that name', () => {
     // (no source needed: the note a paste gives) the copy's Xq is an ethyl, the person's own a propyl

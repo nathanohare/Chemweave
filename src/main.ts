@@ -1681,13 +1681,13 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (pick === 'cancel' || here.left()) return 'cancelled';
     const keep = pick === 'keep';
     const before = historyMark();
-    // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file says them)
-    const listNote = pastedElementListNote(got.doc);
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
     const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
-    const said = [done.note, listNote].filter(Boolean).join(' ');
+    // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file
+    // says them: those of the drawing pasted, the CDXML copy's when that went in instead)
+    const said = [done.note, done.listNote].filter(Boolean).join(' ');
     if (said) flash(said, 8000);
     editor.changed();
     await keepPasteInside();
