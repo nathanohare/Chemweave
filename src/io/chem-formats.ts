@@ -30,6 +30,7 @@ import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPag
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
+import { inCisRing } from '../chem/stereo-ring';
 import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
 // (first written here: the readers that import it from here still can)
 export { repeatsToWrite };
@@ -45,7 +46,7 @@ import { CARBONYL_AS_DRAWN, diatomicOrder, isCarbonylLabel, kekuleForms, kekuliz
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
-import { maxOf, minOf, pushAll } from './min-max';
+import { maxOf, minOf } from './min-max';
 import { atomCharge } from '../label-charge';
 
 // ---------------------------------------------------------------- the plain scene
@@ -222,32 +223,19 @@ const bondsByAtom = (bonds: readonly FBond[]): Map<number, number[]> => bondsByA
 /**
  * Is bond i in a ring of up to seven atoms? Such a ring has its double bond cis, so a crossed
  * (wavy) double bond there leaves no E or Z open and is written plain, not "either" (as
- * group-smiles.ts: from eight atoms, E or Z, (E)-cyclooctene). byAtom from bondsByAtom.
+ * drawnCisRing: from eight atoms, E or Z, (E)-cyclooctene). byAtom from bondsByAtom.
  */
 function inSmallRing(m: FMol, i: number, byAtom: Map<number, number[]>): boolean {
   const { a, b } = m.bonds[i];
-  const seen = new Set([b]);
-  let front = [b];
-  for (let depth = 1; depth < 7 && front.length; depth++) {
-    const next: number[] = [];
-    for (const x of front) {
-      for (const j of byAtom.get(x) ?? []) {
-        const e = m.bonds[j];
-        if (j === i || e.hbond || e.dative || e.order < 1) continue;
-        const o = e.a === x ? e.b : e.a;
-        // (not through a metal, as an η² alkene drawn with a bond from each carbon, nor a label for a group)
-        const at = m.atoms[o];
-        const z = at && !at.label ? elementNumber(at.sym) : undefined;
-        if (z === undefined || isMetal(z)) continue;
-        if (o === a) return true;
-        if (seen.has(o)) continue;
-        seen.add(o);
-        next.push(o);
-      }
-    }
-    front = next;
-  }
-  return false;
+  return inCisRing(a, b, (x) => (byAtom.get(x) ?? []).flatMap((j) => {
+    const e = m.bonds[j];
+    if (j === i || e.hbond || e.dative || e.order < 1) return [];
+    const o = e.a === x ? e.b : e.a;
+    // (not through a metal, as an η² alkene drawn with a bond from each carbon, nor a label for a group)
+    const at = m.atoms[o];
+    const z = at && !at.label ? elementNumber(at.sym) : undefined;
+    return z === undefined || isMetal(z) ? [] : [o];
+  }));
 }
 
 /** The indices of the bonds touching any of these atoms, each once, in order (byAtom from bondsByAtom). */
@@ -1305,8 +1293,10 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         if (f.order === 1 && (sv === 'W' || mdl === '1')) f.stereo = 'wedge';
         else if (f.order === 1 && (sv === 'H' || mdl === '6')) f.stereo = 'hash';
         else if (f.order === 1 && (sv === 'S' || mdl === '4')) f.stereo = 'wavy';
-        // (a crossed (either) double bond: MDL conventionValue 3, as Marvin writes it; coordinators #1078)
-        else if (f.order === 2 && mdl === '3') f.stereo = 'wavy';
+        // (a crossed (either) double bond: MDL conventionValue 3, as Marvin writes it; coordinators #1078;
+        // or S, as Chem4Word writes and reads its indeterminate bond of any order: Chem4Word Version3-2
+        // source, Chem4Word.Model2 Bond.StereoFromString)
+        else if (f.order === 2 && (mdl === '3' || sv === 'S')) f.stereo = 'wavy';
         bonds.push(f);
       }
     }
@@ -1440,11 +1430,14 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     for (const b of child.bonds) bonds.push({ ...b, a: indexOf(b.a), b: indexOf(b.b) });
   }
   // expanded superatom groups and other sub-groups keep their atoms in a molecule of their own
-  for (const s of kids(m, 'molecule')) {
-    const id = s.getAttribute('id') ?? '';
-    if (contracted.has(id)) continue;
+  // (in plain CML, molecules inside those too, however deep, in the file's order: a list of those
+  // still to read, not a call for each level. Marvin's hold a group's structure, read above)
+  const inside = kids(m, 'molecule').reverse();
+  for (let s = inside.pop(); s; s = inside.pop()) {
+    if (contracted.has(s.getAttribute('id') ?? '')) continue;
     addAtoms(s);
     addBonds(s);
+    if (!mrv) for (const deeper of kids(s, 'molecule').reverse()) inside.push(deeper);
   }
   // a superatom group shown expanded that names the parent's atoms (atomRefs) is put back as its label
   const expanded = mrv ? kids(m, 'molecule').filter((s) => s.getAttribute('role') === 'SuperatomSgroup' && s.getAttribute('atomRefs') && s.getAttribute('title'))
@@ -1608,15 +1601,9 @@ export function readCmlFile(text: string): FScene | null {
     // a molecule inside another is one of its parts (read with it)
     if (m.parentElement?.localName === 'molecule') continue;
     const mol = cmlMolecule(m, false);
-    // a molecule made of molecules (Chem4Word's way): its parts
+    // (one with no atom that has a place: those left out, its parts' too, are counted for the whole file)
     if (!mol.atoms.length) {
-      const parts = kids(m, 'molecule').map((part) => cmlMolecule(part, false));
-      // (atoms with no coordinates left out of a molecule that then holds none are still counted, for the whole file: the molecule's
-      // count holds its parts' too, and each part carries its own, so only the rest, the molecule's own atoms, is added here)
-      const own = (mol.leftOut ?? 0) - parts.reduce((t, p) => t + (p.leftOut ?? 0), 0);
-      if (own > 0) scene.leftOut = (scene.leftOut ?? 0) + own;
-      kids(m, 'molecule').forEach((part, i) => yDownOf.set(parts[i], c4wAt(part)));
-      pushAll(scene.mols, parts);
+      if (mol.leftOut) scene.leftOut = (scene.leftOut ?? 0) + mol.leftOut;
       continue;
     }
     yDownOf.set(mol, c4wAt(m));
