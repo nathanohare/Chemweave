@@ -1,0 +1,6 @@
+Fixed: Document: opening a document with a drawn table whose title holds a very long link no longer stalls, and a table saved with a damaged link, title or notes opens instead of failing.
+Fixed: Document: a link edited in Word in the notes under a drawn table is kept when a line of the notes holds a text box, and the text box stays in the document after the table instead of being lost; a text box in a title line is kept too.
+Fixed: Document: an RTF section or page break in the first cell of a table whose cells come before its row definition stays in the cell, and one before a later real table is still a break.
+Fixed: Copy and paste: very deeply nested web content keeps its words together across line breaks in the source, keeps its real line breaks and preformatted lines, and a break at the end of it still starts a new line.
+Fixed: SI Project: Save Word Snapshot with nothing changed no longer calls another project's snapshot up to date, and says to rename one of the project files when another one made the snapshot; two project files with a backslash in their names off Windows no longer share a snapshot name.
+Fixed: Files: Find Structure in Files names a password-protected file as having a password, and files an earlier version indexed as empty are searched again.

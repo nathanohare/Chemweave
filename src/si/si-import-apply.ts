@@ -22,7 +22,9 @@ import { citationMap, linkCitations, type ImportedReference } from './si-import-
 import type { ImportedCompound, ImportedGP, ImportPlan } from './si-import';
 import type { ImportedCover, ImportedFigure, ImportedSection } from './si-import-text';
 import { hrmsSpecies } from './checks';
+import { pastedMolfileQueries } from './live-si';
 import { sameFormula, type MolFacts } from './chem';
+import { trimEndNewlines } from '../text/space-runs';
 
 export const PRINT_FROM_FIELDS = 'fields';        // the program writes the text from the fields
 export const PRINT_AS_IMPORTED = 'as_imported';   // each compound's imported text, in its SI text field
@@ -143,7 +145,7 @@ async function write(project: SiProject, plan: ImportPlan, sourceName: string, o
   const gpIds = new Map<string, string>();
   const byCid = new Map<string, SiCompound>();
   const byObj = new Map<ImportedCompound, SiCompound>();
-  const fill = (comp: SiCompound, c: ImportedCompound): Promise<void> => fillCompound(project, comp, c, gpIds, mode, sourceName, opts, citer);
+  const fill = (comp: SiCompound, c: ImportedCompound): Promise<void> => fillCompound(project, comp, c, gpIds, mode, sourceName, opts, citer, result.notes);
   if (opts.sectionId) {
     const section = project.section(opts.sectionId);
     result.section_id = section.id;
@@ -157,7 +159,7 @@ async function write(project: SiProject, plan: ImportPlan, sourceName: string, o
     for (const c of compounds) {
       const target = existing.get(c.cid);
       if (target) {
-        result.merged[c.cid] = await mergeCompound(project, target, c, gpIds, mode, sourceName, opts, citer);
+        result.merged[c.cid] = await mergeCompound(project, target, c, gpIds, mode, sourceName, opts, citer, result.notes);
         byObj.set(c, target);
         if (!byCid.has(c.cid)) byCid.set(c.cid, target);
       } else {
@@ -276,7 +278,7 @@ async function writeSections(project: SiProject, plan: ImportPlan, result: Apply
     if (s.kind === 'general') {
       let text = await resolve(project, 'general', s, result, figureFor, citer);
       const old = await project.readFrontText('general');
-      if (old.trim()) text = old.replace(/\n+$/, '') + '\n\n' + text;
+      if (old.trim()) text = trimEndNewlines(old) + '\n\n' + text;
       else if (s.name && s.name.trim().toLowerCase() !== 'general information') {
         storeGeneralHeading(project.settings, s.name);
         await project.saveSettings();
@@ -372,7 +374,8 @@ async function resolve(project: SiProject, owner: SiSection | 'general', s: Impo
       out.push(fig.label ? `**${fig.label}.** ${caption}`.trim() : caption);
     }
   }
-  return out.join('\n').replace(/^\n+|\n+$/g, '');
+  // (line breaks at its ends taken off: a pattern ending in \n+$ is tried again from each break of a long run)
+  return trimEndNewlines(out.join('\n')).replace(/^\n+/, '');
 }
 
 /** The picture to store for a figure, or null. */
@@ -506,17 +509,37 @@ function valuesFor(c: ImportedCompound, citer: Citer): Json {
 /**
  * The imported structure (with its ChemDraw picture when `pictureFor` makes one). A typed HRMS
  * formula that the structure now gives is dropped (the structure gives it). Gives whether it was set.
+ * A molfile with an atom list ([C,N]) is a query with no formula, which the reader would narrow to
+ * its first element: it isn't stored, and `notes` says so (as Paste Structure and the Live Link refuse one).
  */
-async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCompound, opts: ApplyOptions): Promise<boolean> {
+async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCompound, opts: ApplyOptions, notes: string[]): Promise<boolean> {
   if (c.picture_pdf && c.use_structure && !c.structure) {
     // From a PDF: only the drawing, as the structure's picture (its formula, for the HRMS, is the typed one).
     await setStructureImage(project, comp, c.picture_pdf, c.picture_ext || '.pdf', null, '', 'user');
     return true;
   }
   if (!(c.structure && c.use_structure)) return false;
+  if (pastedMolfileQueries(c.structure).refused) {
+    // (only the molfile is refused: the drawing's picture, from the PDF or ChemDraw, is still kept as the structure's picture)
+    const pdf = c.picture_pdf ? [c.picture_pdf, c.picture_ext || '.pdf', null, ''] as const : null;
+    const picture = pdf ?? (opts.pictureFor && c.structure_picture ? await opts.pictureFor(c.structure_picture).catch(() => null) : null);
+    if (picture) await setStructureImage(project, comp, picture[0], picture[1], picture[2], picture[3], pdf ? 'user' : 'chemdraw');
+    notes.push(`${c.cid || compoundName(comp) || 'A compound'}: the structure has an atom list (such as [C,N]), which is a query and has no formula, so it was not imported${picture ? ' (its picture was)' : ''}. Draw it on the compound's page.`);
+    return !!picture;
+  }
   try {
     await project.setStructure(comp, c.structure);
-  } catch {
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    const who = c.cid || compoundName(comp) || 'A compound';
+    // (the molfile written, and only the compound's own file not saved after it: the structure is there)
+    const kept = project.hasStructure(comp) && (await project.readStructure(comp).catch(() => '')).trimEnd() === c.structure.trimEnd();
+    if (kept) {
+      notes.push(`${who}: the structure was imported, but the compound's details could not be saved with it (${why}). Check the compound's page.`);
+      return true;
+    }
+    // (said, so a compound made without its structure isn't taken for one made whole)
+    notes.push(`${who}: the structure could not be saved (${why}), so it was not imported. Draw or paste it on the compound's page.`);
     return false;
   }
   const picture = opts.pictureFor && c.structure_picture ? await opts.pictureFor(c.structure_picture).catch(() => null) : null;
@@ -549,7 +572,7 @@ async function setStructureImage(project: SiProject, comp: SiCompound, bytes: Ui
   await project.saveCompound(comp);
 }
 
-async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer): Promise<void> {
+async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, notes: string[]): Promise<void> {
   const linked = !!(c.gp_key && gpIds.has(c.gp_key));
   const values = valuesFor(c, citer);
   const v = valuesOf(comp);
@@ -562,7 +585,7 @@ async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCom
   await project.writeCompoundText(comp, 'procedure', citer.cite(procedureText(c, linked)));
   if (mode === PRINT_AS_IMPORTED) await project.writeCompoundText(comp, 'si_text', citer.cite(c.original));
   await writeNotes(project, comp, c, sourceName);
-  await setStructure(project, comp, c, opts);
+  await setStructure(project, comp, c, opts, notes);
 }
 
 /**
@@ -578,7 +601,7 @@ const partlyTyped = (def: FieldDef, value: unknown): boolean => {
 };
 
 /** Fill the existing compound's empty fields; the labels of those left as they were. */
-async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer): Promise<string[]> {
+async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, notes: string[]): Promise<string[]> {
   const kept: string[] = [];
   const values = valuesFor(c, citer);
   const added: string[] = [];
@@ -618,7 +641,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
   if ((c.structure || c.picture_pdf) && c.use_structure) {
     const image = isObj(v.structure) && String(v.structure.image_override ?? '');
     if (project.hasStructure(comp) || image) kept.push(ALL_FIELDS.get('structure')!.label);
-    else await setStructure(project, comp, c, opts);
+    else await setStructure(project, comp, c, opts, notes);
   }
   await writeNotes(project, comp, c, sourceName);
   return kept;
@@ -626,7 +649,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
 
 async function writeNotes(project: SiProject, comp: SiCompound, c: ImportedCompound, sourceName: string): Promise<void> {
   if (!c.unrecognised.length) return;
-  const old = project.compoundText(comp, 'notes').replace(/\s+$/, '');
+  const old = project.compoundText(comp, 'notes').trimEnd();
   const text = notesHeading(sourceName) + '\n' + c.unrecognised.join('\n');
   await project.writeCompoundText(comp, 'notes', old ? old + '\n\n' + text : text);
 }

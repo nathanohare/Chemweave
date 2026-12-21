@@ -10,7 +10,7 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, hrmsFormulaStyle, partText, type FieldDef } from './fields';
+import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, partText, reportNucleus, type FieldDef } from './fields';
 import { fieldKeys, fieldsOf, valuesOf, printedName, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, printedIonLabel } from './checks';
 import { ChemError, parseAdduct, type MolFacts } from './chem';
@@ -103,8 +103,13 @@ function insertAt(runs: Run[], index: number, t: string): Run[] {
   return [...runs.slice(0, at), but(r, { text: r.text.slice(0, cut) }), R(t), but(r, { text: r.text.slice(cut) }), ...runs.slice(at + 1)].filter((x) => x.text || x.ref);
 }
 
-// (the mass number may be typed with plain or superscript digits: "1H NMR" or "¹H NMR")
-const NMR_HEADER = /^\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?\s*\})?\s*NMR/;
+/**
+ * A peak report's heading: "1H NMR", "¹H NMR", "13 C NMR", "1H-NMR" (or with a dash, as Word
+ * types it: "1H–NMR"), "13C{1H} NMR", "13C{1H, 19F} NMR", "13C{H} NMR". The mass number
+ * may be typed with plain or superscript digits. The one pattern for printing a report and for the
+ * Live Link's check of its nucleus (live-si.ts), so the two read a heading alike.
+ */
+export const NMR_HEADING = /^\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s*[A-Z][a-z]?(?:\s*,\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s*[A-Z][a-z]?)*\s*\})?[\s\-‐‑–−]*NMR/;
 
 /** One peak report as a sentence, starting with its bold "¹H NMR". */
 export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string; field: string }): Run[] {
@@ -113,9 +118,9 @@ export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string;
   if (!plain(runs).trim()) return [];
   if (o.helpers) runs = formatNmr(runs, o.leave);
   const t = plain(runs);
-  const m = NMR_HEADER.exec(t);
+  const m = NMR_HEADING.exec(t);
   const label = partText(report.label).trim();
-  const link = o.nmrLink?.(partText(report.nucleus) || '1H') ?? null;
+  const link = o.nmrLink?.(reportNucleus(partText(report.nucleus)) || '1H') ?? null;
   if (m) {
     const end = m[0].length;
     runs = boldPrefix(runs, end);
@@ -140,7 +145,7 @@ export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null
   const foundText = partText(value.found);
   const found = parseNumber(foundText);
   const ion = partText(value.ionization).trim();
-  const adduct = partText(value.adduct).trim() || '[M+H]+';
+  const adduct = hrmsAdduct(value);
   // (the label printed may differ from the adduct, e.g. [M−Br]⁺ for a salt: SI Assistant SPEC §13f.3)
   const label = printedIonLabel(p.settings, facts, value);
   const at = (part: string): string => compoundSrc(c.id, 'hrms', part);

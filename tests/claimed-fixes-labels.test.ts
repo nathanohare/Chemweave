@@ -244,9 +244,11 @@ describe('molfile bullets of #296', () => {
     const doc = new Doc();
     doc.edit('e', () => { const fe = doc.addAtom(0, 0, 26); const co = doc.addAtom(14, 0, 6, { label: 'CO' }); doc.addBond(fe.id, co.id); });
     const mb = toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock;
-    // the bond block: Fe–C single and C≡O triple (a formyl would be C=O with an H on the C)
-    const bonds = mb.split('\n').filter((l) => /^\s*\d+\s+\d+\s+\d+\s+\d+$/.test(l)).map((l) => l.trim().split(/\s+/).map(Number));
-    expect(bonds.map((b) => b[2]).sort()).toEqual([1, 3]);
+    // the bond block: C≡O triple (a formyl would be C=O with an H on the C), and the C's bond to Fe
+    // a coordination bond, type 9, Fe←C⁻≡O⁺, as a drawn PPh3's is (review of the #1300 fix; it was
+    // written single, M–C≡O with a neutral O, which no reader takes)
+    const bonds = mb.split('\n').filter((l) => /^M  V30 \d+ \d+ \d+ \d+$/.test(l)).map((l) => l.slice(7).trim().split(/\s+/).map(Number));
+    expect(bonds.map((b) => b[1]).sort()).toEqual([3, 9]);
   });
 
   it('writes AlCl3–THF as an ate complex the chemistry engine reads', () => {

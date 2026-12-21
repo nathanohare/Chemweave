@@ -10,8 +10,8 @@ import { kid, kids, MAX_COORD } from './ooxml';
 /** One path: its Bézier points (the start, then two handles and a point for each segment), whether it is closed, and whether it may be filled. */
 export interface WordPath { pts: Vec[]; closed: boolean; filled: boolean }
 
-/** A shape's paths; `cut`: it had more paths or points than are read, so the first ones are kept and the rest left out. */
-export type WordPaths = WordPath[] & { cut?: boolean };
+/** A shape's paths; `cut`: it had more paths or points than are read, so a path was thinned (less detail) or the first ones are kept and the rest left out; `thinnedOnly`: thinned, with nothing left out. */
+export type WordPaths = WordPath[] & { cut?: boolean; thinnedOnly?: boolean };
 
 /** The lines and connectors Word draws with no fill (ECMA-376 Part 1, 20.1.10.56 ST_ShapeType). */
 export const WORD_LINE_PRST = /^(?:line|lineInv|straightConnector1|bentConnector[2-5]|curvedConnector[2-5])$/;
@@ -71,7 +71,7 @@ function num(v: string | null): number | null {
   return Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : null;
 }
 
-/** The most Bézier points one shape's paths are read to: past it the paths that fit are kept and the rest left out (`cut`), so a hostile file can't fill memory. */
+/** The most Bézier points one shape's paths are read to, so a hostile file can't fill memory: a path past it is thinned while there is room, and once there is little, the paths that fit are kept and the rest left out (`cut` either way). */
 export const MAX_PATH_POINTS = 100000;
 
 /** The most paths one shape is read to (each becomes a figure of its own): past it the first ones are kept. */
@@ -90,6 +90,8 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
   const out: WordPaths = [];
   // (set once a path or point past the limits is met: what was read before it is kept, with the rest left out)
   let cutOff = false;
+  // (set once a path past the limit is thinned: its whole outline kept with less detail, said as a cut is)
+  let thinned = false;
   // (the points of the paths done, for MAX_PATH_POINTS)
   let total = 0;
   for (const path of kids(kid(geom, 'pathLst'), 'path')) {
@@ -100,12 +102,26 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
     const sx = pw > 0 ? w / pw : 0, sy = ph > 0 ? h / ph : 0;
     const filled = path.getAttribute('fill') !== 'none';
     let cur: WordPath | null = null;
+    // (a path thinned as it is read: only each `stride`th segment's end is kept, joined by a straight edge, so its points stay evenly spread
+    // however long it is; `seen`, the segments read since the last end kept; `held`, the end of the last one read and not kept, kept at its end)
+    let stride = 1, seen = 0;
+    let held: Vec | null = null;
+    const keepHeld = () => { if (cur && held) lineTo(cur.pts, held); held = null; };
+    const steps = kids(path);
+    let at = 0;
+    // (whether the sub-path being read goes on to a close step before the next one begins)
+    const closesLater = (): boolean => {
+      for (let i = at; i < steps.length; i++) { if (steps[i].localName === 'close') return true; if (i > at && steps[i].localName === 'moveTo') return false; }
+      return false;
+    };
     const pt = (el: Element | undefined): Vec | null => {
       const x = num(el?.getAttribute('x') ?? null), y = num(el?.getAttribute('y') ?? null);
       return x === null || y === null ? null : { x: x * sx, y: y * sy };
     };
-    // (a path past the limit is cut at the end of the last whole segment that fits and left open, rather than left out)
-    const done = () => {
+    // (a path past the limit is cut at the end of the last whole segment that fits, closed if it was to be closed, rather than left out)
+    const done = (mid = false) => {
+      keepHeld();
+      stride = 1; seen = 0;
       if (cur && cur.pts.length >= 4) {
         if (out.length >= MAX_PATHS) cutOff = true;
         else {
@@ -114,14 +130,16 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
             cutOff = true;
             // (a start and three points to each segment)
             cur.pts.length = room >= 4 ? 1 + 3 * Math.floor((room - 1) / 3) : 0;
-            cur.closed = false;
+            // (one that was to be closed stays closed, the end of what is kept joined to its start by a straight edge, so a fill-only shape still shows; the cut can come before its close step is read)
+            cur.closed = cur.closed || (mid && closesLater());
           }
           if (cur.pts.length >= 4) { out.push(cur); total += cur.pts.length; }
         }
       }
       cur = null;
     };
-    for (const step of kids(path)) {
+    for (const [i, step] of steps.entries()) {
+      at = i;
       if (cutOff) break;
       const ps = kids(step, 'pt').map(pt);
       if (ps.some((p) => !p)) return null;
@@ -130,7 +148,11 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
       if (n === 'moveTo' && p[0]) { done(); cur = { pts: [p[0]], closed: false, filled }; continue; }
       if (!cur) continue;
       const c: WordPath = cur;
-      const last = c.pts[c.pts.length - 1];
+      // (the end of a segment read and not kept goes in before the path is closed: a close joins the outline's true last point to its start)
+      if (n === 'close') keepHeld();
+      // (where the path is: a thinned path's last end read and not kept, if any, not the last end kept)
+      const last = held ?? c.pts[c.pts.length - 1];
+      const before = c.pts.length;
       if (n === 'lnTo' && p[0]) lineTo(c.pts, p[0]);
       else if (n === 'cubicBezTo' && p.length === 3) c.pts.push(p[0], p[1], p[2]);
       else if (n === 'quadBezTo' && p.length === 2) {
@@ -171,16 +193,49 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         if (Math.hypot(first.x - end.x, first.y - end.y) > 1e-6) lineTo(c.pts, { ...first });
         c.closed = true;
         done();
+        continue;
       }
-      // (a path that is itself past the limit: cut there, and no more is read of it)
-      if (total + ((cur as WordPath | null)?.pts.length ?? 0) > MAX_PATH_POINTS) done();
+      // (a path being thinned: of the segments just read, only each stride-th's end is kept, the others' ends held till then)
+      if (stride > 1 && c.pts.length > before) {
+        const added = c.pts.splice(before);
+        for (let k = 2; k < added.length; k += 3) {
+          if (++seen >= stride) { lineTo(c.pts, added[k]); seen = 0; held = null; } else held = added[k];
+        }
+      }
+      // (a path that is itself past the limit: thinned, each other segment's end kept and joined by straight edges, and what is read of it
+      // after kept as sparsely, so its whole outline, and a fill's true shape, are kept with less detail, said as a cut is; thinned as often
+      // as it takes to fit the room left, with room kept for the held end and a close's edge, so it is never cut short at its end. With no
+      // room for two segments, it is left out and no more is read: a path of one segment is no outline, and a closed one would be a chord)
+      const room = MAX_PATH_POINTS - total - 6;
+      if (c.pts.length > room) {
+        if (room < 7) { cur = null; held = null; cutOff = true; continue; }
+        while (c.pts.length > room) { thin(c.pts); stride *= 2; }
+        seen = 0;
+        thinned = true;
+      }
     }
     done();
     if (cutOff) break;
   }
-  if (cutOff) out.cut = true;
+  if (cutOff || thinned) out.cut = true;
+  if (thinned && !cutOff) out.thinnedOnly = true;
   // (nothing left after a cut is no shape to draw, and said so by the caller, rather than not read)
   return out.length || cutOff ? out : null;
+}
+
+/**
+ * A path's points (a start, then three to each segment) with every other segment's end kept, the last always, each joined to the one
+ * before by a straight edge: about half as many points, the outline's whole run kept. In place.
+ */
+function thin(pts: Vec[]): void {
+  const segs = Math.floor((pts.length - 1) / 3);
+  const ends: Vec[] = [];
+  for (let j = 1; j < segs; j += 2) ends.push(pts[3 * j + 3]);
+  if (segs > 0 && segs % 2 === 1) ends.push(pts[3 * segs]);
+  const start = pts[0];
+  pts.length = 1;
+  pts[0] = start;
+  for (const e of ends) lineTo(pts, e);
 }
 
 /**
@@ -217,6 +272,7 @@ export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: 
   const all = group && (group.rot || group.flipH || group.flipV) ? (p: Vec) => inGroup(place(p)) : place;
   const out: WordPaths = paths.map((p) => ({ ...p, pts: p.pts.map(all) }));
   if (paths.cut) out.cut = true;
+  if (paths.thinnedOnly) out.thinnedOnly = true;
   // (points far off the shape, from a path whose own size is tiny or whose numbers are huge, leave it unread)
   const reach = MAX_REACH + Math.abs(w) + Math.abs(h);
   return out.every((p) => p.pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && Math.abs(q.x) <= reach && Math.abs(q.y) <= reach)) ? out : null;

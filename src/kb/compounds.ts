@@ -5,6 +5,8 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { GAS_TAG, readPressureAt, unitAfterNumber } from '../chem/bench';
+import { oneSpace } from '../text/space-runs';
+import { notAfter } from '../regex-behind';
 
 /** A value as its source gives it, with the source's short name. */
 export interface Sourced { text: string; source: string }
@@ -36,15 +38,24 @@ export function vpMmHg(text: string): number | null {
   return vpRead(text)?.mmHg ?? null;
 }
 
+/**
+ * A vapor pressure's number and unit (vpRead), never read from inside a longer number: the last 40
+ * digits of 1 and 40 zeros are no reading (notAfter: old WebKit can't read a lookbehind).
+ */
+// (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits and commas at most
+// 40, as a run of "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000)
+const VP_PATTERN = notAfter(/(\d[\d,]{0,39}(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i, /[\d,]/);
+
 /** vpMmHg's reading and where in the text (with any tolerance taken out) it was written. */
 function vpRead(text: string): { mmHg: number; at: number; text: string } | null {
-  const t = text.replace(TOLERANCE, '');
-  // (an exponent's minus may be the true minus, "1.2e−3 mm Hg")
-  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(t);
+  // (runs of spaces read as one: TOLERANCE and VP_PATTERN would retry from each space of a long run)
+  const t = oneSpace(text).replace(TOLERANCE, '');
+  const m = VP_PATTERN.exec(t);
   if (!m) return null;
   const s = m[1].replace(/,/g, '').replace(/\s/g, '').replace('−', '-');
   const sci = /^([\d.]+)[xX×]10\^?([-+−]?\d+)$/.exec(s);
-  const v = sci ? Number(sci[1]) * 10 ** Number(sci[2].replace('−', '-')) : Number(s);
+  // (as one number, 5e-324: worked out as 5 * 10 ** -324 the power of ten is too small to hold and gives 0)
+  const v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
   const u = m[2].toLowerCase().replace(/\s/g, '');
   const f = u === 'mmhg' || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'mpa' ? (m[2] === 'mPa' ? 0.00000750062 : 7500.62) : u === 'atm' ? 760 : u === 'bar' ? 750.062 : 51.7149;
   return Number.isFinite(v) ? { mmHg: v * f, at: m.index, text: t } : null;
@@ -216,7 +227,8 @@ const DENSITY_LABEL = /^(?:density|specific gravity|sp\.? ?gr\.?|relative densit
  * "will sink" remark, and a flash point's closed cup (the usual test) don't count.
  */
 function saysMore(t: string, start: number, end: number, o: { density?: boolean; flash?: boolean; sameC?: number | null } = {}): boolean {
-  let rest = (t.slice(0, start) + ' ' + t.slice(end)).replace(SOURCE_TAG, ' ');
+  // (runs of spaces read as one: ROOM_TEMP would try every split of a run, taking seconds at thousands of spaces)
+  let rest = oneSpace(t.slice(0, start) + ' ' + t.slice(end)).replace(SOURCE_TAG, ' ');
   const same = o.sameC;
   if (typeof same === 'number') {
     rest = rest.replace(ANY_TEMP, (all, n: string, c?: string, d?: string, k?: string) => {
@@ -333,7 +345,14 @@ export function densityCell(text: string | undefined): ValueNote | null {
     const after = t.slice(at + m[1].length);
     // a number that is part of a name ("4-Aminophenol"), of another quantity (kJ/mol, ml/g, %, ×10³), or a temperature
     if (/^-?[A-Za-z]/.test(after) && !m[3]) continue;
-    if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || /^,\d{3}/.test(after)) continue;
+    if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || (/^,\d{3}/.test(after) && !(m[1].includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(after)))) continue;
+    // a decimal comma ("1,25 g/mL"): a comma and one or two digits, not a group of thousands; a comma after a number
+    // that has a decimal point is a separator only when a temperature follows it, "1.25,20 °C", not "1.5,3.0 g/mL" or
+    // "1.0,5%" (outside review of PR #1250)
+    const commaFirst = (rest: string, num: string) => /^,\d{1,2}(?!\d)/.test(rest) && !(num.includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(rest));
+    if (commaFirst(after, m[1])) continue;
+    // (nor a range whose upper bound has one, "1–1,25 g/mL": not 1)
+    if (m[2] !== undefined && commaFirst(t.slice(end), m[2])) continue;
     const start = Math.max(t.lastIndexOf(';', at), t.lastIndexOf('.', at - 2) > 0 && /\.\s[A-Z]/.test(t.slice(t.lastIndexOf('.', at - 2), t.lastIndexOf('.', at - 2) + 3)) ? t.lastIndexOf('.', at - 2) : -1) + 1;
     const segEnd = t.indexOf(';', end) < 0 ? t.length : t.indexOf(';', end);
     const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = t.slice(start, segEnd).toLowerCase();

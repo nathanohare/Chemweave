@@ -2,10 +2,48 @@
 // pair: the atom that gives it keeps the hydrogens it has as a free molecule. Used for text boxes
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
-import { hasImplicitH, implicitHydrogens, isMetal, lowestValence } from './elements';
+import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, metalFormula } from './elements';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
+
+/**
+ * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
+ * NH3 on Pt)? One rule for the molfile writer, CDXML files, the label's tooltip and Contract, so they
+ * agree. Its other bonds count by bond order (the NH of C=NH on a metal is an imine's N giving its
+ * pair). Not a label with a + charge of its own, NH3 with a + on Al−: its pair already makes the
+ * bond, the charge-separated form of the adduct, an ordinary bond (outside review of PR #1232). Nor
+ * an N2 or O2 label with a − charge and no group, a superoxo M–O–O⁻: the O–O chain the charge goes
+ * on, joined by an ordinary bond, not dinitrogen or dioxygen giving a pair (outside review of PR #1318). In a
+ * file (`files`), not a line drawn with a wedge, hash or wavy line either, which is written as drawn
+ * (a coordination bond goes from its donor and has no stereo of its own), except a CO's: M–C≡O as an
+ * ordinary bond is a file no reader takes. `look`: the bond as the file writes it (a chair drawn flat).
+ */
+export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boolean; look?: Bond } = {}): boolean {
+  if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
+  if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
+  if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
+  const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
+    .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + o.order, 0);
+  return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+}
+
+/**
+ * Lines from a label's first atom to a metal that take none of the donor's valence: a drawn dative
+ * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file).
+ */
+export function headDonations(doc: Doc, a: Atom): Set<number> {
+  const out = new Set<number>();
+  if (!a.label) return out;
+  for (const id of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(id)!;
+    const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
+  }
+  return out;
+}
 
 /**
  * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
@@ -22,11 +60,12 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
  * acyl's carbon has one, so it is not carbon monoxide).
  */
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
-const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
+export const LONE_PAIR: ReadonlySet<number> = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
 export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
+  if (!NICKNAMES[body]) body = metalFormula(body);
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
   const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
   const starts = tokenStarts(g, body);
@@ -98,6 +137,15 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   const dative = (b: { a: number; b: number }) => (given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a));
   if (opts.files) {
     d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
+    if (body === '(RhCl(COD))2' && !NICKNAMES[body]) {
+      const rh = d.atoms.flatMap((a, i) => a.z === 45 ? [i] : []);
+      const cl = d.atoms.flatMap((a, i) => a.z === 17 ? [i] : []);
+      if (rh.length === 2 && cl.length === 2) {
+        for (const i of cl) for (const m of rh) {
+          if (!d.bonds.some((b) => (b.a === i && b.b === m) || (b.a === m && b.b === i))) d.bonds.push({ a: i, b: m, order: 9 });
+        }
+      }
+    }
     // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the
     // label joins it once: the file gets a coordination bond from its other donor atoms too (no
     // hydrogens change: a lone pair given takes none); review of PR #1083. Which atoms, as the
@@ -151,7 +199,10 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     return { atoms: part.map((x) => ({ ...d.atoms[x] })), bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) };
   }
 
-  /** A ligand's atoms off the metal, from atom `i`. */
+  /**
+   * A ligand's atoms off the metal, from atom `i`; for a ligand whose name stands for molecules
+   * written apart (dppf: [Fe+2] and its two Cp⁻ rings), all of them, so both of its P are found.
+   */
   function ligandPart(i: number): number[] {
     const part = [i];
     for (let k = 0; k < part.length; k++) {
@@ -161,10 +212,86 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
         if (!metal(n) && !part.includes(n)) part.push(n);
       }
     }
+    const whole = dottedLigand(i);
+    if (whole) for (const x of whole) if (!part.includes(x)) part.push(x);
     return part;
+  }
+
+  /** The atoms of the written L ligand with molecules apart (dppf) that atom `i` is in, or null. */
+  function dottedLigand(i: number): number[] | null {
+    if (!starts) return null;
+    const firsts = [...starts.keys()].sort((p, q) => p - q);
+    let from = -1;
+    for (const f of firsts) if (f <= i) from = f;
+    if (from < 0) return null;
+    const t = starts.get(from)!;
+    const smiles = t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) ? NICKNAMES[t.text] : undefined;
+    if (!smiles?.includes('.')) return null;
+    const n = parseSmiles(smiles).atoms.length;
+    if (from + n > g.atoms.length) return null;
+    return Array.from({ length: n }, (_, k) => from + k);
   }
 }
 
+
+/**
+ * A metal formula as drawn (Species.drawn): each neutral ligand's lone pairs given to its metal kept
+ * as coordination bonds, from the atoms its drawing bonds to a metal (givenPairs with files, as a
+ * label's file has them: one N of pyrazine, both P and the N of a PNP pincer). A π ligand's bond
+ * (cod, nbd, dba: a bond from one atom would misstate it; only carbon monoxide's C is a lone-pair
+ * donor) is left out, so it is drawn free beside the metal, as before. Undefined, so the formula is
+ * drawn as its salt and free ligands, when nothing is left bonded or a ligand holds a metal of its
+ * own written apart (dppf's iron, which would be left as a lone ion). `ext`: as for givenPairs, a
+ * label's bond orders to the structure (Expand Label).
+ */
+export function drawnComplex(g: MiniGraph, body: string, ext = 0): MiniGraph | undefined {
+  const d = givenPairs(g, body, { files: true, ext });
+  if (!d) return undefined;
+  const metal = (i: number) => isMetal(d.atoms[i].z) && !d.atoms[i].dummy;
+  // each ligand's atoms: joined without passing a metal
+  const part = d.atoms.map((_, i) => i);
+  const find = (i: number): number => (part[i] === i ? i : (part[i] = find(part[i])));
+  for (const b of d.bonds) if (b.order !== 9 && !metal(b.a) && !metal(b.b)) part[find(b.a)] = find(b.b);
+  const names = new Map<string, string>();
+  for (const t of tokenize(body)) if (t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]) names.set(groupFormula(parseSmiles(NICKNAMES[t.text]), 0), t.text);
+  const sideOn = new Set<number>();
+  for (const b of d.bonds) {
+    if (b.order !== 9 || sideOn.has(find(b.a))) continue;
+    const atoms = d.atoms.map((_, i) => i).filter((i) => !metal(i) && find(i) === find(b.a));
+    const at = new Map(atoms.map((x, k) => [x, k]));
+    const name = names.get(groupFormula({ atoms: atoms.map((x) => d.atoms[x]), bonds: d.bonds.filter((e) => e.order !== 9 && at.has(e.a) && at.has(e.b)).map((e) => ({ ...e, a: at.get(e.a)!, b: at.get(e.b)! })) }, 0));
+    if (name && (ALKENE_LIGANDS.has(name) || ligandBonding(name)?.pi)) sideOn.add(find(b.a));
+  }
+  // (and any other bond from a carbon that isn't carbon monoxide's)
+  d.bonds = d.bonds.filter((b) => b.order !== 9 || (!sideOn.has(find(b.a)) && (LONE_PAIR.has(d.atoms[b.a].z) || (d.atoms[b.a].z === 6 && d.atoms[b.a].charge === -1))));
+  if (!d.bonds.some((b) => b.order === 9)) return undefined;
+  const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
+  // (a metal a ligand's name holds written apart, dppf's Fe²⁺ between its two Cp⁻ rings, as the engine
+  // has ferrocene, may stay unbonded: the ligand is bonded by both its P, givenPairs' chelate pass)
+  // (counted through the parentheses as tokenStarts reads them, so Pd(dppf)2 holds two Fe)
+  const counts: Map<number, number>[] = [new Map()];
+  const add = (into: Map<number, number>, z: number, n: number) => into.set(z, (into.get(z) ?? 0) + n);
+  for (const t of tokenize(body)) {
+    if (t.kind === 'other' && t.text === '(') { counts.push(new Map()); continue; }
+    if (t.kind === 'other' && t.text === ')' && counts.length > 1) {
+      const inner = counts.pop()!;
+      for (const [z, n] of inner) add(counts[counts.length - 1], z, n * (t.explicit ? t.count : 1));
+      continue;
+    }
+    const smi = t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) ? NICKNAMES[t.text] : undefined;
+    if (!smi?.includes('.')) continue;
+    for (const a of parseSmiles(smi).atoms) if (isMetal(a.z)) add(counts[counts.length - 1], a.z, Math.max(1, t.count));
+  }
+  while (counts.length > 1) { const inner = counts.pop()!; for (const [z, n] of inner) add(counts[counts.length - 1], z, n); }
+  const ownMetals = counts[0];
+  const loose = d.atoms.map((_, i) => i).filter((i) => metal(i) && !bonded.has(i)).filter((i) => {
+    const n = ownMetals.get(d.atoms[i].z) ?? 0;
+    if (n > 0) { ownMetals.set(d.atoms[i].z, n - 1); return false; }
+    return true;
+  });
+  if (loose.length && d.atoms.filter((_, i) => metal(i)).length > 1) return undefined;
+  return d;
+}
 
 /**
  * The written part (an element or an abbreviation) whose first atom each atom of a formula's graph is, when

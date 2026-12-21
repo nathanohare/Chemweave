@@ -19,8 +19,8 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
-import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, labelDonates, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
+import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
+import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -182,6 +182,7 @@ const MAX_LABEL_LIGANDS = 24;
  * metal and its ligands, or null when the label isn't one metal followed by ligands.
  */
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
+  if (!NICKNAMES[label]) label = metalFormula(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;
@@ -212,13 +213,16 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
         const d = /^\d*/.exec(rest.slice(known.length))![0];
         [name, n, used] = [known, Number(d || 1), known.length + d.length];
       } else if (HYDRIDE_HEADS.has(t[3])) {
-        const h = /^H(?![a-z])\d*/.exec(rest.slice(t[0].length));
+        const h = /^H(?![a-z])(\d*)/.exec(rest.slice(t[0].length));
+        // (a count of 0, as in PdOH0, is no formula: not read, as PdCl0 isn't)
+        if (h && h[1] && !(Number(h[1]) >= 1)) return null;
         if (h) [name, n, used] = [t[0] + h[0], 1, t[0].length + h[0].length];
       }
     }
     // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
-    // than one entry each for a typed count of millions)
-    if (!Number.isSafeInteger(n) || ligands.length + n > MAX_LABEL_LIGANDS) return null;
+    // than one entry each for a typed count of millions; a count of 0, as in PdCl0, is no formula either,
+    // as a formula is read elsewhere, and isn't taken as the ligand left out)
+    if (!Number.isSafeInteger(n) || n < 1 || ligands.length + n > MAX_LABEL_LIGANDS) return null;
     for (let k = 0; k < n; k++) { ligands.push(name); orders.push(order); }
     rest = rest.slice(used);
   }
@@ -240,6 +244,7 @@ const LONE_PAIR_HEADS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  * methylidyne (X₃), as Green classes them. Null when no more than the first atom is read.
  */
 function chainGroupAt(text: string): { name: string; order: number } | null {
+  // (a count of 0 in the group, as in PdCH0 or PdOMe0, is no formula: null, and the label is not read for it)
   const two = text.slice(0, 2);
   const head = /^[A-Z][a-z]$/.test(two) && HYDRIDE_HEADS.has(two) ? two : text[0];
   if (!HYDRIDE_HEADS.has(head)) return null;
@@ -258,6 +263,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (/^[HDT](?![a-z])/.test(at)) {
       const d = digits(pos + 1), n = Number(d || 1);
       if (n > free) break;
+      if (n < 1) return null;
       free -= n; pos += 1 + d.length;
       continue;
     }
@@ -265,6 +271,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (hal && (current === 'C' || current === 'Si' || current === 'Ge')) {
       const d = digits(pos + hal[0].length), n = Number(d || 1);
       if (n > free) break;
+      if (n < 1) return null;
       free -= n; pos += hal[0].length + d.length;
       continue;
     }
@@ -272,6 +279,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (nick) {
       const d = digits(pos + nick.length), n = Number(d || 1);
       if (n > free) break;
+      if (n < 1) return null;
       free -= n; pos += nick.length + d.length;
       continue;
     }
@@ -279,6 +287,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (c) {
       // (a chain of n carbons, CnH2n+1 when filled: OCH3, OC2H5, CH2CH3)
       const n = Number(c[1] || 1);
+      if (n < 1) return null;
       free = 2 * n + 1; pos += c[0].length; onHead = false; current = 'C';
       continue;
     }
@@ -410,6 +419,35 @@ function carbonX(label: string): boolean {
 }
 
 /**
+ * Count the electrons of every metal in the structures among `atoms`, a salt's atoms with their grouped
+ * counterions: each structure that has a metal, once, in order, whichever structure's atom comes first (a
+ * bromide drawn before its metal complex is not the one counted; outside review of PR #1250).
+ */
+export function countSaltElectrons(doc: Doc, atoms: Iterable<number>): MetalCount[] {
+  const list = [...atoms];
+  // (the structures among the atoms, each once: a bare metal ion has counterions when there is more than one)
+  const seen = new Set<number>();
+  let structures = 0;
+  for (const id of list) {
+    if (seen.has(id)) continue;
+    structures++;
+    for (const x of doc.fragmentOf(id)) seen.add(x);
+  }
+  const done = new Set<number>();
+  const out: MetalCount[] = [];
+  for (const id of list) {
+    if (done.has(id)) continue;
+    const frag = doc.fragmentOf(id);
+    for (const x of frag) done.add(x);
+    // (only a d-block metal: no d0 line for the Na+ of a sodium salt, nor 18 electrons for the aluminum of [AlCl4]-, and one with
+    // ligands, as the selected-complex count reads, or a bare ion that has counterions, Fe2+ with two Cl-, which is the complex-like
+    // part of its salt; outside review of PR #1269)
+    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1)));
+  }
+  return out;
+}
+
+/**
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
  */
@@ -473,12 +511,18 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const a = doc.atoms.get(m)!;
     let z = a.z;
     if (a.label) {
-      const parts = metalLabelParts(a.label);
+      // (only a label that starts with a metal: ClPd or ClAlEt2 is the metal written last, below, not a
+      // chlorine with a Pd or Al ligand; outside review of PR #1318)
+      const read = metalLabelParts(a.label);
+      const parts = read && isMetal(read.z) ? read : null;
       if (parts) z = parts.z;
       else {
         // a label that can't be read for its ligands but starts with a metal ([Pd], Pd-X) is counted
         // from its drawn bonds, with a note saying so; one that names no metal (M, [M], MLn) is left out
-        const lead = leadingMetal(a.label);
+        // (or written with the metal last, Me2Al or Et2AlCl: the metal it is bonded by, as isMetalAtom and
+        // the molfile writer read it)
+        const head = NICKNAMES[a.label] ? undefined : labelGraph(a.label, 1)?.atoms[0];
+        const lead = leadingMetal(a.label) ?? (head && !head.dummy && isMetal(head.z) ? head.z : null);
         if (lead === null) continue;
         z = lead;
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands.`);

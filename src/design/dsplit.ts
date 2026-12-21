@@ -272,7 +272,8 @@ export function fromDSplitPreset(id: string): MoSpec | null {
  * The diagram with its choices changed, as one change. Only a new geometry draws the levels again
  * (with the titles that are still automatic). A new ion sets the d count (when it is a d-block
  * ion whose count is 0 to 10, and no count is given too), the free ion's level name (3d, 4d or 5d,
- * while it is still one of those) and the first title (while it is still the automatic one), and
+ * while it is still one of those), the first title (while it is still the automatic one) and a
+ * sample complex's formula as the middle title (back to the geometry's name), and
  * fills the levels again; dragged, renamed and added levels stay. A new d count or a spin (even
  * the one already chosen) fills the levels that are there again, where they now are; the rest
  * only changes the style. Text that is no ion is kept as typed.
@@ -298,6 +299,8 @@ export function setDSplit(spec: MoSpec, patch: Partial<DSplit>): MoSpec {
   next.d = Math.max(0, Math.min(10, Math.round(next.d)));
   const titles: MoSpec['titles'] = [...spec.titles];
   if (next.ion !== was.ion && titles[0] === `${was.ion} free ion`) titles[0] = `${next.ion} free ion`;
+  // a sample complex's formula (still the automatic title) names its own metal: another ion gives the geometry's name instead
+  if (next.ion !== was.ion && DSPLIT_PRESETS.some((p) => p.title === titles[1] && p.ion !== next.ion)) titles[1] = dGeometry(next.geometry).name;
   if (next.geometry !== was.geometry) {
     const made = fromDSplit(next, freeIon(spec)?.label || '3d');
     if (titles[1] === dGeometry(was.geometry).name || DSPLIT_PRESETS.some((p) => p.title === titles[1])) titles[1] = made.titles[1];

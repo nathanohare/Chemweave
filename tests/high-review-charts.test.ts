@@ -104,10 +104,11 @@ describe('the chart pane', () => {
     expect(p.now!.chart.kind).toBe('column');
     expect(p.commits).toHaveLength(1);
     const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
-    for (const head of ['function undo(): void {', 'function redo(): void {']) {
-      const at = main.indexOf(head);
-      expect(main.slice(at, main.indexOf('\n}\n', at)).split('\n').slice(0, 5).join('\n')).toContain('flushChartPaneNow();');
-    }
+    // (Undo through settlePendingEdits, which saves the chart pane's change first, whatever is in front)
+    const first = (head: string) => { const at = main.indexOf(head); return main.slice(at, main.indexOf('\n}\n', at)).split('\n').slice(0, 5).join('\n'); };
+    expect(first('function redo(): void {')).toContain('flushChartPaneNow();');
+    expect(first('function undo(): void {')).toContain('settlePendingEdits(');
+    expect(first('function settlePendingEdits(').split('\n')[1].trim()).toBe('flushChartPaneNow();');
   });
 
   it('Copy with a whole column selected copies only the rows in use', async () => {

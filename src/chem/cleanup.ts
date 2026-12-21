@@ -17,7 +17,7 @@ import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, puckeredSixRing, shapedRingIn, sheetView, wavyFromShape } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
-import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
+import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, notCovalent, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength, lonePairBent } from './chemgeom';
 import { SYMBOLS } from './elements';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
@@ -237,16 +237,6 @@ function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: C
 }
 
 /**
- * A test for whether a bond is in a ring (its two atoms joined some other way too), the ring bonds
- * found once for the whole drawing on first use (ringBondIds) rather than by a search through the
- * drawing for each bond asked about.
- */
-export function ringBondTest(doc: Doc): (b: Bond) => boolean {
-  let rings: Set<number> | null = null;
-  return (b) => (rings ??= ringBondIds(doc)).has(b.id);
-}
-
-/**
  * A bond as a mirror image that means the same molecule draws it: a stereo bond turned over, any
  * other bond as it is (mirrorRule, stereo.ts). Flip Keeping Configuration, Orient Like, Clean
  * Up's flipped layouts, Turn in 3-D and templates placed mirrored all use it; for many bonds of
@@ -336,7 +326,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     // (the stand-in has no depths: a double bond whose E or Z the depths give, seen edge-on or
     // beside the chair or boat, is read here, from the drawing, and kept so; review of #795)
     const ids = [...f], index = new Map(ids.map((id, i) => [id, i]));
-    const given = new Map(doubleBondReadings(doc, ids, index, neighbourIndexes(doc, ids, index), ids.map((id) => doc.atoms.get(id)!))
+    const given = new Map(doubleBondReadings(doc, ids, index, covalentIndexes(doc, ids, index), ids.map((id) => doc.atoms.get(id)!))
       .filter((r) => r.deep).map((r) => [r.bid, r.was]));
     return cleanUpOptions(copy, f, seeds, false, given).map((o) => ({ ...o, ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
   }
@@ -501,6 +491,21 @@ function neighbourIndexes(doc: Doc, ids: number[], index: Map<number, number>): 
 }
 
 /**
+ * Each atom's neighbours by its bonds that hold the molecule together, by index in `ids`: no hydrogen,
+ * ionic or partial bond, so none of them closes a ring across a double bond or counts as one of its
+ * groups for E and Z. A dative bond does: it is a two-electron bond, and one to a metal closes a
+ * chelate ring (acac on copper; IUPAC Red Book 2005, IR-9.2.3).
+ */
+function covalentIndexes(doc: Doc, ids: number[], index: Map<number, number>): number[][] {
+  return ids.map((id) => (doc.adj.get(id) ?? []).flatMap((bid) => {
+    const b = doc.bonds.get(bid)!;
+    if (notCovalent(b)) return [];
+    const j = index.get(b.a1 === id ? b.a2 : b.a1);
+    return j === undefined ? [] : [j];
+  }));
+}
+
+/**
  * Whether the neighbours ri (of i) and rj (of j) are on the same side of the bond i–j in the page:
  * 1 cis, −1 trans, 0 can't tell (either within a twentieth of the bond's length of its line). Worked
  * out along the bond's direction, not by the squared length, which runs out of range on a very
@@ -516,7 +521,8 @@ function sideSense(i: number, j: number, ri: number, rj: number, pos: Vec[]): nu
 }
 
 /**
- * The double bonds among `ids` that can be cis or trans (one or two other neighbours at each end),
+ * The double bonds among `ids` that can be cis or trans (one or two other neighbours at each end, in
+ * `nbr`: covalentIndexes, so a hydrogen-bonded partner is not one of its groups),
  * each with which way round it is drawn (`was`: 1 cis, −1 trans, 0 not told, for the
  * lowest-numbered neighbour at each end), read as the molfile for the chemistry engine reads it
  * (keepDepthDoubles): from the atoms' depths (x, y and depth) where the picture can't tell (the
@@ -576,15 +582,37 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     if (nbr[i].length <= 4) return nbr[i];
     return (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return outsideValence(b) ? undefined : index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined);
   });
+  // (the sides of a double bond, the rings through it and its groups, by the bonds that hold the
+  // molecule together: a hydrogen, ionic or partial bond drawn across it closes no ring, so an alkene
+  // with such a bond from one end's group to the other's is still put right by mirroring; a dative
+  // bond closes one, a chelate ring)
+  const cov = covalentIndexes(doc, ids, index);
   const sideOf = (from: number, to: number) => {
     const seen = new Set([from, to]);
     const out = [to];
-    for (let k = 0; k < out.length; k++) for (const w of nbr[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
+    for (let k = 0; k < out.length; k++) for (const w of cov[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
+    return out;
+  };
+  // (what moves with a side: the side, and whatever hangs from it by a hydrogen, ionic or partial
+  // bond only, a water or a counterion, so it isn't left behind where the other side lands; not an
+  // atom of the side that stays, whose bond to the moving side is stretched instead)
+  // (one hop only: a partner and the molecule it is part of, not what is hydrogen-bonded to that in
+  // turn, so a cluster of molecules isn't mirrored whole)
+  const carried = (move: number[], stay: number[]) => {
+    const seen = new Set([...move, ...stay]);
+    const out = [...move];
+    for (const m of move) for (const w of nbr[m]) {
+      if (seen.has(w)) continue;
+      seen.add(w);
+      const part = [w];
+      for (let k = 0; k < part.length; k++) for (const v of cov[part[k]]) if (!seen.has(v)) { seen.add(v); part.push(v); }
+      out.push(...part);
+    }
     return out;
   };
   // cis/trans: the lowest-numbered neighbour at each end, on the same side or not (as drawn, or
   // as `given`: read from the drawing a flat stand-in was made from)
-  for (const { bid, i, j, ni, nj, was: drawnWas } of doubleBondReadings(doc, ids, index, nbr, before)) {
+  for (const { bid, i, j, ni, nj, was: drawnWas } of doubleBondReadings(doc, ids, index, cov, before)) {
     const ri = Math.min(...ni), rj = Math.min(...nj);
     const was = given?.has(bid) ? given.get(bid)! : drawnWas, now = sideSense(i, j, ri, rj, after);
     if (!now || was === now) continue;
@@ -596,7 +624,7 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
       if (inRing) continue;
       const [end, far, r] = ni.length === 1 ? [i, j, ri] : nj.length === 1 ? [j, i, rj] : [-1, -1, -1];
       if (end < 0) continue;
-      const hang = sideOf(end, r);
+      const hang = carried(sideOf(end, r), sideOf(r, end));
       const want = angleOf(sub(after[end], after[far])), got = angleOf(sub(after[r], after[end]));
       const t = want - got, cs = Math.cos(t), sn = Math.sin(t);
       for (const a of hang) {
@@ -609,11 +637,11 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     // atoms it can be trans ((E)-cyclooctene; IUPAC 2013 recommendations, P-9), so a layout that
     // turns it round is not used
     if (inRing) {
-      if (ringSize(nbr, i, j) >= 8) return null;
+      if (ringSize(cov, i, j) >= 8) return null;
       continue;
     }
     const other = sideOf(j, i);
-    const [pivot, move] = side.length <= other.length ? [i, side] : [j, other];
+    const [pivot, move] = side.length <= other.length ? [i, carried(side, other)] : [j, carried(other, side)];
     const p0 = after[pivot], axis = sub(after[pivot === i ? j : i], p0);
     // (across the bond's direction, not divided by its squared length, which runs out of range on
     // a structure drawn very small or very large)

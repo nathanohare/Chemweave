@@ -67,11 +67,13 @@ const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean
  * paragraph" for every file format: the Word writer and `lineGroups` (RTF, OpenDocument) both use it.
  * A paragraph starting a section never carries on. A line that goes on in its item (`cont`), or has no
  * list, has no number of its own: the Start At or restart on it or on the paragraph before are its item's, not
- * its lines'. A numbered line that is not a continuation has its own number, and it is a paragraph of its own
- * where that is not the number the paragraph above would give it (they are compared as they are).
+ * its lines'. A list line that is not a continuation is an item of its own, with its own number or bullet,
+ * and is a paragraph of its own.
  */
 export function continuesLine(prev: ParaStyle | undefined, ps: ParaStyle, o: LineJoinOptions = {}): boolean {
   if (!ps.soft || !prev || ps.section || (!o.acrossBreaks && (ps.pageBreak || ps.colBreak))) return false;
+  // (a list line that is not a continuation is an item of its own, numbered or bulleted by the counter: it never joins the line above)
+  if (ps.list && !ps.cont) return false;
   const numberless = !!ps.cont || !ps.list;
   return samePara(lineless(prev, o.wpx, numberless), lineless(ps, o.wpx, numberless));
 }
@@ -273,7 +275,7 @@ export const BULLET_NAMES = ['Round', 'Hollow', 'Square', 'Diamond', 'Arrow', 'C
 const roman = (n: number): string => {
   const parts: [number, string][] = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
   let s = '';
-  for (const [v, r] of parts) while (n >= v) { s += r; n -= v; }
+  for (const [v, r] of parts) while (n >= v) { s += r; n -= v; } // bounded: formatNumber passes n ≤ 3,999
   return s;
 };
 const letters = (n: number): string => {
@@ -395,7 +397,7 @@ export function numberedAsShown(all: ParaStyle[], first: number, sel: ParaStyle[
   return sel.map((p, k) => {
     const want = here[k]?.n;
     let q = p;
-    if (p.list === 'number' && !p.cont && want !== undefined && c.clone().step(p).n !== want) q = { ...p, startAt: want, restart: undefined };
+    if (p.list === 'number' && !p.cont && want !== undefined && c.clone().step(p).n !== want) q = { ...p, startAt: want, restart: true };
     c.step(q);
     return q;
   });

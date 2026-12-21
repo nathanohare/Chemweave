@@ -59,7 +59,13 @@ export class StylesPane {
       const p = this.picked ?? this.current();
       if (p) this.host.remove(p.kind, p.id);
     });
-    button('Clear Character Style', 'Remove the character style from the selected text (Word’s Default Paragraph Font)', () => this.host.applyChar(null));
+    button('Clear Character Style', 'Remove the character style from the selected text (Word’s Default Paragraph Font)', () => {
+      // (the character style clicked before is no longer the text's: Delete and Modify go back to the style the caret
+      // is in, the one highlighted, rather than the one just taken off)
+      if (this.picked?.kind === 'char') this.picked = null;
+      this.host.applyChar(null);
+      this.setButtons();
+    });
     const pv = document.createElement('label');
     pv.className = 'sp-preview';
     this.preview = document.createElement('input');

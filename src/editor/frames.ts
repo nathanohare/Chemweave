@@ -43,6 +43,24 @@ export function frameAround(doc: Doc, sel: Selection, m: Measure, pad = defaultP
   return { kind: 'rect', ...b, frame: f, color: '#000000' };
 }
 
+/**
+ * A frame shape moved to the box it now fits. A plate drawn in it (an MO diagram, a TLC plate) keeps its own
+ * place: its margins, which say where it sits in the box, are worked out again, so the next redraw puts it
+ * where it is and the diagram does not shift when the frame shrinks (an erased text or arrow) or grows; a frame that
+ * only moved, as every member moved by the same vector, takes the plate along.
+ */
+function refitTo(doc: Doc, s: Shape, b: Rect): void {
+  const p = s.plate, g = p?.margins;
+  if (!p || !g || !s.frame) { doc.updateShape(s.id, b); return; }
+  const o = shapeBox(s);
+  // (the box only moved, the same size: the contents were moved together, the plate's drawing with them, so its margins
+  // stay as they are; a box that grew or shrank has the plate stay where it is)
+  if (Math.abs(b.x2 - b.x1 - (o.x2 - o.x1)) < 1e-3 && Math.abs(b.y2 - b.y1 - (o.y2 - o.y1)) < 1e-3) { doc.updateShape(s.id, b); return; }
+  const ox = o.x1 + g.l, oy = o.y1 + g.t;
+  const r = (v: number) => Math.round(v * 100) / 100;
+  doc.updateShape(s.id, { ...b, plate: { ...p, margins: { l: r(ox - b.x1), t: r(oy - b.y1), r: r(b.x2 - ox - p.w), b: r(b.y2 - oy - p.h) } } });
+}
+
 const same = (a: Rect, b: Rect) => Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1) + Math.abs(a.x2 - b.x2) + Math.abs(a.y2 - b.y2) < 1e-6;
 
 /**
@@ -66,7 +84,21 @@ export function refitFrames(doc: Doc, before: ReadonlyMap<string, Entity | null>
       continue;
     }
     const b = frameBox(doc, f, m);
-    if (b && !same(b, shapeBox(s))) doc.updateShape(s.id, b);
+    if (b && !same(b, shapeBox(s))) refitTo(doc, s, b);
+  }
+}
+
+/**
+ * After what lists atoms and things the change took away has let go of them (forgetGoneAtoms), the
+ * frames it gave other contents to, such as a piece of a Smart Scheme's structure kept in the scheme,
+ * are fitted to what they hold now: refitFrames ran before and did not see it.
+ */
+export function refitChangedFrames(doc: Doc, changed: ReadonlySet<number>, m: Measure): void {
+  for (const id of changed) {
+    const s = doc.shapes.get(id), f = s?.frame;
+    if (!s || !f?.fit) continue;
+    const b = frameBox(doc, f, m);
+    if (b && !same(b, shapeBox(s))) refitTo(doc, s, b);
   }
 }
 

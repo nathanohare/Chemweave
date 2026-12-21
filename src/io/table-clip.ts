@@ -36,6 +36,21 @@ export function rowsLeftOut(rows: PastedRows): number {
   return leftOut.get(rows) ?? 0;
 }
 
+/** The attribute of the HTML table a spreadsheet copy puts on the clipboard that names the copy (a browser keeps no format of our own to say it). */
+export const COPY_MARK = 'data-cw-copy';
+
+/**
+ * What the clipboard's HTML says about a pending Cut in a browser: the mark of the copy made
+ * here, or, with no mark, another program's copy. HTML that could not be read (null) can't vouch
+ * for the copy either, so it counts as another program's: the same text alone is not enough to
+ * move the cut cells (Paste then pastes the text and leaves the cut cells where they are).
+ */
+export function copyMarkIn(html: string | null): { copyId?: string; foreign?: boolean } {
+  // (the attribute is COPY_MARK)
+  const id = html === null ? undefined : /data-cw-copy="([^"]+)"/.exec(html)?.[1];
+  return id ? { copyId: id } : { foreign: true };
+}
+
 /** A line saying how many rows of a pasted table were left out, or '' when none were. */
 export function rowsLeftOutNote(rows: PastedRows): string {
   const n = rowsLeftOut(rows);

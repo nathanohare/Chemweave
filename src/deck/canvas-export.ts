@@ -77,15 +77,16 @@ const intersects = (a: Rect, b: Rect) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <=
 /**
  * What a slide made from a keyframe holds: the canvas's drawing without `drop` (parts not showing
  * at that keyframe), without what lies wholly outside the window `view`, moved and scaled so the
- * window fills a slide of `size` (structures, arrows, shapes and text alike).
+ * window fills a slide of `size` (structures, arrows, shapes and text alike). Parts in `keep` (those a
+ * motion path at this keyframe moves) stay though they lie outside the window: the path brings them in.
  */
-export function keyframeDoc(src: Doc, view: Rect, size: SlideSize, drop: Part[] = [], shifts: Shift[] = []): Doc {
+export function keyframeDoc(src: Doc, view: Rect, size: SlideSize, drop: Part[] = [], shifts: Shift[] = [], keep: Part[] = []): Doc {
   const d = new Doc();
   d.style = { ...src.style };
   d.textStyles = src.textStyles;
   d.background = src.background;
   d.restoreContents(src.contents());
-  d.bulk(() => cutToView(d, view, size, drop, shifts));
+  d.bulk(() => cutToView(d, view, size, drop, shifts, keep));
   return d;
 }
 
@@ -98,7 +99,9 @@ export interface Shift { part: Part; dx: number; dy: number }
  * keyframe's slide it is drawn there, not back at its start). `segs` are the stops' animations.
  */
 export function shiftsAt(parts: Part[], segs: Anim[][], j: number, size: SlideSize): Shift[] {
-  const before = segs.slice(0, j).flat();
+  // (a path on one paragraph of a text box moves that paragraph, which a slide cannot show apart from its text
+  // box, so the text box stays: only paths on the whole box or on another kind of part count)
+  const before = segs.slice(0, j).flat().filter((a) => !(a.effect === 'path' && a.target.kind === 'caption' && a.target.para !== undefined));
   if (!before.some((a) => a.effect === 'path')) return [];
   const states = partStates(parts, before, buildSteps(mainAnims(before)).length, -1, undefined, size);
   const out: Shift[] = [];
@@ -110,7 +113,7 @@ export function shiftsAt(parts: Part[], segs: Anim[][], j: number, size: SlideSi
 }
 
 /** keyframeDoc's changes, inside one bulk change of the copy. */
-function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Shift[]): void {
+function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Shift[], keep: Part[] = []): void {
   // parts not showing at this keyframe: highlights come off their structures, the rest goes
   for (const p of drop) {
     if (p.kind === 'highlight') {
@@ -137,8 +140,9 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
   }
   // what lies wholly outside the window (a structure partly in it stays whole)
   const all: Selection = { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), arrows: new Set(d.arrows.keys()), shapes: new Set(d.shapes.keys()) };
+  const kept = (u: Unit) => keep.some((p) => u.atoms.some((id) => p.sel.atoms.has(id)) || u.captions.some((id) => p.sel.captions.has(id)) || u.arrows.some((id) => p.sel.arrows.has(id)) || u.shapes.some((id) => p.sel.shapes.has(id)));
   for (const u of units(d, all, plainMeasure(d))) {
-    if (intersects(u.box, view)) continue;
+    if (intersects(u.box, view) || kept(u)) continue;
     for (const id of u.shapes) if (d.shapes.has(id)) d.removeShape(id);
     for (const id of u.arrows) if (d.arrows.has(id)) d.removeArrow(id);
     for (const id of u.captions) if (d.captions.has(id)) d.removeCaption(id);
@@ -289,8 +293,8 @@ export function hiddenAt(parts: Part[], segs: Anim[][], j: number): Part[] {
 }
 
 /** A keyframe's slide: its layout (Title Only when it has a title) and its drawing, with the title in the title's place. */
-function keyframeSlide(src: Doc, view: Rect, title: string | undefined, master: Master, size: SlideSize, drop: Part[], shifts: Shift[] = []): { layout: LayoutId; doc: Doc } {
-  const doc = keyframeDoc(src, view, size, drop, shifts);
+function keyframeSlide(src: Doc, view: Rect, title: string | undefined, master: Master, size: SlideSize, drop: Part[], shifts: Shift[] = [], keep: Part[] = []): { layout: LayoutId; doc: Doc } {
+  const doc = keyframeDoc(src, view, size, drop, shifts, keep);
   if (!title || !hasLayout(master, 'title-only')) return { layout: 'blank', doc };
   const styles = textStyles(master, 'title-only');
   doc.textStyles = styles;
@@ -329,8 +333,8 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
   const out: S[] = [];
   const at: number[] = [];
   const { advanceAfter: _, ...enter } = s.transition ?? { kind: 'none' as const, dur: 0 };
-  const base = (view: Rect, drop: Part[], title: string | undefined, shifts: Shift[]): Pick<SplitSlide, 'layout' | 'doc' | 'background'> => ({
-    ...keyframeSlide(s.doc, view, title, master, size, drop, shifts),
+  const base = (view: Rect, drop: Part[], title: string | undefined, shifts: Shift[], keep: Part[] = []): Pick<SplitSlide, 'layout' | 'doc' | 'background'> => ({
+    ...keyframeSlide(s.doc, view, title, master, size, drop, shifts, keep),
     background: keyBackground(s, c, view, master, size),
   });
   stops.forEach((stop, j) => {
@@ -338,6 +342,8 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
     const drop = hiddenAt(parts, segs, j);
     // (where the motion paths played so far have left things: the fly-over's slide shows the same)
     const shifts = shiftsAt(parts, segs, j, size);
+    // (what this stop's own motion paths move: kept on its slide though it lies off it, so the path can bring it in)
+    const moving = segs[j].filter((a) => a.effect === 'path').map((a) => partOf(parts, a.target)).filter((p): p is Part => !!p);
     const move = stop.move;
     const prev = j ? c.keys[stops[j - 1].key] : undefined;
     // a move that starts by itself: the slide before it moves on by itself (before a fly-over's slide goes in between)
@@ -363,7 +369,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
     out.push({
       ...s,
       ...(j ? { id: undefined, notes: '', notesKept: undefined, comments: undefined } : {}),
-      ...base(keyRect(k, size), drop, k.title, shifts),
+      ...base(keyRect(k, size), drop, k.title, shifts, moving),
       // (a motion path is in fractions of the slide, and this slide shows `zoom` times the canvas a zoom-1 slide does:
       // scaled down by it, the path goes as far on the canvas as the show's does, playback.ts, and as far as the
       // later slides' shifts above say it did)

@@ -17,6 +17,7 @@ import { fxPng, hasFx, hidesPart } from '../render/picture-fx';
 import { flipsFreely, type Shape } from '../model';
 import { shapeTurn } from '../objects';
 import type { DocStyle } from '../style';
+import type { Pasted } from '../io/clipboard';
 
 export interface ImportHost {
   style: () => DocStyle;
@@ -247,6 +248,17 @@ export async function picturePixels(p: PictureFile, decode: (bytes: Uint8Array, 
   if (px && !view) return 'too large';
   // (the part shown, at most 2000 pixels on its longer side, as a whole picture is read)
   return view && (most > 2000 ? shrinkTo(view, 2000) : view);
+}
+
+/**
+ * What Paste Picture as Structure reads from the clipboard: its picture, or what to tell the person
+ * when there is none (a structure copied here or from a drawing program is already a structure:
+ * Paste places it).
+ */
+export function pastedPictureToRead(p: Pasted | null): { bytes: Uint8Array; mime: string } | string {
+  if (p?.kind === 'picture') return { bytes: p.bytes, mime: p.mime };
+  if (p?.kind === 'drawing') return 'The clipboard holds a structure, not a picture: use Paste to place it.';
+  return 'Copy a picture of a structure first (a screenshot works), then use this again.';
 }
 
 /** File > Import > Import Structures from Picture (or Paste Picture as Structure): the pictures read, and the review screen. */

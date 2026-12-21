@@ -630,8 +630,9 @@ export class SheetFormatting {
       }
     } else {
       const row = R0.r2;
-      if (!holdsAnything(s, { r1: row + 1, c1: R0.c1, r2: row + 1, c2: R0.c2 }, t.id)) mode = 'clear';
-      else if (!besideTable(s, row, R0.c1, R0.c2)) mode = 'delete';
+      // (a note counts here: deleting the row would take a note beside the table with it)
+      if (!holdsAnything(s, { r1: row + 1, c1: R0.c1, r2: row + 1, c2: R0.c2 }, t.id, true)) mode = 'clear';
+      else if (!besideTable(s, row, R0.c1, R0.c2, true)) mode = 'delete';
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
@@ -679,19 +680,25 @@ export class SheetFormatting {
 /** Whether a cell holds something of its own: an entry, a drawn structure, a link, a compound card or an array formula. */
 const holdsContent = (c: Cell): boolean => cellHoldsContent(c);
 
-/** Whether the cells of a range hold anything: an entry, a drawing, a merged block or another table. */
-export function holdsAnything(s: Sheet, r: Range, ownTable: number): boolean {
+/** Whether the cells of a range hold anything: an entry, a drawing, a merged block or another table (and, with `notes`, a note). */
+export function holdsAnything(s: Sheet, r: Range, ownTable: number, notes = false): boolean {
   if (s.merges.some((m) => rangesOverlap(m, r))) return true;
   if (s.tables.some((x) => x.id !== ownTable && rangesOverlap(x.range, r))) return true;
   for (const [k, c] of s.cells) if (holdsContent(c) && inRange(r, rowOf(k), colOf(k))) return true;
+  if (notes) for (const k of s.notes.keys()) if (inRange(r, rowOf(k), colOf(k))) return true;
   return false;
 }
 
-/** Whether anything sits beside the columns c1 to c2 from a row down: an entry, or a merged block reaching out of them. */
-function besideTable(s: Sheet, from: number, c1: number, c2: number): boolean {
+/** Whether anything sits beside the columns c1 to c2 from a row down: an entry, or a merged block reaching out of them (and, with `notes`, a note). */
+function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = false): boolean {
   if (s.merges.some((m) => m.r2 >= from && (m.c1 < c1 || m.c2 > c2))) return true;
   for (const [k, c] of s.cells) {
     if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2) && holdsContent(c)) return true;
+  }
+  if (notes) {
+    for (const k of s.notes.keys()) {
+      if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2)) return true;
+    }
   }
   return false;
 }

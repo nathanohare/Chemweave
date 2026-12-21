@@ -110,13 +110,119 @@ function tokens(src: string): Tok[] {
   return out;
 }
 
+/**
+ * The most groups and arguments typed or pasted LaTeX is read through, one inside another (as
+ * MAX_MATH_NESTING for an equation read from a file, counting a group and the argument it is in
+ * each). Deeper, the rest of a group is shown as its text: reading goes through the levels by
+ * calling itself, so thousands of nested braces or \hat\hat… would overflow the stack.
+ */
+const MAX_TEX_LEVELS = 2 * 120;
+
+/** A token as \text shows it, a one-character command (\% or \{) as its character (braces are not asked for here: the callers write them). */
+function tokText(t: Tok): string {
+  return t.k === 'cmd' ? (t.v.length === 1 ? t.v : `\\${t.v}`) : t.k === 'ch' ? t.v : t.k === '^' ? '^' : t.k === '_' ? '_' : t.k === 'lbr' ? '[' : t.k === 'rbr' ? ']' : t.k === 'open' ? '{' : '}';
+}
+
+/** A token as it was typed, every command with its backslash: a row break \\ stays \\, \{ stays \{ (LaTeX too deep to be read, shown as its text). */
+function tokSource(t: Tok): string {
+  return t.k === 'cmd' ? `\\${t.v}` : tokText(t);
+}
+
 class Reader {
   i = 0;
+  /** The groups and arguments being read, one inside another. */
+  private level = 0;
+  /** How many levels each node read here goes down (1 for one with nothing inside it): heightOf. */
+  private heights = new WeakMap<object, number>();
   constructor(private toks: Tok[]) {}
+
+  /**
+   * How many levels a node read here goes down, worked out without calling itself and kept, so each
+   * node is measured once: scripts put on a group whose own scripts are stacked go deeper than the
+   * levels being read (outside review of PR #1310).
+   */
+  private heightOf(node: MathNode): number {
+    const known = this.heights.get(node);
+    if (known !== undefined) return known;
+    const kidsOf = (x: object): object[] => Object.values(x).flatMap((v) => (Array.isArray(v) ? v : [v])).filter((v): v is object => !!v && typeof v === 'object');
+    const stack: [object, boolean][] = [[node, false]];
+    while (stack.length) {
+      const [x, done] = stack.pop()!;
+      if (this.heights.has(x)) continue;
+      const kids = kidsOf(x);
+      if (done) { this.heights.set(x, 1 + kids.reduce((m, k) => Math.max(m, this.heights.get(k) ?? 0), 0)); continue; }
+      stack.push([x, true]);
+      for (const k of kids) if (!this.heights.has(k)) stack.push([k, false]);
+    }
+    return this.heights.get(node)!;
+  }
   peek(): Tok | undefined { return this.toks[this.i]; }
+
+  /** Whether the tokens from `j` name a matrix environment: spaces, then {matrix} or another of MATRIX_ENVS. */
+  private matrixEnvAt(j: number): boolean {
+    while (this.toks[j]?.k === 'ch' && /\s/.test((this.toks[j] as { v: string }).v)) j++;
+    if (this.toks[j]?.k !== 'open') return false;
+    // (a name no longer than the longest there is, with spaces round it: never a scan of the rest of the text for each \begin)
+    let name = '';
+    for (j++; j < this.toks.length && this.toks[j].k !== 'close'; j++) { name += tokText(this.toks[j]); if (name.length > 32) return false; }
+    return Object.hasOwn(MATRIX_ENVS, name.trim());
+  }
+
+  /**
+   * At a \begin of a matrix, the whole matrix as its text, to the \end that ends it (each \begin
+   * inside it, of a matrix or of another environment, counted with its own \end), its name with it; or to a
+   * brace that closes the group round it. Null, nothing read, anywhere else. Text past the levels
+   * read is read so: the matrix's & and \\ are never taken as the row breaks of one round it.
+   */
+  private matrixAsText(): string | null {
+    const t = this.toks[this.i];
+    if (t?.k !== 'cmd' || t.v !== 'begin' || !this.matrixEnvAt(this.i + 1)) return null;
+    let open = 0, depth = 0, s = '';
+    while (this.i < this.toks.length) {
+      const x = this.toks[this.i];
+      if (x.k === 'close' && depth === 0) break;
+      this.i++;
+      s += tokSource(x);
+      if (x.k === 'open') depth++;
+      else if (x.k === 'close') depth--;
+      // (every environment's \begin with its \end, a matrix's or another's, \begin{array} in it:
+      // an \end{array} is not the \end of the matrix round it)
+      else if (x.k === 'cmd' && x.v === 'begin') open++;
+      else if (x.k === 'cmd' && x.v === 'end' && --open === 0) {
+        // (its name, after any spaces)
+        while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) s += tokSource(this.toks[this.i++]);
+        if (this.peek()?.k === 'open') s += `{${this.rawGroup(true)}}`;
+        break;
+      }
+    }
+    return s;
+  }
+
+  /** The rest of a group as its text, up to (not taking) the brace that closes it, or `stop`. */
+  private restAsText(stop?: (t: Tok) => boolean): MathNode {
+    let depth = 0, s = '';
+    while (this.i < this.toks.length) {
+      const t = this.toks[this.i];
+      if (depth === 0 && (t.k === 'close' || stop?.(t))) break;
+      // (a matrix in it is text to its own \end, & and \\ in it too)
+      const m = this.matrixAsText();
+      if (m !== null) { s += m; continue; }
+      this.i++;
+      if (t.k === 'open') { depth++; s += '{'; continue; }
+      if (t.k === 'close') { depth--; s += '}'; continue; }
+      s += tokSource(t);
+    }
+    return { t: 'sym', s, style: 'text' };
+  }
 
   /** Read until a closing brace (or `stop`), or the end. */
   row(stop?: (t: Tok) => boolean): MathNode {
+    if (this.level >= MAX_TEX_LEVELS) return this.restAsText(stop);
+    this.level++;
+    try { return this.rowAt(stop); } finally { this.level--; }
+  }
+
+  private rowAt(stop?: (t: Tok) => boolean): MathNode {
     const kids: MathNode[] = [];
     while (this.i < this.toks.length) {
       const t = this.toks[this.i];
@@ -126,7 +232,14 @@ class Reader {
         const arg = this.arg();
         const last = kids.pop();
         if (last?.t === 'big') { kids.push({ ...last, [t.k === '^' ? 'sup' : 'sub']: arg }); continue; }
-        const s: Extract<MathNode, { t: 'scr' }> = last?.t === 'scr' && !(t.k === '^' ? last.sup : last.sub) ? last : { t: 'scr', base: last ?? { t: 'row', kids: [] } };
+        const fills = last?.t === 'scr' && !(t.k === '^' ? last.sup : last.sub);
+        // (x^a^a^a… puts each script on the one before it: past the levels left, counting how deep what
+        // it goes on already goes (a group whose own scripts are stacked), the rest are text beside it)
+        if (!fills && last && this.level + this.heightOf(last) >= MAX_TEX_LEVELS) {
+          kids.push(last, { t: 'sym', s: t.k, style: 'text' }, arg);
+          continue;
+        }
+        const s: Extract<MathNode, { t: 'scr' }> = fills ? (last as Extract<MathNode, { t: 'scr' }>) : { t: 'scr', base: last ?? { t: 'row', kids: [] } };
         kids.push({ ...s, [t.k === '^' ? 'sup' : 'sub']: arg });
         continue;
       }
@@ -138,6 +251,24 @@ class Reader {
 
   /** One argument: a braced group, or the next single thing. */
   arg(): MathNode {
+    if (this.level >= MAX_TEX_LEVELS) {
+      const t = this.peek();
+      if (t?.k === 'open') return { t: 'sym', s: this.rawGroup(true), style: 'text' };
+      return t?.k === 'close' ? { t: 'row', kids: [] } : this.restOne();
+    }
+    this.level++;
+    try { return this.argAt(); } finally { this.level--; }
+  }
+
+  /** The next single thing as its text (too deep to be read as LaTeX). */
+  private restOne(): MathNode {
+    const m = this.matrixAsText();
+    if (m !== null) return { t: 'sym', s: m, style: 'text' };
+    const t = this.toks[this.i++];
+    return { t: 'sym', s: t ? tokSource(t) : '', style: 'text' };
+  }
+
+  private argAt(): MathNode {
     // (spaces before it are nothing, as in TeX: \frac {a} {b})
     while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) this.i++;
     const t = this.peek();
@@ -184,8 +315,8 @@ class Reader {
     return r;
   }
 
-  /** The raw text of a braced group (for \text). */
-  rawGroup(): string {
+  /** The raw text of a braced group (for \text); `source`: as it was typed, every command with its backslash (LaTeX too deep to be read). */
+  rawGroup(source = false): string {
     if (this.peek()?.k !== 'open') { const a = this.peek(); this.i++; return a && 'v' in a ? a.v : ''; }
     this.i++;
     let depth = 1, s = '';
@@ -193,7 +324,7 @@ class Reader {
       const t = this.toks[this.i++];
       if (t.k === 'open') { depth++; s += '{'; continue; }
       if (t.k === 'close') { if (--depth === 0) break; s += '}'; continue; }
-      s += t.k === 'cmd' ? (t.v.length === 1 ? t.v : `\\${t.v}`) : t.k === 'ch' ? t.v : t.k === '^' ? '^' : t.k === '_' ? '_' : t.k === 'lbr' ? '[' : ']';
+      s += source ? tokSource(t) : tokText(t);
     }
     return s;
   }
@@ -218,15 +349,16 @@ class Reader {
   }
 
   command(name: string): MathNode {
-    if (name in SPACES) return { t: 'space', em: SPACES[name] };
+    // (own names only: \toString or \constructor is an unknown command, not a property every object has)
+    if (Object.hasOwn(SPACES, name)) return { t: 'space', em: SPACES[name] };
     if (name === '{' || name === '}' || name === '%' || name === '$' || name === '#' || name === '&' || name === '_' || name === '|') return { t: 'sym', s: name === '|' ? '‖' : name, style: 'up' };
     if (name === '\\') return { t: 'space', em: 1 };
-    if (name in SYMBOLS) { const s = SYMBOLS[name]; return { t: 'sym', s, style: /[α-ωϵϑϖϱςϕ]/.test(s) || s === 'ℓ' || s === 'ℏ' ? 'it' : 'up' }; }
-    if (name in OPERATORS) return { t: 'sym', s: OPERATORS[name], style: 'op' };
-    if (name in BIG) return { t: 'big', op: BIG[name] };
+    if (Object.hasOwn(SYMBOLS, name)) { const s = SYMBOLS[name]; return { t: 'sym', s, style: /[α-ωϵϑϖϱςϕ]/.test(s) || s === 'ℓ' || s === 'ℏ' ? 'it' : 'up' }; }
+    if (Object.hasOwn(OPERATORS, name)) return { t: 'sym', s: OPERATORS[name], style: 'op' };
+    if (Object.hasOwn(BIG, name)) return { t: 'big', op: BIG[name] };
     if (FUNCTIONS.has(name)) return { t: 'sym', s: name, style: 'up' };
-    if (name in ACCENTS) return { t: 'acc', mark: ACCENTS[name], body: this.arg() };
-    if (name in LONG_ARROWS) { const under = this.optional(); return { t: 'arrow', ch: LONG_ARROWS[name], over: this.arg(), under }; }
+    if (Object.hasOwn(ACCENTS, name)) return { t: 'acc', mark: ACCENTS[name], body: this.arg() };
+    if (Object.hasOwn(LONG_ARROWS, name)) { const under = this.optional(); return { t: 'arrow', ch: LONG_ARROWS[name], over: this.arg(), under }; }
     // a matrix: its entries split by & and its rows by \\, to \end
     if (name === 'begin' || name === 'end') {
       const at = this.i;
@@ -310,11 +442,22 @@ function upright(n: MathNode): MathNode {
 /** Digits next to each other are one number (so 1.25 keeps together). */
 function joinNumbers(kids: MathNode[]): MathNode {
   const out: MathNode[] = [];
-  for (const k of kids) {
+  // (the number being made, its pieces joined once it ends: joined at each digit, and tested again
+  // each time, a run of 100,000 digits took time growing with the square of its length)
+  let digits: string[] = [];
+  const end = () => {
     const last = out[out.length - 1];
-    if (k.t === 'sym' && /^[0-9.]+$/.test(k.s) && last?.t === 'sym' && /^[0-9.]+$/.test(last.s) && last.style === 'up') out[out.length - 1] = { ...last, s: last.s + k.s };
-    else out.push(k);
+    if (digits.length > 1 && last?.t === 'sym') out[out.length - 1] = { ...last, s: digits.join('') };
+    digits = [];
+  };
+  for (const k of kids) {
+    const num = k.t === 'sym' && /^[0-9.]+$/.test(k.s);
+    if (num && digits.length) { digits.push(k.s); continue; }
+    end();
+    out.push(k);
+    if (num && k.style === 'up') digits.push(k.s);
   }
+  end();
   return out.length === 1 ? out[0] : { t: 'row', kids: out };
 }
 
@@ -853,7 +996,34 @@ function texOf(els: Element[]): string {
   return out;
 }
 
+/**
+ * The most levels an equation is read as LaTeX through: structures (fractions, brackets, scripts)
+ * and runs inside one another (a real one nests a few dozen). Deeper, what is in one is read as its
+ * text, plain: reading goes through the levels by calling itself, so a hostile file thousands deep
+ * would overflow the stack.
+ */
+export const MAX_MATH_NESTING = 120;
+let texDepth = 0;
+
+/**
+ * The text of the m:t elements in an equation nested too deep, each once: a t's own text, not that of
+ * a t inside it (which a malformed file nests, so that each one round it repeated the same text).
+ */
+function deepText(e: Element): string {
+  let out = '';
+  for (const t of Array.from(e.getElementsByTagNameNS('*', 't'))) {
+    for (let n = t.firstChild; n; n = n.nextSibling) if (n.nodeType === 3 || n.nodeType === 4) out += n.nodeValue ?? '';
+  }
+  return out;
+}
+
 function texEl(e: Element): string {
+  if (texDepth >= MAX_MATH_NESTING) return texChars(deepText(e));
+  texDepth++;
+  try { return texElAt(e); } finally { texDepth--; }
+}
+
+function texElAt(e: Element): string {
   const part = (name: string) => texOf(kidsOf(childOf(e, name)));
   switch (local(e)) {
     case 'oMath': case 'e': case 'num': case 'den': case 'sub': case 'sup': case 'deg': case 'lim': case 'fName': return texOf(kidsOf(e));
@@ -974,8 +1144,24 @@ export function mathProblems(src: string): { unknown: string[]; braces: boolean 
   // the matrix environments begun and not yet ended, innermost last
   const open: string[] = [];
   let depth = 0, braces = false;
+  // (the \left brackets not yet closed, each at the brace depth it is at; and whether this token is
+  // a bracket: the reader takes the very next token after \left, or after a \right that closes one,
+  // as its bracket, whatever it is, and nothing else)
+  const lefts: number[] = [];
+  let bracket = false;
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
+    if (bracket) {
+      bracket = false;
+      // (\langle and \rangle are known only here: elsewhere the reader shows them as typed)
+      if (t.k === 'cmd' && !known.has(t.v) && t.v !== 'langle' && t.v !== 'rangle') unknown.add(`\\${shown(t.v)}`);
+      continue;
+    }
+    if (t.k === 'cmd' && t.v === 'left') { lefts.push(depth); bracket = true; continue; }
+    // (a \right closes the \left at its own brace depth; any other is read as nothing, and what follows it as typed)
+    if (t.k === 'cmd' && t.v === 'right') { if (lefts.length && lefts[lefts.length - 1] === depth) { lefts.pop(); bracket = true; } continue; }
+    // (a closing brace ends the part after a \left inside it, with no \right)
+    if (t.k === 'close') while (lefts.length && lefts[lefts.length - 1] >= depth) lefts.pop();
     if (t.k === 'cmd') {
       const name = t.v;
       if (!known.has(name)) unknown.add(`\\${shown(name)}`);

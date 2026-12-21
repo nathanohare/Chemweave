@@ -100,7 +100,8 @@ export function lockAlreadyHeld(err: unknown, session: string): { holder: Holder
 export function lockSession(text: string): string | null {
   const f = text.replace(/[\s\uFEFF]+$/, '').replace(/;$/, '').split(',');
   if (f.length < 5) return null;
-  const url = f.slice(4).join(',').replace(/^[\s\uFEFF]+|[\s\uFEFF]+$/g, '');
+  // (trim() takes off what \s matches, a byte-order mark among it)
+  const url = f.slice(4).join(',').trim();
   return url.startsWith(MARK) ? url.slice(MARK.length) : null;
 }
 

@@ -51,8 +51,12 @@ export interface MNode {
   p: Vec;
   label: MLabel | null;
   charge: MCharge | null;
-  /** A radical's dots, as '•' glyphs placed relative to the atom (the animation draws no symbols). */
-  dots?: GlyphRun[];
+  /**
+   * A radical's dots, as '•' glyphs placed relative to the atom (the animation draws no symbols),
+   * each with `spot`: from the atom to the dot's middle (the glyph's own place is off it by the
+   * glyph's half width and baseline).
+   */
+  dots?: (GlyphRun & { spot?: { x: number; y: number } })[];
   color: RGB;
   /** Which drawn structure (fragment) it belongs to: its smallest atom id. */
   frag: string;
@@ -336,10 +340,14 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const w = r.measure(text, size);
     charge = { value: a.charge, glyph: { text, dx: away.x * size * 0.8 - w / 2, dy: away.y * size * 0.8 + size * 0.35, size }, color };
   }
-  // a radical-ion sign (•+, •−) keeps its dot in front of the sign
+  // a radical-ion sign (•+, •−) keeps its dot in front of the sign: a sign that starts where a label
+  // ends (at or past the right edge of the label's letters) has the dot start there and follows it
+  // (moved back by the dot, the dot would sit in the label's last letter); anywhere else (beside a
+  // bare atom) the sign stays where it is and the dot goes before it
   if (charge && circled && a.radical === 'doublet') {
     const g = charge.glyph;
-    charge.glyph = { ...g, text: DOT + g.text, dx: g.dx - r.measure(DOT, g.size) };
+    const labelEnd = label?.glyphs.length ? Math.max(...label.glyphs.map((x) => x.dx + r.measure(x.text, x.size))) : Infinity;
+    charge.glyph = { ...g, text: DOT + g.text, dx: g.dx >= labelEnd - 0.01 ? g.dx : g.dx - r.measure(DOT, g.size) };
   }
   const kind = kindIn(doc, a);
   const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };
@@ -349,7 +357,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     // (a '•' at the size whose dot is as wide as the still drawing's, 2 × RADICAL_DOT, centered on its spot;
     // beside a charged bare atom the dot keeps off the charge's side, so it doesn't sit on the sign)
     const size = doc.style.labelSize * (a.s ?? 1), ds = (2 * RADICAL_DOT) / DOT_WIDTH, w = r.measure(DOT, ds);
-    const dots = radicalDotSpots(doc, a, lay?.boxes ?? [], size, false, chargeWay ? [chargeWay] : []).map((p) => ({ text: DOT, dx: p.x - a.x - w / 2, dy: p.y - a.y + ds * DOT_MIDDLE, size: ds }));
+    const dots = radicalDotSpots(doc, a, lay?.boxes ?? [], size, false, chargeWay ? [chargeWay] : []).map((p) => ({ text: DOT, dx: p.x - a.x - w / 2, dy: p.y - a.y + ds * DOT_MIDDLE, size: ds, spot: { x: p.x - a.x, y: p.y - a.y } }));
     if (dots.length) out.dots = dots;
   }
   if (kind.attach) out.at = kind.attach;

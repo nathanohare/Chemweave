@@ -29,7 +29,7 @@ export interface SiPictureHost {
 }
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
-export const PICTURE_MIME: Record<string, string> = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp' };
+export const PICTURE_MIME: Record<string, string> = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
 const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).toLowerCase();
 
 /** What a picture method gives with `deferWrite`: the picture is chosen, and written by `writePending` (in the change's own step of Undo). */

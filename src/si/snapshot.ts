@@ -1,7 +1,8 @@
 // Project ▸ Save Snapshot in the SI Project tab: the whole project zipped, as Chem SI Assistant saves
 // snapshots, for milestones such as "submitted version": snapshots/<date>_<time>_<label>.zip
 // inside the project, holding the project folder (by its own name) without build/, snapshots/,
-// the .lock or other hidden files, or the Word snapshot (snapshot-docx.ts: it is made again from
+// the .lock or other hidden files (but with those a project file opened here held, as saving it
+// keeps them), or the Word snapshot (snapshot-docx.ts: it is made again from
 // the project, and can be large). Files that are compressed already (PDFs, pictures, zips) are
 // stored as they are, which is much faster.
 
@@ -9,9 +10,9 @@ import { zipSync, type Zippable } from 'fflate';
 import { slugify } from './ids';
 import { SiProjectError, type SiProject } from './project';
 import { besideFolderOf, isSnapshotDocx } from './snapshot-docx';
+import { MemoryFolder, isAppFile, ownInSpecial, sharedSpecialFolder, type SiFolder } from './folder';
 
 export const SNAPSHOTS_DIR = 'snapshots';
-const SKIP_TOP = new Set(['build', SNAPSHOTS_DIR]);
 const STORED = /\.(pdf|png|jpe?g|gif|zip|docx|xlsx|pptx|7z|gz|mp4|tif?f|webp)$/i;
 const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -40,11 +41,33 @@ export async function snapshotFiles(p: SiProject): Promise<string[]> {
 async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: number; count: number }> {
   const out: string[] = [];
   let bytes = 0, count = 0;
-  const walk = async (rel: string): Promise<void> => {
-    for (const e of await p.folder.entries(rel)) {
+  const kept = await keptHidden(p);
+  // (a hidden file goes in when the project file held it, by its whole path, and a hidden folder is
+  // walked when such a file is in it: a file inside a hidden folder is hidden too, so one listed
+  // file there never brings in the rest, as packing (si_file.rs files_of_but) keeps them)
+  const under = new Set([...(kept === 'all' ? [] : kept)].flatMap((k) => k.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))));
+  const keep = (path: string, folder: boolean): boolean => kept === 'all' || (folder ? under.has(path) : kept.has(path));
+  // (a Build/ or Snapshots/ of the person's own that Chemweave's build/ or snapshots/ files land in,
+  // on a disk that doesn't tell case apart: kept, but for those files: folder.ts sharedSpecialFolder)
+  const shared = new Map<string, 'build' | 'snapshots'>();
+  const walk = async (rel: string, inHidden: boolean): Promise<void> => {
+    const list = await p.folder.entries(rel, { hidden: kept === 'all' || kept.size > 0 });
+    if (!rel) {
+      for (const n of ['build', SNAPSHOTS_DIR] as const) {
+        const s = await sharedSpecialFolder(p.folder, list, n);
+        if (s !== null) shared.set(s, n);
+      }
+    }
+    const special = shared.get(rel);
+    for (const e of list) {
       if (count > SNAPSHOT_MAX_FILES) return;
-      if (!rel && (SKIP_TOP.has(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
-      if (e.name.startsWith('.tmp-') || e.name.startsWith('.') || e.link || e.appData) continue;
+      // (build/ and snapshots/ by those very names: Chemweave's own)
+      if (!rel && (e.name === 'build' || e.name === SNAPSHOTS_DIR || (!e.folder && isSnapshotDocx(e.name)))) continue;
+      if (special && ownInSpecial(special, e.name, e.folder)) continue;
+      if (e.name.startsWith('.tmp-') || e.link || e.appData) continue;
+      const hidden = inHidden || e.name.startsWith('.');
+      if (e.name.startsWith('.') && isAppFile(e.name)) continue;
+      if (hidden && !keep(join(rel, e.name), e.folder)) continue;
       // (Office's owner files, and the AI keys by any of their names, as packing leaves them out)
       // (the live link's port and key, live-link.json, are left out with the data folder that holds them,
       // which it marks as one: a file of that name elsewhere is the project's own)
@@ -54,12 +77,55 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
       if (e.name.includes('\\')) continue;
       const path = join(rel, e.name);
       count++;
-      if (e.folder) await walk(path);
+      if (e.folder) await walk(path, hidden);
       else { out.push(path); bytes += Math.max(0, e.size ?? 0); }
     }
   };
-  await walk('');
+  await walk('', false);
   return { files: out.sort(), bytes, count };
+}
+
+/** Where a desktop working copy lists the hidden files its project file held (si_file.rs KEPT_HIDDEN). */
+const KEPT_HIDDEN = '.~hidden-kept';
+
+/**
+ * The hidden files (not the app's own) that saving the project keeps, as a snapshot keeps them
+ * too: those the project file it was opened from held (the web version's folder in memory lists
+ * them; a desktop working copy, of a project file or of a .zip opened, lists them in
+ * .~hidden-kept, and one of a project file made by an earlier version, with no list, keeps every
+ * one, as si_file.rs pack_working does). A project folder of the person's own keeps none: a .git
+ * or .venv there is no part of the project.
+ */
+async function keptHidden(p: SiProject): Promise<ReadonlySet<string> | 'all'> {
+  // (through every wrapper the app puts round the folder: the web version's is
+  // JournalFolder(ChangeCounter(MemoryFolder)), each holding the next as `inner`)
+  let f: SiFolder = p.folder;
+  while ((f as { inner?: SiFolder }).inner) f = (f as unknown as { inner: SiFolder }).inner;
+  if (f instanceof MemoryFolder) return f.keptHidden;
+  // (a list that is there but can't be read stops the snapshot, as it stops a save in
+  // si_file.rs pack_working: never read as "keep every hidden file", which would pack a .env or .git)
+  const unreadable = (why: string) => new SiProjectError(`No snapshot was made: the list of hidden files this project keeps (${KEPT_HIDDEN}) could not be read (${why}). Try again, or close and open the project again.`);
+  // (whether there is one is asked of the folder's listing, so nothing is read when there is none)
+  let listed: { link?: boolean; folder: boolean } | undefined;
+  try {
+    listed = (await p.folder.entries('', { hidden: true })).find((e) => e.name === KEPT_HIDDEN);
+  } catch (e) {
+    throw unreadable(e instanceof Error ? e.message : String(e));
+  }
+  // (a working copy of a project file made by an earlier version, with no list, keeps every one, as
+  // saving it does; a folder with no list and no project file keeps none)
+  if (!listed) return p.file ? 'all' : new Set();
+  // (a link is no list of the app's own, and reading never goes through one: never read as "none there, keep every one")
+  if (listed.link || listed.folder) throw unreadable('it is not an ordinary file');
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await p.folder.readBytes(KEPT_HIDDEN);
+  } catch (e) {
+    throw unreadable(e instanceof Error ? e.message : String(e));
+  }
+  if (!bytes) throw unreadable('it could not be found');
+  const text = new TextDecoder().decode(bytes);
+  return new Set(text.split(text.includes('\0') ? '\0' : /\r?\n/).filter((l) => l && l !== '*'));
 }
 
 /**

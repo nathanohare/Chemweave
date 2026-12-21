@@ -8,6 +8,7 @@ import * as rt from '../richtext';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
+import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
 const OWN_ATTR = 'data-chem-illustrator-text';
@@ -251,6 +252,51 @@ function styleDecl(el: Element, prop: string): string | null {
   return null;
 }
 
+/** How many tags deep htmlToRich follows a page's tags. */
+const MAX_DEPTH = 200;
+
+/**
+ * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
+ * between [if !supportLists] and [endif] comments, and "mso-list: ignore" spans), are left out. A line break (BR) and the
+ * start and end of each block are a "\n"; the spaces in the text itself are as they were read (a new line in
+ * the source of a text is one space, unless `pre`).
+ */
+function plainTextOf(root: Node, pre = false): string {
+  let out = '';
+  let skipping = false;
+  // (what is still to be walked: a node, or the text its closing puts out)
+  const todo: (Node | string | { pre: boolean })[] = [root];
+  while (todo.length) {
+    const n = todo.pop()!;
+    if (typeof n === 'string') { out += n; continue; }
+    // (the end of a preformatted element: the text after it is as it was before)
+    if ('pre' in n) { pre = n.pre; continue; }
+    if (n.nodeType === 8) {
+      const d = (n as Comment).data;
+      if (/\[if !supportLists\]/i.test(d)) skipping = true;
+      else if (/\[endif\]/i.test(d)) skipping = false;
+      continue;
+    }
+    // (a new line in the source of a text is a space, as in the tags' own reading, unless it is preformatted; only a BR and a block's edges break)
+    if (n.nodeType === 3) { if (!skipping) out += pre ? (n as Text).data : (n as Text).data.replace(/[\r\n]+/g, ' '); continue; }
+    if (n.nodeType !== 1 && n !== root) continue;
+    if (n.nodeType === 1 && n !== root) {
+      const el = n as Element;
+      const tag = el.tagName.toUpperCase();
+      if (SKIP.has(tag) && tag !== 'O:P') continue;
+      if (/mso-list\s*:\s*ignore/i.test(el.getAttribute('style') ?? '')) continue;
+      if (tag === 'BR') { out += '\n'; continue; }
+      if (BLOCKS.has(tag)) { out += '\n'; todo.push('\n'); }
+      // (<pre> and text styled white-space:pre keep their new lines, as the walk of the tags keeps them)
+      const ws = /white-space\s*:\s*([a-z-]+)/i.exec(el.getAttribute('style') ?? '')?.[1];
+      const now = ws ? /^pre(-wrap)?$/i.test(ws) : tag === 'PRE' || pre;
+      if (now !== pre) { todo.push({ pre }); pre = now; }
+    }
+    for (let c = n.lastChild; c; c = c.previousSibling) todo.push(c);
+  }
+  return out;
+}
+
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
@@ -279,15 +325,27 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   const listStack: ('bullet' | 'number')[] = [];
   // a list item whose text hasn't started (<li><p>…</p></li>): the paragraph that starts it is the item
   let pendingItem: ParaStyle | null = null;
+  // the list items being read, innermost last: a block after an item's first paragraph carries that item on
+  const openItems: ParaStyle[] = [];
   // the number of a Word list's last item at each level (Word's HTML: paragraphs with the number in front)
   const wordNums: (number | undefined)[] = [];
+  // the Start At each <ol>'s last item had (undefined: none)
+  const itemAt = new WeakMap<Element, number | undefined>();
+  // how deep the walk is in the page's tags (past the limit a tag's text is read as plain text)
+  let depth = 0;
   // a line break has just been made, and no text has come since: the source's own line break
   // and indent after a <br> are not text (the next text starts at its first letter)
   let justBroke = false;
 
   const ensurePara = () => {
     if (!started) { paras[0] = nextStyle; started = true; }
-    else if (breakWanted) { runs.push({ text: '\n' }); paras.push(nextStyle); }
+    else if (breakWanted) {
+      // (text of a list item after a block in it, <li><p>One</p>more</li>: it carries on the item, as a later paragraph of it does)
+      const item = openItems[openItems.length - 1];
+      if (item && !nextStyle.list) nextStyle = { ...nextStyle, list: item.list, ...(item.level !== undefined ? { level: item.level } : {}), cont: true };
+      runs.push({ text: '\n' });
+      paras.push(nextStyle);
+    }
     breakWanted = false;
     nextStyle = {};
     pendingItem = null;
@@ -368,7 +426,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const msoList = /mso-list\s*:\s*l\d+\s+level(\d+)/i.exec(el.getAttribute('style') ?? '');
     if (tag === 'LI' && listStack.length) {
       p.list = listStack[listStack.length - 1];
-      if (listStack.length > 1) p.level = listStack.length - 1;
+      // (a level is 0 to 8, as a list has nine)
+      if (listStack.length > 1) p.level = Math.min(8, listStack.length - 1);
       // (an item with its own number, <li value="7">, or the first of a list that starts above 1,
       // <ol start="3">, keeps that number; read as a browser reads them, digits only)
       if (p.list === 'number') {
@@ -376,21 +435,38 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         const value = listNumber(el.getAttribute('value'));
         const start = value === null && ol?.tagName === 'OL' ? listNumber(ol.getAttribute('start')) : null;
         let first = false;
-        if (start !== null) { let c = ol!.firstElementChild; while (c && c.tagName !== 'LI') c = c.nextElementSibling; first = c === el; }
+        if (ol?.tagName === 'OL') { let c = ol.firstElementChild; while (c && c.tagName !== 'LI') c = c.nextElementSibling; first = c === el; }
         const n = value ?? (first ? start : null);
-        if (n !== null && (value !== null || n !== 1)) p.startAt = n;
+        const at = n !== null && (value !== null || n !== 1) ? n : undefined;
+        if (at !== undefined) p.startAt = at;
+        // (a list that comes right after another numbered list is a list of its own, as a browser shows it: it begins again, at its own number)
+        // (the last item at this level or above: a nested bullet at the end of the list above doesn't hide it)
+        let last: ParaStyle | undefined;
+        if (started) for (let i = paras.length - 1; i >= 0; i--) if ((paras[i].level ?? 0) <= (p.level ?? 0)) { last = paras[i]; break; }
+        // (not the first list inside an item of another: there the item above already starts it)
+        const nested = !ol?.previousElementSibling && ol?.parentElement?.tagName === 'LI';
+        if (first && last?.list === 'number' && !nested) p.restart = true;
+        // (an item with its own number begins again at the number the item before had: <li value=3> twice is 3, 3; one that only goes on, 3 then 4, needs no restart)
+        else if (at !== undefined && value !== null && ol && itemAt.get(ol) === at) p.restart = true;
+        if (ol) itemAt.set(ol, at);
       }
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
       p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,6}[.)]/.test(marker) ? 'number' : 'bullet';
-      const level = Number(msoList[1]) - 1;
+      // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
+      const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
       // (a number other than the one after the item before, "3." first: the list starts or starts again there)
       const num = p.list === 'number' ? /^\(?(\d{1,5})[.)]/.exec(marker ?? '') : null;
       if (num) {
         const n = Number(num[1]);
-        if (n !== (wordNums[Math.max(0, level)] ?? 0) + 1) p.startAt = n;
+        const before = wordNums[Math.max(0, level)];
+        if (n !== (before ?? 0) + 1) {
+          p.startAt = n;
+          // (the same number again, "3." after "3.": the list begins again there)
+          if (before !== undefined) p.restart = true;
+        }
         wordNums[Math.max(0, level)] = n;
         wordNums.length = Math.max(0, level) + 1;
       } else wordNums.length = Math.max(0, level);
@@ -406,6 +482,29 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   };
 
   const walk = (node: Node, c: Ctx) => {
+    if (depth >= MAX_DEPTH) {
+      // (a page nested thousands deep: its text is read without its tags, not by a recursion that would run out of stack)
+      // (each line, from a break or a block's start or end, as a line of its own)
+      if (skipping) return;
+      let first = true, pending = false, emitted = false;
+      for (const line of plainTextOf(node, c.pre).split('\n')) {
+        const t = line.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
+        if (!first) pending = true;
+        first = false;
+        if (!t.trim()) continue;
+        // (a break at the start, or between empty lines, still breaks the line: "One<span><br>Two</span>" is two lines)
+        if (pending) { if (started && !breakWanted) lineBreak(); addText(t.trim(), c); } else addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+        pending = false;
+        emitted = true;
+      }
+      // (a break or the end of a block after the last line: the next text starts a line of its own)
+      if (pending && emitted) breakWanted = true;
+      return;
+    }
+    depth++;
+    try { walkIn(node, c); } finally { depth--; }
+  };
+  const walkIn = (node: Node, c: Ctx) => {
     for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
       if (ch.nodeType === 8) {
         // Word wraps the bullet or number of a list item in [if !supportLists] … [endif]
@@ -475,15 +574,23 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         // (a paragraph that starts a list item, <li><p>…</p></li>, is that item)
         if (tag !== 'LI' && pendingItem) {
           const item = pendingItem;
-          if (!p.list) { p.list = item.list; if (item.level !== undefined) p.level = item.level; if (item.startAt !== undefined) p.startAt = item.startAt; }
+          if (!p.list) { p.list = item.list; if (item.level !== undefined) p.level = item.level; if (item.startAt !== undefined) p.startAt = item.startAt; if (item.restart) p.restart = true; }
+        } else if (tag !== 'LI' && !p.list && openItems.length) {
+          // (a later paragraph of the same item, <li><p>One</p><p>more</p></li>: it carries on the item, with no number of its own, as a
+          // browser shows it, so the next item goes on counting rather than starting again)
+          const item = openItems[openItems.length - 1];
+          p.list = item.list;
+          if (item.level !== undefined) p.level = item.level;
+          p.cont = true;
         }
         if (tag === 'LI') pendingItem = p.list ? p : null;
+        if (tag === 'LI' && p.list) openItems.push(p);
         if (tag === 'TR') cellTab = false;
         // (a paragraph that starts a table's cell carries on the row's line)
         breakWanted = started && !cellTab;
         nextStyle = p;
         const before = runs.length;
-        walk(el, cc);
+        try { walk(el, cc); } finally { if (tag === 'LI' && p.list) openItems.pop(); }
         if (tag === 'LI') pendingItem = null;
         // an empty paragraph (Word writes a blank line as a paragraph holding a space) stays
         if (runs.length === before && (tag === 'P' || /^H[1-6]$/.test(tag)) && (el.textContent !== '' || el.querySelector('br'))) {
@@ -544,8 +651,9 @@ function trimParagraphEnds(runs: TextRun[]): TextRun[] {
   for (let i = 0; i < out.length; i++) {
     const r = out[i];
     const next = out[i + 1];
-    if (!next || next.text.startsWith('\n')) r.text = r.text.replace(/ +$/, '');
-    r.text = r.text.replace(/ +\n/g, '\n');
+    if (!next || next.text.startsWith('\n')) r.text = trimEndSpaces(r.text);
+    // (a run of spaces is matched whole and dropped when a line break follows it: ` +\n` would retry from each space of a long run)
+    r.text = r.text.replace(/ +/g, (run: string, at: number, all: string) => (all[at + run.length] === '\n' ? '' : run));
   }
   return rt.normalizeRuns(out);
 }

@@ -6,6 +6,7 @@
 // work and gives a bounded result, including for many small things at once (#1157, #1159, #1166).
 // See docs/developers.md, Rules for changes ("Test the neighbours").
 import type { BondDisplay } from '../src/model';
+import { MemoryFolder } from '../src/si/folder';
 
 type Axes = Record<string, readonly unknown[]>;
 export type Case<A extends Axes> = { [K in keyof A]: A[K][number] };
@@ -50,6 +51,73 @@ export const RING_MIXES = [
   { name: 'B and N alternating', ring: ['B', 'N', 'B', 'N', 'B', 'N'] },
   { name: 'with a metal', ring: ['Pd', 'C', 'C', 'C', 'C'] },
 ] as const;
+
+/**
+ * Heteroatoms a fix for carbon (or for N and O only) forgets: the second-row and third-row ones,
+ * and the heavier ones that take more bonds. Valences from IUPAC Recommendations 2013 (P-14.1).
+ */
+export const HETEROATOMS = ['N', 'O', 'S', 'P', 'Si', 'B', 'Se'] as const;
+
+/** Multiple bonds by the atoms they join: the C=C a fix is tested on, and the ones to heteroatoms beside it. */
+export const MULTIPLE_BONDS = [
+  { name: 'C=C', a: 'C', b: 'C', order: 2 },
+  { name: 'C=O', a: 'C', b: 'O', order: 2 },
+  { name: 'C=N', a: 'C', b: 'N', order: 2 },
+  { name: 'C#N', a: 'C', b: 'N', order: 3 },
+  { name: 'S=O', a: 'S', b: 'O', order: 2 },
+  { name: 'P=O', a: 'P', b: 'O', order: 2 },
+  { name: 'N=O', a: 'N', b: 'O', order: 2 },
+] as const;
+
+/** Ways a name can be written in letter case: a check by name must give the same answer for all of them on a disk that doesn't tell case apart. */
+export const LETTER_CASES = [
+  { name: 'as written', spell: (s: string) => s },
+  { name: 'lower case', spell: (s: string) => s.toLowerCase() },
+  { name: 'upper case', spell: (s: string) => s.toUpperCase() },
+  { name: 'first capital', spell: (s: string) => s.replace(/(^|\/)([a-z])/g, (_, a: string, c: string) => a + c.toUpperCase()) },
+] as const;
+
+/**
+ * A folder in memory that reads names as Windows and macOS (as set up out of the box) do: a name
+ * finds a file or folder written in any letter case, and a file written again keeps the spelling it
+ * was first written with (build/x.json written into a Build/ folder lands in Build/). Fixes that held
+ * on a case-telling disk kept breaking on these (#1304).
+ */
+export class CaseFoldingFolder extends MemoryFolder {
+  /** The spelling a path has in the folder already, folder by folder; the rest as given. */
+  spelled(rel: string): string {
+    const parts = rel.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').split('/');
+    const keys = [...this.files.keys()].map((k) => k.split('/'));
+    const out: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const hit = keys.find((k) => k.length > i && out.every((p, j) => k[j] === p) && k[i].toLowerCase() === parts[i].toLowerCase());
+      out.push(hit ? hit[i] : parts[i]);
+    }
+    return out.join('/');
+  }
+  async readText(rel: string) { return super.readText(this.spelled(rel)); }
+  async readBytes(rel: string) { return super.readBytes(this.spelled(rel)); }
+  async writeText(rel: string, text: string) { return super.writeText(this.spelled(rel), text); }
+  async writeBytes(rel: string, bytes: Uint8Array) { return super.writeBytes(this.spelled(rel), bytes); }
+  async exists(rel: string) { return super.exists(this.spelled(rel)); }
+  async list(rel: string, extensions: readonly string[]) { return super.list(this.spelled(rel), extensions); }
+  async entries(rel: string, opts?: { hidden?: boolean }) { return super.entries(this.spelled(rel), opts); }
+  async remove(rel: string) { return super.remove(this.spelled(rel)); }
+  async removeTrash(rel: string) { return super.removeTrash(this.spelled(rel)); }
+  async keepHiddenCopy(from: string, to: string) { return super.keepHiddenCopy(this.spelled(from), this.spelled(to)); }
+  async move(from: string, to: string) {
+    const f = this.spelled(from), t = this.spelled(to);
+    if (f !== t) return super.move(f, t);
+    // renaming a name to itself in other letters, as such a disk allows: the files and the kept
+    // hidden copies take the new spelling, and the project is asked first, as for any move
+    const dest = to.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (dest === f) return;
+    if (this.beforeChange) await this.beforeChange(f);
+    if (!(await this.exists(f))) throw new Error(`${f} is not there (it may have been moved or deleted).`);
+    for (const k of [...this.files.keys()]) if (k === f || k.startsWith(f + '/')) { this.files.set(dest + k.slice(f.length), this.files.get(k)!); this.files.delete(k); }
+    for (const k of [...this.keptHidden]) if (k === f || k.startsWith(f + '/')) { this.keptHidden.delete(k); this.keptHidden.add(dest + k.slice(f.length)); }
+  }
+}
 
 /** Bond displays that join atoms without the usual valence or draw from one end: the ones a fix for solid bonds forgets. */
 export const BOND_DISPLAYS: readonly BondDisplay[] = ['solid', 'dative', 'ionic', 'hydrogen'];

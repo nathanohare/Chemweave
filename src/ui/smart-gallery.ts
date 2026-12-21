@@ -8,6 +8,7 @@ import { chemRuns } from '../text/chemtext';
 import { SMART_LAYOUT_ICONS } from './smart-pane';
 import { addInfo, infoIcon, setInfo } from './info-tip';
 import { RichField } from './rich-field';
+import { svgDataUrl } from '../io/xml';
 
 export type GalleryPick =
   | { layout: SmartLayout }
@@ -447,7 +448,7 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
         img.style.width = '100%';
         img.style.height = '100%';
         img.style.objectFit = 'contain';
-        img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+        img.src = svgDataUrl(svg);
         livePreview.replaceChildren(img);
       } else {
         livePreview.replaceChildren();
@@ -571,6 +572,9 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     };
 
     const selectPreset = (p: CyclePreset) => {
+      // (the card already picked, clicked again, keeps the edits made to it: a double-click, whose first click is
+      // one of these, inserts the cycle as customized, as Insert does; Reset takes the edits back)
+      if (p === selectedPreset) return;
       selectedPreset = p;
       editedLoops = cloneLoops(p.spec);
       isCustomized = false;
@@ -700,7 +704,7 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       if (url === undefined) {
         let svg: string | null = null;
         try { svg = o.preview(it.p, { names: 'full', reagentArrows: true }); } catch { svg = null; }
-        url = svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : '';
+        url = svg ? svgDataUrl(svg) : '';
         drawn.set(key, url);
       }
       if (url) show(it.host, url);
