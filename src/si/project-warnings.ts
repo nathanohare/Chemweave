@@ -10,7 +10,6 @@
 
 import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
-import { safeFilename } from './ids';
 import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, textObjects, type SiLabels } from './labels';
