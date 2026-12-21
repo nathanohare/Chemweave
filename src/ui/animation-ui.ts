@@ -339,8 +339,8 @@ export class AnimationUI {
   private highlights!: HTMLDivElement;
   /** The objects a trigger can be (the slide's parts), by key, as the Trigger list offers them. */
   private triggerChoices = new Map<string, AnimTarget>();
-  /** The Animation Painter's animations (copied from an object), and whether it keeps painting. */
-  private painter: { anims: Anim[]; from: Part; sticky: boolean } | null = null;
+  /** The Animation Painter's animations (copied from an object on a slide), and whether it keeps painting. */
+  private painter: { anims: Anim[]; from: Part; slide?: object | null; sticky: boolean } | null = null;
   private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
 
   /** Pick up the selected object's animations, to give to the next object clicked. */
@@ -351,7 +351,7 @@ export class AnimationUI {
     const from = chosen[0];
     const anims = from ? this.anims().filter((a) => partOf(parts, a.target) === from) : [];
     if (!from || !anims.length) { this.hooks.flash('Select an object that has animations first, then click Animation Painter.'); return; }
-    this.painter = { anims: anims.map((a) => structuredClone(a)), from, sticky };
+    this.painter = { anims: anims.map((a) => structuredClone(a)), from, slide: this.hooks.deck()?.current, sticky };
     this.ribbon.querySelector('[data-an="painter"]')?.setAttribute('aria-pressed', 'true');
     window.addEventListener('keydown', this.painterKeys, true);
     this.hooks.flash(sticky ? 'Animation Painter: click each object to give it these animations; Esc when done.' : 'Animation Painter: click an object to give it these animations.');
@@ -370,7 +370,8 @@ export class AnimationUI {
     const doc = this.hooks.doc();
     const parts = slideParts(doc);
     // not the object the animations came from: its Part is a new object on every call, so it is told by its target
-    const fromKey = targetKey(targetOf(pt.from));
+    // (only on the slide they came from: a duplicated slide's objects have the same ids as the original's)
+    const fromKey = pt.slide && this.hooks.deck()?.current !== pt.slide ? null : targetKey(targetOf(pt.from));
     const to = selectedParts(parts, this.hooks.selection()).filter((p) => targetKey(targetOf(p)) !== fromKey);
     if (!to.length) return false;
     const kept = this.anims().filter((a) => !to.includes(partOf(parts, a.target)!));
@@ -380,6 +381,8 @@ export class AnimationUI {
       if (t.kind !== 'caption') delete copy.byPara;
       return copy;
     }));
+    // the ribbon and Remove go on with what was just painted, not the animation picked before
+    this.picked = kept.length;
     this.setAnims([...kept, ...added], 'Animation Painter');
     if (!pt.sticky) this.stopPainter();
     return true;
