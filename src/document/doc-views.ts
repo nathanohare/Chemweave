@@ -70,15 +70,17 @@ function allParas(t: DocText): ParaStyle[] {
 }
 
 /** Which lines carry on the paragraph above after a line break (Shift+Enter): one paragraph with it, as in Word. */
-function carriedOn(t: DocText): boolean[] {
-  const paras = allParas(t);
+function carriedOn(paras: ParaStyle[]): boolean[] {
   return paras.map((ps, p) => p > 0 && continuesLine(paras[p - 1], ps));
 }
 
 /** Each paragraph's outline level; a line carried on from the one above has none of its own (0). */
-export function outlineLevels(t: DocText): number[] {
-  const on = carriedOn(t);
-  return allParas(t).map((ps, p) => (on[p] ? 0 : outlineLevel(t, ps)));
+export const outlineLevels = (t: DocText): number[] => outlined(t).levels;
+
+/** The outline levels, and which lines carry on the paragraph above (the text is gone through once for both). */
+function outlined(t: DocText): { levels: number[]; on: boolean[] } {
+  const paras = allParas(t), on = carriedOn(paras);
+  return { levels: paras.map((ps, p) => (on[p] ? 0 : outlineLevel(t, ps))), on };
 }
 
 /** The paragraph after a heading's last paragraph (its text and the lower headings under it). */
@@ -92,7 +94,7 @@ export function subtreeEnd(levels: number[], p: number): number {
 
 /** Paragraphs Outline view leaves out: below the level shown, or under a folded heading. */
 export function hiddenParas(t: DocText, o: OutlineState): Set<number> {
-  const levels = outlineLevels(t), on = carriedOn(t);
+  const { levels, on } = outlined(t);
   const out = new Set<number>();
   if (o.level > 0) levels.forEach((L, p) => { if (on[p] ? out.has(p - 1) : !L || L > o.level) out.add(p); });
   for (const p of o.collapsed) {
@@ -114,7 +116,10 @@ export function hasContent(levels: number[], p: number, on: boolean[] = []): boo
 }
 
 /** Whether the heading at a paragraph can fold. */
-export const canFold = (t: DocText, p: number): boolean => hasContent(outlineLevels(t), p, carriedOn(t));
+export const canFold = (t: DocText, p: number): boolean => {
+  const { levels, on } = outlined(t);
+  return hasContent(levels, p, on);
+};
 
 /**
  * The document as a view lays it out: the same text, on other pages. Web Layout: as wide as the
@@ -194,7 +199,7 @@ export function changeLevel(t: DocText, o: OutlineState, first: number, last: nu
   t = withHeadings(t);
   // (a paragraph's lines after a line break change with it)
   [first, last] = wholeParas(allParas(t), first, last);
-  const levels = outlineLevels(t), on = carriedOn(t);
+  const { levels, on } = outlined(t);
   const hidden = hiddenParas(t, o);
   const [, b] = block(t, o, first, last);
   const folded = new Set(o.collapsed);
@@ -283,7 +288,7 @@ function range(a: number, b: number): number[] {
 
 /** Expand or Collapse: fold or unfold the headings in paragraphs `first` to `last` (one level at a time, as Word does). */
 export function foldHeadings(t: DocText, o: OutlineState, first: number, last: number, fold: boolean): OutlineState {
-  const levels = outlineLevels(t), on = carriedOn(t);
+  const { levels, on } = outlined(t);
   const set = new Set(o.collapsed.filter((p) => p < levels.length && levels[p]));
   const heads: number[] = [];
   for (let p = first; p <= last; p++) if (hasContent(levels, p, on)) heads.push(p);
@@ -345,7 +350,7 @@ export interface OutlineMark {
 }
 
 export function outlineMarks(t: DocText, o: OutlineState): OutlineMark[] {
-  const levels = outlineLevels(t), on = carriedOn(t);
+  const { levels, on } = outlined(t);
   const hidden = hiddenParas(t, o);
   const folded = new Set(o.collapsed);
   const out: OutlineMark[] = [];

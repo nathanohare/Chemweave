@@ -229,7 +229,7 @@ describe('A number wider than its column in an embedded workbook\'s picture', ()
   };
   const shown = (svg: string) => />([^<]+)<\/text>/.exec(svg)![1];
   it('loses decimals, never its first digits', () => {
-    expect(shown(svgFor('3141592.654'))).toMatch(/^31415(93|92\.?\d*)$/);
+    expect(shown(svgFor('3141592.654'))).toMatch(/^31415(93|92\.\d{1,2})$/);
     expect(Number(shown(svgFor('-3141592.654')))).toBeCloseTo(-3141593, -2);
   });
   it('is #### in a format of its own', () => {
