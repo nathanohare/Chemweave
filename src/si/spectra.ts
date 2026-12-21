@@ -337,11 +337,13 @@ function reportIsotope(nucleus: string, text: string): string | null {
 }
 /** The leading isotope of a nucleus field ("13C" for "13C{1H}" and "¹³C"), or '' when it has none. */
 export const leadingIsotope = (nucleus: string): string => reportIsotope(nucleus, '') ?? '';
-/** The isotope of a 1D nucleus field, its leading isotope with no other nucleus named outside its braces ("29Si" for
- *  "29Si{1H}", "²⁹Si{¹H}" or "29Si{1H} NMR"), or '' ("1H-13C HSQC", "Other NMR"). */
+/** The isotope of a 1D nucleus field: the whole field is one isotope, with its decoupled nuclei in braces and "NMR" after
+ *  it or not ("29Si" for "29Si{1H}", "²⁹Si{¹H}", "29Si-{1H}", "29Si{1H}{31P}" or "29Si{1H} NMR"), else '': a 2D report
+ *  ("1H-13C HSQC", "15N HMBC", "29Si HMBC") or a dimension, never a nucleus ("2D NMR"), or "Other NMR" (outside review of
+ *  PR #1315). */
 function oneDIsotope(nucleus: string): string {
-  const iso = leadingIsotope(nucleus);
-  return iso && (plainDigits(nucleus).replace(/\{[^{}]{0,20}\}/g, ' ').match(/\d{1,3}[A-Z]/g) ?? []).length === 1 ? iso : '';
+  const m = /^\s{0,3}(\d{1,3}[A-Z][a-z]?)(?:[\s-]{0,3}\{[^{}]{0,20}\}){0,4}(?:\s{0,3}NMR)?\s{0,3}$/.exec(plainDigits(nucleus));
+  return m && !/^\d+D$/.test(m[1]) ? m[1] : '';
 }
 /** Whether a report is of a nucleus run in a protiated solvent: by the leading isotope of its nucleus field
  *  ("2H", "2H{1H}", "²H"), else, when that is none ("", "Other NMR"), by the report's own "2H NMR" (or "²H NMR") label. */
@@ -393,7 +395,9 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
       if (exact ? r.nucleus !== nucleus : r.nucleus === nucleus || !want) continue;
       // (a nucleus field with an isotope of its own is compared without the text)
       const own = reportIsotope(String(r.nucleus ?? ''), '');
-      if (!exact && own !== null && own !== want) continue;
+      // (and never a 2D report of it, "29Si-1H HMBC", which nmrNucleus does not read as the 1D nucleus either: oneDIsotope;
+      // outside review of PR #1315)
+      if (!exact && own !== null && oneDIsotope(String(r.nucleus ?? '')) !== want) continue;
       const text = textOf(r);
       if (!exact && reportIsotope(String(r.nucleus ?? ''), text) !== want) continue;
       const freq = reportFrequency(text);
