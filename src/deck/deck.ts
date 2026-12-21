@@ -16,6 +16,7 @@ import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
 import type { EnergyData } from '../design/energy';
+import { scaleFigure } from '../design/figure-scale';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
@@ -1049,6 +1050,8 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
       // (an energy diagram's plot and drawn structures, kept to be drawn and found again on the diagram: at the size they now are)
       ...(k !== 1 && s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
+      // (a TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes too, which the next edit draws it from)
+      ...(k !== 1 ? scaleFigure(s, k) : {}),
     });
   }
 }

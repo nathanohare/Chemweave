@@ -5,6 +5,7 @@ import type { Bond, Doc, ParaStyle, Pin, TableData, TextRun } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 import { NOTE_SCALE } from '../table';
+import { scaleFigure } from '../design/figure-scale';
 
 /** The usual bond length in a drawing (the median), or null when it has no bonds of any length. */
 export function typicalBondLength(doc: Doc): number | null {
@@ -136,7 +137,8 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
       const lw = s.lineWidth !== undefined ? s.lineWidth * k : s.bold ? from.lineWidth * 2.5 * k : line(from.lineWidth * k);
       src.updateShape(s.id, {
         x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, radius: len(s.radius), shadowSize: len(s.shadowSize), hashSpacing: len(s.hashSpacing),
-        ...(s.poly ? { poly: s.poly.map(at) } : {}),
+        // (a TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes, which its next edit draws it from)
+        ...scaleFigure(s, k, true), ...(s.poly ? { poly: s.poly.map(at) } : {}),
         ...(outlined || s.lineWidth !== undefined ? { lineWidth: lw } : {}),
         // its text as captions' text is, keeping its size as its own (shapeRun)
         ...(s.text ? { text: { ...s.text, runs: s.text.runs.map(shapeRun), ...(s.text.paras ? { paras: s.text.paras.map(para) } : {}) } } : {}),
