@@ -159,3 +159,35 @@ describe('PowerPoint picture corrections that are worked into the picture alread
     expect(await read('b.png')).toMatchObject({ fx: { bright: 0.4, contrast: -0.2 } });
   });
 });
+
+describe('a slide background picture with corrections or a new color', () => {
+  // 20.1.8.13 blip: its effects, in a background's blipFill (20.1.8.14)
+  const bg = (fx: string) => `<p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="RID">${fx}</a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>`;
+  const read = (fx: string) => readPptx(deck(() => '', { parts: [PNG_PART], bg: bg(fx) }));
+
+  it('keeps them, and saves them back', async () => {
+    const wash = read('<a:lum bright="70000" contrast="-70000"/>');
+    expect(wash.slides[0].background).toMatchObject({ kind: 'picture', fx: { recolor: { kind: 'washout' } } });
+    const grey = read('<a:alphaModFix amt="60000"/><a:grayscl/>');
+    expect(grey.slides[0].background).toMatchObject({ kind: 'picture', transparency: 0.4, fx: { recolor: { kind: 'grey' } } });
+    const saved = await saveAgain(grey);
+    expect(slideOf(saved)).toContain('<a:grayscl/>');
+    expect(slideOf(saved).match(/alphaModFix/g)).toHaveLength(1);
+    expect(readPptx(saved).slides[0].background).toEqual(grey.slides[0].background);
+  });
+
+  it('keeps a theme background picture\'s tint, in the color it is used with (phClr)', () => {
+    const got = read('<a:duotone><a:schemeClr val="accent1"/><a:srgbClr val="FFFFFF"/></a:duotone>');
+    expect(got.slides[0].background).toMatchObject({ fx: { recolor: { kind: 'tint', dark: '#4472c4', light: '#ffffff' } } });
+    const pkg = unzipSync(deck(() => '', { parts: [PNG_PART], bg: '<p:bg><p:bgRef idx="1001"><a:schemeClr val="accent2"/></p:bgRef></p:bg>', fmt: '<a:bgFillStyleLst><a:blipFill><a:blip r:embed="rId1"><a:duotone><a:schemeClr val="phClr"/><a:prstClr val="white"/></a:duotone></a:blip><a:stretch/></a:blipFill></a:bgFillStyleLst>' }));
+    pkg['ppt/theme/_rels/theme1.xml.rels'] = strToU8(`${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL.image}" Target="../media/image1.png"/></Relationships>`);
+    pkg['ppt/theme/theme1.xml'] = strToU8(strFromU8(pkg['ppt/theme/theme1.xml']).replace('<a:theme ', `<a:theme xmlns:r="${NS.r}" `));
+    const theme = readPptx(zipSync(Object.fromEntries(Object.entries(pkg).map(([k, v]) => [k, new Uint8Array(v)]))));
+    expect(theme.slides[0].background).toMatchObject({ kind: 'picture', fx: { recolor: { kind: 'tint', dark: '#ed7d31', light: '#ffffff' } } });
+  });
+
+  it('says when it has one that isn\'t kept, and takes damaged ones without failing', () => {
+    expect(read('<a:hsl hue="0" sat="50000" lum="0"/>').warnings.some((w) => /background picture/.test(w))).toBe(true);
+    expect(read('<a:lum bright="x"/><a:duotone/>').slides[0].background).toMatchObject({ kind: 'picture' });
+  });
+});

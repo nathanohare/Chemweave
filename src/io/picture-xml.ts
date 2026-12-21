@@ -122,8 +122,11 @@ export interface ReadPictureFx {
 // (thousandths of a percent, or "50%" as Strict files write them: dmlFraction)
 const num = (el: Element, name: string, dflt = 0) => dmlFraction(el.getAttribute(name), dflt);
 
-/** A picture's settings from its a:blip (and its geometry from spPr). */
-export function readPictureFx(blip: Element | null, spPr: Element | null): ReadPictureFx {
+/**
+ * A picture's settings from its a:blip (and its geometry from spPr). `color` reads a duotone's
+ * colors where the file's theme is at hand (theme colors otherwise count as black or white, by name).
+ */
+export function readPictureFx(blip: Element | null, spPr: Element | null, color: (clr: Element) => string | null = colourIn): ReadPictureFx {
   const fx: PictureFx = {}, layerFx: PictureFx = {};
   let dropped = false;
   let layer: string | undefined;
@@ -138,7 +141,7 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
       case 'grayscl': fx.recolor = { kind: 'grey' }; break;
       case 'biLevel': fx.recolor = { kind: 'bw', ...(num(el, 'thresh', 0.5) !== 0.5 ? { level: num(el, 'thresh', 0.5) } : {}) }; break;
       case 'duotone': {
-        const [a, b] = kids(el).map(colourIn);
+        const [a, b] = kids(el).map((k) => color(k)?.toLowerCase());
         if (a && b) fx.recolor = a === '#000000' && b === SEPIA_LIGHT ? { kind: 'sepia' } : { kind: 'tint', dark: a, light: b };
         else dropped = true;
         break;
