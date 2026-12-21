@@ -8054,6 +8054,11 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
   const r = editor.flip(axis, keep);
   const after = () => flipMolfile(doc, ids.filter((id) => doc.atoms.has(id)));
   const smiles = (mb: string) => chem.molToSmiles(mb);
+  // (said after the flip, and after it is done again below)
+  const axisLost = () => {
+    if (editor.lastFlipAxisLost) flash('Flipped, but a chiral axis (a biaryl\'s) may now read the other way round: its wedge couldn\'t be turned over to keep it. Select the whole structure to flip it with its configuration.', 8000);
+    return editor.lastFlipAxisLost;
+  };
   if (keep) {
     if (r && editor.lastFlipHaworths && before) {
       // (redone only while the flip is still the last change, as the note's Undo button)
@@ -8075,11 +8080,12 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
         if (doc.topStep === step && deckNow()?.historyLength === history) return;
         editor.sel = sel;
         editor.flip(axis, true, false);
+        if (axisLost()) return;
         flash('Flipped as an ordinary ring, its bold edge turned hashed, so each stereocenter keeps its configuration.', 6000);
       });
     }
     flipped(r);
-    if (r && editor.lastFlipAxisLost) flash('Flipped, but a chiral axis (a biaryl\'s) may now read the other way round: its wedge couldn\'t be turned over to keep it. Select the whole structure to flip it with its configuration.', 8000);
+    if (r) axisLost();
     return;
   }
   flipped(r, r === 'stereo' && before ? flipMadeOtherMolecule(before, after(), smiles) : undefined);

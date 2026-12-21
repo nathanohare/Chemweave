@@ -46,7 +46,7 @@ export async function flipMadeOtherMolecule(before: string, after: string, smile
 
 /** The axes of chirality the engine can't read (an allene's or a biaryl's, drawn with a wedge) and their labels, as one text: empty for none, null when they can't be read. */
 function axesOf(molblock: string): string | null {
-  try { const t = axialTags(molblock); return [...t.atoms, ...t.bonds].map((x) => x.join(' ')).join(';'); } catch { return null; }
+  try { const t = axialTags(molblock, [], true); return [...t.atoms, ...t.bonds].map((x) => x.join(' ')).join(';'); } catch { return null; }
 }
 
 /**

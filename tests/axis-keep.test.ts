@@ -1,11 +1,18 @@
 // axisTurns and drawnAxes (src/chem/axis-keep.ts) on their own: which way round a chiral axis is
 // drawn, and the wedges to turn over so that it stays so (IUPAC 2013 recommendations, P-93.5.1).
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Doc, type BondDisplay } from '../src/model';
 import { axialTags } from '../src/chem/axial';
 import { axisTurns, drawnAxes } from '../src/chem/axis-keep';
 import { toMolfile } from '../src/chem/molfile';
+
+// (the ranks each reading of the axes was given, to see that they are kept)
+const given: unknown[] = [];
+vi.mock('../src/chem/axial', async (load) => {
+  const real = await load<typeof import('../src/chem/axial')>();
+  return { ...real, axisSenses: (...a: Parameters<typeof real.axisSenses>) => { given.push(a[2]); return real.axisSenses(...a); } };
+});
 
 type A = [z: number, x: number, y: number];
 type B = [a: number, b: number, order: number, display?: BondDisplay];
@@ -44,5 +51,18 @@ describe('axisTurns', () => {
     // butan-2-ol
     const { d, ids } = draw([[[6, 0, 0], [6, H, 0.5], [6, 2 * H, 0], [6, 3 * H, 0.5], [8, H, 1.5]], [[0, 1, 1], [1, 2, 1], [2, 3, 1], [1, 4, 1, 'wedge']]]);
     expect(drawnAxes(d, ids)).toEqual([]);
+  });  it('ranks the groups once while the atoms only move or the wedges turn over', () => {
+    const { d, ids } = draw([[[6, 0, 0], [6, 1, 0], [6, 2, 0], [6, -0.5, H], [6, 2.5, H], [17, 2.5, -H]], [[0, 1, 2], [1, 2, 2], [0, 3, 1, 'wedge'], [2, 4, 1], [2, 5, 1]]]);
+    given.length = 0;
+    drawnAxes(d, ids);
+    const ranks = given[0] as Map<string, number>;
+    expect(ranks.size).toBe(2);
+    d.bulk(() => { d.updateAtom(ids[3], { x: 1 }); d.updateBond([...d.bonds.keys()][2], { display: 'hashWedge' }); });
+    drawnAxes(d, ids);
+    expect(given[1]).toBe(ranks);
+    // (another atom: other ranks)
+    d.bulk(() => d.updateAtom(ids[5], { z: 9 }));
+    drawnAxes(d, ids);
+    expect(given[2]).not.toBe(ranks);
   });
 });

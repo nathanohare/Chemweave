@@ -8,16 +8,20 @@
 import type { Doc } from '../model';
 import { layerByDepth } from './crossing';
 import { ringsThroughBond } from './aromatic';
-import { axesDiffer, axisTurns, drawnAxes } from './axis-keep';
-import { stereoAnchor } from './stereo';
+import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from './axis-keep';
+import { depthCentres } from './ring-views';
+import { possibleStereocentres, stereoAnchor } from './stereo';
 
 /**
  * Move the drawn atoms to the view. `map` is the molfile's atom index → drawn atom id (−1 for
  * atoms made from a label), `view` the model's atoms as seen (Å; y up, z towards the reader), the
  * drawn atoms first in molfile order. Call inside an edit. Returns how many stereocentres could
  * not be shown from this view (a bond pointing straight at the reader leaves no wedge that reads
- * right): turning the model a little fixes that. `otherAxis`: the model is the other atropisomer of
- * a biaryl than its wedge shows (the 3-D builder doesn't read such a wedge), so the drawing would be too.
+ * right): turning the model a little fixes that. The 3-D builder doesn't read a wedge that shows a
+ * biaryl's axis and lists one conformer of each mirror pair, so the model may be the other atropisomer:
+ * where the axis is all the configuration drawn, the view's mirror image in the page is placed (each atom
+ * where it is seen, nearer for further). `otherAxis`: it is the other one and can't be mirrored, as that
+ * would turn a stereocentre over, so the drawing would be too.
  */
 export function placeView(doc: Doc, map: number[], view: [number, number, number][]): { unshown: number; otherAxis?: boolean } {
   const pairs: [number, [number, number, number]][] = [];
@@ -37,17 +41,26 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
   }
   const mean = lens.length ? lens.reduce((s, v) => s + v, 0) / lens.length : 1.5;
   const s = (doc.style.bondLength || 14.4) / mean;
-  const axes = drawnAxes(doc, at.keys());
   const old = pairs.map(([id]) => doc.atoms.get(id)!);
   const cx = old.reduce((t, a) => t + a.x, 0) / old.length, cy = old.reduce((t, a) => t + a.y, 0) / old.length;
   const mx = pairs.reduce((t, [, v]) => t + v[0], 0) / pairs.length, my = pairs.reduce((t, [, v]) => t + v[1], 0) / pairs.length;
   const mz = pairs.reduce((t, [, v]) => t + v[2], 0) / pairs.length;
+  const axes = drawnAxes(doc, at.keys());
+  // (the sign of the depths: -1 for the mirror image)
+  let near = 1;
+  const reversed = () => axesDiffer(axes, drawnAxes(doc, at.keys(), (id) => { const [x, y, z] = at.get(id)!; return { x, y: -y, depth: z * near }; }, undefined, true));
+  let otherAxis = axes.length > 0 && reversed();
+  if (otherAxis && onlyAxesShown(doc, at.keys(), axes)) {
+    near = -1;
+    // (two axes, one as drawn and the other not: neither the model nor its mirror image)
+    otherAxis = reversed();
+    if (otherAxis) near = 1;
+  }
   for (const [id, [x, y, z]] of pairs) {
-    const px = cx + (x - mx) * s, py = cy - (y - my) * s, depth = (z - mz) * s;
+    const px = cx + (x - mx) * s, py = cy - (y - my) * s, depth = (z - mz) * s * near;
     // ChemDraw's xyz has the reader at −z
     doc.updateAtom(id, { x: px, y: py, depth, xyz: [px, py, -depth] });
   }
-  const otherAxis = axes.length > 0 && axesDiffer(axes, drawnAxes(doc, at.keys(), undefined, undefined, true));
   const centres = wedgeCentres(doc, at.keys());
   // a crowded centre's hydrogen, where the model has it
   const hydrogen = (c: number): [number, number, number] | null => {
@@ -55,11 +68,26 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     const h = vc ? view.findIndex((p, i) => i >= map.length && Math.hypot(p[0] - vc[0], p[1] - vc[1], p[2] - vc[2]) < 1.25) : -1;
     if (h < 0) return null;
     const [x, y, z] = view[h];
-    return [cx + (x - mx) * s, cy - (y - my) * s, (z - mz) * s];
+    return [cx + (x - mx) * s, cy - (y - my) * s, (z - mz) * s * near];
   };
   const unshown = redrawWedges(doc, centres, new Set(at.keys()), hydrogen);
   layerByDepth(doc, at.keys());
   return { unshown, ...(otherAxis ? { otherAxis } : {}) };
+}
+
+/**
+ * Whether the axes in `axes` are all the configuration these atoms are drawn with (no stereocentre has a
+ * wedge, an H-Dot or a depth that shows it), so that the mirror image of a 3-D shape is the same
+ * molecule but for the axes.
+ */
+export function onlyAxesShown(doc: Doc, atoms: Iterable<number>, axes: readonly DrawnAxis[]): boolean {
+  const ids = new Set(atoms), axial = new Set(axes.flatMap((x) => x.shownBy));
+  const centres = possibleStereocentres(doc, ids);
+  for (const id of ids) {
+    if (doc.atoms.get(id)?.hDot) return false;
+    for (const bid of doc.adj.get(id) ?? []) if (!axial.has(bid) && centres.has(id) && stereoAnchor(doc, doc.bonds.get(bid)!) === id) return false;
+  }
+  return !depthCentres(doc, ids).size;
 }
 
 /** The stereocentres among these atoms that are drawn with a wedge, hollow wedge or hashed wedge (its narrow end). */

@@ -8,12 +8,12 @@ import type { BondDisplay, Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { layerByDepth } from '../chem/crossing';
 import { axesDiffer, drawnAxes } from '../chem/axis-keep';
-import { redrawWedges, wedgeCentres } from '../chem/place3d';
+import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
 import { depthCentres } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
-  IDENT, apply, centroid, cisTrans3d, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, turnAbout,
+  IDENT, apply, centroid, cisTrans3d, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, mirrored, modelScale, neighbours, offPlane, turnAbout,
   type DepthCues, type M3, type V3,
 } from '../chem/perspective';
 
@@ -245,9 +245,18 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
 /**
  * A structure's real shape, placed where the drawing is: a structure turned before (its atoms'
  * depths are the shape's) goes on from where it is; otherwise the shape is turned to lie over
- * the drawing as best it can, which shows its true form at the first move.
+ * the drawing as best it can, which shows its true form at the first move. The 3-D builder reads no
+ * wedge that shows a biaryl's axis, so the shape may be the other atropisomer: its mirror image is used
+ * where the axis is all the configuration drawn (as Place on Page does), and it is 'axis', not used, elsewhere.
  */
-function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece | null {
+function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece | 'axis' | null {
+  const as = placedShape(doc, ids, pose, ex, false);
+  if (as !== 'axis') return as;
+  return onlyAxesShown(doc, ids, drawnAxes(doc, ids)) ? placedShape(doc, ids, pose, ex, true) : 'axis';
+}
+
+/** solidPiece for the shape, or (`mirror`) its mirror image: 'axis' when it has a chiral axis the other way round than the drawing. */
+function placedShape(doc: Doc, ids: number[], pose: Pose, ex: MolExport, mirror: boolean): Piece | 'axis' | null {
   const drawnAt: number[] = [];
   const pids: number[] = [];
   ex.map.forEach((id, i) => { if (id >= 0 && doc.atoms.has(id) && !pids.includes(id)) { pids.push(id); drawnAt.push(i); } });
@@ -261,7 +270,8 @@ function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece |
     lens.push(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
   }
   const L = median(lens) || doc.style.bondLength || 14.4;
-  const M = drawingFrame(pose.pts, modelScale(pose.pts, pose.bonds, L, (i) => isDrawn.has(i)));
+  const built = drawingFrame(pose.pts, modelScale(pose.pts, pose.bonds, L, (i) => isDrawn.has(i)));
+  const M = mirror ? mirrored(built) : built;
   // (a shape that doesn't have every atom drawn can't be laid over the drawing)
   if (drawnAt.some((i) => !M[i])) return null;
   const now = pids.map((id) => posOf(doc, id));
@@ -278,10 +288,9 @@ function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece |
     place = (p) => { const q = apply(fit.R, [p[0] - fit.pc[0], p[1] - fit.pc[1], p[2] - fit.pc[2]]); return [q[0] + fit.qc[0], q[1] + fit.qc[1], q[2] + fit.qc[2]]; };
     start = drawnAt.map((i) => place(M[i]));
   }
-  // (the 3-D builder reads no wedge that shows a biaryl's axis: a shape that is the other atropisomer is not used)
   const place3 = new Map(pids.map((id, k) => [id, { x: start[k][0], y: start[k][1], depth: start[k][2] }]));
   const axes = drawnAxes(doc, pids);
-  if (axes.length && axesDiffer(axes, drawnAxes(doc, pids, (id) => place3.get(id)!, undefined, true))) return null;
+  if (axes.length && axesDiffer(axes, drawnAxes(doc, pids, (id) => place3.get(id)!, undefined, true))) return 'axis';
   const hs = new Map<number, V3>();
   for (const [a, b] of pose.bonds) {
     for (const [heavy, h] of [[a, b], [b, a]]) {
@@ -400,9 +409,9 @@ export async function prepareTurn(doc: Doc, structures: number[][], real: boolea
     }
     // (the shape's atoms are those of the molfile it was built from)
     const piece = 'pose' in r ? solidPiece(doc, ids, r.pose, job.ex) : null;
-    if (piece) add(piece);
+    if (piece && piece !== 'axis') add(piece);
     else {
-      notes.push('problem' in r ? r.message : 'No 3-D shape could be placed over this drawing.');
+      notes.push('problem' in r ? r.message : piece === 'axis' ? 'The 3-D shape has a chiral axis (Ra or Sa) the other way round than the drawing.' : 'No 3-D shape could be placed over this drawing.');
       add(flatPiece(doc, ids));
     }
   }

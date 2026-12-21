@@ -72,7 +72,11 @@ export function cleanUpVariants(atoms: CleanAtom[], bonds: CleanBond[], L: numbe
   return out;
 }
 
-/** New places for the atoms of some structures in a drawing (only the atoms that move). */
+/**
+ * New places for the atoms of some structures in a drawing (only the atoms that move). The places
+ * alone: a layout may also need wedges turned over (CleanUpWay's displays and hDots), so a command uses
+ * cleanUpWays or cleanUpOptions; this is for tests of where atoms go.
+ */
 export function cleanUpMoves(doc: Doc, structures: Iterable<Set<number>>): [number, Vec][] {
   const moves: [number, Vec][] = [];
   for (const f of structures) moves.push(...(cleanUpWays(doc, f)[0]?.moves ?? []));
@@ -1471,7 +1475,7 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
     let best: Map<number, Vec> | null = null, bestScore = now.score - 1e-6;
     for (const [u, v] of now.pairs.slice(0, 4)) {
       for (const [x, y] of pathBonds(g, u, v)) {
-        if (ringBonds.has(key(x, y)) || g.axes.has(key(x, y))) continue;
+        if (ringBonds.has(key(x, y))) continue;
         for (const [from, to] of [[x, y], [y, x]]) {
           const side = sideOf(g, from, to);
           if (side.length > ids.length / 2 + 1) continue;
@@ -1482,7 +1486,8 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
             return [(p: Vec) => { const d = sub(p, pf); return add(pf, { x: d.x * c - d.y * sn, y: d.x * sn + d.y * c }); }, L * 0.1];
           });
           // mirroring a branch turns its stereocentres over and, for a double bond, swaps cis/trans
-          if (g.order(from, to) !== 2 && !side.some((a) => keep[a])) {
+          // (and about a chiral axis it draws the other atropisomer; a small turn does not)
+          if (g.order(from, to) !== 2 && !g.axes.has(key(from, to)) && !side.some((a) => keep[a])) {
             const axis = sub(pos.get(to)!, pf);
             const length = Math.hypot(axis.x, axis.y);
             if (length > 0 && Number.isFinite(length)) {
