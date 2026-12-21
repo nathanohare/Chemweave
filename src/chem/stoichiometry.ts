@@ -13,6 +13,7 @@
 // wanted. Tables made before keep the rows they were saved with.
 
 import { Workbook } from '../sheet/workbook';
+import { oneSpace } from '../text/space-runs';
 
 /** A species' role; Conditions is the text of the temperature, time and atmosphere, which is not a species. */
 export type StoichRole = 'Starting material' | 'Reagent' | 'Product' | 'Conditions';
@@ -65,7 +66,9 @@ function locantComma(text: string, i: number): boolean {
  * a name is read: equivalents ("1.2 equiv", "1.2 eq."), mol % (as equivalents) and a solution's
  * molarity ("2.5 M in hexanes").
  */
-export function reagentPieces(text: string): ReagentPiece[] {
+export function reagentPieces(textIn: string): ReagentPiece[] {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(textIn);
   const parts: string[] = [];
   let depth = 0, cur = '';
   for (let i = 0; i < text.length; i++) {
@@ -113,7 +116,8 @@ const AMOUNT_WITH_UNIT = /(?:^|\s)[−–-]?\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|º\s
  * species with an amount or pressure in brackets after it ("H2 (1 atm)") is the species.
  */
 export function isCondition(text: string): boolean {
-  const whole = text.trim();
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const whole = oneSpace(text).trim();
   // (what is in brackets says how much of what is before them, when anything is)
   const bare = whole.replace(/\s*\([^()]*\)/g, '').trim();
   const t = bare || whole;

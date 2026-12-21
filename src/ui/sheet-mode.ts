@@ -91,6 +91,7 @@ import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
 import { COPY_MARK } from '../io/table-clip';
+import { trimEndNewlines } from '../text/space-runs';
 
 
 /** The most SMILES strings drawn from one paste. */
@@ -2409,7 +2410,7 @@ export class SheetMode {
     const block = whole || cut ? s.copy(R) : pickBlock(s.copy(R), R, rowList, colList);
     const rows: string[][] = rowList.map((r) => colList.map((c) => this.cellText(s, r, c)));
     const text = toDelimited(rows, '\t').replace(/\r\n$/, '') + '\r\n';
-    const own = JSON.stringify({ kind: OWN_KIND, version: 1, block });
+    const own = ownClipText(block, s.wb);
     const id = `${Date.now().toString(36)}${(++copyCount).toString(36)}`;
     this.clip = { text, own, id, block, sheet: s, range: R, cut };
     v.copied = { sheet: s, range: R };
@@ -2580,8 +2581,11 @@ export class SheetMode {
     this.view.focus();
   }
 
-  /** Cells on the clipboard: those copied here (with where they came from), our own copy from another window, or null. */
-  private async readBlock(e: ClipboardEvent | null): Promise<{ got: ClipboardCells; block: CellBlock | null; fromClip: boolean } | null> {
+  /**
+   * Cells on the clipboard: those copied here (with where they came from), our own copy from another window, or null.
+   * `wb`: the workbook the paste was started in (another can be showing once the clipboard is read).
+   */
+  private async readBlock(e: ClipboardEvent | null, wb: Workbook): Promise<{ got: ClipboardCells; block: CellBlock | null; fromClip: boolean } | null> {
     let got: ClipboardCells;
     try {
       // (a cut pending: the clipboard's mark says whether it is still that copy, in browsers that can't keep our own cells)
@@ -2603,7 +2607,7 @@ export class SheetMode {
     } else if (got.own) {
       try {
         const o = JSON.parse(got.own);
-        if (o?.kind === OWN_KIND) block = reviveBlock(o.block);
+        if (o?.kind === OWN_KIND) block = reviveBlock(o.block, o.book, wb);
       } catch {
         block = null;
       }
@@ -2624,7 +2628,7 @@ export class SheetMode {
     if (!s || !wb) return;
     v.commitEdit();
     const R = { ...v.sel.range };
-    const read = await this.readBlock(null);
+    const read = await this.readBlock(null, wb);
     if (!read) return;
     const { got, block, fromClip } = read;
     if (!block) { this.host.flash(got.drawing ? 'Paste Special pastes cells: the clipboard holds a drawing.' : 'Copy some cells first: Paste Special pastes cells.'); return; }
@@ -2653,7 +2657,7 @@ export class SheetMode {
     // (the cell and range asked for: reading the clipboard can take a while, and another sheet be showing by then)
     const at = { ...v.sel.active };
     const R = { ...v.sel.range };
-    const read = await this.readBlock(e);
+    const read = await this.readBlock(e, wb);
     if (!read) return;
     const { got, fromClip, block } = read;
     if (!block && got.drawing) {
@@ -3370,14 +3374,46 @@ function plainText(v: Value): string {
   return typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : v === null ? '' : String(v);
 }
 
-const normalizeEol = (t: string) => t.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+// (the end's line breaks taken off in one pass: an end-anchored pattern retries from each one of a long run)
+const normalizeEol = (t: string) => trimEndNewlines(t.replace(/\r\n/g, '\n'));
 
-/** Cells read back from our own clipboard copy (structures get ids of their own). */
-function reviveBlock(b: CellBlock): CellBlock {
-  return {
+/** Each open workbook's id on the clipboard, made when it is first copied from (never saved: it lasts while the program runs). */
+const clipBooks = new WeakMap<Workbook, string>();
+let clipBookCount = 0;
+function clipBookId(wb: Workbook): string {
+  let id = clipBooks.get(wb);
+  if (!id) clipBooks.set(wb, (id = `${Date.now().toString(36)}-${(++clipBookCount).toString(36)}`));
+  return id;
+}
+
+/** Our own clipboard copy of some cells, as text: the cells, and the id of the workbook they came from. */
+export function ownClipText(block: CellBlock, wb: Workbook): string {
+  return JSON.stringify({ kind: OWN_KIND, version: 1, block, book: clipBookId(wb) });
+}
+
+/**
+ * Cells read back from our own clipboard copy (structures get ids of their own). Copied from the workbook pasted into
+ * (`book`, the id ownClipText wrote), they are known as its own again (CellBlock.from), so a picture placed in a cell
+ * is pasted with it, as from a copy that never left the program.
+ */
+export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null): CellBlock {
+  const out: CellBlock = {
     ...b,
-    cells: b.cells.map((row) => row.map((c) => (c ? { ...c, structure: c.structure ? makeStructure(c.structure.contents, c.structure.source) : undefined } : undefined))),
+    cells: b.cells.map((row) => row.map((c) => {
+      if (!c) return undefined;
+      const out = { ...c, structure: c.structure ? makeStructure(c.structure.contents, c.structure.source) : undefined };
+      // (a rich value's pointer only as a whole number from 1, and its input only as text)
+      const rich = c.rich as { vm?: unknown; input?: unknown } | undefined;
+      if (rich !== undefined && !(rich && typeof rich === 'object' && Number.isInteger(rich.vm) && (rich.vm as number) >= 1 && (rich.input === undefined || typeof rich.input === 'string'))) delete out.rich;
+      return out;
+    })),
   };
+  // (JSON keeps an empty place as null: undefined again, as in a block that never left the program)
+  const empty = <T,>(grid: (T | null | undefined)[][] | undefined) => grid?.map((row) => row.map((x) => x ?? undefined));
+  if (b.shown) out.shown = empty(b.shown);
+  if (b.notes) out.notes = empty(b.notes);
+  if (into && typeof book === 'string' && clipBooks.get(into) === book) Object.defineProperty(out, 'from', { value: into, enumerable: false });
+  return out;
 }
 
 /** A PivotTable's [name, action, enabled?] items as right-click menu items (a name ending ▸ opens a menu of its own). */

@@ -679,7 +679,10 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       if (r >= MAX_ROWS || c >= MAX_COLS) continue;
       // (a cell an array spilled into has no input but shows a value: not blank for Paste Values)
       const spilled = from?.input === undefined && block.shown?.[si]?.[sj] !== undefined;
-      const blank = !from?.input && !from?.structure && !spilled;
+      // (a cell holding only a picture placed in it is not blank while the picture is pasted with it: see `asIs` below)
+      const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
+      const richGoes = !!from?.rich && !op && !block.foreign && block.from === s.wb && (o.what === 'all' || o.what === 'no-borders' || valuesOnly);
+      const blank = !from?.input && !from?.structure && !richGoes && !spilled;
       if (o.skipBlanks && blank) continue;
       const old = s.cell(r, c);
       if (o.what === 'notes') {
@@ -691,7 +694,6 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       // what goes in: a formula moved to its new cell, or what it showed when copied
       let input = from?.input;
       const shown = block.shown?.[si]?.[sj];
-      const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
       if (valuesOnly && input === undefined && shown !== undefined) input = shown;
       else if (input?.startsWith('=')) {
         if (valuesOnly && shown !== undefined) input = shown;
@@ -734,7 +736,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       // pasted as it was, and a legacy array formula (not turned on its side)
       const everything = (o.what === 'all' || o.what === 'no-borders') && !op;
       const same = everything && !!from?.input && input === from.input;
+      // (and a picture placed in the cell, as a plain paste keeps it: with All, and with Values as it is the cell's value,
+      // within the workbook that holds the picture; not a formula's, whose value is pasted in its place)
+      const asIs = !op && !block.foreign && input === from?.input && (everything || (valuesOnly && !input?.startsWith('=')));
       const kept = {
+        ...(asIs && from?.rich && block.from === s.wb ? { rich: { ...from.rich } } : {}),
         ...(same && from?.runs ? { runs: from.runs } : {}),
         ...(same && from?.compound ? { compound: from.compound } : {}),
         ...(everything && !o.transpose && from?.array && input?.startsWith('=') ? { array: { ...from.array } } : {}),

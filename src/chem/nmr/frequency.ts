@@ -109,12 +109,13 @@ const HEADER_ALL = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{
  *  a decimal number that is no frequency, coupling, temperature, concentration, amount or time ("7.26", "170,5", not
  *  "400.1 MHz", "25.0 °C", "0.1 M"), or a whole number with a peak's details in brackets after it ("2 (s, 3H)", "128
  *  (2C)", "7 (d, J = 8 Hz)"; not a compound's number, "3 (major isomer)", and never a bracket that holds a frequency,
- *  "3 (400 MHz, CDCl3)"; nor a name's locants, "1,2-dioxane", "1,2,3-trichloropropane"). Every gap is bounded. */
-const SHIFT_TOKEN = /[-−]?(?:\d{1,5}[.,]\d{1,6}(?!\d)(?![\d,]{0,12}[-‐][A-Za-z])(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))|\d{1,5}(?=\s{0,3}\(\s{0,3}(?!\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))))/y;
+ *  "3 (400 MHz, CDCl3)"; nor a name's locants, "1,2-dioxane", "1,2,3-trichloropropane", primed or long ones too, "2,2'-bipyridine",
+ *  "1,4,7,10,13,16-hexaoxacyclooctadecane"; outside review of PR #1315). Every gap is bounded. */
+const SHIFT_TOKEN = /[-−]?(?:\d{1,5}[.,]\d{1,6}(?!\d)(?![\d,'′]{0,40}[-‐][A-Za-z])(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))|\d{1,5}(?=\s{0,3}\(\s{0,3}(?!\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))))/y;
 /** A frequency at the place (sticky): "400 MHz", "100,6 MHz". */
 const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
-/** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol". */
-const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])(?![\d,]{0,12}[-‐][A-Za-z])/y;
+/** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol", "2,2'-bipyridine". */
+const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])(?![\d,'′]{0,40}[-‐][A-Za-z])/y;
 /** A bracket that holds one decimal only, a shift written as a label's detail, "C1 (170.5)". */
 const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
 /** A whole number with a bracket after it that holds no frequency: "170 (C=O)", "7 (ArH)", or a compound's number, "3 (major isomer)". */
@@ -136,9 +137,16 @@ const OUTSIDE_REFERENCE_WORDS: ReadonlySet<string> = new Set(['external', 'ext',
 /** The words that link a reference's solvent to "capillary" a few words after it: "CDCl3 in capillary", "CDCl3 in a
  *  flame-sealed capillary", "CDCl3 inside an NMR capillary", "C6D6 as capillary". */
 const CAPILLARY_LINK: ReadonlySet<string> = new Set(['in', 'as', 'inside', 'within']);
-/** A reference compound named without digits, as a word before "capillary" (with its opening bracket): "TMS", "(TMS",
- *  "DSS", "TSP", "tetramethylsilane". */
-const REFERENCE_COMPOUND = /^[([]?(?:TMS|DSS|TSP|TMSP|tetramethylsilane)$/i;
+/** A reference compound or solvent named without digits, as the word before "capillary" (with its opening bracket),
+ *  any case: "TMS", "(TMS", "Tms", "DSS", "TSP", "TMSP", "HMDSO", "HMDS", "TMSS", "tetramethylsilane",
+ *  "hexamethyldisiloxane", "ferrocene", or a solvent, "DMSO", "THF", "benzene", "DCM", "EtOH": the capillary holds it,
+ *  so the walk back stops there ("acetone-d6 with HMDSO capillary", "acetone-d6 in a THF capillary" leave acetone-d6). A list, never any
+ *  word in capitals: a capillary's material or make, "PTFE", "FEP", "Wilmad", is walked over (outside review of PR
+ *  #1290). */
+const REFERENCE_COMPOUND = /^[([]?(?:TMS|DSS|TSP|TMSP|HMDSO|HMDS|TMSS|tetramethylsilane|hexamethyldisiloxane|hexamethyldisilane|ferrocene|DMSO|THF|DMF|acetone|chloroform|benzene|toluene|methanol|MeOH|ethanol|EtOH|acetonitrile|MeCN|dioxane|pyridine|water|DCM|dichloromethane|EtOAc)$/i;
+/** A reference compound only, never a solvent (of REFERENCE_COMPOUND), with its deuteration or not: what is written
+ *  before "ref." in "(TMS ref.)" or "(TSP-d4 ref.)" (outside review of PR #1315). */
+const REFERENCE_STANDARD = /^[([]?(?:TMS|DSS|TSP|TMSP|HMDSO|HMDS|TMSS|tetramethylsilane|hexamethyldisiloxane|hexamethyldisilane|ferrocene)(?:-d\d{1,2})?$/i;
 /** Where a part of a header turns to a reference (REFERENCE_WORDS, or only OUTSIDE_REFERENCE_WORDS with `outside`): the
  *  place of the first such word, or, for "capillary", of the solvent before it ("CDCl3 capillary", "CDCl3 (capillary)",
  *  "CDCl3 / capillary"): the word before it, or, when a linking word stands in the few words before it, the word before
@@ -172,38 +180,137 @@ export function referenceAt(part: string, outside = false): number {
       // capillary)" leave the sample's solvent; outside review of PR #1290)
       if (/\d/.test(before[k].word) || REFERENCE_COMPOUND.test(before[k].word)) return before[k].start;
       if (CAPILLARY_LINK.has(before[k].word.toLowerCase())) return (before[k + 1] ?? before[k]).start;
+      // ("with" or "using" joins the capillary to the sample: what is before it is the sample's, "water with a PTFE
+      // capillary of D2O"; outside review of PR #1315)
+      if (k > 0 && /^(?:with|using)$/i.test(before[k].word)) return before[k].start;
     }
     return before[0].start;
   }
   return -1;
 }
 /** A part of a header up to where it turns to a reference: "CHCl3 + D2O ref. TMS" → "CHCl3 + D2O", "external reference
- *  CDCl3" → "" (`outside`: only at a reference kept outside the sample, referenceAt). The spaces, brackets and signs left
- *  before the cut are trimmed by a walk back, so a long run of them is read in linear time (outside review of PR #1282). */
+ *  CDCl3" → "" (`outside`: only at a reference kept outside the sample, referenceAt). The spaces, brackets, signs and
+ *  linking or filler words left before the cut are trimmed by a walk back ("CDCl3 in a" → "CDCl3"), so a long run of them
+ *  is read in linear time (outside review of PR #1282).
+ *  A cut inside brackets the part opens keeps what each bracket holds before the reference, part by part, and closes it
+ *  again: "sample (CDCl3, TMS ref.)" → "sample (CDCl3)", "sample (CHCl3 ref. TMS)" → "sample (CHCl3)"; a bracket left
+ *  holding nothing, or only the reference compound, goes: "acetone-d6 (TMS ref.)" → "acetone-d6"; a bracket around the
+ *  whole part goes, at any depth: "((CDCl3 ref. TMS))" → "CDCl3", "(acetone-d6 (TMS ref.))" → "acetone-d6" (outside
+ *  review of PR #1290). In one pass over the part and one over its open brackets. */
 export function withoutReference(part: string, outside = false): string {
   const at = referenceAt(part, outside);
   if (at < 0) return part;
-  let end = at;
-  // (and a linking word left before the cut, "acetone with CDCl3 capillary" is "acetone": each step takes off one word
-  // or a run of signs, so the walk is linear; outside review of PR #1290)
-  // bounded: each turn takes a linking word off the end, so at most one turn for every few characters of the part
+  // (the brackets still open at the cut, outermost first, and, for the text at each depth, where its last part starts:
+  // after its last comma or semicolon at that depth)
+  const opens: number[] = [];
+  const partStart: number[] = [0];
+  for (let i = 0; i < at; i++) {
+    const ch = part[i];
+    if (OPENS(ch)) { opens.push(i); partStart.push(i + 1); }
+    else if (CLOSES(ch)) { if (opens.length) { opens.pop(); partStart.pop(); } }
+    else if (ch === ',' || ch === ';') partStart[partStart.length - 1] = i + 1;
+  }
+  // (depth k is the text from the start of the part or after bracket k − 1, to bracket k or the cut: the parts before its
+  // last part, and its last part, which runs on into bracket k)
+  const depth = opens.length;
+  const from = (k: number) => (k === 0 ? 0 : opens[k - 1] + 1);
+  const to = (k: number) => (k === depth ? at : opens[k]);
+  const blank = (lo: number, hi: number) => { for (let i = lo; i < hi; i++) if (!/\s/.test(part[i])) return false; return true; };
+  // (the last part at the cut's own depth, as kept: up to the cut, trimmed, and none when it is only the reference
+  // compound, "TMS" of "(TMS ref.)")
+  const lastKept = (k: number): number => {
+    const end = trimmedEnd(part, partStart[k], to(k));
+    return REFERENCE_STANDARD.test(part.slice(partStart[k], end).trim()) ? partStart[k] : end;
+  };
+  // (from the innermost depth out: whether what a depth keeps is empty, and so how its bracket is written)
+  const keeps: boolean[] = new Array(depth + 1).fill(false);
+  const mode: ('plain' | 'wrap' | 'unwrap')[] = new Array(depth + 1).fill('plain');
+  for (let k = depth; k >= 0; k--) {
+    const inner = k < depth && keeps[k + 1];
+    let last: boolean;
+    // (unwrapped only when the bracket is all of its depth's text, never one after a comma, "CDCl3, [0.03% TMS ref.]";
+    // outside review of PR #1315)
+    if (k < depth && blank(from(k), to(k))) { mode[k] = 'unwrap'; last = inner; }
+    else if (inner) { mode[k] = 'wrap'; last = true; }
+    else { mode[k] = 'plain'; last = lastKept(k) > partStart[k]; }
+    keeps[k] = last || !blank(from(k), partStart[k]);
+  }
+  // (then written from the outermost depth in, with the closing brackets after)
+  let out = '', close = '';
+  for (let k = 0; k <= depth; k++) {
+    const last = mode[k] === 'plain' ? lastKept(k) > partStart[k] : k < depth && keeps[k + 1];
+    if (!last) { out += part.slice(from(k), trimmedEnd(part, from(k), partStart[k])); break; }
+    out += part.slice(from(k), partStart[k]);
+    if (mode[k] === 'plain') { out += part.slice(partStart[k], lastKept(k)); break; }
+    if (mode[k] === 'wrap') {
+      out += part.slice(partStart[k], opens[k] + 1);
+      close = (part[opens[k]] === '[' ? ']' : ')') + close;
+    }
+  }
+  // (a whole-part bracket's spaces after its "(" taken off the front)
+  let lo = 0;
+  while (lo < out.length && /\s/.test(out[lo])) lo++;
+  return out.slice(lo) + close;
+}
+/** Where a stretch of a part ends once the spaces, brackets, signs and linking or filler words at its end are taken off:
+ *  "acetone with" → "acetone", "CDCl3 in a sealed" → "CDCl3", "CHCl3 + " → "CHCl3"; and a compound named as the
+ *  reference with "as" before the cut, "C6D5CD3 as" (of "C6D5CD3 as internal standard"), with it: every word of its name
+ *  and its bracket, "dimethyl sulfone as", "C6D6 (0.05%) as", back to a sign, "CDCl3+TMS as", or a linking word,
+ *  "CDCl3 with TMS as" (outside review of PR #1315). Never before `lo`. Each step takes off one word, bracket or run of
+ *  signs, so the walk is linear (outside review of PR #1290). */
+function trimmedEnd(part: string, lo: number, end: number): number {
+  // bounded: each turn takes a word off the end, so at most one turn for every few characters of the stretch
   for (;;) {
-    while (end > 0 && /[\s(\[,;:+&/]/.test(part[end - 1])) end--;
-    const link = /(?:^|[^A-Za-z])(with|in|using|and)$/i.exec(part.slice(Math.max(0, end - 7), end));
+    while (end > lo && /[\s(\[,;:+&/]/.test(part[end - 1])) end--;
+    const link = /(?:^|[^A-Za-z-])(with|in|using|and|a|an|the|as|inside|within|containing|sealed|flame-sealed|coaxial|insert)$/i.exec(part.slice(Math.max(lo, end - 14), end));
     if (!link) break;
     end -= link[1].length;
+    if (link[1].toLowerCase() === 'as') end = referenceNameStart(part, lo, end);
   }
-  return part.slice(0, end);
+  return Math.max(lo, end);
+}
+/** Where the name of the compound that ends at `end` (before "as internal standard") starts: walked back over its
+ *  words and closed brackets, "dimethyl sulfone", "C6D6 (0.05%)", to a sign, an open bracket or a linking word, never
+ *  before `lo`. Each step takes off one word or one bracket, so the walk is linear. */
+function referenceNameStart(part: string, lo: number, end: number): number {
+  // bounded: every turn moves `end` back by one word or bracket at least, or stops
+  for (;;) {
+    let at = end;
+    while (at > lo && /\s/.test(part[at - 1])) at--;
+    if (at <= lo) return lo;
+    if (CLOSES(part[at - 1])) {
+      // (a closed bracket of the name, "(0.05%)", back to its own open bracket)
+      let depth = 0, i = at - 1;
+      for (; i >= lo; i--) { if (CLOSES(part[i])) depth++; else if (OPENS(part[i]) && --depth === 0) break; }
+      if (i < lo) return end;
+      end = i;
+      continue;
+    }
+    let start = at;
+    while (start > lo && !/[\s,;+&/()[\]]/.test(part[start - 1])) start--;
+    if (start === at || /^(?:with|in|using|and|containing|plus|of)$/i.test(part.slice(start, at))) return end;
+    end = start;
+  }
 }
 const OPENS = (ch: string) => ch === '(' || ch === '[';
 const CLOSES = (ch: string) => ch === ')' || ch === ']';
+const NO_UNCLOSED: ReadonlySet<number> = new Set<number>();
+/** The places of the brackets that no close matches, "(" only, or "(" and "[" too (`square`): no brackets. The shared
+ *  empty set when there are none, so a cached reading holds no set of its own. In one pass. */
+function unclosedOpens(text: string, square: boolean): ReadonlySet<number> {
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(' || (square && ch === '[')) open.push(i);
+    else if (ch === ')' || (square && ch === ']')) open.pop();
+  }
+  return open.length ? new Set(open) : NO_UNCLOSED;
+}
 /** The parts of a header, split at its commas and semicolons outside round or square brackets: "acetone, external
  *  reference (TMS, CDCl3)" is two parts, not three, so a reference's bracket stays with its reference word. A bracket that
  *  is never closed is no bracket. In one pass (outside review of PR #1282). */
 export function headerParts(text: string): string[] {
-  const open: number[] = [];
-  for (let i = 0; i < text.length; i++) { if (OPENS(text[i])) open.push(i); else if (CLOSES(text[i])) open.pop(); }
-  const unclosed = new Set(open);
+  const unclosed = unclosedOpens(text, true);
   const out: string[] = [];
   let depth = 0, from = 0;
   for (let i = 0; i < text.length; i++) {
@@ -388,14 +495,9 @@ function scanOnce(text: string): Scanned {
     while (j < text.length && j - from < 4 && /\s/.test(text[j])) j++;
     if (text[j] === ':') from = j + 1;
   }
-  // (the "(" that no ")" closes: not a bracket)
-  const unclosed = new Set<number>();
-  const open: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '(') open.push(i);
-    else if (text[i] === ')') open.pop();
-  }
-  for (const i of open) unclosed.add(i);
+  // (the "(" that no ")" closes: not a bracket; one shared empty set when every bracket is closed, as nearly always, so
+  // the cached scans hold no set of their own; outside review of PR #1282)
+  const unclosed = unclosedOpens(text, false);
   let depth = 0;
   for (let i = 0; i < from; i++) { if (text[i] === '(' && !unclosed.has(i)) depth++; else if (text[i] === ')') depth = Math.max(0, depth - 1); }
   const out: Scanned = { end: -1, shift: -1, delta: -1, afterDelta: -1, weak: -1, lastNumber: -1, unclosed };
@@ -484,8 +586,9 @@ export const lastNumberEnd = (text: string): number => scan(text).lastNumber;
  *  or two shifts each with a carbon's label after it ("171 C, 60 CH2"; outside review of PR #1282), or a whole number with
  *  a carbon's label and a decimal after it ("170 C, 128.4"; outside review of PR #1290); or a label with its
  *  shift in brackets ("C1 (170.5)"). Not a year, "2019, 2020", nor a number with a unit
- *  ("25 °C, 170.5": the separator follows the number at once). (sticky, every gap bounded) */
-const LIST_START = /[\s,]{0,6}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,]{0,6}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-])|[\s,]{0,6}[-−]?\d{1,5}\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?!\d)|[\s,]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
+ *  ("25 °C, 170.5": the separator follows the number at once), nor a name's locants, "1,2-dichloroethane", "2,2'-bipyridine"; a semicolon
+ *  may stand before the list, "(101 MHz, CDCl3); 170, 128.4" (outside review of PR #1282). (sticky, every gap bounded) */
+const LIST_START = /[\s,;]{0,6}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)(?![\d,'′]{0,40}[-‐][A-Za-z])\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,;]{0,6}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-])|[\s,;]{0,6}[-−]?\d{1,5}\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?!\d)|[\s,;]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
 export function listStartsAt(text: string, at: number): boolean {
   LIST_START.lastIndex = at;
   const m = LIST_START.exec(text);
