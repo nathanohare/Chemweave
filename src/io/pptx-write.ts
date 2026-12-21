@@ -2371,7 +2371,9 @@ function cellFill(t: TableData, r: number, c: number): string | undefined {
  * saved is told from what PowerPoint has after a change there (a new style, a fill cleared).
  */
 export function tableLookKey(styleId: string, flags: string[], fills: (string | undefined)[][]): string {
-  return [styleId.toUpperCase(), [...flags].sort().join(','), fills.map((row) => row.map((f) => (f ? hex6(f) : '-')).join(' ')).join('/')].join('|');
+  // (a style by which of ours it is: Medium Style 2 - Accent 2 has two ids, PowerPoint's and the one once written here)
+  const id = styleId.toUpperCase();
+  return [Object.hasOwn(PPT_STYLE_IDS, id) ? PPT_STYLE_IDS[id] : id, [...flags].sort().join(','), fills.map((row) => row.map((f) => (f ? hex6(f) : '-')).join(' ')).join('/')].join('|');
 }
 
 /**

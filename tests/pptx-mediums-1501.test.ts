@@ -14,6 +14,7 @@ import { captionParas } from '../src/deck/playback';
 import { AnimationUI } from '../src/ui/animation-ui';
 import { writePptx, type PptxOptions, type DeckData } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
+import { PPT_STYLE_IDS } from '../src/deck/table-styles';
 
 // (a fault in the reader, made here where it compares a slide's background: no file is known to cause one after a slide's animations are read)
 const fault = { on: false };
@@ -254,6 +255,43 @@ describe('Medium Style 2 - Accent 2', () => {
     const plain = edited(await file(), 'ppt/slides/slide1.xml', (x) => x.replace(/(<p:graphicFrame>.*?)<p:custDataLst>.*?<\/p:custDataLst>/s, '$1'));
     expect(styleOf(plain)).toBe('pp-medium2-2');
     expect(styleOf(edited(plain, 'ppt/slides/slide1.xml', (x) => x.replace(ACCENT2, OLD)))).toBe('pp-medium2-2');
+  });
+});
+
+describe('a Medium Style 2 - Accent 2 table saved before its id was PowerPoint\'s', () => {
+  // (as those files have it: the old id in the table, and our copy of the table beside it, whose prints were made with that id)
+  const OLD = '{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8}', NOW = '{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}';
+  const table: TableData = {
+    cols: [100, 100], pad: { left: 9, right: 9, top: 0, bottom: 0 }, head: 1, lines: 'acs', style: 'pp-medium2-2', look: { header: true, bandRows: true },
+    rows: [[{ runs: [{ text: 'Entry' }] }, { runs: [{ text: 'Yield' }] }], [{ runs: [{ text: 'H2O', formula: true }], fig: { w: 80, h: 60 } }, { runs: [{ text: '82' }], valign: 'center' }]],
+  };
+  const old = async () => {
+    const doc = new Doc();
+    doc.bulk(() => { doc.addShape({ kind: 'table', x1: 40, y1: 40, x2: 240, y2: 90, table } as never); });
+    const real = Object.entries(PPT_STYLE_IDS);
+    // (written with the list of ids as it was)
+    for (const [k] of real) delete PPT_STYLE_IDS[k];
+    for (const [k, v] of real) if (k !== NOW) PPT_STYLE_IDS[k] = v;
+    try { return await save([{ id: 1, layout: 'blank', doc, notes: '' }]); } finally {
+      for (const [k] of real) delete PPT_STYLE_IDS[k];
+      for (const [k, v] of real) PPT_STYLE_IDS[k] = v;
+    }
+  };
+
+  it('comes back as it was saved, with what only our own copy has', async () => {
+    const bytes = await old();
+    expect(slideXml(bytes)).toContain(OLD);
+    expect(slideXml(bytes)).not.toContain(NOW);
+    const r = again(bytes);
+    expect(r.got.slides[0].contents.shapes[0].table).toEqual(table);
+    const now = await r.resave();
+    expect(slideXml(now)).toContain(NOW);
+    expect(again(now).got.slides[0].contents.shapes[0].table).toEqual(table);
+  });
+
+  it('is still PowerPoint\'s where its style or a fill was changed there', async () => {
+    const got = again(edited(await old(), 'ppt/slides/slide1.xml', (x) => x.replace(OLD, '{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}')));
+    expect(got.got.slides[0].contents.shapes[0].table?.style).toBe('pp-medium2-3');
   });
 });
 
