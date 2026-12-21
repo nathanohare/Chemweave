@@ -24,7 +24,7 @@ import type { Selection } from '../editor/editor';
 import { splitSlide } from './split-slide';
 import { plainText } from '../richtext';
 import { SAME_VIEW, viewBetween } from './turn3d';
-import { minOf } from '../io/min-max';
+import { minOf, pushAll } from '../io/min-max';
 
 // ---------------------------------------------------------------- transitions
 
@@ -340,20 +340,30 @@ export function expandParas(anims: Anim[], paras: (captionId: number) => string[
   // (`lineOf` gives the place a paragraph has in the file being written, where lines of one paragraph
   // that follow a line break are one paragraph, PowerPoint's a:p: two paragraphs of one place play as one)
   const at = (id: number, k: number) => (lineOf ? lineOf(id, k) : k);
+  // (each text box's paragraphs, looked up once)
+  const known = new Map<number, string[] | null>();
+  const textsOf = (id: number) => {
+    if (!known.has(id)) known.set(id, paras(id));
+    return known.get(id)!;
+  };
   return anims.flatMap((a, i) => {
     if (a.target.kind !== 'caption') return [a];
     if (!a.byPara) {
       const { para, ...target } = a.target;
       if (para === undefined) return [a];
       // (text that isn't told apart into paragraphs, turned text say: the whole text box)
-      if (!lineOf) return paras(a.target.id) ? [a] : [{ ...a, target }];
+      const has = textsOf(a.target.id);
+      if (!lineOf && !has) return [{ ...a, target }];
+      // (a paragraph the text box doesn't have: nothing to move)
+      if (has && para >= has.length) return [];
+      if (!lineOf) return [a];
       // (the next line of the same paragraph, moving with the one before it: written with that one)
       const was = anims[i - 1];
       if (was && a.start === 'with' && !was.byPara && was.target.para !== undefined && was.target.para !== para && at(was.target.id, was.target.para) === at(target.id, para) &&
         JSON.stringify({ ...was, start: 0, target }) === JSON.stringify({ ...a, start: 0, target }) && targetKey(was.target) === targetKey(a.target)) return [];
       return [{ ...a, target: { ...target, para: at(target.id, para) } }];
     }
-    const texts = paras(a.target.id);
+    const texts = textsOf(a.target.id);
     if (!texts) return [a];
     const full = [...new Set(texts.map((t, k) => (t.trim() ? at(a.target.id, k) : -1)).filter((k) => k >= 0))];
     if (!full.length) return [a];
@@ -914,6 +924,9 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
   return xml.replace(/<p:cTn id="\d+"/g, () => `<p:cTn id="${++n}"`);
 }
 
+/** The most animations effects on several paragraphs each are read as (one for each paragraph). */
+const MAX_PARA_ANIMS = 20_000;
+
 /**
  * A text box's paragraphs as a PowerPoint file has them (a:p), each with the places of its lines here
  * (more than one where it has line breaks: those with text, or the first when none has) and whether it has text.
@@ -958,6 +971,12 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
       trigger = t;
     }
     const start = out.length;
+    // (each text box's paragraphs, looked up once)
+    const lines = new Map<number, ReturnType<LinesOf>>();
+    const linesIn: LinesOf = (id) => {
+      if (!lines.has(id)) lines.set(id, linesOf?.(id) ?? null);
+      return lines.get(id)!;
+    };
     // the animations of one paragraph (target.para, counted as the file does until foldParas)
     const ofPara = new Map<Anim, { built: boolean }>();
     const add = (a: Anim, paras: number[] | undefined, built: boolean) => {
@@ -983,14 +1002,16 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
           if (!target) continue;
           const pRg = spTgt?.getElementsByTagNameNS(P, 'pRg')[0];
           // the paragraphs it is of, first and last (CT_IndexRange, ECMA-376 Part 1, 19.5.68 pRg)
-          const count = target.kind === 'caption' ? linesOf?.(target.id)?.length : undefined;
+          const count = pRg && target.kind === 'caption' ? linesIn(target.id)?.length : undefined;
           const from = Number(pRg?.getAttribute('st') ?? NaN), to = Number(pRg?.getAttribute('end') ?? NaN);
           let paras: number[] | undefined;
           if (pRg && target.kind === 'caption' && Number.isInteger(from) && from >= 0) {
             // (a paragraph the text box doesn't have: nothing to animate)
             if (count !== undefined && from >= count) continue;
             const last = count !== undefined && Number.isInteger(to) ? Math.min(to, count - 1) : from;
-            paras = Array.from({ length: Math.max(1, last - from + 1) }, (_, k) => from + k);
+            // (a damaged file can give every effect every paragraph: past any slide's worth, the whole text box)
+            const n = Math.max(1, last - from + 1);
+            if (n === 1 || out.length + n <= MAX_PARA_ANIMS) paras = Array.from({ length: n }, (_, k) => from + k);
           }
           const built = paraBuilt.has(spid);
           if (spTgt && spTgt.children.length && !paras) warn('Animations of only some paragraphs of a text box now move the whole text box.');
@@ -1029,7 +1050,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
         }
       }
     }
-    if (ofPara.size) out.splice(start, out.length - start, ...foldParas(out.slice(start), ofPara, linesOf));
+    if (ofPara.size) pushAll(out, foldParas(out.splice(start), ofPara, linesIn));
   }
   return out;
 }
@@ -1057,9 +1078,9 @@ function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean }>, linesOf
     void _p;
     // (a text box not built by paragraph, all its paragraphs at once: the text box as one object)
     if (all && !info.built && run.every((a, k) => !k || (a.start === 'with' && a.delay === first.delay))) { out.push({ ...first, target }); continue; }
-    // (PowerPoint lists the paragraphs first to last, or last to first for Reverse Order)
-    const up = run.every((a, k) => !k || a.target.para! > run[k - 1].target.para!), down = run.every((a, k) => !k || a.target.para! < run[k - 1].target.para!);
-    if (all && (up || down) && run.every((a, k) => !k || (a.start === first.start && a.delay === (first.start === 'with' ? first.delay : 0)))) {
+    // (listed first to last; last to first, PowerPoint's Reverse Order, they stay one for each paragraph, in that order)
+    const up = run.every((a, k) => !k || a.target.para! > run[k - 1].target.para!);
+    if (all && up && run.every((a, k) => !k || (a.start === first.start && a.delay === (first.start === 'with' ? first.delay : 0)))) {
       out.push({ ...first, target, byPara: true });
       continue;
     }

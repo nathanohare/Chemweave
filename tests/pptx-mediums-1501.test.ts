@@ -9,7 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Caption, type TableData } from '../src/model';
 import { Deck, defaultMaster, STANDARD, WIDE, type LayoutDef, type Master } from '../src/deck/deck';
-import { buildSteps, expandParas, newAnim, partName, partOf, slideParts, wholeOfParas, type Anim } from '../src/deck/animation';
+import { buildSteps, expandParas, followParas, readTiming, newAnim, partName, partOf, slideParts, wholeOfParas, type Anim } from '../src/deck/animation';
 import { captionParas } from '../src/deck/playback';
 import { AnimationUI } from '../src/ui/animation-ui';
 import { writePptx, type PptxOptions, type DeckData } from '../src/io/pptx-write';
@@ -91,6 +91,24 @@ describe('PowerPoint animations ▸ one paragraph', () => {
   it('keeps an animation of every paragraph but a blank one as By Paragraph', async () => {
     const r = await readTimed(textDoc('One\n\nThree'), [[{ st: 0, node: 'click' }], [{ st: 2, node: 'click' }]]);
     expect(summary(r.anims)).toEqual([[undefined, 'click', true]]);
+  });
+
+  it('keeps PowerPoint\'s Reverse Order, last paragraph first', async () => {
+    const r = await readTimed(textDoc('One\nTwo\nThree'), [2, 1, 0].map((st) => [{ st, node: 'click' }]));
+    expect(played(r.doc, r.anims)).toEqual([[2], [1], [0]]);
+    const back = again(await r.resave());
+    expect(back.anims).toEqual(r.anims);
+    expect(played(back.doc, back.anims)).toEqual([[2], [1], [0]]);
+  });
+
+  it('reads many effects on every paragraph of a long text without failing, looking the text up once', () => {
+    const lines = Array.from({ length: 2000 }, (_, k) => ({ at: [k], text: true }));
+    const xml = `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">${timing('5', [Array.from({ length: 100 }, () => ({ st: 0, end: 1999, node: 'click' as const }))])}</p:sld>`;
+    let asked = 0;
+    const got = readTiming(new DOMParser().parseFromString(xml, 'application/xml').documentElement, () => ({ kind: 'caption', id: 1 }), () => undefined, () => { asked++; return lines; });
+    expect(got.length).toBeGreaterThan(0);
+    expect(got.length).toBeLessThan(50_000);
+    expect(asked).toBe(1);
   });
 
   it('counts a paragraph with a line break as one, all its lines moving together', async () => {

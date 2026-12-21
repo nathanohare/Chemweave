@@ -1433,7 +1433,17 @@ class Writer {
     const showAttrs = `${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}`;
     // the slide's animations (once all its things have their ids)
     let timingMade: string | undefined;
-    const timing = () => (timingMade ??= timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }, (cid, k) => { const c = doc.captions.get(cid); const g = c ? paraGroupsOf(c).findIndex((l) => l.includes(k)) : -1; return g < 0 ? k : g; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0], (cid) => paraLines(doc, cid)));
+    // (each text box's paragraphs looked up once, however many effects it has)
+    const placeOf = new Map<number, Map<number, number>>();
+    const placesIn = (cid: number) => {
+      let at = placeOf.get(cid);
+      if (!at) {
+        const c = doc.captions.get(cid);
+        placeOf.set(cid, at = new Map(c ? paraGroupsOf(c).flatMap((l, g) => l.map((k) => [k, g] as const)) : []));
+      }
+      return at;
+    };
+    const timing = () => (timingMade ??= timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }, (cid, k) => placesIn(cid).get(k) ?? k), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0], (cid) => paraLines(doc, cid)));
     // a keyframe's slide: things named the same on each of the canvas's slides, so Morph glides
     // them from one to the next, and a print of what it holds
     let part: Record<string, string> = {};
