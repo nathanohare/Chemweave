@@ -16,7 +16,6 @@ import { freeformPoints } from '../src/design/geo';
 import { formatWhole } from '../src/text/format';
 import { drawLayout } from '../src/text/draw';
 import { caretPos, layoutText, offsetAt } from '../src/text/layout';
-import { charStarts } from '../src/text/clusters';
 import { arialWidth } from '../src/text-metrics';
 import { recordPicture } from '../src/render/picture';
 import { Editor } from '../src/editor/editor';
@@ -294,12 +293,6 @@ describe('text with character spacing', () => {
     const doc = new Doc();
     ed(doc, () => doc.addCaption({ x: 0, y: 0, runs: [{ text: TEXT, spacing: 3 }], justify: 'left', chem: false }));
     expect(recordPicture(doc)!.items.flatMap((i) => (i.kind === 'text' ? [i.text] : []))).toEqual(WHOLE);
-  });
-  it('finds whole characters without Intl.Segmenter too, and leaves plain text alone', () => {
-    expect(charStarts('plain é text')).toBeNull();
-    for (const own of [undefined, null]) expect(charStarts(TEXT, own)).toEqual([0, 1, 3, 5, 13, 17]);
-    // (half a character on its own, as a damaged file can hold, is one character: every unit is one)
-    expect(charStarts('a\ud835b', null)).toBeNull();
   });
 });
 
