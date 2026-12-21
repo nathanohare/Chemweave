@@ -1,5 +1,5 @@
 import { foldIntoInfo } from './info-tip';
-import { clipboardChemistryText } from '../chem/text-molfile';
+import { typedChemistryText } from '../chem/text-molfile';
 // The Name to Structure window: type a name, press Insert. If the name can't be read the window
 // stays open with a short message, the part that couldn't be read underlined, and the name
 // reader's own words under Details, so the name can be corrected.
@@ -50,7 +50,7 @@ export class NameDialog {
     foldIntoInfo(note, h);
     if (!input.placeholder) input.placeholder = 'Name, SMILES, CAS RN, or molfile';
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && input.value.trim() && !input.value.includes('\n')) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && input.value.trim() && !input.value.trimEnd().includes('\n')) {
         e.preventDefault();
         ok.click();
       }
@@ -64,7 +64,7 @@ export class NameDialog {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const name = clipboardChemistryText(input.value);
+      const name = typedChemistryText(input.value);
       if (!name) { status.textContent = 'Enter a chemical name, SMILES, or CAS Registry Number, or paste a molfile.'; status.classList.add('error'); return; }
       busy = true;
       ok.disabled = true;

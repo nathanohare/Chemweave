@@ -264,7 +264,10 @@ export function metalFormula(label: string): string {
   if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
     const ligand = lead[1] === 'Ph3P' ? 'PPh3' : lead[1];
     // (the ligands straight after the metal, Pd(PPh3)2Cl2: put after the rest, (PPh3)2NiPr2 would read as an amine)
-    return `${lead[3]}(${ligand})${lead[2]}${lead[4]}`;
+    // (a count or charge written on the metal stays on it, (PPh3)2Pd2+ as Pd2(PPh3)2+, not run into
+    // the ligands' count as Pd(PPh3)22+)
+    const own = /^\d*/.exec(lead[4])![0];
+    return `${lead[3]}${own}(${ligand})${lead[2]}${lead[4].slice(own.length)}`;
   }
   const first = /^([A-Z][a-z]?)/.exec(t)?.[1];
   if (!first || !isMetal(elementNumber(first) ?? 0)) return t;

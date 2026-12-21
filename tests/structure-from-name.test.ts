@@ -23,6 +23,15 @@ describe('askStructureFromName', () => {
     expect(vi.mocked(ask).mock.calls[0][1][0]).toMatchObject({ type: 'textarea' });
   });
 
+  it('reads a SMILES that wrapped where it was copied as one line, and sends on Enter, #1425 review', async () => {
+    // (benzene, Kekulé SMILES, broken in two by a line break as a narrow column wraps it)
+    answers.push({ text: 'C1=CC=C\nC=C1\n' });
+    const toStructure = vi.fn(async () => ({ contents, notes: [] }));
+    await askStructureFromName({ toStructure, style, flash: vi.fn(), ok: 'Insert', where: '' });
+    expect(toStructure).toHaveBeenCalledWith('C1=CC=CC=C1', style);
+    expect(vi.mocked(ask).mock.lastCall![1][0]).toMatchObject({ type: 'textarea', enterSubmits: true });
+  });
+
   it('asks in the one window, and gives the structure the reader made', async () => {
     answers.push({ text: '  caffeine ' });
     const toStructure = vi.fn(async () => ({ contents, notes: [] }));

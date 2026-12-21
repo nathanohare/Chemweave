@@ -357,13 +357,20 @@ export interface Token {
  * Split label text into tokens. Abbreviations win over elements, as in ChemDraw
  * (so "Ac" is acetyl and "Pr" is propyl).
  */
-/** May a name such as COD (DT_FORMULA) be read as a formula here: right after C, H, O, N, S or B, or after another nonmetal in a label with no metal? */
-function splitsAsFormula(out: readonly Token[], label: string): boolean {
+/**
+ * May a name such as COD (DT_FORMULA) be read as a formula here: right after C, H, O, N, S or B, or
+ * after another nonmetal in a label with no metal? And right after an organic group (Ph, Me), in a
+ * label with no metal, when the name starts with its carbon (PhCOD, benzaldehyde-d), not with N, O,
+ * S or B (MeNBD is methylnorbornadiene, not MeN-B-D), and never in a metal's label (PtMe2COD is
+ * cyclooctadiene on platinum).
+ */
+function splitsAsFormula(out: readonly Token[], label: string, name: string): boolean {
   const last = out[out.length - 1];
-  if (last?.kind === 'nick' && ['Ph', 'Me', 'Et', 'Bn', 'Bu', 'iPr', 'tBu'].includes(last.text)) return true;
+  const noMetal = () => !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
+  if (last?.kind === 'nick' && ['Ph', 'Me', 'Et', 'Bn', 'Bu', 'iPr', 'tBu'].includes(last.text)) return name.startsWith('C') && noMetal();
   if (!last || last.kind !== 'el' || isMetal(elementNumber(last.text) ?? 0)) return false;
   if (['C', 'H', 'O', 'N', 'S', 'B'].includes(last.text)) return true;
-  return !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
+  return noMetal();
 }
 
 export function tokenize(label: string): Token[] {
@@ -380,7 +387,7 @@ export function tokenize(label: string): Token[] {
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
     const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
-      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, label)));
+      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, label, n)));
     if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;

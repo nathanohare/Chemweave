@@ -40,7 +40,7 @@ export function headDonations(doc: Doc, a: Atom): Set<number> {
  * acyl's carbon has one, so it is not carbon monoxide).
  */
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
-const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
+export const LONE_PAIR: ReadonlySet<number> = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
 export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)

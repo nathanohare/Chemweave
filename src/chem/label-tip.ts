@@ -3,7 +3,7 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { givenPairs } from './given-pairs';
+import { LONE_PAIR, givenPairs } from './given-pairs';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
@@ -84,8 +84,9 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
     withStar.atoms.push({ z: 0, charge: 0, aromatic: false, dummy: true });
     // (a lone pair given, drawn as a dative bond from the atom that gives it, the first atom or a later
     // one, the Cl of CH2Cl, the O⁻ of CH3CO2⁻, the N of en or the P of PPh3, which an ordinary bond
-    // would leave over-full: an NH–Pt or a P with four bonds)
-    const dative = o === 0;
+    // would leave over-full: an NH–Pt or a P with four bonds; not from an atom with no lone pair to
+    // give, the B of BF3 or the Al of AlCl3, which takes a pair: an ordinary line, as before)
+    const dative = o === 0 && (on !== 0 || !!shown.atoms[on].charge || LONE_PAIR.has(shown.atoms[on].z));
     withStar.bonds.push(dative ? { a: on, b: withStar.atoms.length - 1, order: 9 } : { a: on, b: withStar.atoms.length - 1, order: o === 1.5 || o === 0 ? 1 : o });
   });
   // (the first atom joined by none of them, the CH2 of CH2Cl given by its Cl, takes the hydrogen its

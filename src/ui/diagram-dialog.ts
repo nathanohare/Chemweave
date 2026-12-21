@@ -23,7 +23,7 @@ import {
 import { labelFromParts, type LabelPart } from '../design/energy';
 import type { EnergyStructureHooks } from './energy-dialog';
 import { ask } from './ask';
-import { clipboardChemistryText } from '../chem/text-molfile';
+import { typedChemistryText } from '../chem/text-molfile';
 import { addInfo, infoIcon, setInfo } from './info-tip';
 import { dialogChanged, markDialogChanged } from './outside-click';
 import { popupHost } from './popup-host';
@@ -533,10 +533,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const key = rowKeys[i];
       const typed = await ask(
         'From Name or SMILES',
-        [{ name: 'text', label: `Name, SMILES or CAS number for ${who}`, value: '', type: 'textarea', growRows: true }],
+        [{ name: 'text', label: `Name, SMILES or CAS number for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }],
         { ok: 'Draw', note: `Enter a name, SMILES, or CAS number for ${who}, or paste a molfile.` },
       );
-      const text = clipboardChemistryText(typed?.text ?? '');
+      const text = typedChemistryText(typed?.text ?? '');
       if (!text) return;
       const got = await o.structureHooks.fromText(text);
       if ('error' in got) setStructError(got.error);

@@ -299,7 +299,9 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
     atoms.forEach((a, i) => {
       if (!a.centre) return;
       const wedges = bonds.filter((b) => b.a === i && b.display !== 'solid');
-      if (!wedges.length) return;
+      // (one wedge or hash only: it is judged with the other neighbours taken as flat, which a second
+      // wedge or hash from the same centre is not, so a centre with two is left unchecked)
+      if (wedges.length !== 1) return;
       const chiral = matches && parsed.atoms[i].chiral;
       if (!chiral) return;
       // OpenSMILES 3.9.1: the incoming neighbor comes first, then H and the neighbors
