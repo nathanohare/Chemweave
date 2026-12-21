@@ -113,8 +113,8 @@ describe('a label joined at its metal, with the ligand written first', () => {
     // CH3 + P(C6H5)3 + Cl + Pd = C19H18ClPPd, counted by hand
     expect(formula(joined('Ph3PPdCl', 4))).toBe('C19H18ClPPd');
   });
-  it('writes the ammonia with its three hydrogens in a CDXML file', () => {
-    const inner = new DOMParser().parseFromString(writeCdxml(joined('H3NPtCl', 3)), 'text/xml');
+  it('writes the ammonia of NH3PtCl with its three hydrogens in a CDXML file', () => {
+    const inner = new DOMParser().parseFromString(writeCdxml(joined('NH3PtCl', 3)), 'text/xml');
     const n = [...inner.querySelectorAll('n[Element="7"]')];
     expect(n).toHaveLength(1);
     expect(n[0].getAttribute('NumHydrogens')).toBe('3');
