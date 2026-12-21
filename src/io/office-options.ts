@@ -7,6 +7,9 @@
 import type { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { recordPicture, pictureSvg, pictureEmfWithPictures, type Picture } from '../render/picture';
+import { cropPicturesForSvg } from '../render/svg';
+import { imagePixels } from '../render/images';
+import type { EmfPixels } from '../render/emf';
 import type { TextMeasure } from '../render/renderer';
 import { fxDrawingReady } from '../render/fx-ready';
 import { FIGURE_MARGIN } from '../document/figures';
@@ -50,8 +53,30 @@ export interface OfficePictureDeps {
   pictureToPng?: DocxDeps['pictureToPng'];
   cropPicture?: DocxDeps['cropPicture'];
   effectsPicture?: DocxDeps['effectsPicture'];
+  /** A picture's pixels, for cutting cropped pictures down to the part shown (the app's canvas when left out). */
+  pixels?(src: string): Promise<EmfPixels | null>;
   /** Structures as ChemDraw objects (Settings ▸ General ▸ Structures in Office Files), read when saving. */
   chemdraw(): boolean;
+}
+
+/** Said when a drawing with a cropped picture is saved for PowerPoint or Word: the picture shown is cut, the drawing kept for editing is not. */
+export const CROP_KEPT_NOTE = 'Cropped pictures in drawings are cut down to the part shown in the picture PowerPoint and Word show, but the drawing kept in the file for editing still holds each whole picture.';
+/** Said when a drawing's cropped picture couldn't be read or cut: the picture shown keeps it whole under its crop. */
+export const CROP_MISSED_NOTE = 'Some cropped pictures in drawings could not be cut down to the part shown, so the whole picture is in the file under its crop.';
+
+/**
+ * The SVG Office shows of a picture, its cropped pictures cut down to the part shown (as Print and
+ * Export to PDF do), so the cut-away part isn't in that picture under a clip. When a cropped picture
+ * can't be read or cut, the SVG keeps them whole under their clips, as before, rather than leave
+ * them out. Either way `note` says so: the drawing a ChemDraw object, a slide's SVG or a Word file
+ * keeps for editing stays whole (it is the editable copy, as a .cdxml save keeps it).
+ */
+async function shownSvg(pic: Picture, deps: OfficePictureDeps): Promise<{ svg: string; note?: string }> {
+  const cropped = pic.items.some((it) => it.kind === 'image' && !!it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0));
+  if (!cropped) return { svg: pictureSvg(pic) };
+  const cut = await cropPicturesForSvg(pic.items, deps.pixels ?? imagePixels).catch(() => null);
+  if (!cut || cut.missed) return { svg: pictureSvg(pic), note: CROP_MISSED_NOTE };
+  return { svg: pictureSvg({ ...pic, items: cut.items }), note: CROP_KEPT_NOTE };
 }
 
 /** How slides are saved for PowerPoint: structures as pictures (PNG and SVG) or ChemDraw objects, the bundled fonts inside. */
@@ -64,7 +89,8 @@ export function pptxOptionsWith(deps: OfficePictureDeps): PptxOptions {
       if (!pic) return null;
       const png = await deps.png(d, pic, PPTX_FALLBACK_DPI);
       // (a ChemDraw object keeps an EMF of it, as ChemDraw does, to show until it is opened)
-      return { svg: pictureSvg(pic), png, box: pic.box, ...(want?.emf || deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
+      const shown = await shownSvg(pic, deps);
+      return { svg: shown.svg, png, box: pic.box, ...(shown.note ? { note: shown.note } : {}), ...(want?.emf || deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
     },
     svgToPng: deps.svgToPng,
     ...(deps.bakePicture ? { bakePicture: deps.bakePicture } : {}),
@@ -89,7 +115,8 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
       const pic = fb ? { items: drawn?.items ?? [], box: drawn ? { x1: Math.min(fb.x1, drawn.box.x1), y1: Math.min(fb.y1, drawn.box.y1), x2: Math.max(fb.x2, drawn.box.x2), y2: Math.max(fb.y2, drawn.box.y2) } : fb } : drawn;
       if (!pic) return null;
       const png = await deps.png(d, pic, DOCX_DPI);
-      return { png, svg: pictureSvg(pic), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1, x: pic.box.x1, y: pic.box.y1, ...(deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
+      const shown = await shownSvg(pic, deps);
+      return { png, svg: shown.svg, w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1, x: pic.box.x1, y: pic.box.y1, ...(shown.note ? { note: shown.note } : {}), ...(deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
     },
     svgToPng: deps.svgToPng,
     ...(deps.pictureToPng ? { pictureToPng: deps.pictureToPng } : {}),

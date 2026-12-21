@@ -664,7 +664,7 @@ describe('PowerPoint reader ▸ the note about a position or size that could not
 });
 
 describe('DOCX reader ▸ the note about a Word fill says text boxes and shapes, and that the fill is not supported', () => {
-  const FILLS = 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled or white.';
+  const FILLS = 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled.';
   it('says it for a pattern fill in a text box', async () => {
     const EMU = 12700;
     const wsp = `<wps:wsp><wps:cNvPr id="5" name="Shape 5"/><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${100 * EMU}" cy="${40 * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`
