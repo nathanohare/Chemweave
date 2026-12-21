@@ -156,7 +156,7 @@ pub fn who_am_i() -> serde_json::Value {
         .or_else(|| env("HOSTNAME"))
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
         .or_else(|| {
-            std::process::Command::new("hostname")
+            std::process::Command::new(crate::on_path::find("hostname")?)
                 .output()
                 .ok()
                 .and_then(|o| String::from_utf8(o.stdout).ok())

@@ -76,7 +76,8 @@ fn program_stamp(exe: &str) -> String {
 /// per program. The file is looked at again after the window is answered: a program replaced while
 /// the window was open was not the one agreed to, so the person is asked about the new one.
 fn approve(approved: &Mutex<Option<HashSet<String>>>, exe: &str, stamp: impl Fn() -> String, mut ask: impl FnMut() -> bool) -> Result<(), String> {
-    // (a bare name is looked up on PATH, never in the folder the app happens to be in)
+    // (a bare name is looked up in PATH's folders only, by program_at, never in the app's own folder
+    // or the one it happens to be in)
     if !exe.contains(['/', '\\']) {
         return Ok(());
     }
@@ -155,7 +156,15 @@ pub fn parse_energy(out: &str) -> Option<f64> {
         .and_then(|l| l.split_whitespace().find_map(|w| w.parse::<f64>().ok().filter(|v| v.is_finite())))
 }
 
-fn command(exe: &str) -> Command {
+/// The program to run, as a full path: a bare name looked up in PATH's folders, a path as it is.
+fn program_at(exe: &str) -> Result<PathBuf, String> {
+    if exe.contains(['/', '\\']) {
+        return Ok(PathBuf::from(exe));
+    }
+    crate::on_path::find(exe).ok_or_else(|| "xtb could not be started: it was not found in the folders on your PATH.".to_string())
+}
+
+fn command(exe: &Path) -> Command {
     #[allow(unused_mut)] // (changed only on Windows)
     let mut c = Command::new(exe);
     #[cfg(windows)]
@@ -235,7 +244,7 @@ pub async fn xtb_version(app: tauri::AppHandle, exe: String) -> Result<String, S
     }
     tauri::async_runtime::spawn_blocking(move || {
         confirm_path(&app, &exe)?;
-        let mut c = command(&exe);
+        let mut c = command(&program_at(&exe)?);
         c.arg("--version");
         let out = run_to_end(c, Duration::from_secs(30))?;
         out.lines()
@@ -269,12 +278,13 @@ pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, St
     }
     tauri::async_runtime::spawn_blocking(move || {
         confirm_path(&app, &job.exe)?;
+        let program = program_at(&job.exe)?;
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let dir: PathBuf = std::env::temp_dir().join(format!("chem-illustrator-xtb-{}-{}-{stamp}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         make_private_dir(&dir).map_err(|e| format!("Could not make a private folder for xtb: {e}"))?;
         let result = (|| {
             write_input(&dir.join("input.xyz"), &job.xyz).map_err(|e| e.to_string())?;
-            let mut c = command(&job.exe);
+            let mut c = command(&program);
             c.current_dir(&dir).arg("input.xyz").args(["--gfn", "2", "--chrg", &job.charge.to_string(), "--uhf", &job.uhf.to_string()]);
             if job.opt {
                 c.args(["--opt", "normal"]);
@@ -314,6 +324,14 @@ mod tests {
         assert!(!is_xtb("/bin/sh"));
         assert!(!is_xtb("xtb-helper"));
         assert!(!is_xtb("cmd.exe"));
+    }
+
+    #[test]
+    fn a_path_is_run_as_it_is_and_a_name_not_on_path_is_not_run() {
+        assert_eq!(program_at("/opt/xtb/bin/xtb"), Ok(PathBuf::from("/opt/xtb/bin/xtb")));
+        assert_eq!(program_at("C:\\xtb\\xtb.exe"), Ok(PathBuf::from("C:\\xtb\\xtb.exe")));
+        // (the 3-D Model window knows this message by its first words)
+        assert!(program_at("ci-no-such-program").unwrap_err().starts_with("xtb could not be started"));
     }
 
     #[test]

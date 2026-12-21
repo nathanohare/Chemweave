@@ -2,6 +2,7 @@
 // this opens the window, reads and writes the files the user picks, and runs a
 // self-test used by the automatic Windows build.
 
+mod address;
 mod ai;
 mod clipboard;
 mod file_types;
@@ -12,6 +13,7 @@ mod live;
 mod mac_quit;
 mod ole;
 mod ole_pres;
+mod on_path;
 mod open_dialog;
 mod portable;
 mod print;

@@ -372,7 +372,10 @@ pub(crate) mod win {
 
     pub fn open_default_apps() -> Result<(), String> {
         // Windows 11 opens the app's own page; older versions open the Default apps list
-        std::process::Command::new("explorer.exe")
+        // (by its full path, from the Windows folder, where it belongs)
+        let explorer = crate::on_path::find_from(std::env::var_os("SystemRoot").map(std::path::PathBuf::from), "explorer.exe")
+            .ok_or("Could not open Windows Settings: explorer.exe was not found.")?;
+        std::process::Command::new(explorer)
             .arg("ms-settings:defaultapps?registeredAppUser=Chem%20Illustrator")
             .spawn()
             .map(|_| ())
