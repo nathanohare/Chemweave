@@ -49,14 +49,15 @@ export function doiOf(link: string): string | null {
  * - a country's (.md, .pl, .py, .rs, .sh, .ai, .ps) and .xyz are left out, as whole web sites are
  *   typed bare under them; such a file can be given with ./ before it, or with its folder;
  * - .zip and .mov are in: far more files are named so than web sites, and one of those can be
- *   given with https:// before it.
+ *   given with https:// before it. So are Word's old templates' .dot and OpenDocument's .ott,
+ *   which almost no site uses; .pub and .one are left out, as many sites do.
  */
 const FILE_ENDINGS = new Set((
-  'pdf doc docx docm dotx dotm rtf odt ott pages txt csv tsv xls xlsx xlsm xlsb xltx xltm ods numbers '
-  + 'ppt pptx pptm pps ppsx ppsm potx potm odp key htm html xhtml mht mhtml xml json yaml yml log tex bib ris enl epub '
-  + 'png jpg jpeg gif bmp tif tiff webp svg emf wmf eps heic ico mp4 m4v mov avi wmv webm mkv mpg mpeg mp3 m4a wav wma flac ogg aac '
-  + 'zip 7z rar gz tar tgz bz2 exe msi bat cmd lnk '
-  + 'cdx cdxml cds mol sdf rxn rdf mrv ket cml smi cif pdb jdx dx jcamp mnova fid mzml hkl chemsi ipynb').split(' '));
+  'pdf doc docx docm dot dotx dotm rtf odt ott pages txt csv tsv xls xlsx xlsm xlsb xlt xltx xltm ods numbers dat mdb accdb '
+  + 'ppt pptx pptm pps ppsx ppsm pot potx potm odp key vsd vsdx msg eml htm html xhtml mht mhtml xml json yaml yml log tex bib ris enl epub '
+  + 'png jpg jpeg gif bmp tif tiff webp svg emf wmf eps heic ico psd indd mp4 m4v mov avi wmv webm mkv mpg mpeg mp3 m4a wav wma flac ogg aac '
+  + 'zip 7z rar gz tar tgz bz2 iso dmg exe msi bat cmd lnk '
+  + 'cdx cdxml cds mol sdf rxn rdf mrv ket cml smi cif pdb jdx dx jcamp mnova fid mzml hkl raw wiff gjf fchk opj opju pzfx chemsi ipynb').split(' '));
 
 /** Is this a plain file name (handout.pdf), not a web site's? One with a folder or site before it is not looked at. */
 const plainFileName = (s: string): boolean => {
@@ -66,6 +67,11 @@ const plainFileName = (s: string): boolean => {
 
 /** A web address typed without https:// or www.: example.org, example.org/page. */
 const BARE_SITE = /^[\w-]+(\.[\w-]+)+(\/\S*)?$/;
+/** Whether what is before the first slash can be a site's name: its last part has letters only (or is xn--…), or it is an IP address. (results.v2/handout.pdf is a folder's.) */
+const siteName = (s: string): boolean => {
+  const name = s.split('/')[0], last = name.slice(name.lastIndexOf('.') + 1);
+  return /^([a-z]{2,}|xn--[a-z0-9-]+)$/i.test(last) || /^\d{1,3}(\.\d{1,3}){3}$/.test(name);
+};
 
 /**
  * Where a link goes, from what was typed in the link window or found in the text: a DOI in any
@@ -102,16 +108,23 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
   if (/^[a-z][\w+.-]*:\/\//i.test(s) || /^mailto:/i.test(s)) return s;
   // a path: C:\…, \\server\…, /…, ~/…, ./… or ../…
   if (/^([a-z]:[\\/]|\\\\|\/|~\/|\.\.?[\\/])/i.test(s)) return s;
-  if (kind === 'web' || (BARE_SITE.test(s) && !plainFileName(s))) return `https://${s}`;
+  if (kind === 'web' || (BARE_SITE.test(s) && siteName(s) && !plainFileName(s))) return `https://${s}`;
   return s;
 }
 
 /**
  * Where a link goes, from a box for a web page or a file (Action Settings) that showed `was`: left
- * as it is when the box wasn't changed (a file's link read from PowerPoint), else what was typed.
+ * as it is when the box wasn't changed (a file's link read from PowerPoint), else what was typed. A
+ * file's name changed to another with the same ending is still a file's, and a path in quotes, as
+ * Copy as Path gives it, is what is inside them.
  */
 export function retypedLink(typed: string, was: string): string | null {
-  return was && typed.trim() === was.trim() ? was : normalizeLink(typed);
+  const s = typed.trim();
+  if (was && s === was.trim()) return was;
+  if (/^".*"$/.test(s)) return normalizeLink(s, 'file');
+  const ending = (x: string) => (x.includes('.') ? x.slice(x.lastIndexOf('.') + 1).toLowerCase() : '');
+  if (was && linkKind(was) === 'file' && ending(s) && ending(s) === ending(was.trim()) && BARE_SITE.test(s) && !/^www\./i.test(s) && !doiOf(s)) return s;
+  return normalizeLink(typed);
 }
 
 /** A link as people read it: the DOI, the address without mailto:, the file's path. */

@@ -2656,7 +2656,7 @@ async function insertActionButton(): Promise<void> {
     if (got.geo === 'set') {
       const side = Math.round(al.size * 0.75), gap = Math.max(4, Math.round(side / 5));
       actionSet(regions.length > 0).reverse().forEach((g, k) => put(g, W - edge - k * (side + gap), side, ACTION_LINKS[g] ?? ''));
-    } else put(got.geo, W - edge, al.size, got.link.startsWith('#') || !got.link ? got.link : normalizeLink(got.link) ?? '');
+    } else put(got.geo, W - edge, al.size, got.link.startsWith('#') || !got.link ? got.link : retypedLink(got.link, '') ?? '');
   });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
   editor.changed();

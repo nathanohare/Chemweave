@@ -20,6 +20,7 @@ import { drawVeil } from './canvas-look';
 import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shownRect, slidePlace, slideShaped, timedCamera, unionRect, viewBetween, type CameraAt, type CanvasData, type Keyframe } from './canvas';
 import { selectionBox } from '../editor/arrange';
 import { stackItems } from '../editor/stacking';
+import { figureHeld } from '../editor/frames';
 import { paintedBox, shapeBox, shapeHit, shapeMid, shapeTurn } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
@@ -591,8 +592,9 @@ export class SlideFrames {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
     const doc = this.doc;
+    const held = figureHeld(doc).hidden.captions;
     for (const c of doc.captions.values()) {
-      if (c.hidden || !c.runs.some((r) => r.link) || !this.showing(done, 'captions', c.id, fired)) continue;
+      if (c.hidden || held.has(c.id) || !c.runs.some((r) => r.link) || !this.showing(done, 'captions', c.id, fired)) continue;
       const lay = this.layoutOf(c);
       // (where the point is on the text as drawn: moved, grown or turned by its animations so far,
       // each paragraph by its own when it is played a paragraph at a time)
@@ -615,8 +617,9 @@ export class SlideFrames {
     const p = { x: (px - x) / k, y: (py - y) / k };
     const doc = this.doc;
     let top: Caption | null = null;
+    const held = figureHeld(doc).hidden.captions;
     for (const c of doc.captions.values()) {
-      if (c.hidden || !want(c) || !this.showing(done, 'captions', c.id, fired)) continue;
+      if (c.hidden || held.has(c.id) || !want(c) || !this.showing(done, 'captions', c.id, fired)) continue;
       const lay = this.layoutOf(c);
       // (where the point is on the text as drawn: moved, grown or turned by its animations so far,
       // each paragraph by its own when it is played a paragraph at a time)

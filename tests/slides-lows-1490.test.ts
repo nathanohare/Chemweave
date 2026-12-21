@@ -3,7 +3,7 @@
 // Batch #1490 (coordinators): Check Accessibility on slides, plain file names as links, typing
 // after a citation in Outline View, the Format Painter, the figure check's fixes, Clear
 // Formatting, and picking and reversing things on slides.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { Doc, type Shape, type TableData, type TextRun } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -17,6 +17,10 @@ import { paintObjects, pickObjectLook, type PickedThings } from '../src/format-p
 import { enlargeText, useArial } from '../src/preflight-fix';
 import type { PreflightIssue } from '../src/preflight';
 import { gluePoint } from '../src/objects';
+import { OutlineView } from '../src/ui/outline-view';
+import { TextEditing } from '../src/text/editing';
+import { SlideFrames } from '../src/deck/playback';
+import { clearFormatting as clearDocFormatting, newDocument } from '../src/document/document';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -159,6 +163,18 @@ describe('A link typed as a plain file name', () => {
     // and it is saved to PowerPoint as a file beside the presentation
     expect(links.officeTarget(links.normalizeLink('handout.pdf')!)).toBe('handout.pdf');
   });
+  it('stays a file with a folder before it whose name has a dot, and with an ending of digits', () => {
+    for (const f of ['results.v2/handout.pdf', 'Talk.v2', 'scan.h5', 'mail.msg', 'plan.vsdx', 'data.dat']) expect(links.normalizeLink(f), f).toBe(f);
+    // (a site's name, an internationalized one and an IP address)
+    for (const s of ['example.org/v2/handout.pdf', 'example.xn--p1ai/page', '192.0.2.1/page', 'example.pub', 'example.one']) expect(links.normalizeLink(s), s).toBe(`https://${s}`);
+  });
+  it('changed to another with the same ending in Action Settings is still a file, and quotation marks round a path are dropped', () => {
+    const retyped = (links as unknown as { retypedLink(typed: string, was: string): string | null }).retypedLink;
+    expect(retyped('results2.custom', 'results.custom')).toBe('results2.custom');
+    expect(retyped('example.org', 'https://example.org/a')).toBe('https://example.org');
+    expect(retyped('www.example.org', 'talk.org')).toBe('https://www.example.org');
+    expect(retyped('"C:\\Talks\\handout.pdf"', '')).toBe('C:\\Talks\\handout.pdf');
+  });
   it('is left alone in Action Settings when it was not changed', () => {
     const retyped = (links as unknown as { retypedLink(typed: string, was: string): string | null }).retypedLink;
     expect(retyped('results.custom', 'results.custom')).toBe('results.custom');
@@ -191,14 +207,61 @@ describe('Outline View ▸ text typed after a citation', () => {
   it('is not raised with the number either', () => {
     const doc = new Doc();
     doc.edit('body', () => doc.addCaption({ x: 0, y: 0, ph: 'title', runs: cited } as never));
-    // (the outline's box gives the typed characters the look of the one before them)
-    const looks = outlineLooks(doc).title!;
-    const typed = [...looks, ...Array.from({ length: 8 }, () => ({ sup: true }))];
-    doc.edit('outline', () => applyOutline(doc, 'Yield1 is high', null, { title: typed }));
-    const runs = () => [...doc.captions.values()][0].runs;
-    expect(runs()).toEqual([...cited, { text: ' is high' }]);
-    doc.edit('outline', () => applyOutline(doc, 'Yield1 is higher', null, { title: [...typed, { sup: true }, { sup: true }] }));
-    expect(runs()).toEqual([...cited, { text: ' is higher' }]);
+    // (the outline's box gives typed characters the look of the one before them, so the number has no raised look to give)
+    expect(outlineLooks(doc).title!.some((l) => l.sup)).toBe(false);
+    const sup = { sup: true };
+    const plain = Array.from({ length: 6 }, () => ({}));
+    doc.edit('outline', () => applyOutline(doc, 'Yield1 is 5+', null, { title: [...plain, {}, {}, {}, {}, {}, sup] }));
+    // (the number stays raised, and text raised by hand is raised)
+    expect([...doc.captions.values()][0].runs).toEqual([...cited, { text: ' is 5' }, { text: '+', sup: true }]);
+  });
+
+  /** Outline View on a slide with this body, and its body box. */
+  const outline = (runs: TextRun[]) => {
+    const deck = deckModule.Deck.blank(new Doc());
+    deck.attach();
+    deck.setLayout('title-content');
+    const doc = deck.docOf(0), ph = (d: Doc, k: string) => [...d.captions.values()].find((c) => c.ph === k)!;
+    doc.edit('fill', () => doc.updateCaption(ph(doc, 'body').id, { runs }));
+    document.body.innerHTML = '';
+    const view = new OutlineView(document.body, { deck: () => deck, go: noop, focusSlide: noop });
+    view.show(true);
+    const box = document.querySelector<HTMLElement>('.ol-body')!;
+    box.tabIndex = 0;
+    const type = (text: string, at = text.length) => {
+      box.focus();
+      box.textContent = text;
+      getSelection()!.collapse(box.firstChild, at);
+      box.dispatchEvent(new Event('input'));
+      box.dispatchEvent(new Event('change'));
+    };
+    return { deck, box, type, body: (n = 0) => ph(deck.docOf(n), 'body').runs, title: (n: number) => ph(deck.docOf(n), 'title').runs };
+  };
+  it('is not raised on the next line, nor before a citation that starts the box', () => {
+    const a = outline(cited);
+    a.type('Yield1\nNext');
+    expect(a.body()).toEqual([...cited, { text: '\nNext' }]);
+    const b = outline([cited[1]]);
+    b.type('See 1', 4);
+    expect(b.body()).toEqual([{ text: 'See ' }, cited[1]]);
+  });
+  it('is not raised on the new slide Shift+Tab makes of a line, where the number is', () => {
+    const o = outline([{ text: 'First\n' }, ...cited]);
+    o.type('First\nYield1 is high');
+    o.box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    expect(o.body()).toEqual([{ text: 'First' }]);
+    expect(o.title(1)).toEqual([{ text: 'Yield' }, { text: '1', sup: true }, { text: ' is high' }]);
+    // (one step of Undo)
+    o.deck.undo();
+    expect(o.deck.slides).toHaveLength(1);
+    expect(o.body()).toEqual([{ text: 'First\n' }, ...cited, { text: ' is high' }]);
+  });
+  it('typed inside a citation in the outline goes after it, in the box too', () => {
+    const o = outline([{ text: 'Yield' }, { text: '10', cite: 'r1', sup: true }, { text: ' here' }]);
+    o.type('Yield1x0 here', 7);
+    expect(o.body()).toEqual([{ text: 'Yield' }, { text: '10', cite: 'r1', sup: true }, { text: 'x here' }]);
+    expect(o.box.textContent).toBe('Yield10x here');
+    expect(getSelection()!.focusOffset).toBe(8);
   });
   it('is not part of a link, a tracked change or a slide field that ends there', () => {
     expect(retextRuns([{ text: 'here', link: 'https://example.org', color: '#0563c1', underline: true }], 'here now')[1]).toEqual({ text: ' now' });
@@ -206,6 +269,33 @@ describe('Outline View ▸ text typed after a citation', () => {
     expect(retextRuns([{ text: '3', field: 'slidenum' }], '3 of 9')).toEqual([{ text: '3', field: 'slidenum' }, { text: ' of 9' }]);
     expect(retextRuns([{ text: 'a', rev: 'ins|Robin|2026-01-01T00:00:00Z' }], 'ab')[1]).toEqual({ text: 'b' });
     expect(typingStyle([{ text: '3', field: 'slidenum', bold: true }], 1, 1, {})).toEqual({ bold: true });
+  });
+});
+
+describe('Text typed inside a citation or a slide field', () => {
+  const editor = (runs: TextRun[], a: number, b = a) => {
+    const ed = new TextEditing({ runs, justify: 'left' }, {}, (t: string) => t.length, 10);
+    ed.setCaret(a, false);
+    if (b !== a) ed.setCaret(b, true);
+    return ed;
+  };
+  const ten: TextRun = { text: '10', cite: 'r1', sup: true };
+  it('goes after it, and typing over part of one replaces it', () => {
+    const a = editor([ten, { text: ' b' }], 1);
+    a.type('x'); a.type('y');
+    expect(a.t.runs).toEqual([ten, { text: 'xy b' }]);
+    expect(a.start).toBe(4);
+    const date: TextRun = { text: '1/2/2026', field: 'datetime1' };
+    const b = editor([date], 3);
+    b.type('x');
+    expect(b.t.runs).toEqual([date, { text: 'x' }]);
+    const c = editor([{ text: 'a' }, date, { text: 'b' }], 2, 4);
+    c.type('x');
+    expect(c.t.runs).toEqual([{ text: 'axb' }]);
+    // (two citations side by side are two)
+    const d = editor([ten, { ...ten, cite: 'r2' }], 2);
+    d.type(',');
+    expect(d.t.runs).toEqual([ten, { text: ',' }, { ...ten, cite: 'r2' }]);
   });
 });
 
@@ -217,6 +307,16 @@ describe('Clear Formatting ▸ text effects', () => {
       link: 'https://example.org', cite: 'r1', lang: 'de-DE',
     };
     expect(clearFormatting([all], 0, 2)).toEqual([{ text: 'ab', link: 'https://example.org', cite: 'r1', lang: 'de-DE' }]);
+  });
+  it('keeps the language, proofing and direction kept from PowerPoint and Word', () => {
+    // (as the readers keep them: io/pptx-keep.ts RunKept, io/docx-read.ts KEPT_RPR)
+    const pfx = JSON.stringify({ a: ' altLang="fr-FR" noProof="1"', fx: '<a:effectLst/>', lat: '<a:latin typeface="+mj-lt"/>', end: '<a:rtl/>', c: null });
+    const wrx = JSON.stringify({ a: '<w:emboss/>', c: '<w:webHidden/>', g: '<w:rtl/><w:cs/><w:em w:val="dot"/>', thc: 'accent1' });
+    const run: TextRun = { text: 'ab', lang: 'he-IL', noProof: true, pfx, wrx };
+    const kept = { text: 'ab', lang: 'he-IL', noProof: true, pfx: JSON.stringify({ a: ' altLang="fr-FR" noProof="1"', end: '<a:rtl/>' }), wrx: JSON.stringify({ c: '<w:webHidden/>', g: '<w:rtl/><w:cs/>' }) };
+    expect(clearFormatting([{ ...run, bold: true }], 0, 2)).toEqual([kept]);
+    // (in a document's body too)
+    expect(clearDocFormatting({ ...newDocument(), runs: [run], paras: [{}] }, 0, 2, 0, 0).runs[0]).toMatchObject({ pfx: kept.pfx, wrx: kept.wrx });
   });
 });
 
@@ -241,6 +341,37 @@ describe('Format Painter ▸ a text box\'s paragraphs', () => {
     expect(paint({ list: 'number', numType: 'alphaUcParenR' }, undefined)![1]).toEqual({ list: 'number', numType: 'alphaUcParenR' });
     expect(paint({ list: 'number' }, { list: 'number', numType: 'alphaUcParenR' })![0]).toEqual({ list: 'number' });
     expect(paint({ keepLines: true, noWidow: true, noHyphen: true }, undefined)![0]).toEqual({ keepLines: true, noWidow: true, noHyphen: true });
+  });
+});
+
+describe('Format Painter ▸ from a whole text box', () => {
+  const look = (caption: object) => {
+    const doc = new Doc();
+    const id = doc.edit('text', () => doc.addCaption({ x: 0, y: 0, ...caption } as never).id);
+    return pickObjectLook(doc, picked({ captions: [id] }))!.text!;
+  };
+  const target = (a: number, b = a) => {
+    const ed = new TextEditing({ runs: [{ text: 'one two' }], paras: [{ list: 'bullet', align: 'center' }], justify: 'left' }, {}, (t: string) => t.length, 10);
+    ed.setCaret(a, false);
+    if (b !== a) ed.setCaret(b, true);
+    return ed;
+  };
+  it('painted on some words, it leaves their paragraph alone', () => {
+    const plain = look({ runs: [{ text: 'from', bold: true }] });
+    const words = target(0, 3);
+    words.paintLook(plain);
+    expect(words.t.runs).toEqual([{ text: 'one', bold: true }, { text: ' two' }]);
+    expect(words.t.paras).toEqual([{ list: 'bullet', align: 'center' }]);
+    // (a whole paragraph, or a caret, takes it)
+    for (const ed of [target(0, 7), target(1)]) { ed.paintLook(plain); expect(ed.t.paras).toEqual([{}]); }
+  });
+  it('an underline\'s style and color, double strikethrough and raised text are painted', () => {
+    const lines = { underline: true, ukind: 'wave', ucolor: '#ff0000', strike: true, dstrike: true, raise: 3 };
+    expect(look({ runs: [{ text: 'from', ...lines }] }).run).toEqual(lines);
+    const ed = new TextEditing({ runs: [{ text: 'to', ...lines }], justify: 'left' }, {}, (t: string) => t.length, 10);
+    ed.setCaret(0, false); ed.setCaret(2, true);
+    ed.paintLook(look({ runs: [{ text: 'from', underline: true }] }));
+    expect(ed.t.runs).toEqual([{ text: 'to', underline: true }]);
   });
 });
 
@@ -300,6 +431,22 @@ describe('Slides ▸ the text of a locked or hidden figure', () => {
   });
 });
 
+describe('Slide show ▸ a hidden figure\'s text', () => {
+  it('has no link to click, and a locked figure\'s has', () => {
+    const at = (patch: object) => {
+      const deck = deckModule.Deck.blank(new Doc()), doc = deck.docOf(0);
+      doc.edit('figure', () => {
+        const label = doc.addCaption({ x: 100, y: 100, runs: [{ text: 'TS label', size: 20, link: 'https://example.org' }], justify: 'left' }).id;
+        doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 300, y2: 200, energy: {}, ...patch, frame: { atoms: [], captions: [label], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
+      });
+      const f = new SlideFrames(deck.page(0), doc, [], deck.size.w, deck.size.h, 1, null);
+      return { link: f.linkAt(105, 97), text: !!f.textAt(105, 97, () => true) };
+    };
+    expect(at({ locked: true })).toEqual({ link: 'https://example.org', text: true });
+    expect(at({ hidden: true })).toEqual({ link: null, text: false });
+  });
+});
+
 describe('Slides ▸ an equation in a text box\'s blank room, with things put in order', () => {
   it('is picked there, in front of or behind the text', () => {
     const { doc, ed } = setup();
@@ -348,6 +495,8 @@ describe('Reverse Arrow ▸ an arrow stuck to shapes', () => {
 describe('The slide show\'s audience window in a browser', () => {
   it('leaves F11 to the browser, which fills the screen', async () => {
     document.body.innerHTML = '<div id="wait"></div>';
+    // (the app's fonts are files the test page can't load)
+    vi.doMock('../src/fonts', () => ({ FONT_GROUPS: [], registerBundledFonts: () => undefined }));
     await import('../src/audience');
     const press = (key: string) => { const e = new KeyboardEvent('keydown', { key, cancelable: true, bubbles: true }); window.dispatchEvent(e); return e.defaultPrevented; };
     expect(press('F11')).toBe(false);
