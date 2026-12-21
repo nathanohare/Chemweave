@@ -68,7 +68,7 @@ describe('Dark Gray muted text', () => {
     expect(root['--surround']).toBe('#d3d6db');
     expect(ribbon['--panel']).toBe(root['--rb-surface']);
   });
-  it('the ribbon keeps each mode\'s own accent and hues (the maintainer\'s pick, 2026-12-21), and icons stay legible by their ink', () => {
+  it('the ribbon keeps each mode\'s own accent and hues (the maintainer\'s pick, 2026-12-21), and the icons\' ink outline stays legible', () => {
     // no Dark Gray rule on the ribbon's panel redefines the accent or the Color by Type hues (they were mixed 70% with
     // black from 2026-12-01): whatever the value, black, a hex or a mix, it would deepen them again
     const onRibbon = [...css.matchAll(/(:root\[data-gray\][^{}]*\.rb-panel[^{}]*)\{([^}]*)\}/g)];
@@ -76,7 +76,7 @@ describe('Dark Gray muted text', () => {
     // (rules for the panel itself, or a button or icon on it; grayed commands keep their own slate)
     for (const [, sel, body] of onRibbon.filter(([, sel]) => !/cant-run|disabled|rb-idle/.test(sel))) expect(body, sel).not.toMatch(/--(accent|ic-acc|hue-[a-z]+)\s*:/);
     // known gap, accepted: the accent parts themselves are about 2.4 to 2.8:1 on the ribbon gray for the teal, orange and
-    // green modes. The icons' ink carries each drawing's shape instead: app.css --ic-ink is resolved on :root,
+    // green modes. So are the few icons drawn only in the accent. For the rest, the ink carries the drawing's shape: app.css --ic-ink is resolved on :root,
     // 80% of the light text #1d2330 over the root panel (#ffffff), and is 3:1 or more (WCAG 2.1 1.4.11) on the ribbon and its hover fill
     expect(css).toContain('--ic-ink: color-mix(in srgb, var(--text) 80%, var(--panel));');
     expect(rule(':root')['--panel']).toBe('#ffffff');
@@ -86,6 +86,10 @@ describe('Dark Gray muted text', () => {
   it('a pressed ribbon button\'s drawing and the focus ring take the text color on Dark Gray, 3:1 or more on the pressed fill', () => {
     expect(rule(":root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel button[aria-pressed='true'] .ci-ic")['--ic-ink']).toBe('var(--text)');
     expect(rule(':root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button, select, input):focus-visible')['outline-color']).toBe('var(--text)');
+    // the Insert ▸ Diagrams cards turn the outline off and draw focus as a border
+    const card = rule(':root[data-gray] .ribbon .cr-tpl-pane button.cr-tpl:focus-visible');
+    expect(card['border-color']).toBe('var(--text)');
+    expect(card['box-shadow']).toBe('inset 0 0 0 1px var(--text)');
     // the ribbon's text is the light theme's #1d2330 (:root --text)
     expect(rule(':root')['--text']).toBe('#1d2330');
     expect(ratio('#1d2330', ribbon['--accent-soft'])).toBeGreaterThanOrEqual(3);
