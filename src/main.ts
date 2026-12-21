@@ -3058,7 +3058,9 @@ async function show3dModel(): Promise<void> {
         // only while the rotation is still the last change: never an edit made during the check (review F307),
         // and never an earlier step of the person's when the rotation made none (notes or text typed
         // meanwhile saved first, as Undo would save them and then take them back instead)
-        if (!here.left()) settlePendingEdits();
+        // (checked first, so another drawing's caption being typed and its notes are left as they are, and
+        // again once they are saved)
+        if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) settlePendingEdits();
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {
           undo();
           flash(unclearStereoMessage(true, true), 7000);
@@ -8055,13 +8057,14 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
         if (!changed) return;
         // (only while the drawing is in front: Undo goes to a spreadsheet's, a document's or an SI project's own history)
         const front = !siActive() && !sheetActive() && !docActive();
-        // (edits made since, notes or text still being typed, are saved first, as Undo saves them: then
-        // the flip is no longer the last change, and Undo would take them back instead of it)
-        if (front) settlePendingEdits();
-        if (!front || doc.contentsKey !== key || doc.topStep !== step || deckNow()?.historyLength !== history) {
-          flash('The flip may have changed the molecule: the chemistry engine reads the turned Haworth ring as another one. It was not corrected, as something else has changed since. Undo back to the flip and flip again.', 8000);
-          return;
-        }
+        const still = () => front && doc.contentsKey === key && doc.topStep === step && deckNow()?.historyLength === history;
+        const notCorrected = () => flash('The flip may have changed the molecule: the chemistry engine reads the turned Haworth ring as another one. It was not corrected, as something else has changed since. Undo back to the flip and flip again.', 8000);
+        // (checked first: on another slide or drawing, its caption being typed and its notes are left as they are)
+        if (!still()) { notCorrected(); return; }
+        // (edits made since on this drawing, notes or text still being typed, are saved, as Undo saves them:
+        // then the flip is no longer the last change, and Undo would take them back instead of it)
+        settlePendingEdits();
+        if (!still()) { notCorrected(); return; }
         undo();
         // (not undone, a drag under way: not flipped again either)
         if (doc.topStep === step && deckNow()?.historyLength === history) return;

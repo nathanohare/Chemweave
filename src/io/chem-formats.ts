@@ -2322,8 +2322,9 @@ function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Capt
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all, each
   // numbered repeat group drawn out as every whole-drawing file writes it ([CH2–NMe2⁺]3 is +3): the
   // ions taken balance what is written, not a count of our own that could differ from it)
-  const written = () => { const d = drawnOut(doc, [...ids]); return molfileToKeep(d.md, d.mids, [], d.owners, undefined, d.reps); };
-  const left = (readMolfile(plain ?? written(), { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0) + extra;
+  const written = (of: readonly number[] = ids) => { const d = drawnOut(doc, [...of]); return molfileToKeep(d.md, d.mids, [], d.owners, undefined, d.reps); };
+  const chargeOf = (mb: string) => (readMolfile(mb, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
+  const left = chargeOf(plain ?? written()) + extra;
   if (!left) return none;
   // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
   // large structure; any atom of a drawing whose charge is in a contracted group only)
@@ -2337,39 +2338,64 @@ function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Capt
     .map(({ c, sp, q }) => ({ c, q, d: dist(sp.x, sp.y) }))
     .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left) && Number.isFinite(x.d))
     .sort((a, b) => a.d - b.d);
-  const near = opposite.filter((x) => Math.abs(x.q) <= Math.abs(left));
-  const ions: Caption[] = [];
-  if (near.length <= 12) {
-    // (the set that balances the charge exactly with its farthest ion nearest, then least in all; none when no set
-    // does: a nearer Cl− beside Mg²⁺ with SO4²− typed further off is not taken alone to leave MgCl⁺)
-    let best = 0, bestMax = Infinity, bestSum = Infinity;
-    for (let mask = 1; mask < 1 << near.length; mask++) {
-      let q = left, far = 0, sum = 0;
-      for (let i = 0; i < near.length; i++) if (mask & (1 << i)) { q += near[i].q; far = Math.max(far, near[i].d); sum += near[i].d; }
-      if (!q && (far < bestMax || (far === bestMax && sum < bestSum))) { best = mask; bestMax = far; bestSum = sum; }
+  // (the loose ions that balance a charge `q` exactly: the set with its farthest ion nearest, then least in all)
+  const exactSet = (q0: number): Caption[] => {
+    const near = opposite.filter((x) => Math.abs(x.q) <= Math.abs(q0));
+    const ions: Caption[] = [];
+    if (near.length <= 12) {
+      // (the set that balances the charge exactly with its farthest ion nearest, then least in all; none when no set
+      // does: a nearer Cl− beside Mg²⁺ with SO4²− typed further off is not taken alone to leave MgCl⁺)
+      let best = 0, bestMax = Infinity, bestSum = Infinity;
+      for (let mask = 1; mask < 1 << near.length; mask++) {
+        let q = q0, far = 0, sum = 0;
+        for (let i = 0; i < near.length; i++) if (mask & (1 << i)) { q += near[i].q; far = Math.max(far, near[i].d); sum += near[i].d; }
+        if (!q && (far < bestMax || (far === bestMax && sum < bestSum))) { best = mask; bestMax = far; bestSum = sum; }
+      }
+      near.forEach((x, i) => { if (best & (1 << i)) ions.push(x.c); });
+    } else {
+      // (many: nearest first, each that still fits, kept only if they balance it in the end)
+      let q = q0;
+      const took: Caption[] = [];
+      for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.c); q += x.q; } if (!q) break; }
+      if (!q) ions.push(...took);
     }
-    near.forEach((x, i) => { if (best & (1 << i)) ions.push(x.c); });
-  } else {
-    // (many: nearest first, each that still fits, kept only if they balance it in the end)
-    let q = left;
-    const took: Caption[] = [];
-    for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.c); q += x.q; } if (!q) break; }
-    if (!q) ions.push(...took);
-  }
-  if (ions.length) return { ions, times: 1 };
+    return ions;
+  };
+  const exact = exactSet(left);
+  if (exact.length) return { ions: exact, times: 1 };
   // (a salt drawn with one of each ion, the typed ion standing for two or more: the nearest whose
   // charge goes into what is left a whole number of times, written that many times; the smallest
   // whole numbers, the drawn structure once)
   // (no more than a salt's formula ever has, MAX_SALT_COUNT: a charge no structure has, from a damaged
   // file, leaves the ion uncounted rather than written hundreds of times)
-  // (first the one typed ion counted already, grouped with the structure or set to Chemical (`extra`
-  // is its charge): written as many times as the structure's own charge takes, itself among them)
-  const drawnCharge = left - extra;
-  if (keptIon && extra && Math.sign(extra) === -Math.sign(drawnCharge) && Math.abs(drawnCharge) % Math.abs(extra) === 0 && Math.abs(drawnCharge) / Math.abs(extra) <= MAX_SALT_COUNT) {
-    return { ions: [keptIon], times: Math.abs(drawnCharge) / Math.abs(extra) };
+  // (`times` for the one typed ion counted already, grouped with the structure or set to Chemical
+  // (`extra` is its charge), when `drawn`, the charge it stands against, takes it a whole number of
+  // times, itself among them)
+  const keptTimes = (drawn: number): number => keptIon && extra && drawn && Math.sign(extra) === -Math.sign(drawn) && Math.abs(drawn) % Math.abs(extra) === 0
+    && Math.abs(drawn) / Math.abs(extra) <= MAX_SALT_COUNT ? Math.abs(drawn) / Math.abs(extra) : 0;
+  // (first the grouped ion when its own group is what is left unbalanced, Mg²⁺ grouped with one Cl⁻:
+  // written as many times as the group's structure's charge takes, and the loose ions balancing the
+  // rest exactly, Na⁺ and its Br⁻ beside it; a group balanced already, Na⁺ grouped with Cl⁻, is left
+  // as it is, and the loose ion beside Mg²⁺ written over instead)
+  if (keptIon?.grp !== undefined) {
+    const own = ids.filter((id) => doc.atoms.get(id)!.grp === keptIon.grp);
+    const groupCharge = own.length && own.length < ids.length
+      ? chargeOf(written(own))
+      : left - extra;
+    const t = keptTimes(groupCharge);
+    if (t > 1) {
+      const rest = left + (t - 1) * extra;
+      if (!rest) return { ions: [keptIon], times: t };
+      const more = exactSet(rest);
+      if (more.length) return { ions: [keptIon, ...more], times: t };
+    }
   }
   const whole = opposite.find((x) => Math.abs(left) % Math.abs(x.q) === 0 && Math.abs(left) / Math.abs(x.q) <= MAX_SALT_COUNT);
-  return whole ? { ions: [whole.c], times: Math.abs(left) / Math.abs(whole.q) } : none;
+  if (whole) return { ions: [whole.c], times: Math.abs(left) / Math.abs(whole.q) };
+  // (last, no loose ion balancing it: the one typed ion counted already written as many times as the
+  // structure's own charge takes)
+  const t = keptTimes(left - extra);
+  return t ? { ions: [keptIon!], times: t } : none;
 }
 
 /** What sceneToDoc says about the file it drew. */

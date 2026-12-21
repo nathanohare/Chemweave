@@ -309,6 +309,34 @@ describe('a typed ion grouped with a structure, recheck follow-up', () => {
     try { expect(smi).toBe(want.get_smiles()); } finally { want.delete(); }
     expect(netCharge(writeMolFile(mg).text)).toBe(0);
   });
+  it('NaCl grouped beside Mg²⁺ with one Br⁻ typed loose is NaCl and MgBr₂: the loose ion written twice, the grouped one once', async () => {
+    // (sodium chloride, PubChem CID 5234, [Na+].[Cl-]; magnesium bromide, PubChem CID 522691,
+    // [Mg+2].[Br-].[Br-]; each salt is neutral, IUPAC Gold Book)
+    const doc = drawn('[Na+]');
+    const na = [...doc.atoms.keys()];
+    const c = center(doc);
+    const cl = cap(doc, 'Cl-', c.x + 60, c.y);
+    doc.bulk(() => { for (const id of na) doc.updateAtom(id, { grp: 7 }); doc.updateCaption(cl.id, { grp: 7 }); });
+    drawn('[Mg+2]', c.x + 400, c.y, doc);
+    cap(doc, 'Br-', c.x + 460, c.y);
+    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Br', 'Cl']);
+    const smi = (await molSmiles(writeMolFile(doc).text))!;
+    // (the two salts' SMILES as PubChem gives them, CID 5234 and CID 522691, side by side)
+    const want = RDKit.get_mol('[Na+].[Cl-].[Mg+2].[Br-].[Br-]');
+    try { expect(smi).toBe(want.get_smiles()); } finally { want.delete(); }
+  });
+  it('Mg²⁺ grouped with one Cl⁻ beside Na⁺ with one Br⁻ typed loose is MgCl₂ and NaBr: the grouped ion written twice, the loose one once', async () => {
+    // (magnesium chloride, PubChem CID 5360315; sodium bromide, PubChem CID 253881, [Na+].[Br-])
+    const doc = drawn('[Mg+2]');
+    const mg = [...doc.atoms.keys()];
+    const c = center(doc);
+    const cl = cap(doc, 'Cl-', c.x + 60, c.y);
+    doc.bulk(() => { for (const id of mg) doc.updateAtom(id, { grp: 7 }); doc.updateCaption(cl.id, { grp: 7 }); });
+    drawn('[Na+]', c.x + 400, c.y, doc);
+    cap(doc, 'Br-', c.x + 460, c.y);
+    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Cl', 'Cl']);
+    expect(netCharge(writeMolFile(doc).text)).toBe(0);
+  });
 });
 
 describe('the Haworth flip check in main.ts, recheck follow-up', () => {
@@ -316,7 +344,7 @@ describe('the Haworth flip check in main.ts, recheck follow-up', () => {
   const mainSrc = readFileSync(`${process.cwd()}/src/main.ts`, 'utf8').replace(/\r\n/g, '\n');
   const at = mainSrc.indexOf('function flipSelection(');
   const js = ts.transpileModule(mainSrc.slice(at, mainSrc.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-  const deckRun = () => {
+  const deckRun = (over: Record<string, unknown> = {}) => {
     const doc = template('b-glc');
     const ed = editorOf(doc);
     const steps: string[] = [];
@@ -337,10 +365,11 @@ describe('the Haworth flip check in main.ts, recheck follow-up', () => {
       flipChangedMolecule: () => new Promise<boolean>((r) => { answer = r; }),
       deckNow: () => deck, undo, settlePendingEdits, flash: (m: string) => { said.push(m); }, flipped: () => {},
       siActive: () => false, sheetActive: () => false, docActive: () => false,
+      ...over,
     };
     const run = new Function(...Object.keys(deps), `${js}; return flipSelection;`)(...Object.values(deps)) as (axis: 'h' | 'v', keep: boolean) => void;
     ed.sel.atoms = new Set(doc.atoms.keys()); ed.sel.bonds = new Set(doc.bonds.keys());
-    return { run, state, steps, said, flips: () => flips, answer: (yes: boolean) => answer(yes) };
+    return { run, doc, state, steps, said, flips: () => flips, answer: (yes: boolean) => answer(yes) };
   };
   it('notes being typed when the flip is made are saved before it, so a flip the engine reads as another molecule is still undone and done again', async () => {
     const t = deckRun();
@@ -363,14 +392,34 @@ describe('the Haworth flip check in main.ts, recheck follow-up', () => {
     expect(t.flips()).toBe(1);
     expect(t.said.join(' ')).toMatch(/not corrected/);
   });
+  it('notes and text being typed on another slide or drawing shown by the time the engine answers are left as they are', async () => {
+    for (const away of ['drawing', 'sheet'] as const) {
+      const t = deckRun(away === 'sheet' ? { sheetActive: () => true } : {});
+      t.run('h', true);
+      // (another drawing in front, its notes still being typed; or a spreadsheet)
+      if (away === 'drawing') Object.defineProperty(t.doc, 'contentsKey', { value: {}, configurable: true });
+      t.state.pending = true;
+      t.answer(true);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(t.state.pending, away).toBe(true);
+      expect(t.steps, away).toEqual(['flip']);
+      expect(t.flips(), away).toBe(1);
+      expect(t.said.join(' '), away).toMatch(/not corrected/);
+    }
+  });
   it('the 3-D Model\'s Place on Page saves edits being made before the rotation and before its check, as Undo does', () => {
     const b0 = mainSrc.indexOf('async function show3dModel(');
     const b = mainSrc.slice(b0, mainSrc.indexOf('\n}\n', b0));
     const rot = b.indexOf("doc.edit('3-D Rotation'");
     expect(b.lastIndexOf('settlePendingEdits();', rot)).toBeGreaterThan(b.indexOf('const was ='));
     expect(b.lastIndexOf('settlePendingEdits();', rot)).toBeLessThan(b.indexOf('const stepBefore = doc.topStep'));
-    const check = b.indexOf('placed !== stepBefore && doc.topStep === placed');
-    expect(b.slice(rot, check)).toContain('settlePendingEdits();');
+    // (and before its check, only when the rotation is still the last step on the same drawing: checked
+    // before they are saved, so another drawing's edits are left as they are, and again after)
+    const still = 'if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history)';
+    const check = b.indexOf(still, rot);
+    expect(check).toBeGreaterThan(rot);
+    expect(b.slice(rot, check)).not.toContain('settlePendingEdits();');
+    expect(b.slice(check)).toContain(`${still} settlePendingEdits();\n        ${still} {\n          undo();`);
     const u0 = mainSrc.indexOf('function undo(): void {');
     expect(mainSrc.slice(u0, mainSrc.indexOf('\n}\n', u0)).split('\n')[1]).toContain('settlePendingEdits(');
   });
@@ -408,6 +457,23 @@ describe('Flip, Preserve Stereochemistry on a Haworth ring with a double bond of
       expect(now[k].y - now[0].y).toBeCloseTo(was[k].y - was[0].y, 6);
     }
     expect(await molSmiles(writeMolFile(doc).text)).toBe(before);
+  });
+  it('turns a group joined to a ring carbon by a partial bond round with the others, as it does one joined by a single bond', () => {
+    // (beta-D-glucopyranose's C5-C6 bond drawn as a partial bond, one forming or breaking in a transition
+    // state: no double bond, so C5's CH2OH is turned round with C1's OH, both up as drawn, down after;
+    // a Haworth projection as IUPAC-IUBMB, Nomenclature of Carbohydrates, 1996, 2-Carb-6.2)
+    const doc = template('b-glc');
+    const ch2oh = [...doc.atoms.values()].find((a) => a.label === 'CH2OH')!;
+    const toC5 = doc.bonds.get(doc.adj.get(ch2oh.id)![0])!;
+    const c5 = toC5.a1 === ch2oh.id ? toC5.a2 : toC5.a1;
+    doc.bulk(() => doc.updateBond(toC5.id, { order: 0.5 }));
+    const face = () => Math.sign(doc.atoms.get(ch2oh.id)!.y - doc.atoms.get(c5)!.y);
+    expect(face()).toBe(-1);
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys()); ed.sel.bonds = new Set(doc.bonds.keys());
+    ed.flip('h', true);
+    expect(ed.lastFlipHaworths).toBe(1);
+    expect(face()).toBe(1);
   });
 });
 

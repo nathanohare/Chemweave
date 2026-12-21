@@ -75,4 +75,39 @@ describe('LaTeX typed deeper than is read as structure', () => {
     // (to the \end of the matrix it began at, each environment's \begin with its \end)
     expect(deep!.match(/\\begin/g)?.length).toBe(deep!.match(/\\end/g)?.length);
   });
+  it('keeps a row break in a matrix past the limit as it was typed, with both its backslashes', () => {
+    const N = 300;
+    const tex = `${'\\begin{matrix}'.repeat(N)}a & b \\\\ c & d${'\\end{matrix}'.repeat(N)}`;
+    const deep = texts(parseMath(tex)).find((t) => t.includes('a &'));
+    expect(deep).toContain('a & b \\\\ c & d');
+  });
+});
+
+describe('LaTeX too deep to be read as structure, shown as its text', () => {
+  /** The text of every text node in an equation, in order, walked without calling itself. */
+  const texts = (n: MathNode): string[] => {
+    const out: string[] = [];
+    const stack: unknown[] = [n];
+    while (stack.length) {
+      const x = stack.pop();
+      if (Array.isArray(x)) { for (let k = x.length - 1; k >= 0; k--) stack.push(x[k]); continue; }
+      if (!x || typeof x !== 'object') continue;
+      const node = x as Record<string, unknown>;
+      if (node.t === 'sym' && node.style === 'text') out.push(String(node.s));
+      for (const v of Object.values(node).reverse()) if (v && typeof v === 'object') stack.push(v);
+    }
+    return out;
+  };
+  it('keeps every command with its backslash, a one-character one too: \\{, \\, and \\\\ as typed', () => {
+    const N = 300;
+    // (past the limit in a group, and in an argument)
+    for (const [open, close] of [['{', '}'], ['\\hat{', '}']]) {
+      const inner = '\\{x\\} \\, y \\\\ z';
+      const tex = `${open.repeat(N)}${inner}${close.repeat(N)}`;
+      const all = texts(parseMath(tex)).join('');
+      expect(all, open).toContain(inner);
+    }
+    // (\text still shows \% as %)
+    expect(texts(parseMath('\\text{50\\%}'))).toEqual(['50%']);
+  });
 });

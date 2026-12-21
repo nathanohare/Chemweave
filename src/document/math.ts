@@ -118,9 +118,14 @@ function tokens(src: string): Tok[] {
  */
 const MAX_TEX_LEVELS = 2 * 120;
 
-/** A token as it was typed (braces are not asked for here: the callers write them). */
+/** A token as \text shows it, a one-character command (\% or \{) as its character (braces are not asked for here: the callers write them). */
 function tokText(t: Tok): string {
   return t.k === 'cmd' ? (t.v.length === 1 ? t.v : `\\${t.v}`) : t.k === 'ch' ? t.v : t.k === '^' ? '^' : t.k === '_' ? '_' : t.k === 'lbr' ? '[' : t.k === 'rbr' ? ']' : t.k === 'open' ? '{' : '}';
+}
+
+/** A token as it was typed, every command with its backslash: a row break \\ stays \\, \{ stays \{ (LaTeX too deep to be read, shown as its text). */
+function tokSource(t: Tok): string {
+  return t.k === 'cmd' ? `\\${t.v}` : tokText(t);
 }
 
 class Reader {
@@ -177,7 +182,7 @@ class Reader {
       const x = this.toks[this.i];
       if (x.k === 'close' && depth === 0) break;
       this.i++;
-      s += tokText(x);
+      s += tokSource(x);
       if (x.k === 'open') depth++;
       else if (x.k === 'close') depth--;
       // (every environment's \begin with its \end, a matrix's or another's, \begin{array} in it:
@@ -185,8 +190,8 @@ class Reader {
       else if (x.k === 'cmd' && x.v === 'begin') open++;
       else if (x.k === 'cmd' && x.v === 'end' && --open === 0) {
         // (its name, after any spaces)
-        while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) s += tokText(this.toks[this.i++]);
-        if (this.peek()?.k === 'open') s += `{${this.rawGroup()}}`;
+        while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) s += tokSource(this.toks[this.i++]);
+        if (this.peek()?.k === 'open') s += `{${this.rawGroup(true)}}`;
         break;
       }
     }
@@ -205,7 +210,7 @@ class Reader {
       this.i++;
       if (t.k === 'open') { depth++; s += '{'; continue; }
       if (t.k === 'close') { depth--; s += '}'; continue; }
-      s += tokText(t);
+      s += tokSource(t);
     }
     return { t: 'sym', s, style: 'text' };
   }
@@ -248,7 +253,7 @@ class Reader {
   arg(): MathNode {
     if (this.level >= MAX_TEX_LEVELS) {
       const t = this.peek();
-      if (t?.k === 'open') return { t: 'sym', s: this.rawGroup(), style: 'text' };
+      if (t?.k === 'open') return { t: 'sym', s: this.rawGroup(true), style: 'text' };
       return t?.k === 'close' ? { t: 'row', kids: [] } : this.restOne();
     }
     this.level++;
@@ -260,7 +265,7 @@ class Reader {
     const m = this.matrixAsText();
     if (m !== null) return { t: 'sym', s: m, style: 'text' };
     const t = this.toks[this.i++];
-    return { t: 'sym', s: t ? tokText(t) : '', style: 'text' };
+    return { t: 'sym', s: t ? tokSource(t) : '', style: 'text' };
   }
 
   private argAt(): MathNode {
@@ -310,8 +315,8 @@ class Reader {
     return r;
   }
 
-  /** The raw text of a braced group (for \text). */
-  rawGroup(): string {
+  /** The raw text of a braced group (for \text); `source`: as it was typed, every command with its backslash (LaTeX too deep to be read). */
+  rawGroup(source = false): string {
     if (this.peek()?.k !== 'open') { const a = this.peek(); this.i++; return a && 'v' in a ? a.v : ''; }
     this.i++;
     let depth = 1, s = '';
@@ -319,7 +324,7 @@ class Reader {
       const t = this.toks[this.i++];
       if (t.k === 'open') { depth++; s += '{'; continue; }
       if (t.k === 'close') { if (--depth === 0) break; s += '}'; continue; }
-      s += tokText(t);
+      s += source ? tokSource(t) : tokText(t);
     }
     return s;
   }

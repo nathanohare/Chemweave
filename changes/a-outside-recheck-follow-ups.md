@@ -8,3 +8,4 @@ Fixed: Canvas: Flip, Preserve Stereochemistry on a Haworth ring with a group joi
 Fixed: Slides: speaker notes typed while Flip, Preserve Stereochemistry is still checking a Haworth ring are no longer undone by the check; the flip is then left as it is, with a note that it was not corrected. Notes still being typed when you flip are saved first, so the check still corrects the flip.
 Fixed: Files: a damaged Marvin document with a group shown at many places, named like a label and listing very many copies of one bond, now opens quickly.
 Fixed: Slides: speaker notes typed while the 3-D Model's Place on Page checks the structure are no longer undone in place of the rotation; the rotation is then left as it is, with a note.
+Fixed: Document: a LaTeX equation nested deeper than is shown as structure now shows its deepest part as it was typed, each command with its backslash (a \\ row break, \{ or \,), instead of dropping the backslash of a one-character command.

@@ -114,12 +114,12 @@ export function haworthRings(doc: Doc, atoms: ReadonlySet<number>): HaworthRing[
         for (const nb of doc.adj.get(to) ?? []) if (nb !== bid) stack.push({ bid: nb, from: to });
       }
       if (reaches) break;
-      // (a group joined to a ring carbon by a double bond, C5=C6 off the ring, is left to the mirror
+      // (a group joined to a ring carbon by a double or triple bond, C5=C6 off the ring, not a partial one (order 0.5), is left to the mirror
       // as any group: that carbon has no configuration to keep, and turned round the group could
       // change the double bond's E or Z, which a mirror keeps; its bonds are mirrored as any are. A
       // ring sulfur's or phosphorus's S=O or P=O is turned with the rest: that atom is a stereocenter)
       const joins = [...gBonds].filter((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === at || b.a2 === at; });
-      if (doc.atoms.get(at)!.z === 6 && joins.some((bid) => doc.bonds.get(bid)!.order !== 1)) continue;
+      if (doc.atoms.get(at)!.z === 6 && joins.some((bid) => doc.bonds.get(bid)!.order > 1)) continue;
       if (gAtoms.length) groups.push({ at, atoms: gAtoms, bonds: [...gBonds] });
     }
     if (reaches) continue;
