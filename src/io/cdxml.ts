@@ -255,13 +255,17 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
-  const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
-  const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
   // (nested deeper than is read, MAX_NESTING below, or than the command line's --max-nesting: refused
   // before it is parsed, which took the command line minutes. The root element is a level of the text
-  // but not of nestingDepth, hence the one more)
+  // but not of nestingDepth, hence the one more. Counted in the text as it is parsed, its DOCTYPEs cut
+  // out: one written where no declaration goes would hide what follows it from the count)
   const most = Math.min(partNestingLimit(), MAX_NESTING + 1);
-  if (nestedDeeperThan(text, most)) throw tooDeep(most - (most > MAX_NESTING ? 1 : 0));
+  const parse = (t: string) => {
+    const cut = withoutDoctype(t);
+    if (nestedDeeperThan(cut, most)) throw tooDeep(most - (most > MAX_NESTING ? 1 : 0));
+    return new DOMParser().parseFromString(cut, 'application/xml');
+  };
+  const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
   let xml = parse(text);
   /** The text that was read: the source a save starts from (not the bytes after the drawing, nor a damaged file's unreadable end). */
   let readText = text;

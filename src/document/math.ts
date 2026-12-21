@@ -153,12 +153,53 @@ class Reader {
   }
   peek(): Tok | undefined { return this.toks[this.i]; }
 
+  /** Whether the tokens from `j` name a matrix environment: spaces, then {matrix} or another of MATRIX_ENVS. */
+  private matrixEnvAt(j: number): boolean {
+    while (this.toks[j]?.k === 'ch' && /\s/.test((this.toks[j] as { v: string }).v)) j++;
+    if (this.toks[j]?.k !== 'open') return false;
+    // (a name no longer than the longest there is, with spaces round it: never a scan of the rest of the text for each \begin)
+    let name = '';
+    for (j++; j < this.toks.length && this.toks[j].k !== 'close'; j++) { name += tokText(this.toks[j]); if (name.length > 32) return false; }
+    return Object.hasOwn(MATRIX_ENVS, name.trim());
+  }
+
+  /**
+   * At a \begin of a matrix, the whole matrix as its text, to the \end that ends it (as matrixRows
+   * reads it: each \begin of a matrix inside it counted, and any \end), its name with it; or to a
+   * brace that closes the group round it. Null, nothing read, anywhere else. Text past the levels
+   * read is read so: the matrix's & and \\ are never taken as the row breaks of one round it.
+   */
+  private matrixAsText(): string | null {
+    const t = this.toks[this.i];
+    if (t?.k !== 'cmd' || t.v !== 'begin' || !this.matrixEnvAt(this.i + 1)) return null;
+    let open = 0, depth = 0, s = '';
+    while (this.i < this.toks.length) {
+      const x = this.toks[this.i];
+      if (x.k === 'close' && depth === 0) break;
+      this.i++;
+      s += tokText(x);
+      if (x.k === 'open') depth++;
+      else if (x.k === 'close') depth--;
+      else if (x.k === 'cmd' && x.v === 'begin' && this.matrixEnvAt(this.i)) open++;
+      else if (x.k === 'cmd' && x.v === 'end' && --open === 0) {
+        // (its name, after any spaces)
+        while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) s += tokText(this.toks[this.i++]);
+        if (this.peek()?.k === 'open') s += `{${this.rawGroup()}}`;
+        break;
+      }
+    }
+    return s;
+  }
+
   /** The rest of a group as its text, up to (not taking) the brace that closes it, or `stop`. */
   private restAsText(stop?: (t: Tok) => boolean): MathNode {
     let depth = 0, s = '';
     while (this.i < this.toks.length) {
       const t = this.toks[this.i];
       if (depth === 0 && (t.k === 'close' || stop?.(t))) break;
+      // (a matrix in it is text to its own \end, & and \\ in it too)
+      const m = this.matrixAsText();
+      if (m !== null) { s += m; continue; }
       this.i++;
       if (t.k === 'open') { depth++; s += '{'; continue; }
       if (t.k === 'close') { depth--; s += '}'; continue; }
@@ -214,6 +255,8 @@ class Reader {
 
   /** The next single thing as its text (too deep to be read as LaTeX). */
   private restOne(): MathNode {
+    const m = this.matrixAsText();
+    if (m !== null) return { t: 'sym', s: m, style: 'text' };
     const t = this.toks[this.i++];
     return { t: 'sym', s: t ? tokText(t) : '', style: 'text' };
   }

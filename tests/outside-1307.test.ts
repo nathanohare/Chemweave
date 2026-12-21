@@ -203,7 +203,7 @@ describe('flipSelection in main.ts', () => {
       flipStructureAtoms, flipMolfile, flipMadeOtherMolecule, flipChangedMolecule, withFrameContents,
       deckNow: () => null, undo: () => { doc.undo(); }, flash: (s: string) => { notes.push(s); },
       flipped: (r: unknown, other?: Promise<boolean>) => { told.r = r; told.other = other; },
-      siActive: () => false, sheetActive: () => false, docActive: () => false,
+      siActive: () => false, sheetActive: () => false, docActive: () => false, flushNotes: () => {},
       ...over,
     };
     return { ed, told, notes, flips: () => flips, run: flipSelectionOf(deps) };
@@ -293,5 +293,91 @@ describe('Flip, Preserve Stereochemistry on a Haworth ring keeps a group atom\'s
     expect(a.xyz![0]).toBeCloseTo(a.x, 6);
     expect(a.xyz![1]).toBeCloseTo(a.y, 6);
     expect(a.xyz![2]).toBe(3);
+  });
+});
+
+describe('a typed ion grouped with a structure, recheck follow-up', () => {
+  it('Mg²⁺ drawn and grouped with one Cl⁻ typed is MgCl₂: the grouped ion written twice, as a loose one is', async () => {
+    // (magnesium chloride, PubChem CID 5360315, [Mg+2].[Cl-].[Cl-]; a salt is neutral, IUPAC Gold Book)
+    const mg = drawn('[Mg+2]');
+    const c = center(mg);
+    const cl = cap(mg, 'Cl-', c.x + 60, c.y);
+    mg.bulk(() => { for (const a of mg.atoms.values()) mg.updateAtom(a.id, { grp: 7 }); mg.updateCaption(cl.id, { grp: 7 }); });
+    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl', 'Cl']);
+    const smi = (await molSmiles(writeMolFile(mg).text))!;
+    const want = RDKit.get_mol('[Mg+2].[Cl-].[Cl-]');
+    try { expect(smi).toBe(want.get_smiles()); } finally { want.delete(); }
+    expect(netCharge(writeMolFile(mg).text)).toBe(0);
+  });
+});
+
+describe('the Haworth flip check in main.ts, recheck follow-up', () => {
+  it('leaves speaker notes typed while the engine reads the flip, and the flip, as they are', async () => {
+    const mainSrc = readFileSync(`${process.cwd()}/src/main.ts`, 'utf8').replace(/\r\n/g, '\n');
+    const at = mainSrc.indexOf('function flipSelection(');
+    const js = ts.transpileModule(mainSrc.slice(at, mainSrc.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const doc = template('b-glc');
+    const ed = editorOf(doc);
+    let flips = 0;
+    const real = ed.flip.bind(ed);
+    ed.flip = ((...a: Parameters<Editor['flip']>) => { flips++; return real(...a); }) as Editor['flip'];
+    // (a slide's notes typed and not yet saved: saving them is a step of the deck's history, as
+    // main.ts flushNotes; Undo saves them first, then takes back the deck's last step)
+    const deck = { historyLength: 3 };
+    let pending = false, notesUndone = false;
+    const flushNotes = () => { if (pending) { pending = false; deck.historyLength++; } };
+    const undo = () => { flushNotes(); if (deck.historyLength > 3) { deck.historyLength--; notesUndone = true; } else doc.undo(); };
+    let answer!: (yes: boolean) => void;
+    const deps = {
+      chem: { ready: true, molToSmiles: molSmiles }, doc, editor: ed,
+      flipStructureAtoms, flipMolfile, flipMadeOtherMolecule, withFrameContents,
+      flipChangedMolecule: () => new Promise<boolean>((r) => { answer = r; }),
+      deckNow: () => deck, undo, flushNotes, flash: () => {}, flipped: () => {},
+      siActive: () => false, sheetActive: () => false, docActive: () => false,
+    };
+    const run = new Function(...Object.keys(deps), `${js}; return flipSelection;`)(...Object.values(deps)) as (axis: 'h' | 'v', keep: boolean) => void;
+    ed.sel.atoms = new Set(doc.atoms.keys()); ed.sel.bonds = new Set(doc.bonds.keys());
+    run('h', true);
+    pending = true;
+    answer(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(notesUndone).toBe(false);
+    expect(deck.historyLength).toBe(4);
+    expect(flips).toBe(1);
+  });
+});
+
+describe('Flip, Preserve Stereochemistry on a Haworth ring with a double bond off it, recheck follow-up', () => {
+  it('mirrors a group joined by a double bond with the ring, as any group, so its E or Z stays as drawn; the rest is turned round', async () => {
+    // (beta-D-glucopyranose's C5-C6 bond made double: an exocyclic enol C5=C6H-OH, its E or Z set by
+    // the ring O5 and C4 on C5 against the OH on C6, a ring atom with no configuration to keep;
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 17. A mirror image keeps E or Z.)
+    const doc = template('b-glc');
+    const c6 = [...doc.atoms.values()].find((a) => a.label === 'CH2OH')!;
+    const toC5 = doc.bonds.get(doc.adj.get(c6.id)![0])!;
+    const c5 = doc.atoms.get(toC5.a1 === c6.id ? toC5.a2 : toC5.a1)!;
+    const L = doc.style.bondLength;
+    let oId = 0;
+    doc.bulk(() => {
+      const x6 = c5.x + L * Math.sin(Math.PI / 6), y6 = c5.y - L * Math.cos(Math.PI / 6);
+      doc.updateAtom(c6.id, { label: undefined, x: x6, y: y6 });
+      oId = doc.addAtom(x6 + L * 0.87, y6 - L * 0.5, 8).id;
+      doc.addBond(c6.id, oId);
+      doc.updateBond(toC5.id, { order: 2 });
+    });
+    const before = (await molSmiles(writeMolFile(doc).text))!;
+    expect(before).toMatch(/[/\\]/);
+    const was = [c5, doc.atoms.get(c6.id)!, doc.atoms.get(oId)!].map((a) => ({ x: a.x, y: a.y }));
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys()); ed.sel.bonds = new Set(doc.bonds.keys());
+    ed.flip('h', true);
+    expect(ed.lastFlipHaworths).toBe(1);
+    // (C6 and its O where the mirror puts them: as far left of C5 as they were right of it, at the same height)
+    const now = [c5.id, c6.id, oId].map((id) => doc.atoms.get(id)!);
+    for (const k of [1, 2]) {
+      expect(now[k].x - now[0].x).toBeCloseTo(-(was[k].x - was[0].x), 6);
+      expect(now[k].y - now[0].y).toBeCloseTo(was[k].y - was[0].y, 6);
+    }
+    expect(await molSmiles(writeMolFile(doc).text)).toBe(before);
   });
 });

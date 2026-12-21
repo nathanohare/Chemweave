@@ -1,0 +1,8 @@
+Fixed: SI Project: on Windows and macOS, a folder of your own named Build or Snapshots is now kept when the project is saved as a project file and in snapshots, instead of being taken for Chemweave's own build or snapshots folder; only what Chemweave puts in it is left out. Renamed files are also updated in the JSON files there.
+Fixed: Files: a Marvin document with a very large group shown at many places now stops drawing it out at the usual size limit, counting the group's bonds as well as its atoms.
+Fixed: Files: a label with an enhanced stereo group (abs, and, or) saved as a Marvin document now opens with its stereo group, as it does from a molfile.
+Fixed: Files: a damaged ChemDraw XML file nested too deep is now always refused straight away, before it is read.
+Fixed: Document: a LaTeX equation nested deeper than is shown as structure keeps a matrix inside the deepest part whole in the text, instead of splitting it at its own & and \\ row breaks.
+Fixed: Canvas: a typed ion grouped with a structure (Format ▸ Group) that stands for two or more, such as one Cl⁻ grouped with Mg²⁺, is now counted that many times when the drawing is saved or exported as a whole, as a loose one is, so the salt is neutral.
+Fixed: Canvas: Flip, Preserve Stereochemistry on a Haworth ring with a group joined by a double bond (an exocyclic C=C) mirrors that group with the ring, so the double bond keeps its E or Z; the other groups are still turned round.
+Fixed: Slides: speaker notes typed while Flip, Preserve Stereochemistry is still checking a Haworth ring are no longer undone by the check; the flip is then left as it is.

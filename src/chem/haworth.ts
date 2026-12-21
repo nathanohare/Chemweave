@@ -52,7 +52,8 @@ function firstAtoms(doc: Doc, g: HaworthRing['groups'][number]): number[] {
  * one unbroken run (the front edge), drawn flattened (FLAT) as a ring seen edge-on, each group
  * joined to it by a plain bond (no wedge or hash: a ring drawn flat with its stereo shown by wedges
  * and two ring bonds set bold is not a Haworth ring) and leaning no more than GROUP_LEAN from
- * straight up or down off the front edge. A ring whose groups reach another ring (a fused ring, or a
+ * straight up or down off the front edge. A group joined by a double bond is no group of the turn:
+ * the mirror flips it as any group. A ring whose groups reach another ring (a fused ring, or a
  * glycosidic link to the next sugar) is left out: turning its groups round would move the other
  * ring too, so it is flipped as any ring is (mirrorRule, its bold edge turned hashed).
  */
@@ -113,6 +114,11 @@ export function haworthRings(doc: Doc, atoms: ReadonlySet<number>): HaworthRing[
         for (const nb of doc.adj.get(to) ?? []) if (nb !== bid) stack.push({ bid: nb, from: to });
       }
       if (reaches) break;
+      // (a group joined by a double bond, C5=C6 off the ring, is left to the mirror as any group:
+      // its ring atom has no configuration to keep, and turned round it could change the double
+      // bond's E or Z, which a mirror keeps; its bonds are mirrored as any are)
+      const joins = [...gBonds].filter((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === at || b.a2 === at; });
+      if (joins.some((bid) => doc.bonds.get(bid)!.order !== 1)) continue;
       if (gAtoms.length) groups.push({ at, atoms: gAtoms, bonds: [...gBonds] });
     }
     if (reaches) continue;

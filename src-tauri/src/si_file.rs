@@ -744,17 +744,31 @@ fn files_of(root: &Path, skip: &[String], hidden: Option<&std::collections::Hash
 
 /// files_of, leaving out the folder `app_data` (canonical) wherever it is in the project.
 fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::HashSet<String>>, app_data: Option<&Path>) -> Result<Vec<(String, PathBuf)>, String> {
+    files_of_on(root, skip, hidden, app_data, shared_build(root))
+}
+
+/// The folder by build's name in other letter case (Build/) that Chemweave's build/ files land in:
+/// there is no build/ by that very name (read from the names, as a disk that doesn't tell case
+/// apart finds root/build for a folder stored as Build too) and root/build is found all the same,
+/// which only a disk that doesn't tell case apart does. Chemweave never makes a Build/, so it is the
+/// person's own and is kept, all but Chemweave's undo holding folder in it (as src/si/folder.ts
+/// sharedSpecialFolder). None on a disk that tells case apart.
+fn shared_build(root: &Path) -> Option<String> {
+    let names: Vec<String> = std::fs::read_dir(root).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    if names.iter().any(|n| n == "build") || !root.join("build").is_dir() {
+        return None;
+    }
+    names.into_iter().find(|n| n.eq_ignore_ascii_case("build"))
+}
+
+/// files_of_but, given the folder build/'s files land in (shared_build), which only the disk tells.
+fn files_of_on(root: &Path, skip: &[String], hidden: Option<&std::collections::HashSet<String>>, app_data: Option<&Path>, shared_build: Option<String>) -> Result<Vec<(String, PathBuf)>, String> {
     let every = hidden.is_some_and(|h| h.contains("*"));
     let listed = |path: &str| hidden.is_some_and(|h| every || h.contains(path));
     // (the folders the listed files are in, worked out once: a save looks each hidden folder up in it)
     let folders: std::collections::HashSet<&str> = hidden.into_iter().flatten().flat_map(|p| p.match_indices('/').map(move |(i, _)| &p[..i])).collect();
     let under = |dir: &str| hidden.is_some() && (every || folders.contains(dir));
     let mut out = Vec::new();
-    // (whether a folder by build's name in other letter case is the one Chemweave writes build/
-    // into: there is no build/ by that very name (read from the names, as a disk that doesn't tell
-    // case apart finds root/build for a folder stored as Build too), and root/build is found all
-    // the same, which only a disk that doesn't tell case apart does; as src/si/folder.ts topFolderName)
-    let other_case_is_build = !std::fs::read_dir(root).is_ok_and(|d| d.flatten().any(|e| e.file_name() == "build")) && root.join("build").is_dir();
     let mut stack = vec![(root.to_path_buf(), String::new(), false)];
     while let Some((dir, rel, in_hidden)) = stack.pop() {
         // (a hidden folder kept only because every hidden file is, by a working copy with no list,
@@ -777,11 +791,12 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
             if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) || (cfg!(windows) && crate::windows_device_path(&name)) {
                 continue;
             }
-            // (build/, or a folder by that name in other letter case on a disk that doesn't tell case
-            // apart, where it is the one Chemweave writes build/ into (and the only one: no other can
-            // be beside it); on a disk that does, it is the person's own)
-            let other_case_build = rel.is_empty() && other_case_is_build && name != "build" && name.eq_ignore_ascii_case("build") && e.file_type().is_ok_and(|t| t.is_dir());
-            if rel.is_empty() && (name == "build" || other_case_build || skip.iter().any(|s| s == &name)) {
+            // (build/ by that very name only, on every disk: a Build/ is the person's own)
+            if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
+                continue;
+            }
+            // (Chemweave's undo holding folder, build/chemweave-undo, where it lands in the person's Build/)
+            if name == "chemweave-undo" && shared_build.as_deref() == Some(rel.as_str()) && e.file_type().is_ok_and(|t| t.is_dir()) {
                 continue;
             }
             let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
@@ -1665,21 +1680,28 @@ mod tests {
     }
 
     #[test]
-    fn leaves_out_a_build_folder_in_other_letter_case_only_where_the_disk_reads_it_as_build() {
-        // (on a disk that doesn't tell case apart, Build is the folder Chemweave writes build/ into;
-        // on one that does, it is the person's own folder and is kept)
+    fn keeps_a_build_folder_in_other_letter_case_on_every_disk() {
+        // (Chemweave makes build/ by that very name only, so a Build/ is the person's own, kept on a
+        // disk that doesn't tell case apart too, where build/'s files land in it; only Chemweave's
+        // undo holding folder there is left out)
         let base = tmp("pack-build-case");
         let p = base.join("P");
         std::fs::create_dir_all(p.join("Build")).unwrap();
         std::fs::write(p.join("project.json"), br#"{"title":"P"}"#).unwrap();
-        std::fs::write(p.join("Build/undo.json"), "{}").unwrap();
+        std::fs::write(p.join("Build/notes.txt"), "own").unwrap();
+        std::fs::create_dir_all(p.join("Build/chemweave-undo/u1")).unwrap();
+        std::fs::write(p.join("Build/chemweave-undo/u1/a.txt"), "held").unwrap();
         let file = base.join("P.chemsi");
         pack(&p, &file, &[]).unwrap();
         let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
         let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
         names.sort();
-        let wanted: Vec<&str> = if p.join("build").is_dir() { vec!["project.json"] } else { vec!["Build/undo.json", "project.json"] };
+        let wanted: Vec<&str> = if p.join("build").is_dir() { vec!["Build/notes.txt", "project.json"] } else { vec!["Build/chemweave-undo/u1/a.txt", "Build/notes.txt", "project.json"] };
         assert_eq!(names, wanted);
+        // (as a disk that doesn't tell case apart reads it, where build/'s files land in Build/:
+        // the person's files there are kept, Chemweave's undo holding folder is not)
+        let names: Vec<String> = files_of_on(&p, &[], None, None, Some("Build".into())).unwrap().into_iter().map(|(rel, _)| rel).collect();
+        assert_eq!(names, vec!["Build/notes.txt", "project.json"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

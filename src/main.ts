@@ -8028,7 +8028,11 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
       // (redone only while the flip is still the last change, as the note's Undo button)
       const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
       void flipChangedMolecule(before, after(), smiles).then((changed) => {
-        if (!changed || doc.contentsKey !== key || doc.topStep !== step || deckNow()?.historyLength !== history) return;
+        if (!changed) return;
+        // (speaker notes typed since are saved first, as Undo saves them: then the flip is no longer
+        // the last change, and Undo would take the notes back instead of it)
+        flushNotes();
+        if (doc.contentsKey !== key || doc.topStep !== step || deckNow()?.historyLength !== history) return;
         // (only while the drawing is in front: Undo goes to a spreadsheet's, a document's or an SI project's own history)
         if (siActive() || sheetActive() || docActive()) return;
         undo();

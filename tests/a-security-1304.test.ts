@@ -15,6 +15,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { snapshotFiles } from '../src/si/snapshot';
 import { packMemory, unpackToMemory } from '../src/si/unpack-memory';
+import { rewriteRenamedRefs } from '../src/si/renamed-refs';
 import { normalizeLink } from '../src/links';
 import { JournalFolder } from '../src/si/journal';
 
@@ -156,12 +157,26 @@ describe('an SI project whose build/ and snapshots/ folders are stored with capi
     return [p, f];
   }
 
-  it('leaves them out of a snapshot on a disk that doesn\'t tell case apart, as build/ and snapshots/ are', async () => {
-    const [p] = await project(new CaseBlindFolder('P'));
+  // (Chemweave never makes a Build/ or Snapshots/ itself: one there is the person's own, kept,
+  // though Chemweave's build/ and snapshots/ files land in it on such a disk; only those are left out)
+  it('keeps the person\'s own Build/ and Snapshots/ in a snapshot on a disk that doesn\'t tell case apart, but for Chemweave\'s files in them', async () => {
+    const [p, f] = await project(new CaseBlindFolder('P'));
+    f.files.set('Build/chemweave-undo/u1/sections/a.json', new TextEncoder().encode('{}'));
+    f.files.set('Snapshots/list.txt', new TextEncoder().encode('own'));
     const got = await snapshotFiles(p);
-    expect(got).toContain('project.json');
-    expect(got.some((x) => /^build\//i.test(x))).toBe(false);
-    expect(got.some((x) => /^snapshots\//i.test(x))).toBe(false);
+    expect(got).toEqual(expect.arrayContaining(['project.json', 'Build/undo.json', 'Snapshots/list.txt']));
+    expect(got.some((x) => /chemweave-undo/.test(x))).toBe(false);
+    expect(got).not.toContain('Snapshots/2026-01-01_1200_old.zip');
+  });
+
+  it('keeps JSON files in the person\'s own Build/ up to date when a file is renamed, on a disk that doesn\'t tell case apart', async () => {
+    const f = new CaseBlindFolder('P');
+    await SiProject.create(f, 'P');
+    f.files.set('data/new.txt', new TextEncoder().encode('x'));
+    f.files.set('Build/list.json', new TextEncoder().encode('{"file":"data/old.txt"}'));
+    f.files.set('Build/chemweave-undo/u1/held.json', new TextEncoder().encode('{"file":"data/old.txt"}'));
+    const changed = await rewriteRenamedRefs(f, [['data/old.txt', 'data/new.txt']]);
+    expect(changed).toEqual(['Build/list.json']);
   });
 
   // (a disk that tells case apart, and the web's folder in memory: Chemweave writes build/ and

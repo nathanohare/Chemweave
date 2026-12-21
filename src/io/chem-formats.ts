@@ -1167,14 +1167,19 @@ function kids(el: Element, name?: string): Element[] {
 const below = (el: Element | Document, name: string): Element[] => Array.from(el.getElementsByTagNameNS('*', name));
 const num = (s: string | null | undefined) => { const v = parseFloat(s ?? ''); return Number.isFinite(v) ? v : 0; };
 
-/** The most atoms contracted Marvin groups add to a molecule when expanded, and how deep they nest. */
+/** The most atoms and bonds contracted Marvin groups add to a molecule when expanded, and how deep they nest. */
 const MAX_GROUP_ATOMS = 20000;
+// (bonds counted too: a group's bonds are copied at each placeholder, and a damaged file can list
+// any number between two atoms; twice the atoms leaves room for rings)
+const MAX_GROUP_BONDS = 2 * MAX_GROUP_ATOMS;
 const MAX_GROUP_DEPTH = 32;
 /** A Marvin group's child molecule as listed: its atom rows, its attachment points and how many there are. */
 interface GroupParts { rows: Record<string, string>[]; listed: Element[]; points: number; net?: number }
 
 interface GroupBudget {
   left: number;
+  /** The bonds expanded groups may still add (MAX_GROUP_BONDS). */
+  bondsLeft: number;
   depth: number;
   memo: Map<Element, { child: FMol; ids: Map<string, FAtom>; indices?: number[]; head?: number; attachment?: Record<string, string> }>;
   /** (each group's rows read once, however many atoms name it) */
@@ -1184,7 +1189,7 @@ interface GroupBudget {
 }
 
 /** A fresh group budget for one molecule, `ours` for a file written here. */
-const groupBudget = (ours = false): GroupBudget => ({ left: MAX_GROUP_ATOMS, depth: 0, memo: new Map(), parts: new Map(), ours });
+const groupBudget = (ours = false): GroupBudget => ({ left: MAX_GROUP_ATOMS, bondsLeft: MAX_GROUP_BONDS, depth: 0, memo: new Map(), parts: new Map(), ours });
 
 /**
  * The atoms and bonds of a CML-style molecule element (MRV and CML share it): atomArray with
@@ -1402,11 +1407,14 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
       // (the first atom of the group when no bond leaves it, as for a molfile's group; sameGroupAsLabel)
       const mapped = child.atoms[crossing.length ? head : 0];
       if (!placeholder.map && mapped?.map) placeholder.map = mapped.map;
+      // (and its enhanced stereo group, as writeMrv puts it there too: as contract keeps it for a molfile's group)
+      if (!placeholder.enh && mapped?.enh) placeholder.enh = mapped.enh;
       continue;
     }
     // (no attachment atom found, or past the cap: the label stays)
-    if (head < 0 || child.atoms.length - 1 > ctx.left) { keepLabel(i, parts); continue; }
+    if (head < 0 || child.atoms.length - 1 > ctx.left || child.bonds.length > ctx.bondsLeft) { keepLabel(i, parts); continue; }
     ctx.left -= child.atoms.length - 1;
+    ctx.bondsLeft -= child.bonds.length;
     // Put the group's attachment atom at the placeholder so its outer bonds still lead there.
     const base = atoms.length;
     const indexOf = (k: number) => k === head ? i : base + k - (k > head ? 1 : 0);
@@ -2271,7 +2279,10 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?:
   // (the charge each reads as, Species.charge, as groupedIons counts it)
   let keptCharge = 0;
   for (const c of kept) keptCharge += captionSpecies(doc, c, m)?.charge ?? 0;
-  const { ions, times } = balancingCaptions(doc, ids, rest, keptCharge, m, plain);
+  // (a typed ion grouped with the structure, the only charged one counted so far, is the one written
+  // over when it stands for two or more and nothing loose balances the rest: Mg²⁺ grouped with one Cl⁻)
+  const keptIons = [...kept].filter((c) => captionSpecies(doc, c, m)?.charge);
+  const { ions, times } = balancingCaptions(doc, ids, rest, keptCharge, m, plain, keptIons.length === 1 ? keptIons[0] : undefined);
   for (const c of ions) kept.add(c);
   // (in the drawing's own order of text boxes, as every text box was taken before)
   const out = placeSpecies(doc, [...doc.captions.values()].filter((c) => kept.has(c)), m);
@@ -2293,11 +2304,13 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?:
  * nearest single ion that balances it written `times` over, a salt drawn with one of each ion
  * whose typed ion stands for two or more (Mg²⁺ and one Cl⁻ typed: Cl⁻ twice). When the drawn
  * structure would have to be written more than once (one pyridinium beside SO4²⁻), none: the ions
- * are left uncounted rather than written unbalanced. None for a neutral drawing.
+ * are left uncounted rather than written unbalanced. None for a neutral drawing. `keptIon`: the one
+ * typed ion counted already (grouped with the structure, or set to Chemical), whose charge is
+ * `extra`: written over before any loose one when it is what stands for two or more.
  */
-function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Caption[], extra: number, m: Measure, plain?: string): { ions: Caption[]; times: number } {
+function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Caption[], extra: number, m: Measure, plain?: string, keptIon?: Caption): { ions: Caption[]; times: number } {
   const none: { ions: Caption[]; times: number } = { ions: [], times: 1 };
-  if (!caps.length) return none;
+  if (!caps.length && !keptIon) return none;
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all, each
   // numbered repeat group drawn out as every whole-drawing file writes it ([CH2–NMe2⁺]3 is +3): the
   // ions taken balance what is written, not a count of our own that could differ from it)
@@ -2341,6 +2354,12 @@ function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Capt
   // whole numbers, the drawn structure once)
   // (no more than a salt's formula ever has, MAX_SALT_COUNT: a charge no structure has, from a damaged
   // file, leaves the ion uncounted rather than written hundreds of times)
+  // (first the one typed ion counted already, grouped with the structure or set to Chemical (`extra`
+  // is its charge): written as many times as the structure's own charge takes, itself among them)
+  const drawnCharge = left - extra;
+  if (keptIon && extra && Math.sign(extra) === -Math.sign(drawnCharge) && Math.abs(drawnCharge) % Math.abs(extra) === 0 && Math.abs(drawnCharge) / Math.abs(extra) <= MAX_SALT_COUNT) {
+    return { ions: [keptIon], times: Math.abs(drawnCharge) / Math.abs(extra) };
+  }
   const whole = opposite.find((x) => Math.abs(left) % Math.abs(x.q) === 0 && Math.abs(left) / Math.abs(x.q) <= MAX_SALT_COUNT);
   return whole ? { ions: [whole.c], times: Math.abs(left) / Math.abs(whole.q) } : none;
 }

@@ -4,7 +4,7 @@
 // the rest) may name that file or folder by its old name: an attachment, a picture, a figure's
 // file. Those names are changed here to the new ones, so the project still finds its files.
 
-import { topFolderName, type SiFolder } from './folder';
+import { sharedSpecialFolder, type SiFolder } from './folder';
 import { fieldDef } from './fields';
 import { PRIVATE_DIR } from './project';
 
@@ -219,10 +219,12 @@ export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly Renam
   }
   if (!live.size) return [];
   const changed: string[] = [];
-  // (build/, in another letter case too where that is the folder: folder.ts topFolderName)
-  const build = await topFolderName(folder, await folder.entries(''), 'build');
+  // (build/ by that very name, and Chemweave's undo holding in a Build/ of the person's own that
+  // build/'s files land in on a disk that doesn't tell case apart: folder.ts sharedSpecialFolder)
+  const shared = await sharedSpecialFolder(folder, await folder.entries(''), 'build');
   for (const path of await folder.list('', ['json'])) {
-    if (path.split('/')[0] === build) continue;
+    const parts = path.split('/');
+    if (parts[0] === 'build' || (shared !== null && parts[0] === shared && parts[1] === 'chemweave-undo' && parts.length > 2)) continue;
     const text = await folder.readText(path);
     if (text === null) continue;
     const extra = alsoReadFrom(path, text);
