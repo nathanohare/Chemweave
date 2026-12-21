@@ -1121,6 +1121,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (a label with a + charge of its own, NH3 with a + on Al−: its pair already makes the bond, the
       // charge-separated form of the adduct, an ordinary bond; outside review of PR #1232)
       if (a.charge > 0) continue;
+      // (nor an N2 or O2 label with a − charge, a superoxo M–O–O⁻: the O–O chain the charge goes on,
+      // joined by an ordinary bond, as before, not dinitrogen or dioxygen giving a pair; outside review of PR #1318)
+      if (a.charge < 0 && !a.group && diatomicOrder(a.label)) continue;
       const others = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !mb.includes(b)).reduce((s, b) => s + b.order, 0);
       // (a label whose first atom gives its lone pair, NH3 or PPh3 on a metal: the bonds that meet that atom)
       // (in a file, a bond drawn with a wedge, hash or wavy line keeps it, written as drawn, as before:

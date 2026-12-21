@@ -35,7 +35,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
+import { allSpecies, captionReading, placeSpecies, readSpecies } from '../chem/species';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
@@ -1099,16 +1099,21 @@ export function readRxnFile(text: string): FScene | null {
       if (role && w === 'BEGIN CTAB') {
         const got = v3000At(lines, i, '', false, ours);
         if (!got) return null;
-        mols.push({ ...got.mol, role });
+        // (a connection table cut short, with no COUNTS line or no END CTAB: not read, rather than
+        // opened as a molecule with its atoms or bonds missing; outside review of PR #1318)
+        const own = lines.slice(i + 1, got.end).map(v30Words);
+        if (!own.some((x) => x !== null && /^COUNTS\s/.test(x)) || own[own.length - 1] !== 'END CTAB') return null;
+        // (an empty one, its atom block left out, is no molecule: not counted, below, nor drawn)
+        if (got.mol.atoms.length) mols.push({ ...got.mol, role });
         i = got.end - 1;
       }
     }
-    // (a file cut short, at a molecule's end, holds fewer molecules than its COUNTS line names:
-    // not read, as the V2000 branch does, rather than opened with products missing)
-    if (want) {
-      const has = (r: FRole) => mols.filter((x) => x.role === r).length;
-      if (has('reactant') < want[0] || has('product') < want[1] || has('agent') < want[2]) return null;
-    }
+    // (a file cut short, at a molecule's end, holds fewer molecules than its COUNTS line names, or
+    // has no COUNTS line, or ends inside a reactant, product or agent block: not read, as the V2000
+    // branch does, rather than opened with products missing; outside review of PR #1318)
+    if (!want || role) return null;
+    const has = (r: FRole) => mols.filter((x) => x.role === r).length;
+    if (has('reactant') < want[0] || has('product') < want[1] || has('agent') < want[2]) return null;
   } else {
     const counts = rxnV2000Counts(lines[head + 4] ?? '');
     if (!counts) return null;
@@ -1488,8 +1493,10 @@ function arrayRows(arr: Element): Record<string, string>[] {
  * is the text's own: "{b}" typed in a text box comes back as typed.
  */
 const mrvText = (s: string, ours = false) => (ours ? s : s.replace(MRV_CODE, '')).replace(/\r\n?/g, '\n').trim();
-// (the setting names Marvin writes in a text box's codes: font, size, fg and bg colors, style)
-const MRV_CODE = /\{(?:D\s[^{}]*|\/?(?:b|i|u|bold|italic|underline|sub|sup)|(?:(?:font|size|fg|bg|color|style)\s*=\s*[^,{}]*\s*,?\s*)+)\}/gi;
+// (the setting names Marvin writes in a text box's codes: font, size, fg and bg colors, style; one
+// setting, then each further one after a comma, so a value, which holds no comma, can't hold the next
+// setting's name too: the match takes time linear in the text, not exponential, on a code never closed)
+const MRV_CODE = /\{(?:D\s[^{}]*|\/?(?:b|i|u|bold|italic|underline|sub|sup)|\s*(?:font|size|fg|bg|color|style)\s*=[^,{}]*(?:,\s*(?:font|size|fg|bg|color|style)\s*=[^,{}]*)*(?:,\s*)?)\}/gi;
 
 /** A Marvin document (MRV) as a scene. */
 export function readMrv(text: string): FScene | null {
@@ -2676,14 +2683,19 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
   }
   // (with `textSpecies`, for an SD file, which holds structures only: text read as chemistry
   // outside the first step a structure too, as it is in the step and as Save As MOL has it)
-  // (one marked as chemistry that can't be read as a structure is named in a note: textLeft)
+  // (one set to Chemical that can't be read as a structure is named in a note: textLeft)
   const textLeft: string[] = [];
   if (o.textSpecies) {
     for (const it of items) {
       if (it.caption === undefined || it.plus || used.has(it.caption)) continue;
       const mol = textMol(it.caption);
       if (mol) { scene.mols.push(mol); used.add(it.caption); }
-      else if (doc.captions.get(it.caption)?.chem) textLeft.push(plainText(doc.captions.get(it.caption)!.runs).trim());
+      // (not one in a hidden figure, which isn't drawn nor read; outside review of PR #1318)
+      else {
+        const c = doc.captions.get(it.caption);
+        const r = c?.chem ? captionReading(doc, c) : null;
+        if (c && r && !r.species && r.why === 'unread') textLeft.push(plainText(c.runs).trim());
+      }
     }
   }
   for (const it of items) {
@@ -2901,7 +2913,7 @@ export function writeSdfFile(doc: Doc, o: CtabOptions = {}): WrittenChem {
 }
 
 /** Text marked as chemistry that couldn't be read as a structure, left out of an SD file, which holds structures only. */
-const textLeftNote = (t: string[] | undefined) => (t?.length ? [`text marked as chemistry that can't be read as a structure left out: ${t.map((x) => `"${x.length > 40 ? x.slice(0, 40) + '…' : x}"`).join(', ')}`] : []);
+const textLeftNote = (t: string[] | undefined) => (t?.length ? [`text set to Chemical that can't be read as a structure was left out: ${t.map((x) => `"${x.length > 40 ? x.slice(0, 40) + '…' : x}"`).join(', ')}`] : []);
 
 /**
  * Line 3 of an RXN file's header (BIOVIA CTfile Formats, RXN header block): the user's initials

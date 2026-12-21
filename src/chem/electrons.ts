@@ -510,7 +510,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const a = doc.atoms.get(m)!;
     let z = a.z;
     if (a.label) {
-      const parts = metalLabelParts(a.label);
+      // (only a label that starts with a metal: ClPd or ClAlEt2 is the metal written last, below, not a
+      // chlorine with a Pd or Al ligand; outside review of PR #1318)
+      const read = metalLabelParts(a.label);
+      const parts = read && isMetal(read.z) ? read : null;
       if (parts) z = parts.z;
       else {
         // a label that can't be read for its ligands but starts with a metal ([Pd], Pd-X) is counted

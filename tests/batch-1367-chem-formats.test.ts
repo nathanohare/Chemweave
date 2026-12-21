@@ -8,6 +8,8 @@ import { ACS_1996 } from '../src/style';
 import { readCml } from '../src/io/cml';
 import { toMolfile } from '../src/chem/molfile';
 import { labelTip } from '../src/chem/label-tip';
+import { addFileNicknames, labelGraph, removeNickname } from '../src/chem/labels';
+import { oneBondSmiles } from '../src/chem/expand';
 import { countElectrons } from '../src/chem/electrons';
 import { Doc, isMetalAtom } from '../src/model';
 
@@ -306,5 +308,138 @@ describe('Word (Chem4Word CML) bond stereo dictRefs', () => {
 <bondArray><bond id="b1" atomRefs2="a1 a2" order="S"/><bond id="b2" atomRefs2="a1 a3" order="S"><bondStereo dictRef="${ref}"/></bond></bondArray></molecule></cml>`;
     expect(readCml(cml('cml:W'))!.bonds.map((b) => b.display)).toContain('wedge');
     expect(readCml(cml('cml:H'))!.bonds.map((b) => b.display)).toContain('hashWedge');
+  });
+});
+
+// Outside review fixes (batch 1367).
+
+describe('Marvin text boxes, outside review fixes', () => {
+  it('opens a Marvin file with a damaged text box quickly, keeping the text as written', () => {
+    // (a text box whose formatting code is never closed: the reader reads it in time linear in its length)
+    const field = `{${'fg='.repeat(28)}NaBH4`;
+    const mrv = `<cml><MDocument><MTextBox id="o1"><Field name="text">${field}</Field><MPoint x="5" y="1.5"/><MPoint x="6" y="1"/></MTextBox></MDocument></cml>`;
+    const t0 = performance.now();
+    const texts = readMrv(mrv)!.texts.map((x) => x.text);
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(texts).toEqual([field]);
+    // (a closed list of codes, as Marvin writes them, still comes out)
+    const box = (f: string) => `<cml><MDocument><MTextBox id="o1"><Field name="text">${f}</Field><MPoint x="5" y="1.5"/><MPoint x="6" y="1"/></MTextBox></MDocument></cml>`;
+    expect(readMrv(box('{fg=#000000,font=Helvetica,size=12,}NaBH4'))!.texts[0].text).toBe('NaBH4');
+    expect(readMrv(box('{font=Helvetica, size=12}NaBH4'))!.texts[0].text).toBe('NaBH4');
+  });
+});
+
+describe('a label with the metal written last, outside review fixes', () => {
+  it('joins Me2AlO, Me2AlNH and Me2AlCH2 by their last atom, not by the aluminum', () => {
+    // (a dimethylaluminum alkoxide, amide or alkyl, R–O–AlMe2, R–NH–AlMe2, R–CH2–AlMe2: the O, N or C
+    // carries both the structure and the aluminum; Elschenbroich, Organometallics, 3rd ed., ch. 7, aluminum)
+    for (const [label, z] of [['Me2AlO', 8], ['Me2AlNH', 7], ['Me2AlCH2', 6]] as const) {
+      const g = labelGraph(label, 1)!;
+      expect(g.atoms[0].z, label).toBe(z);
+      const al = g.atoms.findIndex((a) => a.z === 13);
+      expect(g.bonds.some((b) => (b.a === 0 && b.b === al) || (b.b === 0 && b.a === al)), label).toBe(true);
+    }
+    // (with only one-bond groups after it, still read from the aluminum: Et2AlCl, as before)
+    expect(labelGraph('Et2AlCl', 1)!.atoms[0].z).toBe(13);
+  });
+
+  it('writes a dative bond to ClAlEt2 or EtAlCl2 to the aluminum, the acceptor, not to a chlorine or carbon', () => {
+    // (ammonia giving its lone pair to an alkylaluminum chloride, a Lewis acid: the adduct H3N→AlEt2Cl,
+    // its N–Al bond at the aluminum; Elschenbroich, Organometallics, 3rd ed., ch. 7, aluminum)
+    for (const label of ['ClAlEt2', 'EtAlCl2']) {
+      const d = new Doc();
+      d.edit('Draw', () => { const al = d.addAtom(0, 0, 6, { label }).id; const n = d.addAtom(30, 0, 7, { label: 'NH3' }).id; d.addBond(n, al, 1, 'dative'); });
+      const lines = writeMolFile(d).text.split('\n');
+      const syms = lines.filter((l) => /^M {2}V30 \d+ [A-Z][a-z]? -?\d/.test(l)).map((l) => l.split(/\s+/)[3]);
+      const coord = lines.find((l) => /^M {2}V30 \d+ 9 \d+ \d+$/.test(l))!.split(/\s+/).slice(4, 6).map(Number);
+      expect(coord.map((k) => syms[k - 1]).sort(), label).toEqual(['Al', 'N']);
+    }
+  });
+});
+
+describe('electron count of a label with the metal written last, outside review fixes', () => {
+  it('counts ClPd, BrPd and HPd by their palladium, not as a halogen or hydrogen with a Pd ligand', () => {
+    // (triphenylphosphine on palladium: a two-electron L ligand; Crabtree, The Organometallic Chemistry
+    // of the Transition Metals, ch. 2)
+    for (const label of ['ClPd', 'BrPd', 'HPd']) {
+      const d = new Doc();
+      let pd = 0;
+      d.edit('Draw', () => { pd = d.addAtom(0, 0, 6, { label }).id; const p = d.addAtom(30, 0, 15, { label: 'PPh3' }).id; d.addBond(p, pd, 1, 'dative'); });
+      const c = countElectrons(d, pd);
+      expect(c, label).toHaveLength(1);
+      expect(c[0].ligands.map((l) => l.name), label).toContain('PPh3');
+      expect(c[0].ligands.map((l) => l.name), label).not.toContain('Pd');
+      expect(c[0].notes.join(' '), label).toContain(`The label ${label} isn't read for its ligands.`);
+    }
+  });
+});
+
+describe('charged O2 labels on a metal, outside review fixes', () => {
+  it('keeps a plain bond from a metal to a charged O2 label an ordinary bond in a file, not a coordination bond', () => {
+    // (a superoxo ligand, M–O–O⁻ written as O2 with a − on a single bond: an X ligand joined by an
+    // ordinary bond, its O giving no lone pair; Crabtree, ch. 2 and the dioxygen complexes of ch. 4)
+    const d = new Doc();
+    d.edit('Draw', () => { const co = d.addAtom(0, 0, 27).id; const o = d.addAtom(30, 0, 8, { label: 'O2', charge: -1 }).id; d.addBond(co, o, 1); });
+    const bonds = writeMolFile(d).text.split('\n').filter((l) => /^M {2}V30 \d+ \d+ \d+ \d+$/.test(l)).map((l) => Number(l.split(/\s+/)[3]));
+    expect(bonds).not.toContain(9);
+  });
+
+  it('expands a charged O2 label on a metal as the O–O chain the charge goes on, as the file writer does, not as O=O', () => {
+    // (an O with a double bond and a −1 charge has three bonds' worth of valence, which oxygen never takes)
+    const d = new Doc();
+    let o = 0;
+    d.edit('Draw', () => { const co = d.addAtom(0, 0, 27).id; o = d.addAtom(30, 0, 8, { label: 'O2', charge: -1 }).id; d.addBond(o, co, 1, 'dative'); });
+    expect(oneBondSmiles(d, d.atoms.get(o)!)).not.toMatch(/=/);
+    // (uncharged, dioxygen: O=O)
+    const e = new Doc();
+    let o2 = 0;
+    e.edit('Draw', () => { const co = e.addAtom(0, 0, 27).id; o2 = e.addAtom(30, 0, 8, { label: 'O2' }).id; e.addBond(o2, co, 1, 'dative'); });
+    expect(oneBondSmiles(e, e.atoms.get(o2)!)).toBe('O=O');
+  });
+});
+
+describe('abbreviations named like dinitrogen or dioxygen, outside review fixes', () => {
+  it('keeps the bonds of an abbreviation named N2 or O2 that a file brings as defined, not as N≡N or O=O', () => {
+    // (ethane's two carbons, CH3CH3, defined under the name: its C–C bond single)
+    for (const name of ['N2', 'O2']) {
+      addFileNicknames({ [name]: 'CC' });
+      try {
+        const g = labelGraph(name, 0)!;
+        expect(g.atoms.filter((a) => !a.dummy).map((a) => a.z), name).toEqual([6, 6]);
+        expect(g.bonds.map((b) => b.order), name).toEqual([1]);
+      } finally { removeNickname(name); }
+    }
+    // (no such abbreviation: dinitrogen, N≡N)
+    expect(labelGraph('N2', 0)!.bonds.map((b) => b.order)).toEqual([3]);
+  });
+});
+
+describe('V3000 RXN files, outside review fixes', () => {
+  it('does not open a V3000 reaction cut short inside its product, or without its COUNTS line, as a reaction', () => {
+    const start = `$RXN V3000\n\n  test\n\nM  V30 COUNTS 1 1\nM  V30 BEGIN REACTANT\n${ACETATE_CTAB}\nM  V30 END REACTANT\nM  V30 BEGIN PRODUCT\n`;
+    const product = ACETATE_CTAB.split('\n');
+    // (cut right after the product's BEGIN CTAB, after its END BOND, and before its END PRODUCT)
+    expect(readRxnFile(`${start}${product[0]}\n`)).toBeNull();
+    expect(readRxnFile(`${start}${product.slice(0, -1).join('\n')}\n`)).toBeNull();
+    expect(readRxnFile(`${start}${ACETATE_CTAB}\n`)).toBeNull();
+    // (a COUNTS line is required by the format, BIOVIA CTfile Formats, V3000 Rxnfile; without it a
+    // file cut short can't be told from a whole one)
+    expect(readRxnFile(`${start.replace('M  V30 COUNTS 1 1\n', '')}${ACETATE_CTAB}\nM  V30 END PRODUCT\nM  END\n`)).toBeNull();
+    // (a connection table without its own COUNTS line, cut before it)
+    const bare = ACETATE_CTAB.split('\n').filter((l) => !l.includes('COUNTS')).join('\n');
+    expect(readRxnFile(`${start}${bare}\nM  V30 END PRODUCT\nM  END\n`)).toBeNull();
+    expect(readRxnFile(`${start}${ACETATE_CTAB}\nM  V30 END PRODUCT\nM  END\n`)!.mols.map((m) => m.role)).toEqual(['reactant', 'product']);
+  });
+});
+
+describe('SD notes, outside review fixes', () => {
+  it('does not name chemical text inside a hidden figure as text that can\'t be read as a structure', () => {
+    // (water, H2O, as a text box set to Chemical, in an energy diagram's frame that is hidden)
+    const d = new Doc();
+    d.edit('t', () => {
+      const c = d.addCaption({ x: 100, y: 100, runs: [{ text: 'H2O' }], justify: 'left', chem: true });
+      d.addShape({ kind: 'rect', x1: 80, y1: 80, x2: 160, y2: 120, hidden: true, energy: { levels: [] }, frame: { atoms: [], captions: [c.id], arrows: [], shapes: [], padX: 4, padY: 4, fit: true } } as never);
+    });
+    expect((writeSdfFile(d).notes ?? []).join(' ')).not.toMatch(/H2O/);
   });
 });

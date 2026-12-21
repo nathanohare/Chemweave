@@ -2705,7 +2705,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
       // (not with a mass number written in it, which the abbreviation's atoms wouldn't keep)
       if (NICKNAMES[t] && !rev.some((x) => 'tok' in x && !!x.tok.mass)) nick = t;
       else items = rev;
-    } else if (items && ext === 0) items = carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? leadingGroupsFirst(items) ?? items;
+    // (a group 13 metal written after its ligands taking a dative bond, ClAlEt2 or EtAlCl2, read from the
+    // metal too, the acceptor, as for an ordinary bond; outside review of PR #1318)
+    } else if (items && ext === 0) items = carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? leadingGroupsFirst(items) ?? items;
   }
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];
@@ -2719,8 +2721,11 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     // which the valence rule fills with hydrogens to hydrazine or hydrogen peroxide)
     // (only uncharged: a charge given the label is the molfile writer's to place, which keeps the chain
     // for it, as before: O=O with an O⁻ is no valid structure; diatomicOrder)
-    const order = ext === 0 && !charge ? diatomicOrder(label) : undefined;
-    if (order && r.g?.atoms.length === 2 && r.g.bonds.length === 1) r.g = { ...r.g, bonds: [{ ...r.g.bonds[0], order }] };
+    // (and only the element itself, not an abbreviation of one's own or a file's under the name, its
+    // atoms what it was defined as; outside review of PR #1318)
+    const order = ext === 0 && !charge && !nick ? diatomicOrder(label) : undefined;
+    const z = elementNumber(label.trim()[0]);
+    if (order && r.g?.atoms.length === 2 && r.g.bonds.length === 1 && r.g.atoms.every((x) => !x.dummy && x.z === z)) r.g = { ...r.g, bonds: [{ ...r.g.bonds[0], order }] };
   }
   return r;
 }
@@ -2751,7 +2756,10 @@ function ateFirst(items: Item[]): Item[] | null {
   const k = items.indexOf(m);
   // (only groups before it, each ending where it is written (Me2, Cl, iBu2), as leadingGroupsFirst
   // takes them: one Cl before it is enough here, ClAlEt2, as the metal is the acceptor either way)
-  if (!items.slice(0, k).every((it) => terminal(it) && !('tok' in it && it.tok.kind === 'generic'))) return null;
+  // (and only one-bond groups after it too, Et2AlCl: a group after it that takes another bond, the O
+  // of Me2AlO or the CH2 of Me2AlCH2, carries the bond, the label read backwards; outside review of PR #1318)
+  const ends = (it: Item) => terminal(it) && !('tok' in it && it.tok.kind === 'generic');
+  if (!items.slice(0, k).every(ends) || !items.slice(k + 1).every(ends)) return null;
   const front = items.slice(0, k).map((it): Item => {
     if (!('tok' in it)) return 'group' in it && !it.hang ? { ...it, rev: true } : it;
     const t = it.tok;
