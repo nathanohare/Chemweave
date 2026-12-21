@@ -22,6 +22,7 @@ import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValen
 import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
+import { drawnAsSingle } from './aromatic';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
@@ -329,9 +330,11 @@ function knownGroupAt(text: string): string | null {
  */
 function variableRingKind(doc: Doc, ring: number[]): 'aryl' | 'alkenyl' | 'alkyl' {
   const atoms = new Set(ring);
+  // (a 1½ bond that can only be single, every other bond of an old file's cyclohexane, is one: drawnAsSingle)
+  const single = drawnAsSingle(doc, ring.flatMap((r) => (doc.adj.get(r) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
   const unsaturated = (r: number) => (doc.adj.get(r) ?? []).some((bid) => {
     const b = doc.bonds.get(bid)!;
-    return (b.order === 2 || b.order === 1.5) && !outsideValence(b) && atoms.has(b.a1 === r ? b.a2 : b.a1);
+    return (b.order === 2 || (b.order === 1.5 && !single.has(bid))) && !outsideValence(b) && atoms.has(b.a1 === r ? b.a2 : b.a1);
   });
   const free = ring.filter((r) => !unsaturated(r));
   if (free.length === ring.length) return 'alkyl';

@@ -2,12 +2,12 @@
 // molfiles back (for pasted SMILES). Abbreviation labels are expanded into real atoms so
 // formula, mass and stereo come out right; "R"-type labels become dummy atoms.
 
-import { labelMarksGoTo } from './label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
-import { laterJoinValence } from './later-joins';
+import { chargedMetal, laterJoinValence } from './later-joins';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
@@ -1300,7 +1300,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // SO3 − the sulfonate's; review F1d-R02)
     const q = a.charge + (charged.get(id) ?? 0);
     let qAt = 0;
-    if (q < 0 && g.atoms.length > 1) {
+    // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
+    const metalAt = q && labelAt.has(id) ? chargedMetal(a.label!, g, new Set((doc.adj.get(id) ?? []).map((bid) => endOf(id, doc.bonds.get(bid)!) - base))) : undefined;
+    if (metalAt !== undefined) qAt = metalAt;
+    else if (q < 0 && g.atoms.length > 1) {
       const used = g.atoms.map(() => 0);
       for (const gb of g.bonds) { const o = gb.order === 1.5 ? 1.5 : gb.order; used[gb.a] += o; used[gb.b] += o; }
       // (a bond drawn to a later atom of the label, by its BeginAttach or EndAttach, is that atom's, not the first's)
@@ -1342,7 +1345,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
     // (labelZ(g, a.z) differs from a.z only for a hydrogen atom, which the rule then turns down)
     const isOwn = labelMarksGoTo(a.z, g.atoms[0]?.z);
-    const ownIso = isOwn && a.isotope && !g.atoms[0].iso ? a.isotope : 0;
+    const isoAt = a.isotope ? (a.group ? (isOwn ? 0 : -1) : labelIsotopeAtom(a.label!, a.z, g.atoms.map((x) => x.z))) : -1;
+    const ownIso = isoAt >= 0 && !g.atoms[isoAt].iso ? a.isotope : 0;
     const ownRad = isOwn ? (a.radical === 'singlet' ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0) : 0;
     // A group written as SMILES (a nickname, or a contracted label's own group) fixes the hydrogens
     // of its bracketed atoms ([C] of IMes's carbene carbon: none). Where the engine would add more,
@@ -1393,7 +1397,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       // (named by the group it stands for, R1 of OR1 or R1, so the same group matches in any label)
       if (sym === generic) genericAt.push([atoms.length, ga.generic ?? (g.atoms.length === 1 ? a.label!.trim() : `${a.label}/${k}`)]);
-      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === 0 && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}) });
+      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}) });
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);

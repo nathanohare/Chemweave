@@ -191,8 +191,8 @@ function endPair(doc: Doc, e: PushEnd): [number, number] | null {
   return [b.a1, b.a2];
 }
 
-/** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line. */
-const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid';
+/** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line (not one drawn as a plain line, `plain`). */
+const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle && !b.plain)) && (b.display ?? 'solid') === 'solid';
 
 /** Which side a double bond's second line is on when the renderer isn't there to say: as set, else inside its ring, else centred. */
 function sideOf(doc: Doc, b: Bond): number {

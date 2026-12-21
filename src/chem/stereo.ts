@@ -8,7 +8,7 @@
 
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
-import { aromaticAsSingle } from './aromatic';
+import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
@@ -66,8 +66,9 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   const ids = [...new Set(atoms)].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const index = new Map(ids.map((id, i) => [id, i]));
   const nb: [number, number][][] = ids.map(() => []);
-  // (a 1½ bond that can only be single, in no aromatic ring, is one here, as in a saved file: stereoSense)
-  const single = aromaticAsSingle(doc, ids.flatMap((id) => (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
+  // (a 1½ bond that can only be single, in no aromatic ring, is one here, as in a saved file: stereoSense;
+  // not those of a Cp ring on a metal, whose carbons are flat)
+  const single = drawnAsSingle(doc, ids.flatMap((id) => (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
   const valence = (id: number) => doc.valenceSum(id) - 0.5 * (doc.adj.get(id) ?? []).filter((bid) => single.has(bid) && !outsideValence(doc.bonds.get(bid)!)).length;
   ids.forEach((id, i) => {
     for (const bid of doc.adj.get(id) ?? []) {

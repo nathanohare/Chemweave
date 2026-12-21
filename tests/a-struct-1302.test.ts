@@ -17,9 +17,14 @@ import { rNumberDigits } from '../src/chem/r-numbers';
 import { labelSpec, layoutLabel } from '../src/chem/labels';
 import { circleRings } from '../src/chem/aromatic';
 import { ringDoubles } from '../src/chem/chemgeom';
-import { mirrorRule } from '../src/chem/stereo';
+import { mirrorRule, possibleStereocentres } from '../src/chem/stereo';
 import { plainMeasure } from '../src/chem/reaction';
-import { pushArrow, pushPins } from '../src/chem/mechanism';
+import { bondMiddle, pushArrow, pushPins } from '../src/chem/mechanism';
+import { bondHapto } from '../src/chem/hapto';
+import { countElectrons } from '../src/chem/electrons';
+import { isAromaticAtom } from '../src/chem/sprouts';
+import { atomWarnings } from '../src/chem/warnings';
+import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { scripted } from '../src/ui/style-panel';
 
@@ -74,6 +79,11 @@ describe('a typed minus after a raised number in the electron count table', () =
   it('stays on the line between two things', () => {
     expect(html('d⁸−d⁸')).toBe('d<sup>8</sup>−d<sup>8</sup>');
     expect(html('10²−10³')).toBe('10<sup>2</sup>−10<sup>3</sup>');
+    expect(html('x²- y²')).toBe('x<sup>2</sup>- y<sup>2</sup>');
+  });
+  it('is raised when it is a keyboard hyphen, as in O²-', () => {
+    expect(html('O²-')).toBe('O<sup>2−</sup>');
+    expect(html('Ca²+ O²-')).toBe('Ca<sup>2+</sup> O<sup>2−</sup>');
   });
 });
 
@@ -97,6 +107,19 @@ describe('a wedge read beside a lone 1.5 bond', () => {
   });
 });
 
+describe('the flat carbons of a circled Cp ring', () => {
+  // ferrocene: each ring carbon is sp2, with two ring neighbors and one H, so none is a stereocentre
+  it('are no stereocentres, so a flip keeps the ring\'s bold front edges bold', () => {
+    const doc = new Doc();
+    doc.edit('d', () => placeTemplate(doc, templateById('ferrocene-12')!, freePlacement({ x: 0, y: 0 }, doc.style.bondLength)));
+    const ring = [...doc.bonds.values()].filter((b) => b.order === 1.5);
+    expect(ring.length).toBe(10);
+    doc.edit('b', () => { for (const b of ring.slice(0, 3)) doc.updateBond(b.id, { display: 'bold' as BondDisplay }); });
+    expect(possibleStereocentres(doc, doc.atoms.keys()).size).toBe(0);
+    expect(ring.slice(0, 3).map((b) => mirrorRule(doc)(doc.bonds.get(b.id)!))).toEqual(['bold', 'bold', 'bold']);
+  });
+});
+
 describe('Contract Label on one labeled atom', () => {
   // CH3 with CH2, N, NH or O on it, each with only the hydrogens its label shows: the counts below are 3 H of the
   // methyl and those written
@@ -112,7 +135,48 @@ describe('Contract Label on one labeled atom', () => {
   });
 });
 
+describe('Contract Label on one radical atom', () => {
+  // CH3O•, CH3CH2• and CH3NH•: the 3 H of the methyl and those the radical atom has left (O none, C two, N one)
+  it.each([[8, 'O', 'CH3O'], [8, null, 'CH3O'], [7, null, 'CH4N'], [6, null, 'C2H5']] as const)('gives %i %s no hydrogen for its unpaired electron', (z, label, want) => {
+    const doc = new Doc();
+    const id = doc.edit('d', () => { const a = doc.addAtom(20, 0, z, { label, radical: 'doublet' }); doc.addBond(doc.addAtom(0, 0, 6).id, a.id); return a.id; });
+    expect(formulas(doc)).toEqual(twice(want));
+    const ed = editorOn(doc);
+    ed.sel.atoms.add(id);
+    expect(ed.contractLabel(`Zr${z}${label ?? ''}x`)).toBeNull();
+    expect(formulas(doc)).toEqual(twice(want));
+  });
+});
+
+describe('Expand Label on an N or NH that shows its hydrogens', () => {
+  // CH3 with an N or NH on it, 3 H of the methyl and those written: drawn out as a plain N, it would be CH3NH2
+  it.each([['N', 'CH3N'], ['NH', 'CH4N']])('leaves %s as it is, as the formula and a saved file have it', (label, want) => {
+    const doc = new Doc();
+    const id = doc.edit('d', () => { const a = doc.addAtom(20, 0, 7, { label }); doc.addBond(doc.addAtom(0, 0, 6).id, a.id); return a.id; });
+    expect(formulas(doc)).toEqual(twice(want));
+    const ed = editorOn(doc);
+    ed.sel.atoms.add(id);
+    expect(ed.expandableLabels()).toEqual([]);
+    // (one a file left to the valence rule is NH2, and is drawn out as before)
+    doc.edit('f', () => doc.updateAtom(id, { label: 'N', fileLabel: true, hByRule: true }));
+    expect(ed.expandableLabels().length).toBe(1);
+  });
+});
+
 describe('Aromatic Rings on a ring with every other bond 1.5', () => {
+  it('still draws a circle in the benzo ring of an indenyl on a metal', () => {
+    // η5-indenyl: the five-membered ring 1.5 all round, C4=C5 and C6=C7 drawn double in the other
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const five = Array.from({ length: 5 }, (_, k) => doc.addAtom(20 * Math.cos((2 * Math.PI * k) / 5), 20 * Math.sin((2 * Math.PI * k) / 5), 6).id);
+      five.forEach((c, k) => doc.addBond(c, five[(k + 1) % 5], 1.5, 'solid', { circle: true }));
+      const rest = [[40, -10], [60, 0], [60, 20], [40, 30]].map(([x, y]) => doc.addAtom(x, y, 6).id);
+      const path = [five[0], ...rest, five[1]];
+      path.slice(1).forEach((c, k) => doc.addBond(path[k], c, k % 2 ? 2 : 1));
+      bondHapto(doc, doc.addAtom(0, 60, 26).id, five);
+    });
+    expect(doc.edit('c', () => circleRings(doc, []))).toBe(1);
+  });
   it('leaves it as the cyclohexane every file has, C6H12', () => {
     const doc = new Doc();
     doc.edit('d', () => {
@@ -179,6 +243,81 @@ describe('a tin hydride typed hydrogen first', () => {
       expect(mol).toMatch(/^M {2}ISO {2}1 +1 119$/m);
       expect(formula(mol)).toBe('CH6Sn'); // methylstannane, CH3 and SnH3
     }
+  });
+});
+
+describe('the mass number of an atom typed over', () => {
+  const typed = (z: number, isotope: number, label: string) => {
+    const doc = new Doc();
+    const id = doc.edit('d', () => { const a = doc.addAtom(20, 0, z, { isotope }); doc.addBond(doc.addAtom(0, 0, 6).id, a.id); return a.id; });
+    const ed = editorOn(doc);
+    doc.edit('Label', () => ed.applyLabel(id, label));
+    return { doc, atom: doc.atoms.get(id)!, iso: /^M {2}ISO.*$/m.exec(toMolfile(doc, [...doc.atoms.keys()]).molblock)?.[0] };
+  };
+  it('goes with the hydrogen or carbon it was on: HN on a deuterium is no 2N', () => {
+    for (const label of ['HN', 'NH', 'H3N', 'H2C', 'NH2', 'N']) expect(typed(1, 2, label).iso, label).toBeUndefined();
+    for (const label of ['HN', 'N']) expect(typed(6, 13, label).iso, label).toBeUndefined();
+  });
+  it('stays on a tin typed D3Sn or H3SnCH2, on the tin', () => {
+    const d3 = typed(50, 119, 'D3Sn'), chain = typed(50, 119, 'H3SnCH2');
+    expect([d3.atom.z, d3.atom.isotope, chain.atom.z, chain.atom.isotope]).toEqual([50, 119, 50, 119]);
+    // (the tin is atom 2 of the first, with its three D after it; atom 3 of the second, CH3–CH2–SnH3)
+    for (const { doc } of [d3, chain]) {
+      const lines = toMolfile(doc, [...doc.atoms.keys()]).molblock.split('\n');
+      const iso = lines.find((l) => l.startsWith('M  ISO'))!.trim().split(/\s+/).slice(3).map(Number);
+      const at = iso.filter((_, k) => k % 2 === 0)[iso.filter((_, k) => k % 2 === 1).indexOf(119)];
+      expect(lines[3 + at].slice(31, 34).trim()).toBe('Sn');
+    }
+  });
+});
+
+describe('a charge on a label written ligand first and bonded by its CH2', () => {
+  // CH3–CH2–Pt with an NH3 or a Cl on the Pt: C2, 5 H of the ethyl and 3 of the NH3, whatever the charge
+  it.each([['NH3PtCH2', 7, 5, 1, 'C2H8NPt+'], ['NH3PtCH2', 7, 5, -1, 'C2H8NPt−'], ['ClPtCH2', 17, 4, -1, 'C2H5ClPt−'], ['ClPtCH2', 17, 4, 1, 'C2H5ClPt+']] as const)('goes on the metal of %s', (label, z, at, charge, want) => {
+    const doc = new Doc();
+    doc.edit('d', () => { const l = doc.addAtom(0, 0, z, { label, charge }); doc.addBond(l.id, doc.addAtom(20, 0, 6).id, 1, 'solid', { beginAttach: at }); });
+    expect(formulas(doc)).toEqual(twice(want));
+    const ids = [...doc.atoms.keys()];
+    expect(groupGraph(doc, new Set(ids), ids[1])!.atoms.filter((a) => a.charge).map((a) => [a.z, a.charge])).toEqual([[78, charge]]);
+  });
+});
+
+describe('a 1.5 bond that can only be single, read elsewhere', () => {
+  const ring = (doc: Doc, order: (k: number) => 1 | 1.5, z0 = 6) => {
+    const c = Array.from({ length: 6 }, (_, k) => doc.addAtom(20 * Math.cos((k * Math.PI) / 3), 20 * Math.sin((k * Math.PI) / 3), k ? 6 : z0).id);
+    return { c, bonds: c.map((id, k) => doc.addBond(id, c[(k + 1) % 6], order(k), 'solid', { plain: order(k) === 1.5 || undefined })!.id) };
+  };
+  const other = (k: number) => (k % 2 ? 1.5 : 1);
+  it('makes no aryl ligand of a cyclohexyl on a metal', () => {
+    const doc = new Doc();
+    const pd = doc.edit('d', () => {
+      const { c } = ring(doc, other);
+      const p = doc.addAtom(0, 0, 0, { multi: c.slice(), variable: true, ringOf: c.slice() });
+      const m = doc.addAtom(-40, 0, 46);
+      doc.addBond(m.id, p.id, 1);
+      return m.id;
+    });
+    expect(countElectrons(doc, pd)[0].ligands.map((l) => l.name)).toEqual(['σ-alkyl']);
+  });
+  it('makes no aromatic atom for the hotkeys that grow a group', () => {
+    const doc = new Doc();
+    const { c } = doc.edit('d', () => ring(doc, other));
+    expect(isAromaticAtom(doc, c[0])).toBe(false);
+    const b = new Doc();
+    const benzene = b.edit('d', () => ring(b, () => 1.5));
+    expect(isAromaticAtom(b, benzene.c[0])).toBe(true);
+  });
+  it('drawn as one line has its middle on the line, for a curved arrow', () => {
+    const doc = new Doc();
+    const { c, bonds } = doc.edit('d', () => ring(doc, other));
+    const [p, q] = [doc.atoms.get(c[1])!, doc.atoms.get(c[2])!];
+    expect(bondMiddle(doc, plainMeasure(doc), bonds[1])).toEqual({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+  });
+  it('gives a ring carbon with two groups no fifth bond in Check Structure', () => {
+    const doc = new Doc();
+    const { c } = doc.edit('d', () => { const r = ring(doc, () => 1.5, 8); for (const y of [30, 45]) doc.addBond(r.c[1], doc.addAtom(20, y, 6).id); return r; });
+    expect(formulas(doc)).toEqual(twice('C7H14O')); // 2,2-dimethyloxane: C, four CH2, two CH3 and an O
+    expect(c.flatMap((id) => atomWarnings(doc, doc.atoms.get(id)!))).toEqual([]);
   });
 });
 

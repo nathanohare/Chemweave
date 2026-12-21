@@ -2,14 +2,15 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, hasImplicitH, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
-import { joinsLater, laterJoinValence } from './later-joins';
+import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
 import { shownValence } from './molfile';
-import { labelWithoutCharge } from './hydrogen-count';
+import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
+import { labelIsotopeAtom } from './label-own-marks';
 import { givenPairs, headDonations } from './given-pairs';
 import { groupFormula } from './group-formula';
 
@@ -82,6 +83,9 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // methyl, has none, as the molfile writer writes it: [N], not the NH2 a plain N in SMILES means)
       if (!a.group && lg.atoms.length === 1 && lg.atoms[0].hCount === undefined && !lg.atoms[0].dummy
         && shownValence(doc, id, labelWithoutCharge(a.label, a.z), a.z, a.charge + lg.atoms[0].charge) !== undefined) g.atoms[base].hCount = 0;
+      // (nor does a radical's bare symbol, the O of CH3O•, gain one for its unpaired electron, which a SMILES can't say)
+      else if (!a.group && a.radical && lg.atoms.length === 1 && lg.atoms[0].hCount === undefined && !lg.atoms[0].dummy
+        && labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) === 0) g.atoms[base].hCount = 0;
       // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)
       // go where Expand Label puts them: the charge on its first atom, or a negative one on the
       // atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), the mass number on its
@@ -97,7 +101,8 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
         }
         for (const b of lg.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
         const hs = (i: number) => lg.atoms[i].hCount ?? implicitHydrogens(lg.atoms[i].z, Math.ceil(used[i] - 1e-6), lg.atoms[i].charge);
-        const at = negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
+        const joined = new Set((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1)).map((b) => endOf(id, b) - base));
+        const at = (labelAt.has(id) ? chargedMetal(a.label, lg, joined) : undefined) ?? negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
         const m = g.atoms[base + at];
         // (a charge given to another of its atoms takes the place of one of that atom's hydrogens)
         if (at !== 0 && m.hCount) m.hCount -= 1;
@@ -106,11 +111,15 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
         const max = maxValence(m.z, m.charge);
         if (max !== undefined && Math.ceil(used[at] - 1e-6) + (m.hCount ?? 0) > max) return null;
       }
-      if (a.isotope) g.atoms[base].iso = a.isotope;
+      // (on the Sn of H3SnCH2, not its CH2: labelIsotopeAtom)
+      const isoAt = a.group ? 0 : Math.max(0, labelIsotopeAtom(a.label, a.z, lg.atoms.map((m) => m.z)));
+      if (a.isotope) g.atoms[base + isoAt].iso = a.isotope;
     } else {
       // Keep the H of an aromatic carbon ion when the small graph assigns double bonds.
       const hCount = a.z === 6 && Math.abs(a.charge) === 1 && doc.inOddAromaticRing(id)
-        ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : undefined;
+        ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge)
+        // (a radical has fewer than a plain C, N or O in SMILES means; valenceSum counts its unpaired electrons)
+        : a.radical && hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : undefined;
       g.atoms.push({ z: a.z, charge: a.charge, aromatic: false, dummy: a.z === 0, iso: a.isotope || undefined, hCount });
     }
   }
