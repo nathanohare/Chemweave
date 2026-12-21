@@ -40,8 +40,9 @@ export type MarkedText = Pick<DocText, 'runs' | 'paras'> & { objects?: DocText['
 
 /**
  * Where the marks are: each paragraph's index entries and citations, with those on the paragraphs
- * of the table cells in it (also of a table in a cell), as Word's INDEX and TOA read an XE or TA
- * field in a cell; a cell's are on the page of the table's paragraph.
+ * of the table cells, text boxes and notes in it (also inside each other: a table in a text box), as
+ * Word's INDEX and TOA read an XE or TA field there; a cell's are on the page of the table's paragraph,
+ * a text box's or a note's on the page of the paragraph holding it.
  */
 function marksOf(t: MarkedText): ParaStyle[] {
   const out = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
@@ -53,11 +54,12 @@ function marksOf(t: MarkedText): ParaStyle[] {
     if (seen.has(id)) return;
     seen.add(id);
     const o = objects[id];
-    if (o?.kind !== 'table') return;
-    for (const row of o.table.rows) for (const c of row) {
-      // (one at a time: a paragraph can hold more marks than a call takes arguments)
-      for (const ps of c.paras ?? []) { for (const x of ps?.xe ?? []) into.xe.push(x); for (const x of ps?.ta ?? []) into.ta.push(x); }
-    }
+    // (one at a time: a paragraph can hold more marks than a call takes arguments)
+    const take = (paras: (ParaStyle | undefined)[] | undefined) => { for (const ps of paras ?? []) { for (const x of ps?.xe ?? []) into.xe.push(x); for (const x of ps?.ta ?? []) into.ta.push(x); } };
+    if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) take(c.paras);
+    // (a text box's or a note's own paragraphs, and the tables in them, as for a table's cells)
+    else if (o?.kind === 'textbox' || o?.kind === 'note') take(o.paras);
+    else return;
     for (const inner of innerObjects(o)) cellMarks(inner, into);
   };
   let p = 0;

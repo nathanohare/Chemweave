@@ -389,11 +389,11 @@ describe('File ▸ Print of a sheet picture cut on one side and inset far on the
     expect(o.at.dx).toBeCloseTo(10, 6);
     expect(o.h).toBeCloseTo(40, 6);
   });
-  it('mirrors its place in a box flipped across, and still leaves out a turned one', async () => {
+  it('mirrors its place in a box flipped across, and prints a turned one too (batch 1442: where it shows, tests/word-rtf-odt-lows-1442.test.ts)', async () => {
     const flipped = (await cropSheetPictures([picture(far, { flipH: true })], async () => ({ w: W, h: W, rgba }))).objects[0];
     expect(flipped.at.dx + flipped.w).toBeCloseTo(10 + 300, 6);
     const turned = await cropSheetPictures([picture(far, { rot: 30 })], async () => ({ w: W, h: W, rgba }));
-    expect(turned.missed).toBe(1);
+    expect(turned.missed).toBe(0);
   });
   it('draws its Crop to Shape and outline round the whole box as shown, not again round the smaller part', async () => {
     const cut = await cropSheetPictures([picture(far, { clip: 'ellipse', line: '#ff0000', lineW: 2 })], async () => ({ w: W, h: W, rgba }));

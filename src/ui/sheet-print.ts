@@ -135,14 +135,22 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     if (inset.l || inset.t || inset.r || inset.b) {
       next.crop = inset;
       // (an inset past what a picture may have, once made relative to the part kept, on either
-      // side: the cut picture drawn where the part kept is in the box, with no inset, when the box
-      // is not turned; a turned one is left out, never drawn at another size or about another middle)
+      // side: the cut picture drawn where the part kept is in the box, with no inset, never drawn at
+      // another size; a turned box turns the smaller one by as much, about the whole box's middle)
       const k = pictureCrop(next);
       if (!k || k.l !== inset.l || k.t !== inset.t || k.r !== inset.r || k.b !== inset.b) {
-        if ((o.rot ?? 0) % 360 !== 0) { missed++; continue; }
         const d = cropDrawRect(c, 1, 1, o.w, o.h);
         // (a flipped box mirrors where the part kept sits in it)
-        const dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
+        let dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
+        // (a box is turned about its own middle, flipped first: the smaller box's middle is turned about the whole one's, and
+        // the smaller box placed round it, turned by as much about its own)
+        const rot = o.rot ?? 0;
+        if (rot % 360 !== 0) {
+          const a = (rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+          const ox = dx + d.dw / 2 - o.w / 2, oy = dy + d.dh / 2 - o.h / 2;
+          dx = o.w / 2 + ox * cos - oy * sin - d.dw / 2;
+          dy = o.h / 2 + ox * sin + oy * cos - d.dh / 2;
+        }
         const moved: SheetObject = { ...next, at: { ...o.at, dx: o.at.dx + dx, dy: o.at.dy + dy }, w: d.dw, h: d.dh };
         // (its Crop to Shape is already worked into the cut picture, in the whole box, and its outline is the whole box's: neither is drawn
         // again round the smaller one, but the outline is drawn where it was, round the whole box and its shape, on its own)

@@ -10796,7 +10796,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // deck of different large photos never holds all their pixels at once)
   let missed = 0;
   try {
-    missed = await cropPagesForSvg(pages, (src) => imagePixels(src));
+    // (with the progress note File ▸ Print shows, taken down when they are done or a cut fails)
+    missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
     const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {

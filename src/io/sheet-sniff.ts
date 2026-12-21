@@ -3,12 +3,11 @@
 
 import type { Workbook } from '../sheet/workbook';
 import { cfbPeek, isCfb } from './cfb';
+import { odfMimetype } from './odf-mime';
 
 /** Is this an OpenDocument spreadsheet? (Its first file, `mimetype`, says so, uncompressed.) */
 export function isOds(bytes: Uint8Array): boolean {
-  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
-  const head = new TextDecoder('latin1').decode(bytes.subarray(30, 120));
-  return head.startsWith('mimetypeapplication/vnd.oasis.opendocument.spreadsheet');
+  return !!odfMimetype(bytes)?.startsWith('application/vnd.oasis.opendocument.spreadsheet');
 }
 
 /** What is said of an OpenDocument file with a password whatever its name, as readOds and readOdt say it, but "This file" for either (they say "This spreadsheet" and "This document"). */
