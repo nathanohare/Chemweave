@@ -8,10 +8,9 @@
 
 import type { Sheet, Workbook, Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
-import { formulaRefs, tokenize, type RefToken } from '../sheet/formula';
+import { tokenize, type RefToken } from '../sheet/formula';
 import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
-import { resolveName } from '../sheet/names';
-import { pushAll } from './min-max';
+import type { DefinedName } from '../sheet/names';
 
 /** A formula cell's value as the file had it (an error by its code). */
 export interface FileValue {
@@ -160,33 +159,93 @@ function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, 
 /** The most references (and names looked through) one formula's references are gathered from, its names' included. */
 const MAX_NAME_REFS = 100_000;
 
+/** What a formula (or a name's own formula) reads: its own references, and the names it uses. */
+interface Reads {
+  /** The references written in it. */
+  refs: RefToken[];
+  /** What the names it uses read, each once, with how many times it is used. */
+  names: Map<Reads, number>;
+  /**
+   * What the names it uses stand for, theirs included (and which words of it are no name now, so one made later
+   * counts): only a formula that uses a name is changed by a name being added or given another meaning.
+   */
+  used: number;
+  /** How many references (and names looked through) it comes to with its names written out. */
+  count: number;
+  /** For the caches: one number for each, and the sheet it is on when a reference in it (or in its names) names none. */
+  id: number;
+  onSheet: boolean;
+}
+
+/** One key for what a formula or name reads on a sheet, the same for every sheet when it names its own. */
+const readsKey = (s: Sheet, r: Reads): string => (r.onSheet ? `${r.id}|${s.uid}` : String(r.id));
+
 /**
- * The references a formula reads, with those of the names it uses (null when it can't be read here). `used`
- * gathers what the names it uses stand for (and which words of it are no name now, so one made later counts):
- * only a formula that uses a name is changed by a name being added or given another meaning.
+ * What formulas read, with what the names they use read. Each name is looked through once (for each depth it is
+ * used at, and each sheet with names of its own) and kept for the whole pass over the workbook, so any number of
+ * formulas using a name that uses others many times over cost one reading of it.
  */
-function refsOf(book: Workbook, home: Sheet, text: string, depth = 0, used?: { h: number }, budget = { left: MAX_NAME_REFS }): RefToken[] | null {
-  let toks;
-  try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { return null; }
-  const refs = formulaRefs(text);
-  // (names that each use other names many times over stand for a number of references growing with each
-  // level, about 100 million for four levels of 100: past MAX_NAME_REFS read through all of them, the
-  // formula counts as one whose references can't be read here; outside review of PR #1310)
-  budget.left -= refs.length + 1;
-  if (budget.left < 0) return null;
-  for (const t of toks) {
-    if (t.t !== 'name' && t.t !== 'fn') continue;
-    // (what INDIRECT and OFFSET read is worked out, not written in the formula)
-    if (t.t === 'fn' && (t.v === 'INDIRECT' || t.v === 'OFFSET')) return null;
-    // (the formula's sheet's own name wins over the workbook's, as when it is worked out)
-    const n = resolveName(book.names, t.v, home);
-    if (used) used.h = (used.h + (n ? nameSig(n) : hash(`no|${t.v.toLowerCase()}`))) >>> 0;
-    if (!n) continue;
-    const more = depth < 4 ? refsOf(book, n.sheet ?? home, n.formula, depth + 1, used, budget) : null;
-    if (!more) return null;
-    pushAll(refs, more);
+class NameReader {
+  private byName = new Map<Sheet | undefined, Map<string, DefinedName>>();
+  private sigs = new Map<DefinedName, number>();
+  private got = new Map<Sheet | undefined, Map<DefinedName, (Reads | null | undefined)[]>>();
+  private ids = 0;
+
+  constructor(book: Workbook) {
+    for (const n of book.names) {
+      let on = this.byName.get(n.sheet);
+      if (!on) this.byName.set(n.sheet, (on = new Map()));
+      const low = n.name.toLowerCase();
+      if (!on.has(low)) on.set(low, n);
+    }
   }
-  return refs;
+
+  private sigOf(n: DefinedName): number {
+    let h = this.sigs.get(n);
+    if (h === undefined) this.sigs.set(n, (h = nameSig(n)));
+    return h;
+  }
+
+  private named(n: DefinedName, home: Sheet, depth: number): Reads | null {
+    // (a sheet with no names of its own reads every name as the others like it do)
+    const scope = this.byName.has(home) ? home : undefined;
+    let on = this.got.get(scope);
+    if (!on) this.got.set(scope, (on = new Map()));
+    let list = on.get(n);
+    if (!list) on.set(n, (list = []));
+    let r = list[depth];
+    if (r === undefined) list[depth] = r = this.read(home, n.formula, depth);
+    return r;
+  }
+
+  /** What a formula on `home` reads, or null when it can't be read here. */
+  read(home: Sheet, text: string, depth = 0): Reads | null {
+    let toks;
+    try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { return null; }
+    const refs = toks.flatMap((t) => (t.t === 'ref' ? [t.v] : []));
+    const out: Reads = { refs, names: new Map(), used: 0, count: refs.length + 1, id: ++this.ids, onSheet: refs.some((r) => !r.sheet) };
+    for (const t of toks) {
+      if (t.t !== 'name' && t.t !== 'fn') continue;
+      // (what INDIRECT and OFFSET read is worked out, not written in the formula)
+      if (t.t === 'fn' && (t.v === 'INDIRECT' || t.v === 'OFFSET')) return null;
+      // (the formula's sheet's own name wins over the workbook's, as when it is worked out)
+      const low = t.v.toLowerCase();
+      const n = this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
+      out.used = (out.used + (n ? this.sigOf(n) : hash(`no|${low}`))) >>> 0;
+      if (!n) continue;
+      const more = depth < 4 ? this.named(n, home, depth + 1) : null;
+      if (!more) return null;
+      out.names.set(more, (out.names.get(more) ?? 0) + 1);
+      out.used = (out.used + more.used) >>> 0;
+      out.count += more.count;
+      out.onSheet ||= more.onSheet;
+      // (names that each use other names many times over stand for a number of references growing with each
+      // level, about 100 million for four levels of 100: past MAX_NAME_REFS read through all of them, the
+      // formula counts as one whose references can't be read here; outside review of PR #1310)
+      if (out.count > MAX_NAME_REFS) return null;
+    }
+    return out.count > MAX_NAME_REFS ? null : out;
+  }
 }
 
 /** The most blocks a Reader keeps what it found in (the rest are added up again each time they are read). */
@@ -197,7 +256,21 @@ class Reader {
   private ranges = new Map<string, number>();
   /** Each sheet's values by column: the rows holding one and the running sums of their numbers (so a range's is two lookups a column, however many ranges are read). */
   private index = new Map<Sheet, Map<number, { rows: number[]; pre: number[] }>>();
+  /** What each name's references hold, by readsKey. */
+  private named = new Map<string, number>();
   constructor(private book: Workbook) {}
+
+  /** What everything a formula reads holds, its names' references counted as many times as they are used. */
+  all(s: Sheet, r: Reads): number {
+    let h = this.sig(s, r.refs);
+    for (const [n, times] of r.names) {
+      const key = readsKey(s, n);
+      let got = this.named.get(key);
+      if (got === undefined) this.named.set(key, (got = this.all(s, n)));
+      h = (h + Math.imul(got, times)) >>> 0;
+    }
+    return h;
+  }
 
   private columns(sheet: Sheet): Map<number, { rows: number[]; pre: number[] }> {
     let cols = this.index.get(sheet);
@@ -287,7 +360,7 @@ class Reader {
  * file, with those of the other cells legacy array formulas fill.
  */
 export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
-  const reader = new Reader(book);
+  const reader = new Reader(book), names = new NameReader(book);
   let unreadable = false;
   for (const [s, list] of values) {
     for (const [k, fv] of list) {
@@ -297,10 +370,9 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const value = valueOf(fv);
       const block = cell.array && cell.array.rows * cell.array.cols > 1 ? blockValues(s, k, cell.array, list) : undefined;
       if (!differs(value, now) && !block) continue;
-      const used = { h: 0 };
-      const refs = refsOf(book, s, cell.input, 0, used);
-      if (!refs) unreadable = true;
-      kept.set(cell, { value, sig: refs ? (reader.sig(s, refs) + used.h) >>> 0 : null, ...(block ? { block } : {}) });
+      const reads = names.read(s, cell.input);
+      if (!reads) unreadable = true;
+      kept.set(cell, { value, sig: reads ? (reader.all(s, reads) + reads.used) >>> 0 : null, ...(block ? { block } : {}) });
     }
   }
   if (unreadable) bookSigs.set(book, inputsSig(book));
@@ -311,7 +383,7 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
  * and it still gives an error here (undefined otherwise: the cell's own value is saved).
  */
 export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Range | null = blockFinder()): (s: Sheet, k: number) => Value | undefined {
-  const reader = new Reader(book);
+  const reader = new Reader(book), names = new NameReader(book);
   const done = new Map<Cell, boolean>();
   let bookSig: number | undefined;
   // the cells with kept values and the other formula cells, by sheet (a kept value read through them stays only
@@ -329,7 +401,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
     return formulaKeys;
   };
   /** Collects the formula cells inside the ranges a formula reads. */
-  const collect = (into: [Sheet, number][]) => (sheet: Sheet, r1: number, c1: number, r2: number, c2: number) => {
+  const collect = (into: [Sheet, number | Reads][]) => (sheet: Sheet, r1: number, c1: number, r2: number, c2: number) => {
     const on = formulaCells().get(sheet);
     if (!on) return;
     if ((r2 - r1 + 1) * (c2 - c1 + 1) <= on.list.length) {
@@ -341,25 +413,45 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       if (row >= r1 && row <= r2 && col >= c1 && col <= c2) into.push([sheet, x]);
     }
   };
-  // formulas with no kept value that were looked through, and found to read no kept value that changed
-  const passed = new Set<Cell>();
-  /** Whether the kept values among what these cells read (through formulas with none of their own) are as they were. */
-  const through = (first: [Sheet, number][]): boolean => {
+  // formulas with no kept value (and names, by readsKey) that were looked through, and found to read no kept value
+  // that changed; and the names found to read one that did
+  const passed = new Set<Cell | string>(), failed = new Set<string>();
+  /** Whether the kept values among what these cells and names read (through formulas with none of their own) are as they were. */
+  const through = (first: [Sheet, number | Reads][]): boolean => {
     const stack = [...first];
-    const seen = new Set<Cell>();
+    const seen = new Set<Cell | string>();
+    /** Puts what a formula or name reads on the stack. */
+    const look = (sheet: Sheet, r: Reads) => {
+      reader.sig(sheet, r.refs, collect(stack));
+      for (const n of r.names.keys()) stack.push([sheet, n]);
+    };
     while (stack.length) {
       const [sheet, x] = stack.pop()!;
+      if (typeof x !== 'number') {
+        const key = readsKey(sheet, x);
+        if (failed.has(key)) return false;
+        if (passed.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        look(sheet, x);
+        continue;
+      }
       const cell = sheet.cells.get(x);
       if (!cell) continue;
       if (kept.has(cell)) { if (!valid(sheet, x)) return false; continue; }
       if (passed.has(cell) || seen.has(cell)) continue;
       seen.add(cell);
       // (one that can't be read here, as INDIRECT's, is not looked through)
-      const refs = cell.input?.startsWith('=') ? refsOf(book, sheet, cell.input) : null;
-      if (refs) reader.sig(sheet, refs, collect(stack));
+      const reads = cell.input?.startsWith('=') ? names.read(sheet, cell.input) : null;
+      if (reads) look(sheet, reads);
     }
     for (const c of seen) passed.add(c);
     return true;
+  };
+  /** The same for one name, remembered either way. */
+  const nameHolds = (s: Sheet, n: Reads): boolean => {
+    const ok = through([[s, n]]);
+    if (!ok) failed.add(readsKey(s, n));
+    return ok;
   };
   const valid = (s: Sheet, k: number): boolean => {
     const cell = s.cells.get(k);
@@ -374,11 +466,13 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       bookSig ??= inputsSig(book);
       ok = bookSig === bookSigs.get(book);
     } else {
-      const used = { h: 0 };
-      const refs = refsOf(book, s, cell.input ?? '', 0, used) ?? [];
-      const inside: [Sheet, number][] = [];
-      ok = ((reader.sig(s, refs, collect(inside)) + used.h) >>> 0) === entry.sig;
-      ok &&= through(inside);
+      const reads = names.read(s, cell.input ?? '');
+      ok = !!reads && ((reader.all(s, reads) + reads.used) >>> 0) === entry.sig;
+      if (ok && reads) {
+        const inside: [Sheet, number | Reads][] = [];
+        reader.sig(s, reads.refs, collect(inside));
+        ok = through(inside) && [...reads.names.keys()].every((n) => nameHolds(s, n));
+      }
     }
     done.set(cell, ok);
     return ok;
