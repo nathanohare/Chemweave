@@ -311,6 +311,24 @@ describe('colors PowerPoint names', () => {
     const t = got.slides[0].contents.shapes.find((s) => s.table)!.table!;
     expect(t.rows[0][0].fill?.toLowerCase()).toBe('#b4c7e7');
   });
+
+  it('takes a table style\'s own alpha on its placeholder color in place of the fillRef color\'s (outside review)', () => {
+    // the theme's first fill style is phClr at alpha 60%, the fillRef's color accent1 at 40%; alpha sets the
+    // opacity (ECMA-376 Part 1, 20.1.2.3.1), so the band is 4472C4 at 60% on white:
+    // 0.6 × (68, 114, 196) + 0.4 × 255 = (142.8, 170.4, 219.6), rounded (143, 170, 220): 8FAADC
+    const id = '{00000000-0000-4000-8000-000000000001}';
+    const cell = (t: string) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>${t}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>`;
+    const frame = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Table 8"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>` +
+      `<p:xfrm><a:off x="1270000" y="1270000"/><a:ext cx="2438400" cy="741680"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">` +
+      `<a:tbl><a:tblPr bandRow="1"><a:tableStyleId>${id}</a:tableStyleId></a:tblPr><a:tblGrid><a:gridCol w="1219200"/><a:gridCol w="1219200"/></a:tblGrid>` +
+      `<a:tr h="370840">${cell('A')}${cell('B')}</a:tr><a:tr h="370840">${cell('1')}${cell('2')}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+    const styles = `<?xml version="1.0"?><a:tblStyleLst xmlns:a="${NS.a}" def="${id}"><a:tblStyle styleId="${id}" styleName="Example">` +
+      '<a:band1H><a:tcStyle><a:tcBdr/><a:fillRef idx="1"><a:schemeClr val="accent1"><a:alpha val="40000"/></a:schemeClr></a:fillRef></a:tcStyle></a:band1H></a:tblStyle></a:tblStyleLst>';
+    const fmt = '<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"><a:alpha val="60000"/></a:schemeClr></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>';
+    const got = readPptx(deck(() => frame, { fmt, more: (pkg) => { pkg.add('ppt/tableStyles.xml', styles, ct('presentationml.tableStyles')); pkg.relate('ppt/presentation.xml', REL.tableStyles, 'tableStyles.xml'); } }));
+    const t = got.slides[0].contents.shapes.find((s) => s.table)!.table!;
+    expect(t.rows[0][0].fill?.toLowerCase()).toBe('#8faadc');
+  });
 });
 
 describe('a numbered list with items nested under one', () => {
@@ -396,6 +414,23 @@ describe('a box\'s or oval\'s own fill color as written', () => {
   });
 });
 
+describe('a fill color named like a property every object has (outside review)', () => {
+  it('is read as no color (black), so saving the slide does not fail', async () => {
+    // a color is a hex value or one of a few names; "constructor" and "toString" are neither
+    // (a hex color needs no chemistry source)
+    expect(hex6('constructor')).toBe('000000');
+    expect(hex6('toString')).toBe('000000');
+    const d = new Doc();
+    d.bulk(() => {
+      d.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, color: '#000000', filled: true, fill: 'shaded', fillColor: 'constructor' } as Omit<Shape, 'id'>);
+      d.addShape({ kind: 'oval', x1: 300, y1: 100, x2: 400, y2: 160, color: '#000000', filled: true, fillColor: '__proto__' } as Omit<Shape, 'id'>);
+    });
+    const slide = strFromU8(unzipSync(await save(d))[S]);
+    expect(wellFormed(slide)).toBe(true);
+    expect(slide).not.toMatch(/function|\[object/);
+  });
+});
+
 describe('numbers from a damaged tag, as written', () => {
   it('writes a kern size only up to 400000 and a kept image size only from 0 to 2147483647', async () => {
     // ECMA-376 Part 1, 20.1.10.75 ST_TextNonNegativePoint (0 to 400000); oleObj imgW, imgH are ST_PositiveCoordinate32 (0 to 2147483647)
@@ -422,13 +457,23 @@ describe('numbers from a damaged tag, as written', () => {
 });
 
 describe('a slide background in a see-through theme fill style', () => {
-  it('lets through what both the style\'s placeholder color and the color given it let through', () => {
-    // ECMA-376 Part 1, 20.1.2.3.1 alpha; 20.1.4.2.10 fillRef with phClr: alpha 50% on each lets 1 - 0.5 × 0.5 = 75% through
-    const parse = (t: string) => new DOMParser().parseFromString(t, 'application/xml').documentElement;
-    const style = parse(`<a:solidFill xmlns:a="${NS.a}"><a:schemeClr val="phClr"><a:alpha val="50000"/></a:schemeClr></a:solidFill>`);
-    const ref = parse(`<a:bgRef xmlns:a="${NS.a}" idx="1001"><a:schemeClr val="accent1"><a:alpha val="50000"/></a:schemeClr></a:bgRef>`);
-    const got = readOneFill(style, { w: 720, h: 405 }, { color: () => '#4472c4', picture: () => null, warn() {} }, ref);
-    expect(got).toEqual({ kind: 'solid', color: '#4472c4', transparency: 0.75 });
+  // ECMA-376 Part 1, 20.1.2.3.1 alpha: the color "with the specific opacity" (it sets it); 20.1.2.3.3
+  // alphaMod: the opacity times the given amount; 20.1.4.2.10 fillRef and 20.1.2.3.29 schemeClr phClr:
+  // the style's color is the given color, with the style's own changes after the given color's
+  const parse = (t: string) => new DOMParser().parseFromString(t, 'application/xml').documentElement;
+  const read = (styleMods: string, refMods: string) => {
+    const style = parse(`<a:solidFill xmlns:a="${NS.a}"><a:schemeClr val="phClr">${styleMods}</a:schemeClr></a:solidFill>`);
+    const ref = parse(`<a:bgRef xmlns:a="${NS.a}" idx="1001"><a:schemeClr val="accent1">${refMods}</a:schemeClr></a:bgRef>`);
+    return readOneFill(style, { w: 720, h: 405 }, { color: () => '#4472c4', picture: () => null, warn() {} }, ref);
+  };
+  it('takes the style\'s own alpha in place of the given color\'s (outside review)', () => {
+    // alpha 50% set on a color already at 50% is 50% opaque: 50% lets through
+    expect(read('<a:alpha val="50000"/>', '<a:alpha val="50000"/>')).toEqual({ kind: 'solid', color: '#4472c4', transparency: 0.5 });
+  });
+  it('keeps the given color\'s alpha when the style has none, and multiplies it by the style\'s alphaMod', () => {
+    expect(read('', '<a:alpha val="40000"/>')).toEqual({ kind: 'solid', color: '#4472c4', transparency: 0.6 });
+    // 50% alphaMod of 50% opaque is 25% opaque: 75% lets through
+    expect(read('<a:alphaMod val="50000"/>', '<a:alpha val="50000"/>')).toEqual({ kind: 'solid', color: '#4472c4', transparency: 0.75 });
   });
 });
 

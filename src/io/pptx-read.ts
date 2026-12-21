@@ -42,7 +42,7 @@ import { dataUrl, imageSize, pictureMime, pictureDataUrl } from '../render/image
 import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
-import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, hslHex, linearHex, opacityOf, themeColorHex } from './dml-color';
 import { readAdjustGd, readPictureFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
@@ -3567,15 +3567,11 @@ class Reader {
   private solidOnWhite(el: Element, ph: Element | null = null): string | null {
     const hex = this.color(el, ph);
     if (!hex) return null;
-    // (the see-through amount of the color itself and, for a theme fill style's placeholder color
-    // (phClr), of the color the fillRef gives it, both: each lets that much of what is under it through)
-    const alphaOf = (holder: Element | null): number => {
-      const clr = holder ? kids(holder).find((k) => /Clr$/.test(k.localName)) : undefined;
-      const a = clr ? kids(clr).find((k) => k.localName === 'alpha') : undefined;
-      return a ? Math.max(0, Math.min(1, dmlFraction(a.getAttribute('val'), 1))) : 1;
-    };
+    // (how opaque the color is: for a theme fill style's placeholder color (phClr), the color the fillRef
+    // gives it, with the style's own alpha changes after: alpha sets how opaque, alphaMod multiplies)
+    const clrOf = (holder: Element | null) => (holder ? kids(holder).find((k) => /Clr$/.test(k.localName)) : undefined);
     const usesPh = !!ph && kids(el).some((k) => k.localName === 'schemeClr' && k.getAttribute('val') === 'phClr');
-    const f = alphaOf(el) * (usesPh ? alphaOf(ph) : 1);
+    const f = opacityOf(clrOf(el), usesPh ? opacityOf(clrOf(ph)) : 1);
     if (f >= 1) return hex;
     const [r, g, b] = hexToRgb(hex.slice(1));
     return rgbHex(r * f + 255 * (1 - f), g * f + 255 * (1 - f), b * f + 255 * (1 - f));

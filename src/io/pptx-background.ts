@@ -4,7 +4,7 @@
 // PowerPoint's come in as they were (the theme's background fills included).
 
 import { emu, fromEmu, hex6, kid, kids, rAttr } from './ooxml';
-import { dmlFraction } from './dml-color';
+import { dmlFraction, opacityOf } from './dml-color';
 import { maxOf } from './min-max';
 import {
   type Background, type GradientStop, type Sides, type TileAlign, type TileMirror,
@@ -71,12 +71,9 @@ export interface FillContext {
 function transparencyIn(el: Element | null, ph?: Element | null): number | undefined {
   const c = kids(el).find((k) => /Clr$/.test(k.localName));
   const val = c?.localName === 'schemeClr' && c.getAttribute('val') === 'phClr' ? kids(ph).find((k) => /Clr$/.test(k.localName)) : c;
-  // (a theme fill style's placeholder color (phClr) and the color it is used with can each be see-through:
-  // each lets that much of what is under it through, as solidOnWhite mixes a table style's)
-  const alphaOf = (x: Element | null | undefined) => { const a = kid(x, 'alpha'); return a ? clamp01(dmlFraction(a.getAttribute('val'), 1)) : null; };
-  const own = alphaOf(c), given = val !== c ? alphaOf(val) : null;
-  if (own === null && given === null) return undefined;
-  const t = 1 - (own ?? 1) * (given ?? 1);
+  // (a theme fill style's placeholder color (phClr) is the color it is used with, see-through as that
+  // one is, with the style's own alpha changes after: its alpha sets how opaque, its alphaMod multiplies)
+  const t = 1 - opacityOf(c, val !== c ? opacityOf(val) : 1);
   return t > 0.001 ? clamp01(t) : undefined;
 }
 

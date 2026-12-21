@@ -107,7 +107,8 @@ export function hex6(color: string | undefined): string {
   // (each part 0 to 255, as CSS clamps one: rgb(999, 0, 0) is red, not seven digits)
   if (rgb) return [rgb[1], rgb[2], rgb[3]].map((v) => Math.min(255, Number(v)).toString(16).padStart(2, '0')).join('').toUpperCase();
   const named: Record<string, string> = { black: '000000', white: 'FFFFFF', red: 'FF0000', blue: '0000FF', green: '008000' };
-  return named[c.toLowerCase()] ?? '000000';
+  // (only its own names: not "constructor" or another name every object has)
+  return Object.hasOwn(named, c.toLowerCase()) ? named[c.toLowerCase()] : '000000';
 }
 
 /**
