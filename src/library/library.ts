@@ -230,7 +230,7 @@ function cleanCollection(raw: unknown, now = Date.now()): LibCollection | null {
   return out;
 }
 
-/** The library from its file's text (an empty library when there is none or it can't be read). */
+/** The library from its file's text (an empty library when there is none or it can't be read: check libraryTextProblem first, or a damaged file is taken for an empty library). */
 export function parseLibrary(text: string | null | undefined): LibraryData {
   if (!text) return emptyLibrary();
   let raw: Record<string, unknown>;
@@ -262,7 +262,7 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
 const LIBRARY_VERSION = 1;
 
 /**
- * Why a library file's text can't be saved over (merged with this computer's library and written
+ * Why a library file's text can't be read or saved over (merged with this computer's library and written
  * again), or null when it can: it must be JSON holding a library of a version this app knows, as
  * reading anything else would drop what it holds that the app doesn't know.
  */

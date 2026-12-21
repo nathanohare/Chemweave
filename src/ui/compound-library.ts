@@ -420,7 +420,9 @@ export class CompoundLibraryWindow {
       this.rowCache.set(c.id, { sig, tr });
       return tr;
     });
-    if (!data.compounds.length) rows.push(el('tr', {}, withInfo(el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds yet.' }), 'Add selected structures, a name or SMILES, numbered structures from a file, or compounds from an SD file using the buttons below.')));
+    // (a library that couldn't be read isn't an empty one: the line above the list says why)
+    if (!data.compounds.length && this.lib.problem) rows.push(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds to show.' })));
+    else if (!data.compounds.length) rows.push(el('tr', {}, withInfo(el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds yet.' }), 'Add selected structures, a name or SMILES, numbered structures from a file, or compounds from an SD file using the buttons below.')));
     else if (!list.length) rows.push(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No compound matches.' })));
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });

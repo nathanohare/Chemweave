@@ -8744,6 +8744,8 @@ function useLibrary(): Promise<Library> {
     if (!choice) library.place = placeOnceChosen(keepStore());
     else if (choice.folder) library.place = folderPlace(choice.folder);
     await library.load();
+    // (said here too: the places that only offer its references or compounds have no line for it, and would seem to say it is empty)
+    if (library.problem) flash(library.problem, 9000);
     return library;
   })());
 }

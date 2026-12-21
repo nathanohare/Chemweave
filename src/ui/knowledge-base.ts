@@ -394,11 +394,14 @@ export class KnowledgeBaseWindow {
     }
     try {
       const text = await this.host.readImported();
-      if (!text) return;
+      if (!text?.trim()) return;
       const got = JSON.parse(text) as KbTable[];
-      if (!Array.isArray(got)) return;
+      if (!Array.isArray(got)) throw new Error('not a list of tables');
       for (const t of got) if (t && typeof t.id === 'string' && Array.isArray(t.rows) && Array.isArray(t.columns)) this.tables.push({ ...t, personal: true });
-    } catch { /* a damaged file: start without imported tables */ }
+    } catch {
+      // (tables are kept but can't be read, or are damaged: said, so they don't seem never to have been imported)
+      this.host.flash('The tables you imported could not be read, so they aren\'t shown. The file they are kept in was left as it is.', 9000);
+    }
   }
 
   /**

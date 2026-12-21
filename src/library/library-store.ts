@@ -228,11 +228,23 @@ export class Library {
   /** The library as it is now (load() first). */
   get now(): LibraryData { return this.data; }
 
+  /**
+   * The library in its place now: an empty one when there is no file yet or it is blank. A file that
+   * is there but is damaged, isn't a library or is from a newer version throws, saying which: it is
+   * never taken for an empty library.
+   */
+  private async readThere(): Promise<LibraryData> {
+    const text = await this.place.read();
+    const problem = text?.trim() ? libraryTextProblem(text) : null;
+    if (problem) throw new Error(problem);
+    return parseLibrary(text);
+  }
+
   /** Read it from its place, once (later calls wait for the same read). */
   load(): Promise<void> {
     return (this.loading ??= (async () => {
       try {
-        this.data = parseLibrary(await this.place.read());
+        this.data = await this.readThere();
       } catch (e) {
         this.problem = `Your library could not be read: ${e instanceof Error ? e.message : String(e)}`;
       }
@@ -244,7 +256,7 @@ export class Library {
   async reload(): Promise<void> {
     await this.load();
     try {
-      const there = parseLibrary(await this.place.read());
+      const there = await this.readThere();
       this.data = mergeLibraries(there, this.data);
       this.problem = '';
     } catch (e) {
@@ -268,8 +280,9 @@ export class Library {
     await this.flush();
     await this.load();
     // (a library that couldn't be read is read again first: moved as it is, it would be an empty one,
-    // merged into the new place, and the one that couldn't be read left behind)
-    if (/^Your library could not be read/.test(this.problem)) {
+    // merged into the new place, and the one that couldn't be read left behind;
+    // a save that failed since, whose message took the read's place, may hide just that)
+    if (this.problem) {
       await this.reload();
       if (/^Your library could not be read/.test(this.problem)) throw new Error(`Your library was not moved, because it could not be read where it is kept now (${this.problem.replace(/^Your library could not be read: /, '').replace(/\.$/, '')}). It is still kept there.`);
     }
