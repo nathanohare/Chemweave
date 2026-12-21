@@ -13,7 +13,7 @@ import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, 
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
+import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isCarbonylLabel, CARBONYL_LIGAND, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
@@ -1299,6 +1299,14 @@ class CdxmlWriter {
       // left out for a ChemDraw label that gave none, whose hydrogens are the valence rule's)
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
       else n.setAttribute('NumHydrogens', String(toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0)));
+      return;
+    }
+    // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile
+    // writer has it: as C=O with a dative bond out, a reader's valence rule makes it formaldehyde)
+    if (!a.group && !ext && donations.size && isCarbonylLabel(label)) {
+      n.removeAttribute('Element');
+      n.setAttribute('NodeType', 'Fragment');
+      n.insertBefore(this.innerFragment(a, CARBONYL_LIGAND, donations), n.firstChild);
       return;
     }
     n.removeAttribute('Element');
