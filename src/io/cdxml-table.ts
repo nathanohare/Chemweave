@@ -228,7 +228,7 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
     if (rows[r]?.[c]) rows[r][c] = { ...rows[r][c], noFill: true };
   }
   if (typeof tag.style === 'string' && tag.style) out.style = tag.style;
-  if (out.style && tag.styleColor) out.styleColor = tag.styleColor;
+  if (tag.styleColor) out.styleColor = tag.styleColor;
   if (tag.look && typeof tag.look === 'object') {
     const look: NonNullable<TableData['look']> = {};
     for (const [k, v] of Object.entries(tag.look)) if (typeof v === 'boolean') (look as Record<string, boolean>)[k] = v;
