@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Doc, type Shape } from '../src/model';
 import { drawingSvg } from '../src/io/clipboard';
-import { writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { addSubtotals, removeSubtotals } from '../src/sheet/outline';
 import { parseRange } from '../src/sheet/refs';
 import { CellError } from '../src/sheet/values';
@@ -66,11 +66,15 @@ describe('subtotal rows labeled in another language', () => {
     ['Toluene', '4'], ['Toluene Ergebnis', '=SUBTOTAL(9,B5:B5)'],
     ['Gesamtergebnis', '=SUBTOTAL(9,B2:B5)'],
   ];
+  /** The outline Excel makes with them: the data two levels deep, the groups' totals one, the Grand Total none. */
+  const outline = (wb: Workbook, levels: number[]) => wb.edit('outline', () => levels.forEach((l, i) => wb.sheet.setRowLevel(i + 1, l)));
+  const LEVELS = [2, 2, 1, 2, 1, 0];
   const plain = [['Solvent', 'Volume'], ['Water', '1'], ['Water', '2'], ['Toluene', '4']];
 
   it('go with Remove All', () => {
     const wb = new Workbook();
     fill(wb, german);
+    outline(wb, LEVELS);
     wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B7')));
     expect(inputs(wb, 5, 2)).toEqual([...plain, ['', '']]);
   });
@@ -78,6 +82,7 @@ describe('subtotal rows labeled in another language', () => {
   it('go with Remove All when they are above their rows', () => {
     const wb = new Workbook();
     fill(wb, [['Solvent', 'Volume'], ['Gesamtergebnis', '=SUBTOTAL(9,B4:B7)'], ['Water Ergebnis', '=SUBTOTAL(9,B4:B5)'], ['Water', '1'], ['Water', '2'], ['Toluene Ergebnis', '=SUBTOTAL(9,B7)'], ['Toluene', '4']]);
+    outline(wb, [0, 1, 2, 2, 1, 2]);
     wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B7')));
     expect(inputs(wb, 5, 2)).toEqual([...plain, ['', '']]);
   });
@@ -85,6 +90,7 @@ describe('subtotal rows labeled in another language', () => {
   it('are replaced by Subtotal, not joined by a second set', () => {
     const wb = new Workbook();
     fill(wb, german);
+    outline(wb, LEVELS);
     wb.edit('Subtotal', () => { expect(typeof addSubtotals(wb.sheet, R('A1:B7'), { by: 0, fn: 9, cols: [1], replace: true })).toBe('object'); });
     expect(inputs(wb, 8, 1).flat()).toEqual(['Solvent', 'Water', 'Water', 'Water Total', 'Toluene', 'Toluene Total', 'Grand Total', '']);
     expect(wb.sheet.value(6, 1)).toBe(7);
@@ -102,8 +108,29 @@ describe('subtotal rows labeled in another language', () => {
   ])('are not taken for a row of data with a SUBTOTAL in it: %s', (_what, row) => {
     const wb = new Workbook();
     fill(wb, [['Solvent', 'Volume', 'Mass'], ['Water', '1', '1'], ['Water', '2', '2'], row]);
+    outline(wb, [1, 1, 0]);
     wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:C4')));
     expect(inputs(wb, 4, 3)[3]).toEqual(row.map((v) => v ?? ''));
+  });
+
+  it.each([
+    ['its rows are not grouped under it', [0, 0, 0], null],
+    ['something stands beside the table in its row', [1, 1, 0], 'Keep this row'],
+  ])('are not taken for a total typed by hand: %s', (_what, levels, beside) => {
+    const wb = new Workbook();
+    fill(wb, [['Solvent', 'Volume'], ['Water', '1'], ['Water', '2'], ['Sum so far', '=SUBTOTAL(9,B2:B3)', null, null, beside]]);
+    outline(wb, levels);
+    wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B4')));
+    expect(inputs(wb, 4, 2)[3]).toEqual(['Sum so far', '=SUBTOTAL(9,B2:B3)']);
+  });
+
+  it('go with Remove All after the book is saved as .xlsx and opened again', async () => {
+    const wb = new Workbook();
+    fill(wb, german);
+    outline(wb, LEVELS);
+    const again = (await readXlsx(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => null }))).book;
+    again.edit('Remove All', () => removeSubtotals(again.sheet, R('A1:B7')));
+    expect(inputs(again, 5, 2)).toEqual([...plain, ['', '']]);
   });
 });
 

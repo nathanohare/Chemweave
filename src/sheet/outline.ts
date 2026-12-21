@@ -261,7 +261,9 @@ const SUBTOTAL_BLOCK = /^=\s*SUBTOTAL\s*\(\s*\d{1,3}\s*,\s*\$?([A-Z]{1,3})\$?(\d
  * Whether a row is laid out as Subtotal lays one out, for a file whose labels are in another language
  * ("Wasser Ergebnis"): one text label, SUBTOTAL formulas that each add up the rows right above or
  * right below in their own column (only other SUBTOTAL rows between: Excel's Grand Total leaves
- * out the last group's), and nothing else.
+ * out the last group's), nothing else in the whole row, and those rows grouped under it in the
+ * outline, as Subtotal always leaves them: a total typed by hand looks the same but for that, and
+ * these rows are deleted.
  */
 const laidOutAsSubtotal = (s: Sheet, r: number, R: Range): boolean => {
   let labels = 0, sums = 0;
@@ -271,11 +273,13 @@ const laidOutAsSubtotal = (s: Sheet, r: number, R: Range): boolean => {
     for (let i = from; i <= to; i++) if (!SUBTOTAL_START.test(s.cell(i, c)?.input ?? '')) return false;
     return true;
   };
-  for (let c = R.c1; c <= R.c2; c++) {
+  const level = (i: number) => s.rowLevels.get(i) ?? 0;
+  for (let c = 0, last = Math.max(R.c2, s.lastCol); c <= last; c++) {
     const cell = s.cell(r, c);
     if (cell?.structure) return false;
     const text = cell?.input;
     if (!text) continue;
+    if (c < R.c1 || c > R.c2) return false;
     if (!text.startsWith('=')) {
       if (++labels > 1 || typeof readTyped(text).value !== 'string') return false;
       continue;
@@ -285,7 +289,7 @@ const laidOutAsSubtotal = (s: Sheet, r: number, R: Range): boolean => {
     const col = colName(c), a = Number(m[2]) - 1, b = m[4] ? Number(m[4]) - 1 : a;
     if (m[1].toUpperCase() !== col || (m[3] ?? m[1]).toUpperCase() !== col) return false;
     const top = Math.min(a, b), bottom = Math.max(a, b);
-    if (top <= R.r1) return false;
+    if (top <= R.r1 || level(top) <= level(r) || level(bottom) <= level(r)) return false;
     if (!(bottom < r && onlySums(c, bottom + 1, r - 1)) && !(top > r && onlySums(c, r + 1, top - 1))) return false;
     sums++;
   }
