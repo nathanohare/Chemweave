@@ -73,6 +73,10 @@ export interface ReadStats {
   elementLists?: number;
   /** The abbreviations whose group has stereochemistry (stereoAbbreviationNote): a paste says so too. */
   stereoAbbreviations?: string[];
+  /** The abbreviations whose stereochemistry in an inner fragment is lost (lostStereoAbbreviationNote): a paste says so too. */
+  lostStereoAbbreviations?: string[];
+  /** The file's abbreviations kept for a group other than the person's own of that name (keptAbbreviationNote): a paste says so too. */
+  keptAbbreviations?: string[];
   parseMs: number;
   buildMs: number;
 }
@@ -253,6 +257,16 @@ const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read
  */
 export function stereoAbbreviationNote(name: string, from: 'file' | 'copy'): string {
   return `The abbreviation “${name}” in this ${from} has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`;
+}
+
+/** What opening a file, or pasting a copy, says of an abbreviation held as an inner fragment whose stereochemistry is lost. */
+export function lostStereoAbbreviationNote(name: string, from: 'file' | 'copy'): string {
+  return `The abbreviation “${name}” in this ${from} has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`;
+}
+
+/** What opening a file, or pasting a copy, says of an abbreviation whose group differs from the person's own of that name. */
+export function keptAbbreviationNote(name: string, from: 'file' | 'copy'): string {
+  return `This ${from} uses “${name}” for a different group from your abbreviation “${name}”. The ${from}'s labels keep the ${from}'s group; “${name}” typed as a label is still yours.`;
 }
 
 /**
@@ -1944,8 +1958,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (elementLists + unlabelledLists) stats.elementLists = elementLists + unlabelledLists;
     for (const k of stereoNicknames) (stats.notes ??= []).push(stereoAbbreviationNote(k, 'file'));
     if (stereoNicknames.size) stats.stereoAbbreviations = [...stereoNicknames];
-    for (const k of lostStereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
-    for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
+    for (const k of lostStereoNicknames) (stats.notes ??= []).push(lostStereoAbbreviationNote(k, 'file'));
+    if (lostStereoNicknames.size) stats.lostStereoAbbreviations = [...lostStereoNicknames];
+    for (const k of keptNicknames) (stats.notes ??= []).push(keptAbbreviationNote(k, 'file'));
+    if (keptNicknames.size) stats.keptAbbreviations = [...keptNicknames];
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
       const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id) - radicalElectrons(atom.radical), atom.charge, atom.radical);

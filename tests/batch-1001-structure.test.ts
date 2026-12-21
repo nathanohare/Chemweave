@@ -53,6 +53,12 @@ describe('charged and deuterated chain labels (from #999)', () => {
     expect(dOn('C3D7', 1)).toEqual([2, 2, 3]);
     expect(labelOverValent('OC2D5', 1)).toEqual([]);
   });
+  it('does not read a ring or an unsaturated group written with D (C6D5, C6D6, C3D5) as a chain with room left', () => {
+    // pentadeuteriophenyl C6D5 and benzene-d6 C6D6 are rings (IUPAC 2013 Recommendations, P-82);
+    // as a chain of six carbons they would have 13 and 14 places, not 5 and 6: the label is still
+    // marked, as it was, not read quietly as a hexyl with hydrogens missing
+    for (const l of ['C6D5', 'C6D6', 'C3D5', 'C6D11']) expect(labelOverValent(l, 1), l).not.toEqual([]);
+  });
 });
 
 describe('a charge typed in a ligand label is counted as a drawn one (from #999)', () => {
@@ -66,6 +72,17 @@ describe('a charge typed in a ligand label is counted as a drawn one (from #999)
       const { doc, m } = complex(25, [['O', 2, 8], ['O', 2, 8], ['O', 2, 8], [typed, 1, 8]]);
       const c = countElectrons(doc, m)[0];
       expect([c.oxidation, c.charge, c.x, c.electrons], typed).toEqual([7, -1, want.x, want.electrons]);
+    }
+  });
+  it('reads N− typed as text as the label N with the charge drawn, with no hydrogen', () => {
+    // (no source needed: the same atom two ways) a label N says the atom has no hydrogens, typed
+    // with its charge or drawn with it alike; an unlabelled N⁻ has the hydrogen its valence gives, NH⁻
+    const drawn = complex(46, [['Cl', 1, 17], ['Cl', 1, 17], ['N', 1, 7, -1]]);
+    const want = countElectrons(drawn.doc, drawn.m)[0];
+    for (const typed of ['N-', 'N−']) {
+      const { doc, m } = complex(46, [['Cl', 1, 17], ['Cl', 1, 17], [typed, 1, 7]]);
+      const c = countElectrons(doc, m)[0];
+      expect([c.oxidation, c.charge, c.x, c.electrons], typed).toEqual([want.oxidation, want.charge, want.x, want.electrons]);
     }
   });
 });
@@ -84,12 +101,25 @@ describe('metal labels with anions and ligands written out (from #994 and #1004)
       expect([c.ligands.length, c.x, c.oxidation], label).toEqual([1, x, ox]);
     }
   });
+  it('reads a hydrogen oxoanion or a written-out triflate after a metal as one anion, not a hydride beside it', () => {
+    // hydrogen sulfate HSO4−, hydrogen carbonate HCO3− and dihydrogen phosphate H2PO4− are one X,
+    // hydrogen phosphate HPO4²− two, triflate CF3SO3− one (IUPAC Nomenclature of Inorganic
+    // Chemistry, 2005, IR-8 and Table IX): Pd(I), Pd(I), Pd(I), Pd(II) and Pd(I)
+    for (const [label, x, ox] of [['PdHSO4', 1, 1], ['PdSO4H', 1, 1], ['PdHCO3', 1, 1], ['PdCO3H', 1, 1], ['PdH2PO4', 1, 1], ['PdPO4H2', 1, 1], ['PdHPO4', 2, 2], ['PdOSO2CF3', 1, 1], ['Pd(HSO4)2', 2, 2]] as const) {
+      const c = alone(label);
+      expect([c.ligands.length, c.x, c.oxidation], label).toEqual([1, x, ox]);
+    }
+  });
   it('gives PdCl2(NCMe)2 and Cu(HMPA) their ligands\' formulas', () => {
     // acetonitrile C2H3N (PubChem CID 6342) and hexamethylphosphoramide C6H18N3OP (PubChem CID 12679),
     // each a neutral ligand keeping all its hydrogens, as PdCl2(MeCN)2 does
     expect(labelTip('PdCl2(NCMe)2', [1])?.formula).toBe('C4H6Cl2N2Pd');
     expect(labelTip('PdCl2(NCCH3)2', [1])?.formula).toBe('C4H6Cl2N2Pd');
     expect(labelTip('Cu(HMPA)', [1])?.formula).toBe('C6H18CuN3OP');
+    // (NCMe3) is a tert-butylimido, N–C(CH3)3, not acetonitrile: W(NCMe3)2 reads as W(NtBu)2 does
+    // (tert-butyl, C(CH3)3: IUPAC 2013 Recommendations, P-29.6), with no C≡N
+    expect(labelTip('W(NCMe3)2', [0])?.formula).toBe(labelTip('W(NtBu)2', [0])?.formula);
+    expect(labelGraph('W(NCMe3)2', 0)!.bonds.some((b) => b.order === 3)).toBe(false);
     // (HMPA gives the metal a lone pair: an L ligand, as DMSO and DMF are)
     expect([alone('CuI(HMPA)').l, alone('CuI(HMPA)').oxidation]).toEqual([1, 1]);
   });
@@ -105,6 +135,14 @@ describe('a generic metal written with ligands says why it is not counted (from 
     expect(notes[0]).toContain('MCl2');
     expect(electronsHtml([], notes)).toContain('Electron count');
     expect(electronsHtml([], [])).toBe('');
+  });
+  it('gives no note for organic labels that start with M', () => {
+    // MOM ether (methoxymethyl), MEM ether (2-methoxyethoxymethyl), mCPBA (3-chloroperbenzoic
+    // acid), MTBE (methyl tert-butyl ether), molecular sieves (MS): no metal in any (Greene's
+    // Protective Groups in Organic Synthesis, 5th ed., 2014; IUPAC Gold Book)
+    const doc = new Doc();
+    const ids = doc.edit('m', () => ['MOMO', 'MEMO', 'MOMCl', 'MCPBA', 'MTBE', 'MS', 'MMTr', 'MIDA'].map((label, i) => doc.addAtom(40 * i, 0, 6, { label }).id));
+    expect(genericMetalNotes(doc, ids)).toEqual([]);
   });
 });
 
@@ -162,6 +200,13 @@ describe('CXSMILES fields a drawing has no place for are all named (from #1089)'
     expect(cxSmilesLeftOut('(0,0,;1,0,),$R1;;$,^1:0,&1:1,2,o2:3,4,wU:1.0,c:2')).toEqual([]);
     expect(cxSmilesLeftOut('Sg:n:1,2::ht,LN:1:1.3')).toEqual(['S-groups (polymer brackets, data)', 'link nodes']);
   });
+  it('reads a comma inside a field\'s value as part of that value, not a field of its own', () => {
+    // (no source needed: CXSMILES field syntax) an atom property and a data S-group whose values hold commas
+    expect(cxSmilesLeftOut('atomProp:0.note.a,b')).toEqual(['atom properties']);
+    expect(cxSmilesLeftOut('SgD::note:hello, world')).not.toContainEqual(expect.stringMatching(/^fields/));
+    // (a long unknown name is shortened in the note)
+    expect(cxSmilesLeftOut(`${'q'.repeat(60)}:1`)).toEqual([`fields ${'q'.repeat(20)}…`]);
+  });
 });
 
 describe('pasting a copy with a stereo abbreviation says what opening it says (from #994)', () => {
@@ -174,6 +219,26 @@ describe('pasting a copy with a stereo abbreviation says what opening it says (f
     expect((readCdxml(text).stats.notes ?? []).join(' ')).toMatch(/“Xq” in this file has stereochemistry/);
     const note = pastedElementListNote(cdxmlDrawing(text));
     expect(note).toMatch(/“Xq” in this copy has stereochemistry/);
+  });
+  it('notes an abbreviation whose inner fragment has stereochemistry on paste, as on opening the file', () => {
+    // (no source needed: the note a paste gives) a ChemDraw-style abbreviation node holding its
+    // group as an inner fragment, with an R descriptor on one of its atoms (CDX SDK,
+    // Atom_CIPStereochemistry), built here by hand
+    const text = '<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><fragment id="10"><n id="11" p="10 10"/>'
+      + '<n id="12" p="24 10" NodeType="Nickname"><fragment id="20"><n id="21" p="24 10" AS="R"/><n id="22" p="34 10"/><n id="24" p="24 20" Element="8"/><b id="23" B="21" E="22"/><b id="25" B="21" E="24"/></fragment>'
+      + '<t p="20 14"><s font="3" size="10" face="96">Xq</s></t></n><b id="13" B="11" E="12"/></fragment></page></CDXML>';
+    expect((readCdxml(text).stats.notes ?? []).join(' ')).toMatch(/“Xq” in this file has stereochemistry in its group, which isn't kept/);
+    expect(pastedElementListNote(cdxmlDrawing(text))).toMatch(/“Xq” in this copy has stereochemistry in its group, which isn't kept/);
+  });
+  it('notes on paste a copy abbreviation kept for another group than the person\'s own of that name', () => {
+    // (no source needed: the note a paste gives) the copy's Xq is an ethyl, the person's own a propyl
+    const doc = new Doc();
+    doc.edit('Build', () => { const c = doc.addAtom(0, 0, 17), l = doc.addAtom(20, 0, 6, { label: 'Xq', group: 'CC' }); doc.addBond(c.id, l.id, 1); });
+    const text = writeCdxml(doc);
+    addNicknames({ Xq: 'CCC' });
+    try {
+      expect(pastedElementListNote(cdxmlDrawing(text))).toMatch(/This copy uses “Xq” for a different group from your abbreviation “Xq”/);
+    } finally { removeNickname('Xq'); }
   });
 });
 

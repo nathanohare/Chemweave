@@ -27,7 +27,7 @@ import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, 
 import { withoutBook } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
-import { readCdxml, stereoAbbreviationNote } from './cdxml';
+import { keptAbbreviationNote, lostStereoAbbreviationNote, readCdxml, stereoAbbreviationNote } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { cdxmlToCdx, cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject } from './ole-object';
@@ -391,11 +391,20 @@ const elementListsOf = new WeakMap<Doc, number>();
 export function cdxmlDrawing(text: string): Doc {
   const r = readCdxml(text);
   if (r.stats.elementLists) elementListsOf.set(r.doc, r.stats.elementLists);
-  if (r.stats.stereoAbbreviations?.length) stereoAbbreviationsOf.set(r.doc, r.stats.stereoAbbreviations);
+  const notes = [
+    ...(r.stats.stereoAbbreviations ?? []).map((k) => stereoAbbreviationNote(k, 'copy')),
+    ...(r.stats.lostStereoAbbreviations ?? []).map((k) => lostStereoAbbreviationNote(k, 'copy')),
+    ...(r.stats.keptAbbreviations ?? []).map((k) => keptAbbreviationNote(k, 'copy')),
+  ];
+  if (notes.length) abbreviationNotesOf.set(r.doc, notes);
   return r.doc;
 }
-/** The abbreviations with stereochemistry in their group that the ChemDraw copy a drawing was read from had (cdxml.ts ReadStats.stereoAbbreviations). */
-const stereoAbbreviationsOf = new WeakMap<Doc, string[]>();
+/**
+ * What the ChemDraw copy a drawing was read from says of its abbreviations, as opening the file
+ * does: groups with stereochemistry, kept (cdxml.ts ReadStats.stereoAbbreviations) or lost
+ * (lostStereoAbbreviations), and groups other than the person's own of that name (keptAbbreviations).
+ */
+const abbreviationNotesOf = new WeakMap<Doc, string[]>();
 /**
  * How many element lists ([C,N]) the ChemDraw copy this pasted drawing was read from had (0 for one
  * that had none, or wasn't read from a ChemDraw copy). A drawing can't hold one: a paste that needs
@@ -405,13 +414,14 @@ const stereoAbbreviationsOf = new WeakMap<Doc, string[]>();
 export const pastedElementLists = (d: Doc): number => elementListsOf.get(d) ?? 0;
 /**
  * What a paste says about the ChemDraw copy `d` was read from, as opening the file says it ('' none):
- * its element lists, and its abbreviations with stereochemistry in their group, which only CDXML
- * keeps while they stay labels (stereoAbbreviationNote).
+ * its element lists, its abbreviations with stereochemistry in their group, which only CDXML
+ * keeps while they stay labels (stereoAbbreviationNote) or which an inner fragment loses, and its
+ * abbreviations kept for another group than the person's own of that name.
  */
 export function pastedElementListNote(d: Doc): string {
   const told = queryNotes({ queryElementLists: pastedElementLists(d) });
   const lists = told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
-  return [lists, ...(stereoAbbreviationsOf.get(d) ?? []).map((k) => stereoAbbreviationNote(k, 'copy'))].filter(Boolean).join(' ');
+  return [lists, ...(abbreviationNotesOf.get(d) ?? [])].filter(Boolean).join(' ');
 }
 
 /**

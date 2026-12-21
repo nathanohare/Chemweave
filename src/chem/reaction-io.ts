@@ -99,11 +99,12 @@ export function cxSmilesLeftOut(extras: string): string[] {
   if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
   if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
   if (/\$_AV:/.test(extras)) out.push('atom values');
-  // (each field's name: the text before its first colon, a field starting at a comma or a space
-  // outside brackets and $…$; a piece starting with a digit goes on the field before, Sg:n:1,2::ht)
+  // (each field's name: the text before its first colon, a field starting at a comma outside
+  // brackets and $…$; a piece without a name and a colon goes on the field before, as the 1,2 of
+  // Sg:n:1,2::ht or a comma in a value, atomProp:0.note.a,b or SgD::note:hello, world)
   const names = new Set<string>();
   let depth = 0, inLabel = false, start = 0;
-  const take = (end: number) => { const f = extras.slice(start, end).trim(); const n = /^[^:]*/.exec(f)![0]; if (f && !/^[\d(]/.test(f) && !f.startsWith('$')) names.add(n); };
+  const take = (end: number) => { const n = /^\s*([A-Za-z&^][\w&^]*):/.exec(extras.slice(start, end))?.[1]; if (n) names.add(n); };
   for (let i = 0; i < extras.length; i++) {
     const c = extras[i];
     if (c === '$') inLabel = !inLabel;
@@ -115,7 +116,9 @@ export function cxSmilesLeftOut(extras: string): string[] {
   if (names.has('atomProp')) out.push('atom properties');
   // (a field the chemistry engine's CXSMILES reader doesn't know is left out too: named, so it is seen)
   const unread = [...names].filter((n) => !CX_KNOWN.test(n));
-  if (unread.length) out.push(`fields ${unread.slice(0, 3).join(', ')}${unread.length > 3 ? ' and more' : ''}`);
+  // (a long name shortened, so a pasted text can't fill the note)
+  const shown = (n: string) => n.length > 20 ? `${n.slice(0, 20)}…` : n;
+  if (unread.length) out.push(`fields ${unread.slice(0, 3).map(shown).join(', ')}${unread.length > 3 ? ' and more' : ''}`);
   return out;
 }
 

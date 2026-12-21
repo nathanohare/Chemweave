@@ -1963,6 +1963,11 @@ class LabelBuilder {
       // (a bond written out before this atom: CH=CH2)
       const order = this.nextOrder || 1;
       this.nextOrder = 0;
+      // (the room each atom of a chain just written, C2 of C2D5, has for deuteriums, ends first)
+      const q = t.charge ? signedCharge(t.charge) : 0;
+      const dRooms = z === 1 && n > 1 && chain.length > 1 && b === chain[chain.length - 1] && order === 1
+        ? chain.map((at, r) => Math.max(0, (maxValence(this.g.atoms[at].z, r === chain.length - 1 && q ? q : this.g.atoms[at].charge) ?? 4) - this.used(at) - (r === chain.length - 1 && more ? 1 : 0)))
+        : null;
       // (not S=S for SSMe, a disulfide)
       if (order === 1 && (z === 8 || z === 16) && b >= 0 && !this.heads.has(b) && !this.g.atoms[b].dummy && this.g.atoms[b].z !== 1 && !(z === 16 && this.g.atoms[b].z === 16)) {
         // C=O and S(=O)2 written as CO, SO2: as many double-bonded O as the atom has room for,
@@ -1976,17 +1981,14 @@ class LabelBuilder {
           for (let r = oxo; r < n; r++) { last = this.add(z, { ...extra }); this.bond(b, last); run.push(last); }
           this.backbone = last;
         } else for (let r = oxo; r < n; r++) { last = this.add(z, { ...extra }); this.bond(this.backbone, last); this.backbone = last; }
-      } else if (z === 1 && n > 1 && chain.length > 1 && b === chain[chain.length - 1] && order === 1) {
+      } else if (dRooms && dRooms.reduce((x, y) => x + y, 0) === n) {
         // C2D5: the deuteriums shared out along the chain, ends first, as C2H5's hydrogens are
-        // (CD2CD3, not five D on the last carbon), any left over on the last atom
-        let left = n;
-        const q = t.charge ? signedCharge(t.charge) : 0;
-        for (let r = chain.length - 1; r >= 0 && left > 0; r--) {
-          const at = chain[r];
-          const room = Math.max(0, (maxValence(this.g.atoms[at].z, r === chain.length - 1 && q ? q : this.g.atoms[at].charge) ?? 4) - this.used(at) - (r === chain.length - 1 && more ? 1 : 0));
-          for (let h = Math.min(room, left); h > 0; h--, left--) { last = this.add(z, { ...extra }); this.bond(at, last); }
+        // (CD2CD3, not five D on the last carbon); only where they fill the saturated chain, so
+        // a ring or an unsaturated group (C6D5, C6D6, C3D5) isn't read as a chain with room left,
+        // and stays marked as the formula it is not
+        for (let r = chain.length - 1; r >= 0; r--) {
+          for (let h = dRooms[r]; h > 0; h--) { last = this.add(z, { ...extra }); this.bond(chain[r], last); }
         }
-        for (; left > 0; left--) { last = this.add(z, { ...extra }); this.bond(b, last); }
         last = b;
       } else if (oneBond(z) && n > 1) {
         // CF3, CCl3, CD3: each on the atom before (D5 on its own: just the atoms)
@@ -2663,9 +2665,10 @@ function formulaGroups(toks: Token[]): Token[] {
     }
     // (NCMe) or (NCCH3) in brackets: acetonitrile written from its N, the atom a metal holds, as in
     // PdCl2(NCMe)2 (one molecule, N≡C–CH3, as MeCN is), not an N–C chain with room left on the C
+    // (one Me only: (NCMe3)2 is a tert-butylimido, N–CMe3, not acetonitrile)
     const [o1, n1, c1, o2] = [toks[i], toks[i + 1], toks[i + 2], toks[i + 3]];
     const plainEl = (t: Token | undefined, sym: string, count = 1) => t?.kind === 'el' && t.text === sym && t.count <= count && !t.charge && !t.mass;
-    const me = o2?.kind === 'nick' && o2.text === 'Me' && !o2.charge ? 1 : plainEl(o2, 'C') && toks[i + 4]?.kind === 'el' && toks[i + 4].text === 'H' && toks[i + 4].count === 3 && !toks[i + 4].charge ? 2 : 0;
+    const me = o2?.kind === 'nick' && o2.text === 'Me' && o2.count <= 1 && !o2.charge ? 1 : plainEl(o2, 'C') && toks[i + 4]?.kind === 'el' && toks[i + 4].text === 'H' && toks[i + 4].count === 3 && !toks[i + 4].charge ? 2 : 0;
     const shut = me ? toks[i + 3 + me] : undefined;
     if (!done && me && o1.kind === 'other' && o1.text === '(' && plainEl(n1, 'N') && plainEl(c1, 'C') && shut?.kind === 'other' && shut.text === ')') {
       out.push(o1, { kind: 'nick', text: 'NCMe', count: 1, charge: '', ...(n1!.at !== undefined ? { at: n1!.at } : {}) });

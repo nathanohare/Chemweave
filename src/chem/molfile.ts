@@ -707,14 +707,14 @@ const metalZ = (a: { z: number; label?: string | null }): number => {
   return head && !head.dummy && isMetal(head.z) ? head.z : a.z;
 };
 
+/** The most atoms a group on a C=C is compared over for eitherDoubles' two-of-one-group test. */
+const MAX_TWIN = 200;
 /**
  * Which double bonds of a label's or text box's atoms are written "cis or trans" (3): a chain
  * C=C, C=N or N=N with something besides hydrogen on each end, not in a ring, not cumulated, and
  * without two of the same end group on one end (CH=CMe2). `outer` counts each atom's bonds to the
  * rest of the structure (none for a text box); the label's own bonds are added here.
  */
-/** The most atoms a group on a C=C is compared over for eitherDoubles' two-of-one-group test. */
-const MAX_TWIN = 200;
 function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
   const deg = [...outer];
   const doubles = g.atoms.map(() => 0);

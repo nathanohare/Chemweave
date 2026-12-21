@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
-import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ionCharge } from './species';
@@ -238,12 +238,17 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
  * acetate, PdOOH a hydroperoxide, PdSO4 a sulfate), not as its atoms one by one (O, CO, CH3), with
  * the X it gives: one for an acetate (CH3CO2⁻), trifluoroacetate, hydroperoxide (HOO⁻),
  * alkylperoxide or perchlorate (ClO4⁻); two for sulfate (SO4²⁻) and carbonate (CO3²⁻); three for
- * phosphate (PO4³⁻) (IUPAC Nomenclature of Inorganic Chemistry, 2005, Table IX). Their type can be
+ * phosphate (PO4³⁻) (IUPAC Nomenclature of Inorganic Chemistry, 2005, Table IX); one fewer for each
+ * hydrogen on them (HSO4⁻, H2PO4⁻; ibid.). Their type can be
  * set by hand, as for any ligand.
  */
 const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, {
   OCOCH3: 1, O2CCH3: 1, OOCCH3: 1, OCOMe: 1, O2CMe: 1, OOCMe: 1, OCOCF3: 1, O2CCF3: 1, OOCCF3: 1,
   OOH: 1, OOtBu: 1, OOMe: 1, ClO4: 1, SO4: 2, CO3: 2, PO4: 3,
+  // (with their hydrogens, written before or after: hydrogen sulfate HSO4⁻ and hydrogen carbonate
+  // HCO3⁻ one X, hydrogen phosphate HPO4²⁻ two, dihydrogen phosphate H2PO4⁻ one, not a hydride
+  // beside the anion; and triflate written out, OSO2CF3, CF3SO3⁻, one)
+  HSO4: 1, SO4H: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
 });
 
 /** The longest of SPELLED_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
@@ -475,6 +480,28 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>): MetalCoun
   return out;
 }
 
+/** Labels that read as M and a ligand but stand for something else: molecular sieves (MS). */
+const NOT_GENERIC_M: ReadonlySet<string> = new Set(['MS']);
+
+/**
+ * Whether one ligand name read off a generic metal's label (metalLabelParts) is a ligand: a known
+ * abbreviation, ligand or anion, a stand-in (X, L, Ln, R), or atoms none of them a metal, each with
+ * its count (CO, PPh3, OCH3).
+ */
+function readsAsLigand(name: string): boolean {
+  if (/^(?:X|L|Ln|R)$/.test(name) || SPELLED_ANIONS[name] !== undefined || LABEL_CLASS[name] || ligandByAbbr(name) || NICKNAMES[name] !== undefined) return true;
+  let rest = name;
+  while (rest) {
+    const known = knownGroupAt(rest);
+    if (known) { rest = rest.slice(known.length).replace(/^\d+/, ''); continue; }
+    const t = /^([A-Z][a-z]?)(\d*)/.exec(rest);
+    const z = t ? elementNumber(t[1]) : undefined;
+    if (!t || z === undefined || isMetal(z)) return false;
+    rest = rest.slice(t[0].length);
+  }
+  return true;
+}
+
 /**
  * Notes for the selected atoms whose label is a generic metal written with its ligands (MCl2,
  * M(PPh3)4, [M]Cl2): the count leaves them out, as M names no one metal, and the note says so and
@@ -485,10 +512,14 @@ export function genericMetalNotes(doc: Doc, atoms: Iterable<number>): string[] {
   for (const id of atoms) {
     const label = doc.atoms.get(id)?.label?.trim();
     if (!label || NICKNAMES[label] !== undefined) continue;
+    // (not a group that starts with M, MOM, MEM, MMTr, MPM, MTBE, MIDA, MVK (isMetalLabel), one
+    // whose name starts the label (MOMO, MOMCl), molecular sieves (MS) or the like)
+    if (!isMetalLabel(label) || nicknameAt(label) || NOT_GENERIC_M.has(label)) continue;
     const m = /^(?:\[M\]|M)(?![a-z])(.+)$/.exec(label);
-    // (read for its ligands as if a real metal stood there: only a label that is M and ligands)
+    // (read for its ligands as if a real metal stood there: only a label that is M and ligands,
+    // each an abbreviation or non-metal atoms, so MCPBA, with an "A", and MW, M and W, are none)
     const parts = m ? metalLabelParts('Pd' + m[1]) : null;
-    if (!parts?.ligands.length) continue;
+    if (!parts?.ligands.length || !parts.ligands.every(readsAsLigand)) continue;
     const note = `The label ${label} names no one metal (M), so its electrons aren't counted. Type the metal's symbol in its place to count them.`;
     if (!out.includes(note)) out.push(note);
   }
