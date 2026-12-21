@@ -9,11 +9,14 @@ export default async function printScreen({ page, shots, step }) {
   let n = 0;
   const shot = async (name) => { const path = join(shots, `${++n}-${name}.png`); await page.screenshot({ path }); step(path); };
   const screen = page.locator('dialog.print-screen');
-  const ready = () => page.waitForFunction(() => document.querySelector('dialog.print-screen .ps-frame') && !document.querySelector('dialog.print-screen .ps-status')?.textContent, null, { timeout: 60000 });
-  const choose = async (label, value) => {
-    await screen.locator('.ps-row', { hasText: label }).locator('select').first().selectOption(value);
-    await ready();
+  // the preview is drawn as a new frame each time, so a frame left from before is marked
+  const drawn = () => page.waitForFunction(() => document.querySelector('dialog.print-screen .ps-frame:not([data-before])'), null, { timeout: 60000 });
+  const redraw = async (change) => {
+    await page.evaluate(() => { document.querySelector('dialog.print-screen .ps-frame')?.setAttribute('data-before', ''); });
+    await change();
+    await drawn();
   };
+  const choose = (label, value) => screen.locator('.ps-row', { hasText: label }).locator('select').first().selectOption(value);
 
   await shot('drawing');
   await page.click('#btn-file');
@@ -21,15 +24,13 @@ export default async function printScreen({ page, shots, step }) {
   await shot('file-menu');
   await page.locator('#file-menu [data-cmd="print"]:visible').first().click();
   await screen.waitFor();
-  await ready();
+  await drawn();
   await shot('print');
-  await screen.getByText('Show Margins').click();
-  await screen.locator('.ps-bar select').selectOption('width');
-  await ready();
+  await redraw(() => screen.getByText('Show Margins').click());
+  await redraw(() => screen.locator('.ps-bar select').selectOption('width'));
   await shot('fit-width');
-  await choose('Orientation', { index: 1 });
-  await screen.locator('.ps-bar select').selectOption('page');
-  await ready();
+  await redraw(() => choose('Orientation', { label: 'Portrait Orientation' }));
+  await redraw(() => screen.locator('.ps-bar select').selectOption('page'));
   await shot('orientation');
   await screen.locator('.ps-back').click();
   await screen.waitFor({ state: 'detached' });
