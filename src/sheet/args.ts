@@ -56,12 +56,19 @@ export function extent(b: Block): { h: number; w: number } {
   };
 }
 
-/** Every row of a block, filled out to its full size (empty past the cells it holds). */
-export function rowsOf(a: Arg): Value[][] {
-  if (!isBlock(a)) return [[a]];
+/** The dimensions rowsOf will materialize, without allocating the rows. */
+export function rowSize(a: Arg): { h: number; w: number } {
+  if (!isBlock(a)) return { h: 1, w: 1 };
   let { h, w } = extent(a);
   // an explicit range far bigger than any array can be (A1:XFC100000) is read only where the sheet has cells
   if (h * w > MAX_ARRAY) { h = Math.max(1, a.block.length); w = maxOf(a.block.map((r) => r.length), 1); }
+  return { h, w };
+}
+
+/** Every row of a block, filled out to its full size (empty past the cells it holds). */
+export function rowsOf(a: Arg): Value[][] {
+  if (!isBlock(a)) return [[a]];
+  const { h, w } = rowSize(a);
   const out: Value[][] = [];
   for (let i = 0; i < h; i++) {
     const src = a.block[i];

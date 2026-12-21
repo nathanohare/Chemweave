@@ -87,6 +87,7 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
   if (!vars) return 'Solver takes at most 200 variable cells.';
   for (const k of vars) {
     if (s.formulas.has(k)) return `Variable cell ${cellName(rowOf(k), colOf(k))} holds a formula: variable cells must hold numbers (or be empty).`;
+    if (s.spillOwner.has(k)) return `Variable cell ${cellName(rowOf(k), colOf(k))} is part of a spilled array: variable cells must hold numbers (or be empty).`;
     const v = s.values.get(k);
     if (v !== undefined && v !== null && typeof v !== 'number') return `Variable cell ${cellName(rowOf(k), colOf(k))} holds text: variable cells must hold numbers (or be empty).`;
   }

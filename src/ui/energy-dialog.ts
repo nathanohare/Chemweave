@@ -44,6 +44,7 @@ import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { nameFromField } from './rich-names';
 import { ask } from './ask';
+import { typedChemistryText } from '../chem/text-molfile';
 import { bindSizeInputs } from './size-units';
 import { isCellBlock } from './paste-cells';
 
@@ -943,8 +944,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           ['Paste Structure', async () => { const key = keyOf(); const got = await structure!.paste(); if ('error' in got) note(got.error); else set(got, key); }],
           ['From Name or SMILES…', async () => {
             const key = keyOf();
-            const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES or CAS number for ${who}`, value: '' }], { ok: 'Draw', note: `A name, SMILES or CAS number for ${who}.` });
-            const text = typed?.text.trim();
+            const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES, CAS RN, or molfile for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }], { ok: 'Draw', note: `Enter a name, SMILES, or CAS RN for ${who}, or paste a molfile.` });
+            const text = typedChemistryText(typed?.text ?? '');
             if (!text) return;
             const got = await structure!.fromText(text);
             if ('error' in got) note(got.error); else set(got, key);

@@ -528,8 +528,10 @@ export function stereoSig(doc: Doc, atoms: Set<number>, older: boolean | 'v2' = 
     // flipped reads the same) and whether their wedges give the same face: one part for the centre,
     // as the whole of it. Every distance counts, so 1,4,7,10-tetrachlorocyclododecane's centres three
     // bonds apart tell ++−− from +−+− (review of PR #1083); a breadth-first walk from each centre,
-    // up to FAR_CENTRES bonds and only until every like centre is found, so a long wedged chain
-    // or polymer stays quick
+    // only until every like centre is found: through the whole structure when there are few marked
+    // centres (a large ring's marks far apart, 17 bonds or more), and up to FAR_CENTRES bonds when
+    // there are many, so a long wedged chain or polymer stays quick
+    const reach = marked.size <= FAR_CENTRES ? ids.length : FAR_CENTRES;
     for (const p of like.values()) {
       const seenAt: string[] = [];
       // (the sides of the first bonds the shortest paths to each atom leave by)
@@ -537,7 +539,7 @@ export function stereoSig(doc: Doc, atoms: Set<number>, older: boolean | 'v2' = 
       const dist = new Map<number, number>([[p.id, 0]]);
       let layer = [p.id];
       let left = marked.size - 1;
-      for (let d = 1; layer.length && d <= FAR_CENTRES && left > 0; d++) {
+      for (let d = 1; layer.length && d <= reach && left > 0; d++) {
         const next: number[] = [];
         for (const u of layer) {
           for (const x of nbrs(u)) {
@@ -871,6 +873,7 @@ export function attachFromTag(text: string | null): Attachment | undefined {
     if (Array.isArray(v.show)) out.show = v.show.filter((k) => KEYS.includes(k) || (typeof k === 'string' && /^calc:[\w-]{1,20}$/.test(k)));
     if (typeof v.adduct === 'string') out.adduct = v.adduct;
     if (v.keepText === true) out.keepText = true;
+    if (v.formulaFallback === true) out.formulaFallback = true;
     if ((v.align === 'left' || v.align === 'right') && (out.side === 'below' || out.side === 'above')) out.align = v.align;
     if (role === 'descriptors' && typeof v.sig === 'string' && v.sig) out.sig = v.sig;
     return out;

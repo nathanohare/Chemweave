@@ -391,6 +391,8 @@ export function readSdf(
   // taken for the titles on saving (a Name item), so that the item stays an item
   const named = recs.some((r) => r.title) || fields.some((f) => TITLE_HEAD.test(f));
   let failed = 0, wide = 0, flatLost = 0;
+  // (a sheet ends at row 1,048,576: the header row and then as many records as fit; the rest are said to be left out)
+  const tall = Math.max(0, recs.length - (MAX_ROWS - 1));
   // (atom lists and query bonds a drawing can't hold, said as opening a molfile says them)
   const query: QueryCounts = more.query ?? {};
   wb.build(() => {
@@ -404,6 +406,7 @@ export function readSdf(
     s.setColWidth(0, 160);
     recs.forEach((rec, i) => {
       const r = i + 1;
+      if (r >= MAX_ROWS) return;
       // (an SD file's record: a real file, so its crossed double bonds stay crossed)
       // (`drawn`: a 3-D record laid out flat by the engine, drawn in its place)
       const contents = molblockContents(drawn[i] ?? rec.molblock, st, { fromFile: true, query });
@@ -436,6 +439,7 @@ export function readSdf(
   if (flatLost) warnings.push(flattenNote(flatLost));
   for (const n of queryNotes(query)) warnings.push(`${n.charAt(0).toUpperCase()}${n.slice(1)}.`);
   if (truncated) warnings.push(truncatedNote(truncated));
+  if (tall) warnings.push(`This file has more records than the ${(MAX_ROWS - 1).toLocaleString('en-US')} rows below the header that a sheet holds. The last ${tall.toLocaleString('en-US')} record${tall > 1 ? 's were' : ' was'} not opened.`);
   if (wide) warnings.push(`${wide} data item column${wide > 1 ? 's' : ''} past column XFD, the end of the sheet, ${wide > 1 ? 'were' : 'was'} not opened.`);
   return { book: wb, warnings };
 }

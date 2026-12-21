@@ -133,17 +133,22 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<
   // right); a damaged file can point back at an entry already seen, which is read only once
   const seen = new Set<number>(root ? [entries.indexOf(root)] : []);
   const todo: [number, string][] = root ? [[root.child, '']] : [];
+  let folders = false, damaged = false;
   while (todo.length) {
     const [i, path] = todo.pop()!;
-    if (i >= entries.length || seen.has(i)) continue;
+    // (a link past the directory, other than "none", or back at an entry already seen, is damage)
+    if (i >= entries.length || seen.has(i)) { if (i !== 0xffffffff) damaged = true; continue; }
     seen.add(i);
     const e = entries[i];
+    // (a link to an entry that is neither a stream nor a folder, an unused one, is damage too; outside review of #1302)
+    if (e.type !== 1 && e.type !== 2) { damaged = true; continue; }
     todo.push([e.left, path], [e.right, path]);
     if (e.type === 2 && !out.has(path + e.name)) out.set(path + e.name, stream(e));
-    else if (e.type === 1 && want === 'all') todo.push([e.child, `${path}${e.name}/`]);
+    else if (e.type === 1) { folders = true; if (want === 'all') todo.push([e.child, `${path}${e.name}/`]); }
   }
-  // a tree too damaged to find any stream in (or no root at all): every stream, by name, as listed
-  if (!out.size) for (const e of entries) if (e.type === 2 && !out.has(e.name)) out.set(e.name, stream(e));
+  // a tree too damaged to find any stream in (or no root at all): every stream, by name, as listed;
+  // not a sound tree whose top folder holds only folders (a stream inside one isn't the file's own)
+  if (!out.size && (!folders || damaged)) for (const e of entries) if (e.type === 2 && !out.has(e.name)) out.set(e.name, stream(e));
   return out;
 }
 

@@ -22,12 +22,11 @@ import { bondHapto } from './hapto';
  * template keeps a ¹³C, a radical dot, a ring-fusion H mark or an &1 label).
  */
 export type TemplateAtom = [number, number, string, number?, string?, TemplateAtomMore?];
-/** An atom's isotope, radical, ring-fusion H mark (H-Dot or H-Dash) and enhanced stereo, kept in a template. */
-export interface TemplateAtomMore {
-  iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo;
-  /** A contracted label's group (Atom.group, SMILES), so the label means what it meant when saved, whatever the nickname table says then. */
-  grp?: string;
-}
+/**
+ * An atom's isotope, radical, ring-fusion H mark (H-Dot or H-Dash), enhanced stereo and, for a
+ * contracted label, the group it stands for (its SMILES, Atom.group), kept in a template.
+ */
+export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo; grp?: string }
 const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
 /** A template atom's extras as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
 function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo; group?: string } {
@@ -37,8 +36,8 @@ function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad
   return {
     ...(Number.isInteger(iso) && iso! > 0 ? { isotope: iso } : {}), ...(RADICALS.includes(rad as never) ? { radical: rad } : {}),
     ...(hd === 'dot' || hd === 'dash' ? { hDot: hd } : {}),
-    ...(typeof grp === 'string' && grp ? { group: grp } : {}),
     ...(esOk ? { enhStereo: es!.type === 'abs' ? { type: 'abs' as const } : { type: es!.type, ...(es!.group !== undefined ? { group: es!.group } : {}) } } : {}),
+    ...(typeof grp === 'string' && grp.trim() ? { group: grp } : {}),
   };
 }
 /** A template atom's enhanced stereo, when it is one Chemweave reads (a hand-edited settings file's other values are not). */
@@ -196,7 +195,8 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
     const more: TemplateAtomMore = {
       ...(a.isotope ? { iso: a.isotope } : {}), ...(a.radical ? { rad: a.radical } : {}),
       ...(a.hDot ? { hd: a.hDot } : {}), ...(a.enhStereo ? { es: { ...a.enhStereo } } : {}),
-      // (a contracted label's own group: placed, the label is read as it was, not through the nickname table of the day)
+      // (and a contracted label's group, so the label placed again still stands for it, not for
+      // whatever its text reads as)
       ...(a.label && a.group ? { grp: a.group } : {}),
     };
     const has = Object.keys(more).length > 0;
@@ -457,7 +457,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       ids.push(at[p === i ? q : p]!);
       return;
     }
-    const m = moreOf(more), hDot = placedHDot(more, pl.mirror);
+    const { group, ...m } = moreOf(more), hDot = placedHDot(more, pl.mirror);
     const es = m.enhStereo && m.enhStereo.type !== 'abs' ? { type: m.enhStereo.type, group: groupFor(m.enhStereo.type, m.enhStereo.group ?? 1) } : m.enhStereo;
     if (id !== undefined) {
       shared.add(id);
@@ -470,7 +470,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       if ((hDot && !own.hDot) || (es && !own.enhStereo)) sharedMarks.push([id, hDot && !own.hDot ? hDot : undefined, es && !own.enhStereo ? es : undefined]);
     } else {
       const z = elementNumber(el) ?? 6;
-      id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...m, ...(hDot ? { hDot } : {}), ...(es ? { enhStereo: es } : {}), ...(depth ? { depth: depth[i] } : {}) }).id;
+      id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label, ...(group ? { group } : {}) } : {}), ...m, ...(hDot ? { hDot } : {}), ...(es ? { enhStereo: es } : {}), ...(depth ? { depth: depth[i] } : {}) }).id;
     }
     used.add(id);
     ids.push(id);

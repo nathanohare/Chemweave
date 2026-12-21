@@ -33,6 +33,11 @@ import { DashboardView, type DashHost } from '../src/ui/dashboard-view';
 import { newDashboard, type TextTile } from '../src/sheet/dashboard';
 import type { ChemHost } from '../src/sheet/workbook';
 import { rig, stubBrowser } from './review-batch12-harness';
+import { newTable } from '../src/sheet/table-styles';
+import { rememberFile } from '../src/ui/sheet-query-ui';
+import type { Query } from '../src/sheet/query';
+import { changeWhileAwaiting } from './mid-await';
+import { tableHere } from '../src/sheet/can-run';
 
 const files = vi.hoisted(() => ({ next: [] as { name: string; bytes: Uint8Array }[] }));
 vi.mock('../src/io/files', async (orig) => ({
@@ -76,6 +81,213 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+// Batch 1377 (spreadsheet screens): one test for each fix, built here. (Each opens the app's
+// spreadsheet, which takes seconds on a busy machine: they get the time for it.)
+const SLOW = 30_000;
+
+it('draws no structures from names that moved while they were read', async () => {
+  const { wb, priv, flashes } = rig();
+  const s = wb.sheet;
+  wb.edit('Names', () => { s.setInput(0, 0, 'ethanol'); s.setInput(1, 0, 'benzene'); });
+  priv.view.select({ r1: 0, c1: 0, r2: 1, c2: 0 });
+  const result = await changeWhileAwaiting(async (pause) => {
+    priv.host.toStructure = async () => { await pause(); return { contents: sampleDrawing('Example'), notes: [] }; };
+    await priv.structureFromName();
+  }, () => { wb.edit('Sort', () => s.sort({ r1: 0, c1: 0, r2: 1, c2: 0 }, [{ col: 0, descending: false }])); });
+  expect(result.error).toBeUndefined();
+  // (the sort put benzene first: a structure read for ethanol must not go beside it)
+  expect(s.value(0, 0)).toBe('benzene');
+  expect(s.cell(0, 1)?.structure).toBeUndefined();
+  expect(s.cell(1, 1)?.structure).toBeUndefined();
+  expect(flashes.at(-1)).toMatch(/changed while they were being read/);
+}, SLOW);
+
+it('reads structures and calculated properties in a workbook query', async () => {
+  // PubChem CID 297, methane: SMILES C, molecular weight 16.04 g/mol.
+  const props = { smiles: 'C', mw: 16.04 } as MolProps;
+  const source = new Workbook();
+  source.chem = { structure: () => props, smiles: () => props };
+  source.build(() => {
+    source.sheet.setStructure(0, 0, sampleDrawing('Example'));
+    source.sheet.setInput(0, 1, '=MW(A1)');
+  });
+  const bytes = await writeXlsx(source, pictures);
+  const wb = new Workbook();
+  // (an engine whose answers come only once it is waited for, as the app's does)
+  let ready = false;
+  const answer = () => (ready ? props : new CellError('#BUSY!'));
+  wb.chem = { structure: answer, smiles: answer, settled: async () => { ready = true; } };
+  rememberFile(wb, 1, 'Data.xlsx', bytes);
+  const result = await runQuery({ id: 1, name: 'Data', source: { kind: 'workbook', file: 'Data.xlsx', item: 'sheet:Sheet1' }, steps: [], table: null }, wb);
+  expect(result.rows[0]).toEqual(['C', 16.04]);
+}, SLOW);
+
+it('draws no structures beside a name typed over while the names were read', async () => {
+  const { wb, priv, flashes } = rig();
+  const s = wb.sheet;
+  wb.edit('Names', () => { s.setInput(0, 0, 'ethanol'); s.setInput(1, 0, 'benzene'); });
+  priv.view.select({ r1: 0, c1: 0, r2: 1, c2: 0 });
+  const result = await changeWhileAwaiting(async (pause) => {
+    priv.host.toStructure = async () => { await pause(); return { contents: sampleDrawing('Example'), notes: [] }; };
+    await priv.structureFromName();
+  }, (n) => { if (n === 0) priv.view.editCell('benzene'); });
+  expect(result.error).toBeUndefined();
+  // (what was being typed in A1 went in: a structure read for ethanol must not go beside it)
+  expect(s.value(0, 0)).toBe('benzene');
+  expect(s.cell(0, 1)?.structure).toBeUndefined();
+  expect(flashes.at(-1)).toMatch(/changed while they were being read/);
+}, SLOW);
+
+it('works out only the sheets a workbook query reads, in the source\'s own drawing style', async () => {
+  // PubChem CID 297, methane: SMILES C, molecular weight 16.04 g/mol.
+  const props = { smiles: 'C', mw: 16.04 } as MolProps;
+  const source = new Workbook(['Data', 'Other']);
+  source.chem = { structure: () => props, smiles: () => props };
+  source.drawingStyle = { ...source.drawingStyle, name: 'Wide', bondLength: 30 };
+  source.build(() => {
+    source.sheets[0].setStructure(0, 0, sampleDrawing('Read'));
+    source.sheets[0].setInput(0, 1, '=Other!A1');
+    source.sheets[1].setInput(0, 0, 'from another sheet');
+    source.sheets[1].setStructure(1, 0, sampleDrawing('Also read'));
+    // (a third sheet nothing reads: its structure is not worked out)
+    source.addSheet('Unread').setStructure(0, 0, sampleDrawing('Not read'));
+  });
+  const bytes = await writeXlsx(source, pictures);
+  const wb = new Workbook();
+  const asked: { text: string; bond?: number }[] = [];
+  wb.chem = {
+    structure: (st: { contents: Contents }, style?: { bondLength: number }) => { asked.push({ text: st.contents.captions[0].runs[0].text, bond: style?.bondLength }); return props; },
+    smiles: () => props,
+  } as unknown as ChemHost;
+  rememberFile(wb, 1, 'Data.xlsx', bytes);
+  const result = await runQuery({ id: 1, name: 'Data', source: { kind: 'workbook', file: 'Data.xlsx', item: 'sheet:Data' }, steps: [], table: null }, wb);
+  expect(result.rows[0]).toEqual(['C', 'from another sheet']);
+  expect([...new Set(asked.map((a) => a.text))].sort()).toEqual(['Also read', 'Read']);
+  expect(asked.every((a) => a.bond === 30)).toBe(true);
+}, SLOW);
+
+it('lists a workbook\'s tables and sheets in the Navigator without working out its structures', async () => {
+  const { wb, priv } = rig();
+  const props = { smiles: 'C', mw: 16.04 } as MolProps;
+  const source = new Workbook(['Data', 'Other']);
+  source.chem = { structure: () => props, smiles: () => props };
+  source.build(() => { source.sheets[0].setStructure(0, 0, sampleDrawing('One')); source.sheets[1].setStructure(0, 0, sampleDrawing('Two')); });
+  let asked = 0;
+  wb.chem = { structure: () => { asked++; return props; }, smiles: () => props, settled: async () => {} };
+  files.next.push({ name: 'Data.xlsx', bytes: await writeXlsx(source, pictures) });
+  void (priv.queries as SheetQueries).fromWorkbook();
+  for (let i = 0; i < 50 && !ToolWindow.open; i++) await wait(20);
+  expect(ToolWindow.open).toBeTruthy();
+  expect(asked).toBe(0);
+}, SLOW);
+
+it('keeps the results of an earlier refresh from writing over a later one or a changed query', async () => {
+  const { wb, priv } = rig();
+  const q: Query = { id: 1, name: 'Data', source: { kind: 'text', file: 'Data.csv', delimiter: ',' }, steps: [], table: null };
+  wb.edit('Query', () => wb.setQueries([q]));
+  rememberFile(wb, 1, 'Data.csv', bytesOf('Value\n1\n'));
+  // two refreshes at once: the first one asked gives way to the second
+  const older = priv.queries.refresh(q);
+  const later = priv.queries.refresh(q);
+  expect(await older).toMatch(/refreshed again/);
+  expect(await later).toBeNull();
+  // the query's steps changed while its source was read
+  wb.edit('Reset', () => wb.setQueries([q]));
+  const changed = priv.queries.refresh(q);
+  wb.edit('Change', () => wb.setQueries([{ ...q, steps: [{ op: 'promoteHeaders' }] }]));
+  expect(await changed).toMatch(/changed/);
+  expect(wb.queries[0].refreshed).toBeUndefined();
+  // Refresh All: the same, for each query
+  const all = await priv.queries.readQueries();
+  wb.edit('Change', () => wb.setQueries([q]));
+  expect(wb.edit('Refresh All', () => all.write())).toHaveLength(1);
+  expect(wb.queries[0].refreshed).toBeUndefined();
+}, SLOW);
+
+it('asks before replacing a calculated property cell with analysis output', async () => {
+  const { wb, priv } = rig();
+  const sheet = wb.sheet;
+  wb.edit('Property', () => { sheet.setInput(1, 0, '4'); sheet.setColDef(1, { firstRow: 1, formula: '=A2*2' }); });
+  asked.next.push(null);
+  const result = await priv.analysis.write({ cells: [[99]], styles: [] }, { sheet, at: { row: 1, col: 1 } }, 'Analysis');
+  expect(result).toMatch(/another output range/i);
+  expect(sheet.value(1, 1)).toBe(8);
+}, SLOW);
+
+it('clears formatting in every selected area in one undo step', () => {
+  const { mode, wb } = rig();
+  const a = { r1: 0, c1: 0, r2: 0, c2: 0 }, b = { ...a, c1: 2, c2: 2 };
+  wb.edit('Bold', () => { wb.sheet.patchStyle(a, { bold: true }); wb.sheet.patchStyle(b, { bold: true }); });
+  mode.view.selectAreas([a, b]);
+  mode.run('clear-formats');
+  expect([0, 2].map((c) => !!wb.sheet.styleAt(0, c)?.bold)).toEqual([false, false]);
+  wb.undo();
+  expect([0, 2].map((c) => wb.sheet.styleAt(0, c)?.bold)).toEqual([true, true]);
+}, SLOW);
+
+it('clears everything in every selected area with Clear All', () => {
+  const { mode, wb } = rig();
+  wb.edit('Data', () => { wb.sheet.setInput(0, 0, '1'); wb.sheet.setInput(0, 2, '2'); });
+  mode.view.selectAreas([{ r1: 0, c1: 0, r2: 0, c2: 0 }, { r1: 0, c1: 2, r2: 0, c2: 2 }]);
+  mode.run('clear-all');
+  expect([wb.sheet.cell(0, 0), wb.sheet.cell(0, 2)]).toEqual([undefined, undefined]);
+}, SLOW);
+
+it('keeps the Total Row out of a sort dragged from outside the table', async () => {
+  const { wb, mode, priv } = rig();
+  const s = wb.sheet, range = { r1: 0, c1: 0, r2: 3, c2: 0 };
+  wb.edit('Table', () => {
+    ['Value', '8', '3', '0'].forEach((v, r) => s.setInput(r, 0, v));
+    s.setTables([{ ...newTable(range, []), totals: true }]);
+  });
+  // (dragged up from below the table: the active cell is outside it)
+  mode.view.select({ ...range, r2: 5 }, { r: 5, c: 0 });
+  await priv.sort(false);
+  expect([1, 2, 3].map((r) => s.value(r, 0))).toEqual([3, 8, 0]);
+}, SLOW);
+
+it('keeps each row together when sorting beside a table with a Total Row', async () => {
+  const { wb, mode, priv } = rig();
+  const s = wb.sheet;
+  // A holds labels beside the table in B:C, whose last row is its Total Row
+  wb.edit('Table', () => {
+    [['Name', 'Value', 'Note'], ['zeta', '8', 'x'], ['alpha', '3', 'y'], ['Total', '11', '']].forEach((row, r) => row.forEach((v, c) => { if (v) s.setInput(r, c, v); }));
+    s.setTables([{ ...newTable({ r1: 0, c1: 1, r2: 3, c2: 2 }, []), totals: true }]);
+  });
+  mode.view.selectCell(1, 0);
+  await priv.sort(false);
+  expect([1, 2].map((r) => [0, 1, 2].map((c) => s.value(r, c)))).toEqual([['alpha', 3, 'y'], ['zeta', 8, 'x']]);
+  expect([s.value(3, 0), s.value(3, 1)]).toEqual(['Total', 11]);
+}, SLOW);
+
+it('keeps a table header of numbers in place when sorting beside the table', async () => {
+  const { wb, mode, priv } = rig();
+  const s = wb.sheet;
+  // the table in B:C is headed by years (numbers, not bold), with labels beside it in A
+  wb.edit('Table', () => {
+    [['Name', '2024', '2025'], ['zeta', '8', '1'], ['alpha', '3', '2'], ['Total', '11', '3']].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, v)));
+    s.setTables([{ ...newTable({ r1: 0, c1: 1, r2: 3, c2: 2 }, []), totals: true }]);
+  });
+  mode.view.selectCell(1, 0);
+  await priv.sort(false);
+  expect([0, 1, 2].map((r) => [0, 1, 2].map((c) => s.value(r, c)))).toEqual([['Name', 2024, 2025], ['alpha', 3, 2], ['zeta', 8, 1]]);
+}, SLOW);
+
+it('freezes the header of a formatted table without records and says there is nothing to sort', async () => {
+  const { wb, mode, priv, flashes } = rig(), s = wb.sheet;
+  wb.edit('Empty table', () => {
+    s.setInput(4, 0, 'Name'); s.setInput(4, 1, 'Value');
+    s.setTables([newTable({ r1: 4, r2: 4, c1: 0, c2: 1 }, [])]);
+  });
+  mode.view.selectCell(4, 0);
+  // (Sort is offered there: its cell is in a table)
+  expect(tableHere(s, mode.view.sel)).toBe(true);
+  priv.freezeHeader();
+  expect(s.frozen.rows).toBe(5);
+  await priv.sort(false);
+  expect(flashes.at(-1)).toMatch(/no rows of data/i);
+}, SLOW);
 
 describe('1. Series dialog: empty step and date stop values', () => {
   it('rejects an empty step instead of filling 10,000 identical cells', () => {
