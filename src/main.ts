@@ -13624,7 +13624,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
   // (with its HTML when that is asked for, where the browser gives it: this window's copy is known by the mark in it, DocMode.isClip)
   const seen: { html?: string } | undefined = !e && text && wantHtml ? {} : undefined;
-  const p = e ? await readPasteEvent(e, true) : !text || seen || mayHoldOwnDrawing(text) ? await readWebClipboard(true, seen) : null;
+  const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}) };

@@ -455,6 +455,15 @@ describe('going to an accessibility issue in a header', () => {
     const { dm, f } = await docMode({ runs: [{ text: 'Body' }], paras: [{}], hf, objects: { 5: table, 7: LOGO, 8: LOGO } }, { flash: () => {} });
     dm.revealHf(0, 'header', 7);
     expect([f.box!.ed.start, f.box!.ed.end]).toEqual([4, 5]);
+    // (Add Alt Text there, while the header is typed into)
+    const asked = dm.altText(7);
+    await tick();
+    const d = [...document.querySelectorAll<HTMLDialogElement>('dialog')].find((x) => x.querySelector('textarea'))!;
+    d.querySelector('textarea')!.value = 'Lab logo';
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    expect(await asked).toBe(true);
+    expect(f.t.objects[7]).toMatchObject({ alt: 'Lab logo' });
+    expect(f.t.hf.bodies?.header?.runs.some((r) => r.obj === 7)).toBe(true);
     dm.revealHf(0, 'header', 8);
     expect([f.box!.ed.start, f.box!.ed.end]).toEqual([6, 7]);
   }, 60000);
