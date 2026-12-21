@@ -58,6 +58,7 @@ export class LigandLibraryWindow {
   get isOpen(): boolean { return !!this.d; }
 
   open(query = ''): void {
+    this.searched = '';
     if (this.d) {
       if (query) { this.search.value = query; this.fill(); }
       this.search.focus();
@@ -150,8 +151,17 @@ export class LigandLibraryWindow {
     return card;
   }
 
+  /** The search the ligand picked belongs to ('' for none). */
+  private searched = '';
+
   private fill(): void {
     this.shown = searchLigands(this.search.value, this.family);
+    // (new search text picks its best match, listed first: a ligand picked at the first letters typed is
+    // often still in the list, lower down, and Enter would use it. Changing the family, or clearing the
+    // box, keeps the one picked)
+    const text = this.search.value.trim();
+    if (text && text !== this.searched) this.current = this.shown[0] ?? null;
+    this.searched = text;
     const cards = this.shown.map((l) => {
       const card = this.card(l);
       card.classList.toggle('on', l === this.current);
