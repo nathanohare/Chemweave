@@ -17,7 +17,7 @@ import { readQmOutput } from '../src/chem/qm-output';
 import { parsePeakLists } from '../src/chem/nmr/check';
 import { analysisHtml, benchValues, ribbonRow } from '../src/ui/analysis-panel';
 import { DEFAULT_ANALYSIS } from '../src/chem/analysis-prefs';
-import type { FragmentResult } from '../src/chem/formula';
+import type { FragmentResult } from '../src/worker/chem-worker';
 import type { Compound } from '../src/chem/pubchem';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -160,6 +160,7 @@ describe('short labels in Newman projections', () => {
     return text;
   };
   it('writes each common group its own way', () => {
+    // no source needed: each SMILES is the group its label names, written out atom by atom
     const want: Record<string, string> = {
       'Oc1ccccc1': 'OPh', 'Nc1ccccc1': 'NHPh', 'NC(C)=O': 'NHAc', 'C(=O)c1ccccc1': 'Bz', 'CC#N': 'CH2CN', 'CC(=O)O': 'CH2CO2H', 'CCBr': 'CH2CH2Br',
       'OCc1ccccc1': 'OBn', 'OS(=O)(=O)c1ccc(C)cc1': 'OTs', 'OS(C)(=O)=O': 'OMs', 'O[Si](C)(C)C(C)(C)C': 'OTBS', 'NC(=O)OC(C)(C)C': 'NHBoc', 'N=[N+]=[N-]': 'N3',

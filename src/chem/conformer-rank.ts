@@ -3,6 +3,7 @@
 // model3d-build.ts (which loads OpenChemLib) so the window and xTB code can use them cheaply.
 
 import type { Conformer } from './model3d-build';
+import { cross3, dot3, type V3 } from './newman';
 
 /** Conformer Search settings. */
 export interface SearchOptions {
@@ -102,24 +103,22 @@ export function symmetryOrder(atoms: { z: number; mass?: number }[], bonds: { a:
   if (use.length < 3) return 1;
   const kind = use.map((i) => `${atoms[i].z} ${atoms[i].mass ?? 0} ${degree[i]}`);
   const mid = [0, 1, 2].map((k) => use.reduce((s, i) => s + xyz[3 * i + k], 0) / use.length);
-  const p = use.map((i) => [xyz[3 * i] - mid[0], xyz[3 * i + 1] - mid[1], xyz[3 * i + 2] - mid[2]]);
-  const dot = (u: number[], v: number[]) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-  const cross = (u: number[], v: number[]) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const p = use.map((i): V3 => [xyz[3 * i] - mid[0], xyz[3 * i + 1] - mid[1], xyz[3 * i + 2] - mid[2]]);
   const r = p.map((u) => Math.hypot(...u));
   // two atoms fix a turn about the middle: the farthest one, and the one farthest from the line through it
   const a = r.indexOf(Math.max(...r));
-  const off = p.map((u) => Math.hypot(...cross(p[a], u)) / (r[a] || 1));
+  const off = p.map((u) => Math.hypot(...cross3(p[a], u)) / (r[a] || 1));
   const b = off.indexOf(Math.max(...off));
   // (every atom on one line: only one shape, so nothing to compare)
   if (!(off[b] > 0.2)) return 1;
-  const frame = (u: number[], v: number[]) => {
-    const e1 = u.map((x) => x / Math.hypot(...u));
-    const w = v.map((x, k) => x - dot(v, e1) * e1[k]);
-    const e2 = w.map((x) => x / Math.hypot(...w));
-    return [e1, e2, cross(e1, e2)];
+  const frame = (u: V3, v: V3): [V3, V3, V3] => {
+    const e1 = u.map((x) => x / Math.hypot(...u)) as V3;
+    const w = v.map((x, k) => x - dot3(v, e1) * e1[k]);
+    const e2 = w.map((x) => x / Math.hypot(...w)) as V3;
+    return [e1, e2, cross3(e1, e2)];
   };
   const from = frame(p[a], p[b]);
-  const local = p.map((u) => from.map((e) => dot(u, e)));
+  const local = p.map((u) => from.map((e) => dot3(u, e)));
   const apart = (i: number, j: number) => Math.hypot(p[i][0] - p[j][0], p[i][1] - p[j][1], p[i][2] - p[j][2]);
   const ab = apart(a, b);
   let count = 0;
