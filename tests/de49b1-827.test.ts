@@ -148,7 +148,7 @@ describe('CIF space group written with an underscore', () => {
   });
   // Outside review: with underscores for spaces throughout, a one-digit axis before another axis
   // ("P_4_2_2") or after a two-digit one ("P_43_21_2") was read as a screw axis. P422 is space group
-  // 89 and P4₃2₁2 space group 96 (International Tables for Crystallography, Vol. A, 2016).
+  // 89 and P4₃2₁2 space group 96 (Ref.: International Tables for Crystallography, Vol. A, 2016).
   it('reads every underscore as a space when the symbol is written with underscores for spaces', () => {
     expect(spaceGroupMarked('P_4_2_2')).toBe(spaceGroupMarked('P 4 2 2'));
     expect(spaceGroupMarked('P_4_2_2')).toBe('*P*422');
