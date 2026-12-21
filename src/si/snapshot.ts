@@ -50,7 +50,7 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
   const walk = async (rel: string, inHidden: boolean): Promise<void> => {
     const list = await p.folder.entries(rel, { hidden: kept === 'all' || kept.size > 0 });
     // (build/ and snapshots/, in another letter case too where that is the folder: folder.ts topFolderName)
-    const skip = rel ? [] : [topFolderName(list, 'build'), topFolderName(list, SNAPSHOTS_DIR)];
+    const skip = rel ? [] : [await topFolderName(p.folder, list, 'build'), await topFolderName(p.folder, list, SNAPSHOTS_DIR)];
     for (const e of list) {
       if (count > SNAPSHOT_MAX_FILES) return;
       if (!rel && (skip.includes(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;

@@ -48,17 +48,19 @@ const COLOR_WORDS = new Set([
 
 /**
  * rgb() or rgba(), hsl() or hsla(), as CSS Color 4 writes them: three parts with spaces between
- * and "/ alpha" after, or with commas between; rgb()'s parts are numbers or percentages, hsl()'s
- * first part a hue (a number or an angle, deg, grad, rad or turn) and its other two percentages
- * (or, with spaces, numbers too). An angle's unit goes on hsl()'s hue only.
+ * and "/ alpha" after, or with commas between; rgb()'s parts are numbers or percentages (with
+ * commas, all three numbers or all three percentages, §5.1's legacy syntax), hsl()'s first part a
+ * hue (a number or an angle, deg, grad, rad or turn) and its other two percentages (or, with
+ * spaces, numbers too). An angle's unit goes on hsl()'s hue only.
  */
 // (written out whole, as a literal. Its parts: a number, N, [+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?,
 // read whole and one way only, its digits, then a point and digits after it (at least one: "1." is
 // no number in CSS, CSS Syntax 3, "consume a number"), then an exponent; a
-// percentage or not, N%?; a hue, N(?:deg|grad|rad|turn)?; or none in the space form; space or tab
-// between the parts, [ \t], never a line break. Each part has its own separator, so the parts
+// percentage or not, N%?; a hue, N(?:deg|grad|rad|turn)?; or none in the space form; CSS's white
+// space between the parts, [ \t\n\r\f] (CSS Syntax 3, "whitespace"), and no other: not Unicode's
+// other spaces, as \s would take. Each part has its own separator, so the parts
 // can't be split another way and a long text fails at once.)
-const FUNCTION = /^(?:rgba?(?:\([ \t]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t]*\/[ \t]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t]*\)|\([ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?(?:[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t]*\))|hsla?(?:\([ \t]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t]*\/[ \t]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t]*\)|\([ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%(?:[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t]*\)))$/i;
+const FUNCTION = /^(?:rgba?(?:\([ \t\n\r\f]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t\n\r\f]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t\n\r\f]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t\n\r\f]*\/[ \t\n\r\f]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t\n\r\f]*\)|\([ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t\n\r\f]*\)|\([ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%(?:[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t\n\r\f]*\))|hsla?(?:\([ \t\n\r\f]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?|none)[ \t\n\r\f]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t\n\r\f]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t\n\r\f]*\/[ \t\n\r\f]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t\n\r\f]*\)|\([ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%(?:[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t\n\r\f]*\)))$/i;
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
 /** Whether `t` (trimmed, no longer than a color can be) is a CSS color as written. */
@@ -86,7 +88,7 @@ export function colorChannels(c: string | undefined | null): [number, number, nu
   const named = CSS_COLOR_NAMES.get(s);
   if (named) return colorChannels(named);
   if (!FUNCTION.test(s)) return null;
-  const parts = s.slice(s.indexOf('(') + 1, -1).split(/[ \t]*[,/][ \t]*|[ \t]+/).filter(Boolean);
+  const parts = s.slice(s.indexOf('(') + 1, -1).split(/[ \t\n\r\f]*[,/][ \t\n\r\f]*|[ \t\n\r\f]+/).filter(Boolean);
   const clamp = (x: number, hi: number) => Math.min(hi, Math.max(0, x));
   const num = (x: string, full: number) => (x === 'none' ? 0 : x.endsWith('%') ? (parseFloat(x) / 100) * full : parseFloat(x));
   const a = parts[3] === undefined ? 1 : clamp(num(parts[3], 1), 1);

@@ -220,7 +220,7 @@ export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly Renam
   if (!live.size) return [];
   const changed: string[] = [];
   // (build/, in another letter case too where that is the folder: folder.ts topFolderName)
-  const build = topFolderName(await folder.entries(''), 'build');
+  const build = await topFolderName(folder, await folder.entries(''), 'build');
   for (const path of await folder.list('', ['json'])) {
     if (path.split('/')[0] === build) continue;
     const text = await folder.readText(path);

@@ -14,7 +14,8 @@ import { followLink, setLinkHost } from '../src/ui/links-ui';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { snapshotFiles } from '../src/si/snapshot';
-import { packMemory } from '../src/si/unpack-memory';
+import { packMemory, unpackToMemory } from '../src/si/unpack-memory';
+import { normalizeLink } from '../src/links';
 import { JournalFolder } from '../src/si/journal';
 
 afterEach(() => vi.restoreAllMocks());
@@ -22,7 +23,21 @@ afterEach(() => vi.restoreAllMocks());
 // (the grammar is CSS Color Module Level 4, §5.1 rgb() and §7.1 hsl(): https://www.w3.org/TR/css-color-4/)
 describe('safeColor takes a color only as CSS writes one', () => {
   it('refuses texts that are no color: empty parts, a minus between numbers, a line break, a bare word', () => {
-    for (const t of ['rgb(,)', 'rgb(1-2)', 'rgb(1\n2 3)', 'rgb(1 2)', 'rgb(1, 2 3)', 'expression', 'notacolor', '#12345']) expect(safeColor(t), t).toBeNull();
+    for (const t of ['rgb(,)', 'rgb(1-2)', 'rgb(1\u20282 3)', 'rgb(1\u00a02 3)', 'rgb(1 2)', 'rgb(1, 2 3)', 'expression', 'notacolor', '#12345']) expect(safeColor(t), t).toBeNull();
+  });
+
+  // (CSS Syntax 3, §4.2 "whitespace": a space, a tab or a line break (LF, CR, FF), and no other)
+  it('takes CSS\'s white space between the parts, line breaks too', () => {
+    for (const t of ['rgb(255,\n0,\n0)', 'rgb(255\r\n0\f0)', 'hsl(0\n100%\n50% /\n0.5)']) expect(safeColor(t), JSON.stringify(t)).toBe(t);
+  });
+
+  // (CSS Color 4 §5.1: with commas, rgb() takes three numbers or three percentages, never a mix)
+  it('refuses rgb() with commas that mixes numbers and percentages', () => {
+    for (const t of ['rgb(255, 0%, 0)', 'rgba(100%, 0, 0%, 0.5)']) expect(safeColor(t), t).toBeNull();
+    expect(safeColor('rgb(100%, 0%, 0%)')).toBe('rgb(100%, 0%, 0%)');
+    expect(safeColor('rgba(255, 0, 0, 50%)')).toBe('rgba(255, 0, 0, 50%)');
+    // (with spaces they may be mixed)
+    expect(safeColor('rgb(255 0% 0)')).toBe('rgb(255 0% 0)');
   });
 
   it('takes an angle unit on hsl()\'s hue only', () => {
@@ -100,6 +115,17 @@ describe('a link with a character that shows as nothing before another program\'
     expect(allowedLink('https://example.org/')).toBe(true);
   });
 
+  it('is no file link when it is nothing but such characters, and is not followed as one', async () => {
+    for (const t of ['\u2800', '\u0001', '\u2800\u034f']) expect(normalizeLink(t, 'file'), JSON.stringify(t)).toBeNull();
+    const flash = vi.fn();
+    const openHere = vi.fn(async () => true);
+    setLinkHost({ goTo: () => false, flash, openHere });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await followLink('\u2800');
+    await followLink('file:\u2800');
+    expect(openHere).not.toHaveBeenCalled();
+  });
+
   it('is not followed', async () => {
     const flash = vi.fn();
     const openHere = vi.fn(async () => true);
@@ -112,27 +138,51 @@ describe('a link with a character that shows as nothing before another program\'
 });
 
 describe('an SI project whose build/ and snapshots/ folders are stored with capital letters', () => {
-  async function project(): Promise<[SiProject, MemoryFolder]> {
-    const f = new MemoryFolder('P');
+  /**
+   * A folder in memory read as a disk that doesn't tell case apart reads it (Windows, macOS as set
+   * up out of the box): a folder stored as Build/ is there by the name build too.
+   */
+  class CaseBlindFolder extends MemoryFolder {
+    async exists(rel: string): Promise<boolean> {
+      const r = rel.toLowerCase();
+      return [...this.files.keys()].some((k) => k.toLowerCase() === r || k.toLowerCase().startsWith(r + '/'));
+    }
+  }
+
+  async function project(f = new MemoryFolder('P')): Promise<[SiProject, MemoryFolder]> {
     const p = await SiProject.create(f, 'P');
     f.files.set('Build/undo.json', new TextEncoder().encode('{}'));
     f.files.set('Snapshots/2026-01-01_1200_old.zip', new Uint8Array([1, 2, 3]));
     return [p, f];
   }
 
-  it('leaves them out of a snapshot, as build/ and snapshots/ are', async () => {
-    const [p] = await project();
+  it('leaves them out of a snapshot on a disk that doesn\'t tell case apart, as build/ and snapshots/ are', async () => {
+    const [p] = await project(new CaseBlindFolder('P'));
     const got = await snapshotFiles(p);
     expect(got).toContain('project.json');
     expect(got.some((x) => /^build\//i.test(x))).toBe(false);
     expect(got.some((x) => /^snapshots\//i.test(x))).toBe(false);
   });
 
-  it('leaves Build/ out of the project file', async () => {
+  // (a disk that tells case apart, and the web's folder in memory: Chemweave writes build/ and
+  // snapshots/ by those very names, so a Build/ or Snapshots/ there is the person's own)
+  it('keeps them, the person\'s own folders, in a snapshot where case is told apart', async () => {
+    const [p] = await project();
+    const got = await snapshotFiles(p);
+    expect(got).toEqual(expect.arrayContaining(['project.json', 'Build/undo.json', 'Snapshots/2026-01-01_1200_old.zip']));
+  });
+
+  it('keeps Build/ in the project file, and still on the next save of one that had build/ beside it', async () => {
     const [, f] = await project();
     const names = Object.keys(unzipSync(packMemory(f)));
     expect(names.some((n) => /(^|\/)project\.json$/.test(n))).toBe(true);
-    expect(names.some((n) => /(^|\/)build\//i.test(n))).toBe(false);
+    expect(names.some((n) => /(^|\/)Build\/undo\.json$/.test(n))).toBe(true);
+    // (saved with build/ beside it, then opened again: only Build/ is there now)
+    f.files.set('build/undo.json', new TextEncoder().encode('{}'));
+    const again = unpackToMemory(packMemory(f), 'P.chemsi');
+    const names2 = Object.keys(unzipSync(packMemory(again)));
+    expect(names2.some((n) => /(^|\/)Build\/undo\.json$/.test(n))).toBe(true);
+    expect(names2.some((n) => /(^|\/)build\//.test(n))).toBe(false);
   });
 
   // (on a disk that tells case apart, or the web's folder in memory, a Build/ beside build/ is the
@@ -173,12 +223,19 @@ describe('an SI project whose build/ and snapshots/ folders are stored with capi
 
 describe('undoing a write over a file in a linked folder (read as absent, never read through)', () => {
   /**
-   * A folder in memory whose `linked/` folder is a link to a folder elsewhere, as the desktop app
-   * reads one below the project folder: what is in it is there (exists, and a write goes through
-   * the link to the file it leads to) but reads as absent (folder.ts DiskFolder.readBytes).
+   * A folder in memory whose `linked/` folder is a link to a folder elsewhere, and whose
+   * `notes/linked.txt` is a link to a file elsewhere, as the desktop app reads them below the
+   * project folder: what is in them is there (exists) but reads as absent, being reached through a
+   * link (folder.ts DiskFolder.readOrLink). A write in `linked/` goes through the link, to the file
+   * it leads to; a write over `notes/linked.txt` puts the project's own file in the link's place
+   * (the desktop write moves its temporary file there), which reads as any file does.
    */
   class LinkFolder extends MemoryFolder {
-    async readBytes(rel: string): Promise<Uint8Array | null> { return rel.startsWith('linked/') ? null : super.readBytes(rel); }
+    leafLink = true;
+    private isLink(rel: string): boolean { return rel.startsWith('linked/') || (rel === 'notes/linked.txt' && this.leafLink); }
+    async readOrLink(rel: string): Promise<Uint8Array | null | 'link'> { return this.isLink(rel) ? 'link' : super.readBytes(rel); }
+    async readBytes(rel: string): Promise<Uint8Array | null> { return this.isLink(rel) ? null : super.readBytes(rel); }
+    async writeText(rel: string, text: string): Promise<void> { await super.writeText(rel, text); if (rel === 'notes/linked.txt') this.leafLink = false; }
   }
 
   it('leaves the file the link leads to in its place', async () => {
@@ -192,5 +249,32 @@ describe('undoing a write over a file in a linked folder (read as absent, never 
     expect(await j.undo()).toBe('Save');
     expect(f.files.has('notes/own.txt')).toBe(false);
     expect(f.files.has('linked/notes.txt')).toBe(true);
+  });
+
+  it('undoes a step that made a new file in a linked folder, leaving that file where the link leads', async () => {
+    const f = new LinkFolder('P');
+    const j = new JournalFolder(f);
+    await j.step('Save', async () => {
+      await j.writeText('notes/own.txt', 'own');
+      await j.writeText('linked/new.txt', 'new');
+    });
+    expect(await j.undo()).toBe('Save');
+    expect(f.files.has('notes/own.txt')).toBe(false);
+    expect(f.files.has('linked/new.txt')).toBe(true);
+  });
+
+  it('undoes a write over a file that is itself a link with the rest of its step', async () => {
+    const f = new LinkFolder('P');
+    f.files.set('notes/linked.txt', new TextEncoder().encode('elsewhere'));
+    f.files.set('notes/meta.json', new TextEncoder().encode('old'));
+    const j = new JournalFolder(f);
+    await j.step('Save', async () => {
+      await j.writeText('notes/meta.json', 'new');
+      await j.writeText('notes/linked.txt', 'new');
+    });
+    expect(await j.undo()).toBe('Save');
+    expect(f.text('notes/meta.json')).toBe('old');
+    // (the project's own file that took the link's place is taken away with the step)
+    expect(f.files.has('notes/linked.txt')).toBe(false);
   });
 });

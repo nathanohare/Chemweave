@@ -13,6 +13,7 @@
 // Pure functions: no screen, no files, so every rule can be tested on its own.
 
 import type { TextRun } from './model';
+import { BLANK_START } from './text/invisible';
 import * as rt from './richtext';
 import { quoteSheet } from './sheet/refs';
 import { parseFormula, type Node } from './sheet/formula';
@@ -55,8 +56,9 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
   if (kind === 'file') {
     const q = /^"(.*)"$/.exec(s);
     if (q) return q[1].trim() ? q[1] : null;
-    // (nothing but invisible characters is no file)
-    if (!s.replace(/[\p{Cf}\p{DI}]/gu, '')) return null;
+    // (nothing but characters that show as nothing is no file: the set followLink reads past,
+    // invisible.ts BLANK_START)
+    if (!s.replace(BLANK_START, '')) return null;
     // (the plain spaces typed right before it: a tab or line break before them is no part of a name)
     // (counted back from the name, not found with / *$/, which tries every start in a long run of
     // spaces that ends in a tab)

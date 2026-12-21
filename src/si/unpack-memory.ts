@@ -6,7 +6,7 @@
 // project.json, and packing leaves out hidden files (but those the file was opened with), Office's owner files and build/.
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
-import { MemoryFolder, isAppFile, topEntriesOf, topFolderName } from './folder';
+import { MemoryFolder, isAppFile } from './folder';
 import { fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 export { windowsSafeName };
@@ -278,13 +278,13 @@ export const MAX_PACK_BYTES = 64 * 1024 ** 3;
 /** The files of a folder in memory that go into its project file, in the order they are packed. */
 function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8Array][] {
   const out: [string, Uint8Array][] = [];
-  // (build/, in another letter case too where that is the folder: folder.ts topFolderName)
-  const build = topFolderName(topEntriesOf(folder.files.keys()), 'build');
   for (const path of [...folder.files.keys()].sort()) {
     const parts = path.split('/');
     // (a hidden file is kept only when the project file it was opened from held it: one made since, such as the lock, is not the person's)
     if (parts.some((x) => x.startsWith('~$') || isAppFile(x)) || (isHidden(path) && !folder.keptHidden.has(path))) continue;
-    if (parts[0] === 'build' || (parts.length > 1 && parts[0] === build) || skip.includes(parts[0])) continue;
+    // (build/ by that very name only: memory keeps every name as written, so a Build/ here is the
+    // person's own, folder.ts topFolderName)
+    if (parts[0] === 'build' || skip.includes(parts[0])) continue;
     out.push([path, folder.files.get(path)!]);
   }
   return out;
