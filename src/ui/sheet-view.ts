@@ -703,13 +703,14 @@ export class SheetView {
     const paged = s.viewOpts?.layout === 'pageLayout';
     const fr = paged ? 0 : s.frozen.rows, fc = paged ? 0 : s.frozen.cols;
     const ft = fr ? Math.min(s.frozen.top ?? 0, fr - 1) : 0, fl = fc ? Math.min(s.frozen.left ?? 0, fc - 1) : 0;
-    const FY = this.rows.pos(ft), FX = this.cols.pos(fl);
+    // (with nothing frozen the window shows from the sheet's edge: in Page Layout view that is above the first page's header)
+    const FY = fr ? this.rows.pos(ft) : 0, FX = fc ? this.cols.pos(fl) : 0;
     const sp = !fr && !fc && !paged ? s.split : null;
     const vw = this.scroller.clientWidth || 800, vh = this.scroller.clientHeight || 600;
     // a split pane takes the height of its rows, but leaves room for the pane below it
     const SH = sp?.rows ? Math.max(8, Math.min(this.rows.pos(sp.rows), vh - this.HH - 60)) : 0;
     const SW = sp?.cols ? Math.max(8, Math.min(this.cols.pos(sp.cols), vw - this.HW - 60)) : 0;
-    return { fr, fc, ft, fl, FH: this.rows.pos(fr) - FY, FW: this.cols.pos(fc) - FX, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
+    return { fr, fc, ft, fl, FH: fr ? this.rows.pos(fr) - FY : 0, FW: fc ? this.cols.pos(fc) - FX : 0, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
   }
 
   /** How far a split window's upper and left panes are scrolled. */
@@ -1766,13 +1767,18 @@ export class SheetView {
   /** Is a point in the header or footer of a page in Page Layout view? */
   headerFooterAt(x: number, y: number): boolean {
     const pg = this.pageGrid;
-    if (!pg) return false;
+    // (the row numbers and column letters lie over the pages)
+    if (!pg || x < this.HW || y < this.HH) return false;
     const g = this.regionAt(x, y);
     const sy = y - g.y + g.oy;
     const r = this.rows.at(sy), k = pg.rowStarts.findIndex((st, i) => i + 1 < pg.rowStarts.length && r >= st && r < pg.rowStarts[i + 1]);
     if (k < 0) return false;
-    const top = this.rows.pos(pg.rowStarts[k]) - pg.margins.top, bottom = top + pg.paperH;
-    return sy >= top && sy < top + pg.margins.top || sy >= bottom - pg.margins.bottom && sy < bottom;
+    // (the header above a page's first row is past the last row of the page before it)
+    return [k, k + 1].some((i) => {
+      if (i + 1 >= pg.rowStarts.length) return false;
+      const top = this.rows.pos(pg.rowStarts[i]) - pg.margins.top, bottom = top + pg.paperH;
+      return sy >= top && sy < top + pg.margins.top || sy >= bottom - pg.margins.bottom && sy < bottom;
+    });
   }
 
   /** The values a sparkline charts (null for empty cells; hidden rows and columns left out unless the group shows them). */
@@ -3390,7 +3396,6 @@ export class SheetView {
       return;
     }
     if (this.outlineClick(x, y)) return;
-    if (this.pageGrid && this.headerFooterAt(x, y) && e.detail >= 2) { this.commitEdit(); this.host.headerFooter?.(); return; }
     const pb = this.breakAt(x, y);
     if (pb) {
       this.commitEdit();
@@ -3687,13 +3692,10 @@ export class SheetView {
       // put the old size back so the change is recorded (and undoable)
       if (d.orig === undefined) map.delete(p.index);
       else map.set(p.index, d.orig);
-      const sel = this.sel.range;
-      const whole = p.kind === 'col' ? sel.r1 === 0 && sel.r2 >= MAX_ROWS - 1 && p.index >= sel.c1 && p.index <= sel.c2 : sel.c1 === 0 && sel.c2 >= MAX_COLS - 1 && p.index >= sel.r1 && p.index <= sel.r2;
+      const lines = this.wholeLines(p.kind, p.index) ?? [[p.index, p.index]];
       wb.edit(p.kind === 'col' ? 'Column Width' : 'Row Height', () => {
         // with several whole columns (or rows) selected, they all get the new size
-        // (as far as the cells in use go, and always as far as the one dragged)
-        const from = whole ? (p.kind === 'col' ? sel.c1 : sel.r1) : p.index, to = whole ? lastLine(sel, p.kind === 'col' ? 'col' : 'row', p.kind === 'col' ? s.lastCol : s.lastRow) : p.index;
-        for (let i = from; i <= Math.max(from, to, p.index); i++) {
+        for (const [from, to] of lines) for (let i = from; i <= to; i++) {
           if (p.kind === 'col') s.setColWidth(i, p.size);
           else s.setRowHeight(i, p.size);
         }
@@ -3755,7 +3757,16 @@ export class SheetView {
     const onChart = this.chartAt(x, y);
     if (onChart) { this.host.editChart?.(onChart.chart.id); return; }
     const border = this.borderAt(x, y);
-    if (border) { this.autoFit(border.kind, border.index); return; }
+    if (border) {
+      const lines = this.wholeLines(border.kind, border.index);
+      if (lines) this.fitLines(border.kind, lines); else this.autoFit(border.kind, border.index);
+      return;
+    }
+    if (this.headerFooterAt(x, y)) {
+      this.commitEdit();
+      if (!this.editing) this.host.headerFooter?.();
+      return;
+    }
     const h = this.hit(x, y);
     if (h.where !== 'cell') return;
     if (this.onFillHandle(x, y)) { this.fillToEnd(); return; }
@@ -3813,11 +3824,27 @@ export class SheetView {
 
   /** Make columns (or rows) `from` to `to` as wide (tall) as their contents need: one step to undo, one drawing. */
   autoFitLines(kind: 'col' | 'row', from: number, to: number): void {
+    this.fitLines(kind, [[from, to]]);
+  }
+
+  /**
+   * The whole columns (or rows) selected, as [first, last] of each block, when `index` is one of
+   * them: what its border changes. As far as the cells in use go, and always as far as `index`.
+   */
+  private wholeLines(kind: 'col' | 'row', index: number): [number, number][] | null {
+    const s = this.sheet!, col = kind === 'col';
+    const whole = this.areas().filter((a) => (col ? a.r1 === 0 && a.r2 >= MAX_ROWS - 1 : a.c1 === 0 && a.c2 >= MAX_COLS - 1));
+    const lines = whole.map((a): [number, number, number] => (col ? [a.c1, a.c2, lastLine(a, 'col', s.lastCol)] : [a.r1, a.r2, lastLine(a, 'row', s.lastRow)]));
+    if (!lines.some(([from, to]) => index >= from && index <= to)) return null;
+    return lines.map(([from, to, last]) => [from, Math.max(from, last, index <= to ? index : 0)]);
+  }
+
+  private fitLines(kind: 'col' | 'row', lines: [number, number][]): void {
     const wb = this.wb!;
     const s = wb.sheet;
     this.commitEdit();
     wb.edit(kind === 'row' ? 'Row Height' : 'Column Width', () => {
-      for (let i = from; i <= to; i++) {
+      for (const [from, to] of lines) for (let i = from; i <= to; i++) {
         if (kind === 'row') s.setRowHeight(i, undefined);
         else s.setColWidth(i, Math.max(24, Math.min(600, this.fittedWidth(s, i) || DEFAULT_COL_W)));
       }
