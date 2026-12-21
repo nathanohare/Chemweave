@@ -370,9 +370,11 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     let kind = prst ? KIND_OF[prst] : undefined;
     if (!kind) { skipped++; continue; }
     if (el.localName === 'cxnSp' || kind === 'line') {
-      kind = kid(ln, 'tailEnd') && kid(ln, 'tailEnd')!.getAttribute('type') !== 'none' ? 'arrow' : kid(ln, 'headEnd') && kid(ln, 'headEnd')!.getAttribute('type') !== 'none' ? 'arrow' : 'line';
+      // (a line end with no type is none, the schema's default: ECMA-376 Part 1, 20.1.8.38 and 20.1.8.57)
+      const head = (name: string) => (kid(ln, name)?.getAttribute('type') ?? 'none') !== 'none';
+      kind = head('tailEnd') || head('headEnd') ? 'arrow' : 'line';
       // an arrow head at the start only: the line turned round
-      if (kind === 'arrow' && !(kid(ln, 'tailEnd') && kid(ln, 'tailEnd')!.getAttribute('type') !== 'none')) { o.flipH = !o.flipH; o.flipV = !o.flipV; }
+      if (kind === 'arrow' && !head('tailEnd')) { o.flipH = !o.flipH; o.flipV = !o.flipV; }
     }
     o.shape = kind;
     const txBox = isOn(kid(el, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox'));
