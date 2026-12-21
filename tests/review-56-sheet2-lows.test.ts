@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+//
+// Review 5.6, sheets and files (lows): a LET name that stands for another name in SUMIF, subtotal
+// rows labeled in another language, the Query Editor's Item list while a file is read, and Copy as
+// SVG of an SVG picture with a border. The numbers are made-up data, not chemistry.
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { Doc, type Shape } from '../src/model';
+import { drawingSvg } from '../src/io/clipboard';
+import { writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { addSubtotals, removeSubtotals } from '../src/sheet/outline';
+import { parseRange } from '../src/sheet/refs';
+import { CellError } from '../src/sheet/values';
+import { Workbook, type ChemHost } from '../src/sheet/workbook';
+import { type SheetQueries, rememberFile } from '../src/ui/sheet-query-ui';
+import { ToolWindow } from '../src/ui/tool-window';
+import type { Query } from '../src/sheet/query';
+import { rig, stubBrowser } from './review-batch12-harness';
+
+const D = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+D.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+D.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+D.close ??= function (this: HTMLDialogElement) { if (!this.hasAttribute('open')) return; this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
+
+const SLOW = 30_000;
+const R = (a: string) => parseRange(a)!;
+const fill = (wb: Workbook, rows: (string | null)[][]) => wb.edit('data', () => rows.forEach((row, r) => row.forEach((v, c) => { if (v !== null) wb.sheet.setInput(r, c, v); })));
+const inputs = (wb: Workbook, rows: number, cols: number) => Array.from({ length: rows }, (_x, r) => Array.from({ length: cols }, (_y, c) => wb.sheet.cell(r, c)?.input ?? ''));
+
+describe('SUMIF with a LET name that stands for another name', () => {
+  // A1:A3 are 1, so the sum of B1:B3 is 10 + 20 + 40 = 70 (one cell alone would be 10), and the average 70/3
+  const book = (formula: string) => {
+    const wb = new Workbook();
+    wb.edit('names', () => wb.setNames([{ name: 'Amt', formula: 'Sheet1!$B$1' }, { name: 'Pay', formula: 'Amt' }]));
+    fill(wb, [['1', '10', formula], ['1', '20'], ['1', '40']]);
+    return wb;
+  };
+  it.each([
+    ['a defined name', '=LET(x,Amt,SUMIF(A1:A3,1,x))', 70],
+    ['a defined name for a defined name', '=LET(x,Pay,SUMIF(A1:A3,1,x))', 70],
+    ['an earlier LET name', '=LET(x,B1,y,x,SUMIF(A1:A3,1,y))', 70],
+    ['an outer LET name', '=LET(x,Amt,LET(y,x,SUMIF(A1:A3,1,y)))', 70],
+    ['a LET name that hides a defined one', '=LET(Amt,B2,y,Amt,SUMIF(A1:A2,1,y))', 60],
+    ['AVERAGEIF', '=LET(x,Amt,AVERAGEIF(A1:A3,1,x))', 70 / 3],
+  ])('adds the whole range from %s', (_what, formula, sum) => {
+    expect(book(formula).sheet.value(0, 2)).toBeCloseTo(sum, 10);
+  });
+
+  it('is worked out again when a cell further down the range changes', () => {
+    const wb = book('=LET(x,Amt,SUMIF(A1:A3,1,x))');
+    wb.edit('type', () => wb.sheet.setInput(2, 1, '50'));
+    expect(wb.sheet.value(0, 2)).toBe(80);
+  });
+
+  it('still takes a LET name for a worked-out value as that one value', () => {
+    // (a name hidden by a plain value stands for no cell: only the first cell is matched)
+    expect(book('=LET(Amt,5,x,Amt,SUMIF(A1:A3,1,x))').sheet.value(0, 2)).not.toBe(70);
+  });
+});
+
+describe('subtotal rows labeled in another language', () => {
+  // as German Excel writes them: the Grand Total's block leaves out the last group's total row
+  const german = [
+    ['Solvent', 'Volume'],
+    ['Water', '1'], ['Water', '2'], ['Water Ergebnis', '=SUBTOTAL(9,B2:B3)'],
+    ['Toluene', '4'], ['Toluene Ergebnis', '=SUBTOTAL(9,B5:B5)'],
+    ['Gesamtergebnis', '=SUBTOTAL(9,B2:B5)'],
+  ];
+  const plain = [['Solvent', 'Volume'], ['Water', '1'], ['Water', '2'], ['Toluene', '4']];
+
+  it('go with Remove All', () => {
+    const wb = new Workbook();
+    fill(wb, german);
+    wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B7')));
+    expect(inputs(wb, 5, 2)).toEqual([...plain, ['', '']]);
+  });
+
+  it('go with Remove All when they are above their rows', () => {
+    const wb = new Workbook();
+    fill(wb, [['Solvent', 'Volume'], ['Gesamtergebnis', '=SUBTOTAL(9,B4:B7)'], ['Water Ergebnis', '=SUBTOTAL(9,B4:B5)'], ['Water', '1'], ['Water', '2'], ['Toluene Ergebnis', '=SUBTOTAL(9,B7)'], ['Toluene', '4']]);
+    wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B7')));
+    expect(inputs(wb, 5, 2)).toEqual([...plain, ['', '']]);
+  });
+
+  it('are replaced by Subtotal, not joined by a second set', () => {
+    const wb = new Workbook();
+    fill(wb, german);
+    wb.edit('Subtotal', () => { expect(typeof addSubtotals(wb.sheet, R('A1:B7'), { by: 0, fn: 9, cols: [1], replace: true })).toBe('object'); });
+    expect(inputs(wb, 8, 1).flat()).toEqual(['Solvent', 'Water', 'Water', 'Water Total', 'Toluene', 'Toluene Total', 'Grand Total', '']);
+    expect(wb.sheet.value(6, 1)).toBe(7);
+  });
+
+  it.each([
+    ['a number beside it', ['Water', '3', '=SUBTOTAL(9,C2:C3)']],
+    ['a second text', ['Water', 'pure', '=SUBTOTAL(9,C2:C3)']],
+    ['another column added up', ['Water', null, '=SUBTOTAL(9,B2:B3)']],
+    ['rows further up', ['Water', null, '=SUBTOTAL(9,C2:C2)']],
+    ['more in the formula', ['Water', null, '=SUBTOTAL(9,C2:C3)/2']],
+    ['the header added up too', ['Water', null, '=SUBTOTAL(9,C1:C3)']],
+    ['no label', [null, null, '=SUBTOTAL(9,C2:C3)']],
+    ['a number for a label', ['12', null, '=SUBTOTAL(9,C2:C3)']],
+  ])('are not taken for a row of data with a SUBTOTAL in it: %s', (_what, row) => {
+    const wb = new Workbook();
+    fill(wb, [['Solvent', 'Volume', 'Mass'], ['Water', '1', '1'], ['Water', '2', '2'], row]);
+    wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:C4')));
+    expect(inputs(wb, 4, 3)[3]).toEqual(row.map((v) => v ?? ''));
+  });
+});
+
+describe('the Query Editor while another item is read', () => {
+  beforeEach(() => stubBrowser());
+  afterEach(() => {
+    ToolWindow.open?.close();
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
+  const grid = () => ToolWindow.open!.d.querySelector('.qe-grid')!.textContent!;
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); expect(ok()).toBe(true); };
+
+  /** The editor open on the first of three sheets, reading a file held up at `gate` when it is set. */
+  const open = async () => {
+    const { wb, priv } = rig();
+    const file = new Workbook(['First', 'Second', 'Third']);
+    file.build(() => file.sheets.forEach((s, i) => { s.setInput(0, 0, ['apple', 'pear', 'plum'][i]); }));
+    const gate: { wait: Promise<void> | null } = { wait: null };
+    // (the engine's answers are waited for while a file is read: held up, or failing, there)
+    wb.chem = { structure: () => new CellError('#N/A'), smiles: () => new CellError('#N/A'), settled: async () => { await gate.wait; } } as unknown as ChemHost;
+    rememberFile(wb, 1, 'Data.xlsx', await writeXlsx(file, pictures));
+    const q: Query = { id: 1, name: 'Data', source: { kind: 'workbook', file: 'Data.xlsx', item: 'sheet:First' }, steps: [], table: null };
+    wb.edit('query', () => wb.setQueries([q]));
+    (priv.queries as SheetQueries).editor(q, null, false);
+    await until(() => grid().includes('apple'));
+    const item = () => ToolWindow.open!.d.querySelector<HTMLSelectElement>('select[aria-label="Item"]')!;
+    const choose = (v: string) => { item().value = v; item().dispatchEvent(new Event('change')); };
+    const load = () => ToolWindow.open!.d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    return { wb, gate, choose, load };
+  };
+
+  it('does not load the rows of the item before', async () => {
+    const { wb, gate, choose, load } = await open();
+    const sheets = wb.sheets.length;
+    let go!: () => void;
+    gate.wait = new Promise((r) => { go = r; });
+    choose('sheet:Second');
+    expect(grid()).not.toContain('apple');
+    load();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(ToolWindow.open).toBeTruthy();
+    expect(ToolWindow.open!.d.textContent).toContain('still being read');
+    expect(wb.sheets.length).toBe(sheets);
+    expect((wb.queries[0].source as { item: string }).item).toBe('sheet:First');
+    go();
+    await until(() => grid().includes('pear'));
+  }, SLOW);
+
+  it('keeps no rows when the item cannot be read', async () => {
+    const { gate, choose } = await open();
+    gate.wait = Promise.reject(new Error('The file stopped answering.'));
+    gate.wait.catch(() => {});
+    choose('sheet:Second');
+    await until(() => grid().includes('The file stopped answering.'));
+    expect(grid()).not.toContain('apple');
+  }, SLOW);
+
+  it('reads each item chosen, one after another', async () => {
+    const { choose } = await open();
+    choose('sheet:Second');
+    await until(() => grid().includes('pear'));
+    choose('sheet:Third');
+    await until(() => grid().includes('plum'));
+    choose('sheet:First');
+    await until(() => grid().includes('apple'));
+  }, SLOW);
+});
+
+describe('Copy as SVG of one SVG picture', () => {
+  const src = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><circle cx="9" cy="9" r="5" fill="#123456"/></svg>')}`;
+  const svgOf = (look?: Shape['look']) => {
+    const d = new Doc();
+    d.edit('pic', () => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src, px: { w: 40, h: 20 }, ...(look ? { look } : {}) }));
+    return drawingSvg(d, null)!;
+  };
+  it('has its border', () => {
+    const svg = svgOf({ line: 3, lineColor: '#ff0000' });
+    expect(svg).toMatch(/#ff0000/i);
+    expect(svg).toContain('<image');
+  });
+  it('has its shadow', () => { expect(svgOf({ shadow: 'hard' })).toMatch(/#8c8c8c/i); });
+  it('has its rounded corners', () => { expect(svgOf({ round: 0.25 })).toContain('clip'); });
+  it('is still its own shapes when it has none of them', () => {
+    const svg = svgOf();
+    expect(svg).toContain('<circle');
+    expect(svg).not.toContain('<image');
+  });
+});

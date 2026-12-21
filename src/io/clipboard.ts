@@ -894,7 +894,8 @@ export async function copySvg(svg: string, saveCommand: string | null = 'Export 
 /**
  * The selected things (everything when `sel` is null) as an SVG picture, or null when there is
  * nothing to show. A picture made as SVG here (a crystal structure, say) picked on its own goes
- * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture.
+ * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture
+ * (not one with a border, rounded corners or a shadow, which its own file doesn't have).
  */
 export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string | null {
   return partSvg(extractDrawing(doc, sel), margin);
@@ -904,7 +905,7 @@ export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string 
 function partSvg(part: Doc, margin = 2): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
-  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx) {
+  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
     try {
       // (without a drawing of ours the picture holds from before: the caller puts in the one it is now,
       // when drawings are kept in pictures, and none is kept otherwise)

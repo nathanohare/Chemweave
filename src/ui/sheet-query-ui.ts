@@ -621,17 +621,23 @@ export class SheetQueries {
         const tables = htmlTables(decodeText(fetched.bytes));
         if (tables.length > 1) select('Table', tables.map((x, i) => [String(i), `${x.name} (${x.table.rows.length} rows)`]), String(src.table), (v) => { q.source = { ...src, table: Number(v) }; reparse(); render(); });
       } else if (src.kind === 'workbook' && fetched?.book) {
-        const was = fetched;
-        select('Item', (everyItem.get(was.book!) ?? bookItems(was.book!)).map((x) => [x.item, x.label]), src.item, (v) => {
+        select('Item', (everyItem.get(fetched.book) ?? bookItems(fetched.book)).map((x) => [x.item, x.label]), src.item, (v) => {
           q.source = { ...src, item: v };
           // (read again for the item now chosen: the book read holds only the sheets the last one needed)
-          if (!wb.chem) { reparse(); render(); return; }
+          // (the file as read by now, not as it was when this list was drawn: an item chosen since put its own reading there)
+          const was = fetched;
+          if (!wb.chem || !was) { reparse(); render(); return; }
+          // the item before goes at once, so its rows can't be loaded under this one's name
+          raw = null;
+          problem = 'The item is still being read. Try again in a moment.';
+          render();
+          const mine = () => fetched === was && q.source.kind === 'workbook' && q.source.item === v;
           void readBook(was.bytes, src.file, wb, v).then((book) => {
-            if (fetched !== was || q.source.kind !== 'workbook' || q.source.item !== v) return;
+            if (!mine()) return;
             fetched = { bytes: was.bytes, book };
             reparse();
             render();
-          }, (e: Error) => { problem = e.message; render(); });
+          }, (e: Error) => { if (mine()) { problem = e.message; render(); } });
         });
       }
       if (src.kind !== 'web' && !(src.kind === 'json' && src.url) && !(src.kind === 'text' && isUrl(src.file))) {

@@ -7,7 +7,7 @@
 import type { Sheet } from './workbook';
 import { Range, keyOf, colName, SHIFT_OFF_SHEET } from './refs';
 import { formulaRefs } from './formula';
-import { maxOf } from './values';
+import { maxOf, readTyped } from './values';
 
 export const MAX_LEVEL = 7;
 
@@ -253,16 +253,56 @@ export interface SubtotalOptions {
 // (the names of SUBTOTAL_FUNCTIONS, longest first where one starts another)
 const SUBTOTAL_LABEL = /(?:^Grand | )(?:Total|Sum|Count Numbers|Count|Average|Max|Min|Product|StdDevp|StdDev|Varp|Var)$/;
 
+const SUBTOTAL_START = /^=\s*SUBTOTAL\s*\(/i;
+/** SUBTOTAL of one cell or of one block, and nothing else: its column and rows. */
+const SUBTOTAL_BLOCK = /^=\s*SUBTOTAL\s*\(\s*\d{1,3}\s*,\s*\$?([A-Z]{1,3})\$?(\d{1,7})(?:\s*:\s*\$?([A-Z]{1,3})\$?(\d{1,7}))?\s*\)\s*$/i;
+
+/**
+ * Whether a row is laid out as Subtotal lays one out, for a file whose labels are in another language
+ * ("Wasser Ergebnis"): one text label, SUBTOTAL formulas that each add up the rows right above or
+ * right below in their own column (only other SUBTOTAL rows between: Excel's Grand Total leaves
+ * out the last group's), and nothing else.
+ */
+const laidOutAsSubtotal = (s: Sheet, r: number, R: Range): boolean => {
+  let labels = 0, sums = 0;
+  // whether only rows with a SUBTOTAL in this column lie between two rows (as many as an outline has levels)
+  const onlySums = (c: number, from: number, to: number) => {
+    if (to - from >= MAX_LEVEL) return false;
+    for (let i = from; i <= to; i++) if (!SUBTOTAL_START.test(s.cell(i, c)?.input ?? '')) return false;
+    return true;
+  };
+  for (let c = R.c1; c <= R.c2; c++) {
+    const cell = s.cell(r, c);
+    if (cell?.structure) return false;
+    const text = cell?.input;
+    if (!text) continue;
+    if (!text.startsWith('=')) {
+      if (++labels > 1 || typeof readTyped(text).value !== 'string') return false;
+      continue;
+    }
+    const m = SUBTOTAL_BLOCK.exec(text);
+    if (!m) return false;
+    const col = colName(c), a = Number(m[2]) - 1, b = m[4] ? Number(m[4]) - 1 : a;
+    if (m[1].toUpperCase() !== col || (m[3] ?? m[1]).toUpperCase() !== col) return false;
+    const top = Math.min(a, b), bottom = Math.max(a, b);
+    if (top <= R.r1) return false;
+    if (!(bottom < r && onlySums(c, bottom + 1, r - 1)) && !(top > r && onlySums(c, r + 1, top - 1))) return false;
+    sums++;
+  }
+  return labels === 1 && sums > 0;
+};
+
 /**
  * A row Subtotal put in: one with a SUBTOTAL formula it wrote (marked so), or, in a file from
  * elsewhere (Excel's subtotals, or saved before rows were marked), one with a SUBTOTAL formula and
- * a subtotal's label. A SUBTOTAL formula typed into a row of data doesn't make it one.
+ * a subtotal's label, or one that is laid out as a subtotal's row whatever language its label is in
+ * (laidOutAsSubtotal). A SUBTOTAL formula typed into a row of data doesn't make it one.
  */
 const isSubtotalRow = (s: Sheet, r: number, R: Range) => {
   let formula = false, label = false;
   for (let c = R.c1; c <= R.c2; c++) {
     const cell = s.cell(r, c);
-    if (!/^=\s*SUBTOTAL\s*\(/i.test(cell?.input ?? '')) {
+    if (!SUBTOTAL_START.test(cell?.input ?? '')) {
       // (the label as typed, not its shown value: within one edit the values are worked out
       // again only at its end, so once rows are deleted or put in they no longer line up with the
       // cells, #371; and not trimmed at the start: a blank group's label is " Total")
@@ -273,7 +313,7 @@ const isSubtotalRow = (s: Sheet, r: number, R: Range) => {
     if (cell!.subtotal) return true;
     formula = true;
   }
-  return formula && label;
+  return formula && (label || laidOutAsSubtotal(s, r, R));
 };
 
 /** Remove All: the subtotal rows go, and the outline with them. Returns the table's block afterwards. */

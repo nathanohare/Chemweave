@@ -177,6 +177,14 @@ function withVars(host: EvalHost, add: Map<string, Arg>, ref?: RefToken): EvalHo
   return child;
 }
 
+/** The reference an argument is, or its name stands for: a LET or LAMBDA name's first, which hides a defined name of the same spelling. */
+function refNamed(n: Node, host: EvalHost): RefToken | undefined {
+  if (n.t === 'ref') return n.v;
+  if (n.t !== 'name') return undefined;
+  const key = n.v.toUpperCase();
+  return host.vars?.has(key) ? host.varRefs?.get(key) : host.nameRef?.(n.v);
+}
+
 let lambdaDepth = 0;
 
 /** Call a LAMBDA with its values. */
@@ -685,7 +693,9 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       if (nm.t !== 'name') return ERR.value('LET\'s names are plain names such as x or total (not cell addresses or numbers)');
       const value = argNodes[i + 1];
       // (a name for one cell remembers which, so SUMIF(A1:A3,1,amt) sizes its sum range from it as from B1)
-      const cell = value.t === 'ref' && value.v.kind === 'cell' && !value.v.broken && !value.v.spill ? value.v : undefined;
+      // (and so does one set to another name for a cell: a defined name, or an earlier LET name)
+      const ref = refNamed(value, h);
+      const cell = ref?.kind === 'cell' && !ref.broken && !ref.spill ? ref : undefined;
       h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(value, h)]]), cell);
     }
     return evalNode(argNodes[argNodes.length - 1], h);
@@ -935,7 +945,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    const ref = a.t === 'ref' ? a.v : a.t === 'name' && RANGE_FIRST.has(name) ? (host.vars?.has(a.v.toUpperCase()) ? host.varRefs?.get(a.v.toUpperCase()) : host.nameRef?.(a.v)) : undefined;
+    const ref = a.t === 'ref' || RANGE_FIRST.has(name) ? refNamed(a, host) : undefined;
     if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }
