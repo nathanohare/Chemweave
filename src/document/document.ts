@@ -720,6 +720,7 @@ export function noteStyle(t: Pick<DocText, 'styles'>): NamedStyle {
 
 // ---------------------------------------------------------------- defaults
 
+/** Paper sizes in points. */
 /** The least and the most width and height of a page, in points (0.1 in and 22 in, Word's own limits). */
 export const MIN_PAPER = 7.2, MAX_PAPER = 1584;
 
@@ -744,7 +745,6 @@ export function pageFits(was: PageSetup, now: PageSetup): boolean {
 /** Said when Page Setup refuses a page with no room for its text. */
 export const PAGE_NO_ROOM = 'These settings leave no room for the text: leave at least 0.5 in between the margins, and for each column.';
 
-/** Paper sizes in points. */
 export const LETTER = { w: 612, h: 792 };
 export const A4 = { w: 595.3, h: 841.9 };
 export const INCH = 72;
