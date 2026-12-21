@@ -678,7 +678,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     });
     const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', {
       chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
-      reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
+      reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, molNoteSentences: (await import('../src/io/chem-formats')).molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
     return { text: copied[0], said, reaction, v3000Builds };

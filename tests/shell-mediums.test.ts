@@ -30,7 +30,7 @@ import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, 
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
-import { addMolfile, addQueryCounts, countQueries, keptMolfileDoc, queryNotes, readMolfile } from '../src/io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, keptMolfileDoc, molNoteSentences, queryNotes, readMolfile } from '../src/io/chem-formats';
 import { batchSummary } from '../src/io/batch-convert';
 import { is3D } from '../src/io/molfile-3d';
 import { sharedStereoGroups } from '../src/io/ole-kept';
@@ -629,7 +629,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
   ];
   const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
     chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
-    reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
+    reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
   });
   it('copies it as an RXN file', async () => {
     const copied: string[] = [], flashes: string[] = [];
@@ -648,7 +648,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
     await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
       chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
-      reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
+      reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
     })('smiles');
     expect(copied).toHaveLength(0);
     expect(flashes.join(' ')).not.toMatch(/too deeply nested/);
