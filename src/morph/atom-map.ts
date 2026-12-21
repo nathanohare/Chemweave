@@ -43,6 +43,10 @@ function sameMolecule(doc: Doc, plan: Plan, i: number, r: Renderer, nums: Map<nu
   try {
     const F = sceneOf(doc, plan.groups[i], r, nums), T = sceneOf(doc, plan.groups[i + 1], r, nums);
     if (F.nodes.size !== T.nodes.size || !matchEquivalent(F, T).size) return null;
+    // (the matcher pairs by bonds and labels only: the same bond orders and charges too, so
+    // cyclohexene is not taken as cyclohexane redrawn; a Kekulé structure drawn the other way still is)
+    const tally = (S: MScene) => [...[...S.bonds.values()].map((b) => 'b' + b.order), ...[...S.nodes.values()].map((n) => 'q' + (n.charge?.value ?? 0))].sort().join();
+    if (tally(F) !== tally(T)) return null;
     const got = resolve(configOf(savedMorph(doc, plan, i), F, T), F, T, true).nmap;
     return got.size ? got : null;
   } catch {
@@ -83,7 +87,9 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       for (let j = 0; j < plan.kinds.length; j++) {
         const i = back ? from - 1 - j : from + j;
         if (i < 0 || i >= plan.kinds.length || plan.kinds[i] !== 'turn') break;
-        const nmap = sameMolecule(doc, plan, i, r, nums);
+        // (only two structures an equivalency sign joins can be one redrawn: in A + A = A′ the first
+        // A is a second equivalent, split off only because a sign is on its side)
+        const nmap = plan.signs?.[i] ? sameMolecule(doc, plan, i, r, nums) : null;
         if (nmap) turns.push({ i, back, nmap });
         else own.push(...plan.groups[back ? i : i + 1]);
       }

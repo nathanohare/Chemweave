@@ -923,9 +923,10 @@ export class SheetView {
   }
 
   /** A new chart moved down below any chart it would cover. */
-  clearOfCharts(c: Chart, sheet = this.sheet!): Chart {
-    // (another sheet than the one showing: by its own columns and rows, not this one's)
-    if (sheet !== this.sheet) return clearOfChartsOn(c, sheet, this.autoHeights(sheet));
+  clearOfCharts(c: Chart, sheet = this.sheet!, widths?: Map<number, number>): Chart {
+    // (another sheet than the one showing: by its own columns and rows, not this one's; with the
+    // column widths the command is about to set, by those)
+    if (sheet !== this.sheet || widths?.size) return clearOfChartsOn(c, sheet, this.autoHeights(sheet), widths);
     let cur = c;
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (let k = 0; k < 50; k++) {

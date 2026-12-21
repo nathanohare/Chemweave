@@ -115,6 +115,22 @@ describe('Isotope Pattern chart placed on another sheet', () => {
     const moved = clearOfChartsOn(chart(3, 1, 300), s);
     expect(moved.at).toEqual({ row: 9, col: 1, dx: 0, dy: 14 });
   });
+  // Outside review: the table's own column widths were set after the chart was placed, so a chart
+  // clear by the old widths could end up over another once the table's columns narrowed.
+  it('is placed by the column widths the table is about to set', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheets[0];
+    for (let c = 0; c < 10; c++) s.colWidths.set(c, 200);
+    s.charts = [chart(1, 0, 500)];
+    // (by today's widths column D starts at 600 px, clear of the chart 500 px wide; the table sets
+    // columns A to C to 76, 92 and 72 px, so D starts at 240 px, under that chart: it goes below)
+    const widths = new Map([[0, 76], [1, 92], [2, 72]]);
+    expect(clearOfChartsOn(chart(2, 3, 300), s).at.row).toBe(0);
+    expect(clearOfChartsOn(chart(2, 3, 300), s, new Map(), widths).at.row).toBeGreaterThan(0);
+    // and Insert Isotope Pattern passes them (sheet-mode.ts is checked in its source)
+    const src = readFileSync('src/ui/sheet-mode.ts', 'utf8');
+    expect(src).toContain('v.clearOfCharts(t.chart, s, t.widths)');
+  });
 });
 
 describe('CIF space group written with an underscore', () => {
@@ -129,6 +145,15 @@ describe('CIF space group written with an underscore', () => {
   it('keeps an underscore between two numbers a space when it is not a screw axis', () => {
     expect(spaceGroupMarked('P_21_21_21')).toBe(spaceGroupMarked('P 21 21 21'));
     expect(spaceGroupMarked('P_1_21_1')).toBe(spaceGroupMarked('P 1 21 1'));
+  });
+  // Outside review: with underscores for spaces throughout, a one-digit axis before another axis
+  // ("P_4_2_2") or after a two-digit one ("P_43_21_2") was read as a screw axis. P422 is space group
+  // 89 and P4₃2₁2 space group 96 (International Tables for Crystallography, Vol. A, 2016).
+  it('reads every underscore as a space when the symbol is written with underscores for spaces', () => {
+    expect(spaceGroupMarked('P_4_2_2')).toBe(spaceGroupMarked('P 4 2 2'));
+    expect(spaceGroupMarked('P_4_2_2')).toBe('*P*422');
+    expect(spaceGroupMarked('P_43_21_2')).toBe(spaceGroupMarked('P 43 21 2'));
+    expect(spaceGroupMarked('P_43_21_2')).toBe('*P*4_{3}2_{1}2');
   });
   it('reads screw axes written one after another with no spaces', () => {
     expect(spaceGroupMarked('P2_12_12_1')).toBe('*P*2_{1}2_{1}2_{1}');
@@ -187,7 +212,7 @@ describe('the helpers of this batch are used where the program shows their text'
     const src = (f: string) => readFileSync(f, 'utf8');
     expect(src('src/main.ts')).toMatch(/= pastedPictureToRead\(/);
     expect(src('src/ui/animate-dialog.ts')).toMatch(/this\.say\(framesSavedText\(saved, f\.n, /);
-    expect(src('src/ui/sheet-view.ts')).toMatch(/if \(sheet !== this\.sheet\) return clearOfChartsOn\(c, sheet, /);
+    expect(src('src/ui/sheet-view.ts')).toMatch(/if \(sheet !== this\.sheet \|\| widths\?\.size\) return clearOfChartsOn\(c, sheet, /);
     const v3d = src('src/ui/viewer3d.ts');
     expect(v3d).toMatch(/this\.info\.title = conformerTip\(/);
     expect(v3d).toMatch(/xtbFoundText\(n, /);

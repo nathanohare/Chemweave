@@ -410,7 +410,7 @@ describe('Map Atoms with a structure redrawn across an equivalency sign', () => 
     expect(new Set(left.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3]));
     expect(new Set(right.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3]));
     // nothing of the redrawn copy counts as a bond broken
-    expect(m.broken.filter((b) => left.includes(doc.bonds.get(b)!.a))).toEqual([]);
+    expect(m.broken.filter((b) => left.includes(doc.bonds.get(b)!.a1) || left.includes(doc.bonds.get(b)!.a2))).toEqual([]);
   }));
 
   /** Atoms in a zigzag row from x0 (`dir` 1 to the right, -1 to the left), bonded in turn with the bond orders given. */
@@ -506,5 +506,57 @@ describe('Map Atoms with a structure redrawn across an equivalency sign', () => 
       expect(m.numbers.get(left.a)).toBe(m.numbers.get(crossed ? copy.b : copy.a));
       expect(m.numbers.get(left.b)).toBe(m.numbers.get(crossed ? copy.a : copy.b));
     }
+  }));
+
+  // Outside review: with a sign on its side, every starting material is a step of its own, and the
+  // first of two equivalents (A + A = A′) was taken as one more redrawing, so half the product had no
+  // numbers. Two ethanal give 3-hydroxybutanal, the textbook aldol addition (Clayden, Organic
+  // Chemistry, 2nd ed., ch. 26): six heavy atoms, three from each ethanal.
+  it('keeps a second equivalent, joined by a + sign, as a starting material', arial(() => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let first: number[] = [], second: number[] = [], copy: number[] = [], prod: number[] = [];
+    doc.edit('Draw', () => {
+      first = chainOf(doc, 0, 1, [6, 6, 8], [1, 2]);
+      doc.addCaption({ x: 34, y: 4, runs: [{ text: '+' }], justify: 'left' });
+      second = chainOf(doc, 48, 1, [6, 6, 8], [1, 2]);
+      sign(doc, 84, 94);
+      copy = chainOf(doc, 130, -1, [6, 6, 8], [1, 2]);
+      arrowAt(doc, 143, 208);
+      prod = chainOf(doc, 223, 1, [6, 6, 6, 6, 8], [1, 1, 1, 2]);
+      const oh = doc.addAtom(223 + 0.87 * L, -1.5 * L, 8).id;
+      doc.addBond(prod[1], oh);
+      prod.push(oh);
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(m.steps).toBe(1);
+    expect(m.unmatched).toBe(0);
+    expect(Math.max(...m.numbers.values())).toBe(6);
+    // the copy has the numbers of the ethanal it redraws; the first ethanal has three of its own
+    const own = new Set(first.map((id) => m.numbers.get(id)));
+    expect(new Set(second.map((id) => m.numbers.get(id)))).toEqual(new Set(copy.map((id) => m.numbers.get(id))));
+    expect(own.size).toBe(3);
+    for (const id of copy) expect(own).not.toContain(m.numbers.get(id));
+  }));
+
+  // Outside review: the redrawing check paired atoms by bonds and labels only, so a different
+  // molecule with the same skeleton across the sign (butane beside but-1-ene, all carbons) took the
+  // other's numbers. But-1-ene is hydrogenated to butane (Clayden, Organic Chemistry, 2nd ed.,
+  // ch. 23); the butane drawn before the sign is not but-1-ene redrawn, so it keeps numbers of its own.
+  it('does not take a molecule with other bond orders across the sign as a redrawing', arial(() => {
+    const doc = new Doc();
+    let alkane: number[] = [], alkene: number[] = [];
+    doc.edit('Draw', () => {
+      alkane = chainOf(doc, 0, 1, [6, 6, 6, 6]);
+      sign(doc, 48, 58);
+      alkene = chainOf(doc, 106, -1, [6, 6, 6, 6], [2, 1, 1]);
+      arrowAt(doc, 119, 184);
+      chainOf(doc, 199, 1, [6, 6, 6, 6]);
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(m.steps).toBe(1);
+    const theirs = new Set(alkene.map((id) => m.numbers.get(id)));
+    for (const id of alkane) if (m.numbers.has(id)) expect(theirs).not.toContain(m.numbers.get(id));
+    expect(new Set(alkane.map((id) => m.numbers.get(id)))).not.toEqual(theirs);
   }));
 });

@@ -88,9 +88,25 @@ pub fn ole_close(id: u32) -> Result<(), String> {
 #[tauri::command]
 pub fn ole_object_folder() -> Result<String, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join("Chemweave objects").join(format!("{stamp:x}"));
+    let dir = objects_parent().join(format!("{stamp:x}"));
     private_dir(&dir).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
     Ok(dir.to_string_lossy().into_owned())
+}
+
+/// The folder the objects' folders are made in. On Linux and other Unix systems the temporary
+/// folder is shared by every user, so it is named for this user ("Chemweave objects 1000"): one
+/// made by another user, first or on purpose, never stops this one's objects from opening.
+fn objects_parent() -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        // (SAFETY: getuid has no preconditions and cannot fail)
+        let me = unsafe { libc::getuid() };
+        std::env::temp_dir().join(format!("Chemweave objects {me}"))
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir().join("Chemweave objects")
+    }
 }
 
 /// A new folder that only this user can open: on Linux the system's temporary folder is shared by
@@ -142,6 +158,16 @@ mod private_dir_tests {
         assert_eq!(mode, 0o700);
         let parent = std::path::Path::new(&d).parent().unwrap();
         assert_eq!(std::fs::metadata(parent).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir(&d);
+    }
+
+    #[test]
+    fn each_user_has_a_folder_of_their_own_for_objects() {
+        // (SAFETY: getuid has no preconditions and cannot fail)
+        let me = unsafe { libc::getuid() };
+        let d = super::ole_object_folder().unwrap();
+        let parent = std::path::Path::new(&d).parent().unwrap();
+        assert_eq!(parent.file_name().unwrap().to_string_lossy(), format!("Chemweave objects {me}"));
         let _ = std::fs::remove_dir(&d);
     }
 

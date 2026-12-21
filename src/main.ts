@@ -18569,6 +18569,9 @@ async function runAnalysis(force: boolean): Promise<void> {
   // (a numbered repeat group is drawn out in full here: the molecule is the one its label says)
   const groups = repeatGroups(doc);
   const exports = frags.map((f, i) => analysisExport(f, extras[i], groups));
+  // (the NMR Spectrum window lets go of the last selection's spectrum now, not once this one is
+  // analysed, nor never when the analysis fails)
+  nmrPanel.attach(panel, []);
   const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
   if (!res || stale()) return;
   const roundTrip = performance.now() - t0;

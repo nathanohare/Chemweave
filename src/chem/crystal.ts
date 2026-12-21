@@ -511,8 +511,11 @@ function formulaMarked(text: string): string {
 export function spaceGroupMarked(text: string): string {
   // (a screw axis written with an underscore, "P 2_1/c", is 2₁ as "P 21/c" writes it: never split
   // into 2 and 1; one straight after it, "P2_12_12_1", is the next part. An underscore between two
-  // numbers that is not a screw axis n_m, m less than n ("P_21_21_21"), is a space as any other)
-  const screws = cifPlain(text).replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? n + m + (more ? ' ' : '') : all));
+  // numbers that is not a screw axis n_m, m less than n ("P_21_21_21"), is a space as any other;
+  // so is every underscore of a symbol written with them for spaces from its lattice letter on,
+  // "P_4_2_2" or "P_43_21_2")
+  const plain = cifPlain(text);
+  const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? n + m + (more ? ' ' : '') : all));
   let parts = screws.replace(/_/g, ' ').split(/\s+/).filter(Boolean);
   if (parts.length === 4 && parts.filter((p) => p === '1').length === 2) parts = [parts[0], ...parts.slice(1).filter((p) => p !== '1')];
   return parts.map((p) => p.replace(/-(\d)/g, '$1̅').replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), '$1_{$2}').replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');

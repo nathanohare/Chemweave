@@ -40,6 +40,16 @@ describe('NMR panel Spectrum window after the selection changes', () => {
     expect(inner.shown.size).toBe(0);
     expect(win.refresh).toHaveBeenCalled();
   });
+
+  // Outside review: with another structure selected, the window kept the last spectrum until the
+  // new one was analysed, and for good when that failed.
+  it('lets go of it before another selection is analysed', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    // (main.ts can't be loaded in a test: the selected branch of the analysis is checked in its source)
+    const run = src.slice(src.indexOf('async function runAnalysis('));
+    const before = run.slice(run.indexOf('const seq = ++analysisSeq;'), run.indexOf('await chem.analyze('));
+    expect(before).toContain('nmrPanel.attach(panel, [])');
+  });
 });
 
 describe('3-D Model window conformer tip and xTB note', () => {
@@ -67,9 +77,26 @@ describe('3-D Model window conformer tip and xTB note', () => {
     expect(xtbDoneText(5, 'GFN2-xTB single points')).not.toMatch(/[Rr]efined/);
     expect(xtbDoneText(5, 'GFN2-xTB single points', true)).not.toMatch(/[Rr]efined/);
     expect(xtbDoneText(5, 'GFN2-xTB')).toBe('Refined 5 conformers with GFN2-xTB; ranked again by their xTB energies.');
-    expect(TIER_TIPS.xtb).toMatch(/Optimize off/);
+    expect(TIER_TIPS.xtb).toMatch(/Optimize each conformer/);
     const src = readFileSync('src/ui/viewer3d.ts', 'utf8');
-    expect(src.slice(src.indexOf("'xTB Refine: "), src.indexOf("'xTB Refine: ") + 300)).toMatch(/Optimize off/);
+    expect(src.slice(src.indexOf("'xTB Refine: "), src.indexOf("'xTB Refine: ") + 300)).toMatch(/Optimize each conformer/);
+  });
+
+  // Outside review: the note said the energies were at MMFF94s+ shapes, which a molecule with no
+  // MMFF parameters (most metals) doesn't have; the help named the checkbox "Optimize off", which
+  // no control reads, and said "energies" twice in one sentence.
+  it('names the checkbox as it reads, and does not say the shapes came from MMFF94s+', async () => {
+    const { xtbFoundText, TIER_TIPS } = await import('../src/ui/viewer3d');
+    expect(xtbFoundText(5, 'GFN2-xTB single points')).not.toMatch(/MMFF/);
+    const src = readFileSync('src/ui/viewer3d.ts', 'utf8');
+    const label = /label: '(Optimize each conformer)[^']*', value: String\(p\.opt\)/.exec(src)?.[1];
+    expect(label).toBe('Optimize each conformer');
+    const help = src.slice(src.indexOf("'xTB Refine: "), src.indexOf("'xTB Refine: ") + 300);
+    for (const text of [TIER_TIPS.xtb, help]) {
+      expect(text).toContain(`"${label}"`);
+      expect(text).not.toMatch(/Optimize off/);
+    }
+    expect(TIER_TIPS.xtb.match(/energ/g)).toHaveLength(1);
   });
 });
 

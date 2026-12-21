@@ -38,6 +38,12 @@ export interface Plan {
    * no step of their own, but part of the scheme as drawn (the Whole Scheme style shows them).
    */
   still?: number[];
+  /**
+   * Turn steps whose two structures an equivalency sign actually joins (`signs[i]` for step i):
+   * a structure split off on its own only because a sign is elsewhere on its side (A + B = B′)
+   * is not a redrawing. Left out when no step is joined so.
+   */
+  signs?: boolean[];
 }
 
 export type StepKind = 'morph' | 'turn' | 'next';
@@ -231,6 +237,8 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
+    const signs = kinds.map((k, i) => k === 'turn' && groups[i].length === 1 && groups[i + 1]?.length === 1 && linked(groups[i][0], groups[i + 1][0]));
+    if (signs.some(Boolean)) out.signs = signs;
     // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
     const used = new Set(arrows), taken = new Set(groups.flat().map((it) => it.ref));
     const still = new Set<number>();

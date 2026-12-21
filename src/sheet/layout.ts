@@ -76,10 +76,11 @@ class SheetLine {
 /**
  * A new chart moved down below any chart of `sheet` it would cover, placed by that sheet's own
  * column widths and row heights (`autoRows`: the heights rows take to fit their structures and
- * text), at 100%: for a sheet that isn't the one showing.
+ * text), at 100%: for a sheet that isn't the one showing, or with `widths`, the column widths the
+ * same command is about to set (an Isotope Pattern table's), so the chart is placed by those.
  */
-export function clearOfChartsOn(c: Chart, sheet: Pick<Sheet, 'charts' | 'colWidths' | 'rowHeights' | 'hiddenRows' | 'hiddenCols' | 'fittedRows'>, autoRows: Map<number, number> = new Map()): Chart {
-  const cw = new Map(sheet.colWidths);
+export function clearOfChartsOn(c: Chart, sheet: Pick<Sheet, 'charts' | 'colWidths' | 'rowHeights' | 'hiddenRows' | 'hiddenCols' | 'fittedRows'>, autoRows: Map<number, number> = new Map(), widths?: Map<number, number>): Chart {
+  const cw = new Map([...sheet.colWidths, ...(widths ?? [])]);
   for (const k of sheet.hiddenCols.keys()) cw.set(k, 0);
   const rh = new Map<number, number>([...sheet.fittedRows, ...autoRows, ...sheet.rowHeights]);
   for (const k of sheet.hiddenRows.keys()) rh.set(k, 0);
