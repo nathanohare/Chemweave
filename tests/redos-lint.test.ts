@@ -26,7 +26,6 @@ export const KNOWN: Record<string, number> = {
   'src/chem/stereo.ts': 2,
   'src/chem/stoichiometry.ts': 3,
   'src/editor/guides.ts': 1,
-  'src/io/docx-read.ts': 1,
   'src/io/picture-drawing.ts': 1,
   'src/io/sd-text.ts': 2,
   'src/io/table-clip.ts': 1,

@@ -54,6 +54,7 @@ export function dibInWmf(wmf: Uint8Array): Uint8Array | null {
   if (at + 18 > wmf.length || v.getUint16(at + 2, true) !== 9) return null;
   at += 18;
   let dib: Uint8Array | null = null;
+  // bounded: every record is at least 6 bytes (checked), and the loop ends at the file's end
   while (at + 6 <= wmf.length) {
     const size = v.getUint32(at, true) * 2, fn = v.getUint16(at + 4, true);
     if (size < 6 || at + size > wmf.length) return null;
