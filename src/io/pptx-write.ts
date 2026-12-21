@@ -1298,7 +1298,10 @@ class Writer {
     this.phAt.clear();
     const seen = { ...phCount };
     for (const c of parts.texts) if (c.ph) { const k = c.ph === 'title' ? 'title' : 'body'; this.phAt.set(c, seen[k] = (seen[k] ?? 0) + 1); }
-    const back = (c: Caption) => !c.runs.some((r) => r.text.trim()) || !titleOverlaps(doc, c, roughCaptionBox(c, (c.ph === 'title' ? styles.title?.size : c.ph === 'subtitle' ? styles.subtitle?.size : styles.body?.size) ?? 24));
+    // (an empty one with a filled box of its own size behind it, a PowerPoint placeholder with a fill, stays in front of
+    // that box, so what is typed into it in PowerPoint shows)
+    const empty = (c: Caption) => !c.runs.some((r) => r.text.trim()) && !boxedBehind(doc, c);
+    const back = (c: Caption) => empty(c) || !titleOverlaps(doc, c, roughCaptionBox(c, (c.ph === 'title' ? styles.title?.size : c.ph === 'subtitle' ? styles.subtitle?.size : styles.body?.size) ?? 24));
     for (const c of parts.texts.filter((x) => x.ph && back(x))) {
       parts.texts.splice(parts.texts.indexOf(c), 1);
       mark({ captions: new Set([c.id]) }, id);
@@ -2352,6 +2355,21 @@ function hasNotesPage(s: { notes: string; notesKept?: NotesKept }): boolean {
 }
 
 /** One of a design template's shapes, as a plain PowerPoint shape in a slide layout. */
+/** Whether a placeholder has a filled box about its own size stacked behind it. */
+function boxedBehind(doc: Doc, c: Caption): boolean {
+  if (!c.wrap || !c.boxH) return false;
+  const b = roughCaptionBox(c, c.runs[0]?.size ?? 24);
+  const w = b.x2 - b.x1, h = b.y2 - b.y1, near = 24;
+  const boxes = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden &&
+    Math.abs(Math.abs(s.x2 - s.x1) - w) <= near && Math.abs(Math.abs(s.y2 - s.y1) - h) <= near &&
+    Math.abs((s.x1 + s.x2) / 2 - (b.x1 + b.x2) / 2) <= near && Math.abs((s.y1 + s.y2) / 2 - (b.y1 + b.y2) / 2) <= near);
+  if (!boxes.length) return false;
+  const order = stackItems(doc);
+  const at = (kind: string, id: number) => order.findIndex((it) => it.kind === kind && it.ids.includes(id));
+  const mine = at('caption', c.id);
+  return boxes.some((s) => { const k = at('shape', s.id); return k >= 0 && k < mine; });
+}
+
 /** The PowerPoint table style a table is saved with (by id), and its options (firstRow="1"…). */
 function tableStyleOf(t: TableData): { styleId: string; flags: string } {
   const look = lookOf(t);

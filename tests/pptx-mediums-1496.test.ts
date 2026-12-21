@@ -328,6 +328,15 @@ describe('a placeholder\'s fill and outline', () => {
     expect(box(readPptx(filled)).map((b) => b.color)).toEqual(['#1f3864']);
   });
 
+  it('stays behind the placeholder while that has no text, here and saved', async () => {
+    const none = '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>';
+    const got = readPptx(deck(() => title(`${xf(40, 20, 400, 60)}${solid('1F3864')}`, none), { layout: title(xf(40, 20, 400, 60)) }));
+    expect(box(got)).toHaveLength(1);
+    const xml = slideOf(await saveAgain(got));
+    expect(xml.indexOf('1F3864')).toBeGreaterThan(0);
+    expect(xml.indexOf('<p:ph type="title"')).toBeGreaterThan(xml.indexOf('1F3864'));
+  });
+
   it('adds nothing to a plain one', () => {
     expect(shapes(readPptx(deck(() => title(''), { layout: title(xf(40, 20, 400, 60)) })))).toHaveLength(0);
   });
