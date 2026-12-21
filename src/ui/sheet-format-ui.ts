@@ -9,6 +9,7 @@ import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Cell, Sheet } from '../sheet/workbook';
 import { cellHoldsContent } from '../sheet/cell-holds';
+import { criteriaNumber } from '../sheet/fn-criteria';
 import { tableNames } from '../sheet/query-sheet';
 import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
 import {
@@ -27,8 +28,8 @@ export interface FormatHost {
 
 const LOOK_OPTIONS = [...PRESET_LOOKS.map((p, i) => ({ value: String(i), label: p.name })), { value: 'custom', label: 'Custom Format…' }];
 
-/** A number when the text is one, else the text. */
-const numOrText = (s: string): number | string => (s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : s.trim());
+/** What a rule compares with: a number when the text is one (a date, a percentage or 1,000 too), else the text. */
+export const numOrText = (s: string): number | string => criteriaNumber(s) ?? s.trim();
 
 /** "B2:B20, D2:D20" → ranges (null if any part doesn't read). */
 export function parseRanges(text: string): Range[] | null {
