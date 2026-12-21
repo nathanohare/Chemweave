@@ -1935,7 +1935,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames],
     };
     const factTexts = factNotes(told);
-    if (factTexts.length) { stats.told = told; (stats.notes ??= []).push(...factTexts); }
+    if (factTexts.length) { stats.told = told; pushAll(stats.notes ??= [], factTexts); }
     if (elementLists + unlabelledLists) stats.elementLists = elementLists + unlabelledLists;
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
