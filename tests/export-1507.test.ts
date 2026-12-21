@@ -278,3 +278,21 @@ describe('long text without spaces on a notes page', () => {
     expect(read).toBeLessThan(5e6);
   });
 });
+
+// ---------------------------------------------------------------- characters XML can't hold
+
+describe('text with a control character in an SVG file', () => {
+  // (XML 1.0, 2.2: Char leaves out the control characters but tab, line feed and carriage return, and U+FFFE and U+FFFF)
+  it('is written without it, a vertical tab as a space, so the file can be read', () => {
+    const doc = new Doc();
+    doc.bulk(() => doc.addCaption({ x: 0, y: 0, runs: [{ text: 'one\u000Btwo\u0001 \uFFFEthree' }], justify: 'left' }));
+    const svg = pictureSvg(recordPicture(doc)!);
+    expect(svg).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/);
+    expect(shown(svg).join('')).toMatch(/one two/);
+  });
+  it('keeps the places of the letters after it in a metafile', () => {
+    const dx = [5, 6, 7], text = 'a\u0001b';
+    const svg = emfToSvg(emf(rec(84, ints(0, 0, 0, 0, 1, 0, 0), emrText(20, 30, 3, 76, 0, undefined, 84), utf16(text), ints(...dx))))!.svg;
+    expect(shown(svg)).toEqual(['a b']);
+  });
+});

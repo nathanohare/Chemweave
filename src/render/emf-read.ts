@@ -8,6 +8,7 @@
 // records sit in comments, and "dual" files, which is what Windows programs write, repeat
 // everything as ordinary records; the EMF+ is played (emf-plus.ts) only when those draw nothing.
 
+import { xmlChars } from '../io/xml';
 import { cssFamily } from './css-string';
 import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
@@ -40,7 +41,8 @@ const mul = (p: M, q: M): M => [
 const num = (v: number): string => String(Math.round(v * 100) / 100);
 /** A value in a unit square (a crop of a picture), to a millionth: two places would move a crop by up to half a percent. */
 const fine = (v: number): string => String(Math.round(v * 1e6) / 1e6);
-const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// (a character XML can't hold becomes a space, as a text here may give a place for each of its characters)
+const esc = (t: string): string => xmlChars(t, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const colorRef = (v: number): string => '#' + [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff].map((c) => c.toString(16).padStart(2, '0')).join('');
 
 function base64(bytes: Uint8Array): string {

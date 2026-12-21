@@ -9,3 +9,7 @@ Fixed: Pictures (EMF): a picture with a description in its header is no longer b
 Fixed: Pictures (EMF): text kept in Windows' short and multiple text records is no longer missing.
 Fixed: Export: the shadow of a turned or flipped picture falls down and to the right in SVG, EMF and PDF pictures, as on screen.
 Fixed: Export: open arrowheads and other sharp corners are no longer cut off flat in SVG files and in print.
+Fixed: Export: a control character in a text (as text copied from a PDF can hold) no longer makes the whole SVG file unreadable.
+Fixed: Command line: an accent that no bundled font has, such as the arrow over a vector's letter, is named in the note about missing characters, not drawn as an empty box without a word.
+Fixed: Command line: Hebrew and Arabic in a drawing's PNG picture read in the right order; their letters came out back to front.
+Fixed: Command line: right-to-left text in a Windows metafile picture starts where it should and keeps its numbers and Latin words in place.

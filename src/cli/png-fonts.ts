@@ -124,8 +124,30 @@ const unescape = (t: string) => t.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apo
 const escape = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (t: string) => escape(t).replace(/"/g, '&quot;');
 
-/** Characters drawn with whatever font is next to them (spaces and accents put on the letter before). */
-const FOLLOWS = /^[\s\p{M}‌‍︎️]$/u;
+/** Characters drawn with whatever font is next to them: spaces, joiners, variation selectors (they show nothing of their own). */
+const FOLLOWS = /^[\s\p{Default_Ignorable_Code_Point}]$/u;
+/** Accents put on the letter before: drawn in its font when that has them. */
+const MARK = /^\p{M}$/u;
+
+/**
+ * A text's direction said in the text itself, as resvg reads neither `direction` nor `unicode-bidi`: it orders
+ * right-to-left letters afresh, so a text svg.ts writes in the order its letters are seen came out with them
+ * back to front, and one an EMF gives as it is written ran the wrong way from its anchor. The Unicode
+ * Bidirectional Algorithm's own marks (UAX #9, 2.1 to 2.3) do the same: U+202D and U+202E keep the order
+ * given, U+202A and U+202B run the text left to right or right to left, each closed by U+202C. The text as a whole then
+ * counts as left to right, so its anchor's start and end change places when it ran right to left.
+ * A text with a place for each letter needs none (and a mark would take a letter's place).
+ */
+function bidiMarks(attrs: string): { attrs: string; open: string; close: string } {
+  const rtl = /\sdirection="rtl"/.test(attrs), forced = /\sunicode-bidi="bidi-override"/.test(attrs);
+  if ((!rtl && !forced) || /\sd?x="[^"]*\d[\s,]+[-+.\d]/.test(attrs)) return { attrs, open: '', close: '' };
+  let out = attrs.replace(/\s(?:direction|unicode-bidi)="[^"]*"/g, '');
+  if (rtl) {
+    const anchor = /\stext-anchor="([^"]*)"/.exec(out)?.[1] ?? 'start';
+    out = out.replace(/\stext-anchor="[^"]*"/, '') + (anchor === 'end' ? '' : ` text-anchor="${anchor === 'start' ? 'end' : anchor}"`);
+  }
+  return { attrs: out, open: forced ? (rtl ? '\u202E' : '\u202D') : '\u202B', close: '\u202C' };
+}
 
 /** An SVG picture with each text cut into runs of the font files that have their characters. */
 export interface FittedSvg {
@@ -152,7 +174,8 @@ export function fitFonts(svg: string): FittedSvg {
       try { return `href="data:image/svg+xml;base64,${Buffer.from(fit(Buffer.from(b64, 'base64').toString('utf8'), depth + 1)).toString('base64')}"`; } catch { return all; }
     });
   };
-  const fitTexts = (src: string): string => src.replace(/<text\b([^>]*)>([^<]*)<\/text>/g, (_all, attrs: string, body: string) => {
+  const fitTexts = (src: string): string => src.replace(/<text\b([^>]*)>([^<]*)<\/text>/g, (_all, given: string, body: string) => {
+    const { attrs, open, close } = bidiMarks(given);
     const fam = /\bfont-family="([^"]*)"/.exec(attrs)?.[1] ?? '';
     // (single- or double-quoted, as svg.ts and the EMF and object pictures write it)
     const first = firstFamilyOf(unescape(fam)) || 'Arial';
@@ -168,7 +191,8 @@ export function fitFonts(svg: string): FittedSvg {
       const c = ch.codePointAt(0)!;
       const last = runs[runs.length - 1];
       let pick: Face | undefined;
-      if (last && FOLLOWS.test(ch)) pick = last.face;
+      // (an accent already found missing isn't looked for again: it goes with its letter, an empty box)
+      if (last && (FOLLOWS.test(ch) || (MARK.test(ch) && (last.face.font.glyph(c) || missing.has(ch))))) pick = last.face;
       else {
         for (const f of candidates(own, plain, ch, kana)) if (f.font.glyph(c)) { pick = f; break; }
         if (!pick) {
@@ -182,6 +206,7 @@ export function fitFonts(svg: string): FittedSvg {
       else runs.push({ face: pick, text: ch });
     }
     const rest = attrs.replace(/\s*\bfont-family="[^"]*"/, '');
+    if (runs.length) { runs[0].text = open + runs[0].text; runs[runs.length - 1].text += close; }
     if (runs.length <= 1) return `<text${rest} font-family="${attr(runs[0]?.face.family ?? own[0]?.family ?? 'Chemweave arimo latin')}">${escape(runs[0]?.text ?? text)}</text>`;
     return `<text${rest} font-family="${attr(runs[0].face.family)}">${runs.map((r) => `<tspan font-family="${attr(r.face.family)}">${escape(r.text)}</tspan>`).join('')}</text>`;
   });

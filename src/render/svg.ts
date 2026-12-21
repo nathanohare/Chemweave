@@ -1,5 +1,6 @@
 // SVG pictures of a drawing, from the same recorded shapes and text as the EMF pictures.
 
+import { xmlChars } from '../io/xml';
 import { Item, Seg, ImageItem, parseColor } from './vector';
 import { EmfBox, placed, type EmfPixels } from './emf';
 import { rgbaToPng } from './emf-read';
@@ -14,7 +15,7 @@ function pathData(segs: Seg[]): string {
   return segs.map((s) => (s.k === 'Z' ? 'Z' : s.k === 'C' ? `C${n(s.x1)} ${n(s.y1)} ${n(s.x2)} ${n(s.y2)} ${n(s.x)} ${n(s.y)}` : `${s.k}${n(s.x)} ${n(s.y)}`)).join('');
 }
 
-const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (t: string): string => xmlChars(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * A fill or stroke colour as attributes. See-through colours become a plain colour and an
