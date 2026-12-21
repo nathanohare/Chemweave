@@ -106,8 +106,9 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   }
   // (an H-Dot or H-Dash shows its atom's configuration too)
   for (const id of ids) if (doc.atoms.get(id)!.hDot) stereo.add(id);
-  // (an atom with two double bonds and a lone pair left over is bent, as VSEPR has it: the S of SO2
-  // and the Se of SeO2, while the C of CO2 and an allene's middle carbon stay straight; #797, from #195)
+  // (an atom with two double bonds and electrons left over is bent, as VSEPR has it: the S of SO2,
+  // the Se of SeO2 and a neutral P, which has room for a third bond, while the C of CO2 and an
+  // allene's middle carbon stay straight; #797, from #195)
   const bent = (id: number) => {
     const a = doc.atoms.get(id)!;
     // (a label that is just the element's symbol, a styled S or one read from a file, is still the

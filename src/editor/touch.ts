@@ -82,6 +82,16 @@ export function installPenAndTouch(h: TouchHost): void {
     // not end the pen's stroke; #797 review)
     takenBack.add(g.id);
   };
+  // the pen is down or hovering: touches there already, one taken back from the editor among them,
+  // are a palm come to rest. They stop panning or pinching, and stay a palm till they lift, so they
+  // never start a pinch with a later finger
+  const restFingers = () => {
+    takeBackGiven();
+    for (const id of fingers.keys()) palms.add(id);
+    fingers.clear();
+    gesture = null;
+    pan = null;
+  };
   const startGesture = () => {
     const [ia, ib] = [...fingers.keys()];
     gesture = { v0: { ...h.view }, a0: fingers.get(ia)!, b0: fingers.get(ib)!, ids: [ia, ib] };
@@ -105,13 +115,7 @@ export function installPenAndTouch(h: TouchHost): void {
     if (e.pointerType === 'pen') {
       penSeen = true;
       penDown = true;
-      takeBackGiven();
-      // (fingers down already are a palm come to rest: they stop panning or pinching while the pen
-      // draws, and stay a palm till they lift, so they never start a pinch with a later finger)
-      for (const id of fingers.keys()) palms.add(id);
-      fingers.clear();
-      gesture = null;
-      pan = null;
+      restFingers();
       return;
     }
     if (e.pointerType !== 'touch') return;
@@ -151,13 +155,13 @@ export function installPenAndTouch(h: TouchHost): void {
   el.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'pen') {
       // a pen hovering over the drawing (Apple Pencil hover, a Surface pen) is a pen there too: a
-      // palm given to the editor before it is taken back, as when the pen lands (coordinators #1151)
+      // palm given to the editor before it is taken back, and a pan or pinch stops, as when the pen lands (coordinators #1151)
       penSeen = true;
       // (a pen moving with no button down is off the screen: its lift was missed, as when the
       // window lost it mid-stroke)
       if (penDown && e.buttons === 0) penDown = false;
       if (!penDown) hoverAt = e.timeStamp;
-      takeBackGiven();
+      restFingers();
       return;
     }
     if (e.pointerType !== 'touch') return;

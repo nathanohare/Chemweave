@@ -3,7 +3,7 @@
 // Canvas lows (coordinators #1182, from #1144, #1151, #1158 and #1174): Delete and Cut straight
 // after a variable attachment is dragged, a bond Shift+clicked out of a copy, Flip Keeping
 // Configuration on part of a structure placed in 3-D, saved templates' bond orders, the bent rule
-// for Si, P, S⁺ and labels with a charge or mass typed in, turned shapes' boxes, a palm by the pen,
+// for Si, P, P⁺, S⁺ and labels with a charge or mass typed in, turned shapes' boxes, a palm by the pen,
 // electron-pushing arrows' swing, Shift-drag branches, and diagram items' signs and salts.
 
 import { describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { copiedIds } from '../src/io/extract-drawing';
 import { parseOwnTemplates } from '../src/chem/templates';
-import { labelElement, linearDir, linearOrders, lonePairBent } from '../src/chem/chemgeom';
+import { labelElement, linearDir, linearOrders, lonePairBent, sproutDir } from '../src/chem/chemgeom';
 import { cleanUpOptions } from '../src/chem/cleanup';
 import { schemeItems } from '../src/chem/reaction';
 import { POINTS } from '../src/editor/arrange';
@@ -164,6 +164,30 @@ describe('a bond Shift+clicked out of the selection', () => {
     expect(doc.bonds.size - before).toBe(5);
   });
 
+  it('is left out of a Ctrl+drag copy, with or without text tied to the structure', () => {
+    for (const tied of [false, true]) {
+      const { doc, ring } = ringAndLone();
+      if (tied) doc.edit('t', () => doc.addCaption({ x: 200, y: 240, runs: [{ text: '1' }], justify: 'center', attach: { atoms: [ring[0]], side: 'below', gap: 5, shift: 0, role: 'label' } }));
+      const ed = editorWith(doc);
+      const overlay = ed.r.overlay;
+      overlay.setPointerCapture = () => {};
+      ed.setTool('select');
+      ed.sel = { atoms: new Set(ring), bonds: new Set(doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      inner(ed).toggleSel({ kind: 'bond', id: doc.bondBetween(ring[0], ring[1])!.id });
+      const was = { atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), captions: doc.captions.size };
+      const from = ed.r.toScreen(doc.atoms.get(ring[3])!);
+      const send = (type: string, dx: number, buttons: number) => overlay.dispatchEvent(new PointerEvent(type, { clientX: from.x + dx, clientY: from.y, button: 0, buttons, bubbles: true, ctrlKey: true }));
+      send('pointermove', 0, 0);
+      send('pointerdown', 0, 1);
+      for (const dx of [20, 100, 200]) send('pointermove', dx, 1);
+      send('pointerup', 200, 0);
+      expect([...doc.atoms.keys()].filter((id) => !was.atoms.has(id)).length).toBe(6);
+      expect([...doc.bonds.keys()].filter((id) => !was.bonds.has(id)).length).toBe(5);
+      expect(doc.captions.size - was.captions).toBe(tied ? 1 : 0);
+      ed.r.overlay.parentElement?.remove();
+    }
+  });
+
   it('Cut copies just what its delete takes: not the bond, which stays', () => {
     const { doc, ring } = ringAndLone();
     const ed = editorWith(doc);
@@ -284,15 +308,55 @@ describe('the bent rule for an atom with two double bonds', () => {
     expect(linearOrders(14, [2, 2], 0)).toBe(true);
     expect(linearOrders(16, [2, 2], 0)).toBe(false);
     expect(linearOrders(34, [2, 2], 0)).toBe(false);
+    // P⁺ and S²⁺ have silicon's four valence electrons, all in the two double bonds: straight too
+    expect(linearOrders(15, [2, 2], 1)).toBe(true);
+    expect(linearOrders(16, [2, 2], 2)).toBe(true);
     // (and Clean Up's rule, lonePairBent, says the same of each)
     expect([lonePairBent(6, 0), lonePairBent(7, 1), lonePairBent(14, 0), lonePairBent(16, 0), lonePairBent(34, 0)]).toEqual([false, false, false, true, true]);
   });
 
-  it('reads a charge typed into the label: an O=S+ straightens for a second double bond', () => {
+  it('the bond tool leaves a neutral P, As or Sb, and S⁺, room for a third bond: a second double bond goes on at 120°', () => {
+    // VSEPR: five valence electrons, four of them in the two double bonds, leave one for a third bond, an
+    // AX3 centre, trigonal planar at 120° (Housecroft and Sharpe, Inorganic Chemistry, 5th ed. (2018),
+    // ch. 2). Z: P 15, As 33, Sb 51, S 16.
+    for (const [z, charge] of [[15, 0], [33, 0], [51, 0], [16, 1]] as const) {
+      expect(linearOrders(z, [2, 2], charge)).toBe(false);
+      const doc = new Doc();
+      const p = doc.edit('b', () => {
+        const o = doc.addAtom(100, 100, 8).id, p = doc.addAtom(114, 100, z, charge ? { charge } : {}).id;
+        doc.addBond(o, p, 2);
+        return p;
+      });
+      expect(linearDir(doc, p, 2)).toBeNull();
+      const d = sproutDir(doc, p, 2);
+      // (from the first O, which lies straight to the left)
+      expect(Math.acos(-d.x / Math.hypot(d.x, d.y)) * 180 / Math.PI).toBeCloseTo(120, 3);
+    }
+  });
+
+  it('Clean Up draws a neutral P, As or Sb, and S⁺, with two double bonds at 120°, and P⁺ straight', () => {
+    // (AX3 with the third bond still to be drawn, and AX2: Housecroft and Sharpe, as above)
+    for (const [z, charge, want] of [[15, 0, 120], [33, 0, 120], [51, 0, 120], [16, 1, 120], [15, 1, 180]] as const) {
+      const doc = new Doc();
+      const ids = doc.edit('b', () => {
+        const p = doc.addAtom(114, 100, z, charge ? { charge } : {}).id;
+        const o1 = doc.addAtom(100, 100, 8).id, o2 = doc.addAtom(125, 108, 8).id;
+        doc.addBond(o1, p, 2);
+        doc.addBond(p, o2, 2);
+        return [p, o1, o2];
+      });
+      const [best] = cleanUpOptions(doc, new Set(ids));
+      const [p, a, b] = ids.map((id) => best.pos.get(id)!);
+      const cos = ((a.x - p.x) * (b.x - p.x) + (a.y - p.y) * (b.y - p.y)) / (Math.hypot(a.x - p.x, a.y - p.y) * Math.hypot(b.x - p.x, b.y - p.y));
+      expect(Math.acos(Math.max(-1, cos)) * 180 / Math.PI).toBeCloseTo(want, 0);
+    }
+  });
+
+  it('reads a charge typed into the label: an O=P+ straightens for a second double bond', () => {
     const doc = new Doc();
     const s = doc.edit('b', () => {
       const o = doc.addAtom(100, 100, 8).id;
-      const s = doc.addAtom(114, 100, 16, { label: 'S+' }).id;
+      const s = doc.addAtom(114, 100, 15, { label: 'P+' }).id;
       doc.addBond(o, s, 2);
       return s;
     });
@@ -324,6 +388,10 @@ describe('the bent rule for an atom with two double bonds', () => {
     expect(labelElement({ z: 8, label: 'O2' })).toBeNull();
     expect(labelElement({ z: 7, label: 'N3' })).toBeNull();
     expect(labelElement({ z: 16, label: 'S+-' })).toBeNull();
+    // (S2²⁻, the disulfide ion written whole: a count, then a charge)
+    expect(labelElement({ z: 16, label: 'S2²⁻' })).toBeNull();
+    expect(labelElement({ z: 8, label: 'O2²⁻' })).toBeNull();
+    expect(labelElement({ z: 16, label: 'S²⁻' })).toEqual({ z: 16, charge: -2 });
     expect(labelElement({ z: 16, label: 'S+' })).toEqual({ z: 16, charge: 1 });
     expect(labelElement({ z: 16, label: 'S2+' })).toEqual({ z: 16, charge: 2 });
     expect(labelElement({ z: 16, label: 'S⁻' })).toEqual({ z: 16, charge: -1 });
@@ -389,6 +457,38 @@ describe('a palm and the pen', () => {
     ev('pointermove', 1, 'touch', 60);
     ev('pointermove', 2, 'touch', 200);
     expect(view.scale).toBe(1);
+    el.remove();
+  });
+
+  it('a pan or a pinch already going stops when the pen comes to hover', () => {
+    for (const fingers of [1, 2]) {
+      const { el, view, ev } = setUp();
+      ev('pointerdown', 9, 'pen', 300);
+      ev('pointerup', 9, 'pen', 300);
+      ev('pointerdown', 1, 'touch', 100);
+      if (fingers === 2) ev('pointerdown', 2, 'touch', 140);
+      ev('pointermove', 1, 'touch', 90);
+      const was = { ...view };
+      expect(was.ox).not.toBe(0);
+      ev('pointermove', 9, 'pen', 300); // hovering
+      ev('pointermove', 1, 'touch', 40);
+      if (fingers === 2) ev('pointermove', 2, 'touch', 220);
+      expect(view).toEqual(was);
+      el.remove();
+    }
+  });
+
+  it('a palm taken back as the pen hovers starts no pinch with a finger after the pen has gone', () => {
+    const { el, view, ev } = setUp();
+    ev('pointerdown', 1, 'touch', 100); // the palm, given to the editor
+    ev('pointermove', 9, 'pen', 300);
+    ev('pointerleave', 9, 'pen', 300);
+    ev('pointerdown', 2, 'touch', 140);
+    ev('pointermove', 1, 'touch', 60);
+    expect(view).toEqual({ ox: 0, oy: 0, scale: 1 });
+    // (the finger pans on its own, the palm left out)
+    ev('pointermove', 2, 'touch', 170);
+    expect(view).toEqual({ ox: 30, oy: 0, scale: 1 });
     el.remove();
   });
 
@@ -482,7 +582,7 @@ describe('a diagram item\'s structure', () => {
     return { doc, frame, m: { x: (item.x1 + item.x2) / 2, y: (item.y1 + item.y2) / 2 } };
   };
 
-  it('takes a sign moved round its atom in the item\'s structure editor, with nothing else changed', () => {
+  it('takes a sign moved around its atom in the item\'s structure editor, with nothing else changed', () => {
     const { doc, frame, m } = setUp();
     let o = 0;
     doc.edit('Draw', () => {
