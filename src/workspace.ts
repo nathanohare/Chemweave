@@ -1018,6 +1018,8 @@ export class Workspace {
         // the stamp taken before the bytes were read, when the reader gave one: one taken now could
         // be of a file another program wrote since, and the next save wouldn't see that change
         t.stamp = stamp !== undefined ? stamp : await stampOf(kept);
+        // (none could be taken: the file can't be told from one changed since, so the first save asks before writing over it)
+        t.stampUnknown = !t.stamp && kept.kind !== 'embedded';
         this.hooks.opened?.(t);
       }
       return ok;
@@ -1559,10 +1561,19 @@ export class Workspace {
     return tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? tab.changes;
   }
 
+  /** The extension of the kind of file that keeps everything in the tab (a workbook with macros: .xlsm, which keeps them). */
+  private fullKind(tab: Tab): string {
+    return tab.mode === 'sheet' && tab.book?.macros ? XLSM.extension : SAVE_TYPES[tab.mode][0].extension;
+  }
+
+  /** Whether the tab's own file is of a kind that may keep only part of it (a .csv, a molfile, an .rtf). */
+  partOnly(tab: Tab): boolean {
+    return tab.mode !== 'si' && extensionOf(tab.name) !== this.fullKind(tab);
+  }
+
   /** A copy of the tab in its own file type (drawings as .cdxml, sheets as .xlsx), changing nothing. */
   async copyOf(tab: Tab): Promise<{ name: string; data: Uint8Array }> {
-    // (a workbook with macros as .xlsm, which keeps them)
-    const name = withExtension(tab.name, tab.mode === 'sheet' && tab.book?.macros ? XLSM.extension : SAVE_TYPES[tab.mode][0].extension);
+    const name = withExtension(tab.name, this.fullKind(tab));
     const { data } = await this.encode(tab, name);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
@@ -1774,7 +1785,8 @@ export class Workspace {
     tab.savedAt = Date.now();
     tab.savedHow = how;
     tab.stamp = await stampOf(ref);
-    tab.stampUnknown = false;
+    // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
+    tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
     this.syncWindows(tab);
     this.hooks.saved?.(tab, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
     if (ref.kind === 'path' && !this.quiet) this.hooks.remember?.(ref.path);

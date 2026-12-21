@@ -468,7 +468,8 @@ export class Keeper {
 
   saved(tab: Tab, data: Uint8Array, how: SaveHow, was: FileRef): void {
     const p = this.prefs;
-    tab.stampUnknown = false;
+    // (a save whose stamp couldn't be taken stays unknown: the workspace has set it)
+    if (tab.stamp) tab.stampUnknown = false;
     // (an AutoSave let go just before the file went missing settles nothing: AutoSave stays paused
     // until the file is seen back, or the tab is saved by hand)
     if (how === 'saved' || this.told.get(tab.id) !== MISSING) {
@@ -964,7 +965,10 @@ export class Keeper {
       // (another window of the document, or a split screen canvas, may have uncommitted typing: put it
       // into the document before checking dirty or taking the snapshot, so nothing misses the snapshot)
       this.ws.flushTab?.(tab);
-      let disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+      // (nor is it so for a tab saved here in a kind that keeps only part of it, a workbook as .csv, or one whose
+      // file is no longer as the tab opened or saved it: what the tab has is then in no version, so it is kept)
+      const inFile = !tab.dirty && kept.length > 0 && !(tab.savedAt && this.ws.partOnly?.(tab)) && sameStamp(await stampOf(tab.ref), tab.stamp);
+      let disk = inFile ? await readRef(tab.ref) : null;
       // (typing put in while the file was read: the tab no longer matches it, so it is kept below)
       if (disk) { this.ws.flushTab?.(tab); if (tab.dirty) disk = null; }
       const hash = disk ? contentHash(disk) : null;

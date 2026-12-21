@@ -424,7 +424,7 @@ import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntr
 import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
-import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
+import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
 import { libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
@@ -8798,15 +8798,13 @@ async function libraryLocation(): Promise<void> {
   if (!got) return;
   if (got.place === 'here') {
     if (!choice.folder) return;
-    try { await lib.moveTo(storePlace(keepStore())); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
-    await writePlaceChoice(keepStore(), { folder: null });
+    try { await moveLibrary(lib, keepStore(), storePlace(keepStore()), { folder: null }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
     flash('Your library is kept on this computer now (what was in the folder came with it).', 6000);
     return;
   }
   const folder = await pickFolder(choice.folder ?? '');
   if (!folder) return;
-  try { await lib.moveTo(folderPlace(folder)); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
-  await writePlaceChoice(keepStore(), { folder });
+  try { await moveLibrary(lib, keepStore(), folderPlace(folder), { folder }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
   flash(`Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.`, 8000);
   referencesWindow.fill();
   compoundWindow.now()?.fill();

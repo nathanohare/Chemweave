@@ -203,6 +203,18 @@ export function writePlaceChoice(store: KeepStore, c: PlaceChoice): Promise<void
 }
 
 /**
+ * Library Location: move the library to `place` and keep that choice for the next start. The choice
+ * is only kept once the library is there; one that then can't be kept is said (this rejects), since
+ * the next start would open the library where it was before, without what is changed from here on.
+ */
+export async function moveLibrary(lib: { moveTo(place: LibraryPlace): Promise<void> }, store: KeepStore, place: LibraryPlace, choice: PlaceChoice): Promise<void> {
+  await lib.moveTo(place);
+  try { await writePlaceChoice(store, choice); } catch (e) {
+    throw new Error(`Your library was moved, but the Library Location setting could not be saved (${e instanceof Error ? e.message : String(e)}), so the next start would open the library where it was before. Choose Library Location again before you close Chemweave.`);
+  }
+}
+
+/**
  * The library while the app is open: loaded the first time it is needed, changed in memory
  * (each change tells the listeners), and saved a moment after the last change, merged with
  * whatever another computer wrote to the same place meanwhile.
@@ -399,19 +411,22 @@ export class Library {
         let text = await this.place.read();
         const mine = this.data;
         let merged: LibraryData, text2: string;
-        for (let i = 0; ; i++) {
+        for (let i = 0, last = false; ; i++) {
           const problem = text?.trim() ? libraryTextProblem(text) : null;
           if (problem) throw new Error(problem);
           const there: LibraryData | null = text ? parseLibrary(text) : null;
           merged = pruneDeleted(there ? mergeLibraries(there, mine) : mine);
           text2 = libraryText(merged);
+          if (last) break;
           // another computer sharing the folder may have written since the read: read it again just
           // before writing, and if it changed, merge what is there now (a few times at most). That
           // read failing stops the save too (a file that appeared and is locked, a folder gone): it
           // is never taken for the file as first read, which may have been none
           const now = await this.place.read();
-          if (now === text || i >= 3) break;
+          if (now === text) break;
           text = now;
+          // (still changing after a few reads: what was read last is checked and merged too, then written)
+          last = i >= 3;
         }
         await this.place.write(text2);
         // and one may write between that last read and the write here: read it back, and what it
@@ -419,7 +434,10 @@ export class Library {
         // (which a cloud folder can't give) this makes a lost change much less likely, not impossible
         for (let i = 0; i < 3; i++) {
           const back = await this.place.read().catch(() => null);
-          if (!back?.trim() || back === text2 || libraryTextProblem(back)) break;
+          if (!back?.trim() || back === text2) break;
+          // (a file this version must not write over took this one's place: what was saved here isn't in it, so this save failed)
+          const problem = libraryTextProblem(back);
+          if (problem) throw new Error(problem);
           merged = pruneDeleted(mergeLibraries(parseLibrary(back), merged));
           const again = libraryText(merged);
           if (again === back) { text2 = again; break; }
