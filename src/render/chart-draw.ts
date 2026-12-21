@@ -700,14 +700,15 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const lower = new Array<number>(ncat).fill(0);
     const fills = data.map((d) => {
       const up = d.ys.map((v, j) => (Number.isFinite(v) ? v : 0) + (stackable ? lower[j] : 0));
-      const low = stackable ? lower.slice() : new Array<number>(ncat).fill(0);
+      const low = stackable ? lower.slice(0, up.length) : new Array<number>(up.length).fill(0);
       if (stackable) up.forEach((v, j) => (lower[j] = v));
       return { d, up, low };
     });
     for (const f of fills) {
+      if (!f.up.length) continue;
       ctx.beginPath();
       f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), clampY(valAt(v), plot)) : ctx.moveTo(catAt(j), clampY(valAt(v), plot))));
-      for (let j = f.low.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
+      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
       ctx.closePath();
       ctx.fillStyle = stackable ? f.d.color : withAlpha(f.d.color, 0.75);
       (ctx as CanvasRenderingContext2D).fill();

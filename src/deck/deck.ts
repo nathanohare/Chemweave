@@ -14,7 +14,7 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
+import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, type Entity } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -23,7 +23,7 @@ import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '..
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
-import type { Transition, Anim } from './animation';
+import { syncSlideAnims, type Transition, type Anim } from './animation';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -1317,7 +1317,7 @@ interface MasterView {
 }
 
 type HistoryEntry =
-  | { kind: 'slide'; slide: Slide }
+  | { kind: 'slide'; slide: Slide; animsBefore?: Anim[] | undefined; animsAfter?: Anim[] | undefined }
   | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
 
 let deckUids = 0;
@@ -1403,11 +1403,31 @@ export class Deck {
     this.host.swap(this.current.doc);
     this.attached = true;
     this.host.onCommit = () => this.noteSlideEdit();
-    this.host.onAmend = () => { this.redoList.length = 0; this.edits++; if (this.view) this.syncView(); this.onChange(); };
+    this.host.onAmend = () => {
+      const s = this.current;
+      if (s) {
+        const pruned = this.pruneSlideAnims(s, this.host, this.host.lastBefore);
+        const last = this.undoList[this.undoList.length - 1];
+        if (pruned && last?.kind === 'slide' && last.slide === s) {
+          if (!('animsBefore' in last)) last.animsBefore = pruned.was;
+          last.animsAfter = pruned.now;
+        }
+      }
+      this.redoList.length = 0;
+      this.edits++;
+      if (this.view) this.syncView();
+      this.onChange();
+    };
     // a step taken back as if never made goes from the deck's history too
     this.host.onDrop = () => {
       const last = this.undoList[this.undoList.length - 1];
-      if (last?.kind === 'slide' && last.slide === this.current) this.undoList.pop();
+      if (last?.kind === 'slide' && last.slide === this.current) {
+        this.undoList.pop();
+        if ('animsBefore' in last) {
+          if (last.animsBefore?.length) last.slide.anims = copyMotion({ anims: last.animsBefore }).anims; else delete last.slide.anims;
+          this.onMotion();
+        }
+      }
       this.edits++;
       if (this.view) this.syncView();
       this.onChange();
@@ -1548,11 +1568,25 @@ export class Deck {
 
   // ---------------------------------------------------------------- undo across slides
 
+  /** Remove or retarget animations on slide `s` after its drawing `d` changed. */
+  private pruneSlideAnims(s: Slide, d: Doc, before?: ReadonlyMap<string, Entity | null>): { was: Anim[] | undefined; now: Anim[] | undefined } | null {
+    if (!s.anims?.length || this.view) return null;
+    const was = copyMotion(s).anims;
+    const synced = syncSlideAnims(d, s.anims, before);
+    const next = s.canvas ? syncCamera(synced, s.canvas.keys) : synced;
+    const now = next.length ? copyMotion({ anims: next }).anims : undefined;
+    if (JSON.stringify(was ?? []) === JSON.stringify(now ?? [])) return null;
+    if (now) s.anims = copyMotion({ anims: now }).anims; else delete s.anims;
+    this.onMotion();
+    return { was, now };
+  }
+
   /** The app's document recorded an edit on the current slide. */
   private noteSlideEdit(): void {
     const s = this.current;
     if (!s) return;
-    this.undoList.push({ kind: 'slide', slide: s });
+    const pruned = this.pruneSlideAnims(s, this.host, this.host.lastBefore);
+    this.undoList.push(pruned ? { kind: 'slide', slide: s, animsBefore: pruned.was, animsAfter: pruned.now } : { kind: 'slide', slide: s });
     if (this.undoList.length > 2000) this.undoList.shift();
     this.redoList.length = 0;
     this.edits++;
@@ -1700,6 +1734,10 @@ export class Deck {
         this.undoList.push(e);
         return false;
       }
+      if ('animsBefore' in e) {
+        if (e.animsBefore?.length) e.slide.anims = copyMotion({ anims: e.animsBefore }).anims; else delete e.slide.anims;
+        this.onMotion();
+      }
     } else {
       this.showSlide(e.slide);
       e.undo();
@@ -1719,6 +1757,10 @@ export class Deck {
       if (i < 0) return this.redoStep();
       this.go(i);
       if (!this.host.redo()) { this.redoList.push(e); return false; }
+      if ('animsAfter' in e) {
+        if (e.animsAfter?.length) e.slide.anims = copyMotion({ anims: e.animsAfter }).anims; else delete e.slide.anims;
+        this.onMotion();
+      }
     } else {
       this.showSlide(e.slide);
       e.redo();
@@ -1849,7 +1891,8 @@ export class Deck {
       d.bulk(() => { got = fn(d); });
       // (keyframes given without a look keep the canvas's look; a canvas slide keeps one move to each keyframe after the first)
       const canvas = got.canvas && s.canvas && got.canvas.keys.length ? copyCanvas({ ...s.canvas, ...got.canvas }) : was.canvas;
-      now = { anims: copyMotion({ anims: canvas ? syncCamera(got.anims, canvas.keys) : got.anims }).anims ?? [], canvas };
+      const synced = syncSlideAnims(d, got.anims);
+      now = { anims: copyMotion({ anims: canvas ? syncCamera(synced, canvas.keys) : synced }).anims ?? [], canvas };
       put(now);
     }, () => put(was), () => put(now));
   }
@@ -2232,17 +2275,28 @@ export class Deck {
   private contentEdit(label: string, indices: number[], fn: () => void, undoDeck: () => void, redoDeck: () => void): void {
     const slides = indices.map((i) => this.slides[i]);
     const before = indices.map((i) => this.docOf(i).contents());
+    const animsBefore = slides.map((s) => copyMotion(s).anims);
     fn();
+    slides.forEach((s, k) => {
+      const i = this.slides.indexOf(s);
+      if (i >= 0 && JSON.stringify(copyMotion(s).anims ?? []) === JSON.stringify(animsBefore[k] ?? [])) this.pruneSlideAnims(s, this.docOf(i));
+    });
     const after = indices.map((i) => this.docOf(i).contents());
-    const put = (states: Contents[]) => {
+    const animsAfter = slides.map((s) => copyMotion(s).anims);
+    const animsChanged = slides.some((_, k) => JSON.stringify(animsBefore[k] ?? []) !== JSON.stringify(animsAfter[k] ?? []));
+    const put = (states: Contents[], anims: (Anim[] | undefined)[]) => {
       slides.forEach((s, k) => {
         const i = this.slides.indexOf(s);
         if (i >= 0) this.docOf(i).restoreContents(states[k]);
+        if (animsChanged) {
+          if (anims[k]?.length) s.anims = copyMotion({ anims: anims[k] }).anims; else delete s.anims;
+        }
       });
+      if (animsChanged) this.onMotion();
       this.onSwitch();
     };
     this.onSwitch();
-    this.record(label, () => { undoDeck(); put(before); }, () => { redoDeck(); put(after); }, slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => { undoDeck(); put(before, animsBefore); }, () => { redoDeck(); put(after, animsAfter); }, slides.length === 1 ? slides[0] : undefined);
   }
 
   /** Change the master (fonts, colours, background, logo, numbers, drawing style). */

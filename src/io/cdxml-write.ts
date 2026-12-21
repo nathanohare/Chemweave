@@ -3017,7 +3017,7 @@ class CdxmlWriter {
       if (old && o && r.step && deepEqual(r.step, o.step) && !grew(r.step)) { this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
       if (!r.step && !rewriting && !old) continue;
       const roles = worked(r);
-      if (!isStep(roles) && !r.step) {
+      if (!isStep(roles) && !r.step?.manual) {
         if (old) { old.parentNode?.removeChild(old); this.changed = true; }
         continue;
       }

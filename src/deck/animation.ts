@@ -16,7 +16,7 @@
 // play there too, and they are read back from PowerPoint files (other kinds come in as Fade).
 
 import { dmlFraction } from '../io/dml-color';
-import type { Doc, Media } from '../model';
+import type { Bond, Doc, Entity, Media } from '../model';
 
 /** A video or sound on a slide, for the slide's timing: its PowerPoint shape and how it plays. */
 export interface MediaTiming { spid: number; media: Media }
@@ -648,6 +648,117 @@ export function partStates(parts: Part[], anims: Anim[], done: number, t: number
 /** Number of clicks the slide's animations need (an automatic first group needs none). */
 export function clickCount(anims: Anim[]): number {
   return buildSteps(mainAnims(anims)).filter((s) => !s.auto).length;
+}
+
+/**
+ * Keep a slide's animations in step after an edit to `doc`: animations on deleted parts (and
+ * animations whose trigger object was deleted) are removed, while a target or trigger naming a
+ * deleted representative atom or highlight piece of a surviving structure or highlight moves to a
+ * surviving piece. Camera moves (`camera`) are left for `syncCamera`.
+ */
+export function syncSlideAnims(doc: Doc, anims: Anim[], before?: ReadonlyMap<string, Entity | null>): Anim[] {
+  if (!anims.length) return anims;
+  const parts = slideParts(doc);
+  const look = (x: { highlight?: string; hl?: object } | null | undefined) => (x?.highlight ? x.highlight + JSON.stringify(x.hl ?? {}) : null);
+  let links: Map<number, number[]> | null = null;
+  const atomLinks = (): Map<number, number[]> => {
+    if (links) return links;
+    links = new Map();
+    if (!before) return links;
+    const add = (a: number, b: number) => { const l = links!.get(a); if (l) l.push(b); else links!.set(a, [b]); };
+    for (const [k, e] of before) {
+      if (!e) continue;
+      if (k[0] === 'b') { const { a1, a2 } = e as Bond; add(a1, a2); add(a2, a1); }
+      else if (k[0] === 'a') {
+        const id = Number(k.slice(1)), multi = (e as { multi?: number[] }).multi;
+        if (multi) for (const m of multi) { add(id, m); add(m, id); }
+      }
+    }
+    return links;
+  };
+  const resolve = (t: AnimTarget): AnimTarget | null => {
+    if (t.kind === 'keyframe') return t;
+    if (partOf(parts, t)) return t;
+    if (!before) return null;
+    if (t.kind === 'atom') {
+      const adj = atomLinks(), seen = new Set<number>([t.id]), todo = [t.id], hits: Part[] = [];
+      while (todo.length) {
+        const x = todo.pop()!;
+        for (const y of adj.get(x) ?? []) {
+          if (seen.has(y)) continue;
+          seen.add(y);
+          if (doc.atoms.has(y)) {
+            const hp = partOf(parts, { kind: 'atom', id: y });
+            if (hp && !hits.includes(hp)) hits.push(hp);
+          } else todo.push(y);
+        }
+      }
+      if (!hits.length) return null;
+      hits.sort((a, b) => b.sel.atoms.size - a.sel.atoms.size || Math.min(...a.sel.atoms) - Math.min(...b.sel.atoms));
+      return targetOf(hits[0]);
+    }
+    if (t.kind === 'highlight') {
+      const startKey = (t.bond ? 'b' : 'a') + t.id;
+      const want = look(before.get(startKey) as { highlight?: string; hl?: object } | null | undefined);
+      if (!want) return null;
+      const bAt = new Map<number, number[]>();
+      for (const [k, e] of before) {
+        if (k[0] !== 'b' || !e) continue;
+        const b = e as Bond;
+        for (const end of [b.a1, b.a2]) { const l = bAt.get(end); if (l) l.push(b.id); else bAt.set(end, [b.id]); }
+      }
+      const seen = new Set<string>([startKey]), todo = [startKey], hits: Part[] = [];
+      const push = (k: string) => { if (!seen.has(k)) { seen.add(k); todo.push(k); } };
+      while (todo.length) {
+        const cur = todo.pop()!;
+        const id = Number(cur.slice(1));
+        if (cur[0] === 'a') {
+          const aNow = doc.atoms.get(id);
+          if (aNow && look(aNow) === want) {
+            const hp = partOf(parts, { kind: 'highlight', id });
+            if (hp && !hits.includes(hp)) hits.push(hp);
+          }
+          for (const bid of [...(doc.adj.get(id) ?? []), ...(bAt.get(id) ?? [])]) {
+            const bWas = (before.get('b' + bid) as Bond | null | undefined) ?? doc.bonds.get(bid);
+            if (bWas && look(bWas) === want) push('b' + bid);
+          }
+        } else {
+          const bNow = doc.bonds.get(id);
+          if (bNow && look(bNow) === want) {
+            const hp = partOf(parts, { kind: 'highlight', id, bond: true });
+            if (hp && !hits.includes(hp)) hits.push(hp);
+          }
+          const bWas = (before.get(cur) as Bond | null | undefined) ?? bNow;
+          if (bWas) for (const end of [bWas.a1, bWas.a2]) {
+            const aWas = (before.get('a' + end) as { highlight?: string; hl?: object } | null | undefined) ?? doc.atoms.get(end);
+            if (aWas && look(aWas) === want) push('a' + end);
+            for (const bid of [...(doc.adj.get(end) ?? []), ...(bAt.get(end) ?? [])]) {
+              const ob = (before.get('b' + bid) as Bond | null | undefined) ?? doc.bonds.get(bid);
+              if (ob && look(ob) === want) push('b' + bid);
+            }
+          }
+        }
+      }
+      if (!hits.length) return null;
+      hits.sort((a, b) => (b.sel.atoms.size + b.sel.bonds.size) - (a.sel.atoms.size + a.sel.bonds.size));
+      return targetOf(hits[0]);
+    }
+    return null;
+  };
+  const out: Anim[] = [];
+  let changed = false;
+  for (const a of anims) {
+    const camera = a.effect === 'camera' || a.target.kind === 'keyframe';
+    const target = camera ? a.target : resolve(a.target);
+    if (!target) { changed = true; continue; }
+    const trigger = a.trigger ? resolve(a.trigger) : undefined;
+    if (a.trigger && !trigger) { changed = true; continue; }
+    if (target !== a.target || trigger !== a.trigger) {
+      changed = true;
+      out.push({ ...a, target, ...(trigger ? { trigger } : {}) });
+    } else out.push(a);
+  }
+  return changed ? out : anims;
 }
 
 // ---------------------------------------------------------------- PowerPoint: transitions

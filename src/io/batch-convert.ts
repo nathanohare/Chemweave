@@ -17,7 +17,7 @@ import { addQueryCounts, chemFormatOf, molfileToSave, molNoteSentences, queryNot
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
-import { fxPicturesReady } from '../render/picture-fx';
+import { fxPicturesReady, type FxPicture } from '../render/picture-fx';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -213,7 +213,9 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
   const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   // (pictures with effects still loading would go into a picture plain)
-  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
+  if (format === 'svg' || format === 'png') {
+    await fxPicturesReady([...d.shapes.values()].flatMap((s): FxPicture[] => (s.kind === 'picture' ? [s] : s.picFill?.src ? [{ src: s.picFill.src }] : [])));
+  }
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);

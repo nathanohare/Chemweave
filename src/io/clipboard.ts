@@ -35,7 +35,7 @@ import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
 import { fxDrawingReady } from '../render/fx-ready';
-import { fxPicturesReady, hasFx } from '../render/picture-fx';
+import { fxPicturesReady, hasFx, type FxPicture } from '../render/picture-fx';
 import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare, dropUnreadFx } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
@@ -866,7 +866,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
   // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
   // shows them too; only pictures with effects are drawn from a decoded copy, a plain crop is cut from the data itself)
-  const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  const withFx = [...part.shapes.values()].flatMap((s): FxPicture[] => (s.kind === 'picture' && hasFx(s.fx) ? [s] : s.picFill?.src ? [{ src: s.picFill.src }] : []));
   if (withFx.length) await fxPicturesReady(withFx);
   // (all from the drawing as it was taken out, not as it is after the wait: what was checked is what goes)
   if (!holdsCroppedPicture(part)) { const svg = partSvg(part, margin); return svg ? { svg, cropped: false, missed: 0 } : null; }

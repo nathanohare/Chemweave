@@ -545,7 +545,11 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         // the peaks of 0.5 % or more (with any between), so a Br6 or Cl4 cluster shows its tallest peaks
         const pat = ion.pattern;
         const big = pat.map((q, k) => (q.rel >= 0.5 ? k : -1)).filter((k) => k >= 0);
-        const first = big[0] ?? 0, last = Math.min(big[big.length - 1] ?? 5, first + 11);
+        let base = 0;
+        for (let k = 1; k < pat.length; k++) if (pat[k].rel > pat[base].rel) base = k;
+        const lo = Math.min(big[0] ?? base, base), hi = Math.max(big[big.length - 1] ?? Math.min(pat.length - 1, 5), base);
+        const first = base > lo + 11 ? Math.max(lo, Math.min(base - 5, hi - 11)) : lo;
+        const last = Math.min(hi, first + 11);
         const top = pat.slice(first, last + 1);
         return wrap(`<details class="iso"><summary>Isotope pattern ${adductHtml(ion.adduct.label)}</summary>
       ${patternSvg(top)}

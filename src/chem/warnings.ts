@@ -12,6 +12,7 @@ import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, valenceOfBonds } from './elements';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize } from './labels';
 import { atomCharge } from '../label-charge';
+import { figureHeld } from '../editor/frames';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -251,9 +252,17 @@ export class StructureChecks {
   private watch: AtomWatch;
   /** Atoms linked by closeness (either way round), so moving one re-checks the other. */
   private links = new Map<number, Set<number>>();
+  /** Atoms hidden through a figure on the previous check, so hiding or showing a figure re-checks them. */
+  private held = new Set<number>();
 
   constructor(private doc: Doc) {
     this.watch = doc.watchAtoms();
+  }
+
+  private hiddenAtom(a: Atom): boolean { return !!a.ole?.hidden || this.held.has(a.id); }
+  private hiddenBond(b: Bond): boolean {
+    const p = this.doc.atoms.get(b.a1), q = this.doc.atoms.get(b.a2);
+    return !p || !q || this.hiddenAtom(p) || this.hiddenAtom(q);
   }
 
   /** Look at these atoms again (something a warning depends on has changed, such as a stereo label). */
@@ -268,6 +277,12 @@ export class StructureChecks {
   update(): number[] | null {
     const w = this.watch;
     const doc = this.doc;
+    const nextHeld = figureHeld(doc).hidden.atoms;
+    if (!w.all) {
+      for (const id of this.held) if (!nextHeld.has(id) && doc.atoms.has(id)) w.ids.add(id);
+      for (const id of nextHeld) if (!this.held.has(id) && doc.atoms.has(id)) w.ids.add(id);
+    }
+    this.held = new Set(nextHeld);
     if (w.all) {
       w.all = false;
       w.ids.clear();
@@ -275,7 +290,7 @@ export class StructureChecks {
       this.bonds.clear();
       this.links.clear();
       for (const a of doc.atoms.values()) this.checkAtom(a, null);
-      for (const b of doc.bonds.values()) if (isLoneBond(doc, b)) this.bonds.set(b.id, [LONE_BOND]);
+      for (const b of doc.bonds.values()) if (!this.hiddenBond(b) && isLoneBond(doc, b)) this.bonds.set(b.id, [LONE_BOND]);
       this.version++;
       return null;
     }
@@ -359,7 +374,7 @@ export class StructureChecks {
       for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
         const had = this.bonds.has(bid);
-        const lone = isLoneBond(doc, b);
+        const lone = !this.hiddenBond(b) && isLoneBond(doc, b);
         if (lone && !had) this.bonds.set(bid, [LONE_BOND]);
         else if (!lone && had) this.bonds.delete(bid);
         if (lone !== had) changed.push(b.a1, b.a2);
@@ -374,8 +389,8 @@ export class StructureChecks {
   /** Work out one atom's warnings; `found` is told about close atoms that should be re-checked too. */
   private checkAtom(a: Atom, found: ((id: number) => void) | null): void {
     const doc = this.doc;
-    // a ring's middle, where a metal is bonded (η⁵), is not an atom: nothing to check
-    if (a.multi) { this.atoms.delete(a.id); return; }
+    // a ring's middle, where a metal is bonded (η⁵), or a hidden atom: nothing to check
+    if (a.multi || this.hiddenAtom(a)) { this.atoms.delete(a.id); return; }
     const list = atomWarnings(doc, a);
     const L = doc.style.bondLength * (a.s ?? 1);
     // in a structure turned in 3-D, atoms that only look close (one well behind the other) are fine
@@ -383,7 +398,7 @@ export class StructureChecks {
     // another atom almost on top of this one
     let onAtom = false;
     for (const o of doc.atomsNear(a, TOO_CLOSE_ATOM * L)) {
-      if (o.id === a.id || o.multi || behind(o.depth)) continue;
+      if (o.id === a.id || o.multi || this.hiddenAtom(o) || behind(o.depth)) continue;
       onAtom = true;
       this.link(a.id, o.id);
       found?.(o.id);
@@ -415,7 +430,7 @@ export class StructureChecks {
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
       if (Math.max(p.x, q.x) < a.x - r || Math.min(p.x, q.x) > a.x + r || Math.max(p.y, q.y) < a.y - r || Math.min(p.y, q.y) > a.y + r) continue;
       // a bond to a ring's middle runs over the ring as it is meant to
-      if (p.multi || q.multi) continue;
+      if (p.multi || q.multi || this.hiddenAtom(p) || this.hiddenAtom(q)) continue;
       const { d, t } = segDist(a, p, q);
       if (t <= 0 || t >= 1 || d >= r) continue;
       if (p.depth !== undefined && q.depth !== undefined && behind(p.depth + (q.depth - p.depth) * t)) continue;

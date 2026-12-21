@@ -86,13 +86,13 @@ import { followDrawn } from '../design/dsplit';
 import { drawEyeMark, newmanCentre, newmanFrameOf, putMark, putNewman, refitNewman, type NewmanData } from '../design/newman';
 import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../design/torsion';
 import {
-  applyDiagramStructures, diagramContents, diagramFrameOf, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
+  applyDiagramStructures, diagramFrameOf, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
-import { withCompoundParts } from './compound-parts';
+import { carriesFrameContents, heldFrameMembers, withCompoundParts } from './compound-parts';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
@@ -5940,7 +5940,11 @@ export class Editor {
     const m = this.measure();
     doc.edit('Fit Frame', () => {
       const pad = defaultPad(doc);
-      const frame = s.frame ? { ...s.frame, fit: true } : { ...thingsInside(doc, shapeBox(s), m, id), padX: pad, padY: pad, fit: true };
+      const hasMembers = !!s.frame && s.frame.atoms.length + s.frame.captions.length + s.frame.arrows.length + s.frame.shapes.length > 0;
+      const frame: Frame = s.frame
+        ? { ...(hasMembers ? s.frame : { ...s.frame, ...thingsInside(doc, shapeBox(s), m, id) }), fit: true }
+        : { ...thingsInside(doc, shapeBox(s), m, id), padX: pad, padY: pad, fit: true };
+      delete frame.empty;
       doc.updateShape(id, { frame });
       const b = frameBox(doc, frame, m);
       if (b) doc.updateShape(id, b);
@@ -6075,19 +6079,17 @@ export class Editor {
     const doc = this.doc;
     // a frame that follows its contents takes them with it
     const sel: Selection = { atoms: new Set(this.sel.atoms), bonds: this.sel.bonds, captions: new Set(this.sel.captions), arrows: new Set(this.sel.arrows), shapes: new Set(this.sel.shapes) };
+    let frags: Set<number>[] | undefined;
     for (const id of this.sel.shapes) {
       // a ring's fill takes its structure along (it sits on the ring's atoms)
-      const ring = doc.shapes.get(id)?.ring;
+      const sh = doc.shapes.get(id);
+      const ring = sh?.ring;
       if (ring?.length && doc.atoms.has(ring[0])) for (const a of doc.fragmentOf(ring[0])) sel.atoms.add(a);
       // a table takes the structures in its cells along
-      const sh = doc.shapes.get(id);
       if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) sel.atoms.add(a);
-      // a diagram brings the structures its items hold (found by position, as they are after opening a file)
-      // (but not, given `stay`, structures that were there before a new diagram was put over them)
-      if (sh?.diagram) diagramContents(doc, sh).forEach((a) => { if (!stay?.has(a)) sel.atoms.add(a); });
-      const f = doc.shapes.get(id)?.frame;
-      if (!f?.fit) continue;
-      const m = frameMembers(doc, f);
+      // a diagram brings the structures its items hold (but not, given `stay`, structures that were there before a new diagram was put over them)
+      if (!carriesFrameContents(sh)) continue;
+      const m = heldFrameMembers(doc, sh, sh.diagram ? (frags ??= doc.fragments()) : undefined, stay);
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
     doc.moveAtoms(sel.atoms, dx, dy);
@@ -6226,15 +6228,22 @@ export class Editor {
   }
 
   private selBoxCache: { key: string; box: Rect | null } = { key: '', box: null };
+  private fullSelBoxCache: { key: string; box: Rect | null } = { key: '', box: null };
 
-  /** Box round the selection (remembered until the drawing or the selection changes). */
-  selBox(): Rect | null {
+  /** Box round the selection (remembered until the drawing or the selection changes; `labels` measures atom labels past 5,000 atoms too). */
+  selBox(labels = false): Rect | null {
     const s = this.sel;
     // (the ids themselves: two selections of the same size can add up to the same)
     const ids = (x: Set<number>) => [...x].join(',');
     const key = `${this.doc.version}|${ids(s.atoms)}|${ids(s.captions)}|${ids(s.arrows)}|${ids(s.shapes)}`;
-    if (key !== this.selBoxCache.key) this.selBoxCache = { key, box: selectionBox(this.doc, s, this.measure()) };
-    return this.selBoxCache.box;
+    const full = labels && s.atoms.size > 5000;
+    const cache = full ? this.fullSelBoxCache : this.selBoxCache;
+    if (key !== cache.key) {
+      const next = { key, box: selectionBox(this.doc, s, full ? this.fullMeasure() : this.measure()) };
+      if (full) this.fullSelBoxCache = next; else this.selBoxCache = next;
+      return next.box;
+    }
+    return cache.box;
   }
 
   /** The round handle above the selection that turns it (select tool only). */
@@ -7971,7 +7980,7 @@ export class Editor {
    * selection past its head, which becomes the selection (so pressing it again carries on).
    */
   reactionStep(dir: 'right' | 'left' | 'down' | 'up'): boolean {
-    const b = this.selBox();
+    const b = this.selBox(true);
     if (!b || !this.hasSelection()) return false;
     const GAP = 7.6, LENGTH = 90;
     const v = { right: { x: 1, y: 0 }, left: { x: -1, y: 0 }, down: { x: 0, y: 1 }, up: { x: 0, y: -1 } }[dir];

@@ -7,7 +7,7 @@ import { Vec, Rect, boundSweep } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
-import { forgetGoneAtoms } from './chem/gone-atoms';
+import { forgetGoneAtoms, forgetGoneParts } from './chem/gone-atoms';
 import { SYMBOLS } from './chem/elements';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -2007,6 +2007,8 @@ export interface Frame {
   padX: number;
   padY: number;
   fit: boolean;
+  /** Emptied by deleting its contents: stays empty on reopen instead of adopting what lies in its box. */
+  empty?: boolean;
 }
 
 interface UndoEntry {
@@ -2015,6 +2017,8 @@ interface UndoEntry {
   after: Map<string, Entity | null>;
   /** A bulk change (see Doc.bulk), which keeps no undo step. */
   bulk?: boolean;
+  /** Captions, arrows and shapes removed during a bulk change, so frames and steps let go of them. */
+  bulkGone?: { c: Set<number>; r: Set<number>; s: Set<number> };
   /** What the editor had highlighted before and after the step (see Doc.markStep). */
   marks?: { before: unknown; after: unknown };
 }
@@ -2308,6 +2312,8 @@ export class Doc {
 
   /** The newest undo step, as a token: compare it before and after an edit to see if one was made. */
   get topStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
+  /** How the things changed by the newest undo step were before it. */
+  get lastBefore(): ReadonlyMap<string, Entity | null> | undefined { return this.undoStack[this.undoStack.length - 1]?.before; }
 
   /**
    * Note what the editor had highlighted before and after the newest step, so an undo or redo
@@ -2901,8 +2907,8 @@ export class Doc {
     if (!b) return;
     this.touch('b', id);
     const next: Bond = { ...b, ...patch, id };
-    // (a ChemDraw order kept from the file goes once the bond is given another order)
-    if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
+    // (a ChemDraw order kept from the file goes once the bond is given an order here)
+    if ('order' in patch && patch.order !== undefined && !('fileOrder' in patch)) delete next.fileOrder;
     // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
     // chair's; a recolor or another change that leaves its look keeps it)
     if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;
@@ -2942,6 +2948,7 @@ export class Doc {
   removeCaption(id: number): void {
     if (!this.captions.has(id)) return;
     this.touch('c', id);
+    if (this.tx?.bulk) (this.tx.bulkGone ??= { c: new Set(), r: new Set(), s: new Set() }).c.add(id);
     this.rawSet('c', id, null);
   }
 
@@ -2957,12 +2964,17 @@ export class Doc {
     const a = this.arrows.get(id);
     if (!a) return;
     this.touch('r', id);
-    this.rawSet('r', id, arcInBounds({ ...a, ...patch, id }));
+    const next = arcInBounds({ ...a, ...patch, id });
+    if ('step' in patch && patch.step === undefined) delete next.step;
+    if ('reagentFor' in patch && patch.reagentFor === undefined) delete next.reagentFor;
+    if ('morph' in patch && patch.morph === undefined) delete next.morph;
+    this.rawSet('r', id, next);
   }
 
   removeArrow(id: number): void {
     if (!this.arrows.has(id)) return;
     this.touch('r', id);
+    if (this.tx?.bulk) (this.tx.bulkGone ??= { c: new Set(), r: new Set(), s: new Set() }).r.add(id);
     this.rawSet('r', id, null);
   }
 
@@ -2985,6 +2997,7 @@ export class Doc {
   removeShape(id: number): void {
     if (!this.shapes.has(id)) return;
     this.touch('s', id);
+    if (this.tx?.bulk) (this.tx.bulkGone ??= { c: new Set(), r: new Set(), s: new Set() }).s.add(id);
     this.rawSet('s', id, null);
     this.followGlue(id);
   }
@@ -3089,9 +3102,17 @@ export class Doc {
     const outer = this.tx;
     this.tx = null;
     this.begin('bulk');
-    this.tx!.bulk = true;
+    const tx = this.tx!;
+    tx.bulk = true;
     try {
       fn();
+      const g = tx.bulkGone;
+      if (g) {
+        for (const id of g.c) if (this.captions.has(id)) g.c.delete(id);
+        for (const id of g.r) if (this.arrows.has(id)) g.r.delete(id);
+        for (const id of g.s) if (this.shapes.has(id)) g.s.delete(id);
+        if (g.c.size || g.r.size || g.s.size) forgetGoneParts(this, g);
+      }
     } finally {
       this.tx = outer;
       this.version++;

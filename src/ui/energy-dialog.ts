@@ -400,7 +400,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const styleSel = $<HTMLSelectElement>('select[name=style]');
     const currentStyle = (): EnergyData['style'] => (styleSel.value === 'curve' ? 'curve' : 'levels');
 
-    let paths: { name: string; nameRich?: LabelPart[]; color: string; dash?: EnergyDash }[] = [];
+    let nextPathUid = 1;
+    let paths: { uid: number; name: string; nameRich?: LabelPart[]; color: string; dash?: EnergyDash }[] = [];
     const fields = new WeakMap<Element, RichField>();
     let active: RichField | null = null;
     const bar = $<HTMLElement>('.energy-bar');
@@ -593,6 +594,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           const dashSel = table.querySelector<HTMLSelectElement>(`thead select[data-d="${j}"]`);
           const explicitDash = dashSel ? (dashSel.dataset.custom === '1' ? dashOf(dashSel.value) : {}) : (p.dash ? { dash: p.dash } : {});
           return {
+            uid: p.uid,
             name: n.label,
             ...(n.rich ? { nameRich: n.rich } : {}),
             color: table.querySelector<HTMLInputElement>(`thead input[data-c="${j}"]`)?.value ?? p.color,
@@ -1032,7 +1034,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       activeCol = 0;
       unitNote(false);
       for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, isTsLabel(q.label));
-      paths = ps.map((p) => ({ name: p.name, ...(p.nameRich ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}) }));
+      paths = ps.map((p) => ({ uid: nextPathUid++, name: p.name, ...(p.nameRich ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}) }));
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
         const q = p.points[i];
@@ -1167,7 +1169,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       read();
       if (paths.length >= PATH_COLOURS.length) return;
       const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
-      paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
+      paths.push({ uid: nextPathUid++, name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
       for (const r of rows) r.push({ label: r[0]?.label ?? '', g: '' });
       lastJ = paths.length - 1;
       draw();
@@ -1863,7 +1865,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             // (a new pathway only for cells that hold something: tabs left at the end of a line add none)
             if (pIdx >= paths.length && paths.length < PATH_COLOURS.length && (lbl !== '' || (gVal !== undefined && gVal !== ''))) {
               const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
-              paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
+              paths.push({ uid: nextPathUid++, name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
               for (const row of rows) row.push({ label: '', g: '' });
             }
             if (pIdx >= paths.length) break;
@@ -2107,34 +2109,49 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     });
 
     const files = $<HTMLInputElement>('input[name=qm]');
-    form.querySelector('[data-act=import]')!.addEventListener('click', () => files.click());
+    const importBtn = $<HTMLButtonElement>('[data-act=import]');
+    let importing = false;
+    importBtn.addEventListener('click', () => { if (!importing) files.click(); });
     files.addEventListener('change', async () => {
       const list = reactionOrder([...(files.files ?? [])]);
       files.value = '';
-      if (!list.length) return;
+      if (!list.length || importing) return;
+      const targetUid = paths[Math.min(lastPath(), paths.length - 1)]?.uid;
+      const wasFresh = !editing && paths.length === 1;
+      importing = true;
+      importBtn.disabled = true;
       const parsed: QmResult[] = [], skipped: string[] = [];
       const inOrder: (QmResult | null)[] = [];
-      for (const f of list) {
-        const r = readQmOutput(await f.text(), f.name);
-        const e = r && (r.free ?? r.scf);
-        if (r && e !== null) parsed.push(r); else skipped.push(f.name);
-        inOrder.push(r && e !== null ? r : null);
+      try {
+        for (const f of list) {
+          const r = readQmOutput(await f.text(), f.name);
+          const e = r && (r.free ?? r.scf);
+          if (r && e !== null) parsed.push(r); else skipped.push(f.name);
+          inOrder.push(r && e !== null ? r : null);
+        }
+      } finally {
+        importing = false;
+        importBtn.disabled = false;
       }
       const note = $<HTMLParagraphElement>('.energy-import-note');
       note.hidden = false;
       unitNote(false);
       if (!parsed.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
       read();
+      const j = paths.findIndex((p) => p.uid === targetUid);
+      if (j < 0) {
+        note.textContent = 'Not added: the pathway chosen for the import was removed while the files were read.';
+        return;
+      }
       const pick = pickEnergy(parsed);
       const got = parsed.filter((r) => r[pick.kind] !== null);
       const missingEnergy = parsed.filter((r) => r[pick.kind] === null).map((r) => r.name);
-      const j = Math.min(lastPath(), paths.length - 1);
       const cellOf = (r: QmResult): Cell => ({
         label: speciesName(r), g: '', eh: pick.kind === 'free' ? r.free! : r.scf!,
         ehs: { ...(r.free !== null ? { G: r.free } : {}), ...(r.enthalpy !== null ? { H: r.enthalpy } : {}), ...(r.scf !== null ? { E: r.scf } : {}) },
         ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })) } : {}),
       });
-      const fresh = !editing && paths.length === 1;
+      const fresh = wasFresh && paths.length === 1 && j === 0;
       // (as they were, to go back to when the files can't be put beside what is there)
       const before = rows.map((r) => r.map((c) => (c ? { ...c } : c)));
       if (fresh) { rows = got.map((r) => [cellOf(r)]); xs = []; brackets = []; barrierX = undefined; overallX = undefined; lastName = null; lastJ = 0; activeCol = 0; }

@@ -6585,7 +6585,7 @@ const keyframeCommands = {
   fitToSelection(): void {
     const k = canvasNow();
     if (!k) return;
-    const box = editor.hasSelection() ? editor.selBox() : null;
+    const box = editor.hasSelection() ? editor.selBox(true) : null;
     if (!box) { flash('Select what the keyframe should show, then Fit Keyframe to Selection.'); return; }
     // (only the framing changes: the keyframe keeps its title, zone, spotlight and detour, review F022)
     const key = { ...k.c.keys[k.i], ...keyframeAround(box, k.d.size), id: k.c.keys[k.i].id };
@@ -6668,7 +6668,7 @@ const keyframeCommands = {
     if (!k) return;
     const at = i ?? k.i, key = k.c.keys[at];
     if (!key) return;
-    const box = editor.hasSelection() ? editor.selBox() : null;
+    const box = editor.hasSelection() ? editor.selBox(true) : null;
     if (!box) {
       if (key.spot) keyframeCommands.unspot(at);
       else flash('Select what should stay bright at this keyframe, then Spotlight Selection.');
@@ -6981,7 +6981,7 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
 slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
   // (beside the selection as drawn: the editor's box, remembered until the drawing or selection changes)
-  anchor: (fit) => commentAnchor(editor.sel, () => editor.selBox(), fit),
+  anchor: (fit) => commentAnchor(editor.sel, () => editor.selBox(true), fit),
   view: () => renderer.view,
   askName: () => askReviewName(() => storeSettings()),
   flash,
@@ -18597,18 +18597,20 @@ let warnKey = '';
 /** Every problem in the drawing, as the Warnings panel lists them and Check Structure steps through them: atoms and bonds, then text boxes. */
 function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] {
   const list: { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] = checks.list();
-  for (const [id, text] of labelWarnings) if (doc.captions.has(id)) list.push({ kind: 'caption', id, text: [text] });
+  const heldCaptions = figureHeld(doc).hidden.captions;
+  const shown = (c: Caption | undefined): c is Caption => !!c && !c.hidden && !c.ole?.hidden && !heldCaptions.has(c.id);
+  for (const [id, text] of labelWarnings) if (shown(doc.captions.get(id))) list.push({ kind: 'caption', id, text: [text] });
   // text boxes read as chemistry: an ion without its charge, text set to Chemical that can't be read
   for (const c of doc.captions.values()) {
-    if (c.ignoreWarnings) continue;
+    if (c.ignoreWarnings || !shown(c)) continue;
     const w = captionChemWarning(doc, c, editor.measure());
     if (w) list.push({ kind: 'caption', id: c.id, text: [w] });
   }
   for (const s of doc.shapes.values()) {
-    if (s.plate?.kind !== 'mo' || !s.plate.mo?.dsplit) continue;
+    if (s.hidden || s.ole?.hidden || s.plate?.kind !== 'mo' || !s.plate.mo?.dsplit) continue;
     const capId = s.frame?.captions[0];
     const cap = capId !== undefined ? doc.captions.get(capId) : undefined;
-    if (!cap || cap.ignoreWarnings) continue;
+    if (!shown(cap) || cap.ignoreWarnings) continue;
     const w = dSplitChemWarning(s.plate.mo);
     if (w) list.push({ kind: 'caption', id: cap.id, text: [w.message] });
   }

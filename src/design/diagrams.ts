@@ -1454,10 +1454,10 @@ function fragmentAnchors(doc: Doc, atoms: Set<number>): number[] {
 }
 
 /** The atoms of the structures a diagram's items hold now (to move with it). */
-export function diagramContents(doc: Doc, frame: Shape): number[] {
+export function diagramContents(doc: Doc, frame: Shape, frags?: Set<number>[]): number[] {
   if (!(frame.diagram && frame.frame)) return [];
   const slots = itemSlots(frame, (id) => doc.shapes.get(id));
-  return [...holders(doc, slots, doc.fragments(), () => true, frame).values()].flatMap((atoms) => [...atoms]);
+  return [...holders(doc, slots, frags ?? doc.fragments(), () => true, frame).values()].flatMap((atoms) => [...atoms]);
 }
 
 function placeHeldContents(doc: Doc, c: Contents): { atoms: Set<number>; captions: number[]; shapes?: number[] } {

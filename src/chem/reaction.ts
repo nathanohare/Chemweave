@@ -258,7 +258,7 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
   if (st.manual) return st;
   const straight = !r.sweep && !r.bez?.length;
   const hasText = items.some((it) => it.caption !== undefined);
-  if (!straight && !hasText) return st;
+  if (!straight && !hasText && st.reactants.length > 0 && st.products.length > 0) return st;
   const now = interpretArrow(r, items, bond);
   let out = st;
   if (straight) {
@@ -332,9 +332,15 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
     };
   }
   const known = new Set([...out.reactants, ...out.products, ...out.above, ...out.below, ...(out.plusses ?? []), ...(out.inside ?? [])]);
+  const reactants = out.reactants.length ? out.reactants : now.reactants.filter((ref) => !known.has(ref));
+  for (const ref of reactants) known.add(ref);
+  const products = out.products.length ? out.products : now.products.filter((ref) => !known.has(ref));
+  for (const ref of products) known.add(ref);
   const added = (refs: string[]) => refs.filter((ref) => ref[0] === 'c' && !known.has(ref));
   const above = added(now.above), below = added(now.below);
-  return above.length || below.length ? { ...out, above: [...out.above, ...above], below: [...out.below, ...below] } : out;
+  return reactants !== out.reactants || products !== out.products || above.length || below.length
+    ? { ...out, reactants, products, above: [...out.above, ...above], below: [...out.below, ...below] }
+    : out;
 }
 
 /**
@@ -438,7 +444,7 @@ export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean
   // (not an arrow hidden in the Selection Pane, which isn't drawn, unless for a file)
   for (const r of doc.arrows.values()) if (isStepArrow(doc, r) && (o.keepHidden || !isHidden(r)) && !held.has(r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
   linkRows(all, items, doc.style.bondLength);
-  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
+  return all.filter(({ arrow, roles }) => isStep(roles) || !!arrow.step?.manual);
 }
 
 /**

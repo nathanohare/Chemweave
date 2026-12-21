@@ -7,7 +7,7 @@ import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
 import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
-import { frameMembers } from './frames';
+import { carriesFrameContents, heldFrameMembers } from './compound-parts';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
 
 export interface Selection {
@@ -117,11 +117,12 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const carried = { atoms: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
   const keys = ['atoms', 'captions', 'arrows', 'shapes'] as const;
   let framed: Unit[] = [];
+  let frags: Set<number>[] | undefined;
   for (const id of sel.shapes) {
     const s = doc.shapes.get(id);
-    if (!s?.frame?.fit || carried.shapes.has(id)) continue;
-    const mem = frameMembers(doc, s.frame);
-    let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
+    if (!carriesFrameContents(s) || carried.shapes.has(id)) continue;
+    const mem = heldFrameMembers(doc, s, s.diagram ? (frags ??= doc.fragments()) : undefined);
+    let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...[...mem.shapes].filter((x) => x !== id)], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
     // a frame round some of another's contents (one nested in another by hand) is one object with
     // it, so what they share moves once
     const shares = (v: Unit) => keys.some((k) => { const mine = new Set(u[k]); return v[k].some((x) => mine.has(x)); });
@@ -376,11 +377,12 @@ export interface Snapshot {
  * frame's contents with it (and the frame fits round them again after, still following them).
  */
 export function withFrameContents(doc: Doc, sel: Selection): Selection {
-  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)?.frame).filter((f) => f?.fit);
-  if (!fits.length) return sel;
+  const frames = [...sel.shapes].map((id) => doc.shapes.get(id)).filter(carriesFrameContents);
+  if (!frames.length) return sel;
   const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
-  for (const f of fits) {
-    const mem = frameMembers(doc, f!);
+  let frags: Set<number>[] | undefined;
+  for (const sh of frames) {
+    const mem = heldFrameMembers(doc, sh, sh.diagram ? (frags ??= doc.fragments()) : undefined);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) all[k].add(id);
   }
   return all;
