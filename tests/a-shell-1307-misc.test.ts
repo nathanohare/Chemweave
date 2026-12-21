@@ -38,7 +38,8 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.rep
 
 describe('an AI model’s answer that isn’t quite JSON', () => {
   it('is read past a mention of "smiles" with no string after it', () => {
-    // (but-2-ene with its backslash not doubled, which the JSON parser refuses)
+    // no source needed: the answer's own text is what must come back (but-2-ene with its backslash not
+    // doubled, which the JSON parser refuses)
     expect(parseAiAnswer(String.raw`The "smiles" field: {"thought": 1, "smiles": "C/C=C\C", "note": "one"}`)).toEqual({ smiles: String.raw`C/C=C\C`, note: 'one' });
   });
 
@@ -47,7 +48,7 @@ describe('an AI model’s answer that isn’t quite JSON', () => {
   });
 
   it('has \\/ and \\u escapes read, and a stereo bond’s single backslash kept', () => {
-    // (RFC 8259 section 7: \/ is "/", \u0023 is "#")
+    // no source needed: the answer's own text, its escapes read as RFC 8259 section 7 says (\/ is "/", \u0023 is "#")
     expect(parseAiAnswer(String.raw`{"smiles": "C\/C=C\CC\u0023N"}`).smiles).toBe(String.raw`C/C=C\CC#N`);
     expect(parseAiAnswer(String.raw`{"smiles": "C/C=C\n1ccccc1\C"}`).smiles).toBe(String.raw`C/C=C\n1ccccc1\C`);
   });
