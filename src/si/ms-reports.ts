@@ -374,13 +374,14 @@ function scanPeaks(mzIn: ArrayLike<number>, intIn: ArrayLike<number>, profile: b
   else {
     const top = maxOf(inten);
     if (top > 0) {
-      const keep = inten.map((v, i) => [v, i] as const).filter(([v]) => v >= MIN_REL_INTENSITY * top).map(([, i]) => i);
+      // (a peak of no intensity is no peak, whatever the others')
+      const keep = inten.map((v, i) => [v, i] as const).filter(([v]) => v > 0 && v >= MIN_REL_INTENSITY * top).map(([, i]) => i);
       mz = keep.map((i) => mz[i]); inten = keep.map((i) => inten[i]);
       if (mz.length > MAX_PEAKS_PER_SCAN) {
         const topIdx = argsort(inten).slice(-MAX_PEAKS_PER_SCAN);
         mz = topIdx.map((i) => mz[i]); inten = topIdx.map((i) => inten[i]);
       }
-    }
+    } else { mz = []; inten = []; }
   }
   return [mz, inten, isProfile];
 }
@@ -663,6 +664,12 @@ const ASDF_CHARS = /[@A-DF-Ia-df-i%J-Rj-rS-Zs]/;
 
 const signed = (first: number, digits: string): number => Number(`${Math.abs(first)}${digits}`) * (first < 0 ? -1 : 1);
 
+/** A JCAMP-DX line up to its "$$" comment (indexOf, not split: a line of many "$$" makes no list of them). */
+function beforeComment(line: string): string {
+  const at = line.indexOf('$$');
+  return at < 0 ? line : line.slice(0, at);
+}
+
 /** One line of JCAMP-DX XYDATA in AFFN or ASDF form: its numbers (X first), and whether it ended in DIF form (the next line's first Y is then a check value). */
 export function decodeAsdfLine(line: string): [number[], boolean] {
   const values: number[] = [];
@@ -728,7 +735,7 @@ export function readJcamp(text: string): ReportData {
     if (s.startsWith('##')) {
       const eq = s.indexOf('=');
       const label = (eq >= 0 ? s.slice(2, eq) : s.slice(2)).trim().toUpperCase();
-      const value = (eq >= 0 ? s.slice(eq + 1) : '').split('$$')[0].trim();
+      const value = beforeComment(eq >= 0 ? s.slice(eq + 1) : '').trim();
       if (['PEAK TABLE', 'XYPOINTS', 'DATA TABLE', 'XYDATA', 'END', 'PAGE', 'TITLE'].includes(label)) finish();
       const compact = value.toUpperCase().replace(/ /g, '');
       if (label === 'PEAK TABLE' || label === 'XYPOINTS' || (label === 'DATA TABLE' && compact.includes('XY..XY'))) mode = 'pairs';
@@ -739,9 +746,11 @@ export function readJcamp(text: string): ReportData {
       if (['MSLEVEL', 'PRECURSORMZ', 'PRECURSORMASS', 'PEPMASS', 'PRECURSORCHARGE', 'CHARGE'].includes(letters)) ms[letters] = value;
       continue;
     }
-    if (mode === 'pairs') append(rows, numbersIn(s));
-    else if (mode === 'xydata' && s) {
-      const [values, endsDif] = ASDF_CHARS.test(s) ? decodeAsdfLine(s) : [numbersIn(s), false];
+    // (a comment after the data on a line, "$$ …", is not data)
+    const data = beforeComment(s).trim();
+    if (mode === 'pairs') append(rows, numbersIn(data));
+    else if (mode === 'xydata' && data) {
+      const [values, endsDif] = ASDF_CHARS.test(data) ? decodeAsdfLine(data) : [numbersIn(data), false];
       if (!values.length) continue;
       xsFirst.push(values[0]);
       let ys = values.slice(1);

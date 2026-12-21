@@ -486,8 +486,11 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {
-  // an er converted: equal to the precision printed, with the same sign (">95:5 er" is not "<90% ee")
-  if (a[2] || b[2]) return a[0] === b[0] && Math.abs(a[1] - b[1]) <= 0.5;
+  // (an er converted: equal to the precision printed, with a sign the same way: never a bound above
+  // beside one below, ">97:3" beside "<94% ee", nor a bound beside a plain value, ">95:5 er" beside
+  // "90% ee"; ">" and "≥" count as the same way)
+  const dir = (sign: string): number => (sign === '>' || sign === '≥' ? 1 : sign === '<' || sign === '≤' ? -1 : 0);
+  if (a[2] || b[2]) return dir(a[0]) === dir(b[0]) && Math.abs(a[1] - b[1]) <= 0.5;
   return a[0] === b[0] && a[1] === b[1];
 }
 

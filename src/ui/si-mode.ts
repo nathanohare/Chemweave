@@ -3595,7 +3595,12 @@ export class SiMode {
     const p = this.project!;
     await this.commitAll();
     const what = this.objLabels.get(id) ?? (kind === 'figure' ? 'the figure' : 'the table');
-    const go = await askChoice(`Delete ${kind === 'figure' ? 'Figure' : 'Table'}`, `Delete ${what} and its caption? ${kind === 'figure' ? 'Its picture goes' : 'It goes'} to the project’s Trash; Project ▸ Trash can put it back.`, [{ value: 'go', label: 'Delete', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
+    // (a paragraph copied: only its first place in the text goes, and the figure or table stays)
+    const uses = await p.textObjectUses(s, kind, id).catch(() => 1);
+    const text = uses > 1
+      ? `${what.charAt(0).toUpperCase()}${what.slice(1)} is placed ${uses} times in the text. Delete its first place? It stays in its other place${uses > 2 ? 's' : ''}, with its caption${kind === 'figure' ? ' and picture' : ''}.`
+      : `Delete ${what} and its caption? ${kind === 'figure' ? 'Its picture goes' : 'It goes'} to the project’s Trash; Project ▸ Trash can put it back.`;
+    const go = await askChoice(`Delete ${kind === 'figure' ? 'Figure' : 'Table'}`, text, [{ value: 'go', label: 'Delete', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (go !== 'go') return;
     await this.act(() => p.deleteTextObject(s, kind, id));
   }

@@ -529,7 +529,17 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
   }
   try {
     await project.setStructure(comp, c.structure);
-  } catch {
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    const who = c.cid || compoundName(comp) || 'A compound';
+    // (the molfile written, and only the compound's own file not saved after it: the structure is there)
+    const kept = project.hasStructure(comp) && (await project.readStructure(comp).catch(() => '')).trimEnd() === c.structure.trimEnd();
+    if (kept) {
+      notes.push(`${who}: the structure was imported, but the compound's details could not be saved with it (${why}). Check the compound's page.`);
+      return true;
+    }
+    // (said, so a compound made without its structure isn't taken for one made whole)
+    notes.push(`${who}: the structure could not be saved (${why}), so it was not imported. Draw or paste it on the compound's page.`);
     return false;
   }
   const picture = opts.pictureFor && c.structure_picture ? await opts.pictureFor(c.structure_picture).catch(() => null) : null;
