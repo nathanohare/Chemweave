@@ -69,10 +69,11 @@ describe('figures in a custom section', () => {
     expect(pic).toMatchObject({ kind: 'picture', w: 144, h: 48 });
   });
 
-  it('leave out the caption of a figure whose picture is no longer in the project', async () => {
+  // (the maintainer's decision of 2026-12-21: the caption prints, and the gap shows)
+  it('print the caption of a figure whose picture is no longer in the project, under “Picture missing”', async () => {
     const got = await compiledWithFigure(null);
     expect(got.notes.some((n) => n.includes('gone.svg is no longer in the project'))).toBe(true);
-    expect(plainText(got.doc.runs)).not.toContain('Structure of the product');
+    expect(plainText(got.doc.runs)).toMatch(/Picture missing\n.*Structure of the product/);
     expect(plainText(got.doc.runs)).toContain('Text after the figure.');
   });
 });

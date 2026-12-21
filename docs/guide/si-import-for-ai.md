@@ -247,8 +247,8 @@ Text files, GP sentences and the values filled into them, NMR report texts, tabl
 | `# Heading`, `## Heading` | headings, at the start of a line |
 | `@{c-5e6f7a8b}` | a compound's printed ID; also `@{t-…}`, `@{f-…}`, `@{k-…}` for a table's, figure's or scheme's label (a scheme page prints `??` unless its **Label and caption** is on) |
 | `@cite{r-1a2b3c4d,r-5e6f7a8b}` | citations |
-| `!table{t-…} Caption` / `!figure{f-…} Caption` | puts a table or figure there (a line of its own). Chemweave moves the caption into the table's file or the figure's entry (`"caption"`) on import (or with the first change to the section's text), so writing it on the line is fine; a table or figure placed twice with different captions keeps each on its line |
-| `!align{center} text` | alignment (`left`, `center`, `right`, `justify`) |
+| `!table{t-…} Caption` / `!figure{f-…} Caption` | puts a table or figure there (a line of its own). Chemweave moves the caption into the table's file or the figure's entry (`"caption"`) on import (or with the first change to the section's text), so writing it on the line is fine; a table or figure placed twice with different captions keeps each on its line. To show a picture again as a figure of its own, give the second an id, an entry and a picture file of its own |
+| `!align{center} text` | alignment (`left`, `center`, `right`, `justify`); before a `!table{…}` or `!figure{…}`, any number of spaces can follow it |
 
 - Escape a literal `*`, `\`, `^{`, `_{`, a `}` inside a super- or subscript, or a `#` at the start of a line with `\`. Write `(R\*)` and `L\*`. A single `_` is fine; two in a row start underlining, so a file name with `__` needs `\_\_`, and a blank left as "\_\_\_\_" in a draft becomes a [MISSING] marker.
 - In JSON a backslash is doubled (`"L\\*"`). Check after any script or shell step that backslashes and line ends survived.
@@ -258,7 +258,7 @@ Text files, GP sentences and the values filled into them, NMR report texts, tabl
 
 ## Sections
 
-`section.json` needs `id`, `type` and `name`. Types: `text` (Custom), `data`, `file` (Attachment), `xray` and `spectra`. The Spectra section can be left out: Chemweave adds one when the project is first opened for editing (the example below has one so that it is complete). Let the chemist add X-ray structures (they need a CIF), attachments and scheme pages in the app; write those only by copying the form of ones the app made.
+`section.json` needs `id`, `type` and `name`. Types: `text` (Custom), `data`, `file` (Attachment), `xray` and `spectra`. The Spectra section can be left out: Chemweave adds one when the project is first opened for editing (the example below has one so that it is complete). Let the chemist add X-ray structures (they need a CIF), attachments and scheme pages in the app; write those only by copying the form of ones the app made. An X-ray structure's `"anchored": true` prints it under the compound in its `"compound"` instead of as a section of its own (**Crystal Structure ▸ Under the Compound**; it is then not in `section_tree`), and `"anchor_order"` (1, 2, …) orders several under one compound.
 
 ### Custom sections, tables and figures
 

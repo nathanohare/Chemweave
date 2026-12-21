@@ -74,7 +74,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
-import { SiRichBox } from './si-rich';
+import { SiRichBox, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -522,6 +522,7 @@ const RIBBON = `
   <div class="rb-panel" data-si-panel="xray" hidden>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-xray="choose-cif" data-ic="insert-object" title="Choose CIF: the structure's CIF file (a copy is kept in the project; the one it replaces goes to the Trash)"><span class="rb-icon">▤</span>Choose CIF</button>
+      <button class="rb-big" data-si-xray="under-compound" aria-pressed="false" title="Under the Compound: print the structure with the compound it shows, after the compound's data, instead of as a section of its own. With several under one compound, Move Up and Move Down set their order"><span class="rb-icon">▤</span>Under the Compound</button>
     </div><div class="rb-label">Structure</div></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
@@ -1031,7 +1032,7 @@ export class SiMode {
       const sc = t.closest<HTMLElement>('[data-si-scheme]');
       if (sc) { void this.schemePage?.command(sc.dataset.siScheme!, sc.dataset.arg ?? ''); return; }
       const xr = t.closest<HTMLElement>('[data-si-xray]');
-      if (xr) { void this.xrayPage?.command(xr.dataset.siXray!); return; }
+      if (xr) { if (xr.dataset.siXray === 'under-compound') void this.xrayUnder(); else void this.xrayPage?.command(xr.dataset.siXray!); return; }
       const at = t.closest<HTMLElement>('[data-si-attach]');
       if (at) { if (this.project?.readOnly) { this.host.flash('This SI project is open read-only.'); return; } void (at.dataset.siAttach === 'choose' ? this.attachPage?.choose() : this.attachPage?.remove()); return; }
       const ms = t.closest<HTMLElement>('button[data-si-ms]');
@@ -1719,6 +1720,22 @@ export class SiMode {
     this.xrayPage = x;
     tab.hidden = !x;
     if (!x && tab.getAttribute('aria-selected') === 'true') this.showRibbonTab('home');
+    const s = x && this.currentSection();
+    this.ribbon.querySelector('[data-si-xray="under-compound"]')!.setAttribute('aria-pressed', String(!!s && this.isUnderCompound(s)));
+  }
+
+  /** Whether an X-ray structure is printed under its compound, not as a section of its own. */
+  private isUnderCompound(s: SiSection): boolean { return !!this.project && [...this.project.anchored.values()].some((l) => l.includes(s)); }
+
+  /** Crystal Structure ▸ Under the Compound: the structure printed under the compound it shows, or as a section again. */
+  private async xrayUnder(): Promise<void> {
+    const p = this.project, s = this.currentSection();
+    if (!p || s?.type !== 'xray') return;
+    if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    await this.commitAll();
+    const under = !this.isUnderCompound(s);
+    if (under && !p.compounds.some((c) => c.id === s.data.compound)) { this.host.flash('Choose the compound the structure shows first (Shows, on its page).', 5000); return; }
+    await this.act(() => p.setXrayUnderCompound(s.id, under), true, undefined, undefined, 'Under the Compound');
   }
 
   // ---------------------------------------------------------------- a structure's place (placement.ts)
@@ -2828,7 +2845,7 @@ export class SiMode {
       const icon = flagged ? `<span class="si-st flag" title="Flagged for checking">${svg('flag')}</span>` : active.length ? `<span class="si-st warn" title="${tip}">${svg('warn')}</span>`
         : k.filled === k.total ? `<span class="si-st ok" title="Every required field is filled in">${svg('check')}</span>` : `<span class="si-st" title="Missing: ${k.missing.join(', ').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">${svg('open')}</span>`;
       row(depth, icon, compoundName(c) || 'unnamed compound', { kind: 'compound', id: c.id }, { cid: this.idOf(c) });
-      for (const x of p.anchored.get(c.id) ?? []) row(depth + 1, svg('xray', 15), x.name, { kind: 'section', id: x.id }, { title: 'An X-ray structure printed under this compound. Project ▸ Move To makes it a section of its own.' });
+      for (const x of p.anchored.get(c.id) ?? []) row(depth + 1, svg('xray', 15), x.name, { kind: 'section', id: x.id }, { title: 'An X-ray structure printed under this compound. Crystal Structure ▸ Under the Compound makes it a section of its own.' });
     };
     const walk = (list: SiSection[], depth: number): void => {
       for (const s of list) {
@@ -3406,7 +3423,7 @@ export class SiMode {
     const t = el('div', 'si-card');
     const th = el('div', 'si-head-row');
     const h = el('h3', 'si-sub', 'Text');
-    addInfo(h, 'The section’s text. Lines starting with # are headings. Mention a compound, table or figure with @ (it prints as its ID or label). A table or figure shows here as a tag where it goes in the text: drag the tag to move it, and double-click it to go to the table or figure, edited with its caption under the text (Insert ▸ Table adds one).');
+    addInfo(h, 'The section’s text. Lines starting with # are headings. Mention a compound, table or figure with @ (it prints as its ID or label). A table or figure shows here as a tag where it goes in the text: drag the tag to move it, double-click it to go to the table or figure, edited with its caption under the text (Insert ▸ Table adds one), and right-click it to delete it from that place or to copy a figure (a copy pasted is a figure of its own).');
     th.append(h);
     t.append(th);
     out.append(t);
@@ -3437,6 +3454,7 @@ export class SiMode {
       // again, so their editors and numbering follow it)
       const order = (v: string): string => parseMarkup(v).flatMap((q) => (q.table ? [key('table', q.table)] : q.figure ? [key('figure', q.figure)] : [])).join('\n');
       let shownOrder = order(old.text);
+      let editors: (SiTableEditor | SiFigureEditor)[] = [];
       const box = new SiRichBox(old.text, {
         label: this.label, mentionable: this.mentionable,
         objectTitle: (kind: 'figure' | 'table', id: string) => placeholderText(kind, captionPlain(caps.get(key(kind, id)) ?? '', this.label), this.kindLabels.get(labelKey(kind, id)) ?? this.kindAutoLabels.get(labelKey(kind, id)) ?? (kind === 'figure' ? 'Figure' : 'Table')),
@@ -3449,6 +3467,19 @@ export class SiMode {
         },
         pasteObject: (e, place) => void this.pasteFigure(s, e, place, old.inline),
         holdsObject: (e) => this.host.pasteHoldsDrawing?.(e) === true,
+        figureFrom: (id) => { const from = this.figureSection(s, id); return from === s ? 'here' : from ? 'other' : null; },
+        pasteFigures: (v, copies) => this.pasteCopies(s, v, copies, old.inline, () => box),
+        copyRich: (x, h) => void this.host.copyRich(x, h),
+        objectMenu: (at, kind, id, nth, copy) => {
+          const name = kind === 'figure' ? 'Figure' : 'Table';
+          const editor = editors.find((x) => x.id === id && x instanceof SiTableEditor === (kind === 'table'));
+          popupMenu(at.x, at.y, [
+            [`Go To ${name}`, () => editor?.focus(), !!editor],
+            ...(kind === 'figure' ? [['Copy Figure', copy] as [string, () => void]] : []),
+            null,
+            [`Delete ${name}`, () => void this.removeObject(s, kind, id, nth), !p.readOnly],
+          ]);
+        },
       }, true, 'Type the section’s text');
       this.boxes.push(box);
       box.el.dataset.src = sectionSrc(s.id);
@@ -3457,7 +3488,7 @@ export class SiMode {
       // (one editor for each table or figure, however many times the text names it: two would each save their own copy over the other's)
       let nt = 0, nf = 0;
       const seen = new Set<string>();
-      const editors = parseMarkup(text).flatMap((x): (SiTableEditor | SiFigureEditor)[] => {
+      editors = parseMarkup(text).flatMap((x): (SiTableEditor | SiFigureEditor)[] => {
         const id = x.table ?? x.figure;
         const kind = x.table ? 'table' : 'figure';
         // (by kind and id: a figure and a table of an older project can share an id, and each has its editor)
@@ -3621,19 +3652,46 @@ export class SiMode {
     });
   }
 
-  /** A figure or table taken out of a Custom section's text with its caption; its file goes to the Trash. */
-  private async removeObject(s: SiSection, kind: 'figure' | 'table', id: string): Promise<void> {
+  /** The section that keeps a figure of a text (this one first), if one of the project's still does. */
+  private figureSection(s: SiSection, id: string): SiSection | null {
+    const has = (x: SiSection): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
+    return [s, ...(this.project?.sections ?? [])].find(has) ?? null;
+  }
+
+  /** Figures copied from a text and pasted in one: each a figure of its own, in one step of Undo with the text. */
+  private pasteCopies(s: SiSection, text: string, copies: FigureCopy[], keepInline: ReadonlySet<string>, box: () => SiRichBox): void {
+    const p = this.project!;
+    // (the copy gets the focus when the page is drawn again with it)
+    const last = copies[copies.length - 1];
+    if (last) this.focusTable = labelKey('figure', last.id);
+    void this.act(async () => {
+      // (the box's text shows an older project's captions as moved: they are moved first)
+      await p.liftSectionCaptions(s, keepInline);
+      for (const c of copies) {
+        const from = this.figureSection(s, c.from);
+        if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
+        await p.copyTextFigure(from, c.from, s, c.id, c.caption);
+      }
+      await p.writeSectionText(s, text);
+    }, true, undefined, box, 'Paste');
+  }
+
+  /**
+   * A figure or table taken out of a Custom section's text with its caption; its file goes to the
+   * Trash. `nth` (from 0): the place in the text right-clicked, when it has several.
+   */
+  private async removeObject(s: SiSection, kind: 'figure' | 'table', id: string, nth?: number): Promise<void> {
     const p = this.project!;
     await this.commitAll();
     const what = this.kindLabels.get(labelKey(kind, id)) ?? (kind === 'figure' ? 'the figure' : 'the table');
     // (a paragraph copied: only its first place in the text goes, and the figure or table stays)
     const uses = await p.textObjectUses(s, kind, id).catch(() => 1);
     const text = uses > 1
-      ? `${what.charAt(0).toUpperCase()}${what.slice(1)} is placed ${uses} times in the text. Delete its first place? It stays in its other place${uses > 2 ? 's' : ''}, with its caption${kind === 'figure' ? ' and picture' : ''}.`
+      ? `${what.charAt(0).toUpperCase()}${what.slice(1)} is placed ${uses} times in the text. Delete ${nth === undefined ? 'its first place' : 'this place'}? It stays in its other place${uses > 2 ? 's' : ''}, with its caption${kind === 'figure' ? ' and picture' : ''}.${nth === undefined ? ' (To delete another place, right-click it in the text.)' : ''}`
       : `Delete ${what} and its caption? ${kind === 'figure' ? 'Its picture goes' : 'It goes'} to the project’s Trash; Project ▸ Trash can put it back.`;
     const go = await askChoice(`Delete ${kind === 'figure' ? 'Figure' : 'Table'}`, text, [{ value: 'go', label: 'Delete', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (go !== 'go') return;
-    await this.act(() => p.deleteTextObject(s, kind, id));
+    await this.act(() => p.deleteTextObject(s, kind, id, nth ?? 0));
   }
 
   /**
@@ -7367,7 +7425,13 @@ export class SiMode {
         } else if (s && this.pick.kind === 'section') {
           const list = s.parentId ? p.section(s.parentId).children : p.top;
           const i = list.indexOf(s), j = i + step;
-          if (i < 0) { this.host.flash('This X-ray structure is printed under its compound. Project ▸ Move To makes it a section of its own.', 5000); return; }
+          if (i < 0) {
+            const under = [...p.anchored.values()].find((l) => l.includes(s)) ?? [];
+            if (under.length < 2) { this.host.flash('This X-ray structure is printed under its compound, the only one there. Project ▸ Move To, or Crystal Structure ▸ Under the Compound, makes it a section of its own.', 5000); return; }
+            const to = under.indexOf(s) + step;
+            if (to >= 0 && to < under.length) await this.act(() => p.moveXrayUnder(s.id, step));
+            return;
+          }
           if (j < 0 || j >= list.length) return;
           await this.act(() => p.moveSection(s.id, step > 0 ? j + 1 : j, s.parentId));
         } else this.host.flash('Select a compound, a scheme page or a section to move; a compound’s spectra page moves with its compound.', 5000);

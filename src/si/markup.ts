@@ -8,7 +8,8 @@
 //   @cite{r-1a2b3c,r-4d5e6f}           citations of references.json entries
 //   @struct{s-1a2b3c}                  a small structure in a scheme's conditions
 //   !figure{f-…} Caption   !table{t-…} Caption   !image{images/x.png} Caption
-//   !align{center} …                   a paragraph's alignment, when not the default
+//   !align{center} …                   a paragraph's alignment, when not the default (any
+//                                      number of spaces before a figure's, table's or picture's marker)
 //
 // Characters that would be read as markers are escaped with a backslash: \* \^ \_ \} \# \\
 
@@ -69,15 +70,26 @@ const OBJECT = /^!(image|figure|table)\{([^{}]*)\}\s?/;
 const ALIGN = /^!align\{\s*(left|center|centre|right|justify|justified)\s*\}\s?/i;
 const OBJECT_STARTS = ['!image{', '!figure{', '!table{', '!align{'];
 
+/**
+ * A line's alignment as typed, and how many characters it takes with the spaces after it: one before
+ * text (more are the text's own), any number before a figure's, table's or picture's marker
+ * (maintainer, 2026-12-21: nobody means to print the marker).
+ */
+function alignOf(line: string): { name: string; length: number } | null {
+  const m = ALIGN.exec(line);
+  if (!m) return null;
+  const marker = line.slice(m[0].length).trimStart();
+  return { name: m[1].toLowerCase(), length: OBJECT.test(marker) ? line.length - marker.length : m[0].length };
+}
+
 function parseLine(line: string): Paragraph {
   const p: Paragraph = { runs: [] };
-  let m = ALIGN.exec(line);
-  if (m) {
-    const name = m[1].toLowerCase();
-    p.align = name === 'centre' ? 'center' : name === 'justified' ? 'justify' : name;
-    line = line.slice(m[0].length);
+  const a = alignOf(line);
+  if (a) {
+    p.align = a.name === 'centre' ? 'center' : a.name === 'justified' ? 'justify' : a.name;
+    line = line.slice(a.length);
   }
-  m = OBJECT.exec(line);
+  const m = OBJECT.exec(line);
   if (m) {
     p[m[1] as 'image' | 'figure' | 'table'] = m[2].trim();
     line = line.slice(m[0].length);
@@ -129,7 +141,7 @@ const BEFORE_OBJECT = /^(?:#+|!\s?align\s{0,5}\{[^{}]*\})/i;
 /**
  * The lines of a text that were meant to place a figure, table or picture but print as text: its
  * marker comes after spaces or a heading's #, after an alignment that isn't read ("!align{middle}
- * !figure{f1}", or two spaces between the two), or isn't written as it is read ("!Figure{f1}",
+ * !figure{f1}"), or isn't written as it is read ("!Figure{f1}",
  * "!figure {f1}").
  */
 export function misplacedObjects(text: string): { line: string; kind: 'image' | 'figure' | 'table'; id: string }[] {
@@ -153,9 +165,7 @@ export function misplacedObjects(text: string): { line: string; kind: 'image' | 
 
 /** How many characters a paragraph's heading, object or alignment marker takes at its start ("# ", "!figure{f1} "), as parseLine reads it; 0 when it has none. */
 export function markerLength(line: string): number {
-  let i = 0;
-  const m = ALIGN.exec(line);
-  if (m) i = m[0].length;
+  const i = alignOf(line)?.length ?? 0;
   const rest = line.slice(i);
   const o = OBJECT.exec(rest);
   if (o) return i + o[0].length;
@@ -206,7 +216,7 @@ export function imagePlaces(text: string): { start: number; end: number }[] {
   const out: { start: number; end: number }[] = [];
   let base = 0;
   for (const line of text.split('\n')) {
-    const from = ALIGN.exec(line)?.[0].length ?? 0;
+    const from = alignOf(line)?.length ?? 0;
     const m = OBJECT.exec(line.slice(from));
     if (m?.[1] === 'image') {
       const start = base + from + '!image{'.length + (m[2].length - m[2].trimStart().length);

@@ -26,13 +26,14 @@ import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
 import { squareUp, tableFile } from './tables';
-import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
+import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
 import { newProjectStyleLooks, SI_STYLES_FILE, styleLooksJson } from './si-styles';
 import { EDIT_KEY, isPlain, pictureEditOf } from './picture-edit';
+import { figureKey, ownPlacement, storeOwnPlacement } from './placement';
 import { compoundAnchor, emptyFlagFile, FLAGS_FILE, flagFileJson, flagRecord, newFlagId, noteAnchor, parseAnchor, parseFlagFile, sectionAnchor, threadOf, type FlagFile, type FlagRecord, type FlagThread } from './flag-threads';
 
 /** A flag or comment as the project lists it (`isFlag` false: a comment only). */
@@ -220,6 +221,16 @@ export const isSectionAttachment = (rel: string): boolean => {
   const at = rel.trim().toLowerCase().split(/[\\/]/).map(bareName);
   return isFileName(rel) && ![SECTION_FILE, TEXT_CONTENT_FILE, 'tables', COMPOUNDS_DIR, GP_DIR].includes(at[0]);
 };
+
+/** The picture files a figure's entry names: the one it shows, and those its crop and rotation are from. */
+const picturesOf = (entry: unknown): string[] => {
+  if (!isObj(entry)) return [];
+  const r = isObj(entry[EDIT_KEY]) ? (entry[EDIT_KEY] as Json) : {};
+  return [entry.file, r.original, r.copy].filter((x): x is string => typeof x === 'string' && !!x);
+};
+/** X-ray structures under one compound in the order they print: their anchor_order, then their names. */
+const anchorOrder = (s: SiSection): number => (typeof s.data.anchor_order === 'number' ? s.data.anchor_order : 0);
+const byAnchorOrder = (a: SiSection, b: SiSection): number => anchorOrder(a) - anchorOrder(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 export class SiProject {
   settings: Json = {};
@@ -583,8 +594,7 @@ export class SiProject {
     // X-ray structures under a compound sit there; one whose compound is gone goes in the tree
     const compounds = new Set([...found.values()].filter((s) => s.type === 'data').flatMap((s) => compoundsOf(s).map((c) => c.id)));
     this.anchored = new Map();
-    const order = (s: SiSection): number => (typeof s.data.anchor_order === 'number' ? s.data.anchor_order : 0);
-    for (const s of [...found.values()].sort((a, b) => order(a) - order(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    for (const s of [...found.values()].sort(byAnchorOrder)) {
       if (s.type !== 'xray' || !s.data.anchored) continue;
       const cid = str(s.data.compound);
       if (cid && compounds.has(cid)) {
@@ -919,7 +929,7 @@ export class SiProject {
     list.splice(at, 1);
     if (from && !list.length) this.anchored.delete(from[0]);
     s.parentId = null;
-    if (there) this.anchored.set(to, [...(this.anchored.get(to) ?? []), s]);
+    if (there) this.anchored.set(to, [...(this.anchored.get(to) ?? []), s].sort(byAnchorOrder));
     else { if (to) s.data.anchored = false; this.top.push(s); }
   }
 
@@ -1101,6 +1111,71 @@ export class SiProject {
     s.parentId = parent?.id ?? null;
     if (under && !from.length) this.anchored.delete(under);
     await this.saveSettings();
+  }
+
+  /**
+   * Print an X-ray structure under the compound it shows (the last of those there), or as a section
+   * of its own again: right after the compound's section (its section at the top level).
+   */
+  setXrayUnderCompound(id: string, under: boolean): Promise<void> { return this.exclusive(() => this.setXrayUnderNow(id, under)); }
+
+  private async setXrayUnderNow(id: string, under: boolean): Promise<void> {
+    this.checkWritable();
+    const s = this.section(id);
+    if (s.type !== 'xray') throw new SiProjectError('Only an X-ray structure can be printed under its compound.');
+    const cid = str(s.data.compound);
+    const c = this.compounds.find((x) => x.id === cid);
+    const list = [...this.anchored.values()].find((l) => l.includes(s));
+    if (!under) {
+      if (!list) {
+        // (one kept for the next compound chosen, while it shows none: it stays where it is)
+        if (s.data.anchored) { s.data.anchored = false; await this.saveSection(s); }
+        return;
+      }
+      let top: SiSection | null = c ? this.section(c.sectionId) : null;
+      while (top?.parentId) top = this.parent(top);
+      const at = top ? this.top.indexOf(top) : -1;
+      await this.moveSectionNow(id, at < 0 ? this.top.length : at + 1, null);
+      return;
+    }
+    if (list) return;
+    if (!c) throw new SiProjectError('Choose the compound the structure shows first (Shows, on its page).');
+    const was = { ...s.data };
+    const last = Math.max(0, ...(this.anchored.get(cid) ?? []).map(anchorOrder));
+    // (saving it puts it there: followCompound)
+    Object.assign(s.data, { anchored: true, anchor_order: last + 1 });
+    try { await this.saveSection(s); } catch (e) {
+      for (const k of ['anchored', 'anchor_order']) if (Object.hasOwn(was, k)) s.data[k] = was[k]; else delete s.data[k];
+      throw e;
+    }
+    await this.saveSettings();
+  }
+
+  /** Move an X-ray structure printed under its compound up (-1) or down (+1) among those there; false at the end of the list. */
+  moveXrayUnder(id: string, step: number): Promise<boolean> {
+    return this.exclusive(async () => {
+      this.checkWritable();
+      const s = this.section(id);
+      const list = [...this.anchored.values()].find((l) => l.includes(s));
+      if (!list) return false;
+      const i = list.indexOf(s), j = i + step;
+      if (j < 0 || j >= list.length) return false;
+      const next = [...list];
+      next.splice(j, 0, ...next.splice(i, 1));
+      // (numbered from 1 in the new order; only those whose number changes are saved)
+      for (const [k, x] of next.entries()) {
+        const had = Object.hasOwn(x.data, 'anchor_order'), was = x.data.anchor_order;
+        if (was === k + 1) continue;
+        x.data.anchor_order = k + 1;
+        try { await this.saveSection(x); } catch (e) {
+          if (had) x.data.anchor_order = was; else delete x.data.anchor_order;
+          list.sort(byAnchorOrder);
+          throw e;
+        }
+      }
+      list.sort(byAnchorOrder);
+      return true;
+    });
   }
 
   /**
@@ -1416,12 +1491,7 @@ export class SiProject {
     // (General Information's figures unread: another figure may show the copy, so it stays)
     if (owner === 'general' && !(await this.frontFiguresReadable())) return;
     const figs = await this.ownerFigures(owner);
-    const names = (v: unknown): string[] => {
-      if (!isObj(v)) return [];
-      const r = isObj(v[EDIT_KEY]) ? (v[EDIT_KEY] as Json) : {};
-      return [v.file, r.original, r.copy].filter((x): x is string => typeof x === 'string');
-    };
-    if (Object.entries(figs).some(([k, v]) => k !== id && names(v).includes(copy))) return;
+    if (Object.entries(figs).some(([k, v]) => k !== id && picturesOf(v).includes(copy))) return;
     if (owner !== 'general' && (await this.readSectionText(owner).catch(() => '')).includes(copy)) return;
     const path = join(owner === 'general' ? 'front' : owner.folder, copy);
     await this.moveToTrash([path], 'edited_picture', nameOf(copy), { owner: owner === 'general' ? 'general' : owner.id, object_id: id, original });
@@ -1484,6 +1554,54 @@ export class SiProject {
       await this.setFigureEntry(owner, id, entry);
     }
     return id;
+  }
+
+  /**
+   * A copy of a section's picture in `to`'s images/ under a name no picture there has, with the
+   * drawing or metafile it was made from beside it; gives its path there (null: the picture is gone).
+   */
+  private async copyPicture(from: SiSection, file: string, to: SiSection): Promise<string | null> {
+    const bytes = isSectionAttachment(file) ? await this.folder.readBytes(join(from.folder, file)) : null;
+    if (!bytes) return null;
+    const dot = nameOf(file).lastIndexOf('.');
+    const ext = dot > 0 ? nameOf(file).slice(dot + 1).toLowerCase() : '';
+    const stem = dot > 0 ? file.slice(0, file.length - (nameOf(file).length - dot)) : file;
+    const others: Record<string, Uint8Array> = {};
+    for (const x of TEXT_FIGURE_VECTORS) {
+      const b = x !== ext ? await this.folder.readBytes(join(from.folder, `${stem}.${x}`)) : null;
+      if (b) others[x] = b;
+    }
+    return this.addPictureIn(to.folder, nameOf(file), bytes, others);
+  }
+
+  /**
+   * A copied figure pasted in a section's text as a figure of its own, `newFig` (maintainer,
+   * 2026-12-21): its caption, width, crop, rotation and place as the one copied has them, its own
+   * number (a label typed over the number stays with the one copied) and its own picture file.
+   * `caption` is what its copied line showed, for one that keeps no caption (an older project's).
+   */
+  async copyTextFigure(from: SiSection, id: string, to: SiSection, newFig: string, caption = ''): Promise<void> {
+    this.checkWritable();
+    this.checkThere(to, to.name);
+    const figs = isObj(from.data.figures) ? from.data.figures : {};
+    const was = Object.hasOwn(figs, id) && isObj(figs[id]) ? (figs[id] as Json) : null;
+    if (!was) throw new SiProjectError('The copied figure is no longer in the project.');
+    const entry = cloneJson(was);
+    // (each file once: the picture shown is most often the original of its crop too)
+    const copies = new Map<string, string | null>();
+    for (const file of new Set(picturesOf(was))) copies.set(file, await this.copyPicture(from, file, to));
+    const put = (o: Json, k: string): void => {
+      if (typeof o[k] !== 'string' || !o[k]) return;
+      const now = copies.get(o[k] as string);
+      if (now) o[k] = now; else delete o[k];
+    };
+    put(entry, 'file');
+    if (isObj(entry[EDIT_KEY])) { put(entry[EDIT_KEY] as Json, 'original'); put(entry[EDIT_KEY] as Json, 'copy'); }
+    delete entry.label;
+    if (storedCaption(was) === null) entry[CAPTION_KEY] = leadMarkerKept(caption);
+    await this.setFigureEntry(to, newFig, entry);
+    const place = ownPlacement(this.settings, figureKey(id));
+    if (Object.keys(place).length) { storeOwnPlacement(this.settings, figureKey(newFig), place); await this.saveSettings(); }
   }
 
   /** Store a table of a text (in its tables/, tableFile); gives its id ("!table{id}" in the text). */
@@ -1624,20 +1742,23 @@ export class SiProject {
   /**
    * Take a figure or table out of a Custom section: its paragraph leaves the text, and its picture
    * (with the drawing or metafile it was made from) or its table's file goes to the Trash, as SI
-   * Assistant's Trash shows and restores them.
+   * Assistant's Trash shows and restores them. `nth` (from 0): which of its places in the text goes,
+   * when it is placed more than once (the first unless given).
    */
-  async deleteTextObject(s: SiSection, kind: 'figure' | 'table', id: string): Promise<void> {
+  async deleteTextObject(s: SiSection, kind: 'figure' | 'table', id: string, nth = 0): Promise<void> {
     this.checkWritable();
     // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
     this.checkThere(s, s.name);
     const text = await this.readSectionText(s);
     const lines = text.split('\n');
-    // (its placements as the text is read and printed: "!align{center}  !table{…}", with two spaces, is no placement)
-    const at = lines.findIndex((l) => placesObject(l, kind, id));
+    // (its placements as the text is read and printed)
+    const places = lines.flatMap((l, i) => (placesObject(l, kind, id) ? [i] : []));
+    if (nth > 0 && nth >= places.length) throw new SiProjectError(`This ${kind} is no longer in that place in the text.`);
+    const at = places[nth] ?? -1;
     const line = at >= 0 ? lines[at] : '';
     // (a paragraph copied, so the figure or table shows in two places: only this use goes, and its
     // record and file stay for the other)
-    if (at >= 0 && lines.some((l, i) => i !== at && placesObject(l, kind, id))) {
+    if (places.length > 1) {
       lines.splice(at, 1);
       await this.writeSectionText(s, lines.join('\n'));
       return;
@@ -1648,19 +1769,27 @@ export class SiProject {
     // (the caption the figure or table keeps, else an older project's, on its line)
     const caption = storedCaption(kind === 'figure' ? fig : await this.readTable(s, id)) ?? captionFromLine(line);
     // (never a folder or the section's own file, which a hand-edited or damaged record can name)
-    const file = kind === 'figure' ? (isSectionAttachment(str(fig.file)) ? str(fig.file) : '') : (await tableFile(this.folder, s.folder, id)).slice(s.folder.length + 1);
+    let file = kind === 'figure' ? (isSectionAttachment(str(fig.file)) ? str(fig.file) : '') : (await tableFile(this.folder, s.folder, id)).slice(s.folder.length + 1);
+    // (a picture another figure of the section shows too, or the text names, stays for it: a copy goes to the Trash)
+    let ownOriginal: string | null = null;
+    if (kind === 'figure' && file && (Object.entries(figs).some(([k, v]) => k !== id && picturesOf(v).includes(file)) || lines.some((l) => parseMarkup(l)[0].image === file))) {
+      const was = file;
+      file = (await this.copyPicture(s, was, s)) ?? '';
+      if (pictureEditOf(fig)?.original === was) ownOriginal = file;
+    }
     const main = join(s.folder, file);
     if (file && (await this.folder.exists(main))) {
       const stem = main.replace(/\.[^./]+$/, '');
       // (every vector copy addTextFigure keeps beside the picture: TEXT_FIGURE_VECTORS)
       // (one another figure of the section shows as its own file, in a project made elsewhere, stays)
-      const others = new Set(Object.entries(figs).filter(([k, v]) => k !== id && isObj(v)).map(([, v]) => join(s.folder, str((v as Json).file))));
+      const others = new Set(Object.entries(figs).filter(([k]) => k !== id).flatMap(([, v]) => picturesOf(v).map((x) => join(s.folder, x))));
       const companions = kind === 'figure' && stem !== main ? TEXT_FIGURE_VECTORS.map((x) => `${stem}.${x}`).filter((x) => x !== main && !others.has(x)) : [];
       const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
       // (an older project's edited copy: its original goes too, with how it was edited, so Restore
       // brings back both, unless another figure of the section shows that original; its vector copies, as
       // the picture's own, stay when another figure shows one of them: outside review of #1295)
-      const edit = kind === 'figure' ? pictureEditOf(fig) : null;
+      const edited = kind === 'figure' ? pictureEditOf(fig) : null;
+      const edit = edited && ownOriginal !== null ? { ...edited, original: ownOriginal } : edited;
       const origPaths: string[] = [];
       if (edit && file !== edit.original && isSectionAttachment(edit.original)) {
         const shared = Object.entries(figs).some(([k, v]) => k !== id && isObj(v) && (str(v.file) === edit.original || (isObj(v[EDIT_KEY]) && str((v[EDIT_KEY] as Json).original) === edit.original)));
