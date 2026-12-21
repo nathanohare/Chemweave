@@ -639,23 +639,25 @@ export class TextEditing {
   /**
    * A change that depends on each run's own look (a size stepped up from the size it has): on
    * every run in the selection, as one step of Undo; with nothing selected, on what is typed next.
+   * `range`: that stretch of the text instead of the selection, which stays where it is.
    */
-  setStyleEach(patchOf: (style: rt.RunStyle) => Partial<rt.RunStyle>): void {
-    if (this.collapsed) { this.setStyle(patchOf(this.typingStyle())); return; }
+  setStyleEach(patchOf: (style: rt.RunStyle) => Partial<rt.RunStyle>, range?: { start: number; end: number }): void {
+    const { start, end } = range ?? this;
+    if (!range && this.collapsed) { this.setStyle(patchOf(this.typingStyle())); return; }
     const edits: { start: number; end: number; patch: Partial<rt.RunStyle> }[] = [];
     let at = 0;
     for (const r of this.t.runs) {
-      const a = Math.max(this.start, at), b = Math.min(this.end, at + r.text.length);
+      const a = Math.max(start, at), b = Math.min(end, at + r.text.length);
       if (b > a) edits.push({ start: a, end: b, patch: patchOf(rt.cleanStyle(r)) });
       at += r.text.length;
     }
-    this.commit('style', { ...this.t, runs: this.restyled(rt.applyStyles(this.t.runs, edits)) }, this.anchor, this.focus);
+    this.commit('style', { ...this.t, runs: this.restyled(rt.applyStyles(this.t.runs, edits), start, end) }, this.anchor, this.focus);
   }
 
   /** The selection restyled: while changes are tracked, its look before is kept as a formatting change. */
-  private restyled(runs: TextRun[]): TextRun[] {
+  private restyled(runs: TextRun[], start = this.start, end = this.end): TextRun[] {
     const who = this.track?.();
-    return who && trackingFormatting() ? trackFormatting(this.t.runs, runs, this.start, this.end, who) : runs;
+    return who && trackingFormatting() ? trackFormatting(this.t.runs, runs, start, end, who) : runs;
   }
 
   /** Change the selected paragraphs' formatting (one undo step). */

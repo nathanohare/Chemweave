@@ -4593,12 +4593,18 @@ export class DocumentMode {
         if (f.box) {
           // as in the body (clearFormatting): a formula stays a formula, and a link keeps its link look
           const plain: Partial<rt.RunStyle> = Object.fromEntries(rt.CLEARED.filter((k) => k !== 'formula').map((k) => [k, undefined]));
-          // (the runs in the selection, in the order setStyleEach visits them)
+          // (with nothing selected: the whole text of the cursor's paragraph, as in the body; Clear Text Formatting, Word's Ctrl+Space, only what is typed next)
+          const para = ed.collapsed && cmd === 'clear-formatting' ? paraRange(ed.text, paraAt(ed.text, ed.focus)) : null;
+          const range = para ? { start: para.start, end: Math.min(ed.text.length, para.end + 1) } : { start: ed.start, end: ed.end };
+          // (the runs there, in the order setStyleEach visits them)
           const hit: TextRun[] = [];
           let at = 0;
-          for (const r of ed.t.runs) { if (Math.min(ed.end, at + r.text.length) > Math.max(ed.start, at)) hit.push(r); at += r.text.length; }
+          for (const r of ed.t.runs) { if (Math.min(range.end, at + r.text.length) > Math.max(range.start, at)) hit.push(r); at += r.text.length; }
           let k = 0;
-          const clearText = () => ed.setStyleEach(() => { const r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
+          const clearText = () => {
+            if (hit.length) ed.setStyleEach(() => { const r = hit[k++]; return r.link ? { ...plain, color: r.color, underline: r.underline } : plain; }, range);
+            if (ed.collapsed) ed.setStyle(plain); // (and what is typed next)
+          };
           if (cmd === 'clear-char-formatting') { clearText(); break; }
           // the paragraphs too: as they are in a new box (the text last, so what is typed next with nothing selected is plain)
           const [a, b] = ed.selectedParas();

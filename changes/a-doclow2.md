@@ -13,3 +13,4 @@ Fixed: Document: one Undo takes back Insert Alignment Tab in a header or footer,
 Fixed: Document: in Outline, Undo and Redo of Move Up or Move Down keep the same headings folded.
 Fixed: Document: Split shows formatting marks in the new pane when Show/Hide ¶ is on.
 Fixed: Document: Clear All Formatting in a table cell, text box, note or header also clears the alignment, lists, spacing, indents and borders of the selected paragraphs.
+Fixed: Document: Clear All Formatting with only the cursor in a table cell, text box, note or header also makes the text of the whole paragraph plain, as it does in the body.

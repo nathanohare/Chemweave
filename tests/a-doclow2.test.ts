@@ -344,4 +344,29 @@ describe('Document: Clear All Formatting in a table cell or text box', () => {
     expect(ed.t.paras).toEqual([look, { pageBreak: true }]);
     expect(ed.typingStyle().bold).toBeFalsy();
   }, SLOW);
+  it('with only the cursor in a paragraph clears its text too, as in the body, in one step of Undo', async () => {
+    const runs = [{ text: 'One\n', bold: true }, { text: 'Two ', bold: true, size: 20 }, { text: 'here', color: '#0000ff', underline: true, italic: true, link: 'https://example.com' }, { text: '\nThree\n', bold: true }];
+    const paras: ParaStyle[] = [look, look, look, look];
+    const cleared = [{ text: 'One\n', bold: true }, { text: 'Two ' }, { text: 'here', color: '#0000ff', underline: true, link: 'https://example.com' }, { text: '\n' }, { text: 'Three\n', bold: true }];
+    const { dm, f } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'table', table: { cols: [100], rows: [[{ runs, paras }]], head: 0 } } } as never });
+    priv(dm).startCell(1, 0, 0);
+    const ed = f.textEd, before = ed.t;
+    ed.setCaret(6);
+    dm.run('clear-formatting');
+    expect(ed.t.runs).toEqual(cleared);
+    expect(ed.t.paras).toEqual([look, {}, look, look]);
+    expect([ed.start, ed.end]).toEqual([6, 6]);
+    dm.run('undo');
+    expect(ed.t).toEqual(before);
+    // Clear Text Formatting (Ctrl+Space): what is typed next alone
+    ed.setCaret(6);
+    dm.run('clear-char-formatting');
+    expect(ed.t).toEqual(before);
+    expect(ed.typingStyle().bold).toBeFalsy();
+    // an empty paragraph, with no text of its own: what is typed there is plain
+    ed.setCaret(ed.text.length);
+    dm.run('clear-formatting');
+    expect(ed.t.runs).toEqual(before.runs);
+    expect(ed.typingStyle().bold).toBeFalsy();
+  }, SLOW);
 });
