@@ -14,6 +14,7 @@ import { DEFAULT_STYLE, citeFormat, type CiteFormat } from './cite-styles';
 import type { RefLink } from './live-cites';
 import { after } from '../regex-behind';
 import { charOfNumber } from '../text/char-number';
+import { withoutBom } from '../text/bom';
 
 export type RefType = 'article' | 'book' | 'chapter' | 'thesis' | 'web' | 'misc';
 
@@ -417,7 +418,7 @@ export function parseRis(text: string): Reference[] {
 
 /** BibTeX or RIS, whichever the text is. */
 export function parseReferenceText(text: string): Reference[] {
-  const t = text.replace(/^﻿/, '');
+  const t = withoutBom(text);
   return /^TY  -/m.test(t) ? parseRis(t) : parseBibtex(t);
 }
 
