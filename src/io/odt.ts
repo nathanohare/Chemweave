@@ -217,10 +217,10 @@ class OdtReader {
     if (stylesDoc) this.readPage(stylesDoc, this.startMaster(stylesDoc, content, body));
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
     this.blocks(kids(body), { list: null });
-    // (frames anchored to the page after the last paragraph: in a paragraph of their own)
-    if (this.pageFrames.length) {
+    // (frames and shapes anchored to the page after the last paragraph: in a paragraph of their own)
+    if (this.pageShapes.length) {
       const runs: TextRun[] = [];
-      for (const f of this.pageFrames.splice(0)) this.frame(f, {}, runs, false);
+      for (const f of this.pageShapes.splice(0)) this.drawShapes(f, {}, runs, undefined, false, true);
       for (const r of runs) this.b.object(this.pending.get(r.obj!)!, rt.styleOf(r));
       this.pending.clear();
       if (runs.length) this.b.endPara({});
@@ -510,16 +510,17 @@ class OdtReader {
     if (room) { this.flatLevel++; this.depth = MAX_DEPTH / 2; }
     try {
       // (found by walking down with a list of what is left, not by calling itself: preorder, so in the order of the text)
-      const todo: Element[] = els.filter((e) => e.namespaceURI !== NS.draw || e.localName === 'frame').reverse();
+      const todo: Element[] = [...els].reverse();
       for (let el = todo.pop(); el; el = todo.pop()) {
         const name = el.localName;
+        // (a drawing's shapes, as at shallow depth: what they hold is not the body's text)
+        if (el.namespaceURI === NS.draw) { this.pageShape(el, into); continue; }
         if (name === 'p' || name === 'h') { this.paragraph(el, ctx, into); continue; }
         // (what holds text of its own that is not the body's: left to the paragraph it is in, or tracked as a deletion)
         if (name === 'note' || name === 'annotation' || name === 'deletion' || name === 'tracked-changes') continue;
-        if (name === 'frame') { if (!into) this.pageFrames.push(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); continue; }
         if (name === 'table' && room && !(into && into.holder !== 'hf')) { this.table(el, undefined, undefined, into); continue; }
-        // (a drawing's shapes other than a frame, as at shallow depth, are not the body's text; elements of other namespaces that wrap paragraphs are followed)
-        for (let c = el.lastElementChild; c; c = c.previousElementSibling) if (c.namespaceURI !== NS.draw || c.localName === 'frame') todo.push(c);
+        // (elements of other namespaces that wrap paragraphs are followed)
+        for (let c = el.lastElementChild; c; c = c.previousElementSibling) todo.push(c);
       }
     } finally {
       this.depth = was;
@@ -533,6 +534,7 @@ class OdtReader {
     let plainTo = 0;
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
+      if (el.namespaceURI === NS.draw) { this.pageShape(el, into); continue; }
       switch (el.localName) {
         case 'p': case 'h': {
           // paragraphs in this program's table title style just above a table are that table's title
@@ -591,9 +593,6 @@ class OdtReader {
           break;
         }
         case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
-        // a frame anchored to the page, which LibreOffice writes outside any paragraph (ODF 1.3 Part 3, 10.4.2, and
-        // 19.874 text:anchor-type): put in the next paragraph, which is on its page, or one of its own at the end
-        case 'frame': if (!into) this.pageFrames.push(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); break;
         case 'table': {
           // (a header's or footer's table is one of its paragraphs)
           if (into && into.holder !== 'hf') { this.warnings.add(into.holder === 'box' ? 'Tables inside text boxes were left out.' : into.holder === 'note' ? 'Tables inside notes were left out.' : 'Tables inside table cells were left out.'); break; }
@@ -747,7 +746,7 @@ class OdtReader {
     counter.step(ps);
     const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(look.text) };
     const runs: TextRun[] = [];
-    if (!into) for (const f of this.pageFrames.splice(0)) this.frame(f, base, runs, false);
+    if (!into) for (const f of this.pageShapes.splice(0)) this.drawShapes(f, base, runs, undefined, false, true);
     // (a note or text box in it has paragraphs with bookmarks of their own)
     const outerMarks = this.marks, outerSet = this.markSet;
     this.marks = [];
@@ -787,8 +786,20 @@ class OdtReader {
   /** The same names, to tell a name met before in the paragraph without walking the list (a paragraph can hold very many). */
   private markSet = new Set<string>();
 
-  /** Frames anchored to the page met outside a paragraph, waiting for the next one. */
-  private pageFrames: Element[] = [];
+  /** Frames, shape groups and other shapes anchored to the page met outside a paragraph, waiting for the next one. */
+  private pageShapes: Element[] = [];
+
+  /**
+   * A drawing's shape beside the paragraphs: one anchored to the page, which LibreOffice writes outside any paragraph
+   * (ODF 1.3 Part 3, 10.4.2, and 19.874 text:anchor-type). It is put in the next paragraph, which is on its page, or in
+   * one of its own at the end, and read there as one in a paragraph's text is (drawShapes): the pictures and text boxes
+   * of a group too, and any other shape said to be left out.
+   */
+  private pageShape(el: Element, into?: Into): void {
+    if (!into) this.pageShapes.push(el);
+    else if (el.localName === 'frame' || el.getElementsByTagNameNS(NS.draw, 'frame').length) this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.');
+    else if (!DRAW_PARTS.has(el.localName)) this.warnings.add(ODT_SHAPES_NOTE);
+  }
 
   /** How many notes and text boxes the text being read is inside. */
   private nest = 0;
@@ -882,14 +893,15 @@ class OdtReader {
    * A drawing's shape met in a paragraph's text other than a frame (ODF 1.3 Part 3, 10.3): a group (draw:g, 10.3.15) or a
    * link (draw:a, 10.4.12) is looked into, at any depth, for the frames in it, which are read as pictures and text boxes in
    * the paragraph, in the order of the text; any other shape is left out (said once). Walked with a list of what is left,
-   * not by calling itself, so deep groups in a damaged file can't overflow the stack.
+   * not by calling itself, so deep groups in a damaged file can't overflow the stack. `onPage`: a shape anchored to the
+   * page (pageShape), as the frames in a group are with it (only the group has an anchor of its own to say so).
    */
-  private drawShapes(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell: boolean): void {
+  private drawShapes(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell: boolean, onPage = false): void {
     const todo: [Element, string | undefined][] = [[el, link]];
     for (let next = todo.pop(); next; next = todo.pop()) {
       const [c, at] = next;
       if (c.namespaceURI !== NS.draw) continue;
-      if (c.localName === 'frame') { this.frame(c, look, out, cell, at); continue; }
+      if (c.localName === 'frame') { this.frame(c, look, out, cell, at, onPage); continue; }
       if (c.localName === 'g' || c.localName === 'a') {
         const to = c.localName === 'a' ? attr(c, 'xlink', 'href') ?? at : at;
         for (let k = c.lastElementChild; k; k = k.previousElementSibling) todo.push([k, to]);
@@ -907,7 +919,7 @@ class OdtReader {
   }
 
   /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
-  private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): void {
+  private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string, onPage = false): void {
     const img = kid(c, 'image');
     const href = attr(img, 'xlink', 'href');
     const raw = href?.replace(/^\.\//, '');
@@ -924,7 +936,7 @@ class OdtReader {
     const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
     const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
     const mime = path ? pictureMime(path, bytes) : null;
-    if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell, link); return; }
+    if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell, link, onPage); return; }
     if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
     const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
     const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
@@ -939,7 +951,7 @@ class OdtReader {
    * and style:vertical-rel, 20.290 and 20.387), its wrap (style:wrap and style:run-through, 20.393 and
    * 20.352) and its fill. One in the line of text (as-char) is placed at its paragraph.
    */
-  private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): void {
+  private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string, grouped = false): void {
     const inner: Into = { runs: [] as TextRun[], paras: [] as ParaStyle[], holder: 'box' };
     if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); return; }
     this.nest++;
@@ -948,7 +960,7 @@ class OdtReader {
     const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
     // (one in the line of text, as-char, stays in it; one anchored to the page is placed from the page
     // unless its style says otherwise: ODF 1.3 Part 3, 19.874 text:anchor-type, 20.290 and 20.387)
-    const anchor = attr(frame, 'text', 'anchor-type');
+    const anchor = attr(frame, 'text', 'anchor-type') ?? (grouped ? 'page' : null);
     const inLine = anchor === 'as-char', onPage = anchor === 'page';
     const hRel = get('style', 'horizontal-rel'), vRel = get('style', 'vertical-rel');
     const wrapAttr = get('style', 'wrap'), through = get('style', 'run-through');
