@@ -79,3 +79,17 @@ describe('1506 ▸ an axis with only one end set', () => {
     }
   });
 });
+
+describe('1506 ▸ data labels of horizontal bars past the axis maximum', () => {
+  it('are not written outside the plot', () => {
+    const { words } = drawn('bar', [{ ys: [20, 777, 45], labels: true }], ['A', 'B', 'C'], { x: { max: 50 } });
+    expect(words.some((w) => w.t === '777')).toBe(false);
+    word(words, '45');
+  });
+  it('are left out for a zero on a log axis', () => {
+    const { words } = drawn('bar', [{ ys: [0, 15, 200], labels: true }], ['A', 'B', 'C'], { x: { log: true } });
+    expect(words.every((w) => Number.isFinite(w.left) && Number.isFinite(w.base))).toBe(true);
+    expect(words.some((w) => w.t === '0')).toBe(false);
+    word(words, '15');
+  });
+});

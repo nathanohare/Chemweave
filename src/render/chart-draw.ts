@@ -1071,7 +1071,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : stackedLines(chart) ? formatValue(raw[i].ys[j], fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
       const e = endOf(i, j, v);
       if (horizontal) {
-        text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));
+        // (a value past the end of the axis has no label: its bar is cut at the plot's edge)
+        const x = valAt(e), y = barMid(i, j);
+        if (inside(x, y)) text(ctx, t, x + 4, y + tickFs * 0.35, opt(tickFs, { plain: true }));
       } else {
         const x = bars ? barMid(i, j) : ptX(d, j);
         const y = valAt(e, i);
