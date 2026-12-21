@@ -440,10 +440,12 @@ export class SlideFrames {
 
   /**
    * Videos and sounds on the slide, showing with `done` steps played: where they go, in CSS
-   * pixels on the canvas (a hidden sound's icon still has its place, to be clicked).
+   * pixels on the canvas (a hidden sound's icon still has its place, to be clicked). `t`: seconds
+   * into the next step, while it plays (`fired`: as far as the triggers' sequences are, as draw() takes it).
    */
-  videoSpots(done: number, fired?: Map<string, { done: number; t: number }>): MediaSpot[] {
-    const states = this.statesAt(done, fired);
+  videoSpots(done: number, fired?: Map<string, { done: number; t: number }>, t = -1): MediaSpot[] {
+    const running = t >= 0 || [...(fired?.values() ?? [])].some((f) => f.t >= 0);
+    const states = !running ? this.statesAt(done, fired) : this.layers.length ? partStates(this.parts, this.anims, done, t, fired, this.page.size) : null;
     const { x, y, k } = this.at;
     const out: MediaSpot[] = [];
     for (const sh of this.doc.shapes.values()) {
@@ -456,10 +458,10 @@ export class SlideFrames {
       // and the animation's turn added to its own. A video is never mirrored, flipsFreely, nor its still picture)
       const w = Math.abs(sh.x2 - sh.x1), h = Math.abs(sh.y2 - sh.y1);
       let mid = { x: Math.min(sh.x1, sh.x2) + w / 2, y: Math.min(sh.y1, sh.y2) + h / 2 }, g = 1, rot = shapeTurn(sh);
-      const mv = this.motionIn((part) => part.sel.shapes.has(sh.id), done, fired);
+      const mv = this.motionIn((part) => part.sel.shapes.has(sh.id), done, fired, states);
       if (mv) {
-        const t = turnAbout({ x: mv.c.x + (mid.x - mv.c.x) * mv.k, y: mv.c.y + (mid.y - mv.c.y) * mv.k }, mv.c, mv.rot);
-        mid = { x: t.x + mv.m.x, y: t.y + mv.m.y };
+        const q = turnAbout({ x: mv.c.x + (mid.x - mv.c.x) * mv.k, y: mv.c.y + (mid.y - mv.c.y) * mv.k }, mv.c, mv.rot);
+        mid = { x: q.x + mv.m.x, y: q.y + mv.m.y };
         g = mv.k;
         rot += mv.rot;
       }
@@ -550,10 +552,10 @@ export class SlideFrames {
     if (states) {
       for (const L of this.layers) {
         if (!L.part.sel.captions.has(id)) continue;
-        const e = states.get(L.part)?.emph;
-        if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1)) { out.push({ q: p, para: L.part.para }); continue; }
-        const m = moved(e, this.page.size), c = this.pivot(L, e), k = e.scale || 1;
-        const back = turnAbout({ x: p.x - m.x, y: p.y - m.y }, c, -e.rot);
+        const at = this.placed(L, states.get(L.part)?.emph);
+        if (!at) { out.push({ q: p, para: L.part.para }); continue; }
+        const { m, c, rot, k } = at;
+        const back = turnAbout({ x: p.x - m.x, y: p.y - m.y }, c, -rot);
         out.push({ q: { x: c.x + (back.x - c.x) / k, y: c.y + (back.y - c.y) / k }, para: L.part.para });
       }
     }
@@ -561,32 +563,35 @@ export class SlideFrames {
   }
 
   /** What the animations played so far did to the first part `mine` takes that they moved, grown or turned: moved by `m`, grown by `k` and turned by `rot` about `c`. */
-  private motionIn(mine: (part: Part) => boolean, done: number, fired?: Map<string, { done: number; t: number }>): { m: Vec; c: Vec; rot: number; k: number } | null {
-    const states = this.statesAt(done, fired);
+  private motionIn(mine: (part: Part) => boolean, done: number, fired?: Map<string, { done: number; t: number }>, states = this.statesAt(done, fired)): { m: Vec; c: Vec; rot: number; k: number } | null {
     if (!states) return null;
     for (const L of this.layers) {
       if (!mine(L.part)) continue;
-      const e = states.get(L.part)?.emph;
-      if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1)) continue;
-      return { m: moved(e, this.page.size), c: this.pivot(L, e), rot: e.rot, k: e.scale || 1 };
+      const at = this.placed(L, states.get(L.part)?.emph);
+      if (at) return at;
     }
     return null;
   }
 
   /**
-   * The point a layer is grown and turned about: the middle of its part, or, for a paragraph grown or
-   * turned by an effect on its whole text box (Emph.whole), the middle of the whole box (all its paragraphs).
+   * Where emphasis has put a layer: grown by `k` and turned by `rot` about its own middle `c`, then moved
+   * by `m` (its motion paths, and for a paragraph of a text box grown or turned as a whole, Emph.whole,
+   * what that moves the paragraph's middle by). Null: where it was. The one place for draw() and every hit test.
    */
-  private pivot(L: { part: Part; box: Rect }, e: Emph | undefined): Vec {
+  private placed(L: { part: Part; box: Rect }, e: Emph | undefined): { m: Vec; c: Vec; rot: number; k: number } | null {
+    if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1 && !e.whole)) return null;
+    const m = moved(e, this.page.size), c = { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 };
+    if (!e.whole) return { m, c, rot: e.rot, k: e.scale || 1 };
+    // (the whole box: all its paragraphs)
+    const id = Math.min(...L.part.sel.captions), g = e.whole.scale || 1;
     let b = L.box;
-    if (e?.whole && L.part.para !== undefined) {
-      const id = Math.min(...L.part.sel.captions);
-      for (const o of this.layers) {
-        if (o.part.para === undefined || !o.part.sel.captions.has(id)) continue;
-        b = { x1: Math.min(b.x1, o.box.x1), y1: Math.min(b.y1, o.box.y1), x2: Math.max(b.x2, o.box.x2), y2: Math.max(b.y2, o.box.y2) };
-      }
+    for (const o of this.layers) {
+      if (o.part.para === undefined || !o.part.sel.captions.has(id)) continue;
+      b = { x1: Math.min(b.x1, o.box.x1), y1: Math.min(b.y1, o.box.y1), x2: Math.max(b.x2, o.box.x2), y2: Math.max(b.y2, o.box.y2) };
     }
-    return { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    const w = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    const to = turnAbout({ x: w.x + (c.x - w.x) * g, y: w.y + (c.y - w.y) * g }, w, e.whole.rot);
+    return { m: { x: m.x + to.x - c.x, y: m.y + to.y - c.y }, c, rot: e.rot + e.whole.rot, k: (e.scale || 1) * g };
   }
 
   /** A box on the slide (points) as the animations played so far show the shape's part: the box around its corners moved, grown and turned as draw() does. */
@@ -674,20 +679,16 @@ export class SlideFrames {
       const run = st.running;
       const e = st.emph;
       ctx.save();
-      if (e && (e.dx || e.dy)) {
-        // along its motion paths so far
-        const m = moved(e, size);
-        ctx.translate(m.x * s, m.y * s);
-      }
-      if (e) {
-        // grown, turned and see-through about the middle of the part (of the whole text box, for an effect on all of it)
-        const c = this.pivot(L, e), cx = px(c.x, x), cy = px(c.y, y);
-        ctx.translate(cx, cy);
-        if (e.rot) ctx.rotate((e.rot * Math.PI) / 180);
-        if (e.scale !== 1) ctx.scale(e.scale, e.scale);
+      const at = this.placed(L, e);
+      if (at) {
+        // along its motion paths so far, grown and turned about the middle of the part (with the whole text box, for an effect on all of it)
+        const cx = px(at.c.x, x), cy = px(at.c.y, y);
+        ctx.translate(at.m.x * s + cx, at.m.y * s + cy);
+        if (at.rot) ctx.rotate((at.rot * Math.PI) / 180);
+        if (at.k !== 1) ctx.scale(at.k, at.k);
         ctx.translate(-cx, -cy);
-        ctx.globalAlpha *= Math.max(0, Math.min(1, e.alpha));
       }
+      if (e) ctx.globalAlpha *= Math.max(0, Math.min(1, e.alpha));
       const paint = () => {
         // turned in 3-D: drawn turned (again only when the view has changed)
         if (L.turner && e?.view && !isSameView(e.view)) { ctx.drawImage(this.turnedLayer(L, e.view), L.x, L.y); return; }
@@ -1319,6 +1320,15 @@ export class Player {
         if (m.start !== 'click') this.play(v);
       }
       if (!v.media.audio) this.place(v.el, s);
+    }
+  }
+
+  /** The videos already playing go along with their own animations while a step or a trigger's plays, `t` seconds into the step. */
+  private followVideos(t: number, fired: Map<string, { done: number; t: number }>): void {
+    if (![...this.vids.values()].some((v) => !v.media.audio)) return;
+    for (const s of this.current.videoSpots(this.done, fired, t)) {
+      const v = this.vids.get(s.id);
+      if (v && !v.media.audio) this.place(v.el, s);
     }
   }
 
@@ -2168,6 +2178,7 @@ export class Player {
         return;
       }
       this.drawNow(ctx, -1, this.firedAt(now));
+      this.followVideos(-1, this.firedAt(now));
       return;
     }
     if (m?.kind === 'back') {
@@ -2200,6 +2211,7 @@ export class Player {
         return;
       }
       this.drawNow(ctx, t, this.firedAt(now));
+      this.followVideos(t, this.firedAt(now));
       return;
     }
     this.drawNow(ctx, -1, this.firedAt(now));

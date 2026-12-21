@@ -263,6 +263,71 @@ describe('Slide show ▸ a text box played a paragraph at a time, spun as a whol
   });
 });
 
+describe('Slide show ▸ a paragraph grown or turned with its whole text box and on its own', () => {
+  type P = { x: number; y: number };
+  type Inner = { layers: { canvas: HTMLCanvasElement; part: { para?: number }; box: { x1: number; y1: number; x2: number; y2: number } }[]; unmovedParas(id: number, p: P, done: number): { q: P; para?: number }[] };
+
+  /** Where draw() paints a point of the slide's layers: each paragraph's transform when its layer is drawn. */
+  function drawnAt(f: SlideFrames, done: number): ((q: P) => P)[] {
+    let m = [1, 0, 0, 1, 0, 0];
+    const kept: number[][] = [], out = new Map<unknown, number[]>();
+    const by = ([a, b, c, d, e, g]: number[]) => { const [A, B, C, D, E, G] = m; m = [A * a + C * b, B * a + D * b, A * c + C * d, B * c + D * d, A * e + C * g + E, B * e + D * g + G]; };
+    const pen: Record<string, unknown> = {
+      globalAlpha: 1, save: () => kept.push(m), restore: () => { m = kept.pop()!; },
+      setTransform: (...t: number[]) => { m = t; }, translate: (x: number, y: number) => by([1, 0, 0, 1, x, y]), scale: (x: number, y: number) => by([x, 0, 0, y, 0, 0]),
+      rotate: (r: number) => by([Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0]),
+      beginPath: noop, rect: noop, clip: noop, drawImage: (c: unknown) => { out.set(c, m); },
+    };
+    f.draw(pen as unknown as CanvasRenderingContext2D, done);
+    return (f as unknown as Inner).layers.filter((l) => l.part.para !== undefined).map((l) => {
+      const [a, b, c, d, e, g] = out.get(l.canvas)!;
+      return (q: P) => ({ x: a * q.x + c * q.y + e, y: b * q.x + d * q.y + g });
+    });
+  }
+
+  const quarter = (q: P, c: P): P => ({ x: c.x - (q.y - c.y), y: c.y + (q.x - c.x) });
+  const grow2 = (q: P, c: P): P => ({ x: c.x + 2 * (q.x - c.x), y: c.y + 2 * (q.y - c.y) });
+
+  // (shown at 960 × 540 on a slide of that size: a pixel is a point)
+  function box(anims: (id: number) => ReturnType<typeof newAnim>[]) {
+    const d = deckOf(1);
+    const doc = d.docOf(0);
+    let id = 0;
+    doc.edit('s', () => { id = doc.addCaption({ x: 100, y: 100, runs: [{ text: 'One\nTwo\nThree' }], justify: 'left' }).id; });
+    const f = new SlideFrames(d.page(0), doc, anims(id), 960, 540, 1, '#fff');
+    const boxes = (f as unknown as Inner).layers.filter((l) => l.part.para !== undefined).map((l) => l.box);
+    expect(boxes.length).toBe(3);
+    const mid = (b: typeof boxes): P => ({ x: (Math.min(...b.map((v) => v.x1)) + Math.max(...b.map((v) => v.x2))) / 2, y: (Math.min(...b.map((v) => v.y1)) + Math.max(...b.map((v) => v.y2))) / 2 });
+    return { id, f, whole: mid(boxes), own: boxes.map((b) => mid([b])) };
+  }
+  const near = (a: P, b: P) => { expect(a.x).toBeCloseTo(b.x, 6); expect(a.y).toBeCloseTo(b.y, 6); };
+
+  it('draws every paragraph turned about the whole box\'s middle by an effect on the whole box', () => {
+    const { f, whole, own } = box((id) => [newAnim({ kind: 'caption', id, para: 0 }, 'fade'), { ...newAnim({ kind: 'caption', id }, 'spin'), turn: 90 }]);
+    const at = drawnAt(f, 2);
+    own.forEach((c, i) => {
+      for (const q of [c, { x: c.x + 7, y: c.y - 3 }]) near(at[i](q), quarter(q, whole));
+    });
+  });
+
+  it('puts the paragraph\'s own effect about its own middle and the box\'s about the box\'s, in either order, as it is drawn and clicked', () => {
+    for (const ownFirst of [true, false]) {
+      const { id, f, whole, own } = box((cap) => {
+        const mine = { ...newAnim({ kind: 'caption', id: cap, para: 0 }, 'grow'), scale: 2 };
+        const all = { ...newAnim({ kind: 'caption', id: cap }, 'spin'), turn: 90 };
+        return ownFirst ? [mine, all] : [all, mine];
+      });
+      const at = drawnAt(f, 2), q = { x: own[0].x + 7, y: own[0].y - 3 };
+      // the first: twice its size about its own middle, and turned with the box; the others only turned with the box
+      near(at[0](q), quarter(grow2(q, own[0]), whole));
+      near(at[1](own[1]), quarter(own[1], whole));
+      near(at[2](own[2]), quarter(own[2], whole));
+      // and a click there is on that point of the first paragraph
+      near((f as unknown as Inner).unmovedParas(id, quarter(grow2(q, own[0]), whole), 2).find((x) => x.para === 0)!.q, q);
+    }
+  });
+});
+
 describe('Slide show ▸ a text box played a paragraph at a time and as a whole', () => {
   it('plays an effect on the whole box too, on every paragraph', () => {
     const d = deckOf(1);
@@ -423,6 +488,55 @@ describe('Slide show ▸ a video moved, grown or turned by its own animations', 
     expect(big.x + big.w / 2).toBeCloseTo(200, 6);
     expect(big.y + big.h / 2).toBeCloseTo(125, 6);
     expect(g.videoSpots(2)[0].rot).toBeCloseTo(90, 6);
+  });
+});
+
+describe('Slide show ▸ a video playing while its motion path runs', () => {
+  it('goes along with it, set off by a click on the slide or by a trigger', async () => {
+    const { Player } = await import('../src/deck/playback');
+    for (const triggered of [false, true]) {
+      const d = deckOf(1);
+      const doc = d.docOf(0);
+      let id = 0, button = 0;
+      // (a video at x = 100; its motion path goes right half the 960 pt slide, 480 pt, in 2 s)
+      doc.edit('v', () => {
+        id = doc.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 300, y2: 150, src: '', video: { src: 'clip.mp4', start: 'click' } } as never).id;
+        button = doc.addShape({ kind: 'rect', x1: 100, y1: 300, x2: 200, y2: 350, filled: true } as never).id;
+      });
+      const path = { ...newAnim({ kind: 'shape', id }, 'path'), path: 'M 0 0 L 0.5 0 E', dur: 2, ...(triggered ? { trigger: { kind: 'shape' as const, id: button } } : {}) };
+      d.slides[0].anims = [path];
+      const host = document.createElement('div'), canvas = document.createElement('canvas');
+      host.append(canvas);
+      document.body.append(host);
+      const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(() => 0);
+      let now = 1000;
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const p = new Player(canvas, d);
+      try {
+        p.resize(960, 540, 1);
+        p.show(0);
+        const el = host.querySelector('video')!;
+        const x = () => parseFloat(el.style.left);
+        expect(x()).toBeCloseTo(100, 6);
+        if (triggered) expect(p.fireTrigger(150, 325)).toBe(true); else p.next();
+        p.paint();
+        const start = x();
+        now += 1000;
+        p.paint();
+        const half = x();
+        now += 1000;
+        p.paint();
+        expect(start).toBeCloseTo(100, 6);
+        // (halfway through: on the way, not still at its old place)
+        expect(half).toBeCloseTo(340, 6);
+        expect(x()).toBeCloseTo(580, 6);
+      } finally {
+        p.stop();
+        host.remove();
+        clock.mockRestore();
+        frame.mockRestore();
+      }
+    }
   });
 });
 

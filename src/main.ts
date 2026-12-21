@@ -222,7 +222,7 @@ import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './desi
 import { fitWidth, fromMolecule, moNameToEdit, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
 import { askDSplit, askMo } from './ui/mo-dialog';
-import { dSplitChemWarning } from './design/dsplit';
+import { dSplitChemWarning, withTitle } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
@@ -2207,7 +2207,7 @@ function renameMo(frame: number, role: { level: number } | { title: number }): v
     if (!now) return;
     const r = toRich(now);
     if ('level' in role) editor.setMo(frame, withLevel(r, role.level, { label: text }), 'Rename Level');
-    else editor.setMo(frame, { ...r, titles: r.titles.map((t, i) => (i === role.title ? text : t)) as [string, string, string] }, 'Edit Title');
+    else editor.setMo(frame, withTitle(r, role.title, text), 'Edit Title');
   });
 }
 editor.onMoText = (frame, role) => renameMo(frame, role);
