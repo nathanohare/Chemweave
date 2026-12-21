@@ -72,7 +72,7 @@ describe('Check NMR Data, a peak listed without an integral', () => {
     const r = checkData(list, rows);
     expect(r.found).toBe(2);
     expect(r.findings.some((f) => /no integral/.test(f.text))).toBe(true);
-    expect(r.findings.some((f) => /integrals add up to 5H; the structure has 8H/.test(f.text))).toBe(true);
+    expect(r.findings.some((f) => /integrals add up to 2H; the structure has 8H/.test(f.text))).toBe(true);
   });
 });
 
@@ -92,7 +92,8 @@ describe('Check NMR Data, a range or multiplet listed without an integral (revie
     const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.40–7.10 (m), 2.65 (q, J = 7.6 Hz, 2H), 1.24 (t, J = 7.6 Hz, 3H).');
     const r = checkData(list, rows);
     expect(r.found).toBe(5);
-    expect(r.measuredTotal).toBe(10);
+    // (0 H for the range with no integral: tests/decisions/1188-no-integral-is-zero-h.test.ts)
+    expect(r.measuredTotal).toBe(5);
     expect(r.matched?.[0]).toBe(5);
   });
 });
@@ -113,7 +114,7 @@ describe('after the outside review', () => {
     const r = checkData(list, rows);
     expect(r.found).toBe(2);
     expect(r.matched?.[1]).toBe(9);
-    expect(r.findings.some((f) => /integrals add up to 11H; the structure has 17H/.test(f.text))).toBe(true);
+    expect(r.findings.some((f) => /integrals add up to 2H; the structure has 17H/.test(f.text))).toBe(true);
   });
 
   it('Check NMR Data: a peak whose brackets hold no multiplicity word is a single peak too', async () => {
@@ -126,7 +127,7 @@ describe('after the outside review', () => {
   it('Check NMR Data: the note names the peaks without an integral', async () => {
     const { parsePeakLists, checkData } = await import('../src/chem/nmr/check');
     const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 4.12 (q, J = 7.1 Hz, 2H), 2.05 (s).');
-    expect(checkData(list, rows).findings.some((f) => /^2\.05 \(s\) has no integral/.test(f.text))).toBe(true);
+    expect(checkData(list, rows).findings.some((f) => /^The peak at 2\.05 \(s\) has no integral/.test(f.text))).toBe(true);
   });
 
   it('Analysis panel: a repeat unit is weighed with only the hapto joins that stay on one side of its brackets', async () => {
