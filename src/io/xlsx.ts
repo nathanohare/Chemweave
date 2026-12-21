@@ -3160,7 +3160,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   }
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
-  if (oleNotes) warnings.push(...(oleNotes as ObjectNotes).texts());
+  for (const n of (oleNotes as ObjectNotes | null)?.texts() ?? []) warnings.push(n);
   if (oleSaid) warnings.push(oleSaid);
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;
