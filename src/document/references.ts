@@ -332,7 +332,7 @@ export function delatex(text: string): string {
   t = t.replace(/\\([uvcHkr])(?:\s*\{\s*(\\i|[A-Za-z])\s*\}|\s+(\\i|[A-Za-z]))/g, accent);
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
   // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
-  const math = (_m: string, m: string) => m.replace(/\^\s*\{?\s*\\circ(?![A-Za-z])\s*\}?/g, '°').replace(/[\^_]/g, '')
+  const math = (_m: string, m: string) => m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(/[\^_]/g, '')
     .replace(/\\([A-Za-z]+)\s*/g, (all, k: string) => latexChar(k) ?? all);
   t = t.replace(/\$\$?([^$]*)\$\$?/g, math);
   t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
