@@ -111,7 +111,7 @@ export function writePivot(s: Sheet, pt: PivotTable): PivotTable | string {
   if (typeof rep === 'string') return rep;
   const R = reportRange(pt, rep);
   if (!fitsOnSheet(R)) return 'The PivotTable does not fit on the sheet: move it further up or to the left.';
-  if (pt.last) s.clear(pt.last, 'all');
+  if (pt.last) s.clear(pt.last, 'all', true);
   // cells the person agreed to cover (outside the last report) lose their contents too, so none shows through a blank
   // report cell; their formats and notes are not the report's to take (the person was asked about contents only)
   s.clear(R, 'contents');
@@ -167,7 +167,7 @@ export function pivotChart(c: Chart, series: { name: string; x: string; y: strin
 
 /** Take a PivotTable away (Clear All): its report's cells and itself. PivotCharts become ordinary charts. */
 export function removePivot(s: Sheet, pt: PivotTable): void {
-  if (pt.last) s.clear(pt.last, 'all');
+  if (pt.last) s.clear(pt.last, 'all', true);
   s.setPivots(s.pivots.filter((p) => p.id !== pt.id));
   for (const sh of s.wb.sheets) {
     if (!sh.charts.some((c) => c.pivot === pt.id)) continue;

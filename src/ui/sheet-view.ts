@@ -30,7 +30,7 @@ import { linkOfFormula } from '../links';
 import { typingPrefs } from '../text/typing';
 import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
 import { traceShape } from '../render/picture-fx';
-import { sheetPages, sheetSizes } from '../sheet/print-range';
+import { printedCells, sheetPages, sheetSizes } from '../sheet/print-range';
 import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
@@ -1418,6 +1418,14 @@ export class SheetView {
 
   // ---------------------------------------------------------------- page breaks
 
+  /** The cells that print, found once after each change (Page Layout asks at every draw). */
+  private printedNow(s: Sheet): Range | null {
+    const key = `${s.uid}|${this.wb!.edits}|${s.valuesGen}`;
+    if (this.printedCache?.key !== key) this.printedCache = { key, range: printedCells(s) };
+    return this.printedCache.range;
+  }
+  private printedCache: { key: string; range: Range | null } | null = null;
+
   private pageBreaks(): NonNullable<SheetView['breakCache']> {
     const s = this.sheet!;
     const key = `${s.uid}|${this.wb!.edits}`;
@@ -1707,7 +1715,7 @@ export class SheetView {
     };
     const rowBands = bands(pg.rowStarts, g.r1, g.r2), colBands = bands(pg.colStarts, g.c1, g.c2);
     // pages of the cells in use get their header, footer and number
-    const used = s.usedRange();
+    const used = this.printedNow(s);
     const usedRows = used ? pg.rowStarts.filter((r, k) => k + 1 < pg.rowStarts.length && r <= used.r2).length : 0;
     const usedCols = used ? pg.colStarts.filter((c, k) => k + 1 < pg.colStarts.length && c <= used.c2).length : 0;
     const pages = usedRows * usedCols;

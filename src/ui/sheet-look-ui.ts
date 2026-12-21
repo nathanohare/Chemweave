@@ -115,7 +115,8 @@ export class SheetLook {
         // whole rows and columns: their own formatting, and that of the formatted blocks they cross,
         // each from its own
         const lines = (R.r1 === 0 && R.r2 >= MAX_ROWS - 1) || (R.c1 === 0 && R.c2 >= MAX_COLS - 1);
-        if (lines) { s.patchLineStyles(R, patch); s.patchEmpty(R, patch); }
+        // (the kept blocks first: patchLineStyles may keep new ones, already changed)
+        if (lines) { s.patchEmpty(R, patch); s.patchLineStyles(R, patch); }
         if (!keys.length) { if (!lines) s.patchStyle(R, first); continue; }
         keys.forEach((k, i) => {
           const r = rowOf(k), c = colOf(k);
