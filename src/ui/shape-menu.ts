@@ -2,6 +2,7 @@
 // shapes, block arrows, flowchart, callouts, lab glassware; and the icons) in a drop-down under the button.
 
 import { DesignLibrary, type LibraryTab } from './design-panel';
+import { popTop } from './popup-host';
 
 export class ShapeMenu {
   private pop: HTMLDivElement;
@@ -55,7 +56,7 @@ export class ShapeMenu {
     const r = button.getBoundingClientRect();
     const w = this.pop.offsetWidth;
     this.pop.style.left = `${Math.max(4, Math.min(r.left, innerWidth - w - 4))}px`;
-    this.pop.style.top = `${r.bottom + 4}px`;
+    this.pop.style.top = `${popTop(r, this.pop.offsetHeight)}px`;
     this.lib.focusSearch();
     // after this click has finished
     setTimeout(() => { addEventListener('pointerdown', this.close, true); addEventListener('keydown', this.close, true); });

@@ -157,6 +157,8 @@ export function resolveLink(from: string, href: string): { page: string; anchor:
   return { page: parts.join('/'), anchor, outside: repo.join('/') };
 }
 
+/** One section of a page, with the text a search looks in. */
+interface GuideSection { heading: string; anchor: string; lower: string }
 
 export class GuideWindow {
   private el: HTMLDivElement | null = null;
@@ -166,6 +168,8 @@ export class GuideWindow {
   private back!: HTMLButtonElement;
   private texts = new Map<string, string>();
   private titles = new Map<string, string>();
+  /** The sections of the pages searched so far (a page's Markdown is read once, not at each letter typed). */
+  private sections = new Map<string, GuideSection[]>();
   private history: { page: string; anchor: string }[] = [];
   private page = '';
   private md = new Marked({ gfm: true });
@@ -293,6 +297,32 @@ export class GuideWindow {
     if (focus) this.article.focus({ preventScroll: true });
   }
 
+  /** A page's sections as a search looks through them, worked out the first time the page is searched. */
+  private sectionsOf(page: string): GuideSection[] {
+    const had = this.sections.get(page);
+    if (had) return had;
+    const out: GuideSection[] = [];
+    let heading = this.titles.get(page)!, anchor = '';
+    // (the page's top, before its "# Title" line and the title's own section, is found by its name
+    // in the list on the left too, as Overview for the Contents page)
+    let top = true;
+    const nav = NAV_TITLES[page] ?? '';
+    // (headings as the page shows them, code blocks left out, each with its place on the page)
+    for (const part of pageParts(this.texts.get(page)!)) {
+      if (part.heading) {
+        // (the page's top runs on through its "# Title" section, if the page starts with one)
+        top = !anchor && part.heading.depth === 1;
+        heading = part.heading.title;
+        anchor = part.heading.anchor;
+      }
+      // (nothing before the page's "# Title" line: the title is searched with the section it heads)
+      if (!anchor && !part.body.trim()) continue;
+      out.push({ heading, anchor, lower: `${heading} ${top ? `${nav} ` : ''}${part.body}`.toLowerCase() });
+    }
+    this.sections.set(page, out);
+    return out;
+  }
+
   /** Searching: the pages with the words, each with the headings whose sections have them. */
   private find(q: string): void {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -303,35 +333,15 @@ export class GuideWindow {
       b.removeAttribute('aria-current');
     }
     const hits: { page: string; heading: string; anchor: string }[] = [];
-    for (const [page, text] of this.texts) {
-      let heading = this.titles.get(page)!, anchor = '', body = '';
-      // (the page's top, before its "# Title" line and the title's own section, is found by its name
-      // in the list on the left too, as Overview for the Contents page)
-      let top = true;
-      const nav = NAV_TITLES[page] ?? '';
-      const flush = () => {
-        // (nothing before the page's "# Title" line: the title is searched with the section it heads)
-        if (!anchor && !body.trim()) return;
-        const lower = (heading + ' ' + (top ? `${nav} ` : '') + body).toLowerCase();
-        if (!words.every((w) => lower.includes(w))) return;
+    for (const page of this.texts.keys()) {
+      for (const { heading, anchor, lower } of this.sectionsOf(page)) {
+        if (!words.every((w) => lower.includes(w))) continue;
         // (what comes before the "# Title" line, as front matter or a comment, is listed under the
         // page's title: the title's own section, found too, is the same entry, not a second one)
         const last = hits[hits.length - 1];
-        if (last && last.page === page && !last.anchor && last.heading === heading) { last.anchor = anchor; return; }
+        if (last && last.page === page && !last.anchor && last.heading === heading) { last.anchor = anchor; continue; }
         hits.push({ page, heading, anchor });
-      };
-      // (headings as the page shows them, code blocks left out, each with its place on the page)
-      for (const part of pageParts(text)) {
-        if (part.heading) {
-          flush();
-          // (the page's top runs on through its "# Title" section, if the page starts with one)
-          top = !anchor && part.heading.depth === 1;
-          heading = part.heading.title;
-          anchor = part.heading.anchor;
-        }
-        body = part.body;
       }
-      flush();
     }
     this.article.replaceChildren();
     const p = document.createElement('p');

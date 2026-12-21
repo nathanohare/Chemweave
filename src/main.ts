@@ -186,7 +186,7 @@ import type { PresenterView } from './ui/presenter-view';
 import { editDrawingStyle } from './ui/style-dialog';
 import { usedObjects, type DocText, type SiLink } from './document/document';
 import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
-import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
+import { STYLE_PRESETS, applyStyle, chooseStyle, isNewTabStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
 import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, dropUnreadFx, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
@@ -9933,32 +9933,23 @@ async function drawingStyleDialog(): Promise<void> {
   const hasStructures = deck ? deck.slides.some((_, i) => deck.docOf(i).atoms.size > 0)
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
+  const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);
   const got = await editDrawingStyle({
     current, own: ownStyles, kindPlural: STYLE_KINDS[mode].plural, where: STYLE_KINDS[mode].where,
-    isDefault: modeStyleFor(mode) === current.name, hasStructures,
+    isDefault, hasStructures,
     preview: (st, focus) => stylePreview(st, undefined, undefined, focus),
     // a style saved in the window is kept even when the window is cancelled
     saveOwn: (own) => { ownStyles = own; storeSettings(); },
     onOpenSchemes: () => settingsWindow.open('schemes'),
   });
   if (!got || focusTab() !== tab) return;
-  ownStyles = got.own;
   // Set as Default: new files start in it too
   if (settingsWindow.mode === 'default') got.forNew = true;
-  if (got.forNew) modeStyles[mode] = got.style.name;
-  else if (modeStyleFor(mode) === current.name) {
-    // the box was ticked and is now not: no longer the default for new tabs, back to the standard
-    // one (or, where that is this style, plain ACS). A box never ticked changes no default, even
-    // when the style picked is the default already (review F024).
-    delete modeStyles[mode];
-    if (modeStyleFor(mode) === got.style.name) modeStyles[mode] = 'ACS Document 1996';
-  }
-  if (modeStyles[mode] && !styleNamed(modeStyles[mode]!, ownStyles)) {
-    // a default that isn't a built-in style is kept as one of your own, so new tabs can find it
-    ownStyles = [...ownStyles, { ...got.style }];
-  }
+  const kept = chooseStyle({ own: got.own, modeStyles }, mode, MODE_STYLE_DEFAULTS[mode], got, isDefault);
+  ownStyles = kept.own;
+  modeStyles = kept.modeStyles;
   storeSettings();
-  const next = got.style;
+  const next = kept.style;
   if (deck) deck.setDrawingStyle(next, got.how);
   else if (book) {
     book.setDrawingStyle(next, (c, old) => restyleContents(c, old, next, got.how));

@@ -15,3 +15,11 @@ export function popupHost(from?: Element | null): HTMLElement {
 function isModal(d: HTMLDialogElement): boolean {
   try { return d.matches(':modal'); } catch { return false; }
 }
+
+/**
+ * How far down a fixed pop-up `h` pixels high goes: under its button (`r`), or over it when it would
+ * run off the bottom of the window, never past the top.
+ */
+export function popTop(r: { top: number; bottom: number }, h: number, gap = 4): number {
+  return r.bottom + gap + h > innerHeight - 8 ? Math.max(8, r.top - h - gap) : r.bottom + gap;
+}

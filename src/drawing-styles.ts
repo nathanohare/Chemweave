@@ -315,6 +315,65 @@ export function styleNamed(name: string, own: DocStyle[]): DocStyle | undefined 
   return st ? { ...st } : undefined;
 }
 
+/** A style's numbers rounded as Drawing Style's boxes show them (sizes of text to 0.1 pt, the rest to 0.001). */
+const asShown = (st: DocStyle): DocStyle =>
+  JSON.parse(JSON.stringify(st, (k, v: unknown) => (typeof v === 'number' ? Number(v.toFixed(/size$/i.test(k) ? 1 : 3)) : v))) as DocStyle;
+
+/** Do two styles read the same in Drawing Style? (A style read back from its boxes is rounded, which isn't an edit.) */
+const sameInBoxes = (a: DocStyle, b: DocStyle): boolean => sameLook(a, b) || sameLook(asShown(a), asShown(b));
+
+/** Your own styles, and the style each kind of new tab starts with, by name. */
+export interface StyleDefaults { own: DocStyle[]; modeStyles: Partial<Record<StyleMode, string>> }
+
+/** Whether new tabs start in this very style: the default's name and its numbers, not an edited one still under its name. */
+export function isNewTabStyle(st: DocStyle, name: string | undefined, own: DocStyle[]): boolean {
+  const usual = name === st.name ? styleNamed(name, own) : undefined;
+  return !!usual && sameInBoxes(usual, st);
+}
+
+/**
+ * The style new tabs are to start in, kept so its name finds these very numbers. An edited style is
+ * still under the name of the one it was made from, which finds the unedited one: it is kept as one
+ * of your own under a name of its own ("ACS Document 1996 (custom)"), and what had the name stays.
+ */
+export function keepForNewTabs(st: DocStyle, own: DocStyle[]): { style: DocStyle; own: DocStyle[] } {
+  const known = styleNamed(st.name, own);
+  if (!known) return { style: st, own: [...own, { ...st }] };
+  if (sameInBoxes(known, st)) return { style: st, own };
+  const base = st.name.replace(/ \(custom(?: \d+)?\)$/, '');
+  const names = (n: number) => `${base} (custom${n > 1 ? ` ${n}` : ''})`;
+  for (let n = 1; ; n++) {
+    const had = styleNamed(names(n), own);
+    // (the same edit chosen before: the one kept then)
+    if (had && sameInBoxes(had, st)) return { style: { ...st, name: had.name }, own };
+    if (!had) { const style = { ...st, name: names(n) }; return { style, own: [...own, { ...style }] }; }
+  }
+}
+
+/**
+ * What Apply in Drawing Style leaves as the styles and defaults, and the style the tab takes (an
+ * edited one made the default has a name of its own). `usual` is the mode's style when none is
+ * chosen, and `was` whether the tab's style was the default when the window opened.
+ */
+export function chooseStyle(now: StyleDefaults, mode: StyleMode, usual: string | undefined, got: { style: DocStyle; forNew: boolean }, was: boolean): StyleDefaults & { style: DocStyle } {
+  const modeStyles = { ...now.modeStyles };
+  if (got.forNew) {
+    const kept = keepForNewTabs(got.style, now.own);
+    modeStyles[mode] = kept.style.name;
+    return { ...kept, modeStyles };
+  }
+  if (was) {
+    // the box was ticked and is now not: no longer the default for new tabs, back to the standard
+    // one (or, where that is this style, plain ACS). A box never ticked changes no default, even
+    // when the style picked is the default already (review F024).
+    delete modeStyles[mode];
+    if (usual === got.style.name) modeStyles[mode] = ACS_1996.name;
+  }
+  // (the default was one of your own, deleted in the window: back to the usual one)
+  if (modeStyles[mode] && !styleNamed(modeStyles[mode]!, now.own)) delete modeStyles[mode];
+  return { style: got.style, own: now.own, modeStyles };
+}
+
 export type StyleNumKey = 'bondLength' | 'lineWidth' | 'boldWidth' | 'marginWidth' | 'hashSpacing' | 'bondSpacing' | 'labelSize' | 'captionSize';
 /** The range each number of a drawing style may take (what is typed outside it is brought back to the nearest end). */
 export const STYLE_LIMITS: Record<StyleNumKey, [number, number]> = {

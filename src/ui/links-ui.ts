@@ -213,6 +213,9 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const d = document.createElement('dialog');
     d.className = 'ask link-dialog';
     const form = document.createElement('form');
+    // (the window says what is missing itself: the browser refuses several addresses, and can't show
+    // its message on a box in a hidden pane)
+    form.noValidate = true;
     const h = document.createElement('h2');
     h.textContent = q.link ? 'Edit Link' : 'Insert Link';
     form.append(h);

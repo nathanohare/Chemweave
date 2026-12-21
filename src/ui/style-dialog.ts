@@ -313,6 +313,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     fit.addEventListener('change', showScheme);
     textGap.addEventListener('input', showScheme);
     inputs.get('bondLength')!.addEventListener('input', showScheme);
+    // (the Results line's size and gap go by the arrow text's, which goes by the captions': after showArrowSize)
+    for (const i of [arrowSize, captionSize]) i.addEventListener('input', showScheme);
     const showArrowLook = () => {
       const lw = parseFloat(arrowWidth.value) > 0 ? parseFloat(arrowWidth.value) : parseFloat(inputs.get('lineWidth')!.value);
       arrowWidth.placeholder = inputs.get('lineWidth')!.value;

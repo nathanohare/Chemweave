@@ -211,7 +211,7 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
   root.append(bar, wrap, info, edit, legend);
 
   const describe = (chord: string, action: string | undefined) =>
-    `${chord}: ${action ? actionName(action) : 'nothing here'}`;
+    `${displayChord(chord, o.mac)}: ${action ? actionName(action) : 'nothing here'}`;
 
   const makeKeyEl = (b: BoardKey, used: Set<string>): HTMLButtonElement => {
     const el = document.createElement('button');
@@ -444,18 +444,6 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       listBox.replaceChildren();
       visibleActions = [];
 
-      // Custom atom label quick-create when in 'atom' context and user types a valid token (e.g. OTBS, Bpin)
-      if (state.ctx === 'atom' && q && !/\s/.test(q) && q.length <= 18) {
-        const customAct = `label ${q}`;
-        const exactExists = candidates.some((c) => c === customAct);
-        if (!exactExists && (activeCat === 'all' || activeCat === 'label')) {
-          visibleActions.push(customAct);
-          const customBtn = buildItemRow(customAct, `Label ${q} (new custom label)`, '#2f6fdf', customAct === now, []);
-          customBtn.classList.add('kb-remap-custom');
-          listBox.append(customBtn);
-        }
-      }
-
       for (const g of grouped) {
         if (activeCat !== 'all' && g.id !== activeCat) continue;
         const matching = tokens.length === 0
@@ -476,6 +464,19 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
         for (const it of matching) {
           visibleActions.push(it.action);
           listBox.append(buildItemRow(it.action, it.label, g.colour, it.action === now, it.keys));
+        }
+      }
+
+      // Custom atom label quick-create when in 'atom' context and user types a valid token (e.g. OTBS, Bpin):
+      // after the commands that match, so Enter takes the command searched for (wedge, phenyl)
+      if (state.ctx === 'atom' && q && !/\s/.test(q) && q.length <= 18) {
+        const customAct = `label ${q}`;
+        const exactExists = candidates.some((c) => c === customAct);
+        if (!exactExists && (activeCat === 'all' || activeCat === 'label')) {
+          visibleActions.push(customAct);
+          const customBtn = buildItemRow(customAct, `Label ${q} (new custom label)`, '#2f6fdf', customAct === now, []);
+          customBtn.classList.add('kb-remap-custom');
+          listBox.append(customBtn);
         }
       }
 
@@ -533,6 +534,10 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       query = search.value;
       kbIdx = 0;
       renderList();
+      // the command whose name starts with what was typed, for Enter: Wedge, not Hashed wedge listed before it
+      const q = query.trim().toLowerCase();
+      const named = q ? visibleActions.findIndex((a) => actionName(a).toLowerCase().startsWith(q)) : -1;
+      if (named > 0) { kbIdx = named; syncActiveRow(); }
     });
     search.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown') {

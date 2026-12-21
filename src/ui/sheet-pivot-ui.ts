@@ -4,6 +4,7 @@
 // right-click menu on a report refresh it, change how its numbers are summed or shown, show the
 // records behind a number, chart it, and take it away.
 
+import { afterPress } from './after-press';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow, absText } from './tool-window';
@@ -360,13 +361,14 @@ export class SheetPivots {
       vr.addEventListener('change', () => this.change('Σ Values', (p) => ({ ...p, valuesOnRows: vr.checked || undefined })));
     }
     const empty = w.text('For empty cells show', pt.emptyText ?? '', g);
-    empty.addEventListener('change', () => this.change('Empty Cells', (p) => ({ ...p, emptyText: empty.value === '' ? undefined : empty.value })));
+    // (after a press that left the box has had its click: the change draws this window again)
+    empty.addEventListener('change', () => afterPress(() => this.change('Empty Cells', (p) => ({ ...p, emptyText: empty.value === '' ? undefined : empty.value }))));
     const name = w.text('PivotTable name', pt.name, g);
     name.addEventListener('change', () => {
       const v = name.value.trim();
       if (!v) { name.value = pt.name; return; }
       if (this.wb.sheets.some((x) => x.pivots.some((p) => p.id !== pt.id && p.name.toLowerCase() === v.toLowerCase()))) { this.host.flash('A PivotTable with this name already exists.'); name.value = pt.name; return; }
-      this.change('PivotTable Name', (p) => ({ ...p, name: v }));
+      afterPress(() => this.change('PivotTable Name', (p) => ({ ...p, name: v })));
     });
   }
 
