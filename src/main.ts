@@ -6318,7 +6318,12 @@ const sheetFiles: SheetFileDeps = {
     const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText }), notes);
     return { cdx, emf: await pictureEmfWithPictures(pic).catch(() => pictureEmf(pic)), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1 };
   },
-  readChemdraw: (cdx, style, notes) => docRead.chemdraw!(cdx, style, notes),
+  readChemdraw: (cdx, style, say) => {
+    const notes = new ObjectNotes();
+    const contents = docRead.chemdraw!(cdx, style, notes);
+    say?.(notes);
+    return contents;
+  },
   get chemdrawObjects() { return officeStructures.xlsx === 'chemdraw'; },
 };
 

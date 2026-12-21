@@ -85,20 +85,26 @@ describe('notes about ChemDraw objects changed from Excel', () => {
     for (const p of Object.keys(parts)) if (/^xl\/embeddings\/oleObject\d+\.bin$/.test(p)) parts[p] = chemdrawObject(cdxmlToCdx(cdxml), PROG);
     return zipSync(parts);
   };
-  const deps = (keep = true) => ({ readChemdraw: (...[data, , notes]: Parameters<NonNullable<XlsxPictures['readChemdraw']>>) => {
+  const deps = async (keep = true) => {
+    const { ObjectNotes: Notes } = await import('../src/io/chemdraw-object');
+    return depsOf(Notes, keep);
+  };
+  const depsOf = (Notes: typeof import('../src/io/chemdraw-object').ObjectNotes, keep: boolean) => ({ readChemdraw: (...[data, , say]: Parameters<NonNullable<XlsxPictures['readChemdraw']>>) => {
     const { doc, stats } = readCdxml(cdxToCdxml(data));
-    notes?.add(stats);
+    const notes = new Notes();
+    notes.add(stats);
+    say?.(notes);
     return keep ? doc.contents() : null;
   } });
 
   it('are said once, added up over the workbook', async () => {
-    const { warnings } = await readXlsx(await changed(2, LIST), deps());
+    const { warnings } = await readXlsx(await changed(2, LIST), await deps());
     expect(warnings.some((w) => /^2 structure.*changed in another program/.test(w))).toBe(true);
     expect(warnings.filter((w) => /element list/i.test(w))).toEqual([expect.stringMatching(/^2 element lists in the ChemDraw objects are kept/)]);
   });
 
   it('are not said for an object that stays one', async () => {
-    const { warnings } = await readXlsx(await changed(1, LIST), deps(false));
+    const { warnings } = await readXlsx(await changed(1, LIST), await deps(false));
     expect(warnings.some((w) => /element list/i.test(w))).toBe(false);
   });
 });
