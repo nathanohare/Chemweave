@@ -350,10 +350,10 @@ describe('F325, F326: narration recorded while rehearsing', () => {
 
 describe('F327: Print splits each canvas slide once', () => {
   it('the slides\' pages are kept and read again for each keyframe', () => {
-    const b = body('printNow', 'async function printNow(');
+    const b = body('printSource', 'function printSource(');
     expect(b).toContain('const pagesOf = (i: number) => { let p = split.get(i); if (!p) { p = slidePages(deck, i); split.set(i, p); } return p; };');
     expect(b).toContain('list.map(([i, k]) => { const p = pagesOf(i)[k];');
-    expect(b).toContain('deck.slides.flatMap((_, i) => pagesOf(i).map(');
+    expect(b).toContain('list.flatMap((i) => pagesOf(i).map(');
   });
 });
 
