@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+//
+// PowerPoint files, coordinators issues #1501, #1508 and #1553: animations of single paragraphs and
+// By 1st Level Paragraphs, the Content with Caption layout in Slide Master view and Change Slide
+// Size, the id of Medium Style 2 - Accent 2, a show without narration, and what is kept of a slide
+// that can't be read whole. The decks are saved here in code, with the XML PowerPoint writes put in.
+
+import { describe, it, expect, vi } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { Doc, type Caption, type TableData } from '../src/model';
+import { Deck, defaultMaster, STANDARD, WIDE, type LayoutDef, type Master } from '../src/deck/deck';
+import { buildSteps, expandParas, newAnim, partName, partOf, slideParts, wholeOfParas, type Anim } from '../src/deck/animation';
+import { captionParas } from '../src/deck/playback';
+import { AnimationUI } from '../src/ui/animation-ui';
+import { writePptx, type PptxOptions, type DeckData } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+
+// (a fault in the reader, made here where it compares a slide's background: no file is known to cause one after a slide's animations are read)
+const fault = { on: false };
+vi.mock('../src/deck/background', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/deck/background')>();
+  return { ...real, sameBackground: (...a: Parameters<typeof real.sameBackground>) => { if (fault.on) throw new TypeError('a fault in the reader'); return real.sameBackground(...a); } };
+});
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
+type SlideData = DeckData['slides'][number];
+
+const save = (slides: SlideData[], more: Partial<DeckData> = {}) => writePptx({ size: { ...WIDE }, master: defaultMaster(), slides, ...more }, opts);
+const slideXml = (bytes: Uint8Array) => strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml']);
+function edited(bytes: Uint8Array, path: string, change: (xml: string) => string): Uint8Array {
+  const files = unzipSync(bytes);
+  const was = strFromU8(files[path]), now = change(was);
+  expect(now).not.toBe(was);
+  files[path] = strToU8(now);
+  return zipSync(files);
+}
+const words = (c: Caption | undefined) => c?.runs.map((r) => r.text).join('');
+
+// ---------------------------------------------------------------- animations
+
+type Eff = { st: number; end?: number; node: 'click' | 'with' | 'after'; delay?: number; preset?: number; cls?: 'entr' | 'exit' };
+/** One paragraph's effect as PowerPoint writes it. */
+const effect = (spid: string, e: Eff) =>
+  `<p:par><p:cTn id="9" presetID="${e.preset ?? 10}" presetClass="${e.cls ?? 'entr'}" presetSubtype="0" fill="hold" nodeType="${e.node}Effect"><p:stCondLst><p:cond delay="${e.delay ?? 0}"/></p:stCondLst><p:childTnLst>` +
+  `<p:animEffect transition="${e.cls === 'exit' ? 'out' : 'in'}" filter="fade"><p:cBhvr><p:cTn id="9" dur="500"/><p:tgtEl><p:spTgt spid="${spid}"><p:txEl><p:pRg st="${e.st}" end="${e.end ?? e.st}"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:animEffect>` +
+  `</p:childTnLst></p:cTn></p:par>`;
+/** A slide's timing: a click for each list of effects. */
+const timing = (spid: string, clicks: Eff[][], build = ' build="p"') =>
+  `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>` +
+  clicks.map((list) => `<p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
+    `${list.map((e) => effect(spid, e)).join('')}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>`).join('') +
+  `</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst><p:bldLst><p:bldP spid="${spid}" grpId="0"${build}/></p:bldLst></p:timing>`;
+
+const textDoc = (text: string, more: Partial<Caption> = {}) => {
+  const doc = new Doc();
+  doc.bulk(() => { doc.addCaption({ x: 100, y: 100, runs: [{ text }], justify: 'left', ...more }); });
+  return doc;
+};
+/** A slide of one text box with this timing in place of ours, read. */
+async function readTimed(doc: Doc, clicks: Eff[][], build?: string) {
+  const id = [...doc.captions.keys()][0];
+  const bytes = await save([{ id: 1, layout: 'blank', doc, notes: '', anims: [newAnim({ kind: 'caption', id }, 'fade')] }]);
+  const spid = /<p:bldP spid="(\d+)"/.exec(slideXml(bytes))![1];
+  return again(edited(bytes, 'ppt/slides/slide1.xml', (x) => x.replace(/<p:timing>.*<\/p:timing>/s, timing(spid, clicks, build))));
+}
+function again(bytes: Uint8Array) {
+  const got = readPptx(bytes);
+  const doc = new Doc();
+  doc.restoreContents(got.slides[0].contents);
+  return { got, doc, anims: got.slides[0].anims ?? [], resave: () => save([{ ...got.slides[0], id: 1, doc } as SlideData]) };
+}
+const summary = (anims: Anim[]) => anims.map((a) => [a.target.para, a.start, a.byPara ?? false]);
+/** The paragraphs each click brings in, as the show plays them. */
+const played = (doc: Doc, anims: Anim[]) => buildSteps(expandParas(anims, (id) => captionParas(doc, id))).map((s) => s.items.map((i) => i.anim.target.para));
+
+describe('PowerPoint animations ▸ one paragraph', () => {
+  it('animates only the bullet the file animates, and saves it so', async () => {
+    const r = await readTimed(textDoc('One\nTwo\nThree'), [[{ st: 2, node: 'click' }]]);
+    expect(summary(r.anims)).toEqual([[2, 'click', false]]);
+    expect(played(r.doc, r.anims)).toEqual([[2]]);
+    expect(r.got.warnings).toEqual([]);
+    const bytes = await r.resave();
+    // (only some of its paragraphs animated: not a text box built by paragraph)
+    expect(slideXml(bytes)).not.toContain('<p:bldP');
+    expect([...slideXml(bytes).matchAll(/<p:pRg st="(\d+)" end="(\d+)"/g)].every((m) => m[1] === '2' && m[2] === '2')).toBe(true);
+    expect(again(bytes).anims).toEqual(r.anims);
+  });
+
+  it('keeps an animation of every paragraph but a blank one as By Paragraph', async () => {
+    const r = await readTimed(textDoc('One\n\nThree'), [[{ st: 0, node: 'click' }], [{ st: 2, node: 'click' }]]);
+    expect(summary(r.anims)).toEqual([[undefined, 'click', true]]);
+  });
+
+  it('counts a paragraph with a line break as one, all its lines moving together', async () => {
+    const doc = textDoc('One\nmore\nTwo\nThree', { paras: [{}, { soft: true }, {}, {}] });
+    const r = await readTimed(doc, [[{ st: 0, node: 'click' }], [{ st: 2, node: 'click' }]]);
+    expect(played(r.doc, r.anims)).toEqual([[0, 1], [3]]);
+    const back = again(await r.resave());
+    expect(back.anims).toEqual(r.anims);
+    // (each paragraph's effect written once)
+    expect(slideXml(await back.resave()).match(/presetClass="entr"/g)).toHaveLength(2);
+  });
+
+  it('reads an effect on a run of paragraphs, one of paragraphs that are not there and damaged numbers', async () => {
+    const ranged = await readTimed(textDoc('One\nTwo\nThree'), [[{ st: 1, end: 4000000000, node: 'click' }]]);
+    expect(played(ranged.doc, ranged.anims)).toEqual([[1, 2]]);
+    expect((await readTimed(textDoc('One\nTwo'), [[{ st: 7, node: 'click' }]])).anims).toEqual([]);
+    expect((await readTimed(textDoc('One\nTwo'), [[{ st: NaN, node: 'click' }]])).anims).toHaveLength(1);
+  });
+
+  it('takes every paragraph at once, not built by paragraph, as the whole text box', async () => {
+    const r = await readTimed(textDoc('One\nTwo'), [[{ st: 0, node: 'click' }, { st: 1, node: 'with' }]], '');
+    expect(summary(r.anims)).toEqual([[undefined, 'click', false]]);
+    expect(r.got.warnings).toEqual([]);
+  });
+
+  it('names the paragraph in the Animation Pane, and As One Object makes one animation of them', async () => {
+    const r = await readTimed(textDoc('One\nTwo\nThree'), [[{ st: 0, node: 'click' }], [{ st: 2, node: 'click' }]]);
+    expect(partName(r.doc, partOf(slideParts(r.doc), r.anims[1].target), 2)).toBe('Text box: Three');
+    expect(summary(wholeOfParas(r.anims))).toEqual([[undefined, 'click', false]]);
+    const shape: Anim = newAnim({ kind: 'shape', id: 99 }, 'fade');
+    const change = (picked: number | null, cur: number[], byPara: true | undefined) => {
+      let out: Anim[] = [];
+      const fake = { picked, current: () => cur, anims: () => [shape, ...r.anims], setAnims: (a: Anim[]) => { out = a; } };
+      (AnimationUI.prototype as unknown as { changePicked(c: Partial<Anim>, l: string): void }).changePicked.call(fake, { byPara }, 'Sequence');
+      return summary(out);
+    };
+    expect(change(2, [2], undefined)).toEqual([[undefined, 'click', false], [undefined, 'click', false]]);
+    expect(change(null, [1, 2], true)).toEqual([[undefined, 'click', false], [undefined, 'click', true]]);
+  });
+});
+
+describe('PowerPoint animations ▸ By 1st Level Paragraphs', () => {
+  // bullets A (a1, a2) and B: two clicks
+  const clicks: Eff[][] = [[{ st: 0, node: 'click' }, { st: 1, node: 'with' }, { st: 2, node: 'with' }], [{ st: 3, node: 'click' }]];
+  it('brings each sub-bullet in with its bullet, and saves it so', async () => {
+    const r = await readTimed(textDoc('A\na1\na2\nB', { paras: [{ list: 'bullet' }, { list: 'bullet', level: 1 }, { list: 'bullet', level: 1 }, { list: 'bullet' }] }), clicks);
+    expect(summary(r.anims)).toEqual([[0, 'click', false], [1, 'with', false], [2, 'with', false], [3, 'click', false]]);
+    expect(played(r.doc, r.anims)).toEqual([[0, 1, 2], [3]]);
+    const bytes = await r.resave();
+    expect(slideXml(bytes)).toContain('build="p"');
+    expect([...slideXml(bytes).matchAll(/nodeType="(\w+)Effect"/g)].map((m) => m[1])).toEqual(['click', 'with', 'with', 'click']);
+    expect(again(bytes).anims).toEqual(r.anims);
+  });
+
+  it('keeps paragraphs that all start the same way as one animation By Paragraph', async () => {
+    for (const node of ['click', 'after'] as const) {
+      const r = await readTimed(textDoc('A\nB\nC'), [0, 1, 2].map((st) => [{ st, node }]));
+      expect(summary(r.anims)).toEqual([[undefined, node, true]]);
+      expect(again(await r.resave()).anims).toEqual(r.anims);
+    }
+  });
+
+  it('keeps each paragraph\'s own delay', async () => {
+    const r = await readTimed(textDoc('A\nB'), [[{ st: 0, node: 'click', delay: 500 }], [{ st: 1, node: 'click', delay: 500 }]]);
+    expect(r.anims.map((a) => a.delay)).toEqual([0.5, 0.5]);
+  });
+});

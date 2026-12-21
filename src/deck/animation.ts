@@ -340,9 +340,19 @@ export function expandParas(anims: Anim[], paras: (captionId: number) => string[
   // (`lineOf` gives the place a paragraph has in the file being written, where lines of one paragraph
   // that follow a line break are one paragraph, PowerPoint's a:p: two paragraphs of one place play as one)
   const at = (id: number, k: number) => (lineOf ? lineOf(id, k) : k);
-  return anims.flatMap((a) => {
+  return anims.flatMap((a, i) => {
     if (a.target.kind !== 'caption') return [a];
-    if (!a.byPara) return a.target.para !== undefined && lineOf ? [{ ...a, target: { ...a.target, para: at(a.target.id, a.target.para) } }] : [a];
+    if (!a.byPara) {
+      const { para, ...target } = a.target;
+      if (para === undefined) return [a];
+      // (text that isn't told apart into paragraphs, turned text say: the whole text box)
+      if (!lineOf) return paras(a.target.id) ? [a] : [{ ...a, target }];
+      // (the next line of the same paragraph, moving with the one before it: written with that one)
+      const was = anims[i - 1];
+      if (was && a.start === 'with' && !was.byPara && was.target.para !== undefined && was.target.para !== para && at(was.target.id, was.target.para) === at(target.id, para) &&
+        JSON.stringify({ ...was, start: 0, target }) === JSON.stringify({ ...a, start: 0, target }) && targetKey(was.target) === targetKey(a.target)) return [];
+      return [{ ...a, target: { ...target, para: at(target.id, para) } }];
+    }
     const texts = paras(a.target.id);
     if (!texts) return [a];
     const full = [...new Set(texts.map((t, k) => (t.trim() ? at(a.target.id, k) : -1)).filter((k) => k >= 0))];
@@ -459,6 +469,26 @@ export function wholeOnParas(anims: Anim[], parts: Part[]): Anim[] {
   });
 }
 
+/** The same for the animations of one text box's paragraphs with the same effect, set off the same way. */
+export const paraKey = (a: Anim): string => JSON.stringify([targetKey(a.target), a.effect, !!a.exit, a.trigger ? targetKey(a.trigger) : '']);
+
+/**
+ * Animations with those of single paragraphs taken as ones of their whole text box: the first of each
+ * effect for each box, the ones after it (its other paragraphs) left out.
+ */
+export function wholeOfParas(anims: Anim[]): Anim[] {
+  const seen = new Set<string>();
+  return anims.flatMap((a) => {
+    if (a.target.para === undefined) return [a];
+    const key = paraKey(a);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const { para: _p, ...target } = a.target;
+    void _p;
+    return [{ ...a, target }];
+  });
+}
+
 /** The structure a highlight is on. */
 export function hostOf(parts: Part[], h: Part): Part | undefined {
   return parts.find((p) => p.kind === 'drawing' && ([...h.sel.bonds].some((id) => p.sel.bonds.has(id)) || [...h.sel.atoms].some((id) => p.sel.atoms.has(id))));
@@ -477,13 +507,14 @@ export function targetOf(part: Part): AnimTarget {
 }
 
 /** The part's name in the Animation pane: "Title: Route to taxol", "Structure", "Picture"… */
-export function partName(doc: Doc, part: Part | undefined): string {
+export function partName(doc: Doc, part: Part | undefined, para?: number): string {
   if (!part) return '(deleted)';
   const s = part.sel;
   switch (part.kind) {
     case 'text': {
       const c = doc.captions.get(Math.min(...s.captions));
-      const words = c ? plainText(c.runs).replace(/\s+/g, ' ').trim() : '';
+      const text = c ? plainText(c.runs) : '';
+      const words = (para === undefined ? text : text.split('\n')[para] ?? '').replace(/\s+/g, ' ').trim();
       const what = c?.ph === 'title' ? 'Title' : c?.ph === 'subtitle' ? 'Subtitle' : c?.ph ? 'Text' : 'Text box';
       return words ? `${what}: ${words.length > 28 ? words.slice(0, 27) + '…' : words}` : what;
     }
@@ -736,12 +767,21 @@ const WIPE_FILTER: Record<Side, string> = { bottom: 'wipe(up)', left: 'wipe(righ
  * A slide's animations as PowerPoint's timing tree: a sequence of clicks, each holding groups that
  * start one after another, each holding effects that start together (with their own delays).
  * `spidsOf` gives the PowerPoint shapes each animation moves (a table can be three: its title,
- * the table and its footnotes); animations of objects that weren't saved are left out.
+ * the table and its footnotes); animations of objects that weren't saved are left out. `linesOf`
+ * gives a text box's paragraphs as they are written (see LinesOf).
  */
-export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: MediaTiming[] = [], spidOfTarget: (t: AnimTarget) => number | undefined = () => undefined): string {
+export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: MediaTiming[] = [], spidOfTarget: (t: AnimTarget) => number | undefined = () => undefined, linesOf?: LinesOf): string {
   // a trigger that wasn't saved (deleted) leaves its animations out
   const live = anims.filter((a) => spidsOf(a).length && (!a.trigger || spidOfTarget(a.trigger) !== undefined));
   if (!live.length && !media.length) return '';
+  // text boxes with only some of their paragraphs animated: not built by paragraph (bldP build="p", ECMA-376
+  // Part 1, 19.5.13, is of all of them), so they are in no build
+  const partly = new Set<number>();
+  for (const id of new Set(live.filter((a) => a.target.para !== undefined).map((a) => a.target.id))) {
+    const mine = live.filter((a) => a.target.kind === 'caption' && a.target.id === id);
+    const has = new Set(mine.map((a) => a.target.para));
+    if (!has.has(undefined) && linesOf?.(id)?.some((l, p) => l.text && !has.has(p))) for (const a of mine) for (const s of spidsOf(a)) partly.add(s);
+  }
   let id = 3;
   const ms = (s: number) => Math.max(0, Math.round(s * 1000));
   const steps = buildSteps(mainAnims(live));
@@ -820,7 +860,7 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
         // more shapes than one: the others move with the first
         const preset = a.effect === 'colour' && a.target.kind === 'caption' ? PRESET_FONT_COLOR : PRESET[a.effect];
         const cls = a.effect === 'path' ? 'path' : isEmphasis(a.effect) ? 'emph' : a.exit ? 'exit' : 'entr';
-        return spidsOf(a).map((spid, k) => `<p:par><p:cTn id="${id++}" presetID="${preset}" presetClass="${cls}" presetSubtype="${sub}" fill="hold" grpId="0" nodeType="${k ? 'withEffect' : first}">` +
+        return spidsOf(a).map((spid, k) => `<p:par><p:cTn id="${id++}" presetID="${preset}" presetClass="${cls}" presetSubtype="${sub}" fill="hold"${partly.has(spid) ? '' : ' grpId="0"'} nodeType="${k ? 'withEffect' : first}">` +
           `<p:stCondLst><p:cond delay="${ms(it.start - g0)}"/></p:stCondLst><p:childTnLst>${behaviours(a, spid)}</p:childTnLst></p:cTn></p:par>`).join('');
       }).join('');
       return `<p:par><p:cTn id="${id++}" fill="hold"><p:stCondLst><p:cond delay="${ms(g0)}"/></p:stCondLst><p:childTnLst>${effects}</p:childTnLst></p:cTn></p:par>`;
@@ -865,7 +905,7 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
     const node = `<p:cMediaNode ${attrs}><p:cTn id="${id++}"${v.once ? '' : ' repeatCount="indefinite"'} fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst></p:cTn>${target(m.spid)}</p:cMediaNode>`;
     return v.audio ? `<p:audio>${node}</p:audio>` : `<p:video${v.full ? ' fullScrn="1"' : ''}>${node}</p:video>`;
   }).join('');
-  const spids = [...new Set(live.flatMap((a) => spidsOf(a)))];
+  const spids = [...new Set(live.flatMap((a) => spidsOf(a)))].filter((s) => !partly.has(s));
   const byPara = new Set(live.filter((a) => a.target.para !== undefined).flatMap((a) => spidsOf(a)));
   const xml = `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>` +
     `${mainSeq}${triggered}${clicked}${nodes}</p:childTnLst></p:cTn></p:par></p:tnLst>${spids.length ? `<p:bldLst>${spids.map((s) => `<p:bldP spid="${s}" grpId="0"${byPara.has(s) ? ' build="p"' : ''}/>`).join('')}</p:bldLst>` : ''}</p:timing>`;
@@ -875,13 +915,22 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
 }
 
 /**
+ * A text box's paragraphs as a PowerPoint file has them (a:p), each with the places of its lines here
+ * (more than one where it has line breaks: those with text, or the first when none has) and whether it has text.
+ */
+export type LinesOf = (captionId: number) => { at: number[]; text: boolean }[] | null;
+
+/**
  * A slide's animations from PowerPoint's timing tree. `targetOfSpid` gives the object made from
  * each PowerPoint shape. Effects other than Appear, Fade, Wipe, Fly, the emphasis effects and
- * motion paths come in as Fade. Text played a paragraph at a time comes in so; an animation of
- * only some of a text box's paragraphs moves the whole text box. Sequences set off by a click on
- * an object come in as triggers.
+ * motion paths come in as Fade. Text played a paragraph at a time comes in so (byPara) when every
+ * paragraph starts as the first does; one with only some of its paragraphs animated, or with
+ * paragraphs that start differently (By 1st Level Paragraphs: sub-bullets With their bullet), as an
+ * animation for each paragraph. Sequences set off by a click on an object come in as triggers.
+ *
+ * `linesOf` gives a text box's paragraphs as the file has them (see LinesOf).
  */
-export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTarget | null, warn: (s: string) => void): Anim[] {
+export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTarget | null, warn: (s: string) => void, linesOf?: LinesOf): Anim[] {
   const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
   const kidsOf = (el: Element | null | undefined, name: string) => el ? Array.from(el.children).filter((c) => c.localName === name) : [];
   const kid = (el: Element | null | undefined, ...path: string[]) => {
@@ -909,8 +958,16 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
       trigger = t;
     }
     const start = out.length;
-    // the paragraphs the last by-paragraph animation already takes in (PowerPoint lists them first to last, or last to first for Reverse Order)
-    let paras = new Set<number>();
+    // the animations of one paragraph (target.para, counted as the file does until foldParas)
+    const ofPara = new Map<Anim, { built: boolean }>();
+    const add = (a: Anim, paras: number[] | undefined, built: boolean) => {
+      if (!paras) { out.push(a); return; }
+      paras.forEach((para, k) => {
+        const one: Anim = { ...a, target: { ...a.target, para }, ...(k ? { start: 'with' as const } : {}) };
+        ofPara.set(one, { built });
+        out.push(one);
+      });
+    };
     for (const click of kidsOf(kid(seq, 'childTnLst'), 'par')) {
       const clickTn = kid(click, 'cTn');
       for (const group of kidsOf(kid(clickTn, 'childTnLst'), 'par')) {
@@ -925,55 +982,89 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
           const target = Number.isFinite(spid) ? targetOfSpid(spid) : null;
           if (!target) continue;
           const pRg = spTgt?.getElementsByTagNameNS(P, 'pRg')[0];
-          const para = pRg && target.kind === 'caption' && paraBuilt.has(spid) ? Number(pRg.getAttribute('st')) : undefined;
-          if (spTgt && spTgt.children.length && para === undefined) warn('Animations of only some paragraphs of a text box now move the whole text box.');
+          // the paragraphs it is of, first and last (CT_IndexRange, ECMA-376 Part 1, 19.5.68 pRg)
+          const count = target.kind === 'caption' ? linesOf?.(target.id)?.length : undefined;
+          const from = Number(pRg?.getAttribute('st') ?? NaN), to = Number(pRg?.getAttribute('end') ?? NaN);
+          let paras: number[] | undefined;
+          if (pRg && target.kind === 'caption' && Number.isInteger(from) && from >= 0) {
+            // (a paragraph the text box doesn't have: nothing to animate)
+            if (count !== undefined && from >= count) continue;
+            const last = count !== undefined && Number.isInteger(to) ? Math.min(to, count - 1) : from;
+            paras = Array.from({ length: Math.max(1, last - from + 1) }, (_, k) => from + k);
+          }
+          const built = paraBuilt.has(spid);
+          if (spTgt && spTgt.children.length && !paras) warn('Animations of only some paragraphs of a text box now move the whole text box.');
           const preset = Number(tn.getAttribute('presetID'));
           const node = tn.getAttribute('nodeType');
           const startOf: Anim['start'] = node === 'withEffect' ? 'with' : node === 'afterEffect' ? 'after' : 'click';
           const prev = out.length > start ? out[out.length - 1] : undefined;
-          // the next paragraph of text played a paragraph at a time: part of the one before when it has the same class and
-          // effect and is a paragraph that one does not take in yet (in either order; a paragraph met again starts a new one)
-          const sameByPara = (effKind: Effect, exit = false) =>
-            para !== undefined && !paras.has(para) &&
-            prev?.byPara && prev.target.kind === 'caption' && prev.target.id === target.id &&
-            prev.start === startOf && prev.effect === effKind && !!prev.exit === exit;
-          const extra: Partial<Anim> = { ...(para !== undefined ? { byPara: true } : {}), ...(trigger ? { trigger: { ...trigger } } : {}) };
+          // the same object moving in two PowerPoint shapes (a table and its title); two paragraphs are two things
+          const sameThing = !!prev && startOf === 'with' && !paras && prev.target.para === undefined && prev.target.kind === target.kind && prev.target.id === target.id;
+          const extra: Partial<Anim> = trigger ? { trigger: { ...trigger } } : {};
           if (cls === 'path') {
-            if (sameByPara('path')) { paras.add(para!); continue; }
             const motion = tn.getElementsByTagNameNS(P, 'animMotion')[0];
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur'))).filter((d) => Number.isFinite(d) && d > 1);
-            if (prev && node === 'withEffect' && prev.effect === 'path' && prev.target.kind === target.kind && prev.target.id === target.id) continue;
-            out.push({ target, effect: 'path', path: motion?.getAttribute('path') ?? 'M 0 0 E', pathKind: 'custom', start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra });
-            paras = new Set(para !== undefined ? [para] : []);
+            if (sameThing && prev.effect === 'path') continue;
+            add({ target, effect: 'path', path: motion?.getAttribute('path') ?? 'M 0 0 E', pathKind: 'custom', start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built);
             continue;
           }
           if (cls === 'emph') {
-            const warns: string[] = [];
-            const e = readEmphasis(tn, preset, (s) => warns.push(s));
-            if (sameByPara(e.effect)) { paras.add(para!); continue; }
-            for (const w of warns) warn(w);
+            const e = readEmphasis(tn, preset, warn);
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (['1', 'true'].includes(c.getAttribute('autoRev') ?? '') ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
-            if (prev && node === 'withEffect' && prev.target.kind === target.kind && prev.target.id === target.id && prev.effect === e.effect) continue;
-            out.push({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra });
-            paras = new Set(para !== undefined ? [para] : []);
+            if (sameThing && prev.effect === e.effect) continue;
+            add({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built);
             continue;
           }
           const effect: Effect = preset === 1 ? 'appear' : preset === 2 ? 'fly' : preset === 22 ? 'wipe' : preset === 10 ? 'fade' : 'fade';
-          if (sameByPara(effect, cls === 'exit')) { paras.add(para!); continue; }
           if (![1, 2, 10, 22].includes(preset)) warn('Animations other than Appear, Fade, Wipe and Fly were imported as Fade.');
           // how long: the first behaviour that takes time
           const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur'))).filter((d) => Number.isFinite(d) && d > 1);
           const sub = Number(tn.getAttribute('presetSubtype'));
-          const same = prev && startOf === 'with' && prev.target.kind === target.kind && prev.target.id === target.id && prev.effect === effect && !!prev.exit === (cls === 'exit');
-          if (same) continue; // the same object moving in two PowerPoint shapes (a table and its title)
-          out.push({
+          if (sameThing && prev.effect === effect && !!prev.exit === (cls === 'exit')) continue;
+          add({
             target, effect, ...(cls === 'exit' ? { exit: true } : {}),
             ...(effect === 'wipe' || effect === 'fly' ? { from: SUBTYPE_SIDE[sub] ?? 'bottom' } : {}),
             start: startOf, dur: effect === 'appear' ? 0 : (durs[0] ?? 500) / 1000, delay: delayOf(tn), ...extra,
-          });
-          paras = new Set(para !== undefined ? [para] : []);
+          }, paras, built);
         }
       }
+    }
+    if (ofPara.size) out.splice(start, out.length - start, ...foldParas(out.slice(start), ofPara, linesOf));
+  }
+  return out;
+}
+
+/**
+ * The animations of one sequence with those of single paragraphs (`ofPara`) put together: a run of
+ * them that takes in every paragraph of the text box once, all alike and starting as expandParas
+ * would start them, is one animation by paragraph. Any other run stays an animation for each
+ * paragraph, on the lines the paragraph has here.
+ */
+function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean }>, linesOf?: LinesOf): Anim[] {
+  const alike = (a: Anim) => JSON.stringify([a.target.id, { ...a, target: 0, start: 0, delay: 0 }]);
+  const out: Anim[] = [];
+  for (let i = 0; i < anims.length;) {
+    const first = anims[i];
+    const info = ofPara.get(first);
+    if (!info) { out.push(first); i++; continue; }
+    // the run: the same effect on paragraphs not in it yet (one met again starts a new run)
+    const run = [first], seen = new Set([first.target.para!]), key = alike(first);
+    for (let a = anims[i + 1]; a && ofPara.has(a) && !seen.has(a.target.para!) && alike(a) === key; a = anims[i + run.length]) { run.push(a); seen.add(a.target.para!); }
+    i += run.length;
+    const lines = linesOf?.(first.target.id) ?? null;
+    const all = !lines || (lines.every((l, p) => seen.has(p) === l.text));
+    const { para: _p, ...target } = first.target;
+    void _p;
+    // (a text box not built by paragraph, all its paragraphs at once: the text box as one object)
+    if (all && !info.built && run.every((a, k) => !k || (a.start === 'with' && a.delay === first.delay))) { out.push({ ...first, target }); continue; }
+    // (PowerPoint lists the paragraphs first to last, or last to first for Reverse Order)
+    const up = run.every((a, k) => !k || a.target.para! > run[k - 1].target.para!), down = run.every((a, k) => !k || a.target.para! < run[k - 1].target.para!);
+    if (all && (up || down) && run.every((a, k) => !k || (a.start === first.start && a.delay === (first.start === 'with' ? first.delay : 0)))) {
+      out.push({ ...first, target, byPara: true });
+      continue;
+    }
+    for (const a of run) {
+      (lines?.[a.target.para!]?.at ?? [a.target.para!]).forEach((para, k) => out.push({ ...a, target: { ...target, para }, ...(k ? { start: 'with' as const } : {}) }));
     }
   }
   return out;
