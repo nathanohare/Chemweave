@@ -184,6 +184,7 @@ function atPath(data: unknown, path: string): unknown {
   if (!data || typeof data !== 'object') return undefined;
   // a key can have dots of its own ("run.1"): each start of the path that ends at a dot is tried as
   // a key, the shortest first
+  // bounded: each turn goes on to the path's next dot, and the last one returns
   for (let dot = path.indexOf('.'); ; dot = path.indexOf('.', dot + 1)) {
     const k = dot < 0 ? path : path.slice(0, dot);
     // (an own key only: a path "constructor" is not the object's constructor)
