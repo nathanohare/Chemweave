@@ -454,8 +454,8 @@ function columnAligns(rows: TableCell[][], m: number): Justify[] | null {
 
 /**
  * A table read from PowerPoint with only what its style doesn't give: fills, colors and bold that repeat it are left to
- * it. Text with no color of its own (see Reader.text, inCell) has the style's, else `plain`, the color the deck's plain
- * text has; black text, and Bold turned off, are kept where the style gives another (`oldBlack`: not black, which files
+ * it. Text with no color of its own (see Reader.text, inCell) has the style's, else `plain`, the color plain text has in
+ * the style or the deck; black text, and Bold turned off, are kept where the style gives another (`oldBlack`: not black, which files
  * saved here once had on every run with no color of its own).
  */
 function unstyle(t: TableData, plain: string, oldBlack = false): TableData {
@@ -3475,9 +3475,13 @@ class Reader {
     const styleColor = asSaved ? saved?.table.styleColor : ours && themeStyleColor(ours, this.theme.colors);
     // (saved here before `tc` in the tag: a run with no color was written black, also where the style gives one)
     const oldBlack = !!saved && saved.tc !== 1;
+    // (one of the styles kept here colors its text with the theme's dk1 itself, which the slide's color map leaves alone:
+    // it is dark also in a deck whose own text, tx1, is mapped to a light color; 20.1.2.3.29 schemeClr, 19.3.1.6 clrMap)
+    const dk1 = themeColorHex(this.theme.colors, 'dk1');
+    const textColor = ours ? (dk1 ? `#${dk1.toLowerCase()}` : '#000000') : plainColor;
     if (ours) {
       // one of the styles kept here: the cells' fills and text colours that only repeat it go
-      read = unstyle({ ...read, lines: 'acs', style: ours, ...(styleColor ? { styleColor } : {}), look: { total: flag('lastRow'), bandRows: flag('bandRow'), firstCol: flag('firstCol'), lastCol: flag('lastCol'), bandCols: flag('bandCol') } }, plainColor, oldBlack);
+      read = unstyle({ ...read, lines: 'acs', style: ours, ...(styleColor ? { styleColor } : {}), look: { total: flag('lastRow'), bandRows: flag('bandRow'), firstCol: flag('firstCol'), lastCol: flag('lastCol'), bandCols: flag('bandCol') } }, textColor, oldBlack);
     } else {
       // (a table with no style has the lines its cells give themselves, read below, and no others: "No Style, No Grid",
       // the id written here for a table with no style, and a table that names none)
@@ -3578,7 +3582,7 @@ class Reader {
       const { title: _t, notes: _n, ...rest } = saved.table;
       const table = { ...rest, cols: widths, rows: own };
       // text changed in PowerPoint carries the style's colours written out on it
-      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, plainColor, oldBlack))), frame, color, ...shown });
+      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, textColor, oldBlack))), frame, color, ...shown });
       return;
     }
     // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
