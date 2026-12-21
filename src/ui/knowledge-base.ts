@@ -147,6 +147,28 @@ function writeNmrSolvent(v: string): void {
 /** Tables imported in this session, to keep their ids apart. */
 let importSeq = 0;
 
+/** The last change to the imported tables still being saved in this window: each change waits for the one before. */
+let savingImported: Promise<unknown> = Promise.resolve();
+
+/**
+ * Run `job` once every change to the imported tables started before it is done: in this window by a
+ * chain of saves, and across windows by a browser lock where the browser has locks (Web Locks API:
+ * same-origin windows and tabs wait their turn). So two imports that both read the kept list before
+ * either writes can't write over each other.
+ */
+function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null;
+  const run = (): Promise<T> => {
+    if (!locks?.request) return job();
+    // (no lock to be had, a browser refusing it: the save goes ahead, as it did before)
+    let ran = false;
+    return (locks.request('chemweave-kb-imported', () => { ran = true; return job(); }) as Promise<T>).catch((e: unknown) => { if (ran) throw e; return job(); });
+  };
+  const next = savingImported.then(run, run);
+  savingImported = next.catch(() => {});
+  return next;
+}
+
 export interface KnowledgeBaseHost {
   flash(msg: string, ms?: number): void;
   /** The canonical SMILES of a structure, or null when it can't be read. */
@@ -408,9 +430,14 @@ export class KnowledgeBaseWindow {
    * couldn't be read, so tables saved elsewhere are never written over. A file that reads but is
    * damaged (cut short, not a list) is copied aside first and the person told where, then replaced.
    * An entry this version doesn't recognize as a table is written back as it was. False when nothing
-   * was saved.
+   * was saved. One change at a time (oneAtATime), so a second import read before the first is written
+   * doesn't write over it.
    */
-  private async saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
+  private saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
+    return oneAtATime(() => this.saveImportedNow(change));
+  }
+
+  private async saveImportedNow(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
     let text: string | null;
     try {
       text = await this.host.readImported();
