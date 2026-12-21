@@ -130,6 +130,15 @@ export interface DiagnosticsOptions {
   now?: () => number;
 }
 
+/**
+ * How the app runs its log, by where it is: the desktop app watches for stopping without closing and
+ * runs one copy at a time; the iPad app runs one copy too, but the system ends it whenever it likes;
+ * the browser version may be open in several tabs, each writing a log of its own.
+ */
+export function logOptions(where: { app: boolean; iPad: boolean }): Pick<DiagnosticsOptions, 'markers' | 'oneCopy'> {
+  return { markers: where.app && !where.iPad, oneCopy: where.app };
+}
+
 export class Diagnostics {
   /** This session's entries, oldest first. */
   readonly entries: LogEntry[] = [];
@@ -306,26 +315,30 @@ export class Diagnostics {
 
   /**
    * The logs earlier sessions kept beside the main one while it couldn't be read. Once it can be,
-   * their text joins it, oldest first, and these files are to be taken away (their keys, given back)
-   * when it is saved. While it still can't be, only the newest are kept.
+   * their text joins it, in the order they were last written (so the newest entries are the last ones
+   * cut to size), and these files are to be taken away (their keys, given back) when it is saved. Of
+   * those that can't be read, or all of them while the main one can't be, only the newest are kept.
    */
   private async sideLogs(): Promise<string[]> {
     const store = this.opts.store;
     try {
-      const logs = (await store.list(FOLDER)).filter((e) => !e.folder && /^log-.+\.txt$/.test(e.name)).sort((a, b) => a.modified - b.modified);
-      if (this.unread) return logs.slice(0, Math.max(0, logs.length - (MAX_SIDE_LOGS - 1))).map((e) => `${FOLDER}/${e.name}`);
-      const joined: string[] = [];
+      const all = (await store.list(FOLDER)).filter((e) => !e.folder);
+      const key = (e: { name: string }) => `${FOLDER}/${e.name}`;
+      // (another copy of the app, in another browser tab, may still be writing one: left alone)
+      const logs = all.filter((e) => /^log-.+\.txt$/.test(e.name) && (this.opts.oneCopy || this.now() - e.modified >= SIDE_LOG_IDLE_MS)).sort((a, b) => a.modified - b.modified);
+      const past = (list: typeof logs, most: number) => list.slice(0, Math.max(0, list.length - most)).map(key);
+      // (this session's own is one of them)
+      if (this.unread) return past(logs, MAX_SIDE_LOGS - 1);
+      const texts = [{ modified: all.find((e) => key(e) === LOG)?.modified ?? 0, text: this.earlier.trimEnd() }];
+      const joined: string[] = [], unreadable: typeof logs = [];
       for (const e of logs) {
-        // (another copy of the app, in another browser tab, may still be writing it)
-        if (!this.opts.oneCopy && this.now() - e.modified < SIDE_LOG_IDLE_MS) continue;
-        const key = `${FOLDER}/${e.name}`;
         let b: Uint8Array | null;
-        try { b = await getChecked(store, key); } catch { continue; } // (kept until it can be read)
-        const text = b ? new TextDecoder().decode(b).trim() : '';
-        if (text) this.earlier = tail(`${this.earlier.trimEnd()}\n${text}`, MAX_LOG_CHARS);
-        joined.push(key);
+        try { b = await getChecked(store, key(e)); } catch { unreadable.push(e); continue; }
+        texts.push({ modified: e.modified, text: b ? new TextDecoder().decode(b).trim() : '' });
+        joined.push(key(e));
       }
-      return joined;
+      if (joined.length) this.earlier = tail(texts.sort((a, b) => a.modified - b.modified).map((t) => t.text).filter(Boolean).join('\n'), MAX_LOG_CHARS);
+      return [...joined, ...past(unreadable, MAX_SIDE_LOGS)];
     } catch { return []; }
   }
 

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { Doc, type Contents } from '../src/model';
 import { ACS_1996, type DocStyle } from '../src/style';
-import { addMolfile } from '../src/io/chem-formats';
+import { addMolfile, drawnLeftOut } from '../src/io/chem-formats';
 import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from '../src/chem/text-molfile';
 import { cxLeftOutNote } from '../src/chem/reaction-io';
 import { smilesToMol } from '../src/cli/engine';
@@ -47,7 +47,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES with CXSMILES', () 
       molfileOrSmiles,
       molContents,
       style: () => ACS_1996,
-      cxLeftOutNote,
+      drawnLeftOut,
       flash: (m: string) => flashes.push(m),
       topModalWindow: () => undefined,
       noteOnTop: (m: string) => flashes.push(m),
@@ -99,7 +99,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
         return tmp.atoms.size ? tmp.contents() : null;
       },
       style: () => ACS_1996,
-      cxLeftOutNote,
+      drawnLeftOut,
       flash: (m: string) => flashes.push(m),
       topModalWindow: () => undefined,
       noteOnTop: (m: string) => flashes.push(m),
@@ -124,7 +124,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
       molfileOrSmiles,
       molContents: () => null,
       style: () => ACS_1996,
-      cxLeftOutNote,
+      drawnLeftOut,
       flash: () => {},
       topModalWindow: () => undefined,
       noteOnTop: () => {},
@@ -233,7 +233,8 @@ describe('CXSMILES with a dative bond (outside round 2)', () => {
     // (a reaction is still never one)
     expect(cxLeftOutNote('CC>>CO |Sg:n:1,2::ht|')).toBe('');
     const got = await readDrawings('dative.smi', new TextEncoder().encode('N->[Cu].*CC* |Sg:n:3,4::ht|\tcomplex\n'));
-    expect(got.notes).toEqual([expect.stringMatching(/^dative\.smi: line 1: Its CXSMILES S-groups/)]);
+    // (the engine writes a CXSMILES's * as the list NOT [H], drawn as that text: said too, as a paste says it)
+    expect(got.notes).toEqual([expect.stringMatching(/^dative\.smi: line 1: Its CXSMILES S-groups/), 'dative.smi: line 1: 2 NOT atom lists were kept as text']);
   });
 
   it('says a background worker that could not start rather than sending a SMILES to the name reader', async () => {
@@ -246,7 +247,7 @@ describe('CXSMILES with a dative bond (outside round 2)', () => {
       molfileOrSmiles,
       molContents: () => null,
       style: () => ACS_1996,
-      cxLeftOutNote,
+      drawnLeftOut,
       flash: () => {},
       topModalWindow: () => undefined,
       noteOnTop: () => {},
@@ -272,7 +273,7 @@ describe('CXSMILES with a dative bond (outside round 2)', () => {
       molfileOrSmiles,
       molContents: (mb: string): Contents | null => { const d = new Doc(); d.bulk(() => { addMolfile(d, mb, 0, 0); }); return d.contents(); },
       style: () => ACS_1996,
-      cxLeftOutNote,
+      drawnLeftOut,
       flash: () => {},
       topModalWindow: () => top,
       noteOnTop: (m: string, win: unknown) => said.push({ m, win }),
@@ -304,6 +305,7 @@ describe('Command line and MCP ▸ SMILES files with CXSMILES parts a drawing le
     expect(got.unread.count).toBe(0);
     expect(got.notes).toEqual([
       expect.stringMatching(/^poly\.smi: line 1: Its CXSMILES S-groups \(polymer brackets, data\) were left out/),
+      'poly.smi: line 1: 2 NOT atom lists were kept as text',
     ]);
   });
 });

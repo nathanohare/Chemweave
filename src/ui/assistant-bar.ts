@@ -422,7 +422,7 @@ export class AssistantBar {
       if (a.name) c.append(h('div', '', a.name));
       c.append(h('code', 'ai-smiles', a.smiles));
       // (what the drawing would leave out of it, said before Accept as well as after)
-      const lost = proposalWillLeaveOut(a.smiles);
+      const lost = proposalWillLeaveOut(a.smiles, this.host.mode());
       if (lost) c.append(h('div', 'ai-muted ai-left-out', lost));
     } else {
       head.append(h('b', '', a.replace ? 'Proposed: in place of the selected text' : 'Proposed: text to add'));

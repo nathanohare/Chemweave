@@ -244,8 +244,12 @@ export function proposalLeftOut(smiles: string, query: QueryCounts = {}): string
   return [cxLeftOutNote(smiles), queryNoteText(query)].filter(Boolean).map((n) => ' ' + n).join('');
 }
 
-/** What accepting a proposed structure's CXSMILES would leave out of the drawing, for its card before Accept; empty when nothing. */
-export function proposalWillLeaveOut(smiles: string): string {
+/**
+ * What accepting a proposed structure's CXSMILES would leave out of the drawing, for its card before
+ * Accept; empty when nothing, and where Accept copies the SMILES as it is (proposalTarget) rather than drawing it.
+ */
+export function proposalWillLeaveOut(smiles: string, mode: AssistantMode): string {
+  if (proposalTarget(mode) !== 'drawing') return '';
   const cx = cxSmiles(smiles.trim());
   const out = cx ? cxSmilesLeftOut(cx.extras) : [];
   return out.length ? `Its CXSMILES ${out.join(', ')} will be left out, as a drawing cannot show them.` : '';

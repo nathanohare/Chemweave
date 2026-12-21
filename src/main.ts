@@ -367,7 +367,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -424,7 +424,7 @@ import { freeSpace } from './editor/free-space';
 import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
-import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
+import { Diagnostics, catchErrors, errorReport, formatEntry, logOptions, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
 import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
@@ -490,7 +490,7 @@ const iPadApp = isTauri() && /Mac/.test(navigator.platform) && navigator.maxTouc
 // download, and the iPad app leaves it out (the builds for both drop public/nmr).
 const nmrHere = (isTauri() && !iPadApp) || import.meta.env.DEV;
 // (one copy of the desktop app runs at a time, so a marker left by another stopped, however recent)
-const diagnostics = new Diagnostics({ store: keepStore(), markers: isTauri() && !iPadApp, oneCopy: true });
+const diagnostics = new Diagnostics({ store: keepStore(), ...logOptions({ app: isTauri(), iPad: iPadApp }) });
 // (shown once the page has finished setting up: an error while it starts can come before the notice can show)
 catchErrors(window, { diagnostics, show: (e) => setTimeout(() => { try { errorNotice(e); } catch { /* the page never finished starting */ } }, 0) });
 const lastClose = diagnostics.start().catch(() => null);
@@ -1720,7 +1720,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
     if (told) return 'refused';
     const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb)) : null;
     if (c) drawing = structureDoc(c, doc.style);
-    if (c) leftOutNote = cxLeftOutNote(got.text);
+    if (c) leftOutNote = drawnLeftOut(got.text, mb!).join(' ');
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
@@ -2090,8 +2090,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
       const notes = [];
       if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
       const c = mb ? molContents(mb, [], style(), own) : null;
-      const note = c ? cxLeftOutNote(p.text) : '';
-      if (note) notes.push(note);
+      if (c) notes.push(...drawnLeftOut(p.text, mb!));
       if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
@@ -2117,8 +2116,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
     if (mb) {
       const c = molContents(mb, [], style(), own);
-      const note = cxLeftOutNote(text);
-      if (note) notes.push(note);
+      notes.push(...drawnLeftOut(text, mb));
       // (said above the Energy Diagram or Diagram window, never under its backdrop)
       if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
@@ -16395,7 +16393,7 @@ async function saveWorkspace(choosePlace: boolean): Promise<void> {
   workspaceChoices.copyIn = r.copy === 'true';
   workspaceChoices.saveChanges = r.save === 'true';
   if (!path) {
-    const target = await saveFileDialog(ws.workspacePath ? baseName(ws.workspacePath) : `Workspace.${WORKSPACE.extension}`, WORKSPACE).catch(async (e) => { await showError(String(e)); return null; });
+    const target = await saveFileDialog(ws.workspaceNameOffered, WORKSPACE).catch(async (e) => { await showError(String(e)); return null; });
     if (!target || target.ref.kind !== 'path') return;
     path = target.ref.path;
   }

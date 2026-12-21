@@ -40,6 +40,11 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
+// (the system's own windows: a message is taken as read, and Save As waits until the test answers)
+const { saveWindow } = vi.hoisted(() => ({ saveWindow: { answer: null as null | ((path: string | null) => void) } }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: async () => {}, ask: async () => true, save: () => new Promise((r) => { saveWindow.answer = r; }) }));
+vi.mock('../src/ui/keep-ui', async (orig) => ({ ...(await orig<typeof import('../src/ui/keep-ui')>()), choose: vi.fn(async () => 1) }));
+
 import * as pageGrid from '../src/page-grid';
 import * as chemFormats from '../src/io/chem-formats';
 import * as reactionIo from '../src/chem/reaction-io';
@@ -50,9 +55,10 @@ import { AssistantBar, type AssistantHost } from '../src/ui/assistant-bar';
 import { threadCard } from '../src/ui/comment-cards';
 import { newChartBox, sizedBox, type ChartBox } from '../src/sheet/chart-box';
 import { closeChartPane, openChartPane, type ChartBinding } from '../src/ui/chart-editor';
-import { Diagnostics } from '../src/diagnostics';
+import { Diagnostics, logOptions } from '../src/diagnostics';
 import { getText, memoryStore, putText, type KeepStore } from '../src/keep/store';
 import { Keeper } from '../src/keep/keeper';
+import { choose } from '../src/ui/keep-ui';
 import { DEFAULT_KEEP } from '../src/keep/prefs';
 import { followLink, setLinkHost } from '../src/ui/links-ui';
 import { atomsBox } from '../src/editor/arrange';
@@ -65,14 +71,23 @@ import { workspaceText } from '../src/io/workspace-file';
 
 afterEach(() => { vi.restoreAllMocks(); board.clear(); disk.clear(); reads.length = 0; far.of = () => false; document.body.replaceChildren(); });
 
+const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
+
 describe('Print ▸ a page grid past 10,000 pages', () => {
   const grid = (r1: number) => ({ c0: 0, r0: 0, c1: 0, r1 }) as pageGrid.Extent;
   it('says only the first 10,000 are printed', () => {
-    expect(pageGrid.printLimitNote(grid(12344), new Set(), false)).toBe('Only the first 10,000 of the drawing\'s 12,345 pages are printed.');
+    expect(pageGrid.printLimitNote(grid(12344), new Set(), false)).toBe('Only the first 10,000 of the drawing\'s 12,345 pages are printed');
     const used = new Set(Array.from({ length: 10002 }, (_, r) => pageGrid.pageKey(0, r)));
     // (a page in use outside the grid isn't counted)
     used.add(pageGrid.pageKey(3, 0));
-    expect(pageGrid.printLimitNote(grid(12344), used, true)).toBe('Only the first 10,000 of the drawing\'s 10,002 pages in use are printed.');
+    expect(pageGrid.printLimitNote(grid(12344), used, true)).toBe('Only the first 10,000 of the drawing\'s 10,002 pages in use are printed');
+  });
+  it('is told with the pages, by the function the Print screen gets them from', () => {
+    const got = pageGrid.printedPages(grid(12344), new Set(), false);
+    expect(got.list).toHaveLength(10000);
+    expect(got.note).toContain('first 10,000');
+    expect(pageGrid.printedPages(grid(2), new Set(), false)).toEqual({ list: [{ c: 0, r: 0 }, { c: 0, r: 1 }, { c: 0, r: 2 }], note: null });
+    expect(main).toMatch(/const \{ list, note: limit \} = printedPages\([\s\S]{0,1500}note: \[limit, missedNote\(missed\)\]/);
   });
   it('says nothing when every page asked for is printed', () => {
     expect(pageGrid.printLimitNote(grid(9999), new Set(), false)).toBeNull();
@@ -119,13 +134,15 @@ describe('What a drawn SMILES leaves out', () => {
 });
 
 describe('The Assistant\'s proposal card', () => {
-  const card = (smiles: string) => {
-    const bar = new AssistantBar({ position: () => [], tab: () => ({}) } as unknown as AssistantHost);
+  const card = (smiles: string, mode = 'drawing') => {
+    const bar = new AssistantBar({ mode: () => mode, position: () => [], tab: () => ({}) } as unknown as AssistantHost);
     return (bar as unknown as { card(a: unknown, tab: object, page: unknown[]): HTMLElement }).card({ type: 'structure', smiles, replace: false }, {}, []);
   };
   it('says before Accept what the drawing would leave out', () => {
     expect(card('CCC |LN:1:1.3|').textContent).toContain('Its CXSMILES link nodes will be left out');
     expect(card('CCC').querySelector('.ai-left-out')).toBeNull();
+    // (Accept copies the SMILES as it is there, link nodes and all)
+    for (const mode of ['document', 'sheet', 'si']) expect(card('CCC |LN:1:1.3|', mode).querySelector('.ai-left-out')).toBeNull();
   });
 });
 
@@ -209,18 +226,60 @@ describe('Logs kept beside the main one', () => {
     await new Diagnostics({ store }).start();
     expect(await getText(store, 'diagnostics/log-a.txt')).toBe('beside');
   });
+  /** A store whose files `bad` names can't be read. */
+  const unreadable = (store: KeepStore, bad: (k: string) => boolean): KeepStore => ({ ...store, put: store.put.bind(store), get: store.get.bind(store), list: store.list.bind(store), remove: store.remove.bind(store), getChecked: async (k) => { if (bad(k)) throw new Error('denied'); return store.get(k); } });
+  const beside = async (store: KeepStore) => (await store.list('diagnostics')).map((e) => e.name).filter((n) => n.startsWith('log-')).sort();
+
   it('are kept to the newest five while the main log can\'t be read', async () => {
     let now = 1000;
     const store = memoryStore(() => now);
     await putText(store, 'diagnostics/log.txt', 'main log');
     for (let i = 0; i < 7; i++) { now += 1000; await putText(store, `diagnostics/log-${i}.txt`, `beside ${i}`); }
-    const broken: KeepStore = { ...store, put: store.put.bind(store), get: store.get.bind(store), list: store.list.bind(store), remove: store.remove.bind(store), getChecked: async (k) => { if (k.endsWith('/log.txt')) throw new Error('denied'); return store.get(k); } };
     now += 1000;
-    await new Diagnostics({ store: broken, oneCopy: true, now: () => now }).start();
-    const names = (await store.list('diagnostics')).map((e) => e.name).filter((n) => n.startsWith('log-'));
+    await new Diagnostics({ store: unreadable(store, (k) => k.endsWith('/log.txt')), oneCopy: true, now: () => now }).start();
+    const names = await beside(store);
     expect(names).toHaveLength(5);
     for (const n of ['log-3.txt', 'log-4.txt', 'log-5.txt', 'log-6.txt']) expect(names).toContain(n);
     expect(await getText(store, 'diagnostics/log.txt')).toBe('main log');
+  });
+  it('that can\'t be read themselves are kept to the newest five', async () => {
+    let now = 1000;
+    const store = memoryStore(() => now);
+    for (let i = 0; i < 8; i++) { now += 1000; await putText(store, `diagnostics/log-${i}.txt`, `beside ${i}`); }
+    await new Diagnostics({ store: unreadable(store, (k) => k.includes('/log-')), oneCopy: true, now: () => now }).start();
+    expect(await beside(store)).toEqual(['log-3.txt', 'log-4.txt', 'log-5.txt', 'log-6.txt', 'log-7.txt']);
+  });
+  it('are left alone in the browser while another tab may still write them, and only in the browser', async () => {
+    // (as main.ts asks for: src/main.ts, `new Diagnostics`)
+    expect(main).toContain('new Diagnostics({ store: keepStore(), ...logOptions({ app: isTauri(), iPad: iPadApp }) })');
+    expect(logOptions({ app: true, iPad: false })).toEqual({ markers: true, oneCopy: true });
+    expect(logOptions({ app: true, iPad: true })).toEqual({ markers: false, oneCopy: true });
+    const web = logOptions({ app: false, iPad: false });
+    expect(web).toEqual({ markers: false, oneCopy: false });
+    let now = 1_000_000;
+    const store = memoryStore(() => now);
+    for (let i = 0; i < 7; i++) await putText(store, `diagnostics/log-${i}.txt`, `beside ${i}`);
+    // (the main log readable, and not: none of the seven, all just written, is taken away)
+    now += 60_000;
+    await new Diagnostics({ store, ...web, now: () => now }).start();
+    expect(await beside(store)).toHaveLength(7);
+    await new Diagnostics({ store: unreadable(store, (k) => k.endsWith('/log.txt')), ...web, now: () => now }).start();
+    expect(await beside(store)).toHaveLength(8);
+    // (a day on, their tabs are gone)
+    now += 25 * 3_600_000;
+    await new Diagnostics({ store, ...web, now: () => now }).start();
+    expect(await beside(store)).toEqual([]);
+    expect(await getText(store, 'diagnostics/log.txt')).toContain('beside 6');
+  });
+  it('never push the newest entries out: an older one goes before the main log\'s text', async () => {
+    let now = 1000;
+    const store = memoryStore(() => now);
+    await putText(store, 'diagnostics/log-old.txt', 'old line\n'.repeat(25_000));
+    now = 2000; await putText(store, 'diagnostics/log.txt', 'main log, newer');
+    now = 3000; await new Diagnostics({ store, oneCopy: true, now: () => now }).start();
+    const text = (await getText(store, 'diagnostics/log.txt'))!;
+    expect(text).toMatch(/old line\nmain log, newer\n=== Started/);
+    expect(await beside(store)).toEqual([]);
   });
 });
 
@@ -252,6 +311,40 @@ describe('Reload while the tab is being saved', () => {
     state.saving = true;
     expect(await going).toBe(false);
     expect(state.opened).toBe(0);
+  });
+});
+
+describe('Restore Version while the tab is being saved', () => {
+  it('leaves the tab as it is, whenever the save starts', async () => {
+    const tab = { id: 1, name: 'a.cdxml', ref: { kind: 'path', path: '/w/a.cdxml' }, stamp: null, dirty: false } as unknown as Tab;
+    const flashes: string[] = [];
+    let saving = false, opened = 0, inCopy = () => {}, inOpen = () => {};
+    const ws = {
+      tabs: [tab], fileTabs: [tab], token: () => 0, saving: () => saving,
+      copyOf: async () => { inCopy(); return { name: 'a.cdxml', data: new TextEncoder().encode('now') }; },
+      openAs: async (_b: Uint8Array, _f: string, as: { still: () => boolean }) => { inOpen(); if (!as.still()) return null; opened++; return tab; },
+    } as unknown as Workspace;
+    const keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP, recoveryMinutes: 0 }), setPrefs: () => {}, flash: (m: string) => { flashes.push(m); }, refresh: () => {} }, memoryStore());
+    await keeper.versions.add('/w/a.cdxml', new TextEncoder().encode('one'), 'saved', { keep: 30, days: 0, ext: 'cdxml' });
+    const [v] = await keeper.versions.list('/w/a.cdxml');
+    const restore = async () => {
+      flashes.length = 0;
+      return (keeper as unknown as { restoreVersion(t: Tab, k: string, v: unknown): Promise<boolean> }).restoreVersion(tab, '/w/a.cdxml', v);
+    };
+    const said = ['The version wasn’t restored: a.cdxml is being saved. Restore it again once it is saved.'];
+    saving = true;
+    expect(await restore()).toBe(false);
+    expect(choose).not.toHaveBeenCalled();
+    expect(flashes).toEqual(said);
+    saving = false; inCopy = () => { saving = true; };
+    expect(await restore()).toBe(false);
+    expect(flashes).toEqual(said);
+    saving = false; inCopy = () => {}; inOpen = () => { saving = true; };
+    expect(await restore()).toBe(false);
+    expect(flashes).toEqual(said);
+    expect(opened).toBe(0);
+    saving = false; inOpen = () => {};
+    expect(await restore()).toBe(true);
   });
 });
 
@@ -324,7 +417,7 @@ describe('Files on a mapped network drive', () => {
       ws.fromLink = 1;
       await ws.openWorkspace(share, 'C:\\Work\\P.ciworkspace');
       expect(ws.workspacePath).toBeNull();
-      expect(flashes.at(-1)).toContain('Save Workspace asks where to save, so P.ciworkspace keeps its list.');
+      expect(flashes.at(-1)).toContain('Save Workspace asks where to save and offers another name, so that P.ciworkspace keeps its list.');
       // a workspace that lists it, whose own files all opened, is not written back to either
       disk.set('C:\\Work\\P.ciworkspace', new TextEncoder().encode(share));
       await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'P.ciworkspace' }], active: 0 }), 'C:\\Work\\Q.ciworkspace');
@@ -335,5 +428,58 @@ describe('Files on a mapped network drive', () => {
       await ws.openWorkspace(share, 'C:\\Work\\P.ciworkspace');
       expect(ws.workspacePath).toBe('C:\\Work\\P.ciworkspace');
     });
+    it('not found or not readable, Save Workspace offers another name, so the list is never written over', async () => {
+      const { ws, flashes } = workspace();
+      expect(ws.workspaceNameOffered).toBe('Workspace.ciworkspace');
+      const P = 'C:\\Work\\P.ciworkspace';
+      // (gone, or on a drive not there now)
+      await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'gone.cdxml' }], active: 0 }), P);
+      expect(ws.workspacePath).toBeNull();
+      expect(ws.workspaceNameOffered).toBe('P (copy).ciworkspace');
+      expect(flashes.at(-1)).toContain('Not found: gone.cdxml.');
+      expect(flashes.at(-1)).toContain('P.ciworkspace keeps its list');
+      // (there, but it can't be opened)
+      disk.set('C:\\Work\\bad.xlsx', new TextEncoder().encode('not a workbook'));
+      await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'bad.xlsx' }], active: 0 }), P);
+      expect(ws.workspacePath).toBeNull();
+      expect(flashes.at(-1)).toContain('Could not be opened: bad.xlsx.');
+      // (a workspace it lists that can't be read)
+      disk.set('C:\\Work\\Q.ciworkspace', new TextEncoder().encode('{'));
+      await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'Q.ciworkspace' }], active: 0 }), P);
+      expect(ws.workspacePath).toBeNull();
+      // every file opened: its own again
+      await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }], active: 0 }), P);
+      expect(ws.workspacePath).toBe(P);
+      expect(ws.workspaceNameOffered).toBe('P.ciworkspace');
+      expect(main).toContain('saveFileDialog(ws.workspaceNameOffered, WORKSPACE)');
+    });
+  });
+});
+
+describe('Workspace.saving', () => {
+  it('is true from Save As\'s window opening until the file is written or it is canceled', async () => {
+    const { ws } = workspace();
+    const tab = ws.active;
+    expect(ws.saving(tab)).toBe(false);
+    const going = ws.saveAs(tab);
+    expect(ws.saving(tab)).toBe(true);
+    await vi.waitFor(() => expect(saveWindow.answer).toBeTruthy());
+    expect(ws.saving(tab)).toBe(true);
+    saveWindow.answer!(null);
+    expect(await going).toBe(false);
+    expect(ws.saving(tab)).toBe(false);
+  });
+  it('is true while a save waits on a question of its own', async () => {
+    const { ws } = workspace();
+    const tab = ws.active;
+    tab.ref = { kind: 'path', path: 'C:\\Work\\a.cdxml' }; tab.name = 'a.cdxml';
+    let answer!: (go: 'stop') => void;
+    (ws as unknown as { hooks: WorkspaceHooks }).hooks.beforeWrite = () => new Promise((r) => { answer = r; });
+    const going = ws.save(tab);
+    await vi.waitFor(() => expect(answer).toBeTruthy());
+    expect(ws.saving(tab)).toBe(true);
+    answer('stop');
+    expect(await going).toBe(false);
+    expect(ws.saving(tab)).toBe(false);
   });
 });
