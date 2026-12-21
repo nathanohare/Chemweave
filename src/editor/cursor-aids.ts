@@ -137,6 +137,8 @@ export function modifierHints(s: HintState, m: Mods): ModHint[] {
       if (!s.handle) return out;
       if (s.handle?.kind === 'arrow') {
         if (s.handle.which === 'tail' || s.handle.which === 'head') add('Alt', 'any angle');
+        else if (s.handle.which === 'ea' || s.handle.which === 'eb') add('Alt', 'no snapping to a circle');
+        else if (s.handle.which === 'mid') { add('Alt', 'bend freely'); add('Shift', '15° steps'); }
         else if (s.handle.which[0] === 'b') { add('Alt', 'sharp corner'); add('Shift', '15° steps'); }
         return out;
       }
