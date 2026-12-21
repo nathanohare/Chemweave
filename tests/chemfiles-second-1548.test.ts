@@ -43,6 +43,9 @@ describe('comparing a drawing with a copy', () => {
     expect((await compare(arrow({ bez: S }), arrow({ bez: S.map((p) => ({ x: p.x + 0.001, y: p.y })) }))).status).toBe('same');
     const back = arrow({ tail: ARROW.head, head: ARROW.tail, headStyle: 'none', tailStyle: 'full', bez: [{ x: 0.3, y: 0.4 }, { x: 0.7, y: -0.4 }] });
     expect((await compare(arrow({ bez: S }), back)).status).toBe('same');
+    // control points along the arrow bend nothing
+    expect((await compare(arrow({ bez: [{ x: 0.5, y: 0 }] }), arrow())).status).toBe('same');
+    expect((await compare(arrow({ head: { x: 40, y: 30 } }), arrow({ head: { x: 40, y: 30 }, bez: [{ x: 0.3, y: 0 }, { x: 0.7, y: 0 }] }))).status).toBe('same');
     // its box holds the whole curve
     const [o] = await drawnObjects(arrow({ bez: S }), false);
     expect(o.box.y2 - o.box.y1).toBeGreaterThan(5);
@@ -72,13 +75,18 @@ describe('comparing a drawing with a copy', () => {
     expect((await compare(shape({ kind: 'line' }), shape({ kind: 'line', y1: 140, y2: 100 }))).status).toBe('changed');
     expect((await compare(shape({ kind: 'line' }), shape({ kind: 'line', x1: 150, y1: 140, x2: 100, y2: 100 }))).status).toBe('same');
     expect((await compare(shape({ kind: 'line', y2: 100 }), shape({ kind: 'line', y2: 99.9 }))).status).toBe('same');
+    // a lone pair, or a radical ion's dot and sign, along another line
+    const two = { kind: 'symbol', x1: 100, y1: 100, x2: 110, y2: 110 } as const, other = { y1: 110, y2: 100 }, ends = { x1: 110, y1: 110, x2: 100, y2: 100 };
+    for (const symbol of ['LonePair', 'RadicalCation'] as const) expect((await compare(shape({ ...two, symbol }), shape({ ...two, ...other, symbol }))).status).toBe('changed');
+    expect((await compare(shape({ ...two, symbol: 'LonePair' }), shape({ ...two, ...ends, symbol: 'LonePair' }))).status).toBe('same');
+    expect((await compare(shape({ ...two, symbol: 'RadicalCation' }), shape({ ...two, ...ends, symbol: 'RadicalCation' }))).status).toBe('changed');
     const b = { kind: 'bracket', bracket: 'square', x1: 100, x2: 100 } as const;
     expect((await compare(shape({ ...b, y1: 100, y2: 180 }), shape({ ...b, y1: 180, y2: 100 }))).status).toBe('changed');
   });
 
   it('a shape whose gradient, pattern or transparency was lost is changed', async () => {
     const star = { kind: 'geo', geo: 'star5', filled: true, fillColor: '#ff0000' } as const;
-    for (const more of [{ transparency: 0.5 }, { pattern: 'hatch' }] as const) expect((await compare(shape({ ...star, ...more }), shape(star))).status).toBe('changed');
+    for (const more of [{ transparency: 0.5 }, { pattern: 'hatch' }, { shadow: true }, { fill: 'faded', fade: 500 }] as const) expect((await compare(shape({ ...star, ...more }), shape(star))).status).toBe('changed');
     const fade = { ...star, fill: 'gradient', fill2: '#0000ff' } as const;
     expect((await compare(shape({ ...fade, gradAngle: 0 }), shape({ ...fade, gradAngle: 90 }))).status).toBe('changed');
     expect((await compare(shape(fade), shape({ ...fade, fill2: '#00ff00' }))).status).toBe('changed');
@@ -110,12 +118,23 @@ describe('figures made on the command line', () => {
   }, 60_000);
 
   it('a figure\'s structure added to a record is a second structure, not part of the record\'s compound', async () => {
-    writeFileSync(at('x.smi'), 'CCO ethanol\n');
+    // (a salt: its ions stay one record, with its name)
+    writeFileSync(at('x.smi'), '[Na+].CC(=O)[O-] sodium acetate\n');
     const add = FIGURE_TOOLS.find((t) => t.name === 'add_figure')!;
-    await add.run({ type: 'newman', settings: { smiles: 'CCCC' }, input: at('x.smi'), output: at('out.smi'), preview: false });
-    const lines = readFileSync(at('out.smi'), 'utf8').trim().split('\n').map((l) => l.split(/\s/)[0]);
-    expect(lines).toHaveLength(2);
-    expect(lines.join()).not.toContain('.');
+    const put = (input: string, output: string) => add.run({ type: 'newman', settings: { smiles: 'CCCC' }, input: at(input), output: at(output), preview: false });
+    await put('x.smi', 'out.smi');
+    const lines = readFileSync(at('out.smi'), 'utf8').trim().split('\n').map((l) => l.split('\t'));
+    expect(lines.map((l) => l[1])).toEqual(['sodium acetate', 'Newman projection structure']);
+    expect(lines[0][0].split('.')).toHaveLength(2);
+    expect(lines[1][0]).toBe('CCCC');
+    // (an SD record keeps its data fields, and the figure's structure gets none)
+    const mol = 'ethane\n\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0\n    1.5000    0.0000    0.0000 C   0  0\n  1  2  1  0\nM  END\n';
+    writeFileSync(at('x.sdf'), `${mol}> <Note>\nkept\n\n$$$$\n`);
+    await put('x.sdf', 'out.sdf');
+    const records = readFileSync(at('out.sdf'), 'utf8').split('$$$$\n').filter(Boolean);
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatch(/^ethane\n[^]*> <Note>\nkept\n/);
+    expect(records[1]).not.toContain('<Note>');
   }, 60_000);
 
   it('draw does not write a binary file to a terminal', async () => {
@@ -145,7 +164,12 @@ describe('figures made on the command line', () => {
   it('a Word figure turned or flipped in Word says so when it is written as anything else', async () => {
     const d: Drawing = { name: 'a', doc: arrow(), figureTransform: { scale: 0.5, rot: 90, flipH: true } };
     for (const f of ['svg', 'cdxml', 'cdx', 'pdf'] as const) expect((await writeDrawing(d, f)).notes.join()).toContain('scaled to 50%, rotated by 90°, flipped horizontally');
-    expect((await writeDrawing({ ...d, figureTransform: { scale: 1, rot: 0 } }, 'svg')).notes).toEqual([]);
+    for (const still of [{ scale: 1, rot: 0 }, { rot: 0.01 }, { rot: -360 }]) expect((await writeDrawing({ ...d, figureTransform: still }, 'svg')).notes).toEqual([]);
+    expect((await writeDrawing({ ...d, figureTransform: { rot: 450 } }, 'svg')).notes.join()).toContain('rotated by 90°');
+    // a flip shows the mirror image of a stereocenter: a chemistry file has the one drawn
+    const w = new Doc();
+    w.edit('Draw', () => { const c = w.addAtom(0, 0).id; for (const [x, y, z, display] of [[20, 0, 9, 'wedge'], [-10, 17, 17, 'solid'], [-10, -17, 8, 'solid']] as const) w.addBond(c, w.addAtom(x, y, z).id, 1, display); });
+    for (const f of ['mol', 'smi', 'ket'] as const) expect((await writeDrawing({ name: 'a', doc: w, figureTransform: { flipH: true } }, f)).notes.join()).toContain('not the mirror image');
   });
 });
 
@@ -172,6 +196,23 @@ describe('a ChemDraw file', () => {
     plain.querySelector('colortable')!.appendChild(plain.importNode(blue, true));
     plain.querySelectorAll('curve')[1].setAttribute('color', String(plain.querySelector('colortable')!.children.length + 1));
     expect([...read(new XMLSerializer().serializeToString(plain)).shapes.values()][0]).toMatchObject({ color: '#0000ff', fillColor: '#ff0000' });
+  });
+
+  it('keeps a design shape without its fill, or with its curves in another order, as another program left them', () => {
+    const xml = writeCdxml(shape({ kind: 'geo', geo: 'star5', filled: true, fillColor: '#ff0000', color: '#000000', lineWidth: 3 }));
+    const after = (change: (fill: Element, line: Element) => void) => {
+      const x = new DOMParser().parseFromString(xml, 'application/xml');
+      const [fill, line] = [...x.querySelectorAll('curve')];
+      change(fill, line);
+      return [...read(new XMLSerializer().serializeToString(x)).shapes.values()][0];
+    };
+    expect(after(() => {})).toMatchObject({ geo: 'star5', filled: true, fillColor: '#ff0000', lineWidth: 3 });
+    expect(after((fill) => fill.remove())).toMatchObject({ geo: 'star5', filled: false, color: '#000000' });
+    expect(after((fill) => { fill.removeAttribute('FillType'); fill.setAttribute('CurveType', '1'); })).toMatchObject({ geo: 'star5', filled: false, color: '#000000' });
+    expect(after((fill, line) => { fill.before(line); })).toMatchObject({ filled: true, fillColor: '#ff0000', color: '#000000' });
+    // (2 is the file's bold line, 1 its plain one)
+    expect(after((_, line) => line.setAttribute('LineWidth', '2')).lineWidth).toBe(2);
+    expect(after((_, line) => line.setAttribute('LineWidth', '1')).lineWidth ?? 1).toBe(1);
   });
 
   it('keeps an arrow pinned to a structure in a table cell', () => {
@@ -203,6 +244,9 @@ describe('a ChemDraw file', () => {
     const d = read(src);
     const text = [...d.captions.values()].find((c) => c.runs.map((r) => r.text).join('') === 'DMAP')!;
     expect([...d.arrows.values()][0].step!.above).toEqual([`c${text.id}`]);
+    // (a step may name the label's node instead)
+    const node = read(src.replace('AboveArrow="40"', 'AboveArrow="41"'));
+    expect([...node.arrows.values()][0].step!.above).toEqual([`c${text.id}`]);
   });
 
   it('opens with a curved arrow whose settings are damaged', () => {

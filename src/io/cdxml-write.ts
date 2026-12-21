@@ -2512,7 +2512,9 @@ class CdxmlWriter {
     const turn = s.kind === 'geo' ? shapeTurn(s) : 0;
     const mid = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
     // where the fill and the outline are among the curves, with their look as written (changed in ChemDraw, its look is read)
-    const looks: { fill?: [number, string]; line?: [number, string, number] } = {};
+    const looks: { curves?: number; fill?: [number, string]; line?: [number, string, number, string | null] } = {};
+    // (its own line weight, as a curve drawn by hand has it)
+    const own = s.lineWidth !== undefined && s.lineWidth > 0 && s.lineWidth !== lw && !ringPts ? f2(s.lineWidth) : null;
     let count = 0;
     const curves = (steps: GeoStep[], type: string, color: string | undefined, main = false) => {
       for (const c of chemDrawCurves(turnSteps(moveSteps(steps, b.x1, b.y1), mid, turn))) {
@@ -2525,10 +2527,11 @@ class CdxmlWriter {
           color: this.colorAttr(color), CurvePoints: c.points.map((p) => `${f2(p.x)} ${f2(p.y)}`).join(' '), CurveType: String(kinds),
           // ChemDraw 25 fills a curve by its FillType; the CurveType bit alone leaves it empty
           FillType: type === 'fill' ? 'Solid' : null,
+          LineWidth: type === 'fill' ? null : own,
         }));
         const seen = (color ?? '#000000').toLowerCase();
         if (main && type === 'fill') looks.fill ??= [count, seen];
-        else if (main) looks.line ??= [count, seen, kinds];
+        else if (main) looks.line ??= [count, seen, kinds, own];
         count++;
       }
     };
@@ -2555,6 +2558,7 @@ class CdxmlWriter {
       curves(out.body, 'line', s.color ?? '#000000', true);
       if (out.lines?.length) curves(out.lines, 'open', s.color ?? '#000000');
     }
+    if (looks.fill || looks.line) looks.curves = count;
     if (s.kind === 'geo' && s.text?.runs.some((r) => r.text)) {
       const area = shapeTextArea(s, b.x1, b.y1, b.x2, b.y2);
       const w = Math.max(4, area.x2 - area.x1);

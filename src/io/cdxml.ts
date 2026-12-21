@@ -1656,34 +1656,50 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   };
 
   /**
-   * A design shape's colors, dashes and line weight, where ChemDraw's curves have others than were
-   * written (`seen`: the place of the fill and the outline among the group's curves, and their look).
+   * A design shape's fill, colors, dashes and line weight, where ChemDraw's curves have others than were
+   * written (`seen`: how many curves there were, and the place of the fill and the outline among them with
+   * their look). False for a shape that is only a fill (a ring's) and has lost it: its curves are read instead.
    */
-  const curvesRestyled = (s: Partial<Shape>, seen: { fill?: unknown; line?: unknown } | undefined, g: Element) => {
-    if (!seen?.fill && !seen?.line) return;
-    const curves = g.getElementsByTagName('curve');
-    const now = (was: unknown): { c: Element; hex: string; was: string; bits: number } | null => {
-      if (!Array.isArray(was) || !Number.isInteger(was[0]) || typeof was[1] !== 'string') return null;
-      const c = curves[was[0] as number];
-      return c ? { c, hex: (color(c) ?? '#000000').toLowerCase(), was: was[1].toLowerCase(), bits: Number(was[2]) || 0 } : null;
+  const curvesRestyled = (s: Partial<Shape>, seen: { curves?: unknown; fill?: unknown; line?: unknown } | undefined, g: Element): boolean => {
+    const was = (v: unknown) => (Array.isArray(v) && Number.isInteger(v[0]) && typeof v[1] === 'string' ? { at: v[0] as number, hex: v[1].toLowerCase(), bits: Number(v[2]) || 0, width: typeof v[3] === 'string' ? Number(v[3]) : NaN } : null);
+    const fill = was(seen?.fill), line = was(seen?.line);
+    if (!fill && !line) return true;
+    const curves = Array.from(g.getElementsByTagName('curve'));
+    const type = (c: Element) => num(c, 'CurveType', 0);
+    const fills = (c: Element) => !!(type(c) & (128 | 256)) || ['Solid', 'Shaded'].includes(c.getAttribute('FillType') ?? '');
+    const hexOf = (c: Element) => (color(c) ?? '#000000').toLowerCase();
+    const alike = (c: Element, d: Element) => {
+      const p = pts(c.getAttribute('CurvePoints')), q = pts(d.getAttribute('CurvePoints'));
+      return p.length === q.length && p.every((v, i) => Math.abs(v - q[i]) < 0.05);
     };
-    const fill = now(seen.fill), line = now(seen.line);
+    // each found where it was written; with curves added, deleted or put in another order there, by what
+    // it is: the outline is the first curve that is no fill, the fill the one along the outline
+    const whole = curves.length === seen?.curves;
+    const at = (w: { at: number }) => curves[w.at] as Element | undefined;
+    const outline = !line ? undefined : at(line) && !fills(at(line)!) ? at(line) : curves.find((c) => !fills(c)) ?? (whole ? at(line) : undefined);
+    const along = outline && curves.find((c) => c !== outline && fills(c) && alike(c, outline));
+    const filling = !fill ? undefined : whole && at(fill) && fills(at(fill)!) ? at(fill) : along;
+    const cleared = !!fill && !filling && (whole || !curves[fill.at] || !fills(curves[fill.at]));
+    if (cleared && !line) return false;
+    const drop = (...keys: (keyof Shape)[]) => { for (const k of keys) delete (s as Record<string, unknown>)[k]; };
+    const FILL = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'fade'] as const;
     const base = s.fillColor ?? s.color;
-    if (line && line.hex !== line.was) {
+    if (line && outline && hexOf(outline) !== line.hex) {
       // (a fill in the outline's color stays the color it is)
       if (s.filled && s.fillColor === undefined) s.fillColor = base ?? '#000000';
-      s.color = line.hex;
+      s.color = hexOf(outline);
     }
-    if (fill && fill.hex !== fill.was) {
-      s.fillColor = fill.hex;
-      for (const k of ['fill', 'fill2', 'gradAngle', 'gradRadial', 'fadePercent'] as const) delete (s as Record<string, unknown>)[k];
+    if (cleared) { s.filled = false; drop('fillColor', ...FILL); }
+    else if (fill && filling && hexOf(filling) !== fill.hex) { s.fillColor = hexOf(filling); drop(...FILL); }
+    if (line && outline) {
+      const now = type(outline);
+      if ((now & 2) !== (line.bits & 2)) { drop('dotted', 'hashSpacing'); if (now & 2) s.dashed = true; else drop('dashed'); }
+      // (a weight that is only the document's, said out loud on saving, is none of its own)
+      const w = Number(outline.getAttribute('LineWidth') ?? NaN), given = w > 0 && Number.isFinite(w), near = (v: number) => Math.abs(w - v) < 1e-3;
+      const own = given && (Number.isFinite(line.width) ? !near(line.width) : !near(st.lineWidth) && !(now & 4 && near(st.boldWidth)));
+      if ((now & 4) !== (line.bits & 4) || own) { drop('bold', 'lineWidth'); if (own) { if (!near(st.lineWidth)) s.lineWidth = w; } else if (now & 4) s.bold = true; }
     }
-    if (line) {
-      const type = num(line.c, 'CurveType', 0);
-      if ((type & 2) !== (line.bits & 2)) { delete s.dotted; delete s.hashSpacing; if (type & 2) s.dashed = true; else delete s.dashed; }
-      const w = Number(line.c.getAttribute('LineWidth') ?? NaN), own = w > 0 && Number.isFinite(w) && Math.abs(w - st.lineWidth) > 1e-3 && Math.abs(w - st.boldWidth) > 1e-3;
-      if ((type & 4) !== (line.bits & 4) || own) { delete s.bold; delete s.lineWidth; if (own) s.lineWidth = w; else if (type & 4) s.bold = true; }
-    }
+    return true;
   };
 
   const walk = (el: Element) => {
@@ -1705,7 +1721,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             const bb = pts(ch.getAttribute('BoundingBox'));
             // what we wrote natively beside it: moved in ChemDraw (every point by the same offset) moves
             // the shape; reshaped there, ChemDraw's own curves are read instead
-            const seen = (saved as { seen?: { curve?: unknown; text?: unknown; texts?: unknown; fill?: unknown; line?: unknown } } | null)?.seen;
+            const seen = (saved as { seen?: { curve?: unknown; text?: unknown; texts?: unknown; curves?: unknown; fill?: unknown; line?: unknown } } | null)?.seen;
             let shift: { dx: number; dy: number } | null = null;
             if (saved) delete (saved as { seen?: unknown }).seen;
             if (saved && typeof seen?.curve === 'string') {
@@ -1720,7 +1736,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
               } else saved = null;
             }
             // its fill or outline given another color, dashes or weight there: ChemDraw's
-            if (saved) curvesRestyled(saved, seen, ch);
+            if (saved && !curvesRestyled(saved, seen, ch)) saved = null;
             // the text inside it changed in ChemDraw: ChemDraw's text, with its formatting (G1-12)
             if (saved && saved.kind === 'geo' && typeof seen?.text === 'string') {
               const t = kids(ch).find((k) => k.nodeName === 't');
@@ -2272,11 +2288,12 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     if (!el) return;
     const own = refOf.get(el);
     if (own) { if (!out.includes(own)) out.push(own); return; }
+    // (a lone label read as text, readFragment's asText: the step may name its node)
+    if (el.nodeName === 'n') { for (const t of kids(el)) if (t.nodeName === 't' && refOf.has(t)) refsOf(t, out); return; }
     if (el.nodeName === 'fragment') {
       const n = kids(el).find((k) => k.nodeName === 'n' && refOf.has(k));
-      if (n && !out.includes(refOf.get(n)!)) out.push(refOf.get(n)!);
-      // (and the texts read from its lone labels, readFragment's asText)
-      for (const k of kids(el)) if (k.nodeName === 'n') for (const t of kids(k)) { const own = t.nodeName === 't' && refOf.get(t); if (own && !out.includes(own)) out.push(own); }
+      if (n) refsOf(n, out);
+      for (const k of kids(el)) if (k.nodeName === 'n' && !refOf.has(k)) refsOf(k, out);
       return;
     }
     if (el.nodeName === 'group') for (const k of kids(el)) refsOf(k, out);

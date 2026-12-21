@@ -11,6 +11,7 @@ import type { Doc, Shape, Arrow, TextRun } from '../model';
 import { arrowPoints, shapeBox } from '../objects';
 import { CHIRAL_FLAGS, enhancedText } from '../model';
 import { flagsByAtom } from '../chem/chiral-flag';
+import { TWO_POINT } from '../chem/pins';
 import { chartTitles } from '../render/chart-draw';
 import { titleRunsOf, type ChartAxis } from '../sheet/chart';
 import { withHeadlessMeasure } from './figures';
@@ -174,18 +175,22 @@ function arrowDetails(a: Arrow, box: Box): Record<string, unknown> {
   };
 }
 
+/** A line, and a lone pair or its bar, look the same taken from either end. */
+const eitherEnd = (kind: string, symbol?: unknown) => kind === 'line' || symbol === 'LonePair' || symbol === 'LonePairBar';
+
 /** A shape's look: its outline and fill (and a picture's content). */
 function shapeDetails(s: Shape): Record<string, unknown> {
-  // (which way a line slants, or a bracket opens: its box doesn't say)
-  const deg = s.kind === 'line' || s.kind === 'bracket' ? (Math.atan2(s.y2 - s.y1, s.x2 - s.x1) * 180) / Math.PI : null;
-  const turn = s.kind === 'line' ? 180 : 360;
+  // (which way a line slants, a bracket opens, or a lone pair or radical ion's dot and sign lie: its box doesn't say)
+  const deg = s.kind === 'line' || s.kind === 'bracket' || (s.kind === 'symbol' && TWO_POINT.has(s.symbol ?? '')) ? (Math.atan2(s.y2 - s.y1, s.x2 - s.x1) * 180) / Math.PI : null;
+  const turn = eitherEnd(s.kind, s.symbol) ? 180 : 360;
   return {
     ...flipDetails(s),
     ...(deg !== null ? { angle: r2(((deg % turn) + turn) % turn) } : {}),
     ...(s.kind === 'symbol' && s.symbol && !(s.symbol in CHIRAL_FLAGS) ? { symbol: s.symbol } : {}),
     ...(s.kind === 'bracket' ? { bracket: s.bracket ?? 'square', ...(s.pair ? { pair: true } : {}), ...(s.repeat ? { repeat: s.repeat } : {}) } : {}),
     ...(col(s.color) ? { color: col(s.color) } : {}),
-    ...(s.filled ? { fill: s.fill ?? 'solid', ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}), ...(s.fill === 'gradient' ? { gradient: [col(s.fill2) ?? '#ffffff', s.gradRadial ? 'radial' : s.gradAngle ?? 90] } : {}) } : {}),
+    ...(s.filled ? { fill: s.fill ?? 'solid', ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}), ...(s.fill === 'gradient' ? { gradient: [col(s.fill2) ?? '#ffffff', s.gradRadial ? 'radial' : s.gradAngle ?? 90] } : {}), ...(s.fade !== undefined ? { fade: s.fade } : {}) } : {}),
+    ...(s.shadow ? { shadow: true } : {}),
     ...(s.transparency ? { transparency: r2(s.transparency) } : {}),
     ...(s.pattern ? { pattern: s.pattern, ...(col(s.patternColor) ? { patternColor: col(s.patternColor) } : {}), ...(s.patternSize !== undefined ? { patternSpacing: r2(s.patternSize) } : {}), ...(s.patternTransparency ? { patternTransparency: r2(s.patternTransparency) } : {}) } : {}),
     ...(s.dashed ? { dashed: true } : {}), ...(s.dotted ? { dotted: true } : {}),
@@ -364,10 +369,20 @@ const curveNear = (x: unknown, y: unknown, tolerance: number) => {
   return (x as [number, number][]).every((p, i) => { const q = (y as [number, number][])[i]; return Math.hypot(p[0] - q[0], p[1] - q[1]) <= tolerance; });
 };
 
+/** The points `arrowCurve` would give an arrow that isn't bent, of the same box and direction. */
+const straightCurve = (o: DrawnObject): [number, number][] | undefined => {
+  if (o.kind !== 'arrow' || o.details?.curved !== undefined || o.details?.elbow) return undefined;
+  const { w, h } = sizeOf(o.box), a = (turnOf(o) * Math.PI) / 180;
+  const back = Math.cos(a) < 0, up = Math.sin(a) < 0;
+  return Array.from({ length: CURVE_PARTS - 1 }, (_, i) => { const t = (i + 1) / CURVE_PARTS; return [(back ? 1 - t : t) * w, (up ? 1 - t : t) * h]; });
+};
+
 /** Whether detail `k` of two objects of one kind says the same. */
 function sameDetail(k: string, o: DrawnObject, p: DrawnObject, tolerance: number): boolean {
-  const x = o.details?.[k], y = p.details?.[k];
+  let x = o.details?.[k], y = p.details?.[k];
   if (same(x, y) || !MEASURED.has(k)) return same(x, y);
+  // (control points that lie along the arrow bend nothing: such an arrow is a straight one)
+  if (k === 'curve') { x ??= straightCurve(o); y ??= straightCurve(p); }
   const eitherWay = twoWayArrow(o) && twoWayArrow(p);
   if (k === 'curve') return curveNear(x, y, tolerance) || (eitherWay && Array.isArray(y) && curveNear(x, [...y].reverse(), tolerance));
   if (typeof x !== 'number' || typeof y !== 'number') return false;
@@ -377,8 +392,8 @@ function sameDetail(k: string, o: DrawnObject, p: DrawnObject, tolerance: number
     const other = eitherWay && Math.abs(turnOf(o) - turnOf(p)) > 90;
     return Math.abs(x - (other ? -y : y)) < 0.05;
   }
-  // (a line slants the same taken from either end; a bracket opens to one side)
-  const turn = o.kind === 'line' ? 180 : 360, d = Math.abs(((y - x) % turn + 1.5 * turn) % turn - turn / 2);
+  // (a bracket opens to one side)
+  const turn = eitherEnd(o.kind, o.details?.symbol) ? 180 : 360, d = Math.abs(((y - x) % turn + 1.5 * turn) % turn - turn / 2);
   const { w, h } = sizeOf(o.box), length = Math.hypot(w, h);
   return d <= Math.max(0.5, length > 0 ? (Math.atan2(tolerance, length) * 180) / Math.PI : 0);
 }
@@ -389,21 +404,28 @@ const changedDetails = (o: MatchObject, p: MatchObject, tolerance: number): stri
 interface MatchObject extends DrawnObject {
   matchText: string;
   matchDetails: string;
+  /** `matchDetails` without what is measured, and whether anything is: most pairs are told apart by these alone. */
+  plainDetails: string;
+  measured: boolean;
   lookKey: string;
 }
 
 function forMatching(o: DrawnObject): MatchObject {
   const matchText = norm(o.text), matchDetails = JSON.stringify(o.details ?? {});
   // (what is measured is left out: it is never quite the same in a copy)
-  const look = Object.entries(o.details ?? {}).filter(([k]) => !MEASURED.has(k));
-  return { ...o, matchText, matchDetails, lookKey: JSON.stringify([o.kind, matchText, look, o.parts]) };
+  const all = Object.entries(o.details ?? {}), look = all.filter(([k]) => !MEASURED.has(k)), measured = look.length < all.length;
+  return { ...o, matchText, matchDetails, plainDetails: measured ? JSON.stringify(Object.fromEntries(look)) : matchDetails, measured, lookKey: JSON.stringify([o.kind, matchText, look, o.parts]) };
 }
+
+/** Whether any detail of two objects of one kind differs (changedDetails, without listing them). */
+const detailsDiffer = (o: MatchObject, p: MatchObject, tolerance: number): boolean => o.matchDetails !== p.matchDetails
+  && (o.plainDetails !== p.plainDetails || ((o.measured || p.measured) && [...MEASURED].some((k) => !sameDetail(k, o, p, tolerance))));
 
 /** How many ways two objects of one kind differ apart from where they are. */
 function unlike(o: MatchObject, p: MatchObject, tolerance: number): number {
   let n = 0;
   if (o.matchText !== p.matchText) n++;
-  if (changedDetails(o, p, tolerance).length) n++;
+  if (detailsDiffer(o, p, tolerance)) n++;
   if (o.parts !== p.parts) n++;
   const a = sizeOf(o.box), b = sizeOf(p.box);
   if (Math.abs(a.w - b.w) > tolerance || Math.abs(a.h - b.h) > tolerance) n++;
