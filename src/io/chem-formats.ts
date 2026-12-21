@@ -898,14 +898,22 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[], bonded = f
  * the label reader gives the same graph for each copy of one label (its reading is cached), so a
  * file with thousands of the same abbreviation works them out once, not once per copy. The graphs
  * are never changed once read, and a graph made for one comparison (with its coordination bonds
- * taken off) is simply not met again.
+ * taken off) is simply not met again. All are let go once they hold MAX_FORM_BONDS bonds in all, so
+ * a session of files with many large aromatic labels doesn't keep them.
  */
-const FORMS = new WeakMap<MiniGraph, Map<number | undefined, ReturnType<typeof kekuleForms>>>();
+let FORMS = new WeakMap<MiniGraph, Map<number | undefined, ReturnType<typeof kekuleForms>>>();
+let formBonds = 0;
+const MAX_FORM_BONDS = 50_000;
 function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<typeof kekuleForms> {
+  const kept = FORMS.get(g)?.get(attachment);
+  if (kept) return kept;
+  const forms = kekuleForms(g, attachment);
+  const size = forms.length * g.bonds.length;
+  if (formBonds + size > MAX_FORM_BONDS) { FORMS = new WeakMap(); formBonds = 0; }
+  formBonds += size;
   let byAt = FORMS.get(g);
   if (!byAt) FORMS.set(g, byAt = new Map());
-  let forms = byAt.get(attachment);
-  if (!forms) byAt.set(attachment, forms = kekuleForms(g, attachment));
+  byAt.set(attachment, forms);
   return forms;
 }
 

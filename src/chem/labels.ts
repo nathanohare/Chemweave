@@ -4,7 +4,7 @@
 import { passParam, type Rect } from '../geom';
 import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
+import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -413,15 +413,17 @@ export function tokenize(label: string): Token[] {
       }
       const chainIn = open >= 0 && out[open + 1]?.kind === 'el' && ['C', 'Si'].includes(out[open + 1].text);
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
+      // (alone in brackets of its own, (PtBu3) or [NiPr2], as isMetalLabel reads it: startsAsGroup)
+      const bracketed = /^[([]$/.test(out[out.length - 1]?.text ?? '') && BRACKETED_GROUP.test(rest);
       const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
-        || ((before?.text === '(' || before?.text === '[') && /^Pt-?Bu\d?[)\]]/.test(rest));
+        || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
       // atom: CONiPr2 or SO2NiPr2, an amide or sulfonamide; review of PR #1074)
       // (and inside a label, CH2NiPr2 or SiMe2NiPr2: never nickel with praseodymium)
       // (but after a metal or a ligand's bracket, L2NiBu2 or (PPh3)2NiPr2, it stays nickel)
-      // (and in brackets of its own, [NiPr2] or Pd(NiPr2)2, as isMetalLabel reads it too)
-      const aminoN = /^N(?:iPr|iBu)(?![a-z])/.test(rest) && (i === 0 || afterMain || /^(?:C|H|O|S|N|P|Li|Na|K|\(|\[)$/.test(out[out.length - 1]?.text ?? ''));
+      // (and alone in brackets of its own, [NiPr2] or Pd(NiPr2)2, but not [NiBu2(PPh3)2], nickel)
+      const aminoN = /^N(?:iPr|iBu)(?![a-z])/.test(rest) && (i === 0 || afterMain || bracketed || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
       if (two.length === 2 && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
         tok = { kind: 'el', text: two, count: 1, charge: '' };
         i += 2;
@@ -594,40 +596,18 @@ export function styleLabel(label: string, marks?: LabelMarks, look: AlkylLook = 
 }
 
 /**
- * A label's group as text that doesn't depend on the order its atoms were read in, nor on whether a
- * ring was written aromatic or with alternating bonds (Ph, C1=CC=CC=C1): the atom that joins the
- * structure, then each atom by element, charge, written hydrogens, mass, bonds and π bonds, each
- * bond by its two atoms.
- */
-function readingKey(g: MiniGraph): string {
-  // (π bonds counted on a Kekulé form, so a fused ring written aromatic, as naphthyl's c12ccccc1cccc2,
-  // reads as it does written with alternating bonds: each ring atom has one double bond in any Kekulé
-  // form, where its three aromatic bonds would round to two)
-  const kek = kekulize(g);
-  const deg = g.atoms.map(() => 0), pi = g.atoms.map(() => 0), used = g.atoms.map(() => 0);
-  for (const b of kek) { deg[b.a]++; deg[b.b]++; pi[b.a] += b.order - 1; pi[b.b] += b.order - 1; used[b.a] += b.order; used[b.b] += b.order; }
-  // (hydrogens written, or else the ones the valence rule gives: CH3 typed and Me's C read alike;
-  // the first atom's bond to the structure counted too)
-  const hs = (i: number) => { const a = g.atoms[i]; return a.hCount ?? (a.dummy ? '?' : implicitHydrogens(a.z, used[i] + (i === 0 ? 1 : 0), a.charge)); };
-  const atom = (i: number) => { const a = g.atoms[i]; return `${a.z}${a.dummy ? '*' : ''}${a.charge}h${hs(i)}i${a.iso ?? 0}d${deg[i]}p${Math.round(pi[i])}`; };
-  const atoms = g.atoms.map((_, i) => atom(i)).sort();
-  const bonds = g.bonds.map((b) => [atom(b.a), atom(b.b)].sort().join('-')).sort();
-  // (with the atom that joins the structure: the same atoms joined by another one are another group)
-  return (g.atoms.length ? atom(0) : '') + '@' + atoms.join(',') + '|' + bonds.join(',');
-}
-
-/**
  * Whether two spellings of a label read as the same group (CO2tBu and CO2t-Bu), so a look may
  * change one into the other. A spelling that the abbreviation table knows only as a name, with
  * no reading of its own (a ligand listed by its paper's spelling), counts as different, as does
- * one that isn't read at all.
+ * one that isn't read at all. Compared as structures (sameGroup), so a meta and a para isomer of
+ * one group stay different, and a ring written aromatic or with alternating bonds is the same.
  */
 function sameReading(a: string, b: string): boolean {
   const k = a + '\u0000' + b;
   let same = SAME_READING.get(k);
   if (same === undefined) {
     const ga = labelGraph(a), gb = labelGraph(b);
-    same = !!ga && !!gb && readingKey(ga) === readingKey(gb);
+    same = !!ga && !!gb && sameGroup(ga, gb);
     // (labels are styled each time they are drawn: the answers are kept, a few hundred at most)
     if (SAME_READING.size > 2000) SAME_READING.clear();
     SAME_READING.set(k, same);
@@ -2555,14 +2535,41 @@ function hydrogensFirst(items: Item[], ext: number): Item[] | null {
   // (its tokens' places are in the text read again, not the label's: left out, so no character of the label finds them)
   // (a charge written after the element, H5C2+, is the formula's, written after its hydrogens once
   // swapped, C2H5+, as text with a charge in its middle, C2+H5, isn't read)
-  const h = items[0] as { tok: Token }, swap: Item[] = el.tok.charge && !h.tok.charge
-    ? [{ tok: { ...el.tok, charge: '' } }, { tok: { ...h.tok, charge: el.tok.charge } }]
-    : [items[1], items[0]];
-  const swapped = withoutPlaces(groupItems(formulaGroups(tokenize([...swap, ...items.slice(2)].map(itemText).join('')))));
+  const swapped = swapFirst(items);
   if (!swapped || (swapped[0] && isH(swapped[0]))) return null;
   const back = ext > 0 ? reversedItems(swapped, ext) : null;
   const read = back === 'unread' ? swapped : back ?? swapped;
   return over(read) ? null : read;
+}
+
+/** The items of a label with its first two elements (H5 and C2) the other way round, a charge on the second put after both, read again as text. */
+function swapFirst(items: Item[]): Item[] | null {
+  const h = items[0] as { tok: Token }, el = items[1] as { tok: Token };
+  const swap: Item[] = el.tok.charge && !h.tok.charge
+    ? [{ tok: { ...el.tok, charge: '' } }, { tok: { ...h.tok, charge: el.tok.charge } }]
+    : [el, h];
+  return withoutPlaces(groupItems(formulaGroups(tokenize([...swap, ...items.slice(2)].map(itemText).join('')))));
+}
+
+/**
+ * A label with no bond that starts with deuteriums or tritiums counted for a chain after them (D5C2,
+ * D5C2+, D6C2): read as the same formula with its chain first, C2D5+ as CD3–CD2⁺ and C2D6 as ethane,
+ * as H5C2+ is as C2H5+. Left unread where they don't fill the chain (D5C2 or D7C3 with no bond to fill
+ * its last place, D5C6, a ring), rather than one on the first atom and the rest bonded to nothing.
+ * Null for any other label.
+ */
+function deuteriumsFirst(items: Item[]): Item[] | 'unread' | null {
+  const [d, el] = items;
+  if (!d || !el || !('tok' in d) || !('tok' in el) || items.some(isBond) || d.tok.kind !== 'el' || !/^[DT]$/.test(d.tok.text) || d.tok.count < 2
+    || el.tok.kind !== 'el' || el.tok.count < 2) return null;
+  const v = lowestValence(elementNumber(el.tok.text) ?? 0);
+  if (v === undefined || v < 2) return null;
+  const full = el.tok.count * (v - 2) + 2;
+  const read = d.tok.count === full || d.tok.count === full - 1 ? swapFirst(items) : null;
+  if (!read) return 'unread';
+  const b = new LabelBuilder(0);
+  b.seq(read);
+  return b.finish() && !b.overValent().length ? read : 'unread';
 }
 
 /** Items with no token placed in the label's text (Token.at), for items read from another text. */
@@ -2632,7 +2639,7 @@ const DONOR_ATOMS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
 const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'NCO', 'NCS', 'NO2', 'N3', 'CN'];
 
 /** Tokens with each formula-like group in FORMULA_GROUPS (written in a longer label) made one abbreviation. */
-function formulaGroups(toks: Token[]): Token[] {
+export function formulaGroups(toks: Token[]): Token[] {
   const out: Token[] = [];
   for (let i = 0; i < toks.length; i++) {
     let done = false;
@@ -2766,6 +2773,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     // (a group 13 metal written after its ligands, Me2Al, Et2AlCl or ClAlEt2, joined by the metal,
     // which takes the bond as an acceptor, as AlEt2Cl is: not by its Cl or an ethyl carbon)
     const rev = items && ext > 0 ? (ateFirst(items) ?? reversedItems(items, ext)) : null;
+    let ds: Item[] | 'unread' | null;
     if (rev === 'unread') items = null;
     else if (rev) {
       const t = rev.map(itemText).join('');
@@ -2774,7 +2782,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
       else items = rev;
     // (a group 13 metal written after its ligands taking a dative bond, ClAlEt2 or EtAlCl2, read from the
     // metal too, the acceptor, as for an ordinary bond; outside review of PR #1318)
-    } else if (items && ext === 0) items = carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? leadingGroupsFirst(items) ?? items;
+    } else if (items && ext === 0 && (ds = deuteriumsFirst(items))) items = ds === 'unread' ? null : ds;
+    else if (items && ext === 0) items = carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? leadingGroupsFirst(items) ?? items;
   }
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];

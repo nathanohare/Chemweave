@@ -295,13 +295,24 @@ export function isMetalLabel(label: string): boolean {
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
  * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers;
- * also with the P or N group in brackets of its own ([NiPr2], (PtBu3)), as the label reader reads
- * them (tokenize).
+ * also with the P or N group in brackets of its own ([NiPr2], (PtBu3), [PtBu3+]), as the label
+ * reader reads them (tokenize), unless a metal is written after it: (PtBu3)2Pd is palladium's
+ * label, its ligands first.
  */
 export function startsAsGroup(label: string): boolean {
   const t = label.trim();
-  return /^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || /^[[(](?:N(?:iPr|iBu)(?![a-z])|Pt-?Bu\d?[)\]])/.test(t);
+  if (/^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t)) return true;
+  const own = /^[[(]/.test(t) ? BRACKETED_GROUP.exec(t.slice(1)) : null;
+  // (the P or N of another such group after it, (NiPr2)2PtBu, is no metal either)
+  return !!own && !(t.slice(1 + own[0].length).replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? [])
+    .some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0));
 }
+
+/**
+ * NiPr2, NiBu2 or PtBu3 alone in its brackets, from after the opening one, with a charge or none:
+ * the amino or phosphine group. With more in the brackets, [NiBu2(PPh3)2], it is the metal.
+ */
+export const BRACKETED_GROUP = /^(?:N(?:iPr|iBu)2?|Pt-?Bu\d?)[+\-−]*[)\]]/;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a

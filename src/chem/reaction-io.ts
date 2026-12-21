@@ -118,7 +118,7 @@ export function cxSmilesLeftOut(extras: string): string[] {
   const unread = [...names].filter((n) => !CX_KNOWN.test(n));
   // (a long name shortened, so a pasted text can't fill the note)
   const shown = (n: string) => n.length > 20 ? `${n.slice(0, 20)}…` : n;
-  if (unread.length) out.push(`fields ${unread.slice(0, 3).map(shown).join(', ')}${unread.length > 3 ? ' and more' : ''}`);
+  if (unread.length) out.push(`${unread.length > 1 ? 'fields' : 'field'} ${unread.slice(0, 3).map(shown).join(', ')}${unread.length > 3 ? ' and more' : ''}`);
   return out;
 }
 
@@ -139,7 +139,8 @@ const CX_KNOWN = /^(?:a|&\d+|o\d+|r|\^\d|C|H|wU|wD|w|c|t|ctu|m|Sg|SgD|SgH|LN|LO|
 export function cxLeftOutNote(text: string): string {
   const cx = cxSmiles(text.trim());
   const out = cx ? cxSmilesLeftOut(cx.extras) : [];
-  return out.length ? `Its CXSMILES ${out.join(', ')} were left out, as a drawing cannot show them, so check that the structure drawn is the one meant.` : '';
+  const one = out.length === 1 && out[0].startsWith('field ');
+  return out.length ? `Its CXSMILES ${out.join(', ')} ${one ? 'was' : 'were'} left out, as a drawing cannot show ${one ? 'it' : 'them'}, so check that the structure drawn is the one meant.` : '';
 }
 
 /**

@@ -8,6 +8,7 @@ vi.mock('../src/chem/labels', async (orig) => {
   return { ...real, kekuleForms: (...a: Parameters<typeof real.kekuleForms>) => { calls.n++; return real.kekuleForms(...a); } };
 });
 
+import { addNicknames, removeNickname } from '../src/chem/labels';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { readMolfile } from '../src/io/chem-formats';
@@ -25,5 +26,25 @@ describe('a file with many copies of one abbreviation', () => {
     const many = count(40);
     expect(many).toBeGreaterThan(0);
     expect(many).toBeLessThanOrEqual(2);
+  });
+  it('lets the structures go once many large ones are kept', () => {
+    // (no source needed: how much is kept) chains of six p-phenylenes, 64 Kekulé structures each,
+    // told apart by their alkyl ends
+    const ring = 'c1ccc(cc1)', names = Array.from({ length: 24 }, (_, k) => `Zq${'abcdefghijklmnopqrstuvwx'[k]}`);
+    addNicknames(Object.fromEntries(names.map((n, k) => [n, ring.repeat(6) + 'C'.repeat(k + 1)])));
+    try {
+      const read = (name: string) => {
+        const d = new Doc();
+        d.edit('Build', () => { const c = d.addAtom(0, 0, 6), p = d.addAtom(0, 30, 6, { label: name }); d.addBond(c.id, p.id, 1); });
+        const mb = toMolfile(d, d.atoms.keys(), '', { files: true }).molblock;
+        calls.n = 0;
+        expect(readMolfile(mb)?.atoms.some((a) => a.sym === name), name).toBe(true);
+        return calls.n;
+      };
+      expect(read(names[0])).toBeGreaterThan(0);
+      expect(read(names[0])).toBe(0);
+      for (const n of names.slice(1)) read(n);
+      expect(read(names[0])).toBeGreaterThan(0);
+    } finally { for (const n of names) removeNickname(n); }
   });
 });
