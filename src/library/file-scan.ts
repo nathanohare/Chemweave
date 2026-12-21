@@ -5,19 +5,29 @@
 
 export class FileScans<K extends object> {
   private newest = new WeakMap<K, number>();
+  private skipped = new WeakSet<K>();
   private n = 0;
 
   /**
    * A scan of `k` starts, as `stamp()` reads now (the file as saved or opened). The answer says
    * whether it may still go ahead: it is the newest scan of `k`, and `stamp()` reads the same. With
    * `asSaved` false (it was changed while its file was being written) it never does: `k` holds more
-   * than the file, and its next save starts another.
+   * than the file, and its next save, AutoSave's too, starts another (owed).
    */
   start(k: K, stamp: () => string, asSaved = true): () => boolean {
     const me = ++this.n;
     this.newest.set(k, me);
-    if (!asSaved) return () => false;
+    if (!asSaved) { this.skipped.add(k); return () => false; }
+    this.skipped.delete(k);
     const was = stamp();
-    return () => this.newest.get(k) === me && stamp() === was;
+    return () => {
+      if (this.newest.get(k) !== me) return false;
+      if (stamp() === was) return true;
+      this.skipped.add(k);
+      return false;
+    };
   }
+
+  /** The last scan of `k` was given up because `k` had changed: its next save makes up for it, whoever asked for that save. */
+  owed(k: K): boolean { return this.skipped.has(k); }
 }

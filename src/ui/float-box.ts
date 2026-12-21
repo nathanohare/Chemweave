@@ -19,7 +19,8 @@ const footWatchers = new Set<() => void>();
 /** The status bar being watched (a new one is watched in its place). */
 let barWatched: HTMLElement | null = null;
 let barWatch: ResizeObserver | null = null;
-const tellFoot = () => { for (const f of [...footWatchers]) f(); };
+/** The room for floating panes may have changed: the window was resized, the status bar came or went, or the top of the room did (modal-guard.ts). */
+export function tellFoot(): void { for (const f of [...footWatchers]) f(); }
 
 /**
  * Call `f` when the foot of the room for floating panes may have moved: the window was resized, or
@@ -53,11 +54,36 @@ export function placeAboveFoot(el: HTMLElement, y: number, least: number): numbe
   return top;
 }
 
-/** Keep a window opened beside the work (`show()`, not a modal one) above the status bar until it closes. Call it once it shows. */
+/** The windows kept above the status bar now, each with what places it again. */
+const keptAbove = new WeakMap<HTMLDialogElement, () => void>();
+
+/**
+ * Keep a window opened beside the work (`show()`, not a modal one) above the status bar until it
+ * closes or is taken off the page. Call it once it shows. Its top is only written when the bar
+ * needs it higher, and given back when there is room again: until then the window stands where its
+ * style sheet (or the person) put it.
+ */
 export function keepAboveFoot(d: HTMLDialogElement, least = 120): void {
-  const keep = () => { if (d.open) placeAboveFoot(d, d.getBoundingClientRect().top, least); };
+  const again = keptAbove.get(d);
+  if (again) { again(); return; }
+  // its top as it was before it was moved up, and as it was moved
+  let up: { from: string; to: string } | null = null;
+  const back = () => { if (up && d.style.top === up.to) d.style.top = up.from; up = null; };
+  const keep = () => {
+    if (!d.open || !d.isConnected) { stop(); return; }
+    back();
+    const foot = windowFoot(), from = d.style.top, y = d.getBoundingClientRect().top;
+    const top = Math.max(0, Math.min(y, foot - least));
+    if (top !== y) { d.style.top = `${top}px`; up = { from, to: d.style.top }; }
+    d.style.maxHeight = `${Math.max(least, foot - top)}px`;
+  };
+  const off = onFootChange(keep);
+  // (the close event comes a moment later: a window shown again by then is kept as before)
+  const closed = () => { if (!d.open) stop(); };
+  const stop = () => { off(); back(); d.removeEventListener('close', closed); keptAbove.delete(d); };
+  d.addEventListener('close', closed);
+  keptAbove.set(d, keep);
   keep();
-  d.addEventListener('close', onFootChange(keep), { once: true });
 }
 
 export class FloatBox {

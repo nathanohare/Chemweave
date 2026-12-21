@@ -161,6 +161,8 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    // (closed, not only taken away, so nothing goes on looking after it)
+    this.findWindow?.close();
     this.findWindow?.remove();
     const o = this.lastFind;
     const d = el('dialog', 'ask sd-find');

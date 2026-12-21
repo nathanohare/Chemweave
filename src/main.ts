@@ -327,7 +327,7 @@ import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type Na
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
-import { WantedRuns } from './chem/wanted-runs';
+import { KeptRuns, WantedRuns } from './chem/wanted-runs';
 import { sampleButane } from './chem/torsion-sample';
 import type { Model3d } from './chem/model3d-build';
 import { withBondRotamers } from './chem/bond-rotamers';
@@ -3111,27 +3111,20 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     if (!sameAtomOrder({ atoms: m.atoms, bonds: [] }, ex.molblock)) throw new Error(mismatch);
     return m;
   };
-  const models = new Map<string, Promise<Model3d>>();
+  const models = new KeptRuns<Model3d>();
   // (the xtb runs still waited for: those of a method or scan left for another are not gone on with)
   const conformerRuns = new WantedRuns(), scanRuns = new WantedRuns();
-  const modelFor = (method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<Model3d> => {
-    let p = models.get(method);
-    if (!p) {
-      const opts = { starts: 120, window: 6, rmsd: 0.3 };
-      p = method === 'mmff'
-        ? model3d.search(ex.molblock, opts, (done, total) => progress(`Searching conformers… ${done} of ${total}`)).then(checked).then((m) => withBondRotamers(m, ex.molblock, fi, bi, (mb, starts, t) => model3d.rotamers(mb, starts, t), progress))
-        // (a failure of the MMFF94s+ search it starts from is marked so: searching with MMFF94s+ instead would only fail again)
-        : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then((m) => {
-          const t = conformerTools(ex.molblock);
-          if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
-          return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), conformerRuns.stopped('xtb'))
-            .then((r) => { if (conformerRuns.stopped('xtb')()) throw new Error('stopped'); return r; });
-        });
-      models.set(method, p);
-      p.catch(() => models.delete(method));
-    }
-    return p;
-  };
+  const modelFor = (method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<Model3d> => models.get(method, () => conformerRuns.run(method), (stopped) => {
+    const opts = { starts: 120, window: 6, rmsd: 0.3 };
+    return method === 'mmff'
+      ? model3d.search(ex.molblock, opts, (done, total) => progress(`Searching conformers… ${done} of ${total}`)).then(checked).then((m) => withBondRotamers(m, ex.molblock, fi, bi, (mb, starts, t) => model3d.rotamers(mb, starts, t), progress))
+      // (a failure of the MMFF94s+ search it starts from is marked so: searching with MMFF94s+ instead would only fail again)
+      : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then((m) => {
+        const t = conformerTools(ex.molblock);
+        if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
+        return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), stopped);
+      });
+  });
   const ends = (rev: boolean) => (rev ? [bi, fi] : [fi, bi]);
   const stereoMap = new Map<number, string>();
   let stereoDone = false;
@@ -3146,7 +3139,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     const raw = stereoMap.get(molIdx) ?? (srcDoc === doc && id !== undefined && id >= 0 ? live.atom(id) ?? undefined : undefined);
     return raw === 'R' || raw === 'S' ? raw : undefined;
   };
-  const scans = new Map<string, Promise<ChartScan>>();
+  const scans = new KeptRuns<ChartScan>();
   return {
     ids, ex, fi, bi, atomRs,
     hasStereo(): boolean {
@@ -3175,34 +3168,28 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const xtb = structuredClone(conformerPrefs.xtb);
       const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}${c.method === 'xtb' ? `|${JSON.stringify(xtb)}` : ''}`;
       scanRuns.want(key);
-      let p = scans.get(key);
-      if (!p) {
-        p = (async () => {
-          const [m] = await Promise.all([modelFor('mmff', progress), stereoReady]);
-          const [f, b] = ends(rev);
-          const xyz0 = m.conformers[0].xyz;
-          const r = await model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`));
-          let points = r.points.map((q) => ({ phi: q.phi, energy: q.energy }));
-          let method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
-          if (c.method === 'xtb') {
-            const run = conformerTools(ex.molblock).xtb;
-            if (!run) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
-            const shapes: Model3d = { ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) };
-            // (once the window is cancelled no further xtb is started: the one running was ended by Stop)
-            const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, scanRuns.stopped(key), (done, total) => progress(`xTB energies: ${done} of ${total}…`));
-            const e0 = Math.min(...es);
-            points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
-            method = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
-          }
-          const profile = fitProfile(points);
-          const view = newmanView(m, xyz0, f, b, { drawn });
-          const centres = newmanCentres(srcDoc, readMolfile(ex.molblock), ex.map, f, b, (mi) => atomRs(mi));
-          return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, ...(centres ? { centres } : {}) };
-        })();
-        scans.set(key, p);
-        p.catch(() => scans.delete(key));
-      }
-      return p;
+      return scans.get(key, () => scanRuns.run(key), async (stopped) => {
+        const [m] = await Promise.all([modelFor('mmff', progress), stereoReady]);
+        const [f, b] = ends(rev);
+        const xyz0 = m.conformers[0].xyz;
+        const r = await model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`));
+        let points = r.points.map((q) => ({ phi: q.phi, energy: q.energy }));
+        let method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
+        if (c.method === 'xtb') {
+          const run = conformerTools(ex.molblock).xtb;
+          if (!run) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
+          const shapes: Model3d = { ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) };
+          // (once the window is cancelled no further xtb is started: the one running was ended by Stop)
+          const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, stopped, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
+          const e0 = Math.min(...es);
+          points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
+          method = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
+        }
+        const profile = fitProfile(points);
+        const view = newmanView(m, xyz0, f, b, { drawn });
+        const centres = newmanCentres(srcDoc, readMolfile(ex.molblock), ex.map, f, b, (mi) => atomRs(mi));
+        return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, ...(centres ? { centres } : {}) };
+      });
     },
     /** Each end named by its group as written from the other end (CH(OH)CH3), once the conformers are in. */
     async names(): Promise<[string, string]> {
@@ -6456,7 +6443,7 @@ const ws: Workspace = new Workspace(doc, {
   },
   drawingLent: (tab) => drawingLent(tab),
   beforeSaveAs: (tab, name) => offerChemdrawToPictures(tab, name),
-  saved: (tab, data, how, was) => { keeper.saved(tab, data, how, was); if (how !== 'autosaved') void noteFileCompounds(tab).catch(() => {}); },
+  saved: (tab, data, how, was) => { keeper.saved(tab, data, how, was); if (how !== 'autosaved' || fileScans.owed(ws.mainOf(tab))) void noteFileCompounds(tab).catch(() => {}); },
   autoSaveFailed: (tab, msg) => keeper.autoSaveFailed(tab, msg),
   written: (tab) => keeper.written(tab),
   canvasEdited: async (name, n) => {
@@ -13332,7 +13319,7 @@ function siSignature(p: SiProjectT): Promise<string> {
   if (!sig) {
     // (each structure's molfile too: a structure redrawn in Chem SI Assistant changes only its structure.mol; read once, when the project is read, so it is what that read saw)
     // (and which files the folder holds, as they are now: a section's text, a table, a spectrum's PDF or a picture changes no JSON read here)
-    const files = import('./si/folder-marks').then((m) => m.folderMarks(p.folder)).catch(() => [String(Math.random())]);
+    const files = import('./si/folder-marks').then((m) => m.folderMarks(p.folder)).catch(() => []);
     sig = Promise.all([files, ...p.compounds.map((c) => p.readStructure(c).catch(() => ''))]).then((mols) => {
       // (each section's own data too, its ID table among them, and what is in it, in order: a renumbered section changes only its section.json)
       const sections = [...p.sections, ...[...p.anchored.values()].flat()].map((x) => [x.id, x.type, x.name, x.data, x.items.map((i) => [i.id, i.kind === 'scheme' ? i.data : null])]);
@@ -16458,7 +16445,8 @@ async function reopenTabsAfterUpdate(): Promise<number | null> {
   const made = r.noTabs ? null : r.made;
   if (r.gaveUp) {
     const where = await keepStore().where().catch(() => 'the app’s data folder');
-    flash(`The tabs open before the update couldn’t be reopened (tried ${MAX_TRIES} times). Their unsaved changes are kept in ${r.aside ? `the folder ${r.aside}` : 'the restart folder'} of ${where}${r.aside && r.asideLeft ? ' (those that couldn’t be read just now stay in the restart folder)' : ''}.${r.damaged ? ` A damaged list of tabs from an earlier restart was set aside with its copies in the folder ${r.damaged}.` : ''}`, 20000);
+    const stray = r.unlisted ? ` Copies of unsaved tabs from an update that stopped partway were set aside in the folder ${r.unlisted}.` : '';
+    flash(`The tabs open before the update couldn’t be reopened (tried ${MAX_TRIES} times). Their unsaved changes are kept in ${r.aside ? `the folder ${r.aside}` : 'the restart folder'} of ${where}${r.aside && r.asideLeft ? ' (those that couldn’t be read just now stay in the restart folder)' : ''}.${r.damaged ? ` A damaged list of tabs from an earlier restart was set aside with its copies in the folder ${r.damaged}.` : ''}${stray}`, 20000);
     return made;
   }
   const notes = [
@@ -16468,6 +16456,7 @@ async function reopenTabsAfterUpdate(): Promise<number | null> {
     r.separate.length ? ` ${r.separate.join(', ')} came back as unsaved ${r.separate.length === 1 ? 'copy' : 'copies'} apart from ${r.separate.length === 1 ? 'its file, which is' : 'their files, which are'} open already or open somewhere else: Save As keeps ${r.separate.length === 1 ? 'it' : 'them'}.` : '',
     r.failed.length ? ` Couldn’t reopen the unsaved changes to ${r.failed.join(', ')}; they are tried again at the next start.` : '',
     r.damaged ? ` A damaged list of tabs from an earlier restart was set aside with its copies in the folder ${r.damaged} of ${await keepStore().where().catch(() => 'the app’s data folder')}.` : '',
+    r.unlisted ? ` Copies of unsaved tabs from an update that stopped partway were set aside in the folder ${r.unlisted} of ${await keepStore().where().catch(() => 'the app’s data folder')}. Copy them out to open them.` : '',
   ].join('');
   // (nothing reopened: the notes alone)
   if (r.opened) flash(`Reopened ${r.opened} tab${r.opened === 1 ? '' : 's'} as ${r.opened === 1 ? 'it was' : 'they were'}${r.note ? '' : ' before the update'}.${notes}`, notes ? 15000 : 5000);

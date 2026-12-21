@@ -225,11 +225,13 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
     // (a ribbon collapsed already drops its buttons down over the work and puts them away again as one is
     // used, Symbol's too: only collapsing it with the drop-down open closes that)
     const folded = () => d.body.classList.contains('ribbon-collapsed');
-    const was = folded();
+    let was = folded();
     // (only changes on a button's ribbon or around it, or a window opening, are looked at)
     cover = new MutationObserver((records) => {
       if (symbols.hidden && spacing.hidden) { cover?.disconnect(); cover = null; return; }
-      if (!was && folded()) { shutPanels(); return; }
+      const now = folded();
+      if (!was && now) { shutPanels(); return; }
+      was = now;
       const mine = [...buttons.values()];
       if (records.some((r) => r.target instanceof HTMLDialogElement || mine.some((b) => r.target.contains(b))) && covered()) shutPanels();
     });

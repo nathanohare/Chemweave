@@ -13,6 +13,7 @@ import { sampleSpectrumData, SpectrumWindow } from '../src/ui/nmr-spectrum';
 import { GuideWindow } from '../src/ui/guide-window';
 import { DiagramPane } from '../src/ui/diagram-pane';
 import { CompareCard } from '../src/ui/doc-compare-card';
+import { setOffScreen } from '../src/ui/modal-guard';
 import { ToolWindow } from '../src/ui/tool-window';
 import { SymbolWindow } from '../src/ui/symbol-window';
 import { PeriodicTable } from '../src/ui/periodic-table';
@@ -51,7 +52,7 @@ function laidOut(el: HTMLElement, w: number, h: number, x = 100, y = 70): void {
 }
 const bottom = (el: HTMLElement) => el.getBoundingClientRect().bottom;
 /** The most of the window its place and limits allow, whatever is in it or however it is sized. */
-const reach = (el: HTMLElement) => parseFloat(el.style.top) + parseFloat(el.style.maxHeight);
+const reach = (el: HTMLElement) => (el.style.top ? parseFloat(el.style.top) : el.getBoundingClientRect().top) + parseFloat(el.style.maxHeight);
 
 const ptr = (type: string, x: number, y: number) => Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }), { pointerId: 1, pointerType: 'mouse' });
 function dragTo(handle: HTMLElement, y: number, on: EventTarget = handle): void {
@@ -132,7 +133,7 @@ describe('the other windows that stay open beside the work', () => {
     let prefs = { provider: 'none', model: '', base: '', localOnly: false, assistant: true, assistantLook: 'window' } as ReturnType<AssistantHost['prefs']>;
     const bar = new AssistantBar({
       prefs: () => prefs, savePrefs: (p) => { prefs = p; }, mode: () => 'drawing', items: async () => [], apply: async () => '', markStep: () => true, undo: () => {},
-      position: () => [], openSettings: async () => {}, area: () => rect(0, 60, 1000, foot() - 60), tab: () => 1,
+      position: () => [], openSettings: async () => {}, area: () => rect(0, 60, 1000, foot() - 60), tab: () => bar,
     } as unknown as AssistantHost);
     laidOut(bar.el, 420, 400);
     await bar.show();
@@ -237,6 +238,50 @@ describe('the other windows that stay open beside the work', () => {
     }
     readMode(true);
     for (const d of all) expect(reach(d), d.className).toBe(window.innerHeight);
+    // (jsdom builds the Knowledge Base's tables slowly on a loaded machine)
+  }, 60_000);
+
+  it('a window stands where its style sheet puts it until the bar needs it higher, and goes back there', () => {
+    const tool = new ToolWindow('Goal Seek');
+    // (its style sheet's place follows the top of the room, --dlg-top)
+    let css = 96;
+    laidOut(tool.d, 400, 2000);
+    tool.d.getBoundingClientRect = () => rect(100, tool.d.style.top ? parseFloat(tool.d.style.top) : css, 400, 300);
+    tool.show();
+    expect(tool.d.style.top).toBe('');
+    css = 140;
+    setOffScreen({ top: 140, right: 0, bottom: 0, left: 0 });
+    expect(tool.d.style.top).toBe('');
+    expect(reach(tool.d)).toBe(foot());
+    const h = window.innerHeight;
+    try {
+      window.innerHeight = 200;
+      window.dispatchEvent(new Event('resize'));
+      expect(parseFloat(tool.d.style.top)).toBeLessThan(css);
+      expect(reach(tool.d)).toBe(foot());
+    } finally { window.innerHeight = h; setOffScreen(null); }
+    window.dispatchEvent(new Event('resize'));
+    expect(tool.d.style.top).toBe('');
+    tool.close();
+  });
+
+  it('is looked after once however often it is shown, and no more once it is taken off the page', () => {
+      const tool = new ToolWindow('Goal Seek');
+      let asked = 0;
+      const box = () => { asked++; return rect(100, 96, 400, 300); };
+      tool.d.getBoundingClientRect = box;
+      tool.show(); tool.show();
+      asked = 0;
+      readMode(true);
+      expect(asked).toBe(1);
+      tool.d.remove();
+      readMode(false);
+      tool.d.getBoundingClientRect = box;
+      document.body.append(tool.d);
+      asked = 0;
+      readMode(true);
+      expect(asked).toBe(0);
+      tool.close();
   });
 });
 

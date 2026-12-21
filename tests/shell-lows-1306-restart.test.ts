@@ -2,14 +2,14 @@
 //
 // Copies in the restart folder that its list doesn't name: an update that stops after copying some
 // unsaved tabs, before its own list is written, leaves them there. The next start deletes only what
-// the list it read names, so those copies stay (coordinators #1306).
+// the list it read names, and sets those copies aside, saying where (coordinators #1306).
 
 import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { memoryStore, type KeepStore } from '../src/keep/store';
-import { keepForRestart, reopenAfterRestart, settleRestart, MAX_TRIES, type RestartHooks } from '../src/keep/restart';
+import { forgetRestart, keepForRestart, reopenAfterRestart, settleRestart, MAX_TRIES, type RestartHooks } from '../src/keep/restart';
 
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -34,10 +34,12 @@ function drawing(atoms: number): Uint8Array {
 }
 
 const names = async (store: KeepStore) => (await store.list('restart')).filter((f) => !f.folder).map((f) => f.name).sort();
+/** The copies set aside in `to` (undefined: none were). */
+const aside = async (store: KeepStore, to: string | undefined) => (to ? (await store.list(to)).map((f) => f.name).sort() : []);
 const list = (tabs: unknown[], more = {}) => bytes(JSON.stringify({ kind: 'restart', made: 1, active: -1, tabs, ...more }));
 
 describe('restart copies the list doesn’t name', () => {
-  it('stay when the app stopped after copying tabs, with only the note about a damaged list written', async () => {
+  it('are set aside when the app stopped after copying tabs, with only the note about a damaged list written', async () => {
     const store = memoryStore();
     await store.put('restart/tabs.json', bytes('{'));
     const a = workspace();
@@ -55,26 +57,68 @@ describe('restart copies the list doesn’t name', () => {
 
     const r = await reopenAfterRestart(workspace().ws, store, hooks);
     expect(r).toMatchObject({ opened: 0, noTabs: true });
-    // the list is done with; the copy it never named is still there
-    expect(await names(store)).toEqual([copy]);
-    expect(await store.get(`restart/${copy}`)).toEqual(data);
+    // the list is done with; the copy it never named is where the result says
+    expect(await names(store)).toEqual([]);
+    expect(await store.get(`${r!.unlisted}/${copy}`)).toEqual(data);
 
-    // the next update writes a whole list of its own, and only then does the old copy go
+    // no later update deletes it, and it is said only once
     expect(await keepForRestart(workspace().ws, store, hooks, 4000)).toEqual([]);
-    expect(await names(store)).toEqual(['tabs.json']);
+    expect((await reopenAfterRestart(workspace().ws, store, hooks))?.unlisted).toBeUndefined();
+    expect(await store.get(`${r!.unlisted}/${copy}`)).toEqual(data);
   });
 
-  it('stay when an earlier list is opened; the copies it names, and a half-written file, go', async () => {
+  it('are set aside when no list was ever written, and that start is no restart', async () => {
+    const store = memoryStore();
+    await store.put('restart/tnew-0.cdxml', drawing(3));
+    const r = await reopenAfterRestart(workspace().ws, store, hooks);
+    expect(r).toMatchObject({ opened: 0, noTabs: true });
+    expect(await aside(store, r!.unlisted)).toEqual(['tnew-0.cdxml']);
+    expect(await reopenAfterRestart(workspace().ws, store, hooks)).toBeNull();
+  });
+
+  it('stay through an update, whether it installs or fails, until a start sets them aside', async () => {
+    for (const fails of [false, true]) {
+      const store = memoryStore();
+      await store.put('restart/tnew-0.cdxml', drawing(3));
+      const a = workspace();
+      a.host.edit('draw', () => { a.host.addAtom(0, 0); });
+      expect(await keepForRestart(a.ws, store, hooks, 3000)).toEqual([]);
+      expect(await names(store)).toHaveLength(3);
+      if (fails) { await forgetRestart(store, 3000); expect(await names(store)).toEqual(['tnew-0.cdxml']); }
+      const r = await reopenAfterRestart(workspace().ws, store, hooks);
+      expect(r?.opened).toBe(fails ? 0 : 1);
+      expect(await aside(store, r!.unlisted)).toEqual(['tnew-0.cdxml']);
+    }
+  });
+
+  it('stay where they are while they, or the list, can’t be read', async () => {
+    const store = memoryStore();
+    await store.put('restart/tnew-0.cdxml', drawing(3));
+    const locked = (key: string): KeepStore => ({ ...store, getChecked: async (k: string) => { if (k === key) throw new Error('busy'); return store.get(k); } } as KeepStore);
+    for (const key of ['restart/tnew-0.cdxml', 'restart/tabs.json']) {
+      expect(await reopenAfterRestart(workspace().ws, locked(key), hooks)).toBeNull();
+      expect(await names(store)).toEqual(['tnew-0.cdxml']);
+    }
+    // (a damaged list may name them: the next update sets it aside with them)
+    await store.put('restart/tabs.json', bytes('{'));
+    expect(await reopenAfterRestart(workspace().ws, store, hooks)).toBeNull();
+    expect(await names(store)).toEqual(['tabs.json', 'tnew-0.cdxml']);
+  });
+
+  it('are set aside when an earlier list is opened; the copies it names, and a half-written file, go', async () => {
     const store = memoryStore();
     await store.put('restart/told-0.cdxml', drawing(2));
     await store.put('restart/tnew-0.cdxml', drawing(3));
     await store.put('restart/.~saving.tnew-1.cdxml', bytes('half'));
     await store.put('restart/tabs.json', list([{ name: 'Example', mode: 'drawing', path: null, copy: 'told-0.cdxml' }]));
-    expect((await reopenAfterRestart(workspace().ws, store, hooks))?.opened).toBe(1);
-    expect(await names(store)).toEqual(['tnew-0.cdxml']);
+    const r = await reopenAfterRestart(workspace().ws, store, hooks);
+    expect(r?.opened).toBe(1);
+    expect(r?.noTabs).toBeUndefined();
+    expect(await names(store)).toEqual([]);
+    expect(await aside(store, r!.unlisted)).toEqual(['tnew-0.cdxml']);
   });
 
-  it('stay when some copies couldn’t be opened and the list is written again for them', async () => {
+  it('are told from copies that couldn’t be opened and stay in the list written again', async () => {
     const store = memoryStore();
     await store.put('restart/told-0.cdxml', drawing(2));
     await store.put('restart/told-1.cdxml', drawing(2));
@@ -82,11 +126,13 @@ describe('restart copies the list doesn’t name', () => {
     const unread: KeepStore = { ...store, get: async (k) => (k === 'restart/told-1.cdxml' ? null : store.get(k)) };
     const tab = (copy: string) => ({ name: copy, mode: 'drawing', path: null, copy });
     await store.put('restart/tabs.json', list([tab('told-0.cdxml'), tab('told-1.cdxml')]));
-    expect((await reopenAfterRestart(workspace().ws, unread, hooks))?.failed).toEqual(['told-1.cdxml']);
-    expect(await names(store)).toEqual(['tabs.json', 'tnew-0.cdxml', 'told-1.cdxml']);
+    const r = await reopenAfterRestart(workspace().ws, unread, hooks);
+    expect(r?.failed).toEqual(['told-1.cdxml']);
+    expect(await names(store)).toEqual(['tabs.json', 'told-1.cdxml']);
+    expect(await aside(store, r!.unlisted)).toEqual(['tnew-0.cdxml']);
   });
 
-  it('stay when the reopened tabs have their recovery copies, and when a list is given up on', async () => {
+  it('stay when the reopened tabs have their recovery copies, and are set aside when a list is given up on', async () => {
     for (const how of ['settle', 'part', 'give up'] as const) {
       const store = memoryStore();
       await store.put('restart/told-0.cdxml', drawing(2));
@@ -95,8 +141,15 @@ describe('restart copies the list doesn’t name', () => {
       const tab = (copy: string, more = {}) => ({ name: 'Example', mode: 'drawing', path: null, copy, ...more });
       const tabs = [tab('told-0.cdxml', { unsecured: true }), tab('told-1.cdxml', how === 'part' ? {} : { unsecured: true })];
       await store.put('restart/tabs.json', list(tabs, how === 'give up' ? { tries: MAX_TRIES } : {}));
-      if (how === 'give up') expect((await reopenAfterRestart(workspace().ws, store, hooks))?.gaveUp).toBe(true);
-      else await settleRestart(store);
+      if (how === 'give up') {
+        const r = await reopenAfterRestart(workspace().ws, store, hooks);
+        expect(r?.gaveUp).toBe(true);
+        expect(r?.unlisted).not.toBe(r?.aside);
+        expect(await aside(store, r!.unlisted)).toEqual(['tnew-0.cdxml']);
+        expect(await names(store)).toEqual([]);
+        continue;
+      }
+      await settleRestart(store);
       expect(await names(store), how).toEqual(how === 'part' ? ['tabs.json', 'tnew-0.cdxml', 'told-1.cdxml'] : ['tnew-0.cdxml']);
     }
   });

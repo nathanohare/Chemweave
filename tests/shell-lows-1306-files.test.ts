@@ -44,8 +44,54 @@ describe('A document linked to an SI project ▸ what counts as a change to the 
       expect(now, path).not.toBe(was);
       was = now;
     }
-    for (const path of ['trash/x/entry.json', 'build/out.pdf', '.lock']) put(path, 'x');
+    // (one changed to another of the same size, in a folder that doesn't know when)
+    put('sections/s1_text/content.txt', 'Something shorter');
+    expect(await marks()).not.toBe(was);
+    was = await marks();
+    for (const path of ['trash/x/entry.json', 'build/out.pdf', 'Build/out.pdf', '.lock', 'sections/s1_a/compounds/c1_x/private/raw/fid', 'sections/s1_a/compounds/c1_x/Private/fid']) put(path, 'x');
     expect(await marks()).toBe(was);
+    // (a folder named private that isn't a compound's is the project's own)
+    put('sections/private/content.txt', 'x');
+    expect(await marks()).not.toBe(was);
+  });
+
+  it('a folder that can’t be listed reads the same each time, and the others are still seen', async () => {
+    const { folderMarks } = await fresh<typeof import('../src/si/folder-marks')>('../src/si/folder-marks');
+    const f = new MemoryFolder('Example');
+    for (const path of ['sections/a/content.txt', 'sections/b/content.txt']) f.files.set(path, new TextEncoder().encode('x'));
+    const list = f.entries.bind(f);
+    f.entries = async (rel, o) => { if (rel === 'sections/a') throw new Error('offline'); return list(rel, o); };
+    const was = await folderMarks(f);
+    expect(was).toHaveLength(2);
+    expect(await folderMarks(f)).toEqual(was);
+    f.files.set('sections/b/content.txt', new TextEncoder().encode('changed'));
+    expect(await folderMarks(f)).not.toEqual(was);
+  });
+
+  it('a project of 300 compounds with raw data takes one listing for each folder printed from, eight at a time', async () => {
+    const { folderMarks } = await fresh<typeof import('../src/si/folder-marks')>('../src/si/folder-marks');
+    // (a folder on disk: it says when each file last changed, so no file is read)
+    const dir = (...names: string[]) => names.map((name) => ({ name, folder: true }));
+    const file = (name: string) => ({ name, folder: false, size: 10, modified: 1 });
+    let calls = 0, now = 0, most = 0;
+    const folder = {
+      entries: async (rel: string) => {
+        calls++; most = Math.max(most, ++now);
+        await tick();
+        now--;
+        const depth = rel ? rel.split('/').length : 0;
+        if (!depth) return dir('sections');
+        if (depth === 1) return dir('s1_x');
+        if (depth === 2) return dir('compounds');
+        if (depth === 3) return dir(...Array.from({ length: 300 }, (_, i) => `c${i}`));
+        if (depth === 4) return [...dir('spectra', 'private'), file('compound.json')];
+        return rel.endsWith('/spectra') ? [file('1h.pdf')] : dir('raw');
+      },
+      readBytes: async () => { throw new Error('nothing is read'); },
+    } as unknown as MemoryFolder;
+    expect(await folderMarks(folder)).toHaveLength(600);
+    expect(calls).toBe(4 + 300 * 2);
+    expect(most).toBe(8);
   });
 });
 
@@ -87,7 +133,7 @@ describe('Newman Projection ▸ xtb runs for a method left for another', () => {
     const shapes = { atoms: [{ z: 1 }, { z: 1 }], bonds: [], conformers: [1, 2, 3].map(() => ({ xyz: [0, 0, 0, 0.74, 0, 0], energy: 0 })) } as never;
     const runs = new WantedRuns();
     let ran = 0;
-    const energies = (at: (n: number) => void) => xtbScanEnergies(shapes, ['a', 'b', 'c'], { exe: 'xtb', solvent: '' } as never, async () => { at(++ran); return { xyz: '', energy: -1 }; }, runs.stopped('xtb'));
+    const energies = (at: (n: number) => void) => xtbScanEnergies(shapes, ['a', 'b', 'c'], { exe: 'xtb', solvent: '' } as never, async () => { at(++ran); return { xyz: '', energy: -1 }; }, runs.run('xtb').stopped);
     runs.want('xtb');
     await expect(energies(() => runs.want('mmff'))).rejects.toThrow('stopped');
     expect(ran).toBe(1);
@@ -97,6 +143,38 @@ describe('Newman Projection ▸ xtb runs for a method left for another', () => {
     ran = 0;
     await expect(energies(() => runs.end())).rejects.toThrow('stopped');
     expect(ran).toBe(1);
+  });
+
+  it('left partway and chosen again: the part worked out is never kept as the whole', async () => {
+    const { KeptRuns, WantedRuns } = await fresh<typeof import('../src/chem/wanted-runs')>('../src/chem/wanted-runs');
+    const { refineWithXtb } = await import('../src/chem/xtb');
+    // dihydrogen, three conformers
+    const m = { atoms: [{ z: 1, charge: 0 }, { z: 1, charge: 0 }], bonds: [], conformers: [1, 2, 3].map(() => ({ xyz: [0, 0, 0, 0.74, 0, 0], energy: 0 })) } as never;
+    const runs = new WantedRuns(), kept = new KeptRuns<{ conformers: unknown[] }>();
+    let ran = 0, at = (_n: number) => {}, held = () => {};
+    const list = () => {
+      runs.want('xtb');
+      return kept.get('xtb', () => runs.run('xtb'), async (stopped) => {
+        const got = await refineWithXtb(m, { exe: 'xtb', solvent: '', opt: false, count: 3 }, async () => { at(++ran); return { xyz: '', energy: -1 }; }, undefined, stopped);
+        // (as the module that compares the shapes is awaited, the choice can be gone back to)
+        await new Promise<void>((ok) => { held = ok; });
+        return got;
+      });
+    };
+    at = (n) => { if (n === 1) runs.want('mmff'); };
+    const first = list().then(() => 'kept', (e: Error) => e.message);
+    await tick();
+    expect(ran).toBe(1);
+    const letFirst = held;
+    const again = list();
+    letFirst();
+    expect(await first).toBe('stopped');
+    await tick();
+    held();
+    expect((await again).conformers).toHaveLength(3);
+    // whole, it is kept, whatever is chosen meanwhile
+    runs.want('mmff');
+    expect(list()).toBe(again);
   });
 });
 

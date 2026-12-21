@@ -75,10 +75,10 @@ export class AssistantBar {
   private looks: HTMLSpanElement;
   private head: HTMLDivElement;
   private items: SendItem[] = [];
-  /** What the person switched on or off (either way), kept while the bar is open between questions. */
-  private choice = new Map<SendItem['id'], boolean>();
-  /** The tab those choices are about. */
-  private choiceTab: unknown = null;
+  /** What the person switched on or off (either way) in each tab, kept between questions. */
+  private choices = new WeakMap<object, Map<SendItem['id'], boolean>>();
+  /** The tab the list was read for. */
+  private itemsTab: object | null = null;
   /** Counts the readings of the list, so a slow one never replaces a newer one. */
   private reads = 0;
   /** The bar is opening (its list just read). */
@@ -266,10 +266,9 @@ export class AssistantBar {
     if (p.provider === 'none') this.setup();
     else if (!p.assistant) this.consent(p);
     const read = ++this.reads;
-    const got = (await this.fetchItems()) ?? [];
+    const got = await this.fetchItems();
     if (read !== this.reads) return;
-    this.items = got;
-    this.drawChips();
+    this.listed(got);
   }
 
   /**
@@ -281,21 +280,31 @@ export class AssistantBar {
     const read = ++this.reads;
     const got = await this.fetchItems();
     if (!got || read !== this.reads) return;
-    this.items = got;
-    this.drawChips();
+    this.listed(got);
   }
 
   /**
    * What could be sent now: each item as the page offers it, unless the person turned it on or off.
    * Null when another tab, slide or page came to the front while it was read (what was read is of
-   * the page that was left, so none of it is used).
+   * the page that was left, so none of it is used), 'unread' when the page couldn't be read.
    */
-  private async fetchItems(): Promise<SendItem[] | null> {
-    // (what was left out or added was about the tab in front then)
+  private async fetchItems(): Promise<SendItem[] | null | 'unread'> {
+    // (what was left out or added is about the tab in front, and is kept for it while others are)
     const tab = this.host.tab();
-    if (tab !== this.choiceTab) { this.choiceTab = tab; this.choice.clear(); }
-    const got = await this.host.items().catch(() => []);
-    return got && got.map((i) => ({ ...i, on: this.choice.get(i.id) ?? i.on }));
+    let got: SendItem[] | null;
+    try { got = await this.host.items(); } catch { return 'unread'; }
+    if (!got || this.host.tab() !== tab) return null;
+    const choice = this.choices.get(tab);
+    return got.map((i) => ({ ...i, on: choice?.get(i.id) ?? i.on }));
+  }
+
+  /** Show the list as read just now. One that couldn't be read leaves the last one, when it is of the same tab. */
+  private listed(got: SendItem[] | null | 'unread'): void {
+    const tab = this.host.tab();
+    if (got !== 'unread') this.items = got ?? [];
+    else if (tab !== this.itemsTab) this.items = [];
+    this.itemsTab = tab;
+    this.drawChips();
   }
 
   private drawChips(): void {
@@ -304,9 +313,11 @@ export class AssistantBar {
     for (const it of this.items) {
       const b = button(it.label, () => {
         // (another tab came to the front: the list is still the last one's, so it is read again)
-        if (this.host.tab() !== this.choiceTab) { void this.reread(); return; }
+        if (this.host.tab() !== this.itemsTab) { void this.reread(); return; }
         it.on = !it.on;
-        this.choice.set(it.id, it.on);
+        const tab = this.host.tab();
+        const choice = this.choices.get(tab) ?? new Map<SendItem['id'], boolean>();
+        this.choices.set(tab, choice.set(it.id, it.on));
         this.drawChips();
       }, 'ai-chip' + (it.on ? '' : ' off'), (it.on ? 'Sent with your question. Click to leave it out.' : 'Left out. Click to send it.') + '\n\n' + it.text.slice(0, 600) + (it.text.length > 600 ? '…' : ''));
       b.setAttribute('aria-pressed', String(it.on));
@@ -389,8 +400,12 @@ export class AssistantBar {
       if (convo === this.convo) this.note('Another tab or page came to the front while the question was being prepared, so nothing was sent. Try again.', 'warn');
       return;
     }
-    this.items = got;
-    this.drawChips();
+    this.listed(got);
+    if (got === 'unread') {
+      if (convo === this.convo && !this.input.value) { this.input.value = question; this.fit(); }
+      this.note('What is on the page couldn’t be read, so nothing was sent. Try again.', 'warn');
+      return;
+    }
     const mode = this.host.mode();
     const q = buildQuestion(this.items, question, mode);
     logRequest({ time: Date.now(), service: aiName(p), local: isLocalAddress(aiBase(p)), sent: sendSummary(this.items), text: q.text, images: q.images?.length ?? 0 });

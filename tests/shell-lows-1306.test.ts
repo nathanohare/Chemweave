@@ -221,6 +221,14 @@ describe('Drop-downs whose ribbon goes', () => {
     document.body.classList.remove('rb-peek');
     await tick();
     expect(pops.some((p) => !p.hidden)).toBe(true);
+    // the ribbon kept open with the drop-down open, then collapsed again
+    document.body.classList.remove('ribbon-collapsed');
+    await tick();
+    expect(pops.some((p) => !p.hidden)).toBe(true);
+    document.body.classList.add('ribbon-collapsed');
+    await tick();
+    expect(pops.every((p) => p.hidden)).toBe(true);
+    document.body.classList.remove('ribbon-collapsed');
   });
 });
 
@@ -238,6 +246,25 @@ describe("Compound Library ▸ noting a saved file's compounds", () => {
     // (what the tab holds is not what the file holds, though nothing changes from here on)
     expect(scans.start(tab, () => 'same', false)()).toBe(false);
     expect(scans.start(tab, () => 'same', true)()).toBe(true);
+  });
+
+  it('a scan given up is owed until a save, AutoSave’s too, has the tab as it is', () => {
+    const scans = new FileScans<object>();
+    const tab = {};
+    let edits = 0;
+    const stamp = () => String(edits);
+    scans.start(tab, stamp);
+    expect(scans.owed(tab)).toBe(false);
+    scans.start(tab, stamp, false);
+    expect(scans.owed(tab)).toBe(true);
+    // (AutoSave wrote it whole: this scan makes up for it, unless the tab changes before it is read)
+    const still = scans.start(tab, stamp);
+    expect(scans.owed(tab)).toBe(false);
+    edits++;
+    expect(still()).toBe(false);
+    expect(scans.owed(tab)).toBe(true);
+    expect(scans.start(tab, stamp)()).toBe(true);
+    expect(scans.owed(tab)).toBe(false);
   });
 });
 
@@ -263,6 +290,43 @@ describe('Assistant ▸ the "Will send" list', () => {
     box.focus();
     await tick();
     expect(chips().map((c) => c.textContent)).toEqual(['the structures in the drawing as SMILES']);
+  });
+
+  it('keeps what was left out of a tab while another is in front', async () => {
+    const { now, b, chips, box } = bar();
+    const first = now.tab;
+    const look = async (tab: object) => { box.blur(); now.tab = tab; box.focus(); await tick(); return chips()[0].getAttribute('aria-pressed'); };
+    await b.show();
+    chips()[0].click();
+    expect(await look({})).toBe('true');
+    expect(await look(first)).toBe('false');
+  });
+
+  it('keeps the last list when the page can’t be read, and sends nothing then', async () => {
+    const fetched = vi.fn();
+    vi.stubGlobal('fetch', fetched);
+    try {
+      const { now, b, chips, box } = bar();
+      await b.show();
+      const good = now.items;
+      now.items = { map: () => { throw new Error('unreadable'); } } as never;
+      box.blur(); box.focus();
+      await tick();
+      expect(chips()).toHaveLength(1);
+      box.value = 'What is it?';
+      [...b.el.querySelectorAll('button')].find((x) => x.textContent === 'Send')!.click();
+      await tick();
+      expect(fetched).not.toHaveBeenCalled();
+      expect(box.value).toBe('What is it?');
+      expect(b.el.textContent).toContain('nothing was sent');
+      // (the last list was another tab's: it isn't shown for this one)
+      now.tab = {};
+      await b.show();
+      expect(chips()).toHaveLength(0);
+      now.items = good;
+      await b.show();
+      expect(chips()).toHaveLength(1);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('keeps what was left out for the tab in front when the question is sent', async () => {

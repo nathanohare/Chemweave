@@ -2,28 +2,53 @@
 // to the project knows that something printed from a file of its own (a section's text, a table, a
 // spectrum's PDF, a picture) changed since the project was last read.
 
-import { PROJECT_FILE, TRASH_DIR } from './project';
+import { PRIVATE_DIR, PROJECT_FILE, TRASH_DIR } from './project';
 import { SNAPSHOTS_DIR } from './snapshot';
 import type { SiFolder } from './folder';
 
-/** Folders at the project's top that nothing printed comes from. */
+/** Folders at the project's top that nothing printed comes from, in any letter case (Windows and macOS have Build/ for build/). */
 const APART = new Set(['build', TRASH_DIR, SNAPSHOTS_DIR]);
+/** A compound's stored files (compounds/<id>/private/, at any depth of sections): raw data, never printed, and often many files. */
+const STORED = new RegExp(`(^|/)compounds/[^/]+/${PRIVATE_DIR}$`, 'i');
+/** Folders listed at a time (each is a call to the app). */
+const AT_ONCE = 8;
+
+/** A mark for bytes, for a folder that doesn't know when a file last changed (one in memory): FNV-1a. */
+function markOf(b: Uint8Array): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193);
+  return `#${(h >>> 0).toString(36)}`;
+}
 
 /**
- * One line for each file of the project (hidden ones, and the Trash, snapshots and build folders,
- * apart). project.json isn't among them: it is written for things that change no page, and what it
- * holds is compared by itself. Nor is a link, which is never read through.
+ * One line for each file of the project, sorted (hidden ones, compounds' stored files, and the Trash,
+ * snapshots and build folders apart). project.json isn't among them: it is written for things that
+ * change no page, and what it holds is compared by itself. Nor is a link, which is never read
+ * through. A folder that can't be listed has one line saying so, the same each time, so it alone
+ * never makes the project look changed at every check.
  */
 export async function folderMarks(folder: SiFolder): Promise<string[]> {
   const out: string[] = [];
-  const read = async (rel: string): Promise<void> => {
-    for (const e of await folder.entries(rel)) {
-      if (e.link || (!rel && (APART.has(e.name) || e.name === PROJECT_FILE))) continue;
+  const read = async (rel: string): Promise<string[]> => {
+    const inside: string[] = [];
+    let entries;
+    try { entries = await folder.entries(rel); } catch { out.push(`${rel}/|unread`); return inside; }
+    for (const e of entries) {
+      if (e.link || (!rel && (APART.has(e.name.toLowerCase()) || e.name === PROJECT_FILE))) continue;
       const path = rel ? `${rel}/${e.name}` : e.name;
-      if (e.folder) await read(path);
-      else out.push(`${path}|${e.size ?? ''}|${e.modified ?? ''}`);
+      if (e.folder) { if (!STORED.test(path)) inside.push(path); continue; }
+      const when = e.modified ?? await folder.readBytes(path).then((b) => (b ? markOf(b) : ''), () => 'unread');
+      out.push(`${path}|${e.size ?? ''}|${when}`);
     }
+    return inside;
   };
-  await read('');
-  return out;
+  let next = [''];
+  while (next.length) {
+    const found: string[] = [];
+    for (let i = 0; i < next.length; i += AT_ONCE) {
+      for (const list of await Promise.all(next.slice(i, i + AT_ONCE).map(read))) for (const p of list) found.push(p);
+    }
+    next = found;
+  }
+  return out.sort();
 }
