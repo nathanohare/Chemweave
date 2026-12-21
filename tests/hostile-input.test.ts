@@ -168,7 +168,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/ui/sheet-page-ui.ts#readRanges', 'src/ui/para-rows.ts#parseLength', 'src/design/dsplit.ts#parseIon', 'src/design/mo.ts#parseMarkup',
     'src/design/timescale.ts#parseTaskLine', 'src/design/diagrams.ts#parseOutline', 'src/design/plates.ts#parseMarks', 'src/library/online.ts#parsePmids',
     'src/library/library.ts#parseTags', 'src/kb/tables.ts#parseUserTable', 'src/document/math.ts#parseMath', 'src/deck/outline.ts#parseOutline',
-    'src/cli/engine.ts#parseName', 'src/cli/ops.ts#readStructureText', 'src/io/pdf-fallback.ts#parseRanges',
+    'src/print-job.ts#parsePageRange', 'src/cli/engine.ts#parseName', 'src/cli/ops.ts#readStructureText', 'src/io/pdf-fallback.ts#parseRanges',
   ],
   "fills a 3-D model the app built, from xtb's output for it (a line count that doesn't match is refused)": ['src/chem/xtb.ts#readXyz'],
 };
