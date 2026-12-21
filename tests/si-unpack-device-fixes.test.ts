@@ -219,8 +219,12 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
   it('refuses a project file rather than leave out a file whose "_" spellings are used up', () => {
     const long = 'x'.repeat(250) + '.txt';
     const entries: Record<string, Uint8Array> = { 'project.json': strToU8('{"format_version":1,"title":"Example SI","section_tree":[]}') };
-    // ("a/x…", "a//x…", "a///x…": one file, spelled 400 ways; past 251 "_" the name cut to 255 units stops changing)
+    // ("a/x…", "a//x…", "a///x…": one file, spelled many ways; past 251 "_" the name cut to 255 units
+    // stops changing, and is counted instead; 1,000 names are tried)
     for (let k = 1; k <= 400; k++) entries['a' + '/'.repeat(k) + long] = strToU8(String(k));
+    const opened = unpackToMemory(zipSync(entries), 'Example SI.chemsi');
+    expect(new Set([...opened.files].filter(([path]) => path.startsWith('a/')).map(([, b]) => strFromU8(b))).size).toBe(400);
+    for (let k = 401; k <= 1100; k++) entries['a' + '/'.repeat(k) + long] = strToU8(String(k));
     expect(() => unpackToMemory(zipSync(entries), 'Example SI.chemsi')).toThrow(/no name was left for its file/);
   });
 

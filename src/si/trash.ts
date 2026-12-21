@@ -13,7 +13,7 @@
 // files, unfinished deletions), saying so; nothing is ever deleted except by Empty Trash.
 
 import { parsePyJson, dumpPyJson } from './pyjson';
-import { newId, safeFilename } from './ids';
+import { newFilename, newId, safeFilename } from './ids';
 import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
 import { isAppFile } from './folder';
 import { editorData, findStep, START, syncChildren } from './scheme-edit';
@@ -45,6 +45,14 @@ const indexOf = (info: Json, key = 'original_index'): number | null => {
   const n = Number(info[key]);
   return info[key] !== null && info[key] !== '' && Number.isInteger(n) ? n : null;
 };
+/** A file name's extension, with its dot ('' for none, and for a name that only starts with one). */
+const extOf = (name: string): string => { const dot = name.lastIndexOf('.'); return dot > 0 ? name.slice(dot) : ''; };
+/** `name`, or when a file or folder in `dir` has it, `name` with " (2)" and so on, cut to a length every disk can hold (`others`: as newFilename). */
+async function freeName(p: SiProject, dir: string, name: string, others: readonly string[] = []): Promise<string> {
+  let pick = name;
+  for (let n = 2; await p.folder.exists(join(dir, pick)); n++) { const { stem, ext } = newFilename(name, n, others); pick = stem + ext; }
+  return pick;
+}
 /** Files in a Trash entry that belong to Chemweave or the system, not leftovers to keep. */
 const trashIgnored = (name: string): boolean => name === 'entry.json' || name.startsWith('.restored-') || isAppFile(name);
 
@@ -274,10 +282,7 @@ const RESTORE: Record<string, Restore> = {
     }
     if (key === 'hrms_reports') {
       // an HRMS report file (§13n.3): back into hrms/ and onto the HRMS field's list (Found is filled again when the page opens)
-      let pick = item;
-      const dot = item.lastIndexOf('.');
-      const stem = dot > 0 ? item.slice(0, dot) : item, ext = dot > 0 ? item.slice(dot) : '';
-      for (let n = 2; await p.folder.exists(join(c.folder, 'hrms', pick)); n++) pick = `${stem} (${n})${ext}`;
+      const pick = await freeName(p, join(c.folder, 'hrms'), item);
       await p.folder.move(join(folder, item), join(c.folder, 'hrms', pick));
       const value = p.hrmsValue(c);
       const list = Array.isArray(value.reports) ? (value.reports as Json[]) : (value.reports = []) as Json[];
@@ -290,10 +295,7 @@ const RESTORE: Record<string, Restore> = {
     }
     if (key === 'private_files') {
       // a stored file or folder: back into private/ and onto the field's list, with its note
-      let pick = item;
-      const dot = item.lastIndexOf('.');
-      const stem = dot > 0 ? item.slice(0, dot) : item, ext = dot > 0 ? item.slice(dot) : '';
-      for (let n = 2; await p.folder.exists(join(c.folder, PRIVATE_DIR, pick)); n++) pick = `${stem} (${n})${ext}`;
+      const pick = await freeName(p, join(c.folder, PRIVATE_DIR), item);
       await p.folder.move(join(folder, item), join(c.folder, PRIVATE_DIR, pick));
       const values = valuesOf(c);
       const back = !fieldKeys(c).includes('private_files');
@@ -310,21 +312,18 @@ const RESTORE: Record<string, Restore> = {
     if (!def || !def.subdir) throw new SiProjectError(`Files for this field cannot be restored here. The file remains in the Trash folder (${folder}) and can be moved back manually.`);
     const values = valuesOf(c);
     const list = Array.isArray(values[key]) ? (values[key] as Json[]) : (values[key] = []) as Json[];
-    let pick = item;
-    const dot = item.lastIndexOf('.');
-    const stem = dot > 0 ? item.slice(0, dot) : item, ext = dot > 0 ? item.slice(dot) : '';
-    for (let n = 2; await p.folder.exists(join(c.folder, def.subdir, pick)); n++) pick = `${stem} (${n})${ext}`;
+    const companions = names(e.info, 'companions');
+    const pick = await freeName(p, join(c.folder, def.subdir), item, companions.map(extOf));
     await p.folder.move(join(folder, item), join(c.folder, def.subdir, pick));
-    const newStem = pick.slice(0, pick.length - ext.length);
+    const newStem = pick.slice(0, pick.length - extOf(item).length);
     // the companions (the original a spectrum was converted from) beside it, each under a name no
     // file there has; the entry's "original" follows its new name
     const renamed = new Map<string, string>();
     const stuck: string[] = [];
-    for (const other of names(e.info, 'companions')) {
+    for (const other of companions) {
       if (!(await p.folder.exists(join(folder, other)))) continue;
-      const oe = other.slice(other.lastIndexOf('.'));
-      let to = newStem + oe;
-      for (let n = 2; await p.folder.exists(join(c.folder, def.subdir, to)); n++) to = `${newStem} (${n})${oe}`;
+      const beside = newFilename(newStem + extOf(other));
+      const to = await freeName(p, join(c.folder, def.subdir), beside.stem + beside.ext);
       try {
         await p.folder.move(join(folder, other), join(c.folder, def.subdir, to));
         renamed.set(other, to);
@@ -336,7 +335,7 @@ const RESTORE: Record<string, Restore> = {
     if (typeof kept.original === 'string' && kept.original) {
       const was = kept.original;
       if (renamed.has(was)) kept.original = renamed.get(was)!;
-      else if (names(e.info, 'companions').includes(was)) delete kept.original;   // (not put back beside it)
+      else if (companions.includes(was)) delete kept.original;   // (not put back beside it)
     }
     list.push({ ...kept, file: pick });
     const back = !fieldKeys(c).includes(def.key);
@@ -347,10 +346,7 @@ const RESTORE: Record<string, Restore> = {
 
   async manuscript_file(p, _e, folder, item) {
     // a file of the manuscript check: back into manuscript/ (a name now taken gets " (2)")
-    const dot = item.lastIndexOf('.');
-    const stem = dot > 0 ? item.slice(0, dot) : item, ext = dot > 0 ? item.slice(dot) : '';
-    let pick = item;
-    for (let n = 2; await p.folder.exists(join('manuscript', pick)); n++) pick = `${stem} (${n})${ext}`;
+    const pick = await freeName(p, 'manuscript', item);
     await p.folder.move(join(folder, item), join('manuscript', pick));
     return `Restored ${pick} to the manuscript check.`;
   },

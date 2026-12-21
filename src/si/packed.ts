@@ -10,7 +10,7 @@
 // changes can be recovered (`source.json` beside it says which file it came from).
 
 import { isSnapshotDocx } from './snapshot-docx';
-import { fitName, windowsSafeName } from './ids';
+import { fitName, splitRename, windowsSafeName } from './ids';
 import type { FolderEntry, SiFolder } from './folder';
 
 /** The extension of an SI project file. */
@@ -106,41 +106,60 @@ export function counterOf(folder: SiFolder): ChangeCounter | null {
   return null;
 }
 
-/** What was renamed, a renamed folder said once ("NUL/ → _NUL/ (12 files)") and not again for each file in it whose own name was kept. */
-function byFolder(renamed: readonly string[]): string[] {
-  const files = new Map<string, number>();
+/** A folder or file renamed as a project opened: what the note shows, its own name before and after, and how many files are in it. */
+interface RenamedItem { folder: boolean; shown: string; was: string; now: string; files: number }
+
+/** What was renamed, a renamed folder once, with its files counted, and not again for each file in it whose own name was kept. */
+function renamedItems(renamed: readonly string[]): RenamedItem[] {
+  const folders = new Map<string, RenamedItem>();
+  const out = new Set<RenamedItem>();
   for (const r of renamed) {
-    const cut = r.indexOf(' → ');
-    const from = r.slice(0, cut).split('/'), to = r.slice(cut + 3).split('/');
-    let same = 0;
-    if (cut >= 0 && from.length === to.length) while (same < from.length - 1 && from[from.length - 1 - same] === to[to.length - 1 - same]) same++;
-    const key = same ? `${from.slice(0, -same).join('/')}/ → ${to.slice(0, -same).join('/')}/` : r;
-    // (an empty folder's own note, "AUX/ → _AUX/", counts no file)
-    files.set(key, (files.get(key) ?? 0) + (same && !r.endsWith('/') ? 1 : 0));
+    const paths = splitRename(r);
+    // (an empty folder's own note: "AUX/ → _AUX/")
+    const empty = !!paths && paths[0].endsWith('/') && paths[1].endsWith('/');
+    const from = (paths?.[0] ?? r).replace(/\/$/, '').split('/'), to = (paths?.[1] ?? r).replace(/\/$/, '').split('/');
+    const last = from.length - 1;
+    if (!paths || from.length !== to.length) { out.add({ folder: false, shown: r, was: from[last], now: to[to.length - 1], files: 0 }); continue; }
+    let deepest: RenamedItem | null = null;
+    for (let d = 0; d < (empty ? from.length : last); d++) {
+      if (from[d] === to[d]) continue;
+      const shown = `${from.slice(0, d + 1).join('/')}/ → ${to.slice(0, d + 1).join('/')}/`;
+      const f = folders.get(shown) ?? { folder: true, shown, was: from[d], now: to[d], files: 0 };
+      folders.set(shown, f);
+      if (!empty) f.files++;
+      deepest = f;
+    }
+    if (!empty && from[last] !== to[last]) out.add({ folder: false, shown: r, was: from[last], now: to[last], files: 0 });
+    else if (deepest) out.add(deepest);
   }
-  return [...files].map(([k, n]) => (n > 1 ? `${k} (${n} files)` : k));
+  return [...out];
 }
 
-/** The note for files renamed as an SI project was opened (Windows-unsafe names, or names shared with another file or folder). */
+/** The note for files and folders renamed as an SI project was opened (Windows-unsafe names, or names shared with another file or folder). */
 export function renamedNote(renamed: readonly string[]): string {
-  const one = renamed.length === 1;
-  const list = byFolder(renamed);
+  const items = renamedItems(renamed);
+  const one = items.length === 1;
+  const list = items.map((x) => (x.files > 1 ? `${x.shown} (${x.files} files)` : x.shown));
   const shown = list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
+  const bytes = (s: string): number => new TextEncoder().encode(s).length;
   let unsafe = 0, long = 0;
-  for (const r of renamed) {
-    const cut = r.indexOf(' → ');
-    const oldPath = cut >= 0 ? r.slice(0, cut) : r;
+  for (const { was, now } of items) {
     // (a name too long for Windows, cut to fit, is one Windows can't use too)
-    if (oldPath.split('/').some((part) => part !== '' && fitName(windowsSafeName(part)) !== part)) unsafe++;
-    // (one Windows can use, in letters of several bytes each: Linux holds 255 bytes, si_file.rs fit_disk)
-    else if (oldPath.split('/').some((part) => new TextEncoder().encode(part).length > 255)) long++;
+    if (fitName(windowsSafeName(was)) !== was) unsafe++;
+    // (one Windows can use, in letters of several bytes each, cut for this computer's disk: si_file.rs
+    // fit_disk; one still that long after it was renamed was not cut, so it was renamed for another reason)
+    else if (bytes(was) > 255 && bytes(now) <= 255) long++;
   }
-  const reason = unsafe === renamed.length
-    ? `${one ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} Windows can't use`
-    : long === renamed.length ? `${one ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} too long for this computer`
+  const count = (n: number, what: string): string[] => (n ? [n === 1 ? `a ${what}` : `${n} ${what}s`] : []);
+  const folders = items.filter((x) => x.folder).length;
+  const what = [...count(folders, 'folder'), ...count(items.length - folders, 'file')].join(' and ');
+  const subject = `${what.charAt(0).toUpperCase()}${what.slice(1)} in this project`;
+  const names = one ? 'has a name' : 'have names';
+  const reason = unsafe === items.length ? `${subject} ${names} Windows can't use`
+    : long === items.length ? `${subject} ${names} too long for this computer`
     : unsafe + long === 0
-      ? `${one ? 'A file in this project shares a name with another file or folder' : `${renamed.length} files in this project share names with other files or folders`} in the project file`
-      : `${renamed.length} files in this project have names that could not be kept as they were (names Windows can't use${long ? ', names too long for this computer,' : ','} or names shared with another file or folder)`;
+      ? `${subject} ${one ? 'shares a name' : 'share names'} with ${one ? 'another file or folder' : 'other files or folders'} in the project file`
+      : `${subject} have names that could not be kept as they were (names Windows can't use${long ? ', names too long for this computer,' : ','} or names shared with another file or folder)`;
   return `${reason}, so ${one ? 'it was' : 'they were'} renamed: ${shown}. Anything in the project that names ${one ? 'it' : 'them'} by the old name won't find ${one ? 'it' : 'them'}, and saving keeps the new ${one ? 'name' : 'names'}.`;
 }
 

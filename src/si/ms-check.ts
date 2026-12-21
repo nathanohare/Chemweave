@@ -153,7 +153,10 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
   let base = safeName(name);
   if (damagedCopy(base)) base = base.replace(/^dismissed\./i, 'dismissed_');
   const named = (n: number): string => { const { stem, ext } = newFilename(base, n); return stem + ext; };
-  let pick = named(1);
+  // (a file already there under its whole name, longer than a new file's is made, is the one replaced)
+  const whole = replace && !OWN_FILES.includes(base) && (await p.folder.exists(join(MANUSCRIPT_DIR, base)).catch(() => false));
+  const first = whole ? base : named(1);
+  let pick = first;
   let trashed: string | null = null;
   if (replace && !OWN_FILES.includes(pick) && (await p.folder.exists(join(MANUSCRIPT_DIR, pick)))) {
     // (the new one is written first, under a hidden name the check never reads: when it can't be,
@@ -179,7 +182,7 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
     await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
   } catch (e) {
     // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
-    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, named(1))).catch(() => false);
+    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, first)).catch(() => false);
     throw e;
   }
   return pick;

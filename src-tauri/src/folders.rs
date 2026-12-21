@@ -35,33 +35,45 @@ struct Walk<'a> {
     max_depth: usize,
     seen: usize,
     out: Vec<serde_json::Value>,
-    /// False once something was left out (too many files or entries, folders below the depth limit, a folder or entry that could not be read, or one with a Windows device's name).
-    complete: bool,
+    /// Why something was left out, each cause once (empty: the list is whole): "files" and "entries" (too
+    /// many), "depth" (folders below the depth limit), "unreadable", "device" (a Windows device's name).
+    left_out: Vec<&'static str>,
     skip_devices: bool,
 }
 
 impl<'a> Walk<'a> {
     fn new(extensions: &'a [String], sub: bool) -> Self {
-        Walk { extensions, sub, max_files: MAX_FILES, max_seen: MAX_SEEN, max_depth: MAX_DEPTH, seen: 0, out: Vec::new(), complete: true, skip_devices: cfg!(windows) }
+        Walk { extensions, sub, max_files: MAX_FILES, max_seen: MAX_SEEN, max_depth: MAX_DEPTH, seen: 0, out: Vec::new(), left_out: Vec::new(), skip_devices: cfg!(windows) }
+    }
+
+    fn leave_out(&mut self, why: &'static str) {
+        if !self.left_out.contains(&why) {
+            self.left_out.push(why);
+        }
+    }
+
+    #[cfg(test)]
+    fn complete(&self) -> bool {
+        self.left_out.is_empty()
     }
 
     /// List one folder, then (with `sub`) those inside it. False means stop everything (a limit was reached).
     fn run(&mut self, dir: &Path, depth: usize) -> bool {
         let Ok(entries) = std::fs::read_dir(dir) else {
             // a folder that can't be read is left out, so the list is not the whole story
-            self.complete = false;
+            self.leave_out("unreadable");
             return true;
         };
         let mut dirs: Vec<PathBuf> = Vec::new();
         let mut files: Vec<(PathBuf, std::fs::Metadata)> = Vec::new();
         for e in entries {
             let Ok(e) = e else {
-                self.complete = false;
+                self.leave_out("unreadable");
                 continue;
             };
             self.seen += 1;
             if self.seen > self.max_seen {
-                self.complete = false;
+                self.leave_out("entries");
                 return false;
             }
             let name = e.file_name().to_string_lossy().into_owned();
@@ -70,14 +82,14 @@ impl<'a> Walk<'a> {
             }
             // (Windows opens the device, not the file or folder: left out, and the list is not the whole story)
             if self.skip_devices && crate::windows_device_path(&name) {
-                if wanted(&e.path(), self.extensions) || e.file_type().is_ok_and(|t| t.is_dir()) {
-                    self.complete = false;
+                if wanted(&e.path(), self.extensions) || (self.sub && e.file_type().is_ok_and(|t| t.is_dir())) {
+                    self.leave_out("device");
                 }
                 continue;
             }
             // (a link to a folder is not followed, so a folder that holds itself can't loop)
             let Ok(kind) = e.file_type() else {
-                self.complete = false;
+                self.leave_out("unreadable");
                 continue;
             };
             if kind.is_dir() {
@@ -85,14 +97,14 @@ impl<'a> Walk<'a> {
             } else if kind.is_file() && wanted(&e.path(), self.extensions) {
                 match e.metadata() {
                     Ok(meta) => files.push((e.path(), meta)),
-                    Err(_) => self.complete = false,
+                    Err(_) => self.leave_out("unreadable"),
                 }
             }
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
         for (p, meta) in files {
             if self.out.len() >= self.max_files {
-                self.complete = false;
+                self.leave_out("files");
                 return false;
             }
             let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0);
@@ -101,7 +113,7 @@ impl<'a> Walk<'a> {
         if self.sub && !dirs.is_empty() {
             if depth >= self.max_depth {
                 // folders below the limit are not looked into: the list is not the whole story
-                self.complete = false;
+                self.leave_out("depth");
                 return true;
             }
             dirs.sort();
@@ -117,8 +129,7 @@ impl<'a> Walk<'a> {
 
 /// The files in a folder (and, with `sub`, the folders inside it) whose extension is one of
 /// `extensions`, with their sizes and when they were last changed; `complete` is false when
-/// the listing was cut short (more files than the most one listing gives, more entries than it
-/// looks at, or folders deeper than it goes).
+/// something was left out, and `leftOut` says why (Walk's left_out).
 #[tauri::command(async)]
 pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<serde_json::Value, String> {
     let dir = PathBuf::from(&path);
@@ -127,7 +138,7 @@ pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<s
     }
     let mut walk = Walk::new(&extensions, sub);
     walk.run(&dir, 0);
-    Ok(serde_json::json!({ "files": walk.out, "complete": walk.complete }))
+    Ok(serde_json::json!({ "files": walk.out, "complete": walk.left_out.is_empty(), "leftOut": walk.left_out }))
 }
 
 /// Make a folder (and those it sits in) if it isn't there.
@@ -552,19 +563,19 @@ mod tests {
         w.max_depth = 3;
         w.run(&root, 0);
         assert_eq!(w.out.len(), 2);
-        assert!(w.complete);
+        assert!(w.complete());
         // one level too shallow: the folder below the limit is skipped, and the list says so
         let mut w = Walk::new(&exts, true);
         w.max_depth = 2;
         w.run(&root, 0);
         assert_eq!(w.out.len(), 1);
-        assert!(!w.complete);
+        assert!(!w.complete());
         // a folder with no folders below the limit is still whole
         let mut w = Walk::new(&exts, true);
         w.max_depth = 0;
         w.run(&deep, 0);
         assert_eq!(w.out.len(), 1);
-        assert!(w.complete);
+        assert!(w.complete());
         // too many entries looked at (none of them wanted): stops, and says so
         let busy = root.join("busy");
         std::fs::create_dir_all(&busy).unwrap();
@@ -574,13 +585,13 @@ mod tests {
         let mut w = Walk::new(&exts, true);
         w.max_seen = 10;
         w.run(&busy, 0);
-        assert!(!w.complete);
+        assert!(!w.complete());
         // too many wanted files: stops, and says so
         let mut w = Walk::new(&exts, true);
         w.max_files = 1;
         w.run(&root, 0);
         assert_eq!(w.out.len(), 1);
-        assert!(!w.complete);
+        assert!(!w.complete());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -593,14 +604,14 @@ mod tests {
         let exts = vec!["cdxml".to_string()];
         let mut w = Walk::new(&exts, true);
         w.run(&root, 0);
-        assert!(w.complete);
+        assert!(w.complete());
         // (a folder that is missing, or is really a file, can't be listed either way)
         let mut w = Walk::new(&exts, true);
         assert!(w.run(&root.join("gone"), 1));
-        assert!(!w.complete);
+        assert!(!w.complete());
         let mut w = Walk::new(&exts, true);
         assert!(w.run(&root.join("top.cdxml"), 1));
-        assert!(!w.complete);
+        assert!(!w.complete());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -798,14 +809,14 @@ mod tests {
         w.run(&root, 0);
         let walked: Vec<String> = w.out.iter().map(|f| Path::new(f["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(walked, vec!["a.txt"]);
-        // (what was left out is said; a device name of a kind not looked for is no gap)
-        assert!(!w.complete);
+        // (what was left out is said; a device name of a kind not looked for, or a folder when the
+        // folders inside aren't looked in, is no gap)
+        assert_eq!(w.left_out, ["device"]);
+        std::fs::remove_file(root.join("aux.txt")).unwrap();
         let mut w = Walk::new(&exts, false);
         w.skip_devices = true;
-        std::fs::remove_file(root.join("aux.txt")).unwrap();
-        std::fs::remove_dir_all(root.join("NUL")).unwrap();
         w.run(&root, 0);
-        assert!(w.complete);
+        assert!(w.complete());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

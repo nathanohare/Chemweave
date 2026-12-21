@@ -442,7 +442,7 @@ import { UiInspector, devToolFor, isTypingTarget, setAppKeys, type DrawingObject
 import { drawingObject, type DrawingKind } from './ui/drawing-object';
 import { AnnotateWindow } from './ui/annotate-window';
 import { StyleCheck } from './ui/style-check';
-import type { FindInFilesWindow, FindInFilesHost, ListedFile } from './ui/find-in-files';
+import type { FindInFilesWindow, FindInFilesHost, Listing } from './ui/find-in-files';
 import { later, madeLater } from './lazy';
 
 // dialogs for slides, design and charts load the first time they open
@@ -9253,7 +9253,7 @@ const folderReaders: FileReaders = {
 const findHost = {
   flash,
   pickFolder: (start) => pickFolder(start),
-  listFolder: (path, extensions, sub) => invoke<{ files: ListedFile[]; complete: boolean }>('list_folder', { path, extensions, sub }),
+  listFolder: (path, extensions, sub) => invoke<Listing>('list_folder', { path, extensions, sub }),
   selected: async () => {
     const got = await selectedForLibrary();
     if (typeof got === 'string') return got;

@@ -144,6 +144,19 @@ describe('the structure box put above a spectrum it fits no blank space on', () 
       ['Reset Per Page', 'Use the Spectra section’s setting'],
       ['Reset Place', 'Put the box back in its automatic position'],
     ]);
+    // (every setting set for this spectrum: each × has a name of its own, in Title Case)
+    spectra[0].pages = { 1: {
+      per_page: 2, orientation: 'landscape', header_line: true, auto_crop: true, spectrum_frame: true, spectrum_frame_width: 1, spectrum_frame_color: '#111111',
+      struct_box: true, struct_place: 'on', corner: 'top-left', struct_scale: 1, auto_shrink: true, auto_min_scale: 0.5, id_size: 9, id_bold: true,
+      caption: true, caption_size: 9, struct_bg: '#ffffff', struct_frame: true, struct_frame_width: 1, struct_frame_color: '#111111',
+    } };
+    delete spectra[0].layout;
+    (page as unknown as { renderSettings(): void }).renderSettings();
+    const names = found().map((x) => x.getAttribute('aria-label')!);
+    expect(names).toHaveLength(21);
+    expect(new Set(names).size).toBe(21);
+    for (const n of names) expect(n).toMatch(/^Reset [A-Z][A-Za-z]*(?:[ -](?:to|and|[A-Z][A-Za-z]*))*$/);
+    expect(names).toEqual(expect.arrayContaining(['Reset Auto-Crop', 'Reset Frame Width', 'Reset Box Frame Width', 'Reset Frame Color', 'Reset Box Frame Color']));
   });
 });
 

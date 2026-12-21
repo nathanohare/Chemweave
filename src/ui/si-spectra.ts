@@ -84,28 +84,28 @@ const same = (a: unknown, b: unknown): boolean => (typeof a === 'number' && type
 
 /** The settings that can be a spectrum's own, with how they are shown. */
 type Kind = 'tick' | 'choice' | 'num' | 'color';
-const SETTINGS: { key: keyof SpectrumLayout; label: string; kind: Kind; group: string; options?: [string, string][]; k?: number; min?: number; max?: number; step?: number; unit?: string; tip: string; when?: keyof SpectrumLayout }[] = [
+const SETTINGS: { key: keyof SpectrumLayout; label: string; kind: Kind; group: string; options?: [string, string][]; k?: number; min?: number; max?: number; step?: number; unit?: string; tip: string; when?: keyof SpectrumLayout; /** Its name on its × ("Reset Frame Width"), where the label alone doesn’t say which setting it is. */ reset?: string }[] = [
   { key: 'per_page', label: 'Per page', kind: 'choice', group: 'Page', options: [['1', '1'], ['2', '2'], ['4', '4']], tip: 'Spectra on its page (a spectrum that needs another number starts a new page).' },
   { key: 'orientation', label: 'Orientation', kind: 'choice', group: 'Page', options: [['portrait', 'Portrait'], ['landscape', 'Landscape']], tip: 'Its page portrait or landscape.' },
   { key: 'header_line', label: 'Header line', kind: 'tick', group: 'Page', tip: 'The line above the spectrum.' },
   { key: 'auto_crop', label: 'Auto-crop', kind: 'tick', group: 'Page', tip: 'Trim the white margins around the spectrum and scale it to fit.' },
   { key: 'spectrum_frame', label: 'Frame', kind: 'tick', group: 'Page', tip: 'Draw a frame around the spectrum.' },
-  { key: 'spectrum_frame_width', label: 'Width', kind: 'num', group: 'Page', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The frame’s line width in points.', when: 'spectrum_frame' },
-  { key: 'spectrum_frame_color', label: 'Color', kind: 'color', group: 'Page', tip: 'The frame’s color.', when: 'spectrum_frame' },
-  { key: 'struct_box', label: 'Show', kind: 'tick', group: 'Structure and ID', tip: 'The compound’s structure and ID on a box over the spectrum.' },
+  { key: 'spectrum_frame_width', label: 'Width', reset: 'Frame Width', kind: 'num', group: 'Page', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The frame’s line width in points.', when: 'spectrum_frame' },
+  { key: 'spectrum_frame_color', label: 'Color', reset: 'Frame Color', kind: 'color', group: 'Page', tip: 'The frame’s color.', when: 'spectrum_frame' },
+  { key: 'struct_box', label: 'Show', reset: 'Structure and ID', kind: 'tick', group: 'Structure and ID', tip: 'The compound’s structure and ID on a box over the spectrum.' },
   { key: 'struct_place', label: 'Place', kind: 'choice', group: 'Structure and ID', options: [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], tip: 'On the spectrum: in the selected corner. On blank space: over an empty region as close to that corner as possible (above the spectrum if none fits). Above or beside: outside the spectrum, scaling the spectrum to make room. Manual: placed by dragging on this page; choose another option to reset.' },
   { key: 'corner', label: 'Corner', kind: 'choice', group: 'Structure and ID', options: [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']], tip: 'The corner for the box unless dragged to a custom position.' },
-  { key: 'struct_scale', label: 'Structure', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: '100 % is the structure’s own size, no larger than 1.5 × 1.1 in; the box’s corners resize it too.' },
+  { key: 'struct_scale', label: 'Structure', reset: 'Structure Size', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: '100 % is the structure’s own size, no larger than 1.5 × 1.1 in; the box’s corners resize it too.' },
   { key: 'auto_shrink', label: 'Shrink to fit', kind: 'tick', group: 'Structure and ID', tip: 'On blank space only: when the structure doesn’t fit any blank space at its size, make it smaller step by step, down to the size beside.' },
-  { key: 'auto_min_scale', label: 'Down to', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: 'On blank space only: the smallest the structure is made to fit.' },
+  { key: 'auto_min_scale', label: 'Down to', reset: 'Smallest Size', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: 'On blank space only: the smallest the structure is made to fit.' },
   { key: 'id_size', label: 'ID size', kind: 'num', group: 'Structure and ID', k: 1, min: 0, max: 24, unit: 'pt', tip: 'The ID’s size in points; 0 is the text size.' },
   { key: 'id_bold', label: 'Bold ID', kind: 'tick', group: 'Structure and ID', tip: 'The ID in bold.' },
   { key: 'caption', label: 'Caption', kind: 'tick', group: 'Structure and ID', tip: 'A caption under the structure, such as “¹H NMR (CDCl₃, 500 MHz)”.' },
   { key: 'caption_size', label: 'Caption size', kind: 'num', group: 'Structure and ID', k: 1, min: 5, max: 18, step: 0.5, unit: 'pt', tip: 'The caption’s size in points.', when: 'caption' },
-  { key: 'struct_bg', label: 'Background', kind: 'color', group: 'Structure and ID', tip: 'The box’s background, so the structure reads over the spectrum.' },
+  { key: 'struct_bg', label: 'Background', reset: 'Box Background', kind: 'color', group: 'Structure and ID', tip: 'The box’s background, so the structure reads over the spectrum.' },
   { key: 'struct_frame', label: 'Box frame', kind: 'tick', group: 'Structure and ID', tip: 'Draw a frame around the box.' },
-  { key: 'struct_frame_width', label: 'Width', kind: 'num', group: 'Structure and ID', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The box frame’s line width in points.', when: 'struct_frame' },
-  { key: 'struct_frame_color', label: 'Color', kind: 'color', group: 'Structure and ID', tip: 'The box frame’s color.', when: 'struct_frame' },
+  { key: 'struct_frame_width', label: 'Width', reset: 'Box Frame Width', kind: 'num', group: 'Structure and ID', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The box frame’s line width in points.', when: 'struct_frame' },
+  { key: 'struct_frame_color', label: 'Color', reset: 'Box Frame Color', kind: 'color', group: 'Structure and ID', tip: 'The box frame’s color.', when: 'struct_frame' },
 ];
 
 export class SiSpectraPage {
@@ -628,7 +628,7 @@ export class SiSpectraPage {
         const x = el('button', 'si-spectra-reset', '×');
         x.type = 'button';
         x.title = manual ? 'Put the box back in its automatic position' : 'Use the Spectra section’s setting';
-        x.setAttribute('aria-label', `Reset ${s.label.replace(/ (?!to )[a-z]/g, (w) => w.toUpperCase())}`);
+        x.setAttribute('aria-label', `Reset ${s.reset ?? s.label.replace(/[ -](?!to )[a-z]/g, (w) => w.toUpperCase())}`);
         x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.undrag() : this.reset(s.key)); });
         cell.append(x);
       }

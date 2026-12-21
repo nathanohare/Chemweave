@@ -53,12 +53,12 @@ export function fitName(s: string): string {
   return stem.slice(0, cut) + ext;
 }
 
-/** `base` told apart from a name already there, the `n`th try: `n` "_" in front, cut to fit again; or, for a name of 255 "_"
- *  (which more of them don't change), the count in front, "_1___…" (as src-tauri/src/si_file.rs bumped_name). */
+/** `base` told apart from a name already there, the `n`th try: `n` "_" in front, cut to fit again; or, once one more
+ *  "_" no longer changes the cut name (all "_" by then), the count in front, "_1___…" (as src-tauri/src/si_file.rs bumped_name). */
 export function bumpedName(base: string, n: number): string {
   if (!n) return base;
   const more = fitName('_'.repeat(n) + base);
-  return more === base ? fitName(`_${n}${base}`) : more;
+  return more === fitName('_'.repeat(n - 1) + base) ? fitName(`_${n}${base}`) : more;
 }
 
 /** A short folder-safe name from a display name: "1-(4-Methoxyphenyl)ethan-1-ol" → "1-4-methoxyphenyl-ethan-1-ol". */
@@ -75,24 +75,45 @@ export function safeFilename(name: string): string {
   return avoidDeviceName(cleaned || 'file');
 }
 
-/** The longest name a new file is given, in UTF-8 bytes: what Linux can hold. Windows and macOS count 255 UTF-16 units, never more than the bytes. */
+/** The paths in a note of what was renamed as a project opened ("NUL/a.txt → _NUL/a.txt"), or null for another text. A name may hold
+ *  " → " itself: renaming never changes how deep a file is, so the arrow told apart is the one with as many folders on each side, the middle one first. */
+export function splitRename(note: string): [from: string, to: string] | null {
+  const ARROW = ' → ';
+  const parts = note.split(ARROW);
+  if (parts.length === 2) return [parts[0], parts[1]];
+  const slashes = parts.map((x) => x.split('/').length - 1);
+  const all = slashes.reduce((a, b) => a + b, 0);
+  const mid = parts.length / 2;
+  let best = 0, before = 0;
+  for (let i = 1; i < parts.length; i++) {
+    before += slashes[i - 1];
+    if (before * 2 === all && (!best || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+  }
+  return best ? [parts.slice(0, best).join(ARROW), parts.slice(best).join(ARROW)] : null;
+}
+
+/** The longest name a new file is given, in UTF-8 bytes: what Linux can hold (si_file.rs fit_disk). Windows counts 255 UTF-16 units, never more than the bytes. */
 const MOST_BYTES = 255;
 const byteLength = (s: string): number => new TextEncoder().encode(s).length;
 
-/** The start of `stem` that still fits in a file's name with `tail` after it (an extension, " (2)"); all of it when it does. */
-export function fitStem(stem: string, tail: string): string {
-  let room = MOST_BYTES - byteLength(tail);
-  if (byteLength(stem) <= room) return stem;
+/** The start of `s` in at most `room` bytes, whole characters only, with no space or dot left at its end. */
+function cutBytes(s: string, room: number): string {
   let cut = '';
-  // (whole characters, never half of one)
-  for (const ch of stem) {
+  for (const ch of s) {
     room -= byteLength(ch);
     if (room < 0) break;
     cut += ch;
   }
-  // (a cut can end in a space or dot, or leave a device name, "aux    …": made safe again, one longer at most)
-  cut = trimEndWhere(cut, (c) => c === ' ' || c === '.') || 'file';
-  return avoidDeviceName(cut);
+  return trimEndWhere(cut, (c) => c === ' ' || c === '.') || 'file';
+}
+
+/** The start of `stem` that still fits in a file's name with `tail` after it (an extension, " (2)"); all of it when it does. */
+export function fitStem(stem: string, tail: string): string {
+  const room = MOST_BYTES - byteLength(tail);
+  if (byteLength(stem) <= room) return stem;
+  // (a cut can leave a device name, "aux    …": made safe again, which makes it one longer, so cut once more)
+  const safe = avoidDeviceName(cutBytes(stem, room));
+  return byteLength(safe) <= room ? safe : cutBytes(safe, room);
 }
 
 /**

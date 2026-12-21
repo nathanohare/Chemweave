@@ -184,7 +184,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
             bump += 1;
           }
           // (refused rather than left out, so a later save never loses the folder)
-          if (!found) throw new SiUnpackError(`${name} could not be opened: no name Windows can make was left for its folder "${raw}".`);
+          if (!found) throw new SiUnpackError(`${name} could not be opened: no name was left for its folder "${raw}".`);
           bumps.set(startKey, bump);
           reserved.add(found[1]);
           mappedDirs.add(found[1]);
@@ -218,10 +218,9 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
         chosenKey = joinKey(p.mappedKey, chosenLast);
         if (!reserved.has(chosenKey) && !written.has(chosenKey) && !mappedDirs.has(chosenKey)) break;
         n += 1;
-        // (the count is kept, so the next copy of the same name gives up at once, and a name cut to
-        // 255 that no longer changes with more "_" gives up too)
+        // (the count is kept, so the next copy of the same name gives up at once)
         // (refused rather than left out, so a later save never loses the file)
-        if (n > 1000 || bumpedName(safeLast, n) === chosenLast) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${p.parts.join('/')}".`);
+        if (n > 1000) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${p.parts.join('/')}".`);
       }
       bumps.set(relKey, n);
     }

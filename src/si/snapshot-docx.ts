@@ -105,7 +105,9 @@ export function snapshotNameOf(p: SiProject): string {
       const name = snapshotDocxName(stem);
       if (exact && name === stem + SNAPSHOT_TAIL) return name;
       const front = name.endsWith(SNAPSHOT_TAIL) ? name.slice(0, -SNAPSHOT_TAIL.length) : 'SI';
-      return `${front} ${nameMark(exact ? stem : base)}${SNAPSHOT_TAIL}`;
+      // (cut again to hold the mark, which makes the name longer)
+      const tail = ` ${nameMark(exact ? stem : base)}${SNAPSHOT_TAIL}`;
+      return fitStem(front, tail) + tail;
     }
   }
   return snapshotDocxName(p.title);

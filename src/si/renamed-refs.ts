@@ -6,6 +6,7 @@
 
 import { sharedSpecialFolder, type SiFolder } from './folder';
 import { fieldDef } from './fields';
+import { splitRename } from './ids';
 import { PRIVATE_DIR } from './project';
 
 /** One move: a path inside the project as the project file had it, and where it is now. */
@@ -29,10 +30,10 @@ export function renamedMoves(notes: readonly string[], root: string): RenamedMov
     to.set(from, had === undefined || had === now ? now : null);
   };
   for (const note of notes) {
-    const cut = note.indexOf(' → ');
-    if (cut < 0) continue;
-    const from = note.slice(0, cut).split('/');
-    const now = note.slice(cut + 3).split('/');
+    const paths = splitRename(note);
+    if (!paths) continue;
+    const from = paths[0].split('/');
+    const now = paths[1].split('/');
     // (renaming changes names only, never how deep a file is)
     if (from.length !== now.length || from.length <= depth) continue;
     if (depth && now.slice(0, depth).join('/') !== root) continue;
