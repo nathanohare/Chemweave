@@ -987,7 +987,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
  * benzene ring, counted from its reference position (see src/sheet/hammett-fn.ts).
  */
 function hammett(argNodes: Node[], host: EvalHost): Value {
-  const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
+  const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
   if (argNodes.length < 3 || argNodes.length > 4) return ERR.value(usage);
   const first = argNodes[0];
   let src: { sheet: string | undefined; row: number; col: number } | { smiles: string };
@@ -1004,7 +1004,7 @@ function hammett(argNodes: Node[], host: EvalHost): Value {
   const [w, r, o] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));
   for (const x of [w, r, o]) if (isError(x)) return x;
   const what = hammettWhat(String(w ?? ''));
-  if (!what) return ERR.value(`HAMMETT gives "sigma", "sm", "sp", "F", "R" or "group", not "${String(w ?? '')}"`);
+  if (!what) return ERR.value(`HAMMETT gives "sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group", not "${String(w ?? '')}"`);
   const ref = String(r ?? '').trim();
   if (!ref) return ERR.value(usage);
   // an empty cell gives nothing, and one that isn't a structure says why (as MW does)
