@@ -630,7 +630,16 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       // (a multicentre bond: ENDPTS=(n a1 … an) ATTACH=ALL or ANY)
       const ends = listOf(v3Field(w.slice(4), 'ENDPTS'));
       const how = v3Field(w.slice(4), 'ATTACH')?.toUpperCase();
-      if (b && ends.length >= 2 && (how === 'ALL' || how === 'ANY')) { b.endpts = ends; b.attach = how === 'ALL' ? 'all' : 'any'; }
+      if (b && ends.length >= 2 && (how === 'ALL' || how === 'ANY')) {
+        b.endpts = ends;
+        b.attach = how === 'ALL' ? 'all' : 'any';
+        // (the bond's point, a "*" in the CTfile Formats: RDKit writes the * of a CXSMILES m: field, or a
+        // SMILES's, as the query "any atom but hydrogen", NOT [H]; read as the point it is, not a query atom)
+        for (const k of [b.a, b.b]) {
+          const e = atoms[k];
+          if (e && !ends.includes(k) && e.list === 'not' && e.sym.replace(/\s+/g, '') === 'NOT[H]') { e.sym = '*'; delete e.label; delete e.list; }
+        }
+      }
       if (b) bonds.push(b);
     } else if (block === 'SGROUP') {
       if (w[1] === 'MUL' || w[1] === 'SRU') {

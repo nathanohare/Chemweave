@@ -12,7 +12,7 @@ import { NICKNAMES, atomLabelGraph, diatomicOrder, isGenericLabel, labelAtomAt, 
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
-import { drawnComplex, givenPairs } from './given-pairs';
+import { drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
 import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
@@ -134,7 +134,9 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // dative bond, or for a metal's line to a later donor atom, so CH2O on a metal at its O is
   // formaldehyde's C=O)
   const j = at && !a.group ? labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)) : null;
-  const own = j?.gives ? 0 : joinValence(b);
+  // (or a label that gives a metal its pair along the line, AcO⁻, CH3CO2⁻ or PPh3 on Pt, as the electron
+  // count and the files read it: labelGivesPair)
+  const own = j?.gives || (!at && !a.group && labelGivesPair(doc, a, b)) ? 0 : joinValence(b);
   // (from its first atom, too: a dative CH2O is formaldehyde wherever it joins)
   const read = own === 0 ? labelSmiles(a, 0) : smi;
   if (!at || !read) return read;
@@ -162,7 +164,10 @@ export function oneBondGives(doc: Doc, labelId: number): boolean {
   const b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
   if (!a?.label || a.group || !b || outsideValence(b)) return false;
   const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
-  return !!at && labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)).gives;
+  // (a line to its first atom: whether the label gives the metal its pair there, a carboxylate's O⁻ or
+  // a phosphine's P, as the electron count and the files read it, so no * is put on a full atom)
+  if (!at) return labelGivesPair(doc, a, b);
+  return labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)).gives;
 }
 
 /** The elements whose atoms inside a label get the hydrogens their valence asks for (miniSmiles): B, C, N, O, F, Si, P, S, Cl, Br, I. */

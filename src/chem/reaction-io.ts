@@ -88,17 +88,62 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
 }
 
 /**
+ * The fields of a CXSMILES block (what is between the bars), each as written. A comma inside
+ * coordinates (…) or atom labels and values $…$ doesn't end a field, and an index list after a comma
+ * (&1:1,7; Sg:n:3,4::ht) stays with the field it belongs to: a new field starts with a name, never
+ * a digit (ChemAxon, "ChemAxon Extended SMILES and SMARTS").
+ */
+export function cxFields(extras: string): string[] {
+  const parts: string[] = [];
+  let depth = 0, dollar = false, cur = '';
+  for (const ch of extras) {
+    if (ch === '$') dollar = !dollar;
+    else if (!dollar && ch === '(') depth++;
+    else if (!dollar && ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && !depth && !dollar) { parts.push(cur); cur = ''; } else cur += ch;
+  }
+  parts.push(cur);
+  const fields: string[] = [];
+  for (const t of parts.map((x) => x.trim())) {
+    if (!t) continue;
+    if (/^\d/.test(t) && fields.length) fields[fields.length - 1] += ',' + t;
+    else fields.push(t);
+  }
+  return fields;
+}
+
+/** A CXSMILES field's name: "(" for coordinates, "$" for atom labels, "$_AV" for atom values, else what is before its first colon (Sg, LN, m, &1). */
+export const cxFieldName = (f: string): string => (f.startsWith('(') ? '(' : f.startsWith('$_AV:') ? '$_AV' : f.startsWith('$') ? '$' : /^[^:]*/.exec(f)![0]);
+
+/** A CXSMILES field in words, by its name (ChemAxon's field list), for saying what was left out. */
+export function cxFieldWords(name: string): string {
+  if (/^Sg[DH]?$/.test(name)) return 'S-groups (polymer brackets, data)';
+  const known: Record<string, string> = {
+    'LN': 'link nodes', 'LO': 'ligand orders', '$_AV': 'atom values', '(': 'coordinates', '$': 'atom labels',
+    'm': 'multicenter (hapto) bonds', 'C': 'coordination bonds', 'H': 'hydrogen bonds', 'f': 'fragment groups',
+    'r': 'relative stereo', 'a': 'stereo groups', 'c': 'double-bond stereo', 't': 'double-bond stereo', 'ctu': 'double-bond stereo',
+    'w': 'wavy bonds', 'wU': 'wedge bonds', 'wD': 'wedge bonds', 'rb': 'query features', 'u': 'query features', 's': 'query features',
+  };
+  if (known[name]) return known[name];
+  if (/^[&o]\d+$/.test(name)) return 'stereo groups';
+  if (/^\^\d+$/.test(name)) return 'radicals';
+  return `"${name}"`;
+}
+
+/**
  * The CXSMILES extras a drawing has no place for, by name: polymer and other S-groups (Sg, SgD,
  * SgH), link nodes (LN), and atom values and lists that are query features (LO, $_AV:). Enhanced
- * stereo, coordinates, atom labels (R1, aliases), radicals and coordination bonds are kept.
+ * stereo, coordinates, atom labels (R1, aliases), radicals, coordination bonds and multicenter bonds
+ * (m:, a hapto bond to a ring, read as one) are kept. Read field by field (cxFields), so a name
+ * inside coordinates or a label is not taken for a field.
  */
 export function cxSmilesLeftOut(extras: string): string[] {
+  const names = new Set(cxFields(extras).map(cxFieldName));
   const out: string[] = [];
-  // (a field may follow a space: "| Sg:n:1|", "|a:1, Sg:…|")
-  if (/(^|,)\s*Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
-  if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
-  if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
-  if (/\$_AV:/.test(extras)) out.push('atom values');
+  if ([...names].some((n) => /^Sg[DH]?$/.test(n))) out.push('S-groups (polymer brackets, data)');
+  if (names.has('LN')) out.push('link nodes');
+  if (names.has('LO')) out.push('ligand orders');
+  if (names.has('$_AV')) out.push('atom values');
   return out;
 }
 
@@ -140,19 +185,17 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
   const unmapped = new Set<string>();
   const add = (name: string, i: number) => {
     const k = speciesOf(i);
-    if (k < 0 || i >= total) { unmapped.add(name === 'a' ? 'a' : name[0]); return; }
+    if (k < 0 || i >= total) { unmapped.add('stereo groups'); return; }
     let f = own[k].find((x) => x.name === name);
     if (!f) own[k].push(f = { name, ids: [] });
     f.ids.push(i - starts[k]);
   };
-  // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
-  let field: string | null = null;
-  for (const tok of m[2].split(',')) {
-    const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
-    if (f) { field = f[1]; add(field, +f[2]); continue; }
-    if (field && /^\d+$/.test(tok)) { add(field, +tok); continue; }
-    field = null;
-    if (tok) unmapped.add(/^[^:]*/.exec(tok)![0] || tok);
+  // a:i,j  &n:i,j  on:i,j: a field's name and its indices, joined by commas; any other field (a
+  // multicenter bond m:, whose ring and metal are species of their own here, coordinates, labels) is named
+  for (const fld of cxFields(m[2])) {
+    const f = /^(a|&\d+|o\d+):(\d+(?:,\d+)*)$/.exec(fld);
+    if (f) { for (const i of f[2].split(',')) add(f[1], +i); continue; }
+    unmapped.add(cxFieldWords(cxFieldName(fld)));
   }
   let k = 0;
   const back = (xs: string[]) => xs.map((x) => { const fs = own[k++]; return fs.length ? `${x} |${fs.map((f) => `${f.name}:${f.ids.join(',')}`).join(',')}|` : x; });
