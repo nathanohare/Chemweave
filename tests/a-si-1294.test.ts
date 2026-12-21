@@ -16,7 +16,7 @@ import { compileSi } from '../src/si/compile-doc';
 import { nextLetter, type SiView } from '../src/si/manuscript';
 import { sameDr } from '../src/si/ms-check';
 import { parseValues, rowFields } from '../src/si/ms-parse';
-import { parseHrms } from '../src/si/si-import';
+import { parseDr, parseHrms } from '../src/si/si-import';
 import { openProject } from './review-batch06-helpers';
 
 const CMPD = 'sections/s-1/compounds/c-1/compound.json';
@@ -247,5 +247,54 @@ describe('Manuscript Check: a dr of three diastereomers', () => {
   it('is read whole from the text and from a table', () => {
     expect(String(parseValues('obtained in 85% yield, 90:5:5 dr').dr)).toContain('90:5:5');
     expect(String(rowFields({ dr: '90:5:5' }).dr)).toContain('90:5:5');
+  });
+});
+
+// Ratios made up in each test: only how a line is read is checked, no measured value.
+describe('a dr beside other numbers and colons', () => {
+  const dr = (line: string): unknown => parseValues(line).dr;
+  const imported = (line: string): unknown => parseDr(line).value;
+
+  it('takes no compound number, amount, time or label for a further part', () => {
+    const before: [string, string][] = [
+      ['Compound 3: 10:1 dr.', '10:1'], ['entry 4: 5:1 dr', '5:1'], ['for product 12: 90:10 dr, 85% yield', '90:10'],
+      ['for 2: 1.5:1 dr', '1.5:1'], ['Compound 3:10:1 dr', '10:1'], ['entry 14:5:1 dr', '5:1'], ['product 12:90:10 dr', '90:10'],
+      ['3: 10: 1 dr', '10:1'], ['at 12:30:45 dr 5:1', '5:1'], ['Compound 3: 90:5:5 dr', '90:5:5'], ['10:1 dr 5:1 dr', '10:1'],
+    ];
+    for (const [line, want] of before) expect(dr(line), line).toBe(want);
+    const after: [string, string][] = [
+      ['dr = 10:1: 2.3 g', '10:1'], ['dr 5:1 : 2', '5:1'], ['dr = 10:1: 85% yield', '10:1'], ['dr 10:1 : 2 h', '10:1'],
+      ['dr 95:5: 3a was isolated', '95:5'], ['dr 20:1: 1H NMR', '20:1'], ['dr 9:1: 20 mg recovered', '9:1'],
+      ['dr 10:1:85% yield', '10:1'], ['dr 10:1:2.35 g', '10:1'], ['dr 95:5:3a', '95:5'], ['dr 10 : 1 : 2 h', '10:1'],
+    ];
+    for (const [line, want] of after) { expect(dr(line), line).toBe(want); expect(imported(line), line).toBe(want); }
+    expect(parseValues('dr = 10:1: 85% yield').yield).toBe('85');
+    expect(parseValues('dr 10:1 : 2 h').time).toBe('2 h');
+    expect(parseValues('dr = 10:1: 2.3 g').scale).toBe('2.3 g');
+  });
+
+  it('is read whole when it has three parts or more, in the text and by Import SI', () => {
+    expect(dr('90:10:5 dr')).toBe('90:10:5');
+    expect(dr('dr 90 : 10 : 5')).toBe('90:10:5');
+    for (const parts of [['90', '5', '5'], ['10', '1', '1'], ['85', '7.5', '5', '2.5'], ['>20', '1', '1']]) {
+      const want = parts.join(':');
+      for (const colon of [':', ' : ', ': ']) {
+        const r = parts.join(colon);
+        for (const end of ['', '.', ', 85% yield', ' (1H NMR)', ' by NMR']) {
+          for (const label of ['dr ', 'dr = ', 'dr: ', 'd.r. ']) {
+            const line = `${label}${r}${end}`;
+            expect(dr(line), line).toBe(want);
+            expect(imported(line), line).toBe(want);
+          }
+          expect(dr(`${r} dr${end}`), `${r} dr${end}`).toBe(want);
+        }
+      }
+    }
+    expect(parseDr('d.r. 90:10:5 (1H NMR)')).toEqual({ value: '90:10:5', method: '1H NMR' });
+  });
+
+  it('is taken whole out of an ee cell, and nothing after it is', () => {
+    expect(rowFields({ ee: '92 (dr 90:5:5)' }).ee).toBe('92');
+    expect(rowFields({ ee: 'dr 10:1: 92% ee' }).ee).toBe('92');
   });
 });

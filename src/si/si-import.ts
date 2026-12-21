@@ -22,6 +22,7 @@ import { outline } from './si-import-text';
 import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub } from './py';
 import { charBefore } from '../regex-behind';
 import { oneSpace } from '../text/space-runs';
+import { drPattern } from './dr';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Values = Record<string, any>;
@@ -657,10 +658,13 @@ export function parseEa(textIn: string): Values {
   return 'calcd' in value || 'found' in value ? value : {};
 }
 
+/** A dr with its label before it, all its parts ("dr 90:5:5"). */
+const DR_LABELLED = rx(`(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*${drPattern('\\d+(?:\\.\\d+)?')})`);
+
 export function parseDr(textIn: string): Values {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   const text = oneSpace(textIn);
-  const m = search(rx('(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)'), text);
+  const m = search(DR_LABELLED, text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
   const [inside] = paren(lstrip(text.slice(m.end), ' ,'), 0);
@@ -835,8 +839,8 @@ function setState(values: Values, state: string, inside: string): void {
   }
   const ee = search(rx('(\\d+(?:\\.\\d+)?)\\s*%\\s*ee'), inside);
   if (ee && !('ee' in values)) values.ee = { value: `${ee.group(1)}% ee` };
-  const dr = search(rx('(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*([>≥]?\\s*\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)'), inside);
-  if (dr && !('dr' in values)) values.dr = { value: dr.group(1)!.replace(/\s+/g, '') };
+  const dr = search(DR_LABELLED, inside);
+  if (dr && !('dr' in values)) values.dr = { value: dr.group('v')!.replace(/\s+/g, '') };
 }
 
 const PARSERS: Record<string, (t: string) => Values> = { ir: parseIr, rf: parseRf, mp: parseMp, rotation: parseRotation, ea: parseEa, ee: parseEe, dr: parseDr, xray: parseCcdc };

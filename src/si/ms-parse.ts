@@ -15,6 +15,7 @@ import { formulaMatches } from './chemtext';
 import { pyFloat } from './pyjson';
 import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace } from '../text/space-runs';
+import { drBeforeLabel, drPattern } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -28,7 +29,7 @@ const NUM = String.raw`\d{1,3}(?:\.\d+)?`;
 export const RATIO = String.raw`(?:[<>≥≤]\s*)?${NUM}\s*:\s*${NUM}`;
 
 /** A dr, of two diastereomers or more ("90:10", "90:5:5"). */
-const DR = String.raw`${RATIO}(?:\s*:\s*${NUM}){0,6}`;
+const DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM)}`;
 
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
@@ -63,6 +64,7 @@ const CASE_SENSITIVE = new Set(['ez', 'time', 'scale', 'temperature']);
 // (true: only where the number does not go on from a word, a point or a hyphen before it)
 const COMPILED: [string, RegExp][] = PATTERNS.map(([k, p, own]) => {
   const re = new RegExp(p, CASE_SENSITIVE.has(k) ? 'g' : 'gi');
+  if (k === 'dr' && p.startsWith('(?<v>')) return [k, guarded(re, (m, s) => drBeforeLabel(s, m.index, m.index + m[0].length, m.groups!.v))];
   return [k, own ? notAfter(re, /[\w.-]/) : re];
 });
 const PCT = () => new RegExp(String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%`, 'g');
@@ -443,8 +445,8 @@ export function findTables(lines: Line[]): Table[] {
   return tables;
 }
 
-/** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r."): RATIO, labelled. */
-const ANY_RATIO = /(?:\bd\.?r\.?\s*[=:]?\s*)?(?:[<>≥≤]\s*)?\d{1,3}(?:\.\d+)?(?:\s*:\s*\d{1,3}(?:\.\d+)?){1,7}(?:\s*d\.?r\.?(?![a-z]))?/gi;
+/** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r."): DR, labelled. */
+const ANY_RATIO = new RegExp(String.raw`(?:\bd\.?r\.?\s*[=:]?\s*)?${DR}(?:\s*d\.?r\.?(?![a-z]))?`, 'gi');
 
 /** An er labelled as one in a cell ("97:3 er", "er = 97:3"): the prose patterns' own. */
 function labelledEr(text: string): RegExpExecArray | null {
