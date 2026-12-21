@@ -235,7 +235,7 @@ export class DocIndexUI {
     const out = markIndex(f.t, para, m, got.all === 'true', text && got.all === 'true' && main.toLowerCase() !== text.toLowerCase() ? text : main);
     if (!out.count) { this.host.flash(got.all === 'true' ? `No paragraph with "${main}" that isn't marked already.` : 'This paragraph has that entry already.'); return; }
     f.ed.update(out.t, 'Mark Index Entry');
-    const indexed = Object.values(f.t.objects).some((o) => o.kind === 'index');
+    const indexed = [...usedObjects(f.t)].some((id) => f.t.objects[id]?.kind === 'index');
     this.host.flash(`Marked ${out.count === 1 ? 'here' : `in ${out.count} paragraphs`}.${indexed ? '' : ' Insert the index with References ▸ Insert Index.'}`, 6000);
   }
 
@@ -421,7 +421,7 @@ export class DocIndexUI {
     const out = markAuthority(t, para, { short, long: got.long.trim(), cat }, got.all === 'true');
     if (!out.count && t === f.t) { this.host.flash('This paragraph has that citation marked already.'); return; }
     f.ed.update(out.t, 'Mark Citation');
-    const listed = Object.values(f.t.objects).some((o) => o.kind === 'toa');
+    const listed = [...usedObjects(f.t)].some((id) => f.t.objects[id]?.kind === 'toa');
     // nothing newly marked: only the citation's long form or category was changed
     this.host.flash(`${out.count > 1 ? `Marked in ${out.count} paragraphs under` : out.count ? 'Marked under' : 'Updated the citation under'} ${categoryName(cat)}.${listed ? '' : ' Insert the table with References ▸ Insert Table of Authorities.'}`, 6000);
   }

@@ -1102,6 +1102,17 @@ export function clearFormatting(t: DocText, start: number, end: number, first: n
   return next;
 }
 
+/**
+ * Clear All Formatting in a table cell, text box, note or header: a paragraph's look back to that
+ * of a new one there. What the paragraph is or holds (its breaks, marks, content control) stays.
+ */
+export function clearBoxPara(p: ParaStyle): ParaStyle {
+  return cleanPara({
+    pageBreak: p.pageBreak, colBreak: p.colBreak, section: p.section, noLineNumbers: p.noLineNumbers, marks: p.marks,
+    xe: p.xe, ta: p.ta, cc: p.cc, soft: p.soft, clear: p.clear, frame: p.frame, noHyphen: p.noHyphen,
+  });
+}
+
 // ---------------------------------------------------------------- objects and fields
 
 export { innerObjects, objectsInText };

@@ -893,9 +893,14 @@ export class SiPreview {
     const ta = this.ta, v = this.view;
     ta.addEventListener('keydown', (e) => this.onKey(e));
     ta.addEventListener('beforeinput', (e) => this.beforeInput(e));
-    ta.addEventListener('compositionstart', () => this.file?.ed.compositionStart());
-    ta.addEventListener('compositionupdate', (e) => this.file?.ed.compositionUpdate(e.data ?? ''));
-    ta.addEventListener('compositionend', (e) => { this.file?.ed.compositionEnd(e.data ?? ''); this.syncInput(); this.showWaiting(); });
+    // (nothing typed over a structure picked by an input method either, nor before a floating one's place: as beforeInput)
+    ta.addEventListener('compositionstart', () => {
+      if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
+      this.offAnchor();
+      this.file?.ed.compositionStart();
+    });
+    ta.addEventListener('compositionupdate', (e) => { if (!this.pickedStructure) this.file?.ed.compositionUpdate(e.data ?? ''); });
+    ta.addEventListener('compositionend', (e) => { this.file?.ed.compositionEnd(this.pickedStructure ? '' : e.data ?? ''); this.syncInput(); this.showWaiting(); });
     ta.addEventListener('copy', (e) => this.copy(e, false));
     ta.addEventListener('cut', (e) => { if (this.pickedStructure) { e.preventDefault(); this.api.flash(PICKED_TYPING); return; } this.copy(e, true); });
     ta.addEventListener('paste', (e) => {
@@ -1313,7 +1318,8 @@ export class SiPreview {
       switch (e.key) {
         case 'Enter': return run(() => { this.offAnchor(); ed.enter(shift); });
         case 'Backspace': return run(() => ed.backspace(false));
-        case 'Delete': return run(() => ed.deleteForward(false));
+        // (Shift+Delete with text selected is Cut on Windows and Linux: left to the text field, whose cut event does it)
+        case 'Delete': if (shift && !/mac/i.test(navigator.platform) && !ed.collapsed) { e.stopPropagation(); return; } return run(() => ed.deleteForward(false));
         case 'Tab': return;
         case 'Escape': return run(() => this.ta.blur());
       }

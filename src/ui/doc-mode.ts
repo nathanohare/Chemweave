@@ -49,7 +49,7 @@ import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
-import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
+import { DocSiPanel, DocSiUI, newNumberAt, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
 import { compareMessage, compareTitle } from '../document/compare-names';
 import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
@@ -129,9 +129,9 @@ import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
 import { dragPress } from './drag-press';
 import {
-  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
+  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, flatRuns, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
-  WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
+  WATERMARKS, applyCharStyle, charStylesOf, clearBoxPara, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
@@ -364,6 +364,9 @@ export class DocumentMode {
   private lastFocus = 0;
   /** How many paragraphs the text had (Outline's folded headings move with the text). */
   private paraCountWas = 0;
+  /** The text as last seen, and (by the text it made) where each Move Up or Move Down put the paragraphs: Undo and Redo of one move Outline's folded headings with them. */
+  private foldsText: DocText | null = null;
+  private foldMoves = new WeakMap<DocText, { from: DocText; moved: (p: number) => number }>();
   /** Read Mode is showing, from this page (the left of the two). */
   private reading = false;
   private readPage = 0;
@@ -1330,6 +1333,7 @@ export class DocumentMode {
     } else if (this.view.scroller.clientWidth < f.layout().pageW * ACTUAL + 48) this.view.fitWidth();
     else this.view.setZoom(ACTUAL);
     this.paraCountWas = paraCount(f.ed.text);
+    this.foldsText = f.t;
     this.showViewKind();
     if (f.view.kind === 'read') this.startReading(st?.readPage);
     // a document opened with structures that aren't figures: offer to make them figures (once)
@@ -2158,9 +2162,10 @@ export class DocumentMode {
     ta.addEventListener('keydown', (e) => this.onKey(e));
     ta.addEventListener('beforeinput', (e) => this.beforeInput(e));
     ta.addEventListener('input', () => this.onInput());
-    ta.addEventListener('compositionstart', () => this.ed.compositionStart());
-    ta.addEventListener('compositionupdate', (e) => this.ed.compositionUpdate(e.data ?? ''));
-    ta.addEventListener('compositionend', (e) => { this.ed.compositionEnd(e.data ?? ''); this.syncInput(); });
+    // (in Read Mode nothing is typed, by an input method or a dead-key accent either)
+    ta.addEventListener('compositionstart', () => { if (!this.reading) this.compositionStart(); });
+    ta.addEventListener('compositionupdate', (e) => { if (!this.reading) this.ed.compositionUpdate(e.data ?? ''); });
+    ta.addEventListener('compositionend', (e) => { this.ed.compositionEnd(this.reading ? '' : e.data ?? ''); this.syncInput(); });
     ta.addEventListener('copy', (e) => this.copy(e, false));
     ta.addEventListener('cut', (e) => { if (this.reading) { this.copy(e, false); return; } this.copy(e, true); });
     ta.addEventListener('paste', (e) => { if (this.reading) { e.preventDefault(); return; } void this.paste(e); });
@@ -2234,7 +2239,8 @@ export class DocumentMode {
       switch (e.key) {
         case 'Enter': return run(() => this.enter(shift));
         case 'Backspace': return run(() => ed.backspace(word));
-        case 'Delete': return run(() => ed.deleteForward(word));
+        // (Shift+Delete with text selected is Cut on Windows and Linux: left to the text field, whose cut event does it)
+        case 'Delete': if (shift && !isMac && !ed.collapsed) return; return run(() => ed.deleteForward(word));
         case 'Tab': return run(() => (this.file?.box?.cell ? this.tabCell(shift) : this.tabKey(shift)));
         case 'Escape': return run(() => { if (this.file?.box) this.stopBox(true); else if (!ed.collapsed) ed.setCaret(ed.focus); });
       }
@@ -2255,6 +2261,22 @@ export class DocumentMode {
     if ((e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) && this.host.key(e)) e.preventDefault();
   }
 
+  /** The shape picked (not a plain text box), when no box is typed into: what is typed goes into it (as in PowerPoint), not in place of it. */
+  private pickedShape(): number | null {
+    const id = this.file?.box ? null : this.pickedObject();
+    const o = id !== null ? this.file?.t.objects[id] : undefined;
+    return o?.kind === 'textbox' && o.geo ? id : null;
+  }
+
+  /** An input method starts putting text together: in the shape picked, if one is. */
+  private compositionStart(): void {
+    const shape = this.pickedShape();
+    if (shape === null) { this.ed.compositionStart(); return; }
+    // (started before the box shows, so the text field the input method is working in isn't changed under it)
+    this.file!.editBox(shape)?.compositionStart();
+    this.startBox(shape);
+  }
+
   private beforeInput(e: InputEvent): void {
     if (!this.file || e.isComposing) return;
     if (this.reading) { e.preventDefault(); return; }
@@ -2263,10 +2285,8 @@ export class DocumentMode {
     if (t === 'insertCompositionText') return;
     e.preventDefault();
     if (t === 'insertText' || t === 'insertReplacementText') {
-      // a shape picked: what is typed goes into it (as in PowerPoint), not in place of it
-      const picked = this.file.box ? null : this.pickedObject();
-      const po = picked !== null ? this.file.t.objects[picked] : undefined;
-      if (po?.kind === 'textbox' && po.geo && e.data && this.startBox(picked!)) { this.ed.type(e.data); return; }
+      const shape = this.pickedShape();
+      if (shape !== null && e.data && this.startBox(shape)) { this.ed.type(e.data); return; }
       if (e.data) ed.type(e.data);
     }
     else if (t === 'insertLineBreak' || t === 'insertParagraph') this.enter(t === 'insertLineBreak');
@@ -2284,6 +2304,7 @@ export class DocumentMode {
 
   private onInput(): void {
     if (!this.file || this.ed.composing !== null) return;
+    if (this.reading) { this.syncInput(); return; }
     const v = this.ta.value;
     const sel = this.ed.collapsed ? '' : richToPlain(this.ed.selected());
     if (v !== sel) this.ed.type(v);
@@ -2914,10 +2935,11 @@ export class DocumentMode {
       const v = new DocView(host);
       v.file = this.file;
       this.setupView(v);
-      // the new pane looks as the first one does now (View Gridlines, hidden white space, crop marks)
+      // the new pane looks as the first one does now (View Gridlines, hidden white space, crop marks, Show/Hide ¶)
       v.gridlines = main.gridlines;
       v.hideSpace = main.hideSpace;
       v.cropMarks = main.cropMarks;
+      v.showMarks = main.showMarks;
       this.wirePointer(v);
       this.split = { view: v, host, bar };
       bar.addEventListener('pointerdown', (e) => {
@@ -3125,8 +3147,11 @@ export class DocumentMode {
         const text = rt.plainText(r.t.runs);
         const start = paraRange(text, r.first).start;
         // the folded headings move with their paragraphs
+        const from = f.t, view = f.view;
         f.view = { ...f.view, outline: { ...o, collapsed: o.collapsed.map(r.moved).sort((x, y) => x - y) } };
         ed.update(r.t, cmd === 'outline-up' ? 'Move Up' : 'Move Down', start + anchor, start + focus);
+        // (turned away in a protected document: nothing moved, the folds neither)
+        if (f.t === from) f.view = view; else this.foldMoves.set(f.t, { from, moved: r.moved });
         break;
       }
       case 'outline-expand': case 'outline-collapse':
@@ -3183,7 +3208,18 @@ export class DocumentMode {
     const n = paraCount(f.ed.text);
     const d = n - this.paraCountWas;
     this.paraCountWas = n;
+    const was = this.foldsText;
+    this.foldsText = f.t;
     const o = f.view.outline;
+    // Undo or Redo of Move Up or Move Down: the folded headings go back, or move again, with their paragraphs
+    const undone = was ? this.foldMoves.get(was) : undefined, redone = this.foldMoves.get(f.t);
+    if (o?.collapsed.length && was && (undone?.from === f.t || redone?.from === was)) {
+      const folded = new Set(o.collapsed);
+      const ps = Array.from({ length: n }, (_, p) => p);
+      const collapsed = undone?.from === f.t ? ps.filter((p) => folded.has(undone.moved(p))) : o.collapsed.map(redone!.moved).sort((x, y) => x - y);
+      f.view = { ...f.view, outline: { ...o, collapsed } };
+      return;
+    }
     if (!d || !o?.collapsed.length) return;
     const at = paraAt(f.ed.text, f.ed.start) - Math.max(d, 0);
     f.view = { ...f.view, outline: shiftFolds(o, at, d) };
@@ -4562,7 +4598,14 @@ export class DocumentMode {
           let at = 0;
           for (const r of ed.t.runs) { if (Math.min(ed.end, at + r.text.length) > Math.max(ed.start, at)) hit.push(r); at += r.text.length; }
           let k = 0;
-          ed.setStyleEach(() => { const r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
+          const clearText = () => ed.setStyleEach(() => { const r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
+          if (cmd === 'clear-char-formatting') { clearText(); break; }
+          // the paragraphs too: as they are in a new box (the text last, so what is typed next with nothing selected is plain)
+          const [a, b] = ed.selectedParas();
+          ed.together(() => {
+            ed.update({ ...ed.t, paras: fitParas(ed.t.paras, paraCount(ed.text)).map((p, i) => (i < a || i > b ? p : clearBoxPara(p))) }, 'Clear Formatting');
+            clearText();
+          });
           break;
         }
         const [a, b] = ed.selectedParas();
@@ -5020,8 +5063,11 @@ export class DocumentMode {
     const stop: TabStop = { pos, kind: got.align === 'left' ? 'left' : got.align === 'center' ? 'center' : 'right', ...(leader ? { leader } : {}) };
     const paras = [...ed.t.paras];
     paras[p] = { ...ps, tabs: [...tabs, stop].sort((a, c) => a.pos - c.pos) };
-    ed.update({ ...ed.t, paras }, 'Alignment Tab');
-    ed.type('\t');
+    // (the tab stop and the tab: one step of Undo)
+    ed.together(() => {
+      ed.update({ ...ed.t, paras }, 'Alignment Tab');
+      ed.type('\t');
+    });
   }
 
   /** Hide white space (a double-click between pages): the pages' top and bottom margins hidden, or shown again, keeping the text under the pointer where it is. */
@@ -5705,7 +5751,8 @@ export class DocumentMode {
 
   /** How many ChemDraw objects from ChemDraw a document has (kept as they came, or made drawings here). */
   chemdrawObjectCount(f: DocFile): number {
-    return Object.values(f.t.objects).filter((o) => (o.kind === 'picture' && !!o.embed && isChemDraw(o.embed)) || (o.kind === 'drawing' && !!o.ole)).length;
+    // (those still in the text: one deleted stays among the objects until the document is saved)
+    return [...usedObjects(f.t)].map((id) => f.t.objects[id]).filter((o) => o && ((o.kind === 'picture' && !!o.embed && isChemDraw(o.embed)) || (o.kind === 'drawing' && !!o.ole))).length;
   }
 
   /**
@@ -5929,9 +5976,10 @@ export class DocumentMode {
   private async compoundNumber(): Promise<void> {
     const f = this.file!;
     const shown = fieldTexts(f.t);
-    const at = objectOffsets(f.t.runs);
-    const text = f.ed.text;
-    const ed = f.ed;
+    // (the text with each table's cells, text box's and note's text in its place, as the numbers count)
+    const lined = flatRuns(f.t, true);
+    const at = objectOffsets(lined);
+    const text = rt.plainText(lined);
     const compounds = [...at.entries()].filter(([id]) => { const o = f.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND; })
       .sort((a, b) => a[1] - b[1]);
     // where each is first mentioned, to tell them apart: the words before its number, with the numbers in them
@@ -5944,9 +5992,8 @@ export class DocumentMode {
       return { value: String(id), label: `${shown.get(id)}${before ? `: …${before} ${shown.get(id)}` : ''}` };
     });
     // the number the new compound would get: one more than the compounds before the caret
-    // (typing in a table cell: the place is the table's)
-    const here = f.box?.cell ? at.get(f.box.id) ?? ed.start : ed.start;
-    const next = compounds.filter(([, off]) => off < here).length + 1;
+    const b = f.box && !f.box.hf ? f.box : null;
+    const next = newNumberAt(f.t, new Set(compounds.map(([id]) => id)), f.ed.start, b ? { id: b.id, cell: b.cell, runs: b.ed.t.runs, caret: b.ed.start } : null);
     const got = await ask('Compound Number', [{
       name: 'which', label: 'Compound', value: 'new', compact: true,
       options: [{ value: 'new', label: `A new compound (${next})` }, ...options],
@@ -6148,7 +6195,7 @@ export class DocumentMode {
     if (o?.kind !== 'toc') return;
     const got = await this.askTocLevels(o.levels, 'Apply', !!o.look);
     if (!got || (got.levels === o.levels && got.wordLook === !!o.look)) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'toc', levels: got.levels, ...(got.wordLook && o.look ? { look: o.look } : {}) } } } as DocText, 'Table of Contents');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, levels: got.levels, look: got.wordLook ? o.look : undefined } } } as DocText, 'Table of Contents');
   }
 
   /**
@@ -6249,7 +6296,8 @@ export class DocumentMode {
     const f = this.file!;
     const FORMATS: NoteFormat[] = ['decimal', 'lowerRoman', 'upperRoman', 'lowerLetter', 'upperLetter', 'chicago'];
     const options = FORMATS.map((v) => ({ value: v, label: [1, 2, 3].map((n) => noteLabel(n, v)).join(', ') }));
-    const notes = Object.values(f.t.objects).filter((o) => o.kind === 'note');
+    // (those whose number is still in the text: a deleted one stays among the objects until the document is saved)
+    const notes = [...usedObjects(f.t)].map((id) => f.t.objects[id]).filter((o) => o?.kind === 'note');
     const feet = notes.filter((o) => o.kind === 'note' && !o.end).length, ends = notes.length - feet;
     const got = await ask('Footnote and Endnote', [
       { name: 'foot', label: 'Footnotes numbered', value: f.t.notes?.foot ?? FOOT_FORMAT, options },
