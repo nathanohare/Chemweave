@@ -81,3 +81,29 @@ describe('an SVG picture with its background removed, saved as Word', () => {
     }
   });
 });
+
+describe('a picture with effects worked in whose original Word stored as HD Photo', () => {
+  /** The file as Word saves it: the original (the imgLayer's picture) turned into an HD Photo (.wdp) part, here `bytes`. */
+  const asWord = (b: Uint8Array, bytes = new Uint8Array([0x49, 0x49, 0xbc, 0x01, 0x20, 0, 0, 0])) => changed(b, (z) => {
+    const id = /imgLayer r:embed="([^"]+)"/.exec(strFromU8(z['word/document.xml']))![1];
+    const rels = strFromU8(z['word/_rels/document.xml.rels']);
+    const target = rels.match(/<Relationship [^>]*>/g)!.find((r) => r.includes(`Id="${id}"`))!;
+    z['word/media/hdphoto1.wdp'] = bytes;
+    z['word/_rels/document.xml.rels'] = strToU8(rels.replace(target, target.replace(/Target="[^"]*"/, 'Target="media/hdphoto1.wdp"')));
+  });
+
+  it('is shown as Word shows it, not left out', async () => {
+    const src = `data:image/png;base64,${btoa(String.fromCharCode(...png(9)))}`;
+    const { pics } = await open(asWord(await save(doc([{ src, fx: { ...FX, bright: 0.2 } }]))));
+    expect(pics).toHaveLength(1);
+    // (the bitmap with the background already out: that effect is not worked in again, the ones Word shows live stay)
+    expect(fromDataUrl(pics[0].src).bytes).toEqual(png(100));
+    expect(pics[0].fx).toEqual({ bright: 0.2 });
+  });
+
+  it('is still the SVG it was made from', async () => {
+    const { pics } = await open(asWord(await save(doc([{ src: svg(5), fx: FX }]))));
+    expect(text(pics[0].src)).toBe(text(svg(5)));
+    expect(pics[0].fx).toEqual(FX);
+  });
+});

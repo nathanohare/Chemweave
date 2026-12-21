@@ -3846,7 +3846,8 @@ class DocxReader {
     const layer = got.layer && !svg ? this.relTarget(got.layer) : null;
     // (an SVG original, which Word has only a bitmap of, from our part)
     const svgSrc = fx && layer ? this.svgOriginal(name, layer, target) : null;
-    if (fx && layer && (svgSrc || this.pkg.bytes(layer))) target = layer;
+    // (a layer stored in a format not shown here, as Word's own HD Photo (.wdp), is no use: the picture stays as Word shows it)
+    if (fx && layer && (svgSrc || this.showable(layer))) target = layer;
     else if (fx) { delete fx.sharpen; delete fx.bg; }
     const mine = /^Picture (\d+)$/.exec(name);
     const tol = mine ? this.model?.pictureTol?.[Number(mine[1])] : undefined;
@@ -3863,6 +3864,12 @@ class DocxReader {
     const turn = outer ? turnInGroup(own, outer) : own;
     const more = { ...(crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? { crop } : {}), ...(tidyFx(fx) ? { fx: tidyFx(fx) } : {}), ...alt, ...turn };
     this.picture(target, shown, r, ctx, look, float, more, svgSrc);
+  }
+
+  /** Whether a part is a picture in a format shown here. */
+  private showable(path: string): boolean {
+    const bytes = this.pkg.bytes(path);
+    return !!bytes && !!(EXT_MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? pictureMime(path, bytes));
   }
 
   /**
