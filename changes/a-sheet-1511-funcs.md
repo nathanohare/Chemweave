@@ -6,7 +6,7 @@ Fixed: Spreadsheet: an array or a range given as a criterion, a rank or an index
 Fixed: Spreadsheet: SUMPRODUCT and LOOKUP formulas with a condition on a range, read from an Excel file saved without dynamic arrays, no longer get an @ that changed their answer.
 Fixed: Spreadsheet: AND and OR leave out empty cells and cells holding text when cells are named one by one, as they do in a range.
 Fixed: Spreadsheet: SUM and the like leave out text in a single cell given by a defined name or a LET variable, instead of showing #VALUE!.
-Fixed: Spreadsheet: thousands of lookups or COUNTIF and SUMIF formulas over one table work out many times faster.
+Changed: Spreadsheet: thousands of lookups or COUNTIF and SUMIF formulas over one table work out many times faster.
 Fixed: Spreadsheet: SUMPRODUCT, XLOOKUP and MATCH accept a condition on a whole column beside another whole column, as in =SUMPRODUCT(--(B:B="Pd"),C:C).
 Fixed: Spreadsheet: formulas read sheet names and defined names with accented, Greek and other letters without quotes (=Übersicht!A1*2), and those names can be defined.
 Fixed: Spreadsheet: Fill ▸ Series with AutoFill goes on from text (S1, S2, S3) instead of doing nothing.
@@ -20,4 +20,4 @@ Fixed: Spreadsheet: Flash Fill no longer copies a column's heading down the colu
 Fixed: Spreadsheet: SIGMA knows N3, NO, NCO, NCS, NC and NMe3.
 Fixed: Spreadsheet: VLOOKUP, HLOOKUP, LOOKUP and MATCH with an empty lookup cell give #N/A instead of matching a blank row.
 Fixed: Spreadsheet: Increase Decimal no longer changes how zeros show in the Accounting format.
-Fixed: Spreadsheet: a small negative number shown in thousands or millions is 0, not -0.
+Fixed: Spreadsheet: a small negative number shown in thousands or millions is 0, not −0.

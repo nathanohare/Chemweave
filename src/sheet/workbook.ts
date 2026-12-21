@@ -19,7 +19,8 @@ import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
-import { BlockCache, anyBetween } from './block-cache';
+import { BlockCache } from './block-cache';
+import { anyWithin } from '../sorted';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
@@ -4496,7 +4497,7 @@ export class Workbook {
   /** Do the cells of a block keep their values while formulas are worked out: no formula, spilled array or data table result among them? */
   private onlyTyped(s: Sheet, R: Range): boolean {
     const cols = this.formulaRows.get(s);
-    if (cols) for (let c = R.c1; c <= R.c2; c++) if (anyBetween(cols.get(c), R.r1, R.r2)) return false;
+    if (cols) for (let c = R.c1; c <= R.c2; c++) if (anyWithin(cols.get(c) ?? [], R.r1, R.r2 + 1)) return false;
     for (const sp of s.spills.values()) if (rangesOverlap(sp, R)) return false;
     return !s.dataTables.some((t) => rangesOverlap(t.ref, R));
   }

@@ -85,11 +85,3 @@ export class BlockCache<S extends object> {
     return () => { this.kept = kept; this.cells = cells; };
   }
 }
-
-/** Does a list of rows in order hold one from r1 to r2? */
-export function anyBetween(rows: readonly number[] | undefined, r1: number, r2: number): boolean {
-  if (!rows) return false;
-  let lo = 0, hi = rows.length;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < r1) lo = mid + 1; else hi = mid; }
-  return lo < rows.length && rows[lo] <= r2;
-}
