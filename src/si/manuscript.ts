@@ -398,8 +398,11 @@ export interface SiFinding {
   where: string;
   message: string;
   /** Where the manuscript's value is, to put the SI's in its place: a table cell's text, or the main text's. */
-  at?: { table?: number; row?: number; col?: number; start: number; end: number };
+  at?: { table?: number; row?: number; col?: number; start: number; end: number; /** The row's cells that name the compound, as they were (cellMark): the row is still that compound's while they are the same. */ named?: { col: number; text: string }[] };
 }
+
+/** A cell's text and fields, to tell later whether it is still the same. */
+const cellMark = (cell: TableCell | undefined): string => (cell?.runs ?? []).map((r) => (r.obj !== undefined ? `${OBJECT_CHAR}${r.obj};` : r.text)).join('');
 
 /** Runs' text as printed (fields as they show). */
 const textOf = (runs: readonly TextRun[], c: Pick<Ctx, 'objects' | 'shown'>): string =>
@@ -528,6 +531,7 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
       const key = withData[0];
       const si = view.data.get(key)!;
       const id = ms.find((m) => m.key === key)?.id ?? '';
+      const named = row.flatMap((cell, k) => (mentionsIn(cell.runs, c).some((m) => m.key === key) ? [{ col: k, text: cellMark(cell) }] : []));
       for (const [k, col] of cols) {
         const cell = row[k];
         if (!cell) continue;
@@ -539,7 +543,7 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
         const at = valueAt(cell, c, col, tid, r, k);
         if (!mine) { out.push({ level: 'problem', key, id, what: col, manuscript: text, si: 'empty', where, message: `${id}: ${where} gives ${label(col)} ${text}, but the SI's ${label(col)} is empty.` }); continue; }
         const agree = col === 'yield' ? agreeYield(text, mine) : col === 'ee' ? sameEe(text, mine) : sameDr(text, mine);
-        if (!agree) out.push({ level: 'problem', key, id, what: col, manuscript: text, si: mine, where, message: `${id}: ${label(col)} ${withPct(text, col)} here, ${withPct(mine, col)} in the SI.`, ...(at ? { at } : {}) });
+        if (!agree) out.push({ level: 'problem', key, id, what: col, manuscript: text, si: mine, where, message: `${id}: ${label(col)} ${withPct(text, col)} here, ${withPct(mine, col)} in the SI.`, ...(at ? { at: { ...at, named } } : {}) });
       }
     }
   }
@@ -679,6 +683,8 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   if (o?.kind !== 'table') return null;
   const cell = o.table.rows[at.row]?.[at.col];
   if (!cell) return null;
+  // (rows added, deleted or sorted since the check: the row there now may be another compound's, with the same yield)
+  if (at.named?.some((x) => cellMark(o.table.rows[at.row!][x.col]) !== x.text)) return null;
   const found = yieldValues(f.si)[0];
   if (!found) return null;
   // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)

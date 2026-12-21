@@ -194,7 +194,9 @@ function fromCslCitation(app: CiteManager, json: Json): ManagerCite {
     const id = str(it.id) || str(data.id) || newRefId();
     const uris = (Array.isArray(it.uris) ? it.uris : Array.isArray(it.uri) ? it.uri : []).map(str).filter(Boolean);
     const ref = refFromCsl(data);
-    ref.live = { app, id, ...(uris.length ? { uris } : {}), item: data };
+    // (a code that names its item without its details says nothing of them: no details are kept, rather than empty ones that would stand for them)
+    const details = Object.keys(data).some((k) => k !== 'id' && k !== 'type');
+    ref.live = { app, id, ...(uris.length ? { uris } : {}), ...(details ? { item: data } : {}) };
     const { id: _i, itemData: _d, uris: _u, uri: _u2, ...extra } = it;
     items.push({ ref, extra });
   }

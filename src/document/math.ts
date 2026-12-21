@@ -1105,18 +1105,24 @@ function texElAt(e: Element): string {
 
 /** An equation's text as it reads (for finding text, and for places that only take plain text). */
 export function mathText(src: string): string {
+  // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1)
+  const term = (n: MathNode): string => { const s = flat(n).trim(); return /\s/.test(s) ? `(${s})` : s; };
   const flat = (n: MathNode): string => {
     switch (n.t) {
       case 'row': return n.kids.map(flat).join('');
       case 'sym': return n.style === 'op' ? ` ${n.s} ` : n.s;
       case 'space': return n.em >= 0.2 ? ' ' : '';
       case 'frac': return `(${flat(n.num)})/(${flat(n.den)})`;
-      case 'scr': return `${flat(n.base)}${n.sub ? `_${flat(n.sub)}` : ''}${n.sup ? `^${flat(n.sup)}` : ''}`;
-      case 'sqrt': return `√(${flat(n.body)})`;
+      case 'scr': return `${flat(n.base)}${n.sub ? `_${term(n.sub)}` : ''}${n.sup ? `^${term(n.sup)}` : ''}`;
+      case 'sqrt': return `√${n.index ? `[${flat(n.index).trim()}]` : ''}(${flat(n.body)})`;
       case 'delim': return n.body.t === 'matrix' ? `${n.open}${flat(n.body).slice(1, -1)}${n.close}` : `${n.open}${flat(n.body)}${n.close}`;
       case 'big': return n.op;
-      case 'acc': return flat(n.body);
-      case 'over': return flat(n.body);
+      case 'acc': {
+        // (one letter with its mark on it, more than one with the mark's name)
+        const s = flat(n.body).trim();
+        return [...s].length === 1 ? s + ACCENT_CHARS[n.mark] : `${n.mark}(${s})`;
+      }
+      case 'over': return `${flat(n.body).trimEnd()}${n.under ? `_${term(n.under)}` : ''}${n.over ? `^${term(n.over)}` : ''}`;
       case 'arrow': {
         // (what is over it and what is under it, those there are)
         const said = [n.over, n.under].map((x) => (x ? flat(x).trim() : '')).filter(Boolean);
