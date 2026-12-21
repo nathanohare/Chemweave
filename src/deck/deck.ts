@@ -2204,21 +2204,24 @@ export class Deck {
     this.onChange();
   }
 
-  /** Change the layout of the current slide: its placeholders move to the new layout's places. */
-  setLayout(layout: LayoutId, i = this.index): void {
-    const slide = this.slides[i];
-    if (!slide || slide.layout === layout) return;
-    const old = slide.layout;
-    this.contentEdit('Change Layout', [i], () => {
-      slide.layout = layout;
-      const d = this.docOf(i);
-      this.styleDoc(d, layout, slide.background);
-      d.bulk(() => {
-        this.fitPlaceholders(d, layout, this.master, { master: this.master, layout: old });
-        // a slide with its own copies of the layout items gets the new layout's instead
-        if (slide.ownItems) { dropItems(d, this.master, old, false); copyItems(d, this.master, layout, false); }
+  /** Change the layout of slides (the current one by default): their placeholders move to the new layout's places. One undo step. */
+  setLayout(layout: LayoutId, at: number | number[] = this.index): void {
+    const indices = [...new Set(typeof at === 'number' ? [at] : at)].filter((i) => this.slides[i] && this.slides[i].layout !== layout).sort((a, b) => a - b);
+    if (!indices.length) return;
+    const slides = indices.map((i) => this.slides[i]);
+    const old = slides.map((s) => s.layout);
+    const put = (lays: LayoutId[]) => slides.forEach((s, k) => { s.layout = lays[k]; this.styleDoc(this.docOf(this.slides.indexOf(s)), lays[k], s.background); });
+    this.contentEdit('Change Layout', indices, () => {
+      put(old.map(() => layout));
+      slides.forEach((s, k) => {
+        const d = this.docOf(indices[k]);
+        d.bulk(() => {
+          this.fitPlaceholders(d, layout, this.master, { master: this.master, layout: old[k] });
+          // a slide with its own copies of the layout items gets the new layout's instead
+          if (s.ownItems) { dropItems(d, this.master, old[k], false); copyItems(d, this.master, layout, false); }
+        });
       });
-    }, () => { slide.layout = old; this.styleDoc(this.docOf(this.slides.indexOf(slide)), old, slide.background); }, () => { slide.layout = layout; this.styleDoc(this.docOf(this.slides.indexOf(slide)), layout, slide.background); });
+    }, () => put(old), () => put(old.map(() => layout)));
   }
 
   /**
@@ -3196,13 +3199,19 @@ export class Deck {
     this.onChange();
   }
 
-  /** Do `fn` with the deck's own slides in place of Slide Master view's pages (saving while the view is open). */
+  /**
+   * Do `fn` with the deck's own slides in place of Slide Master view's pages (saving while the view is
+   * open). A step it makes goes in the slides' own history, there to undo once the view closes; the
+   * screen, which goes on showing the view, isn't told of it.
+   */
   outOfView<T>(fn: () => T): T {
     const v = this.view;
     if (!v) return fn();
-    const now = { slides: this.slides, index: this.index, undo: this.undoList, redo: this.redoList, sections: this.sections, master: this.master, attached: this.attached };
+    const now = { slides: this.slides, index: this.index, undo: this.undoList, redo: this.redoList, sections: this.sections, master: this.master, attached: this.attached, onChange: this.onChange, onSwitch: this.onSwitch, onMotion: this.onMotion };
     this.view = null;
     this.slides = v.real.slides; this.index = v.real.index; this.sections = v.real.sections; this.master = v.real.master;
+    this.undoList = v.real.undo; this.redoList = v.real.redo;
+    this.onChange = this.onSwitch = this.onMotion = () => {};
     // the deck's own slides are all in their own drawings while the view is open
     this.attached = false;
     try {
@@ -3211,6 +3220,7 @@ export class Deck {
       this.view = v;
       this.slides = now.slides; this.index = now.index; this.undoList = now.undo; this.redoList = now.redo; this.sections = now.sections; this.master = now.master;
       this.attached = now.attached;
+      this.onChange = now.onChange; this.onSwitch = now.onSwitch; this.onMotion = now.onMotion;
     }
   }
 

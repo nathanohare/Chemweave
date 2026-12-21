@@ -7859,7 +7859,7 @@ function setLayout(l: LayoutId): void {
   const d = deckNow();
   if (!d) return;
   finishTyping();
-  d.setLayout(l);
+  d.setLayout(l, pickedSlides());
 }
 
 function setSlideSize(size: { w: number; h: number }, fit: SizeFit = 'centre'): void {
@@ -10722,8 +10722,10 @@ async function exportMolfile(): Promise<void> {
 function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
   const s = deck.slides[i];
   if (!s?.canvas) return [{ page: deck.page(i), doc: deck.docOf(i) }];
+  // (its reference lines, and whether its layout items are its own, as on the canvas slide's own page)
+  const { refs, ownItems } = deck.page(i);
   const split = splitCanvas<SplitSlide>({ id: s.id, layout: s.layout, doc: deck.docOf(i), notes: s.notes, transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas }, deck.master, deck.size, i);
-  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, own: x.background, hideGraphics: x.hideGraphics, hf: s.hf }, doc: x.doc }));
+  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc }));
 }
 
 /**
@@ -13785,6 +13787,8 @@ function accessibilityIssues(): Issue[] {
   if (docActive()) { const t = docMode.file?.t; return t ? checkDocument(t, t.pageColor) : []; }
   const deck = deckNow();
   if (deck && ws.active.mode === 'slides') {
+    // (in Slide Master view the deck's slides are the layout pages: its own slides are checked)
+    if (deck.inMasterView) return deck.outOfView(accessibilityIssues);
     const out: Issue[] = [];
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
@@ -16960,25 +16964,25 @@ function deckChemdrawObjects(deck: Deck): Set<number> {
   return ids;
 }
 
-/** Save As with structures saved as pictures: a deck's ChemDraw objects made plain structures, saved as pictures (each slide one step to undo). */
+/** Save As with structures saved as pictures: a deck's ChemDraw objects made plain structures, saved as pictures (one step to undo, whichever slides they are on). */
 function convertDeckChemdraw(deck: Deck): void {
   deck.outOfView(() => convertSlidesChemdraw(deck));
 }
 function convertSlidesChemdraw(deck: Deck): void {
-  deck.slides.forEach((_, i) => {
+  const marked = (x: { ole?: OleMark }) => !!x.ole && !x.ole.plain;
+  // (one hidden or named in PowerPoint's Selection Pane keeps both, as a plain structure's mark: OleMark.plain)
+  const plain = (o: OleMark | undefined): OleMark | undefined => (o && (o.hidden || o.name) ? { ...o, plain: true } : undefined);
+  const on = deck.slides.map((_, i) => i).filter((i) => {
     const d = deck.docOf(i);
-    const marked = (x: { ole?: OleMark }) => !!x.ole && !x.ole.plain;
-    if (![...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()].some(marked)) return;
-    // (one hidden or named in PowerPoint's Selection Pane keeps both, as a plain structure's mark: OleMark.plain)
-    const plain = (o: OleMark | undefined): OleMark | undefined => (o && (o.hidden || o.name) ? { ...o, plain: true } : undefined);
-    d.edit('Convert ChemDraw Objects to Pictures', () => {
-      for (const a of [...d.atoms.values()]) if (marked(a)) d.updateAtom(a.id, { ole: plain(a.ole) });
-      for (const c of [...d.captions.values()]) if (marked(c)) d.updateCaption(c.id, { ole: plain(c.ole) });
-      for (const r of [...d.arrows.values()]) if (marked(r)) d.updateArrow(r.id, { ole: plain(r.ole) });
-      for (const sh of [...d.shapes.values()]) if (marked(sh)) d.updateShape(sh.id, { ole: plain(sh.ole) });
-    });
+    return [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()].some(marked);
   });
-  deck.edits++;
+  if (!on.length) return;
+  deck.editSlides('Convert ChemDraw Objects to Pictures', on, (d) => {
+    for (const a of [...d.atoms.values()]) if (marked(a)) d.updateAtom(a.id, { ole: plain(a.ole) });
+    for (const c of [...d.captions.values()]) if (marked(c)) d.updateCaption(c.id, { ole: plain(c.ole) });
+    for (const r of [...d.arrows.values()]) if (marked(r)) d.updateArrow(r.id, { ole: plain(r.ole) });
+    for (const sh of [...d.shapes.values()]) if (marked(sh)) d.updateShape(sh.id, { ole: plain(sh.ole) });
+  });
 }
 
 /** Settings ▸ General: how structures are saved in Word and PowerPoint files. */
