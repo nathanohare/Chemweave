@@ -15,6 +15,7 @@ import { templateBondEndsLeftOut, templateById, templatePoints, type Placement }
 import type { Vec } from '../src/geom';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
@@ -28,17 +29,32 @@ describe('two Knowledge Base imports saved at the same time', () => {
   /** A kept list read and written with a wait each way, as a file on disk is. */
   const slowStore = () => {
     let kept: string | null = null;
+    // (a change is open from its read until its write is done; two open at once can write over each other)
+    let open = 0, overlapped = false;
+    const flashes: string[] = [];
     const host: KnowledgeBaseHost = {
-      flash: () => {},
-      readImported: async () => { const got = kept; await tick(5); return got; },
-      writeImported: async (json) => { await tick(5); kept = json; },
+      flash: (msg) => { flashes.push(msg); },
+      readImported: async () => { if (++open > 1) overlapped = true; const got = kept; await tick(5); return got; },
+      writeImported: async (json) => { await tick(5); kept = json; open--; },
       pickTable: async () => null,
       copyText: async () => {},
       openUrl: () => {},
       canonical: async () => null,
       layout: { get: () => undefined, set: () => {} },
     };
-    return { host, kept: () => (kept ? (JSON.parse(kept) as KbTable[]).map((t) => t.id).sort() : []) };
+    return { host, flashes, overlapped: () => overlapped, kept: () => (kept ? (JSON.parse(kept) as KbTable[]).map((t) => t.id).sort() : []) };
+  };
+  /** A browser lock shared by every window, as Web Locks is: a request waits until the one before has finished. */
+  const queuingLocks = () => {
+    const asked: string[] = [];
+    let last: Promise<unknown> = Promise.resolve();
+    const request = (name: string, job: () => Promise<unknown>) => {
+      asked.push(name);
+      const mine = last.then(() => job());
+      last = mine.catch(() => {});
+      return mine;
+    };
+    return { asked, locks: { request } };
   };
   type Saver = { saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> };
   const table = (id: string) => parseUserTable('Solvent\tbp\nwater\t100', id, id)!;
@@ -55,7 +71,7 @@ describe('two Knowledge Base imports saved at the same time', () => {
     expect(store.kept()).toEqual(['user-a', 'user-b']);
   });
 
-  it('keeps both, from two Knowledge Base windows over one kept list', async () => {
+  it('keeps both, from two Knowledge Base views in one window over one kept list', async () => {
     const store = slowStore();
     const one = new KnowledgeBaseWindow(store.host) as unknown as Saver;
     const two = new KnowledgeBaseWindow(store.host) as unknown as Saver;
@@ -68,19 +84,86 @@ describe('two Knowledge Base imports saved at the same time', () => {
 
   it('takes the browser lock for imported tables where the browser has locks, so other windows wait their turn', async () => {
     const store = slowStore();
-    const asked: string[] = [];
-    let held = false, overlapped = false;
-    vi.stubGlobal('navigator', { ...navigator, locks: { request: async (name: string, job: () => Promise<unknown>) => {
-      asked.push(name);
-      if (held) overlapped = true;
-      held = true;
-      try { return await job(); } finally { held = false; }
-    } } });
+    const lock = queuingLocks();
+    vi.stubGlobal('navigator', { ...navigator, locks: lock.locks });
     const kb = new KnowledgeBaseWindow(store.host) as unknown as Saver;
     await Promise.all([kb.saveImported((kept) => [...kept, table('user-a')]), kb.saveImported((kept) => [...kept, table('user-b')])]);
-    expect(asked).toEqual(['chemweave-kb-imported', 'chemweave-kb-imported']);
-    expect(overlapped).toBe(false);
+    expect(lock.asked).toEqual(['chemweave-kb-imported', 'chemweave-kb-imported']);
+    expect(store.overlapped()).toBe(false);
     expect(store.kept()).toEqual(['user-a', 'user-b']);
+  });
+
+  /** Two windows: two copies of the Knowledge Base code, each with its own chain of saves, over one kept list. */
+  const twoWindows = async () => {
+    vi.resetModules();
+    const one = (await import('../src/ui/knowledge-base')).KnowledgeBaseWindow;
+    vi.resetModules();
+    const two = (await import('../src/ui/knowledge-base')).KnowledgeBaseWindow;
+    expect(one).not.toBe(two);
+    return [one, two] as const;
+  };
+
+  it('keeps both, from two windows that share the browser lock', async () => {
+    const store = slowStore();
+    const lock = queuingLocks();
+    vi.stubGlobal('navigator', { ...navigator, locks: lock.locks });
+    const [One, Two] = await twoWindows();
+    const one = new One(store.host) as unknown as Saver, two = new Two(store.host) as unknown as Saver;
+    const got = await Promise.all([one.saveImported((kept) => [...kept, table('user-a')]), two.saveImported((kept) => [...kept, table('user-b')])]);
+    expect(got).toEqual([true, true]);
+    expect(store.overlapped()).toBe(false);
+    expect(store.kept()).toEqual(['user-a', 'user-b']);
+  });
+
+  it('two windows with no browser lock do overlap (so the test above can fail)', async () => {
+    const store = slowStore();
+    vi.stubGlobal('navigator', { ...navigator, locks: undefined });
+    const [One, Two] = await twoWindows();
+    const one = new One(store.host) as unknown as Saver, two = new Two(store.host) as unknown as Saver;
+    await Promise.all([one.saveImported((kept) => [...kept, table('user-a')]), two.saveImported((kept) => [...kept, table('user-b')])]);
+    expect(store.overlapped()).toBe(true);
+  });
+
+  it('goes ahead without the lock when the browser refuses it', async () => {
+    const store = slowStore();
+    vi.stubGlobal('navigator', { ...navigator, locks: { request: () => Promise.reject(new Error('SecurityError')) } });
+    const kb = new KnowledgeBaseWindow(store.host) as unknown as Saver;
+    expect(await kb.saveImported((kept) => [...kept, table('user-a')])).toBe(true);
+    expect(store.kept()).toEqual(['user-a']);
+  });
+
+  it('goes ahead without the lock when asking for it throws at once', async () => {
+    const store = slowStore();
+    vi.stubGlobal('navigator', { ...navigator, locks: { request: () => { throw new TypeError('locks not available'); } } });
+    const kb = new KnowledgeBaseWindow(store.host) as unknown as Saver;
+    expect(await kb.saveImported((kept) => [...kept, table('user-a')])).toBe(true);
+    expect(store.kept()).toEqual(['user-a']);
+  });
+
+  it('gives a save that failed under the lock back once, without saving it again', async () => {
+    const store = slowStore();
+    vi.stubGlobal('navigator', { ...navigator, locks: queuingLocks().locks });
+    let writes = 0;
+    const host = { ...store.host, writeImported: async () => { writes++; throw new Error('disk full'); } };
+    const kb = new KnowledgeBaseWindow(host) as unknown as Saver;
+    await expect(kb.saveImported((kept) => [...kept, table('user-a')])).rejects.toThrow('disk full');
+    expect(writes).toBe(1);
+  });
+
+  it('lets later saves go ahead when the kept list never answers, and says the change was not saved', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const store = slowStore();
+    vi.stubGlobal('navigator', { ...navigator, locks: queuingLocks().locks });
+    let stuck = true;
+    const host = { ...store.host, readImported: () => (stuck ? (stuck = false, new Promise<string | null>(() => {})) : store.host.readImported()) };
+    const kb = new KnowledgeBaseWindow(host) as unknown as Saver;
+    const first = kb.saveImported((kept) => [...kept, table('user-a')]);
+    const second = kb.saveImported((kept) => [...kept, table('user-b')]);
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(store.kept()).toEqual(['user-b']);
+    expect(store.flashes.some((m) => /couldn't be saved/.test(m))).toBe(true);
   });
 
   it('goes on saving after a save that failed', async () => {
