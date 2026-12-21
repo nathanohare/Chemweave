@@ -55,7 +55,7 @@ import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
-import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
+import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor } from './xlsx-print';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
@@ -1531,7 +1531,10 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media, ...(img.byDefault ? {} : { type: img.mime }) });
         pic = pkg.relate(drawingPath, REL.image, `../media/image${imageNo}.${img.ext}`);
       }
-      const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
+      // (one turned about 90 or 270 degrees: by its box turned a quarter about its center, as Excel anchors it)
+      const turned = quarterTurned(o.rot);
+      const pc = turned ? cols.place(0, cols.start(o.at.col) + o.at.dx + (o.w - o.h) / 2, o.h) : cols.place(o.at.col, o.at.dx, o.w);
+      const pr = turned ? rows.place(0, rows.start(o.at.row) + o.at.dy + (o.h - o.w) / 2, o.w) : rows.place(o.at.row, o.at.dy, o.h);
       const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
       anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos }, pic));
     }
@@ -2791,7 +2794,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const t = drawRels.get(rid)?.target;
           const bytes = t ? pkg.bytes(t) : null;
           return bytes ? bytesDataUrl(bytes, t!, pkg.contentType(t!)) : null;
-        }, (a) => anchorPlace(a, colPx, rowPx), theme, (name, el) => {
+        }, (a, turned) => { const p = anchorPlace(a, colPx, rowPx); return p && turned ? turnedPlace(p, colPx, rowPx) : p; }, theme, (name, el) => {
           // (only a structure's own picture, named for its cell as saved here: another object called
           // "Structure ..." is read like any other)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
@@ -3309,6 +3312,19 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
   const editAs = anchor.getAttribute('editAs');
   const placement = anchor.localName === 'oneCellAnchor' ? 'oneCell' : editAs === 'oneCell' || editAs === 'absolute' ? editAs : 'twoCell';
   return { from: a, w, h, placement };
+}
+
+/** An anchor's place with its width and height exchanged about its center (the box of an object quarterTurned). */
+function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: number) => number): ReadAnchor {
+  // (off the sheet's top or left edge, which the turned box can be though its anchor is not: before the first cell)
+  const move = (i: number, off: number, by: number, size: (i: number) => number, count: number) => {
+    off += by;
+    while (off < 0 && i > 0) off += size(--i);
+    while (i < count - 1 && off >= size(i)) off -= size(i++);
+    return { i, off };
+  };
+  const c = move(p.from.col, p.from.colOff, (p.w - p.h) / 2, colPx, MAX_COLS), r = move(p.from.row, p.from.rowOff, (p.h - p.w) / 2, rowPx, MAX_ROWS);
+  return { ...p, from: { col: c.i, colOff: c.off, row: r.i, rowOff: r.off }, w: p.h, h: p.w };
 }
 
 const sameRange = (a: Range, b: Range) => a.r1 === b.r1 && a.c1 === b.c1 && a.c2 === b.c2;

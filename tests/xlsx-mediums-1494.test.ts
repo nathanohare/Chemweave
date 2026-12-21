@@ -9,7 +9,9 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readOds } from '../src/io/ods';
+import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
 import { isError } from '../src/sheet/values';
+import { newObjectId, type SheetObject } from '../src/sheet/sheet-objects';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { writePivot } from '../src/sheet/pivot-sheet';
 import { readPivot, pivotCacheItems } from '../src/io/xlsx-pivot';
@@ -342,5 +344,70 @@ describe('1494 ▸ PivotTable filters on date fields', () => {
     const doc = (items: string) => new DOMParser().parseFromString(`<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields><cacheField name="When"><sharedItems>${items}</sharedItems></cacheField></cacheFields></pivotCacheDefinition>`, 'application/xml');
     expect(pivotCacheItems(doc('<d v="soon"/><d/><d v="1899-12-30T12:00:00"/><d v="1900-01-01T00:00:00"/><d v="1900-03-01T00:00:00"/>')).When).toEqual(['soon', '', '0.5', '1', '61']);
     expect(readPivot(doc('<d/>'), null, 'Runs')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------- V11-18
+
+describe('1494 ▸ pictures and shapes turned about 90 or 270 degrees', () => {
+  // (the smallest PNG there is: one pixel)
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const drawing = 'xl/drawings/drawing1.xml';
+  // rows of 20 px, columns of 64 px or as set
+  const withObject = (o: Partial<SheetObject>): Workbook => {
+    const wb = new Workbook(['Data']);
+    wb.sheets[0].setObjects([{ id: newObjectId(), kind: 'picture', src: PNG, at: { row: 10, col: 3, dx: 8, dy: 5 }, w: 200, h: 100, ...o } as SheetObject]);
+    return wb;
+  };
+  const px = (emu: string) => Number(emu) / 9525;
+  /** The anchor's corners in pixels, on a sheet of standard columns and rows. */
+  const box = (f: Files, colW: number, rowH: number) => {
+    const c = (tag: string) => /<xdr:col>(\d+)<\/xdr:col><xdr:colOff>(-?\d+)<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row><xdr:rowOff>(-?\d+)</.exec(text(f, drawing).split(`<xdr:${tag}>`)[1])!;
+    const a = c('from'), b = c('to');
+    const x = Number(a[1]) * colW + px(a[2]), y = Number(a[3]) * rowH + px(a[4]);
+    return { x, y, w: Number(b[1]) * colW + px(b[2]) - x, h: Number(b[3]) * rowH + px(b[4]) - y };
+  };
+
+  it.each([[90, true], [270, true], [45, true], [134, true], [135, false], [44, false], [180, false], [225, true], [315, false], [0, false]])('at %s degrees the anchor is the box Excel uses (turned a quarter: %s), and the object comes back as it was', async (rot, quarter) => {
+    for (const kind of [{}, { kind: 'shape', shape: 'rect' }, { placement: 'absolute' }] as Partial<SheetObject>[]) {
+      const was = withObject({ ...kind, ...(rot ? { rot } : {}) });
+      const f = await saved(was);
+      if (!kind.placement) {
+        const plainBox = box(await saved(withObject(kind)), DEFAULT_COL_W, DEFAULT_ROW_H), b = box(f, DEFAULT_COL_W, DEFAULT_ROW_H);
+        expect(plainBox).toMatchObject({ w: 200, h: 100 });
+        // the same center, width and height exchanged
+        expect([b.w, b.h, b.x + b.w / 2, b.y + b.h / 2]).toEqual([...(quarter ? [100, 200] : [200, 100]), plainBox.x + 100, plainBox.y + 50]);
+      }
+      // the object's own size stays in its xfrm
+      expect(text(f, drawing)).toContain('<a:ext cx="1905000" cy="952500"/></a:xfrm>');
+      const o = (await reopen(f)).book.sheets[0].objects[0];
+      expect({ at: o.at, w: o.w, h: o.h, rot: o.rot ?? 0 }).toEqual({ at: was.sheets[0].objects[0].at, w: 200, h: 100, rot });
+      // and saving it again writes the same drawing
+      expect(text(await saved((await reopen(f)).book), drawing).replace(/ id="\d+"/g, '')).toBe(text(f, drawing).replace(/ id="\d+"/g, ''));
+    }
+  });
+
+  it('against the sheet\'s corner, the box Excel anchors stays on the sheet and the object is where it was', async () => {
+    // (its anchor starts at A1; its own box, 200 wide, starts 50 px left of the sheet)
+    const f = await saved(withObject({ rot: 90, at: { row: 0, col: 0, dx: -50, dy: 50 } }));
+    expect(box(f, DEFAULT_COL_W, DEFAULT_ROW_H)).toEqual({ x: 0, y: 0, w: 100, h: 200 });
+    const o = (await reopen(f)).book.sheets[0].objects[0];
+    expect([o.at.col, o.at.dx, o.w, o.h]).toEqual([0, -50, 200, 100]);
+  });
+
+  it('from a file saved here before, anchored unturned, keep their shape', async () => {
+    const f = await saved(withObject({}));
+    edit(f, drawing, (t) => t.replace('<a:xfrm>', '<a:xfrm rot="5400000">'));
+    const o = (await reopen(f)).book.sheets[0].objects[0];
+    expect([o.rot, o.w, o.h, o.at]).toEqual([90, 200, 100, { row: 10, col: 3, dx: 8, dy: 5 }]);
+  });
+
+  it('with a damaged turn or no size of their own still open', async () => {
+    for (const [from, to] of [[/ rot="\d+"/, ' rot="NaN"'], [/ rot="\d+"/, ' rot="1e999"'], [/<a:ext [^>]*\/>/, '']] as const) {
+      const f = await saved(withObject({ rot: 90 }));
+      edit(f, drawing, (t) => t.replace(from, to));
+      const o = (await reopen(f)).book.sheets[0].objects[0];
+      expect(Number.isFinite(o.w + o.h + o.at.dx + o.at.dy + (o.rot ?? 0)), to).toBe(true);
+    }
   });
 });
