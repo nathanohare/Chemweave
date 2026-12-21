@@ -226,7 +226,12 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   // (the brackets' contents as parts of their own at any depth, "(acetone)", "((CD3)2CO, 25 °C)", "(CDCl3 (0.03% TMS))",
   // but not a formula's, "(CD3)2SO", nor a reference's, "external reference (TMS, CDCl3)" (preambleParts; outside review
   // of PR #1282); a frequency in a part of its own is no solvent)
-  const parts = preambleParts(pre.slice(start)).join(',');
+  // (a part whose reference is cut out of its bracket, "sample (CDCl3, TMS ref.)" → "sample (CDCl3)", is split again, so
+  // the solvent left in the bracket is a part of its own; outside review of PR #1315)
+  const parts = preambleParts(pre.slice(start)).map((p) => {
+    const kept = withoutReference(p.replace(/^\s*(?:in|using|with)\s+/i, ''));
+    return kept === p ? p : preambleParts(kept).join(',');
+  }).join(',');
   const fromParts = headerSolventOf(parts, '', false, protiated);
   if (fromParts) return fromParts;
   // (CHCl3 in a bracket of its own that holds no frequency, "2H NMR (CHCl3) δ …": a bracketed header too; not one before the label)
