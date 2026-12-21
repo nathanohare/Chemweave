@@ -165,12 +165,17 @@ const SUP: Record<string, string> = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '�
 const sub = (n: number) => String(n).replace(/\d/g, (d) => SUB[d]);
 export const sup = (s: string | number) => String(s).replace(/[\d+\-−]/g, (d) => SUP[d]);
 
-/** Oxidation states written as Roman numerals, as in Pd(II); 0 as 0, negative ones with a minus. */
+/**
+ * Oxidation states written as Roman numerals, as in Pd(II); 0 as 0, negative ones with a minus. Past
+ * 3,999, or not a number at all, in digits (a damaged file's charge can be any number: counted out in
+ * X's, a trillion never ends).
+ */
 export function roman(n: number): string {
   if (n === 0) return '0';
+  if (!(Math.abs(n) <= 3999)) return Number.isFinite(n) ? String(n).replace('-', '−') : '';
   const sign = n < 0 ? '−' : '';
   let v = Math.abs(n), out = '';
-  for (const [k, r] of [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as [number, string][]) while (v >= k) { out += r; v -= k; }
+  for (const [k, r] of [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as [number, string][]) while (v >= k) { out += r; v -= k; } // bounded: n ≤ 3,999 (checked above)
   return sign + out;
 }
 

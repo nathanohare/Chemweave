@@ -40,6 +40,7 @@ import {
 import type { FileStamp } from './keep/recovery';
 import { WORKSPACE, workspaceText, parseWorkspace, folderOf, joinPath, relativeTo, resolveIn, freeName, safeFileName, type WorkspaceEntry } from './io/workspace-file';
 import { besideIn, bothLive, type SplitPair } from './ui/split-screen';
+import { pushAll } from './io/min-max';
 
 /** Design is a deck of one page (a TOC graphic, poster or diagram) with design tools. */
 export type Mode = 'drawing' | 'slides' | 'sheet' | 'document' | 'design' | 'si';
@@ -333,7 +334,7 @@ export function valuesFileLeavesOut(book: Workbook, ext: string): string {
   const out: string[] = [];
   const others = book.sheets.length - 1;
   if (others > 0) out.push(others === 1 ? 'the other sheet' : `the other ${others} sheets`);
-  out.push(...valuesFileLosses(book.sheet, ext));
+  pushAll(out, valuesFileLosses(book.sheet, ext));
   if (formattedByHand(book)) out.push('formatting');
   return out.length > 1 ? `${out.slice(0, -1).join(', ')} and ${out[out.length - 1]}` : out.join('');
 }

@@ -17,6 +17,7 @@ import { withHeadlessMeasure } from './figures';
 import { figureAtoms, figureKind, structureSets } from './figure-kind';
 import { factIndexOfSets, structures, type Drawing, type StructureInfo } from './ops';
 import { installDom } from './engine';
+import { pushAll } from '../io/min-max';
 
 type Box = { x1: number; y1: number; x2: number; y2: number };
 
@@ -454,7 +455,7 @@ function pairObjects(a: MatchObject[], b: MatchObject[], tolerance: number, used
       nearest.sort(pairOrder);
     }
     if (full) clipped.push(i);
-    pairs.push(...nearest);
+    pushAll(pairs, nearest);
   });
   pairs.sort(pairOrder);
   for (const p of pairs) if (!pairOf.has(p.i) && !used.has(p.j)) take(p.i, p.j);

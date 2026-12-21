@@ -15,6 +15,8 @@ import type { RefLink } from './live-cites';
 import { after } from '../regex-behind';
 import { charOfNumber } from '../text/char-number';
 import { withoutBom } from '../text/bom';
+import { trimEndChars, trimEndWhere } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 export type RefType = 'article' | 'book' | 'chapter' | 'thesis' | 'web' | 'misc';
 
@@ -115,7 +117,7 @@ export function splitDois(text: string): string[] {
   const out: string[] = [];
   for (const word of (text ?? '').split(/\s+/)) {
     for (const part of word.split(/[,;](?=(?:https?:\/\/|doi:|10\.))/i)) {
-      const doi = part.replace(/[,;]+$/, '');
+      const doi = trimEndChars(part, ',;');
       if (doi) out.push(doi);
     }
   }
@@ -753,7 +755,7 @@ export function authorList(authors: string[], style?: CiteStyle | CiteFormat): s
   return `${names.slice(0, -1).join(f.authorSep)} ${f.lastAuthor} ${names[names.length - 1]}`;
 }
 
-const noStop = (s: string) => s.trim().replace(/[.\s]+$/, '');
+const noStop = (s: string) => trimEndWhere(s.trim(), (c) => c === '.' || /\s/.test(c));
 
 /** Pieces joined, the text made to end with one full stop. */
 function finish(ps: Piece[]): Piece[] {
@@ -865,6 +867,6 @@ function trimComma(ps: Piece[]): Piece[] {
 function finishNote(ps: Piece[], r: Reference): Piece[] {
   const out = finish(ps.map((p) => ({ ...p, text: p.text })).filter((p) => p.text).map((p, i, all) => (i === all.length - 1 ? { ...p, text: p.text.trimEnd() } : p)));
   const note = r.note.trim();
-  if (note) out.push(...finish([{ text: (out.length ? ' ' : '') + note }]));
+  if (note) pushAll(out, finish([{ text: (out.length ? ' ' : '') + note }]));
   return out;
 }

@@ -185,6 +185,7 @@ export interface TableBox {
 
 export { CELL_PAD, GRID_LINE, ACS_LINE } from './table-styles';
 import { CELL_PAD, cellMargins, resolveTable, type CellText, type Edge } from './table-styles';
+import { pushAll } from '../io/min-max';
 
 /** How a cell's text lines up across: its own choice, its column's, or left. */
 export function docCellAlign(t: TableData, r: number, c: number): Justify {
@@ -390,7 +391,7 @@ export class DocLayouter {
         const shown: Glyphs[] = l.pieces.filter((g) => g.obj === undefined).map((g) => ({ ...g, start: at, decor: true }));
         const pieces: Glyphs[] = [];
         if (i === 0) pieces.push({ text: OBJECT_CHAR, start: at, x: l.x, w: l.width, dy: 0, size: st.size, family: withStack(st.font), style: '', obj: id, shown: '' });
-        pieces.push(...shown);
+        pushAll(pieces, shown);
         if (i === bl.length - 1 && i > 0) pieces.push({ text: '', start: at + 1, x: l.x + l.width, w: 0, dy: 0, size: st.size, family: withStack(st.font), style: '' });
         // (the space between the block's own paragraphs, a contents' TOC 1 space above, kept in the line's height)
         const prev = bl[i - 1];
@@ -1154,7 +1155,7 @@ export class DocLayouter {
         else got.h = y2 - got.y;
       }
     });
-    objects.push(...blocks.values());
+    pushAll(objects, blocks.values());
 
     const lineNums = this.lineNumbers(t, lines, pages, paras, secs, secOf);
     const frames = paras.some((q) => q.border || q.shade) ? paraFrames(paraSpans(lines, pages, paras, bRoom), paras) : [];

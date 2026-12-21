@@ -7,6 +7,7 @@ import { partText } from './fields';
 import { fieldKeys, valuesOf, type Json, type SiCompound } from './project';
 import { gpKey, placeholders } from './checks';
 import { R } from './format';
+import { pushAll } from '../io/min-max';
 
 export { DEFAULT_GP_SENTENCE } from './project';
 export const PURIFICATION_START = 'The crude product was purified by ';
@@ -60,7 +61,7 @@ export function valueRuns(t: string): Run[] {
   const out: Run[] = [];
   parseMarkup(t).forEach((p, i) => {
     if (i && p.runs.length) out.push(R(' '));
-    out.push(...p.runs);
+    pushAll(out, p.runs);
   });
   return out;
 }

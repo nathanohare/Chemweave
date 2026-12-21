@@ -12,6 +12,7 @@
 import { isSnapshotDocx } from './snapshot-docx';
 import { fitName, windowsSafeName } from './ids';
 import type { FolderEntry, SiFolder } from './folder';
+import { trimEndChars } from '../text/space-runs';
 
 /** The extension of an SI project file. */
 export const SI_FILE_EXT = 'chemsi';
@@ -208,5 +209,5 @@ export function recoveryAction(l: LeftOver, src: SiSource | null, open: Readonly
 /** `dir` and a name, with the separator `dir` uses. */
 export function joinPath(dir: string, name: string): string {
   const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
-  return dir.replace(/[\\/]+$/, '') + sep + name;
+  return trimEndChars(dir, '\\/') + sep + name;
 }

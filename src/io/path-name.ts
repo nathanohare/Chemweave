@@ -1,5 +1,7 @@
 // File names from paths, with no window, Tauri or DOM imports, so any module (and any test) can use it.
 
+import { trimEndChars } from '../text/space-runs';
+
 /** True when a path uses Windows separators: a drive letter or \\server, or any path on Windows. */
 export function windowsPath(path: string): boolean {
   return /^[A-Za-z]:|^\\\\/.test(path) || (typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent));
@@ -47,7 +49,7 @@ export function joinPath(folder: string, name: string): string {
 
 /** A path without its closing separator(s); on Mac and Linux a trailing backslash is part of the name. */
 export function trimEndSep(path: string): string {
-  return path.replace(windowsPath(path) ? /[\\/]+$/ : /\/+$/, '');
+  return trimEndChars(path, windowsPath(path) ? '\\/' : '/');
 }
 
 /**

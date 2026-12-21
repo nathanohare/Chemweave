@@ -9,6 +9,7 @@ import { LIGANDS } from './ligands';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
 import { notAfter } from '../regex-behind';
+import { trimEndChars } from '../text/space-runs';
 
 /**
  * Abbreviations, each written as SMILES whose first atom is the one bonded to the structure.
@@ -412,7 +413,7 @@ export function tokenize(label: string): Token[] {
       }
       const chainIn = open >= 0 && out[open + 1]?.kind === 'el' && ['C', 'Si'].includes(out[open + 1].text);
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
-      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      const phosphineP = (i === 0 && PHOSPHINE.test(trimEndChars(label, '+-−'))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (before?.text === '(' && /^Pt-?Bu3\)/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic

@@ -21,7 +21,8 @@ import { boldShare, cleanSpace, mergeRuns, newPara, paraMarkup, paraText, R, run
 import { outline } from './si-import-text';
 import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub } from './py';
 import { charBefore } from '../regex-behind';
-import { oneSpace } from '../text/space-runs';
+import { oneSpace, trimEndChars } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Values = Record<string, any>;
@@ -207,7 +208,7 @@ export const KEYS: [string, RegExp][] = [
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
   ['ea', rx('\\b(?:Anal\\.|Elemental\\s+analysis|Anal\\s+[Cc]alcd)')],
-  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|\\d+(?:\\.\\d+)?\\s*%\\s*ee\\b|\\b(?:ee|er|e\\.r\\.)\\s*[=:]', '',
+  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|\\d{1,9}(?:\\.\\d{1,20})?\\s*%\\s*ee\\b|\\b(?:ee|er|e\\.r\\.)\\s*[=:]', '',
     // (a percentage ee does not go on from a word or a point)
     (m, t) => !/^\d/.test(m[0]) || notFollowing(WORD_POINT)(m, t), false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
@@ -221,8 +222,9 @@ const STATE = rx(`^(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,4}?(?:${STATE_WORDS}))\\b
 // "… as a white to off-white crystalline solid", "… as a pale yellow oil/crystal"
 const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,5}?(?:${STATE_WORDS})(?:/(?:${STATE_WORDS}|crystal))?)\\b\\s*(?:\\((?P<inside>[^()]*)\\))?`, 'i');
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
-const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
-const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))');
+// (digits counted, here and in the ee pattern above: a run of tens of thousands of them was read again from each)
+const MASS = rx('(?P<v>\\d{1,9}(?:\\.\\d{1,20})?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
+const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d{1,9}(?:\\.\\d{1,20})?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))');
 const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
@@ -341,7 +343,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[•·]?[+\\-−⁺⁻]?[•·]?)?', 'i'), text);
   if (c) {
     // (a charge written as a superscript, C6F6⁻, is read as one written on the line)
-    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    let f = trimEndChars((c.group('f') ?? '').replace(/\s/g, ''), '•·').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
     const bracketed = /\[\d+[A-Z]/.test(f);
@@ -853,7 +855,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (EI read as an HRMS item's ionization is: "EI", "GC-EI", "HREIMS", "electron ionization"…; fields.ts eiIonization)
     const ion = value.ionization ?? '';
     // (a negative ion said so, "EI−", "negative", "NI", or a formula printed with a minus, C6F6−; "EI-70 eV" is no sign)
-    const signed = (formula ?? '').replace(/[•·]+$/, '').slice(-1);
+    const signed = trimEndChars(formula ?? '', '•·').slice(-1);
     const negative = negativeIonization(ion) || (!!signed && '-−'.includes(signed));
     // (a negative EI ion, said so or printed with its charge, C6F6−, is the radical anion, M⁻•, the electron
     // taken on, as an HRMS item with no adduct is read (fields.ts defaultAdduct); only a formula printed with a
@@ -928,9 +930,17 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
 
 const SENTENCE_START = rx('\\s+(?=[A-Z0-9(\\[])', '', (m, t) => m.index > 0 && /[.;]/.test(t[m.index - 1]));
 
+/** How much of a sentence's start is looked at to tell a value there (a label, a few words and the value's name). */
+const START_REACH = 400;
+/** The most sentences that start as data do which are then read whole to tell (a real paragraph has one or two). */
+const WHOLE_CHECKS = 50;
+
 /** Where the data begin in a paragraph that starts with the procedure; 0 if it starts with data or has none. */
 export function dataStart(text: string): number {
-  const startsWithData = (t: string): boolean => {
+  // (the start only: reading all the rest of the paragraph at each sentence took minutes over a list
+  // of thousands of names, "Smith, J. ")
+  const startsWithData = (whole: string): boolean => {
+    const t = whole.slice(0, START_REACH);
     const own = itemSpans(t).slice(0, 1);
     if (own.length && own[0][1] === 0) return true;
     // (a label may come first: "Both rotamers are described together: ¹H NMR …")
@@ -939,9 +949,12 @@ export function dataStart(text: string): number {
     return !!(match(STATE, unlabeled) || (first.length && first[0][1] <= 3));
   };
   if (startsWithData(text)) return 0;      // (the whole paragraph is data)
+  let checks = 0;
   for (const m of finditer(SENTENCE_START, text)) {
-    const rest = text.slice(m.end);
-    if ((startsWithData(rest) || match(YIELD_WORD, rest.split('. ')[0])) && isData(rest)) return m.end;
+    const rest = text.slice(m.end), end = rest.indexOf('. ');
+    if (!startsWithData(rest) && !match(YIELD_WORD, end < 0 ? rest : rest.slice(0, end))) continue;
+    if (isData(rest)) return m.end;
+    if (++checks >= WHOLE_CHECKS) break;
   }
   return 0;
 }
@@ -1088,16 +1101,16 @@ export function analyse(paras: Para[]): ImportPlan {
   let lastHeading = '', sectionForCompounds = '', compoundSeen = false;
   const allObjects: DocObject[] = [];
   for (const p of paras) {
-    allObjects.push(...p.objects);
+    pushAll(allObjects, p.objects);
     const text = paraText(p);
     if (p.table || (text && search(LEADERS, text))) {     // (a table, a contents line)
       if (last().kind === 'other') last().paras.push(p);
       else blocks.push({ kind: 'other', head: [], headingPara: null, paras: [p], objects: [] });
-      last().objects.push(...p.objects);
+      pushAll(last().objects, p.objects);
       continue;
     }
     if (!text) {
-      last().objects.push(...p.objects);      // (a paragraph with only a drawing)
+      pushAll(last().objects, p.objects);      // (a paragraph with only a drawing)
       if (last().kind === 'other' && p.objects.length) last().paras.push(p);   // (in the text: a figure)
       continue;
     }
@@ -1131,7 +1144,7 @@ export function analyse(paras: Para[]): ImportPlan {
       continue;
     }
     last().paras.push(p);
-    last().objects.push(...p.objects);
+    pushAll(last().objects, p.objects);
   }
   plan.section_name = sectionForCompounds;
   const seenIds = new Map<string, number>();
@@ -1139,7 +1152,7 @@ export function analyse(paras: Para[]): ImportPlan {
   for (const blk of blocks) {
     if (blk.kind === 'other') {
       const own = [...(blk.headingPara ? [blk.headingPara] : []), ...blk.paras];
-      plan.other.push(...own.filter((p) => paraText(p)));
+      pushAll(plan.other, own.filter((p) => paraText(p)));
       for (const p of own) plan.sequence.push(['para', p]);
     } else if (blk.kind === 'gp') {
       gpCount++;
@@ -1198,7 +1211,12 @@ function nameUnlabeledGps(plan: ImportPlan): void {
 const SENTENCE_END = rx('\\.\\s+(?=[A-Z0-9(*])');
 // A full stop after these is not a sentence's end ("ca. 5 mL", "e.g. THF", "Fig. 2").
 const ABBREVIATIONS = new Set(['ca', 'vs', 'eq', 'equiv', 'approx', 'ref', 'refs', 'e.g', 'i.e', 'cf', 'fig', 'no', 'vol', 'al', 'resp', 'conc', 'sat', 'aq', 'anhyd', 'temp']);
-const LAST_WORD = rx('([\\w.]+)$');
+/** The word before `at` in `text` (letters, digits and points, from `from` on), as far as an abbreviation could reach. */
+function wordBefore(text: string, from: number, at: number): string {
+  let k = at;
+  while (k > from && at - k < 40 && WORD_POINT.test(text[k - 1])) k--;
+  return text.slice(k, at);
+}
 
 /** A procedure's text (markup) cut into sentences (not inside parentheses). */
 export function sentences(markup: string): string[] {
@@ -1210,8 +1228,7 @@ export function sentences(markup: string): string[] {
     else if (ch === ')') depth = Math.max(0, depth - 1);
     else if (ch === '\n' && depth === 0) { out.push(markup.slice(start, i + 1)); start = i + 1; } else if (ch === '.' && depth === 0) {
       const m = match(SENTENCE_END, markup, i);
-      const word = search(LAST_WORD, markup.slice(start, i));
-      if (m && !(word && ABBREVIATIONS.has(strip(word.group(1)!.toLowerCase(), '.')))) {
+      if (m && !ABBREVIATIONS.has(strip(wordBefore(markup, start, i).toLowerCase(), '.'))) {
         out.push(markup.slice(start, m.end));
         start = m.end;
         i = m.end;

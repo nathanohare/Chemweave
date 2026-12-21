@@ -6,6 +6,8 @@
 // (no ignore-case flag, which would make the lookahead refuse every spelling); other files write the same
 // token in their own literals, since a pattern is never built from text (docs/developers.md).
 
+import { trimEndChars } from '../../text/space-runs';
+
 /** A frequency with its unit, after no digit or point: "400 MHz", "125.75 MHz", "125,75 MHZ", "(CDCl3,400 MHz)". [1] before it, [2] the number as written. */
 export const FREQUENCY = /(^|[^\d.])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz](?![a-z])/;
 
@@ -450,7 +452,7 @@ function bareCelsius(text: string, start: number, end: number): boolean {
  *  a year ("2019"), or a number with a bare C that is a temperature (bareCelsius). */
 export const isCondition = (text: string, start: number, end: number): boolean => {
   if (UNIT_AFTER.test(text.slice(end, end + 40))) return true;
-  const n = text.slice(start, end).replace(/[.,]+$/, '');
+  const n = trimEndChars(text.slice(start, end), '.,');
   return /^(?:19|20)\d\d$/.test(text.slice(start, end)) || (/^[-−]?\d+(?:[.,]\d+)?$/.test(n) && bareCelsius(text, start, start + n.length));
 };
 /** A bracket that is no header: a literature comparison ("(cf. lit. 300 MHz, acetone)"), or one with a coupling in it. */

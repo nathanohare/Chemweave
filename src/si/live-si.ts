@@ -25,6 +25,7 @@ import { v2000Counts } from '../chem/engine-guard';
 import { elementNumber } from '../chem/elements';
 import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import type { ProjectWarning } from './project-warnings';
+import { pushAll } from '../io/min-max';
 
 /** A change that can't be made as asked: nothing was saved. Its message lists the problems. */
 export class LiveSiError extends Error {}
@@ -357,8 +358,8 @@ function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unkn
     if (v !== null && typeof v !== 'string') { problems.push(`${def.label} ▸ ${k}: give it as text${typeof v === 'number' ? `, with the digits as printed ("${v}")` : ''}.`); continue; }
     // (spaces around a value are never kept: " mg" is "mg")
     const text = (v ?? '').trim();
-    if (part) problems.push(...partProblems(def, part, text));
-    else if (def.key === 'hrms' && text && text !== partText(cur[k]) && !MARKER.test(text)) problems.push(...hrmsExtraProblems(ctx, c, k, text));
+    if (part) pushAll(problems, partProblems(def, part, text));
+    else if (def.key === 'hrms' && text && text !== partText(cur[k]) && !MARKER.test(text)) pushAll(problems, hrmsExtraProblems(ctx, c, k, text));
     if (!part && MARKER.test(text)) problems.push(`${def.label} ▸ ${k}: a marker such as [MISSING] prints in a box as it is. Leave the box empty and flag the field (app_flag_si_field) instead.`);
     if (partText(cur[k]) === text) continue;
     const now = typed(part, cur[k]);
@@ -427,7 +428,7 @@ function planProcedure(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
       const norm = (t: string): string => t.toLowerCase().split(/\s+/).join(' ').trim();
       for (const [k, v] of Object.entries(value.values)) {
         if (typeof v !== 'string') { problems.push(`Experimental procedure ▸ values ▸ ${k}: give it as text.`); continue; }
-        problems.push(...linkProblems(ctx, `Experimental procedure ▸ values ▸ ${k}`, v));
+        pushAll(problems, linkProblems(ctx, `Experimental procedure ▸ values ▸ ${k}`, v));
         const stored = Object.keys(vals).find((x) => norm(x) === norm(k)) ?? k;
         const now = partText(vals[stored]).trim();
         if (partText(vals[stored]) === v) continue;
@@ -469,7 +470,7 @@ function planCitations(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
   const what = fieldOf(ctx, c, def);
   if ('text' in value) {
     if (typeof value.text !== 'string') problems.push(`${def.label} ▸ text: give it as text.`);
-    else if (problems.push(...linkProblems(ctx, `${def.label} ▸ text`, value.text)), partText(cur.text) !== value.text) {
+    else if (pushAll(problems, linkProblems(ctx, `${def.label} ▸ text`, value.text)), partText(cur.text) !== value.text) {
       const now = partText(cur.text).trim();
       if (now && now !== KNOWN_COMPOUND_SENTENCE && !replace) conflicts.push(keepTyped(`${what} ▸ text`, now));
       next.text = value.text;
@@ -684,7 +685,7 @@ function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string
   if (r.label !== undefined && typeof r.label !== 'string') { problems.push(`${where}: "label" is text.`); return null; }
   if (r.id !== undefined && r.id !== null && typeof r.id !== 'string') { problems.push(`${where}: "id" is a report's id as text, such as "r-3a4b5c6d".`); return null; }
   const linked = linkProblems(ctx, where, text);
-  if (linked.length) { problems.push(...linked); return null; }
+  if (linked.length) { pushAll(problems, linked); return null; }
   return { c, nucleus, text, label: typeof r.label === 'string' ? r.label.trim() : undefined, ...(typeof r.id === 'string' && r.id.trim() ? { id: r.id.trim() } : {}) };
 }
 

@@ -98,7 +98,7 @@ export function lockAlreadyHeld(err: unknown, session: string): { holder: Holder
  * remove_lock_file does (src-tauri/src/keep.rs, lock_session).
  */
 export function lockSession(text: string): string | null {
-  const f = text.replace(/[\s\uFEFF]+$/, '').replace(/;$/, '').split(',');
+  const f = text.trimEnd().replace(/;$/, '').split(',');
   if (f.length < 5) return null;
   // (trim() takes off what \s matches, a byte-order mark among it)
   const url = f.slice(4).join(',').trim();

@@ -19,6 +19,7 @@ import { R, but, chargeRuns, formatChemistry, formatNmr, formulaRuns, ionFormula
 import { DEFAULT_GP_SENTENCE, autoValues, fillSentence, purificationSentence, usesPurification } from './procedures';
 import { compoundSrc, pathKey, tag } from './source-map';
 import { after } from '../regex-behind';
+import { pushAll } from '../io/min-max';
 
 export const SI_TEXT_KEY = 'si_text';
 const SKIP = new Set(['structure', 'name', 'notes', 'private_files', 'spectra', 'files', 'scale', SI_TEXT_KEY]);
@@ -179,7 +180,7 @@ export function typedFormulaRuns(t: string): Run[] {
     const m = FORMULA_PIECE.exec(pieces[i]);
     if (!m) return [R(t.trim())];
     if (m[1]) out.push(R(m[1]));
-    out.push(...formulaRuns(m[2]));
+    pushAll(out, formulaRuns(m[2]));
   }
   return out;
 }
@@ -206,7 +207,7 @@ export function eeSentence(v: Record<string, string>, fmt: (runs: Run[]) => Run[
   if (conditions.length) runs = [...runs, R(' ('), ...fmt(conditions.flatMap((x, i) => (i ? [R(', '), ...x] : x))), R(')')];
   if (times.length) {
     runs.push(R(': '));
-    times.forEach((t, i) => { if (i) runs.push(R(', ')); runs.push(...t); });
+    times.forEach((t, i) => { if (i) runs.push(R(', ')); pushAll(runs, t); });
   }
   return endSentence(runs);
 }

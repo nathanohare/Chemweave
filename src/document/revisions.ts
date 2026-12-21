@@ -10,6 +10,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cleanPara, editParas, fitParas, paraCount } from '../text/paragraphs';
+import { pushAll } from '../io/min-max';
 
 export type RevKind = 'ins' | 'del';
 
@@ -266,7 +267,7 @@ function innerTexts(t: WithObjects): InnerText[] {
   for (const o of Object.values(t.objects)) {
     // (footnotes and endnotes are tracked like the text: editNote)
     if ((o.kind === 'textbox' || o.kind === 'note') && o.runs) out.push(o as InnerText);
-    else if (o.kind === 'table' && o.table) for (const row of o.table.rows) out.push(...row);
+    else if (o.kind === 'table' && o.table) for (const row of o.table.rows) pushAll(out, row);
   }
   return out;
 }

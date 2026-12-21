@@ -53,9 +53,12 @@ export interface ReagentPiece { name: string; equiv?: number; conc?: number }
  * between single-letter locants (N,N-dimethylformamide, N,O-, N,N'-).
  */
 function locantComma(text: string, i: number): boolean {
-  const before = text.slice(0, i), after = text.slice(i + 1);
-  if (/\d$/.test(before) && /^\d/.test(after)) return true;
-  return /(?:^|[^A-Za-z])[A-Za-z][′']*$/.test(before) && /^[A-Za-z][′']*[,-]/.test(after);
+  const after = text.slice(i + 1);
+  if (/\d/.test(text[i - 1] ?? '') && /^\d/.test(after)) return true;
+  // (looked at from the comma back, never through all the text before it for each comma)
+  let k = i - 1;
+  while (text[k] === '′' || text[k] === "'") k--;
+  return /[A-Za-z]/.test(text[k] ?? '') && !/[A-Za-z]/.test(text[k - 1] ?? '') && /^[A-Za-z][′']*[,-]/.test(after);
 }
 
 /**

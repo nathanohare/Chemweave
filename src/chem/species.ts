@@ -20,6 +20,7 @@ import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-
 import { arrowTexts } from './arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
+import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
   /** The text read, without its charge ("BF4", "Cs2CO3", "DMAP"). */
@@ -60,11 +61,11 @@ function chargeOf(text: string): number {
 export function splitCharge(raw: string): { body: string; charge: number } | null {
   let t = raw.trim().replace(/[−–]/g, '-').replace(/[₀-₉]/g, (c) => SUB[c]);
   // superscript digits and signs at the end are the charge (SO₄²⁻)
-  const sup = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+$/.exec(t);
-  if (sup) {
-    const q = chargeOf([...sup[0]].map((c) => SUP[c]).join(''));
+  const before = trimEndChars(t, '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻');
+  if (before !== t) {
+    const q = chargeOf([...t.slice(before.length)].map((c) => SUP[c]).join(''));
     if (Number.isNaN(q)) return null;
-    t = t.slice(0, sup.index).trim();
+    t = before.trim();
     return { body: unbracket(t), charge: q };
   }
   t = t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, (c) => SUP[c]);

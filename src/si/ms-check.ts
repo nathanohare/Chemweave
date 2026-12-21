@@ -30,8 +30,9 @@ import { dumpPyJson, parsePyJson } from './pyjson';
 import { fp } from './pyrepr';
 import { allBoxes } from './scheme-edit';
 import { compoundsOf, printedName, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
-import { oneSpace } from '../text/space-runs';
+import { oneSpace, trimEndChars } from '../text/space-runs';
 import { withoutBom } from '../text/bom';
+import { pushAll } from '../io/min-max';
 
 export const MANUSCRIPT_DIR = 'manuscript';
 export const CACHE_FILE = 'check.json';
@@ -137,7 +138,7 @@ export async function manuscriptFiles(p: SiProject): Promise<string[]> {
 }
 
 const safeName = (name: string): string => {
-  const n = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim();
+  const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim();
   // (a device's name, aux.docx, as the project's other files: aux_.docx)
   return avoidDeviceName(n || 'file');
 };
@@ -681,8 +682,8 @@ function besides(k: Keys, main: PieceKeys): { ions: string; solvents: string; mi
     if (p === main) continue;
     // a counter-ion (a salt is an assembly of cations and anions: IUPAC Gold Book, "salt"), the
     // acid of an acid addition salt, or the amine of an acid's ammonium salt, drawn neutral
-    if (p.listed || p.charged || p.acid || (main.acid && p.amine)) ions.push(...p.copies);
-    else if (p.solvent) solvents.push(...p.copies);
+    if (p.listed || p.charged || p.acid || (main.acid && p.amine)) pushAll(ions, p.copies);
+    else if (p.solvent) pushAll(solvents, p.copies);
     else mixture = true;
   }
   return { ions: ions.sort().join('.'), solvents: solvents.sort().join('.'), mixture };
@@ -841,7 +842,7 @@ export async function checkManuscript(p: SiProject, sources: Source[] | null, op
   if (!sources?.length) return result;
   for (const src of sources) {
     if (src.error) result.notes.push(src.error);
-    result.notes.push(...src.notes);
+    pushAll(result.notes, src.notes);
   }
   const [si, extra] = siCompounds(p);
   const ms = merge(sources, resolver([...si.keys(), ...extra.keys()]));
@@ -864,7 +865,7 @@ export async function checkManuscript(p: SiProject, sources: Source[] | null, op
       continue;
     }
     result.checked++;
-    out.push(...(await compareOne(p, mc, sc, gpTexts, opts.facts)));
+    pushAll(out, await compareOne(p, mc, sc, gpTexts, opts.facts));
   }
   for (const f of out) {
     if (!f.key) f.key = `${f.kind}:${P.idKey(f.label)}`;
@@ -966,7 +967,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   const yields = mc.values('yield');
   const siY = siYield(c);
   if (yields.length) {
-    out.push(...internal(label, c.id, 'yield', yields, pct, sameYield));
+    pushAll(out, internal(label, c.id, 'yield', yields, pct, sameYield));
     const printed = [...new Set(yields.map(([v]) => v))].map(pct).join(', ');
     if (!siY) add('yield', `${label}: the manuscript gives ${printed} yield; the SI's Yield field is empty.`, PROBLEM, printed, '—', yields[0][1]);
     else if (yields.some(([v]) => sameYield(v, siY))) add('yield', `${label}: the yield agrees (${pct(siY)}).`, OK, printed, pct(siY));
@@ -982,7 +983,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   const siEeText = siPart(c, 'ee');
   if (eeRecs.length) {
     const vals: [string, string][] = eeRecs.map(([r, t]) => [t, str(r.place)]);
-    out.push(...internal(label, c.id, 'ee', vals, (v) => v, sameEeText));
+    pushAll(out, internal(label, c.id, 'ee', vals, (v) => v, sameEeText));
     const printed = [...new Set(vals.map(([t]) => t))].join(', ');
     if (!siEeText) {
       // (a racemic product with no ee in the SI is as expected)
@@ -1005,7 +1006,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   const drs = mc.values('dr');
   const siDr = siPart(c, 'dr');
   if (drs.length) {
-    out.push(...internal(label, c.id, 'dr', drs, (v) => `${v} dr`, sameDr));
+    pushAll(out, internal(label, c.id, 'dr', drs, (v) => `${v} dr`, sameDr));
     const printed = [...new Set(drs.map(([v]) => v))].join(', ');
     if (!siDr) add('dr', `${label}: the manuscript gives ${printed} dr; the SI has no dr.`, PROBLEM, printed, '—', drs[0][1]);
     else if (drs.some(([v]) => sameDr(v, siDr))) add('dr', `${label}: the dr agrees (${siDr}).`, OK, printed, siDr);
@@ -1013,7 +1014,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   }
 
   // --- values in running text: notes only
-  out.push(...textNotes(label, c, mc));
+  pushAll(out, textNotes(label, c, mc));
 
   // --- names
   if (mc.names.length) {
@@ -1050,7 +1051,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
     }
   }
   const gp = p.compoundGp(c);
-  if (!markers.length && gp) out.push(...deviations(label, c, mc, own, `${gpText}\n${partText(gp.sentence)}`, partText(gp.name) || 'its general procedure'));
+  if (!markers.length && gp) pushAll(out, deviations(label, c, mc, own, `${gpText}\n${partText(gp.sentence)}`, partText(gp.name) || 'its general procedure'));
   return out;
 }
 
@@ -1061,7 +1062,7 @@ const DEVIATION_KINDS: [string, string][] = [['time', 'time'], ['temperature', '
 function reactionQuantities(text: string): P.Quantity[] {
   const part = P.reactionPart(text);
   const out = P.quantities(part, false).filter((q) => ['time', 'temperature', 'loading', 'equiv'].includes(q.kind));
-  out.push(...P.reagents(part).filter((q) => P.SOLVENTS.has(String(q.value))).map((q) => ({ kind: 'solvent', value: q.value, text: q.text })));
+  pushAll(out, P.reagents(part).filter((q) => P.SOLVENTS.has(String(q.value))).map((q) => ({ kind: 'solvent', value: q.value, text: q.text })));
   return out;
 }
 

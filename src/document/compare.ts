@@ -18,6 +18,7 @@ import { fitParas, paraCount } from '../text/paragraphs';
 import { innerObjects, nextObjectId, type DocObject, type DocText } from './document';
 import { countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
 import { findDuplicate, forgetShownText, newRefId, normaliseDoi, type Reference } from './references';
+import { pushAll } from '../io/min-max';
 
 export type CompareLevel = 'word' | 'char';
 
@@ -199,7 +200,7 @@ function tokenDiff(a: Token[], b: Token[]): Op[] {
     while (s < top.length && top[s] !== 'eq') { if (top[s] === 'del') i++; else j++; s++; }
     const ta = a.slice(i0 < pa.length ? pa[i0].from : a.length, i > i0 ? pa[i - 1].to : (i0 < pa.length ? pa[i0].from : a.length));
     const tb = b.slice(j0 < pb.length ? pb[j0].from : b.length, j > j0 ? pb[j - 1].to : (j0 < pb.length ? pb[j0].from : b.length));
-    ops.push(...diff(ta.map((t) => t.key), tb.map((t) => t.key)));
+    pushAll(ops, diff(ta.map((t) => t.key), tb.map((t) => t.key)));
   }
   return ops;
 }

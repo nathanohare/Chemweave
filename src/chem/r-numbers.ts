@@ -3,6 +3,7 @@
 // style) and, as a second choice, for ordinary text as it is typed.
 
 import { elementNumber } from './elements';
+import { trimEndWhere } from '../text/space-runs';
 
 /** How many groups an atom written before R groups carries besides its bond to the structure (N and P may carry three: an amine or phosphine on a metal, or an onium ion). */
 const R_ROOM: Record<string, number> = { C: 3, Si: 3, Ge: 3, Sn: 3, N: 3, P: 3, As: 3, B: 2, Al: 2, Ga: 2, O: 1, S: 1, Se: 1 };
@@ -35,7 +36,7 @@ export function rNumberDigits(text: string): number[] {
   for (const m of text.matchAll(/R(\d+)(?![\d.])/g)) {
     const at = m.index!;
     // the letters just before the R: none (R1, CO2R1, N(R1)2), or the atoms it hangs on (OR1, NR2, CHR2)
-    const letters = /[A-Za-z]*$/.exec(text.slice(0, at))![0];
+    const letters = text.slice(trimEndWhere(text.slice(0, at), (c) => /[A-Za-z]/.test(c)).length, at);
     if (letters) {
       // (a group written before the atom, ArNHR2, PhNHR2, HetNHR2, is a group, not argon: Ar, Het,
       // Ph, Me and the like take one of that atom's places)

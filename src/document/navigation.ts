@@ -10,6 +10,7 @@ import { cellHolding, objectOffsets, styleOf, type DocText } from './document';
 import { subtreeEnd } from './doc-views';
 import { sectionsInPlace } from './sections';
 import { findIn, type FindOptions } from './find';
+import { pushAll } from '../io/min-max';
 
 export interface NavHeading {
   /** The heading's paragraph. */
@@ -101,7 +102,7 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
   if (to >= n) for (let q = from; q < end; q++) order.push(q);
   const runs: TextRun[] = [];
   order.forEach((p, i) => {
-    runs.push(...body(p));
+    pushAll(runs, body(p));
     if (i < order.length - 1) runs.push(brk(p));
   });
   // (section breaks stay at their places: one moved to the top would be lost)

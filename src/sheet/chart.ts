@@ -16,6 +16,7 @@ import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
 import type { FitKind } from './fit';
+import { pushAll } from '../io/min-max';
 
 export type ChartKind =
   | 'scatter' | 'line' | 'column' | 'bar' | 'area' | 'pie' | 'combo' | 'histogram' | 'box' | 'bubble' | 'radar'
@@ -515,7 +516,7 @@ function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden
     for (const part of parts) {
       const got = refKept(wb, part, home, showHidden, leaveOut);
       if (!got) return null;
-      out.push(...got);
+      pushAll(out, got);
     }
     return out;
   }

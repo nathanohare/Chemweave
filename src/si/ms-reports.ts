@@ -25,6 +25,7 @@ import { unzipSync, Inflate } from 'fflate';
 import type { Peak } from './chem';
 import { guarded, notAfter } from '../regex-behind';
 import { withoutBom } from '../text/bom';
+import { pushAll } from '../io/min-max';
 
 export const HRMS_DIR = 'hrms';
 export const REPORTS_KEY = 'reports';
@@ -1023,7 +1024,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
       if (numbers.length && onlyNumbers(line)) {
         // (the first number of a row only: another beside it, an intensity or a second column, is no value of the heading's)
         (under.kind === 'calc' ? calculated : measured).push(numbers[0][1]);
-        plain.push(...numbers.slice(1).map(([, v]) => v));
+        pushAll(plain, numbers.slice(1).map(([, v]) => v));
         under.got = true;
         continue;
       }
@@ -1044,7 +1045,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     }
     if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {
       numbers.slice(0, columns.length).forEach(([, v], k) => (columns![k] === 'calc' ? calculated : measured).push(v));
-      plain.push(...numbers.slice(columns.length).map(([, v]) => v));
+      pushAll(plain, numbers.slice(columns.length).map(([, v]) => v));
       continue;
     }
     if (columns && numbers.length === 1 && columns.every((c) => c === 'meas') && !labels[0]) { measured.push(numbers[0][1]); continue; }

@@ -20,6 +20,7 @@ import { newId } from './ids';
 import { cloneJson } from './pyjson';
 import { parseMarkup, STRUCT } from './markup';
 import { SCHEME_DEFAULTS, schemeLayout, type SchemeLayout } from './scheme-draw';
+import { pushAll } from '../io/min-max';
 
 export const START = 'start';
 const FILES_DIR = 'editor';
@@ -460,7 +461,7 @@ export async function compoundLeaving(p: SiProject, k: SiScheme, compoundId: str
   const written: string[] = [];
   const after = given ?? [];
   for (const b of boxes) {
-    if (c) written.push(...await takeCompoundFiles(p, k, b, c, after));
+    if (c) pushAll(written, await takeCompoundFiles(p, k, b, c, after));
     else delete b.compound;
   }
   if (boxes.length && save) await p.saveScheme(k);

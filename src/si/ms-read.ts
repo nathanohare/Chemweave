@@ -21,6 +21,8 @@ import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
+import { trimEndChars } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
 export const READER_VERSION = 7;
@@ -131,7 +133,7 @@ export function cleanRecord(rec: Rec, where: string, file: string, source: strin
 
 function bodyFeatures(src: Source, text: string, where: string): void {
   for (const [name, label] of P.namesWithIds(text)) src.names.push({ name, id: label, where });
-  src.mentioned.push(...P.mentionedIds(text));
+  pushAll(src.mentioned, P.mentionedIds(text));
 }
 
 const HYPHEN_PREFIXES = new Set(['tert', 'sec', 'iso', 'neo', 'cis', 'trans', 'endo', 'exo', 'syn', 'anti', 'meso', 'rac', 'ent', 'rel', 'ortho', 'meta', 'para', 'ipso', 'gem', 'vic', 'erythro', 'threo', 'sn', 'tbu', 'ipr', 'nbu', 'boc', 'cbz', 'fmoc']);
@@ -268,7 +270,7 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
       frames.forEach((spans, k) => {
         P.markScripts(spans);
         const lines = P.groupLines(spans);
-        const captions: [number, string][] = lines.flatMap((L) => { const m = CAPTION.exec(L.text); return m ? [[L.bbox[1], m[0].replace(/[.:]+$/, '')] as [number, string]] : []; });
+        const captions: [number, string][] = lines.flatMap((L) => { const m = CAPTION.exec(L.text); return m ? [[L.bbox[1], trimEndChars(m[0], '.:')] as [number, string]] : []; });
         const entries = P.footnoteEntries(lines);
         for (const table of P.findTables(lines)) {
           const where = placeOf(nearestCaption(captions, table.bbox[1]), number, `a table on p. ${number}`);

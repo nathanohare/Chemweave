@@ -14,7 +14,8 @@
 import { formulaMatches } from './chemtext';
 import { pyFloat } from './pyjson';
 import { after, guarded, guardedAt, notAfter } from '../regex-behind';
-import { oneSpace } from '../text/space-runs';
+import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -185,8 +186,8 @@ export function findIds(text: string): string[] {
     if (n && NOT_ID_BEFORE.test(toks[n - 1])) return;
     if (/^\(\d+\)$/.test(raw)) return; // "(4)": an equation number
     if (/^\d+\.$/.test(raw)) return; // "2. H2O": a numbered step
-    let tok = raw.replace(/[.,;:]+$/, '');
-    if (!(tok.startsWith('(') && tok.includes(')-'))) tok = tok.replace(/^[()[\]]+|[()[\]]+$/g, '');
+    let tok = trimEndChars(raw, '.,;:');
+    if (!(tok.startsWith('(') && tok.includes(')-'))) tok = trimChars(tok, '()[]');
     if (tok && ID_RE.test(tok) && !/^\d{4}$/.test(tok)) out.push(tok);
   });
   return out;
@@ -470,18 +471,18 @@ export function rowFields(cells: Record<string, string>): Values {
       const whole = (ratio.index === 0 && ratio[0].length === vv.length) || (labelled !== null && labelled.index === 0 && labelled[0].length === vv.length);
       const er = labelled?.groups?.v ?? (whole ? ratio[0] : undefined);
       if (er && !('er' in parsed)) parsed.er = er.replace(/\s+/g, '');
-      if (whole) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
+      if (whole) { if (notes.length) pushAll((parsed.footnotes ??= []) as string[], notes); continue; }
       // (the ee read from what is left once a labelled er is taken out, and any other ratio, such as a
       // dr beside it: "97:3 er (dr 10:1)" has no ee of 10)
       if (labelled) vv = (vv.slice(0, labelled.index) + vv.slice(labelled.index + labelled[0].length)).trim();
       vv = vv.replace(ANY_RATIO, ' ').trim();
-      if (!/\d/.test(vv)) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
+      if (!/\d/.test(vv)) { if (notes.length) pushAll((parsed.footnotes ??= []) as string[], notes); continue; }
     }
     if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
     if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;
-    if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes);
+    if (notes.length) pushAll((parsed.footnotes ??= []) as string[], notes);
   }
   return parsed;
 }
@@ -549,7 +550,7 @@ export function markBody(lines: Line[]): void {
       group.push(A);
       for (const B of wordy) if (!seen.has(B) && nextRow(B, A)) { seen.add(B); stack.push(B); }
     }
-    if (group.length >= 3) todo.push(...group);
+    if (group.length >= 3) pushAll(todo, group);
   }
   for (const L of todo) L.body = true;
   while (todo.length) {
@@ -562,7 +563,7 @@ export function markBody(lines: Line[]): void {
 function mergeInto(rec: Rec, a: Rec, skip: string[]): void {
   for (const [k, v] of Object.entries(a)) {
     if (skip.includes(k)) continue;
-    if (k === 'footnotes') (rec.footnotes ??= []).push(...(v as string[]));
+    if (k === 'footnotes') pushAll(rec.footnotes ??= [], v as string[]);
     else if (!(k in rec)) rec[k] = v;
   }
 }
@@ -926,7 +927,7 @@ export function quantities(text: string, reagentsToo = true): Quantity[] {
   for (const m of all(LOADING, t)) out.push({ kind: 'loading', value: Number(m[1]), text: m[0] });
   for (const m of all(SCALE, t)) out.push({ kind: 'scale', value: Number(m[1]) * (m[2] === 'mmol' ? 1 : 0.001), text: m[0] });
   for (const m of all(CONC, t)) out.push({ kind: 'conc', value: Number(m[1]), text: m[0] });
-  if (reagentsToo) out.push(...reagents(t));
+  if (reagentsToo) pushAll(out, reagents(t));
   return out;
 }
 

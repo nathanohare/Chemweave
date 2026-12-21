@@ -1,10 +1,11 @@
-// A list spread into push, unshift or splice in the readers and writers (src/io): `out.push(...list)`
+// A list spread into push, unshift or splice anywhere in src: `out.push(...list)`
 // passes every value as an argument, which overflows the stack past about 125,000 values, so a list
 // built from a file's content (its runs, points, records) can make a reader fail with a RangeError
 // (four such spreads in the Word reader were turned into loops after the review of Chemweave #1288).
 // Use pushAll from src/io/min-max.ts, or a loop. KNOWN holds the spreads there were when the check
-// began, per file (most on short lists the program makes itself); a file may not gain one, and a
-// file that loses one must lower its number (the list only shrinks).
+// began (in src/io), or was widened to all of src, per file (most on short lists the program makes
+// itself); a file may not gain one, and a file that loses one must lower its number (the list only
+// shrinks).
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -15,21 +16,102 @@ const ROOT = join(__dirname, '..');
 
 /** Spreads into push, unshift or splice per file when the check began. */
 export const KNOWN: Record<string, number> = {
-  'src/io/cdxml-write.ts': 1,
-  'src/io/chem-formats.ts': 9,
+  'src/chem/cleanup.ts': 2,
+  'src/chem/cycles.ts': 1,
+  'src/chem/electrons.ts': 3,
+  'src/chem/given-pairs.ts': 1,
+  'src/chem/group-smiles.ts': 2,
+  'src/chem/labels.ts': 9,
+  'src/chem/markush.ts': 2,
+  'src/chem/molfile.ts': 1,
+  'src/chem/nmr/known-peaks.ts': 1,
+  'src/chem/nmr/spectrum.ts': 1,
+  'src/chem/pubchem.ts': 1,
+  'src/chem/push-electrons.ts': 1,
+  'src/chem/r-numbers.ts': 1,
+  'src/chem/reaction-io.ts': 1,
+  'src/chem/ring-views.ts': 1,
+  'src/chem/scheme-tree.ts': 2,
+  'src/chem/smart-scheme.ts': 2,
+  'src/chem/species.ts': 2,
+  'src/chem/stereo.ts': 5,
+  'src/cli/files.ts': 1,
+  'src/cli/ops.ts': 3,
+  'src/deck/canvas.ts': 1,
+  'src/deck/compare.ts': 4,
+  'src/deck/deck.ts': 2,
+  'src/design/diagrams.ts': 2,
+  'src/design/energy.ts': 6,
+  'src/design/geo.ts': 1,
+  'src/design/icons.ts': 1,
+  'src/design/mo.ts': 5,
+  'src/design/templates-diagrams.ts': 3,
+  'src/design/torsion.ts': 10,
+  'src/design/xray.ts': 2,
+  'src/document/arrange.ts': 3,
+  'src/document/sort.ts': 1,
+  'src/editor/arrange.ts': 7,
+  'src/editor/editor.ts': 3,
+  'src/editor/frames.ts': 4,
+  'src/editor/table-figs.ts': 1,
+  'src/feedback.ts': 1,
+  'src/io/chem-formats.ts': 6,
   'src/io/clipboard.ts': 1,
-  'src/io/docx-read.ts': 2,
-  'src/io/docx-write.ts': 10,
+  'src/io/docx-write.ts': 5,
   'src/io/odt.ts': 1,
-  'src/io/ole-object.ts': 2,
   'src/io/pdf-fonts.ts': 1,
-  'src/io/picture-drawing.ts': 1,
-  'src/io/pptx-read.ts': 1,
-  'src/io/pptx-write.ts': 3,
+  'src/io/pptx-write.ts': 1,
   'src/io/round-trip-check.ts': 2,
   'src/io/rtf.ts': 1,
   'src/io/sheet-files.ts': 1,
-  'src/io/xlsx.ts': 3,
+  'src/kb/tables.ts': 1,
+  'src/keep/recovery.ts': 1,
+  'src/library/online.ts': 1,
+  'src/library/structures.ts': 3,
+  'src/main.ts': 17,
+  'src/morph/atom-map.ts': 1,
+  'src/morph/clip.ts': 1,
+  'src/objects.ts': 1,
+  'src/recognise/editable.ts': 2,
+  'src/render/object-picture.ts': 1,
+  'src/render/svg.ts': 1,
+  'src/si/blocks.ts': 3,
+  'src/si/compile-doc.ts': 1,
+  'src/si/custom-text.ts': 1,
+  'src/si/ms-reports.ts': 1,
+  'src/si/project.ts': 5,
+  'src/si/scheme-edit.ts': 4,
+  'src/si/si-import-text.ts': 1,
+  'src/si/si-import.ts': 2,
+  'src/ui/analysis-panel.ts': 1,
+  'src/ui/dashboard-ui.ts': 3,
+  'src/ui/diagram-dialog.ts': 6,
+  'src/ui/doc-comments.ts': 3,
+  'src/ui/doc-make-editable.ts': 1,
+  'src/ui/doc-mode.ts': 1,
+  'src/ui/doc-proofing-ui.ts': 1,
+  'src/ui/file-view-pages.ts': 1,
+  'src/ui/guide-window.ts': 1,
+  'src/ui/hotkeys-dialog.ts': 1,
+  'src/ui/insert-ref-dialog.ts': 1,
+  'src/ui/key-board.ts': 1,
+  'src/ui/mode-problems.ts': 1,
+  'src/ui/nmr-panel.ts': 1,
+  'src/ui/nmr-spectrum.ts': 1,
+  'src/ui/reuse-slides.ts': 1,
+  'src/ui/ribbon-editor.ts': 1,
+  'src/ui/ribbon-live.ts': 1,
+  'src/ui/sheet-mode.ts': 5,
+  'src/ui/sheet-page-ui.ts': 1,
+  'src/ui/si-front.ts': 2,
+  'src/ui/si-import-dialog.ts': 1,
+  'src/ui/si-mode.ts': 3,
+  'src/ui/si-preview.ts': 2,
+  'src/ui/si-spell.ts': 1,
+  'src/ui/slide-compare.ts': 1,
+  'src/ui/template-icons.ts': 1,
+  'src/ui/toolbox-grid.ts': 2,
+  'src/ui/toolboxes.ts': 1,
 };
 
 /** The lines (from 1) of the calls in `code` that spread a list into push, unshift or splice. */
@@ -50,13 +132,14 @@ export function pushSpreads(path: string, code: string): number[] {
 function walk(dir: string, out: string[] = []): string[] {
   for (const n of readdirSync(dir)) {
     const p = join(dir, n);
+    if (n === 'vendor' || n === 'node_modules') continue;
     if (statSync(p).isDirectory()) walk(p, out);
     else if (/\.(ts|tsx)$/.test(n) && !/\.d\.ts$/.test(n)) out.push(p);
   }
   return out;
 }
 
-describe('spreads into push in src/io', () => {
+describe('spreads into push in src', () => {
   it('pushAll adds a list far longer than push(...list) can take', () => {
     const big = Array.from({ length: 1_000_000 }, (_, i) => i);
     expect(() => [0].push(...big)).toThrow(RangeError);
@@ -79,7 +162,7 @@ describe('spreads into push in src/io', () => {
 
   it('no file gains one, and the known list only shrinks', () => {
     const found: Record<string, number[]> = {};
-    for (const p of walk(join(ROOT, 'src', 'io'))) {
+    for (const p of walk(join(ROOT, 'src'))) {
       const path = relative(ROOT, p).replace(/\\/g, '/');
       const lines = pushSpreads(path, readFileSync(p, 'utf8'));
       if (lines.length) found[path] = lines;

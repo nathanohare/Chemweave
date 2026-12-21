@@ -3,6 +3,8 @@
 // Internal IDs never change, unlike the compound IDs printed in the SI ("3g"): folder names
 // and cross-references (mentions, citations) are built from them.
 
+import { trimChars, trimEndChars } from '../text/space-runs';
+
 /** A new internal ID such as "s-7f3a2c91": a letter for the kind, then eight hex digits. */
 export function newId(prefix: string): string {
   const b = new Uint8Array(4);
@@ -14,7 +16,7 @@ export function newId(prefix: string): string {
 const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|(com|lpt)[1-9¹²³])$/i;
 
 export function isDeviceName(name: string): boolean {
-  return DEVICE.test(name.split('.', 1)[0].replace(/[ :]+$/, ''));
+  return DEVICE.test(trimEndChars(name.split('.', 1)[0], ' :'));
 }
 
 /** The names the project's own file names have always avoided (COM0 and LPT0 too, CLOCK$ not): kept,
@@ -23,7 +25,7 @@ const KEPT_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])$/i
 
 /** "aux.png" becomes "aux_.png", "con" becomes "con_"; any other name is left as it is. */
 export function avoidDeviceName(name: string): string {
-  const base = name.split('.', 1)[0].replace(/[ :]+$/, '');
+  const base = trimEndChars(name.split('.', 1)[0], ' :');
   if (!KEPT_DEVICE.test(base) && !isDeviceName(name)) return name;
   return base + '_' + name.slice(base.length);
 }
@@ -61,6 +63,6 @@ export function slugify(name: string, maxLen = 40): string {
 /** A file name the person typed, made legal on Windows, macOS and Linux and kept readable. */
 export function safeFilename(name: string): string {
   // eslint-disable-next-line no-control-regex
-  const cleaned = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/^[ .]+|[ .]+$/g, '');
+  const cleaned = trimChars(name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'), ' .');
   return avoidDeviceName(cleaned || 'file');
 }

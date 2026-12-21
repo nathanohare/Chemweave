@@ -9,6 +9,7 @@ import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
 import { fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
+import { trimEndChars } from '../text/space-runs';
 export { windowsSafeName };
 
 /** The project's own file, by which its folder is known (PROJECT_FILE in project.ts). */
@@ -33,7 +34,7 @@ function safeSegment(s: string): string {
   if (cut === safe) return safe;
   // (a cut can end in a space or dot, which Windows drops, or leave a device name, "aux    .x": made safe
   // again, ending in "_" in place of the spaces and dots, as windowsSafeName's own)
-  const tidy = (t: string): string => (/[ .]$/.test(t) ? t.replace(/[ .]+$/, '') + '_' : t);
+  const tidy = (t: string): string => (/[ .]$/.test(t) ? trimEndChars(t, ' .') + '_' : t);
   const t = tidy(cut);
   return isDeviceName(t) ? tidy(fitName('_' + t)) : t;
 }

@@ -16,6 +16,7 @@ import { plainDigits } from '../chem/nmr/peak-details';
 import { fieldDef } from './fields';
 import { markFloat } from './pyjson';
 import { trimEndNewlines } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 export const PER_PAGE = [1, 2, 4] as const;
 export const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
@@ -119,7 +120,7 @@ export function clean(values: unknown, positions = false, spectrum = false): Par
   const v = values as Json;
   const out: Record<string, unknown> = {};
   const keys = Object.keys(DEFAULTS).filter((k) => !((spectrum || positions) && SECTION_ONLY.has(k)));
-  if (positions) keys.push(...POSITION_KEYS);
+  if (positions) pushAll(keys, POSITION_KEYS);
   for (const k of keys) {
     if (!(k in v)) continue;
     const got = cleanValue(k, v[k]);

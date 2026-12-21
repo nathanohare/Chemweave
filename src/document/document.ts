@@ -29,6 +29,7 @@ import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
 import { innerObjects, objectsInText } from './inner-objects';
 import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldObj } from './fields';
+import { pushAll } from '../io/min-max';
 
 /** The character that stands for a figure, table or field in the text (Unicode's object replacement character). */
 export const OBJECT_CHAR = '￼';
@@ -1023,7 +1024,7 @@ export function clearCharStyle(t: DocText, start: number, end: number, id?: stri
         const patch: Partial<rt.RunStyle> = { cstyle: undefined };
         for (const k of CHAR_KEYS) if (cs && cs[k] !== undefined) (patch as Record<string, unknown>)[k] = back[k];
         const fixed = rt.applyStyle([{ ...r, text: piece }], a - at, b - at, patch);
-        out.push(...fixed);
+        pushAll(out, fixed);
       } else out.push({ ...r, text: piece });
       if (piece === '\n') p++;
       at += piece.length;

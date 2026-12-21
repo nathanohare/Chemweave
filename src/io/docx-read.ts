@@ -73,9 +73,10 @@ import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID, freeformId } from '../design/geo';
 import { wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
-import { maxOf, minOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
+import { trimEndWhere } from '../text/space-runs';
 
 export interface DocxReadDeps {
   /**
@@ -142,6 +143,11 @@ const EXT_MIME: Record<string, string> = lookup({ wmf: 'image/x-wmf', emf: 'imag
  * levels by calling itself, so a hostile file of hundreds of them overflowed the stack.
  */
 const MAX_TABLE_NESTING = 64;
+/**
+ * The most styles read one based on another (a real file's go a few deep): a damaged file can base
+ * tens of thousands each on the next, and each paragraph and style looks through all of its own.
+ */
+const MAX_STYLE_LEVELS = 100;
 
 /**
  * The most levels of blocks and text read inside one another (content controls, custom XML, tracked
@@ -178,6 +184,7 @@ const WARN = {
   nested: 'A table inside a table cell was kept as text.',
   deepTables: `Tables nested more than ${MAX_TABLE_NESTING} levels deep were read as paragraphs: their text is kept, their cells are not.`,
   deepText: `Text nested more than ${MAX_READ_NESTING} levels deep (in content controls, links, tracked changes or text boxes) was read as plain text.`,
+  deepStyles: `Styles based on others more than ${MAX_STYLE_LEVELS} levels deep were read with the settings of the nearest ${MAX_STYLE_LEVELS}.`,
   cellObjects: 'Pictures and structures inside table cells were left out.',
   siLinks: 'Compound numbers were added or removed since this file was saved, so their links to the SI were dropped. References ▸ Linked SI links them again.',
   cellBoxes: 'Text boxes inside table cells were left out.',
@@ -1103,14 +1110,21 @@ class DocxReader {
     return this.readRPr(clone, false);
   }
 
-  /** A style's settings with those of the styles it is based on. */
-  private chain(type: string, id: string | undefined): { p: PProps; r: RProps } {
+  /** A style and those it is based on, the nearest first, each once: MAX_STYLE_LEVELS of them at most. */
+  private styleLevels(type: string, id: string | null | undefined): WStyle[] {
     const list: WStyle[] = [];
     const seen = new Set<string>();
     for (let s = id ? this.wstyles.get(`${type}:${id}`) : undefined; s && !seen.has(s.id); s = s.basedOn ? this.wstyles.get(`${type}:${s.basedOn}`) : undefined) {
+      if (list.length >= MAX_STYLE_LEVELS) { this.warn('deepStyles'); break; }
       seen.add(s.id);
-      list.unshift(s);
+      list.push(s);
     }
+    return list;
+  }
+
+  /** A style's settings with those of the styles it is based on. */
+  private chain(type: string, id: string | undefined): { p: PProps; r: RProps } {
+    const list = this.styleLevels(type, id).reverse();
     return { p: mergeP(...list.map((s) => s.p)), r: mergeR(...list.map((s) => s.r)) };
   }
 
@@ -1118,9 +1132,7 @@ class DocxReader {
   private styleHasShade(id: string | undefined, lower?: PProps, upper?: PProps): boolean {
     if (upper?.shade === null) return false;
     if (upper?.shade && upper.shade !== '#ffffff') return true;
-    const seen = new Set<string>();
-    for (let s = id ? this.wstyles.get(`paragraph:${id}`) : undefined; s && !seen.has(s.id); s = s.basedOn ? this.wstyles.get(`paragraph:${s.basedOn}`) : undefined) {
-      seen.add(s.id);
+    for (const s of this.styleLevels('paragraph', id)) {
       if (s.p.shade === null) return false;
       if (s.p.shade && s.p.shade !== '#ffffff') return true;
     }
@@ -1693,7 +1705,7 @@ class DocxReader {
           if (!this.inCell) this.cmtNext = [];
           this.table(el);
           if (!this.inCell && this.out.length > n) this.cmtOnObject(met, this.out[this.out.length - 1].runs, waiting);
-          else if (!this.inCell) this.cmtNext.unshift(...waiting);
+          else if (!this.inCell) this.cmtNext = pushAll(waiting, this.cmtNext);
           break;
         }
         case 'sdt': {
@@ -1769,7 +1781,7 @@ class DocxReader {
       }
       if (pieces.length) {
         pieces[0].text = pieces[0].text.replace(/^[ \t]+/, '');
-        pieces[pieces.length - 1].text = pieces[pieces.length - 1].text.replace(/[ \t]+$/, '');
+        pieces[pieces.length - 1].text = trimEndWhere(pieces[pieces.length - 1].text, (c) => c === ' ' || c === '\t');
       }
       entries.push({ label, pieces: pieces.filter((pc) => pc.text) });
     }
@@ -2420,7 +2432,8 @@ class DocxReader {
     const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: cmtString([...cmtIds(r.cmt), ...ids]) };
     const rest = first ? t.slice(n) : t.slice(0, -n);
     const parts = !rest ? [one] : first ? [one, { ...r, text: rest }] : [{ ...r, text: rest }, one];
-    runs.splice(i, 1, ...parts);
+    runs[i] = parts[0];
+    if (parts.length > 1) runs.splice(i + 1, 0, parts[1]);
     if (parts.length > 1) for (const e of ctx?.pend ?? []) if (e.piece.runs === runs && e.at > i) e.at += parts.length - 1;
     for (const id of ids) { this.cmtCarried.add(id); this.cmtSide.set(id, first ? 'before' : 'after'); }
     // (hidden text after it is not joined to this run's: the point stays where it is)
@@ -4311,14 +4324,9 @@ class DocxReader {
    * its lines the style's rather than its own.
    */
   private tableStyleOf(id: string): string | null {
-    const chain: Element[] = [];
-    const seen = new Set<string>();
-    let name = id;
-    for (let st = this.wstyles.get(`table:${id}`); st && !seen.has(st.id); st = st.basedOn ? this.wstyles.get(`table:${st.basedOn}`) : undefined) {
-      seen.add(st.id);
-      if (st.id === id) name = st.name || id;
-      chain.unshift(st.el);
-    }
+    const levels = this.styleLevels('table', id);
+    const chain = levels.map((st) => st.el).reverse();
+    const name = levels[0]?.name || id;
     const ours = builtInStyle(id);
     if (!chain.length) return ours && styleIsRich(ours) ? id : null;
     const def = readTableStyle(id, name, chain, this.a.bind(this), this.on.bind(this), (shd) => this.shadeFill(shd));
@@ -4344,11 +4352,7 @@ class DocxReader {
   /** Word lays the table out to fit its contents (AutoFit): no fixed layout of its own, nor from its style. */
   private autofitOf(tblPr: Element | null, id: string | null): boolean {
     let el = kid(tblPr, 'tblLayout');
-    const seen = new Set<string>();
-    for (let st = this.wstyles.get(`table:${id ?? this.defaultTable}`); !el && st && !seen.has(st.id); st = st.basedOn ? this.wstyles.get(`table:${st.basedOn}`) : undefined) {
-      seen.add(st.id);
-      el = kid(kid(st.el, 'tblPr'), 'tblLayout');
-    }
+    if (!el) for (const st of this.styleLevels('table', id ?? this.defaultTable)) if ((el = kid(kid(st.el, 'tblPr'), 'tblLayout'))) break;
     return this.a(el, 'type') !== 'fixed';
   }
 
@@ -4708,22 +4712,13 @@ class DocxReader {
 
   /** The cell margins a table style gives (with those of the styles it is based on), or Word's default table style's. */
   private styleCellMargins(id: string | null | undefined): ReturnType<typeof readMargins> {
-    const list: WStyle[] = [];
-    const seen = new Set<string>();
-    for (let s = this.wstyles.get(`table:${id ?? this.defaultTable}`) ?? this.wstyles.get(`table:${this.defaultTable}`); s && !seen.has(s.id); s = s.basedOn ? this.wstyles.get(`table:${s.basedOn}`) : undefined) {
-      seen.add(s.id);
-      list.unshift(s);
-    }
+    const from = id ?? this.defaultTable;
+    const list = this.styleLevels('table', this.wstyles.has(`table:${from}`) ? from : this.defaultTable).reverse();
     return Object.assign({}, ...list.map((s) => readMargins(kid(kid(s.el, 'tblPr'), 'tblCellMar'), this.a.bind(this))));
   }
 
   private styleTableBorders(id: string): Map<string, boolean> {
-    const list: WStyle[] = [];
-    const seen = new Set<string>();
-    for (let s = this.wstyles.get(`table:${id}`); s && !seen.has(s.id); s = s.basedOn ? this.wstyles.get(`table:${s.basedOn}`) : undefined) {
-      seen.add(s.id);
-      list.unshift(s);
-    }
+    const list = this.styleLevels('table', id).reverse();
     const out = new Map<string, boolean>();
     for (const s of list) for (const [k, v] of this.borders(kid(kid(s.el, 'tblPr'), 'tblBorders'))) out.set(k, v);
     return out;

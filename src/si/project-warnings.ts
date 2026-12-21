@@ -20,6 +20,7 @@ import { crystalPartialNote } from '../design/xray';
 import { xrayTableRows } from './xray';
 import { surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
+import { pushAll } from '../io/min-max';
 
 export interface ProjectWarning {
   /** 'label', 'mention', 'citation', 'object', 'pdf_pages', 'gp_name', 'reference' or 'xray' (dashboard.ts CHECK_LABELS). */
@@ -108,7 +109,7 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
     if (!t) continue;
     out.push({ kind: 'front', owner: key, where, text: t });
     if (key === 'general') {
-      out.push(...(await tableTexts(p, 'general', 'front', t, where)));
+      pushAll(out, await tableTexts(p, 'general', 'front', t, where));
       // (its figures' captions, as a Custom section's below: a reference cited only there is cited)
       const caps = figureCaptions(t, await p.ownerFigures('general'));
       if (caps) out.push({ kind: 'front', owner: 'general', where: `${where} ▸ figure caption`, text: caps });
@@ -118,7 +119,7 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
     if (s.type === 'text') {
       const t = await p.readSectionText(s);
       out.push({ kind: 'section', owner: s.id, where: s.name, text: t });
-      out.push(...(await tableTexts(p, s.id, s.folder, t, s.name)));
+      pushAll(out, await tableTexts(p, s.id, s.folder, t, s.name));
       // (the figures' captions, kept by the figures: object-captions.ts)
       const caps = figureCaptions(t, isObj(s.data.figures) ? s.data.figures : {});
       if (caps) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps });
@@ -130,7 +131,7 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
       out.push({ kind: 'gp', owner: id, where: `${s.name} ▸ ${name}`, text: await p.readGpText(s, id) });
       out.push({ kind: 'gp_sentence', owner: id, where: `${s.name} ▸ ${name} (compound sentence)`, text: text(gp.sentence) });
     }
-    for (const k of s.items) if (k.kind === 'scheme') out.push(...schemeTexts(k, `${s.name} ▸ ${text(k.data.name) || 'Scheme'}`));
+    for (const k of s.items) if (k.kind === 'scheme') pushAll(out, schemeTexts(k, `${s.name} ▸ ${text(k.data.name) || 'Scheme'}`));
   }
   // (X-ray structures anchored under a compound, printed right after it: compile-doc.ts)
   for (const s of [...p.anchored.values()].flat()) { const x = await xrayCaptions(p, s); if (x) out.push(x); }
@@ -358,10 +359,10 @@ export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<
     for (const id of gone) out.push(pw('mention', `${t.where}: ` + goneText(p, id), target));
     for (let i = 0; i < missing.length; i++) out.push(pw('citation', `${t.where}: cites a reference that is no longer in the References list; it will be omitted from the SI.`, target));
   }
-  out.push(...(await missingObjects(p)));
-  out.push(...(await undrawnPdfs(p)));
-  out.push(...duplicateGpNames(p));
-  out.push(...(await xrayProblems(p)));
+  pushAll(out, await missingObjects(p));
+  pushAll(out, await undrawnPdfs(p));
+  pushAll(out, duplicateGpNames(p));
+  pushAll(out, await xrayProblems(p));
   for (const r of p.references) {
     for (const problem of referenceProblems(r)) out.push(pw('reference', `Reference “${shortLabel(r)}”: ${problem}. Edit it on the References page.`, ['references', 'references']));
   }

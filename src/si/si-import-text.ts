@@ -18,6 +18,7 @@ import { boldShare, paraMarkup, paraText, type Para } from './si-import-read';
 import { isSectionHeading, splitRuns, type ImportedCompound, type ImportedGP, type ImportPlan, type SeqItem } from './si-import';
 import { readList } from './si-import-refs';
 import { finditer, fullmatch, isUpper, lstrip, match, rx, rstrip, search, strip, sub } from './py';
+import { pushAll } from '../io/min-max';
 
 export interface ImportedFigure {
   key: string;             // "fig1", "tab2", … (the placeholder in its section's text)
@@ -218,7 +219,7 @@ export function readCover(paras: Para[], levels: Map<Para, number>): ImportedCov
   for (const p of rest.slice(k)) {
     const text = paraText(p);
     const found = [...finditer(rx('[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+'), text)].map((m) => m[0]);
-    if (found.length || match(rx('^\\W*(?:e-?mail|corresponding|\\*)', 'i'), text)) { emails.push(...found); continue; }
+    if (found.length || match(rx('^\\W*(?:e-?mail|corresponding|\\*)', 'i'), text)) { pushAll(emails, found); continue; }
     if (affiliationLike(p)) {
       const [marker, t] = markerAndText(p.runs);
       const lastAff = cover.affiliations[cover.affiliations.length - 1];
@@ -568,7 +569,7 @@ class Builder {
     let gpsWaiting: SeqItem[] = [];
     parts = parts.map(([h, part]) => {
       if (!part.some(([k]) => k === 'compound')) {
-        gpsWaiting.push(...part.filter(([k]) => k === 'gp'));
+        pushAll(gpsWaiting, part.filter(([k]) => k === 'gp'));
         return [h, part.filter(([k]) => k !== 'gp')];
       }
       if (gpsWaiting.length) { const out: [Para | null, SeqItem[]] = [h, [...gpsWaiting, ...part]]; gpsWaiting = []; return out; }

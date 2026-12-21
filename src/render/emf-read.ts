@@ -13,6 +13,7 @@ import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
 import { rasterSize } from './image-header';
 import { hasRtl, visualText } from '../text/bidi';
+import { pushAll } from '../io/min-max';
 
 export interface EmfSvg {
   svg: string;
@@ -972,8 +973,8 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   if (openClip) body.push('</g>');
   if (!drawn && plus.length) {
     const got = playEmfPlus(plus, [fx, fy, fw, fh], { png: rgbaToPng, base64, metafile: (b) => emfToSvg(b) }, clipIds);
-    defs.push(...got.defs);
-    body.push(...got.body);
+    pushAll(defs, got.defs);
+    pushAll(body, got.body);
     drawn += got.images;
     images += got.images;
   }

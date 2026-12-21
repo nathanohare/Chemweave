@@ -66,7 +66,7 @@ import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
-import { minOf, maxOf } from './min-max';
+import { minOf, maxOf, pushAll } from './min-max';
 import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
@@ -977,7 +977,7 @@ class DocxWriter {
     const ids = this.cmtBreak.get(p);
     if (!ids) return;
     this.cmtBreak.delete(p);
-    this.cmtCarry.push(...ids);
+    pushAll(this.cmtCarry, ids);
   }
 
   /** A comment on a point: Word's range with nothing in it, and its mark, as Word writes one put in with no text selected. */
@@ -1238,7 +1238,7 @@ class DocxWriter {
           if (!mathPara) { out.push('<m:oMathPara>'); mathPara = true; }
           out.push(m);
           const after = [this.cmtAfter(r), ...moveEnds.splice(0)];
-          if (r === lastMath) { out.push('</m:oMathPara>', ...after); mathPara = false; } else mathTail.push(...after);
+          if (r === lastMath) { out.push('</m:oMathPara>', ...after); mathPara = false; } else pushAll(mathTail, after);
           continue;
         }
         out.push(m, this.cmtAfter(r), ...moveEnds.splice(0));
@@ -1944,9 +1944,9 @@ class DocxWriter {
       const made = await this.cdxMade.get(drawingKey(o.contents), () => {
         const own: string[] = [];
         const data = this.deps.cdx?.(o.contents, t.drawingStyle, own) ?? null;
-        return data ? { cdx: data, notes: own } : (notes.push(...own), null);
+        return data ? { cdx: data, notes: own } : (pushAll(notes, own), null);
       });
-      if (made) { cdx = made.cdx; notes.push(...made.notes); }
+      if (made) { cdx = made.cdx; pushAll(notes, made.notes); }
     } catch {
       cdx = null;
     }
@@ -2543,7 +2543,15 @@ class DocxWriter {
     // (only ours: one kept as the file had it would give the style its settings that aren't written here)
     const paras = new Set(ids);
     // (none based, through others, on itself)
-    for (const id of ids) { const seen = new Set([id]); for (let b = t.styles[id]?.basedOn; b && t.styles[b]; b = t.styles[b].basedOn) { if (seen.has(b)) { paras.delete(b); break; } seen.add(b); } }
+    // (each style looked at once, however long the chain of styles one based on another)
+    const met = new Set<string>();
+    for (const id of ids) {
+      const way: string[] = [];
+      let b: string | undefined = id;
+      for (; b && t.styles[b] && !met.has(b); b = t.styles[b].basedOn) { met.add(b); way.push(b); }
+      const loop = b ? way.indexOf(b) : -1;
+      if (loop >= 0) for (const k of way.slice(loop)) paras.delete(k);
+    }
     for (const id of ['Normal', ...ids.filter((k) => k !== 'Normal')]) {
       const s = t.styles[id];
       if (s) out.push(styleXml(s, ids, builtIn, this.themeKept, normal, chars, paras, t.styles, this.styleNum(s)));
@@ -3549,7 +3557,7 @@ function orphanCml(t: DocText): Set<number> {
   // XML written back as it was: kept parts' (Word's building blocks...) and comments' paragraphs
   const raw: string[] = [];
   for (const tree of t.kept?.trees ?? []) for (const p of tree.parts) if (p.xml) raw.push(p.xml);
-  for (const c of Object.values(t.comments ?? {})) for (const n of [c, ...(c.replies ?? [])]) raw.push(...(n.word?.paras ?? []));
+  for (const c of Object.values(t.comments ?? {})) for (const n of [c, ...(c.replies ?? [])]) pushAll(raw, n.word?.paras ?? []);
   parts.forEach((x, i) => {
     const g = cmlGuid(x.xml);
     if (g && !shown.has(g) && !raw.some((r) => r.includes(g))) out.add(i);

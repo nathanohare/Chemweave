@@ -9,6 +9,7 @@ import { isCdx } from './cdx';
 import { zipHas } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import type { Embedded } from '../document/document';
+import { pushAll } from './min-max';
 
 export type { Embedded };
 
@@ -262,10 +263,10 @@ const OLE_STREAM = Uint8Array.from([1, 0, 0, 2, ...new Array(16).fill(0)]);
 function compObj(userType: string, prog: string, clsid = PACKAGE_CLASS, format?: string): Uint8Array {
   const out: number[] = [];
   const u32 = (n: number) => out.push(n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255);
-  const str = (t: string) => { const b = ansi(t); u32(b.length); out.push(...b); };
+  const str = (t: string) => { const b = ansi(t); u32(b.length); pushAll(out, b); };
   u32(0xfffe0001); u32(0x00000a03); u32(0xffffffff);
   // the class id again, as programs write it
-  out.push(...clsidBytes(clsid));
+  pushAll(out, clsidBytes(clsid));
   str(userType);
   if (format) str(format); else u32(0);
   str(prog);

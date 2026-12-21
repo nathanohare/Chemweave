@@ -14,6 +14,7 @@ import { parseNoDoctype } from '../io/xml';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
 import { bareId, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
 import type { DocObject } from './si-import-read';
+import { pushAll } from '../io/min-max';
 
 type Box = [number, number, number, number];   // left, top, right, bottom (pt, y down)
 
@@ -199,7 +200,7 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools): Pro
         const frags = [...s.frags];
         for (const ion of [...ions].sort((a, b) => boxGap(a.box, s.box) - boxGap(b.box, s.box))) {
           if (!need || used.has(ion) || ion.charge * need > 0 || boxGap(ion.box, s.box) > 80) continue;
-          frags.push(...ion.frags);
+          pushAll(frags, ion.frags);
           used.add(ion);
           need += ion.charge;
           if (ion.listed) listed = true;   // (its counter-ion is a query: the salt is not taken, rather than its cation alone)

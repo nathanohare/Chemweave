@@ -20,7 +20,7 @@ export const KNOWN: Record<string, number> = {
   'src/chem/compound-numbers.ts': 1,
   'src/chem/cycle-net.ts': 2,
   'src/chem/cycle-path.ts': 3,
-  'src/chem/electrons.ts': 2,
+  'src/chem/electrons.ts': 1,
   'src/chem/hapto.ts': 1,
   'src/chem/labels.ts': 2,
   'src/chem/live-stereo.ts': 1,

@@ -6,6 +6,7 @@
 
 import { cleanRef, type RefType } from '../document/references';
 import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
+import { trimEndChars } from '../text/space-runs';
 
 /** Read a web address's text (the desktop app reads it itself; a browser where the site allows it). */
 /** Read an address as text, with these request headers (an API key goes in one, never in the address). */
@@ -34,9 +35,9 @@ export function parsePmids(text: string): string[] {
   if (out.length) return out;
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
   // (only trailing punctuation goes: a number in brackets, such as a year, means the text is not a list)
-  const parts = text.split(/[\s,;]+|\band\b/).map((p) => p.replace(/[.:]+$/, '')).filter(Boolean);
+  const parts = text.split(/[\s,;]+|\band\b/).map((p) => trimEndChars(p, '.:')).filter(Boolean);
   if (parts.length && parts.every((p) => /^\d{1,9}$/.test(p))) parts.forEach(add);
-  else for (const p of parts) { const bare = p.replace(/^[([]+|[)\]]+$/g, ''); if (/^\d{7,9}$/.test(bare)) add(bare); }
+  else for (const p of parts) { const bare = trimEndChars(p.replace(/^[([]+/, ''), ')]'); if (/^\d{7,9}$/.test(bare)) add(bare); }
   return out;
 }
 

@@ -15,6 +15,7 @@ import { crc32 } from '../render/emf-read';
 import { isBmp, looksLikeMolfile } from '../render/images';
 import { drawingInEmf, withDrawing } from '../render/emf';
 import { pdfAttachments } from './pdf-attached';
+import { pushAll } from './min-max';
 
 /** Whether a drawing is small enough to go inside a picture (and be read back: inflate-capped.ts). */
 export const fitsInside = (cdxml: string) => cdxml.length * 3 <= MOST_UNPACKED || new TextEncoder().encode(cdxml).length <= MOST_UNPACKED;
@@ -265,7 +266,7 @@ function pdfDrawing(pdf: Uint8Array): string | null {
   for (let m = listed ? null : ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) wanted.push(`${Number(m[1])} ${Number(m[2])}`);
   if (wanted.length && !listed) {
     const objects = objectsIn(text, new Set(wanted));
-    for (const key of new Set(wanted)) starts.push(...objects.get(key) ?? []);
+    for (const key of new Set(wanted)) pushAll(starts, objects.get(key) ?? []);
   }
   // (the latest first: a PDF saved again incrementally appends a changed attachment after the old
   // one; and the earliest few too, so one in the original file is still tried behind many others)

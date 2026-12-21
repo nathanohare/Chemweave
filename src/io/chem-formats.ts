@@ -25,7 +25,7 @@
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
 import { sdTitle } from './sd-text';
-import { C4W_NS, cmlLabel } from './cml';
+import { C4W_NS, cmlLabel, MAX_CML_LABEL } from './cml';
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
@@ -81,6 +81,8 @@ export interface FAtom {
   list?: true | 'not' | 'empty';
   /** A query atom with query properties (Marvin mrvQueryProps), read as a plain atom. */
   query?: true;
+  /** Its label was longer than MAX_CML_LABEL characters in the file and was cut (counted for queryNotes). */
+  cut?: true;
 }
 export type FStereo = 'wedge' | 'hash' | 'wavy';
 export interface FBond {
@@ -156,6 +158,8 @@ export interface FScene {
   queryBonds?: number;
   /** ChemDraw element lists read as a label or plain atom (Find Structure in Files; readCdxml says so on opening). */
   queryElementLists?: number;
+  /** Atom labels cut to MAX_CML_LABEL characters (Marvin and CML files, atom lists). */
+  cutLabels?: number;
   /**
    * Each molecule is a molfile of its own (an SD file's records, an RXN file's components), whose AND and OR
    * groups are numbered from 1 in each: drawn together, a number one before it used goes to a free one. Not
@@ -556,21 +560,24 @@ function atomListWords(w: string[]): string[] {
   return to === 1 ? w : [w[0], w.slice(1, to + 1).join(' '), ...w.slice(to + 1)];
 }
 
+/** An atom's mark that the label `raw` it was given was longer than cmlLabel keeps. */
+const cutMark = (raw: string): { cut?: true } => (raw.length > MAX_CML_LABEL ? { cut: true } : {});
+
 /**
  * An atom read from an atom list's element names (V2000 M  ALS and atom list block, V3000, KET):
  * a list is shown by its first element and marked (`list`), so the reading says it; a list of one is
  * just that element. A NOT list can't be shown by an element: its text stays as the atom's label. A
  * list of no elements is A, any atom.
  */
-function atomListAtom(names: readonly string[], not: boolean): Pick<FAtom, 'sym' | 'label' | 'list'> {
+function atomListAtom(names: readonly string[], not: boolean): Pick<FAtom, 'sym' | 'label' | 'list' | 'cut'> {
   // (the label cut to MAX_CML_LABEL characters, as a CML label is: cmlLabel; a damaged file's list can
   // be any length)
   const items = names.map((t) => t.trim()).filter(Boolean);
-  if (not) return { sym: cmlLabel(`NOT [${items.join(',')}]`), label: true, list: 'not' };
+  if (not) { const all = `NOT [${items.join(',')}]`; return { sym: cmlLabel(all), label: true, list: 'not', ...cutMark(all) }; }
   if (!items.length) return { sym: 'A', list: 'empty' };
   // (a list with an empty entry, "L,,N:", is still a list read as its first element, and said so)
   const first = cmlLabel(items[0]);
-  return items.length > 1 || names.length > items.length ? { sym: first, list: true } : { sym: first };
+  return items.length > 1 || names.length > items.length ? { sym: first, list: true, ...cutMark(items[0]) } : { sym: first, ...cutMark(items[0]) };
 }
 
 /** A V3000 connection table starting at `from` (after the counts line). */
@@ -1222,21 +1229,22 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         if (xs === undefined || ys === undefined || !Number.isFinite(parseFloat(xs)) || !Number.isFinite(parseFloat(ys))) { placeless++; continue; }
         const id = r.id ?? r.atomID ?? `a${atoms.length + 1}`;
         // (a label is cut to MAX_CML_LABEL characters, as readCml cuts it: cmlLabel)
-        let sym = cmlLabel(r.elementType ?? 'C');
+        let raw = r.elementType ?? 'C';
+        let sym = cmlLabel(raw);
         let label = false;
         if (mrv && sym === 'R' && r.sgroupRef && r.sgroupRef !== '0' && groupTitle.has(r.sgroupRef)) {
-          sym = cmlLabel(groupTitle.get(r.sgroupRef)!.title) || 'R';
+          sym = cmlLabel(raw = groupTitle.get(r.sgroupRef)!.title) || 'R';
           label = sym !== 'R';
           contracted.add(r.sgroupRef);
           groupOf.set(atoms.length, r.sgroupRef);
-        } else if (sym === 'R' && r.rgroupRef && r.rgroupRef !== '0') sym = cmlLabel('R' + r.rgroupRef);
+        } else if (sym === 'R' && r.rgroupRef && r.rgroupRef !== '0') sym = cmlLabel(raw = 'R' + r.rgroupRef);
         else if (sym === 'Du' || sym === 'R') sym = sym === 'Du' ? '*' : 'R';
         // a label kept as an alias: Marvin's mrvAlias, or a CML atom's label
-        const alias = cmlLabel(r.mrvAlias || (list.length ? kids(list[row], 'label')[0]?.getAttribute('value') ?? '' : ''));
-        if (alias && (sym === '*' || sym === 'R')) { sym = alias; label = true; }
+        const alias = r.mrvAlias || (list.length ? kids(list[row], 'label')[0]?.getAttribute('value') ?? '' : '');
+        if (alias && (sym === '*' || sym === 'R')) { sym = cmlLabel(raw = alias); label = true; }
         // D and T are hydrogen with its mass, not a label (review F1c-R02)
         if (label && (sym === 'D' || sym === 'T')) label = false;
-        const a: FAtom = { sym, x: num(xs), y: num(ys), ...(label ? { label } : {}) };
+        const a: FAtom = { sym, x: num(xs), y: num(ys), ...(label ? { label } : {}), ...cutMark(raw) };
         // Marvin query atoms and atom lists (mrvQueryProps: "L,N,O:", a NOT list "L!N!O:", "0:s2;",
         // "A:", "Q:"; the character after L parts the elements, "!" for a NOT list, as EPAM Indigo's
         // cml_saver.cpp writes it and cml_loader.cpp reads it; "!L,N,O:" is taken too). "0", as the
@@ -1784,7 +1792,7 @@ function withLeftOut(s: FScene | null): FScene | null {
 }
 
 /** How many of a file's atoms and bonds a drawing can't hold as they are (see queryNotes). */
-export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryProps' | 'queryBonds' | 'queryElementLists'>;
+export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryProps' | 'queryBonds' | 'queryElementLists' | 'cutLabels'>;
 
 /** A molecule's atom lists and query bonds added to `into` (every reader's count goes through this one). */
 export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
@@ -1793,6 +1801,7 @@ export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
     else if (a.list === 'not') into.queryNotLists = (into.queryNotLists ?? 0) + 1;
     else if (a.list === 'empty') into.queryEmptyLists = (into.queryEmptyLists ?? 0) + 1;
     if (a.query) into.queryProps = (into.queryProps ?? 0) + 1;
+    if (a.cut) into.cutLabels = (into.cutLabels ?? 0) + 1;
   }
   for (const b of m.bonds) if (b.query) into.queryBonds = (into.queryBonds ?? 0) + 1;
   return into;
@@ -1800,7 +1809,7 @@ export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
 
 /** One set of counts added to another (a batch of files). */
 export function addQueryCounts(into: QueryCounts, from: QueryCounts): QueryCounts {
-  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryProps', 'queryBonds', 'queryElementLists'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
+  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryProps', 'queryBonds', 'queryElementLists', 'cutLabels'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
   return into;
 }
 
@@ -1828,10 +1837,10 @@ export function molfileQueryNotes(molblocks: readonly string[]): string[] {
  * read as their first element"): a drawing has no list of elements for an atom and no bond that
  * means "single or double", so each atom list is its first element, a NOT list keeps its text as a
  * label, a list of no elements is A (any atom), and each query bond is a single bond (the narrowing is
- * deliberate, so the reading says so). Empty when the file has none.
+ * deliberate, so the reading says so); and how many over-long atom labels were cut. Empty when the file has none.
  */
 export function queryNotes(s: QueryCounts): string[] {
-  const a = s.queryAtoms ?? 0, not = s.queryNotLists ?? 0, none = s.queryEmptyLists ?? 0, q = s.queryProps ?? 0, b = s.queryBonds ?? 0, cd = s.queryElementLists ?? 0;
+  const a = s.queryAtoms ?? 0, not = s.queryNotLists ?? 0, none = s.queryEmptyLists ?? 0, q = s.queryProps ?? 0, b = s.queryBonds ?? 0, cd = s.queryElementLists ?? 0, cut = s.cutLabels ?? 0;
   return [
     ...(a ? [`${a} atom list${a === 1 ? ' was' : 's were'} read as ${a === 1 ? 'its first element' : 'their first element'} (a drawing has no list of elements for an atom)`] : []),
     ...(not ? [`${not} NOT atom list${not === 1 ? ' was' : 's were'} kept as text`] : []),
@@ -1839,6 +1848,7 @@ export function queryNotes(s: QueryCounts): string[] {
     ...(q ? [`${q} query atom${q === 1 ? ' was' : 's were'} read as ${q === 1 ? 'a plain atom' : 'plain atoms'} (a drawing has no query atom properties)`] : []),
     ...(b ? [`${b} query bond${b === 1 ? ' was' : 's were'} read as ${b === 1 ? 'a single bond' : 'single bonds'} (single or double, single or aromatic, double or aromatic, or any bond: a drawing has no such bond)`] : []),
     ...(cd ? [`${cd} ChemDraw element list${cd === 1 ? ' was' : 's were'} read as ${cd === 1 ? 'a plain label or atom' : 'plain labels or atoms'} (a drawing has no list of elements for an atom)`] : []),
+    ...(cut ? [`${cut} atom label${cut === 1 ? ' was' : 's were'} longer than ${MAX_CML_LABEL} characters and ${cut === 1 ? 'was' : 'were'} cut`] : []),
   ];
 }
 
@@ -2247,10 +2257,10 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   if (ions.length) {
     const ionMols: MolNoteSource[] = [];
     const out = molfileToKeep(md, mids, ions, owners, notes ? ionMols : undefined, reps);
-    if (notes) notes.push(...molNoteSentences(ionMols, { v3000: false }));
+    if (notes) pushAll(notes, molNoteSentences(ionMols, { v3000: false }));
     return out;
   }
-  if (notes) notes.push(...molNoteSentences(plainMols, { v3000: false }));
+  if (notes) pushAll(notes, molNoteSentences(plainMols, { v3000: false }));
   return plain;
 }
 
@@ -2357,7 +2367,7 @@ function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Capt
       let q = q0;
       const took: Caption[] = [];
       for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.c); q += x.q; } if (!q) break; }
-      if (!q) ions.push(...took);
+      if (!q) pushAll(ions, took);
     }
     return ions;
   };
