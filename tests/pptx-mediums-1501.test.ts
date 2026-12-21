@@ -17,10 +17,20 @@ import { readPptx } from '../src/io/pptx-read';
 import { PPT_STYLE_IDS } from '../src/deck/table-styles';
 
 // (a fault in the reader, made here where it compares a slide's background: no file is known to cause one after a slide's animations are read)
-const fault = { on: false };
+const fault = { on: false, picture: false, tree: false };
 vi.mock('../src/deck/background', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/deck/background')>();
   return { ...real, sameBackground: (...a: Parameters<typeof real.sameBackground>) => { if (fault.on) throw new TypeError('a fault in the reader'); return real.sameBackground(...a); } };
+});
+// (and one in the last thing read of a slide, the prints of its structures' pictures)
+vi.mock('../src/io/ole-kept', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/io/ole-kept')>();
+  return { ...real, picturePrint: (...a: Parameters<typeof real.picturePrint>) => { if (fault.picture) throw new TypeError('a fault in the reader'); return real.picturePrint(...a); } };
+});
+// (and one in the first text read of a slide)
+vi.mock('../src/io/native-print', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/io/native-print')>();
+  return { ...real, textPrint: (...a: Parameters<typeof real.textPrint>) => { if (fault.tree) throw new TypeError('a fault in the reader'); return real.textPrint(...a); } };
 });
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
@@ -147,6 +157,58 @@ describe('PowerPoint animations ▸ one paragraph', () => {
     };
     expect(change(2, [2], undefined)).toEqual([[undefined, 'click', false], [undefined, 'click', false]]);
     expect(change(null, [1, 2], true)).toEqual([[undefined, 'click', false], [undefined, 'click', true]]);
+  });
+});
+
+describe('an animation of one paragraph, when the text is edited here', () => {
+  const only = (para: number): Anim => ({ ...newAnim({ kind: 'caption', id: 0 }, 'fade'), target: { kind: 'caption', id: 0, para } });
+  /** A deck of one slide with this text, the paragraphs `paras` animated. */
+  const deckOf = (text: string, paras: number[]) => {
+    const d = new Deck(new Doc());
+    const doc = textDoc(text), id = [...doc.captions.keys()][0];
+    d.load([d.makeSlide('blank', doc.contents(), '', { anims: paras.map((p) => ({ ...only(p), target: { kind: 'caption', id, para: p } })) })], { ...WIDE }, defaultMaster());
+    d.attach();
+    return { d, type: (t: string) => d.host.edit('Typing', () => d.host.updateCaption(id, { runs: [{ text: t }] })), on: () => (d.slides[0].anims ?? []).map((a) => a.target.para) };
+  };
+
+  it('stays on its paragraph when others are added or deleted, and goes with its own', () => {
+    const { d, type, on } = deckOf('One\nTwo\nThree', [2]);
+    type('Two\nThree');
+    expect(on()).toEqual([1]);
+    type('Zero\nTwo\nThree, more');
+    expect(on()).toEqual([2]);
+    type('Zero\nTwo');
+    expect(on()).toEqual([]);
+    d.undo();
+    expect(on()).toEqual([2]);
+    d.undo();
+    expect(on()).toEqual([1]);
+    d.undo();
+    expect(on()).toEqual([2]);
+    for (const want of [[1], [2], []]) { d.redo(); expect(on()).toEqual(want); }
+  });
+
+  it('follows a change made to the text of several slides at once', () => {
+    const { d, on } = deckOf('One\nTwo\nThree', [2]);
+    d.editSlides('Replace All', [0], (doc) => { for (const c of [...doc.captions.values()]) doc.updateCaption(c.id, { runs: [{ text: 'Two\nThree' }] }); });
+    expect(on()).toEqual([1]);
+    d.undo();
+    expect(on()).toEqual([2]);
+    d.redo();
+    expect(on()).toEqual([1]);
+  });
+
+  it('leaves what played With a deleted paragraph to start as that did', () => {
+    const list: Anim[] = [only(0), only(1), { ...only(2), start: 'with' }];
+    const now = followParas(list, () => ({ was: ['A', 'B', 'b1'], now: ['A', 'b1'] }));
+    expect(now.map((a) => [a.target.para, a.start])).toEqual([[0, 'click'], [1, 'click']]);
+    expect(followParas(list, () => null)).toBe(list);
+  });
+
+  it('is not written for a paragraph the text box doesn\'t have', async () => {
+    const doc = textDoc('One'), id = [...doc.captions.keys()][0];
+    const bytes = await save([{ id: 1, layout: 'blank', doc, notes: '', anims: [{ ...only(2), target: { kind: 'caption', id, para: 2 } }] }]);
+    expect(slideXml(bytes)).not.toContain('<p:pRg');
   });
 });
 
@@ -339,6 +401,25 @@ describe('a slide read in part', () => {
     const got = readFaulty(await save([{ id: 1, layout: 'blank', doc, notes: '', anims: [newAnim({ kind: 'caption', id }, 'wipe')] } as SlideData]));
     expect(got.warnings).toContain('Part of slide 1 could not be read; what was read of it came in, but not its background.');
     expect(got.slides[0].anims?.map((a) => [a.effect, a.target.id])).toEqual([['wipe', id]]);
+  });
+
+  it('keeps them when the failure is in the last thing read, its structures\' pictures', async () => {
+    const doc = textDoc('One');
+    const id = [...doc.captions.keys()][0];
+    doc.bulk(() => { const a = doc.addAtom(300, 300), b = doc.addAtom(320, 300); doc.addBond(a.id, b.id); });
+    const bytes = await writePptx({ size: { ...WIDE }, master: defaultMaster(), slides: [{ id: 1, layout: 'blank', doc, notes: '', anims: [newAnim({ kind: 'caption', id }, 'wipe')] } as SlideData] },
+      { ...opts, async picture(d) { const b = d.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: b } : null; } });
+    fault.picture = true;
+    let got: ReturnType<typeof readPptx>;
+    try { got = readPptx(bytes); } finally { fault.picture = false; }
+    expect(got.warnings.some((w) => w.startsWith('Part of slide 1 could not be read'))).toBe(true);
+    expect(got.slides[0].anims?.map((a) => a.effect)).toEqual(['wipe']);
+  });
+
+  it('shows the layout\'s items when it failed before any of its things were read', async () => {
+    const bytes = await save([{ id: 1, layout: 'blank', doc: textDoc('One'), notes: '', ownItems: true } as SlideData]);
+    fault.tree = true;
+    try { expect(readPptx(bytes).slides[0].ownItems).toBeUndefined(); } finally { fault.tree = false; }
   });
 
   it('still has its own copies of the layout items, not the layout\'s too', async () => {

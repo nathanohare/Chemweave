@@ -1348,7 +1348,9 @@ class Reader {
         ...refs, layout: lay, contents, ...notes, ...shows, ...flags,
         ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}),
         ...(animsOut.length ? { anims: animsOut } : {}), ...(comments.length ? { comments } : {}), ...(hf ? { hf } : {}),
-        ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
+        // (its own copies of the layout's items in place of the layout's, unless its things failed to be read
+        // before any but placeholders was; the steps after them are begun only once all are)
+        ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' && (this.stepsBegun.size || doc.shapes.size || doc.atoms.size || doc.arrows.size || [...doc.captions.values()].some((c) => !c.ph)) ? { ownItems: true } : {}),
       };
     }
   }
@@ -1505,8 +1507,6 @@ class Reader {
       ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
       ...(comments.length ? { comments } : {}), ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
     };
-    // (kept until here: a slide that fails after its animations were read has them read again, slideOrWhatWasRead)
-    this.spidTargets = null;
     // and its structure pictures, by what they show, last of all (so a slide that fails before
     // this adds none; one that fails in it takes back what it added)
     const undo: (() => void)[] = [];
@@ -1536,6 +1536,8 @@ class Reader {
       for (const u of undo.reverse()) u();
       throw e;
     }
+    // (kept until here: a slide that fails after its animations were read has them read again, slideOrWhatWasRead)
+    this.spidTargets = null;
     return out;
   }
 
