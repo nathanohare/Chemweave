@@ -10,11 +10,12 @@ import { NUCLEI, SPECTRUM_TYPES, partText } from './fields';
 import { SYMBOLS } from '../chem/elements';
 import { fieldKeys, valuesOf, type Json, type SiCompound, type SiSection } from './project';
 import { parseMarkup } from './markup';
-import { findSolvent, headerSolvent, headerWritten, namedSolvent } from './nmr';
+import { findSolvent, formulaShaped, headerSolvent, headerWritten, namedSolvent } from './nmr';
 import { reportFrequency } from '../chem/nmr/frequency';
 import { plainDigits } from '../chem/nmr/peak-details';
 import { fieldDef } from './fields';
 import { markFloat } from './pyjson';
+import { trimEndNewlines } from '../text/space-runs';
 
 export const PER_PAGE = [1, 2, 4] as const;
 export const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
@@ -318,7 +319,10 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   if (named) return named;
   // (then the compound's one NMR report of another nucleus, before a name read as any NMR spectrum's: "2h.pdf" of compound 2h is its own)
   if (c) {
-    const found = [...new Set((fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();
+    // (a decoupled nucleus is its own isotope, as the report's other readers take it (leadingIsotope): "29Si{1H}",
+    // "²⁹Si{¹H}", "29Si-{1H}", "31P { 1H }", "29Si{1H}{31P}", "29Si{1H} NMR" are 29Si; never a 2D report's first nucleus,
+    // "29Si-1H HMBC"; outside review of PR #1282)
+    const found = [...new Set((fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).map((r) => (r && typeof r === 'object' ? oneDIsotope(String((r as Json).nucleus ?? '')) : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();
     if (found.length === 1) return found[0];
   }
   return nucleiInFileName(file, { lenient: true }).find((n) => !own.has(n)) ?? null;
@@ -334,27 +338,19 @@ function reportIsotope(nucleus: string, text: string): string | null {
 }
 /** The leading isotope of a nucleus field ("13C" for "13C{1H}" and "¹³C"), or '' when it has none. */
 export const leadingIsotope = (nucleus: string): string => reportIsotope(nucleus, '') ?? '';
+/** The isotope of a 1D nucleus field: the whole field is one isotope, with its decoupled nuclei in braces and "NMR" after
+ *  it or not ("29Si" for "29Si{1H}", "²⁹Si{¹H}", "29Si-{1H}", "29Si{1H}{31P}" or "29Si{1H} NMR"), else '': a 2D report
+ *  ("1H-13C HSQC", "15N HMBC", "29Si HMBC") or a dimension, never a nucleus ("2D NMR"), or "Other NMR" (outside review of
+ *  PR #1315). */
+function oneDIsotope(nucleus: string): string {
+  const m = /^\s{0,3}(\d{1,3}[A-Z][a-z]?)(?:[\s-]{0,3}\{[^{}]{0,20}\}){0,4}(?:\s{0,3}NMR)?\s{0,3}$/.exec(plainDigits(nucleus));
+  return m && !/^\d+D$/.test(m[1]) ? m[1] : '';
+}
 /** Whether a report is of a nucleus run in a protiated solvent: by the leading isotope of its nucleus field
  *  ("2H", "2H{1H}", "²H"), else, when that is none ("", "Other NMR"), by the report's own "2H NMR" (or "²H NMR") label. */
 export function isProtiatedReport(nucleus: string, text: string): boolean {
   const own = reportIsotope(nucleus, text);
   return !!own && PROTIATED_NUCLEI.has(own);
-}
-
-/** Element symbols, and the short groups a solvent's formula is written with ("Et2O"), for `formulaShaped`. */
-const FORMULA_SYMBOLS: ReadonlySet<string> = new Set([...SYMBOLS.filter(Boolean), 'D', 'Me', 'Et', 'Bu', 'Ph']);
-/** Whether a word is a formula: element symbols (or Me, Et, Bu, Ph) with counts and brackets, two symbols at least and a
- *  digit ("CH2Cl2", "Et2O", "C2H5OH", "CH3CH2OH", "(CH3)2SO"); not "AB123", "C12" or "run". CHCl3 in any case, "CHCL3",
- *  as the author wrote it. */
-function formulaShaped(w: string): boolean {
-  if (/^chcl3(?:-d)?$/i.test(w)) return true;
-  if (!/\d/.test(w) || w.length > 40) return false;
-  let symbols = 0, other = false;
-  const rest = w.replace(/[()]\d*|([A-Z][a-z]?)\d*/g, (_g, sym?: string) => {
-    if (sym) { if (FORMULA_SYMBOLS.has(sym)) symbols++; else other = true; }
-    return '';
-  });
-  return !rest && !other && symbols >= 2;
 }
 
 /** Digits of a solvent's formula as real subscripts: after a letter or a closing bracket ("CDCl3" → "CDCl₃", "(CD3)2SO" →
@@ -400,7 +396,9 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
       if (exact ? r.nucleus !== nucleus : r.nucleus === nucleus || !want) continue;
       // (a nucleus field with an isotope of its own is compared without the text)
       const own = reportIsotope(String(r.nucleus ?? ''), '');
-      if (!exact && own !== null && own !== want) continue;
+      // (and never a 2D report of it, "29Si-1H HMBC", which nmrNucleus does not read as the 1D nucleus either: oneDIsotope;
+      // outside review of PR #1315)
+      if (!exact && own !== null && oneDIsotope(String(r.nucleus ?? '')) !== want) continue;
       const text = textOf(r);
       if (!exact && reportIsotope(String(r.nucleus ?? ''), text) !== want) continue;
       const freq = reportFrequency(text);
@@ -710,7 +708,7 @@ export function printKind(name: string): 'pdf' | 'picture' | 'listing' | 'peaks'
 
 /** A text report as lines to print (tabs to spaces, long lines cut), at most `most`: [lines, how many were left out]. */
 export function listingLines(text: string, most = 200, width = 110): [string[], number] {
-  const all = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map((l) => {
+  const all = trimEndNewlines(text.replace(/\r\n?/g, '\n')).split('\n').map((l) => {
     let out = '';
     for (const ch of l) out += ch === '\t' ? ' '.repeat(8 - (out.length % 8)) : ch;
     return out.length > width ? out.slice(0, width - 1) + '…' : out;

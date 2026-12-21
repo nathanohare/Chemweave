@@ -150,7 +150,8 @@ export function keepPointers(book: Workbook, found: Map<Sheet, Map<number, numbe
  */
 export function pointerOf(cell: Cell | undefined): number | undefined {
   const p = cell?.rich;
-  if (!p) return undefined;
+  // (a pointer is a whole number from 1, whatever a damaged cell holds)
+  if (!p || !Number.isInteger(p.vm) || p.vm < 1) return undefined;
   const formula = (t: string | undefined) => !!t?.startsWith('=');
   return cell!.input === p.input || (formula(cell!.input) && formula(p.input)) ? p.vm : undefined;
 }

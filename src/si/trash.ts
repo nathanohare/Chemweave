@@ -19,6 +19,7 @@ import { isAppFile } from './folder';
 import { editorData, findStep, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
 import { CAPTION_KEY, storedCaption } from './object-captions';
+import { trimEndNewlines } from '../text/space-runs';
 
 export interface TrashEntry {
   /** The entry's folder name (trash/<id>). */
@@ -441,7 +442,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   if (refill) return `Restored the ${kind} in “${s.name}”.`;
   const align = str(e.info.align);
   const line = `${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)}`;
-  const body = text.replace(/\n+$/, '');
+  const body = trimEndNewlines(text);
   await p.writeSectionText(s, (body ? body + '\n' : '') + line);
   return `Restored the ${kind} at the end of “${s.name}”.`;
 }

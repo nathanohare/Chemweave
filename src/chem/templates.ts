@@ -357,29 +357,9 @@ export interface PlaceOptions {
   ok?: (atomId: number) => boolean;
 }
 
-/**
- * Add a template to the drawing. Atoms that land on atoms already there are shared. Returns
- * the drawing's atom for each template atom (for a bond end left out, the atom it hangs from, so
- * the list stays one per template atom). Call inside an edit.
- */
-export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}): number[] {
-  const pts = templatePoints(t, pl);
-  const tol = pl.scale * MERGE_FRACTION;
-  const extra = opts.scale && opts.scale !== 1 ? { s: opts.scale } : {};
-  const ids: number[] = [];
-  const used = new Set<number>(opts.existing?.values() ?? []);
-  const shared = new Set<number>();
-  // a template drawn in perspective: each atom's depth, so crossing bonds overlap the right way
-  // (a template placed as its mirror image has its depths turned over too, so it is the same
-  // molecule: its wedges are turned over below)
-  const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale * (pl.mirror ? -1 : 1)) : undefined);
-  for (const [id, d] of opts.atomDepth ?? []) if (doc.atoms.get(id)?.depth === undefined) doc.updateAtom(id, { depth: d });
-  // (a saved template's AND and OR groups get numbers of their own, so its &1 doesn't join a drawn &1)
-  // (read only when the template has some: it is a pass over the whole drawing, on every hover preview)
-  const tEs = t.atoms.map((a) => moreOf(a[5]).enhStereo);
-  const groupFor = tEs.some((e) => e && e.type !== 'abs') ? enhancedGroupsFor(doc, tEs) : (_t: 'and' | 'or', g: number) => g;
-  // which drawn atom each template atom lands on (shared), worked out before any is made
-  const at: (number | undefined)[] = t.atoms.map((_, i) => {
+/** Which drawn atom each template atom lands on (shared), worked out before any is made; adds each to `used`. */
+function landingAtoms(doc: Doc, t: Template, pts: Vec[], tol: number, used: Set<number>, opts: PlaceOptions): (number | undefined)[] {
+  return t.atoms.map((_, i) => {
     let id = opts.existing?.get(i);
     if (id === undefined && !opts.noMerge) {
       const hit = atomAt(doc, pts[i], tol, used, opts.ok);
@@ -388,6 +368,18 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     if (id !== undefined) used.add(id);
     return id;
   });
+}
+
+/**
+ * The template's bond ends (a chair's axial or equatorial bond) that placing it leaves out, on a shared atom
+ * with no room for them: what placeTemplate draws, so the hover preview draws the same.
+ */
+export function templateBondEndsLeftOut(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}): Set<number> {
+  const at = landingAtoms(doc, t, templatePoints(t, pl), pl.scale * MERGE_FRACTION, new Set<number>(opts.existing?.values() ?? []), opts);
+  return bondEndsLeftOut(doc, t, at, opts);
+}
+
+function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined)[], opts: PlaceOptions): Set<number> {
   // A template's plain bond end (an axial or equatorial bond of a chair) on a shared atom with no
   // room for it is left out: fused at a ring N, a chair's bond end there would give a neutral N
   // four bonds. Each shared atom's own bonds, and the template's ring bonds to it, are counted
@@ -422,6 +414,33 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       else skip.add(k);
     }
   });
+  return skip;
+}
+
+/**
+ * Add a template to the drawing. Atoms that land on atoms already there are shared. Returns
+ * the drawing's atom for each template atom (for a bond end left out, the atom it hangs from, so
+ * the list stays one per template atom). Call inside an edit.
+ */
+export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}): number[] {
+  const pts = templatePoints(t, pl);
+  const tol = pl.scale * MERGE_FRACTION;
+  const extra = opts.scale && opts.scale !== 1 ? { s: opts.scale } : {};
+  const ids: number[] = [];
+  const used = new Set<number>(opts.existing?.values() ?? []);
+  const shared = new Set<number>();
+  // a template drawn in perspective: each atom's depth, so crossing bonds overlap the right way
+  // (a template placed as its mirror image has its depths turned over too, so it is the same
+  // molecule: its wedges are turned over below)
+  const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale * (pl.mirror ? -1 : 1)) : undefined);
+  for (const [id, d] of opts.atomDepth ?? []) if (doc.atoms.get(id)?.depth === undefined) doc.updateAtom(id, { depth: d });
+  // (a saved template's AND and OR groups get numbers of their own, so its &1 doesn't join a drawn &1)
+  // (read only when the template has some: it is a pass over the whole drawing, on every hover preview)
+  const tEs = t.atoms.map((a) => moreOf(a[5]).enhStereo);
+  const groupFor = tEs.some((e) => e && e.type !== 'abs') ? enhancedGroupsFor(doc, tEs) : (_t: 'and' | 'or', g: number) => g;
+  // which drawn atom each template atom lands on (shared), worked out before any is made
+  const at = landingAtoms(doc, t, pts, tol, used, opts);
+  const skip = bondEndsLeftOut(doc, t, at, opts);
   const sharedMarks: [number, 'dot' | 'dash' | undefined, EnhancedStereo | undefined][] = [];
   t.atoms.forEach(([, , el, charge, label, more], i) => {
     let id = at[i];

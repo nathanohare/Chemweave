@@ -11,7 +11,7 @@
 
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
-import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef } from './refs';
+import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef, MAX_ROWS } from './refs';
 import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
@@ -366,8 +366,14 @@ export function unionParts(text: string | undefined): string[] | null {
 }
 
 /**
+ * The most cells one reference of a chart reads: a whole column's (a series over a whole sheet with a far cell in use
+ * would read billions).
+ */
+export const MAX_REF_CELLS = MAX_ROWS;
+
+/**
  * The values of a reference in reading order, leaving out hidden rows and columns unless asked.
- * A union of blocks (see `unionParts`) gives each block's values in turn.
+ * A union of blocks (see `unionParts`) gives each block's values in turn. At most MAX_REF_CELLS cells are read.
  */
 export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): Value[] | null {
   const parts = unionParts(text);
@@ -376,7 +382,7 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
     for (const part of parts) {
       const got = refValues(wb, part, home, showHidden, leaveOut);
       if (!got) return null;
-      out.push(...got);
+      for (const v of got) { if (out.length >= MAX_REF_CELLS) break; out.push(v); }
     }
     return out;
   }
@@ -386,10 +392,11 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
   const out: Value[] = [];
   const r2 = Math.min(r.r2, Math.max(s.lastRow, r.r1)), c2 = Math.min(r.c2, Math.max(s.lastCol, r.c1));
   const out2 = leaveOut?.get(s);
-  for (let row = r.r1; row <= r2; row++) {
-    if (!showHidden && s.hiddenRows.has(row)) continue;
-    if (out2?.has(row)) continue;
-    for (let col = r.c1; col <= c2; col++) {
+  // (the cells looked at, hidden ones too, so a block of hidden columns is no way round the limit)
+  let seen = 0;
+  for (let row = r.r1; row <= r2 && seen < MAX_REF_CELLS; row++) {
+    if ((!showHidden && s.hiddenRows.has(row)) || out2?.has(row)) { seen++; continue; }
+    for (let col = r.c1; col <= c2 && seen < MAX_REF_CELLS; col++, seen++) {
       if (!showHidden && s.hiddenCols.has(col)) continue;
       out.push(s.values.get(keyOf(row, col)) ?? null);
     }
