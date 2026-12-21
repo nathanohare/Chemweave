@@ -6,7 +6,7 @@ import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import type { Deck } from '../deck/deck';
 import { citeCounts, citationWarning, citeSuper, fieldOrder, forgetAllShownText, forgetShownText, withCitesRaised, type Reference } from '../document/references';
-import { citeFormat } from '../document/cite-styles';
+import { citeFormat, knownStyle, preferredStyle } from '../document/cite-styles';
 import type { RefHolder } from './references-dialog';
 
 const times = (n: number) => (n === 1 ? 'once' : `${n} times`);
@@ -25,8 +25,11 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
       // (in table cells, notes, text boxes, headers and footers too)
       const own = Object.keys(options).length ? options : undefined;
       // (text kept from a reference manager is in the style it had: gone with that style, but not when Style Options changed nothing)
-      const same = style === file.t.citeStyle && JSON.stringify(citeFormat(style, options)) === JSON.stringify(citeFormat(style, file.t.citeOptions));
-      const t = withCitesRaised(same ? file.t : forgetAllShownText(file.t), citeSuper(citeFormat(style, options)));
+      // (a document that never chose a style is shown in the person's own)
+      const had = knownStyle(file.t.citeStyle) ? file.t.citeStyle : preferredStyle().style;
+      const same = style === had && JSON.stringify(citeFormat(style, options)) === JSON.stringify(citeFormat(file.t.citeStyle, file.t.citeOptions));
+      const bare = forgetAllShownText(file.t);
+      const t = same && bare !== file.t ? file.t : withCitesRaised(bare, citeSuper(citeFormat(style, options)));
       file.ed.update({ ...t, citeStyle: style, citeOptions: own } as DocText, 'Citation Style');
       changed();
     },

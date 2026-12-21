@@ -10,7 +10,8 @@ import { newDocument, OBJECT_CHAR, type DocObject, type DocText } from '../src/d
 import type { CommentThread } from '../src/document/comments';
 import { DocFile } from '../src/document/doc-file';
 import { docHolder } from '../src/ui/ref-holders';
-import { authorList, bibliography, blankRef, citationTexts, formatReference, fromCrossref, parseBibtex, piecesText, shortLabel, type Reference } from '../src/document/references';
+import { authorList, bibliography, blankRef, citationTexts, formatReference, fromCrossref, parseBibtex, parseRis, piecesText, shortLabel, type Reference } from '../src/document/references';
+import { cslFromRef, endNoteRecord } from '../src/document/live-cites';
 import { DocLayouter } from '../src/document/doc-layout';
 import { authorities, listLines, markAuthority, type ListItem } from '../src/document/index-toa';
 import { layoutMath, mathProblems, mathText, ommlToTex, toOmml } from '../src/document/math';
@@ -60,6 +61,29 @@ describe('Combine keeps the comments of both copies', () => {
     expect(d.comments![0].done).toBe(true);
     // (neither copy is changed, and without comments nothing is added)
     expect(combineDocuments(text('a'), text('a b'), opts).doc.comments).toBeUndefined();
+  });
+
+  it('keeps two comments alike on their own words, and one whose words were edited once', () => {
+    const typo = note('Reviewer A', 'Typo?');
+    const a = doc([{ text: 'Stir ' }, { text: 'overnite', cmt: '4' }, { text: ' in water.' }], { comments: { 4: typo } });
+    // (the one only the revised copy has comes first by its number)
+    const b = doc([{ text: 'Stir ' }, { text: 'overnite', cmt: '4' }, { text: ' in ' }, { text: 'water', cmt: '2' }, { text: '.' }], { comments: { 2: typo, 4: typo } });
+    const { doc: d } = combineDocuments(a, b, opts);
+    const on = (id: string) => d.runs.filter((r) => r.cmt?.split(',').includes(id)).map((r) => r.text).join('');
+    expect(Object.keys(d.comments!).map(on)).toEqual(['overnite', 'water']);
+    const fixed = doc([{ text: 'Stir ' }, { text: 'overnight', cmt: '0' }, { text: ' in water.' }], { comments: { 0: typo } });
+    expect(Object.keys(combineDocuments(a, fixed, opts).doc.comments!)).toEqual(['4']);
+  });
+
+  it('gives each comment and reply a lasting id of its own when its words differ in the copies', () => {
+    const at = (said: string, reply: string) => doc([{ text: 'Stir ' }, { text: 'overnight', cmt: '0' }], { comments: { 0: note('Reviewer A', said, { word: { id: '1A2B3C4D', initials: 'RA' }, replies: [{ ...note('Reviewer B', reply), word: { id: '1A2B3C4E' } }] }) } });
+    const ids = (t: DocText) => Object.values(t.comments!).flatMap((c) => [c, ...c.replies!]).map((n) => n.word?.id);
+    const { doc: d } = combineDocuments(at('How long?', '12 h'), at('For how long?', '12 h'), opts);
+    expect(ids(d)).toEqual(['1A2B3C4D', '1A2B3C4E', undefined, undefined]);
+    expect(d.comments![1].word?.initials).toBe('RA');
+    expect(ids(combineDocuments(at('How long?', '12 h'), at('How long?', '16 h'), opts).doc)).toEqual(['1A2B3C4D', '1A2B3C4E', undefined]);
+    // (one only the revised copy has keeps its own)
+    expect(ids(combineDocuments(text('Stir overnight'), at('How long?', '12 h'), opts).doc)).toEqual(['1A2B3C4D', '1A2B3C4E']);
   });
 });
 
@@ -129,6 +153,17 @@ describe('Compare with long stretches changed', () => {
   });
 });
 
+describe('Compare with many paragraphs added before edited ones', () => {
+  it('still pairs each edited paragraph with its own', () => {
+    const line = (i: number, w: string) => `Portion ${i} of benzoic acid was ${w} in ethanol and heated for ${i + 5} minutes on a steam bath.`;
+    const a = Array.from({ length: 1000 }, (_, i) => line(i, 'dissolved')), b = Array.from({ length: 1000 }, (_, i) => line(i, 'weighed'));
+    b.unshift(...Array.from({ length: 1000 }, (_, i) => `New remark number ${i}, unlike its neighbors.`));
+    const { doc: d } = compareDocuments(text(a.join('\n')), text(b.join('\n')), opts);
+    expect(d.runs.filter((r) => !r.rev && r.text.includes('in ethanol and heated')).length).toBe(1000);
+    expect(rt.plainText(decide(d, false).runs)).toBe(a.join('\n'));
+  }, 30000);
+});
+
 describe('Compare and Combine bring the styles of the text they bring', () => {
   const style = (id: string) => ({ ...newDocument().styles.Heading2, id, name: `${id} name`, custom: true });
   const table = (s: string): DocObject => ({ kind: 'table', table: { cols: [50], rows: [[{ runs: [{ text: 'mp' }], paras: [{ style: 'CellText' }] }]], head: 0, lines: 'none', style: s } } as DocObject);
@@ -185,12 +220,31 @@ describe('references added by DOI and from BibTeX', () => {
     expect(title('$\\Delta G^{\\ddagger}$ in 50\\% ethanol')).toBe('ΔG‡ in 50% ethanol');
     expect(title('Costs in \\$ \\& \\#s of a\\_b, \\{x\\}')).toBe('Costs in $ & #s of a_b, {x}');
     expect(title('A $5 flask')).toBe('A $5 flask');
+    expect(title('Between $5 and $10 per gram of $\\alpha$-pinene')).toBe('Between $5 and $10 per gram of α-pinene');
+    expect(title('$ \\alpha $-Pinene')).toBe('α-Pinene');
     expect(title('\\(\\pi\\) Bonds, 5\\,h')).toBe('π Bonds, 5 h');
     expect(title('$\\unknown{x}$ and $$')).toBe('x and');
     expect(one('title = {T}, volume = {{12}}, number = {{3}}, year = {{2010}}')).toMatchObject({ volume: '12', issue: '3', year: '2010' });
   });
 
+  it('reads article numbers from BibTeX and RIS files without pages', () => {
+    for (const f of ['eid', 'article-number', 'articleno']) expect(one(`title = {T}, ${f} = {e123}`).pages).toBe('e123');
+    expect(one('title = {T}, pages = {10--12}, eid = {e123}').pages).toBe('10–12');
+    expect(one('title = {T}, number = {4}')).toMatchObject({ pages: '', issue: '4' });
+    const ris = (type: string, more: string) => parseRis(`TY  - ${type}\nTI  - T\n${more}ER  - \n`)[0].pages;
+    expect(ris('JOUR', 'C7  - 1234\n')).toBe('1234');
+    expect(ris('JOUR', 'SP  - 10\nEP  - 12\nC7  - 1234\n')).toBe('10–12');
+    expect(ris('BOOK', 'C7  - 1234\n')).toBe('');
+  });
+
+  it('sends the authors named to Zotero and EndNote, without "et al." as one of them', () => {
+    const ref: Reference = { ...blankRef(), authors: ['Doe, Jane', 'et al.'], title: 'T' };
+    expect(cslFromRef(ref).author).toEqual([{ family: 'Doe', given: 'Jane' }]);
+    expect(endNoteRecord(ref)).toContain('<authors><author>Doe, Jane</author></authors>');
+  });
+
   it('reads escaped characters in BibTeX DOIs and web addresses', () => {
+    expect(one('title = {T}, doi = {10.5555/a\\{b\\}{c}}').doi).toBe('10.5555/a{b}c');
     expect(one('title = {T}, doi = {10.5555/978-1\\_2}').doi).toBe('10.5555/978-1_2');
     expect(one('title = {T}, doi = {10.5555/a{\\_}b--c}').doi).toBe('10.5555/a_b--c');
     expect(one('title = {T}, doi = {10.5555/(SICI)1(1998)37:7{\\textless}1::A$>$2}').doi).toBe('10.5555/(SICI)1(1998)37:7<1::A>2');
@@ -205,6 +259,8 @@ describe('references added by DOI and from BibTeX', () => {
     expect(authors('Doe, Jane and Roe, Richard and others')).toEqual(['Doe, Jane', 'Roe, Richard', 'et al.']);
     expect(authors('{\\\'E}mile Doe and Jan {van der Doe} and {Doe}, {J.}')).toEqual(['Doe, Émile', 'van der Doe, Jan', 'Doe, J.']);
     expect(authors('Jane Doe and')).toHaveLength(1);
+    // (without its commas: one parts a person's names)
+    expect(authorList(authors('{Bell and Howell, Inc.} and Doe, Jane'), 'acs')).toBe('Bell and Howell Inc.; Doe, J.');
     expect(authors('')).toEqual([]);
   });
 
@@ -271,6 +327,18 @@ describe('changing the citation style', () => {
     h.setStyle('acs', { cite: 'square' });
     expect(citationTexts(file.t).get(1)).toBe('[1]');
   });
+
+  it('keeps it too in a document that never chose a style', () => {
+    for (const citeStyle of [undefined, 'not-known-here']) {
+      const t = kept();
+      const { file, h } = holder({ ...t, citeStyle, runs: t.runs.map((r) => (r.obj === 1 ? { ...r, sup: undefined } : r)) } as DocText);
+      h.setStyle('acs', {});
+      expect(citationTexts(file.t).get(1)).toBe('{1}');
+      expect(file.t.runs.find((r) => r.obj === 1)?.sup).toBeUndefined();
+      h.setStyle('nature', {});
+      expect(citationTexts(file.t).get(1)).toBe('1');
+    }
+  });
 });
 
 describe('fields in a heading, in the table of contents', () => {
@@ -290,6 +358,12 @@ describe('fields in a heading, in the table of contents', () => {
     expect(tocEntries(withToc()).map((e) => e.text)).toEqual(NAMES);
     const t = doc([{ text: OBJECT_CHAR, obj: 1 }], { objects: { 1: { kind: 'seq', name: 'Figure', hidden: true } }, paras: [{ style: 'Heading1' }] });
     expect(tocEntries({ ...t, paras: [{ style: 'Heading1' }] })).toEqual([]);
+  });
+
+  it('are listed without a raised citation, which would read as part of the words', () => {
+    const at = (sup: boolean, citeStyle: string) => tocEntries({ ...doc([{ text: 'Aldol reaction' }, { text: OBJECT_CHAR, obj: 1, ...(sup ? { sup } : {}) }], { objects: { 1: { kind: 'cite', refs: ['r-1'] } }, references: [{ ...blankRef('article', 'r-1'), title: 'Water' }], citeStyle }), paras: [{ style: 'Heading1' }] }).map((e) => e.text);
+    expect(at(true, 'acs')).toEqual(['Aldol reaction']);
+    expect(at(false, 'elsevier')).toEqual(['Aldol reaction[1]']);
   });
 
   it('are in the contents on the page and in a saved Word and RTF file', async () => {

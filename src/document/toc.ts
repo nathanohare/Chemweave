@@ -28,9 +28,9 @@ export const EMPTY_TOC = 'Table of contents: no headings yet. Give paragraphs th
 /** Is there anything to see in this text? Not when it is only spaces and format characters (zero width spaces and joiners, a word joiner, a soft hyphen, direction marks). */
 const anythingShown = (s: string): boolean => s.replace(/[\p{Cf}\s]/gu, '') !== '';
 
-/** What the fields in a line of the contents show: figures, and the marks of its notes, are left out, and a hidden caption number is nothing. */
+/** What the fields in a line of the contents show: figures, and the marks of its notes and raised citations (which would read as part of the words), are left out, and a hidden caption number is nothing. */
 const fieldsShown = (t: DocText, r: TextRun, shown: Map<number, string>): string =>
-  (t.objects[r.obj!]?.kind === 'note' ? '' : (shown.get(r.obj!) ?? '').split(SEQ_HIDDEN_TEXT).join('').repeat(r.text.length));
+  (t.objects[r.obj!]?.kind === 'note' || (r.sup && t.objects[r.obj!]?.kind === 'cite') ? '' : (shown.get(r.obj!) ?? '').split(SEQ_HIDDEN_TEXT).join('').repeat(r.text.length));
 
 /** The headings down to `levels` (1 to 3) deep, in order, as plain text. `shown`: what each field shows, worked out here when a heading has one and it isn't given. */
 export function tocEntries(t: DocText, levels = 3, shown?: Map<number, string>): TocEntry[] {
@@ -45,8 +45,8 @@ export function tocEntries(t: DocText, levels = 3, shown?: Map<number, string>):
     head[p] = p > 0 && continuesLine(paras[p - 1], ps) ? head[p - 1] : p;
     const level = styleOf(t, ps).outline;
     if (!level || level > levels) return;
-    // fields in a heading (a compound's number) show what they show in the text; figures and note
-    // marks are left out, and so is text marked deleted (the heading as it will read, as Word's
+    // fields in a heading (a compound's number) show what they show in the text; figures, note
+    // marks and raised citations are left out, and so is text marked deleted (the heading as it will read, as Word's
     // update has it); a line break is a space
     const text = (runs[p] ?? []).filter((r) => parseRev(r.rev)?.kind !== 'del').map((r) => (r.obj === undefined ? r.text : fieldsShown(t, r, shown ??= fieldTexts(t)))).join('').replace(/\s+/g, ' ').trim();
     if (!anythingShown(text)) return;

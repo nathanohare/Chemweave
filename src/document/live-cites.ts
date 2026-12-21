@@ -16,7 +16,7 @@
 // data by its Word integration's source, EndNote's record by its XML export format.
 
 import { parseNoDoctype } from '../io/xml';
-import { cleanRef, newRefId, surname, type RefType, type Reference } from './references';
+import { cleanRef, namedAuthors, newRefId, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -158,7 +158,7 @@ export function cslFromRef(r: Reference): Json {
   const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(r[k]);
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
-  if (changed('authors')) out.author = r.authors.map(cslName);
+  if (changed('authors')) out.author = namedAuthors(r.authors).named.map(cslName);
   if (changed('title')) set('title', r.title);
   if (changed('journal')) {
     set('container-title', r.journal);
@@ -267,7 +267,7 @@ export function endNoteRecord(r: Reference): string {
   return '<record>' + (num ? `<rec-number>${esc(num)}</rec-number>` : '') +
     (num ? `<foreign-keys><key app="EN"${link?.db ? ` db-id="${esc(link.db)}"` : ''}>${esc(num)}</key></foreign-keys>` : '') +
     `<ref-type name="${tname}">${tn}</ref-type>` +
-    (r.authors.length ? `<contributors><authors>${r.authors.map((a) => tag('author', a)).join('')}</authors></contributors>` : '') +
+    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', a)).join('')}</authors></contributors>` : '') +
     `<titles>${tag('title', r.title)}${tag('secondary-title', r.journal)}</titles>` +
     (r.journal ? `<periodical>${tag('full-title', r.journal)}</periodical>` : '') +
     tag('pages', r.pages.replace(/–/g, '-')) + tag('volume', r.volume) + tag('number', r.issue) +

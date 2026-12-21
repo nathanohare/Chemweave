@@ -126,7 +126,7 @@ export function splitDois(text: string): string[] {
 /** What stands for the authors a list leaves out, as its last author. */
 const ET_AL = 'et al.';
 /** The authors named, and whether the list ends with "et al." for the rest. */
-function namedAuthors(authors: string[]): { named: string[]; more: boolean } {
+export function namedAuthors(authors: string[]): { named: string[]; more: boolean } {
   const more = authors.length > 1 && /^et al\.?$/i.test(authors[authors.length - 1].trim());
   return { named: more ? authors.slice(0, -1) : authors, more };
 }
@@ -332,8 +332,9 @@ export function delatex(text: string): string {
   t = t.replace(/\\([uvcHkr])(?:\s*\{\s*(\\i|[A-Za-z])\s*\}|\s+(\\i|[A-Za-z]))/g, accent);
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
   // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
-  const math = (_m: string, m: string) => m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(/[\^_]/g, '')
-    .replace(/\\([A-Za-z]+)\s*/g, (all, k: string) => latexChar(k) ?? all);
+  // (two prices, $5 and $10, are no math: the second sign has a space before it and a digit after)
+  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(/[\^_]/g, '')
+    .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd));
   t = t.replace(/\$\$?([^$]*)\$\$?/g, math);
   t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
@@ -344,7 +345,7 @@ export function delatex(text: string): string {
 /** A DOI or web address from BibTeX: as it is, but for the characters LaTeX has to escape ({\_}, \%, $<$, \url{…}). */
 function delatexAddress(text: string): string {
   const t = text.replace(/\\url(?![A-Za-z])/g, '').replace(/\\~\{\}|\$\\sim\$/g, '~').replace(/\$([<>])\$/g, '$1');
-  return t.replace(/\\(text[a-z]+)(?:\{\})?/g, (m, k: string) => (Object.hasOwn(LATEX_NAMED, k) ? LATEX_NAMED[k] : m)).replace(/\\([%_#$&~{}])/g, '$1').replace(/[{}]/g, '').trim();
+  return t.replace(/\\(text[a-z]+)(?:\{\})?/g, (m, k: string) => (Object.hasOwn(LATEX_NAMED, k) ? LATEX_NAMED[k] : m)).replace(/\\([%_#$&~{}])|[{}]/g, (_m, c?: string) => c ?? '').trim();
 }
 
 /** The fields of one BibTeX entry's body ("key, author = {…}, year = 2010"), names in lower case. */
@@ -387,8 +388,8 @@ function bibtexFields(body: string): Record<string, string> {
 
 /**
  * The names in a BibTeX author field: parted at each "and" outside braces ({Bell and Howell} is one
- * name), as "Last, First". A name wholly in braces is a group's, kept as it is, and "others" at the
- * end is et al.
+ * name), as "Last, First". A name wholly in braces is a group's, kept as it is but for its commas
+ * (a comma here parts a person's family name from the given one), and "others" at the end is et al.
  */
 function bibtexNames(field: string): string[] {
   const names: string[] = [];
@@ -402,7 +403,7 @@ function bibtexNames(field: string): string[] {
     // (a family name of several words is in braces: Johannes {van der Waals})
     const family = /\s(\{[^\\{}][^{}]*\})$/.exec(n);
     if (last && names.length && n === 'others') names.push(ET_AL);
-    else if (whole) names.push(delatex(n));
+    else if (whole) names.push(delatex(n).replace(/\s*,\s*/g, ' ').trim());
     else if (family && !n.includes(',')) names.push(`${delatex(family[1])}, ${delatex(n.slice(0, family.index))}`);
     else names.push(flipName(delatex(n)));
   };
@@ -446,7 +447,7 @@ export function parseBibtex(text: string): Reference[] {
       type, authors, title: delatex(e.title ?? ''),
       journal: delatex(e.journal || e.journaltitle || e.booktitle || ''),
       year: delatex(e.year || (e.date ?? '').slice(0, 4)),
-      volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages ?? ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
+      volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
       publisher: delatex(e.publisher || e.school || e.institution || ''), note: delatex(e.note ?? ''),
     }));
   }
@@ -459,7 +460,8 @@ interface RisEntry { tags: Record<string, string>; AU: string[] }
 function risRef({ tags: e, AU }: RisEntry): Reference {
   const type = ({ JOUR: 'article', JFULL: 'article', EJOUR: 'article', BOOK: 'book', CHAP: 'chapter', THES: 'thesis', ELEC: 'web' } as Record<string, RefType>)[e.TY] ?? 'misc';
   // (an end page alone is the page: no dash with nothing before it)
-  const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || '';
+  // (C7 is an article's number, where it has no pages)
+  const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
   return cleanRef({
     type, authors: AU, title: e.TI || e.T1 || '',
     journal: e.J2 || e.JO || e.JA || e.T2 || e.JF || '',

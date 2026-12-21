@@ -1,7 +1,7 @@
 Fixed: Document: Review ▸ Combine keeps the comments of both copies. The revised copy's comments were left out without a word.
 Fixed: Document: Review ▸ Compare and Combine no longer mark unchanged cross-references as deleted and inserted when a note, citation or picture was added before them.
 Fixed: Document: Review ▸ Compare and Combine open a result when a very long stretch of the text differs, instead of failing.
-Fixed: References: a reference added by DOI has its article number when the journal has no page numbers.
+Fixed: References: a reference added by DOI, or from a BibTeX or RIS file, has its article number when the journal has no page numbers.
 Fixed: References: BibTeX files import with Greek letters, percent signs and other special characters in titles, and with working DOIs and links.
 Fixed: References: a title that ends in a question mark or exclamation mark is no longer followed by a full stop in the bibliography.
 Fixed: Document: choosing another citation style changes every citation and the bibliography, also where the text from Zotero or a Word file had been kept.

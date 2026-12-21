@@ -17,8 +17,9 @@ export interface JoinedComments {
 /**
  * The comments of two copies of a document as one's: the revised copy's under new ids, on its
  * text wherever that ends up. A comment both copies have (the same person's, made at the same time
- * and saying the same) is the original's, with the replies only the revised copy has after its
- * own, and resolved when it is in either.
+ * and saying the same; of several alike, the one on the same words first) is the original's, with
+ * the replies only the revised copy has after its own, and resolved when it is in either. A
+ * comment with other words in each copy is kept as two, of which the original's has the lasting id.
  */
 export function joinComments(original: DocText, revised: DocText): JoinedComments {
   const key = (n: CommentNote) => JSON.stringify([n.author, n.date, n.text]);
@@ -26,16 +27,38 @@ export function joinComments(original: DocText, revised: DocText): JoinedComment
   const placed = (t: DocText) => [...new Set(t.runs.flatMap((r) => cmtIds(r.cmt)))].sort((a, b) => a - b).flatMap((id): [number, CommentThread][] => (t.comments?.[id] ? [[id, t.comments[id]]] : []));
   const mine = new Map<string, number[]>();
   for (const [id, c] of placed(original)) mine.set(key(c), [...mine.get(key(c)) ?? [], id]);
+  const wordsAt = (t: DocText) => {
+    const out = new Map<number, string>();
+    for (const r of t.runs) for (const id of cmtIds(r.cmt)) out.set(id, (out.get(id) ?? '') + r.text);
+    return out;
+  };
+  const here = wordsAt(original), there = wordsAt(revised);
+  const both = new Map<number, number>();
+  const theirs = placed(revised);
+  for (const onSame of [true, false]) {
+    for (const [was, c] of theirs) {
+      const left = mine.get(key(c)) ?? [];
+      const at = both.has(was) ? -1 : left.findIndex((id) => !onSame || here.get(id) === there.get(was));
+      if (at >= 0) both.set(was, left.splice(at, 1)[0]);
+    }
+  }
+  // (a Word file has each lasting id once)
+  const lasting = new Set(Object.values(original.comments ?? {}).flatMap((c) => [c, ...c.replies ?? []]).map((n) => n.word?.id?.toUpperCase()));
+  const fresh = <N extends CommentNote>(n: N): N => {
+    if (!n.word?.id || !lasting.has(n.word.id.toUpperCase())) return n;
+    const { id: _id, ...word } = n.word;
+    return { ...n, word };
+  };
   const own: Record<number, CommentThread> = { ...original.comments };
   const added = new Map<number, { id: number; c: CommentThread }>();
   let next = nextCommentId(original.comments);
-  for (const [was, c] of placed(revised)) {
-    const id = mine.get(key(c))?.shift();
+  for (const [was, c] of theirs) {
+    const id = both.get(was);
     // (one the original has too is on its text there already)
-    if (id === undefined) { added.set(was, { id: next++, c }); continue; }
+    if (id === undefined) { added.set(was, { id: next++, c: { ...fresh(c), ...(c.replies ? { replies: c.replies.map(fresh) } : {}) } }); continue; }
     const had = own[id];
     const said = new Set((had.replies ?? []).map(key));
-    const more = (c.replies ?? []).filter((r) => !said.has(key(r)));
+    const more = (c.replies ?? []).filter((r) => !said.has(key(r))).map(fresh);
     if (more.length) own[id] = { ...own[id], replies: [...had.replies ?? [], ...more] };
     if (c.done) own[id] = { ...own[id], done: true };
   }

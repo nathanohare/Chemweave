@@ -208,8 +208,8 @@ function alike(a: Int32Array, b: Int32Array): number {
   return same ? (2 * same) / (a.length + b.length) : 0;
 }
 
-/** How many pairs of paragraphs are looked at at most, so a very long stretch stays quick: past it, only those about as far through it as each other. */
-const MAX_PAIRS = 400000;
+/** How many pairs of paragraphs are looked at, about, so a very long stretch stays quick: past it, only those about as far through it as each other (at least 8 to either side, so the pairs of a stretch of any length grow only with its length). */
+const MAX_PAIRS = 2000000;
 
 /**
  * Which paragraph of `a` became which of `b`, in order: the pairs that are the most alike in all.
