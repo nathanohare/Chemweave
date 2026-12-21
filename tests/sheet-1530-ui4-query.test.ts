@@ -162,7 +162,7 @@ describe('another part of the file with other headings', () => {
   });
 });
 
-describe('Get Data > From Web', () => {
+describe('Get Data from the web', () => {
   it('names only the site while it reads, never the address with its key', async () => {
     vi.stubGlobal('fetch', async () => ({ ok: true, arrayBuffer: async () => bytesOf('Run,Mass\n1,5\n').buffer }));
     const e = editor({ kind: 'text', file: 'a.csv', delimiter: ',' }, bytesOf('A\n1\n'), []);
