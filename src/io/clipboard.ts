@@ -103,6 +103,13 @@ export function soleTable(doc: Doc): TableData | null {
   return s.kind === 'table' && s.table ? s.table : null;
 }
 
+/** The table in the copy `part` when a table is all that was picked (a copy keeps the ids), whatever was copied with it. */
+function pickedTable(part: Doc, picked: Selection | null): TableData | null {
+  if (!picked || picked.shapes.size !== 1 || picked.atoms.size || picked.bonds.size || picked.captions.size || picked.arrows.size) return null;
+  const s = part.shapes.get([...picked.shapes][0]);
+  return s?.kind === 'table' ? s.table ?? null : null;
+}
+
 /**
  * Add everything in `src` to `doc` as one undoable step, centred on `center`, and return the
  * new things (to select them).
@@ -725,8 +732,8 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  */
 export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}, picked: Selection | null = sel): Promise<string> {
   const part = extractDrawing(doc, sel);
-  // (worked out now: the selection can change while the pictures are waited for)
-  const pickedPart = picked === sel || picked?.shapes.size !== 1 ? part : extractDrawing(doc, picked);
+  // (found now: the selection can change while the pictures are waited for)
+  const table = soleTable(part) ?? pickedTable(part, picked);
   // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
   // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   if (nativeClipboard) await fxDrawingReady(part);
@@ -753,7 +760,6 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const what = sel ? 'Copied' : 'Copied the whole drawing';
   // a table on its own also goes out as cells, so Word and Excel paste a table they can edit
   // (Paste Special still offers the picture)
-  const table = soleTable(pickedPart);
   const tsv = table ? tableTsv(table) : null;
   lastTableText = tsv;
   if (nativeClipboard) {

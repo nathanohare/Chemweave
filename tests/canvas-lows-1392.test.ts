@@ -134,7 +134,7 @@ describe('Ring picks and focal points ▸ a nine-membered ring', () => {
     expect(focalAtoms(free, ids)).toHaveLength(9);
   });
 
-  it('is the largest ring that Default focal point lines up by; two fused smaller rings are not one', () => {
+  it('is the largest ring that Default focal point lines up by, and two fused smaller rings are not one', () => {
     // (no source needed: ring sizes)
     const doc = new Doc();
     let nine: number[] = [], indane: number[] = [];
