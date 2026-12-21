@@ -13920,7 +13920,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const how = doc.edit(label, () => fixAsItIsNow(issue, apply, again));
       if (how === 'done' && issue.fix === 'fit') flash(`Scaled to ${Math.round(scaled * 100)} % to fit ${r.size.name.replace(/ \(.*/, '').toLowerCase()}. Text in captions keeps its size.`, 6000);
       if (how === 'done') editor.changed();
-      else if (how === 'gone') flash('The figure has changed since it was checked, and this problem is no longer there. It has been checked again.', 6000);
+      else if (how === 'gone') flash('The figure has changed since it was checked, and this problem is no longer where it was found. It has been checked again.', 6000);
       else if (how === 'unchecked') flash('The figure can\'t be checked now, so nothing was changed.', 6000);
       else if (issue.fix !== 'fit') flash('This is in a picture, chart or table: change it there.');
       return how !== 'stuck';
