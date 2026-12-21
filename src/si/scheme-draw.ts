@@ -14,10 +14,16 @@
 //
 // The drawing is built at full size; how much it is shrunk or grown is returned as its scale.
 
-import { Doc, type Contents, type Justify, type TextRun } from '../model';
+import { Doc, type Contents, type Justify, type Shape, type TextRun } from '../model';
 import type { Rect } from '../geom';
 import { atomsBox } from '../editor/arrange';
+import { freshGroups } from '../editor/groups';
+import { remapRefs } from '../io/remap-refs';
+import { paintedBox, unionRect } from '../objects';
+import { mapPin } from '../chem/pins';
+import { repeatLabelPlace } from '../chem/polymer';
 import { plainMeasure } from '../chem/reaction';
+import { arialWidth } from '../text-metrics';
 import { ACS_1996, type DocStyle } from '../style';
 import type { Json } from './project';
 
@@ -95,12 +101,15 @@ export interface DrawnScheme {
 }
 
 type Part =
-  | { kind: 'box'; atoms: number[]; captions: number[]; box: Rect; label: number | null; yieldCap: number | null; dx: number; dy: number }
+  | { kind: 'box'; at: Placed; box: Rect; label: number | null; yieldCap: number | null; dx: number; dy: number }
   | { kind: 'plus'; cap: number; box: Rect }
   | { kind: 'arrow'; w: number; top: number | null; bottom: number | null; topAlign: Justify; bottomAlign: Justify; arrow: number; above: Placed[]; below: Placed[] };
 
-/** A structure added to the drawing: its atoms and captions, and its box (left edge at 0, centred on y = 0). */
-interface Placed { atoms: number[]; captions: number[]; box: Rect }
+/**
+ * A structure added to the drawing: its atoms, captions and shapes (repeat brackets, chiral flags), and
+ * the box round them all (left edge at 0, the atoms and captions centred on y = 0).
+ */
+interface Placed { atoms: number[]; captions: number[]; shapes: number[]; box: Rect }
 
 /** The drawing of a scheme `maxW` points wide at most (the text width), or null when it has no structures. */
 export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLayout, maxW: number, style: DocStyle = ACS_1996): DrawnScheme | null {
@@ -121,6 +130,25 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
     doc.updateCaption(id, { x: c.x + dx, y: c.y + dy });
   };
 
+  const moveShape = (id: number, dx: number, dy: number): void => {
+    const sh = doc.shapes.get(id)!;
+    const at = (p: { x: number; y: number }) => ({ x: p.x + dx, y: p.y + dy });
+    doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy, ...(sh.pin ? { pin: mapPin(sh.pin, at) } : {}), ...(sh.poly ? { poly: sh.poly.map(at) } : {}) });
+  };
+  const movePlaced = (p: Placed, dx: number, dy: number): void => {
+    doc.moveAtoms(p.atoms, dx, dy);
+    for (const c of p.captions) moveCap(c, dx, dy);
+    for (const id of p.shapes) moveShape(id, dx, dy);
+  };
+  const repeatSize = (sh: Shape): number => sh.repeatLook?.size || 0.75 * doc.style.labelSize;
+  // (a repeat bracket's n or number, by its lower end, is part of what it takes up)
+  const shapeRoom = (sh: Shape): Rect => {
+    const b = paintedBox(sh);
+    if (sh.kind !== 'bracket' || !sh.repeat) return b;
+    const size = repeatSize(sh), w = arialWidth(sh.repeat, size), p = repeatLabelPlace(sh, size, w);
+    return unionRect(b, { x1: p.x, y1: p.y - 0.72 * size, x2: p.x + w, y2: p.y + 0.21 * size });
+  };
+
   const between = 0.4 * textPt;
   const rowWidth = (ps: Placed[]): number => ps.reduce((w, x, i) => w + x.box.x2 + (i ? between : 0), 0);
   const segments: Part[][] = [];
@@ -135,35 +163,62 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
           rest.multi = rest.multi.map((k) => ids.get(k)).filter((k): k is number => k !== undefined);
           if (rest.multi.length < 2) continue;
         }
+        // (a variable attachment's ring, as its atoms are here: kept as the stored numbers it would be tied to other atoms)
+        remapRefs('a', rest as unknown as Record<string, unknown>, (_kind, id) => ids.get(id));
         if (f !== 1) { rest.s = (rest.s ?? 1) * f; rest.x = a.x * f; rest.y = a.y * f; }
         const n = doc.addAtom(rest.x, rest.y, a.z, rest);
         ids.set(id, n.id);
         atoms.push(n.id);
       }
+      const bondIds = new Map<number, number>();
       for (const bd of contents.bonds) {
         const a1 = ids.get(bd.a1), a2 = ids.get(bd.a2);
         if (a1 === undefined || a2 === undefined) continue;
-        const { id: _id, ...rest } = structuredClone(bd);
+        const { id: _id, crossing: _over, ...rest } = structuredClone(bd);
         if (f !== 1) rest.s = (rest.s ?? 1) * f;
-        doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 });
+        bondIds.set(bd.id, doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 }).id);
+      }
+      for (const bd of contents.bonds) {
+        const over = bd.crossing?.map((k) => bondIds.get(k)).filter((k): k is number => k !== undefined);
+        if (over?.length && bondIds.has(bd.id)) doc.updateBond(bondIds.get(bd.id)!, { crossing: over });
       }
       const captions = contents.captions.map((t) => { const { id: _id, attach: _at, ...rest } = structuredClone(t); return doc.addCaption(f !== 1 ? { ...rest, x: rest.x * f, y: rest.y * f } : rest).id; });
-      let box = atoms.length ? atomsBox(doc, atoms, m) : null;
-      for (const c of captions) {
-        const r = capBox(c);
-        box = box ? { x1: Math.min(box.x1, r.x1), y1: Math.min(box.y1, r.y1), x2: Math.max(box.x2, r.x2), y2: Math.max(box.y2, r.y2) } : r;
+      // what is drawn as shapes round the structure says what it is: a repeat unit's brackets and
+      // number, an Abs or Rac flag (without them another compound is printed)
+      const shapes: number[] = [];
+      for (const sh of contents.shapes) {
+        const { id: _id, ...rest } = structuredClone(sh);
+        remapRefs('s', rest as unknown as Record<string, unknown>, (kind, id) => (kind === 'a' ? ids.get(id) : undefined));
+        // (a ring's fill whose ring is not here fills nothing)
+        if (rest.kind === 'ring' && !rest.ring) continue;
+        const at = (p: { x: number; y: number }) => ({ x: p.x * f, y: p.y * f });
+        shapes.push(doc.addShape(f === 1 ? rest : {
+          ...rest, x1: sh.x1 * f, y1: sh.y1 * f, x2: sh.x2 * f, y2: sh.y2 * f,
+          ...(rest.pin ? { pin: mapPin(rest.pin, at) } : {}), ...(rest.poly ? { poly: rest.poly.map(at) } : {}),
+          ...(rest.repeat ? { repeatLook: { ...rest.repeatLook, size: repeatSize(rest as Shape) * f } } : {}),
+        }).id);
       }
+      // (the copies' group numbers are their own: the same structure drawn twice is two groups)
+      if (shapes.some((x) => { const sh = doc.shapes.get(x)!; return sh.grp !== undefined || sh.bracketPair !== undefined || sh.orb; })) {
+        freshGroups(doc, { atoms: new Set(atoms), bonds: new Set(), captions: new Set(captions), arrows: new Set(), shapes: new Set(shapes) });
+      }
+      let own = atoms.length ? atomsBox(doc, atoms, m) : null;
+      for (const c of captions) own = unionRect(own, capBox(c));
+      let box = own;
+      for (const id of shapes) box = unionRect(box, shapeRoom(doc.shapes.get(id)!));
       box ??= { x1: 0, y1: 0, x2: 0, y2: 0 };
-      const dx = -box.x1, dy = -(box.y1 + box.y2) / 2;
-      doc.moveAtoms(atoms, dx, dy);
-      for (const c of captions) moveCap(c, dx, dy);
-      return { atoms, captions, box: { x1: 0, y1: box.y1 + dy, x2: box.x2 - box.x1, y2: box.y2 + dy } };
+      own ??= box;
+      // (the arrow's line runs through the middle of the structure itself, not of the structure with the flag under it)
+      const dx = -box.x1, dy = -(own.y1 + own.y2) / 2;
+      const at: Placed = { atoms, captions, shapes, box: { x1: 0, y1: box.y1 + dy, x2: box.x2 - box.x1, y2: box.y2 + dy } };
+      movePlaced(at, dx, dy);
+      return at;
     };
     const boxPart = (b: DrawBox): Part => {
-      const { atoms, captions, box } = structure(b.contents);
+      const at = structure(b.contents);
       const label = text(sized(b.label, idPt, true));
       const yieldCap = lay.yields === 'product' && b.yieldText ? text([{ text: b.yieldText, size: textPt }]) : null;
-      return { kind: 'box', atoms, captions, box, label, yieldCap, dx: b.dx ?? 0, dy: b.dy ?? 0 };
+      return { kind: 'box', at, box: at.box, label, yieldCap, dx: b.dx ?? 0, dy: b.dy ?? 0 };
     };
     const plus = (): Part => {
       const cap = doc.addCaption({ x: 0, y: 0, runs: [{ text: '+', size: idPt + 2 }], justify: 'left', chem: false }).id;
@@ -239,7 +294,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
             bottom = Math.max(bottom, yc.y2 + ydy);
             moves.push((dy) => moveCap(p.yieldCap, ydx, ydy + dy));
           }
-          moves.push((dy) => { doc.moveAtoms(p.atoms, px, dy); for (const c of p.captions) moveCap(c, px, dy); });
+          moves.push((dy) => movePlaced(p.at, px, dy));
         } else if (p.kind === 'plus') {
           top = Math.min(top, p.box.y1);
           bottom = Math.max(bottom, p.box.y2);
@@ -268,8 +323,8 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
             const mid = up ? edge - 0.2 * textPt - tall / 2 : edge + 0.2 * textPt + tall / 2;
             let x0 = across({ x1: 0, y1: 0, x2: rowWidth(ps), y2: 0 }, align);
             for (const s of ps) {
-              const sx = x0, sy = mid;
-              moves.push((dy) => { doc.moveAtoms(s.atoms, sx, sy + dy); for (const c of s.captions) moveCap(c, sx, sy + dy); });
+              const sx = x0, sy = mid - (s.box.y1 + s.box.y2) / 2;
+              moves.push((dy) => movePlaced(s, sx, sy + dy));
               x0 += s.box.x2 + between;
             }
             if (up) top = Math.min(top, mid - tall / 2); else bottom = Math.max(bottom, mid + tall / 2);

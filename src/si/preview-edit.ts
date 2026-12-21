@@ -302,14 +302,22 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
     // typing at a place: after the stored character before it, or before the one after it
     let i = pa - 1;
     while (i >= 0 && map[i] < 0) i--;
-    if (i >= 0) {
+    let k = pa;
+    while (k < printed.length && map[k] < 0) k++;
+    // (at a printed paragraph's start, the start of the stored line that holds the next printed character: between
+    // it and the paragraph printed before there can be stored lines of which nothing is printed here, an empty one,
+    // or a figure's or table's whose caption is its own, and text put in one of those is lost or a paragraph apart)
+    const next = k < printed.length ? map[k] : -1;
+    const lineStart = next > 0 ? raw.lastIndexOf('\n', next - 1) + 1 : 0;
+    if (next >= 0 && lineStart > (i >= 0 ? map[i] : -1) && (i < 0 || printed[pa - 1] === '\n' || raw[map[i]] === '\n')) {
+      paraStart = lineStart;
+      ra = i >= 0 ? lineStart : next;
+    } else if (i >= 0) {
       ra = map[i] + 1;
       if (raw[map[i]] === '\n') paraStart = ra;
     } else {
       paraStart = 0;
-      let k = pa;
-      while (k < printed.length && map[k] < 0) k++;
-      ra = k < printed.length ? map[k] : raw.length;
+      ra = next >= 0 ? next : raw.length;
     }
   }
   let rb = pb > pa ? map[pb - 1] + 1 : ra;
