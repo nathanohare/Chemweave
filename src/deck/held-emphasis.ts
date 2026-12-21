@@ -125,7 +125,7 @@ function grow(d: Doc, sel: Selection, k: number, c: Vec): void {
 /** The runs with `change` made to each paragraph's (a line break goes with the paragraph it ends). */
 function byParagraph(runs: TextRun[], change: (r: TextRun, para: number) => TextRun): TextRun[] {
   let para = 0;
-  return runs.flatMap((r) => (r.text.match(/[^\n]*\n|[^\n]+$/g) ?? [r.text]).map((text) => { const out = change({ ...r, text }, para); if (text.endsWith('\n')) para++; return out; }));
+  return runs.flatMap((r) => (r.text.match(/[^\n]+\n?|\n/g) ?? [r.text]).map((text) => { const out = change({ ...r, text }, para); if (text.endsWith('\n')) para++; return out; }));
 }
 
 const hex6 = (c: string | undefined): string | null => {
