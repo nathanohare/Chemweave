@@ -19,7 +19,7 @@ const partsOf = (num: string): string => {
 /** The pattern of a dr: all its parts, else its two. */
 export const drPattern = (num: string): string => String.raw`(?:${partsOf(num)}|${num}\s*:\s*${num})`;
 
-const OWN_AFTER = /^\s*[=:]?\s*[<>≥≤]?\s*\d+(?:\.\d+)?(?:\s*:\s*\d+(?:\.\d+)?)+(?!\.?\d|\s*:\s*\d|\s*d\.?r)/i;
+const OWN_AFTER = /^\s*[=:]?\s*[<>≥≤]?\s*\d+(?:\.\d+)?(?:\s*:\s*\d+(?:\.\d+)?)+(?!\.?\d|\s*:\s*\d|\s*(?:[der]\.?r\b|[EZ]\s*\/))/i;
 /** Words a compound's or an entry's number follows: that number is a label, though a colon comes after it. */
 const LABELLED = /\b(?:compounds?|cmpds?|entry|entries|example|run|no\.?)\s*$/i;
 const PRODUCT = /\b(?:products?|isomers?|for)\s*$/i;
@@ -37,6 +37,6 @@ export function drBeforeLabel(text: string, at: number, end: number, value: stri
   if (parts.length === 2) return true;
   if (/[\d.]$/.test(before)) return false;
   const [a, b] = parts.map((p) => parseFloat(p));
-  // (a first number smaller than the next is a label where the text says or spaces it so: "product 12:90:10 dr", "3: 10: 1 dr")
-  return !(LABELLED.test(before) || (a < b && (PRODUCT.test(before) || /^\s*[\d.]+:\s/.test(value))));
+  // (a first number smaller than the next is a label where the text says or spaces it so: "product 12:90:10 dr", "3: 10: 1 dr", "12 : 95 : 5 dr")
+  return !(LABELLED.test(before) || (a < b && (PRODUCT.test(before) || /^[\d.]+\s*:\s/.test(value))));
 }

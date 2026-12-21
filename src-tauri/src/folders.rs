@@ -123,14 +123,50 @@ pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<s
     Ok(serde_json::json!({ "files": walk.out, "complete": walk.complete }))
 }
 
-/// Whether making the folder `path` would make one with a Windows device's name. Only the folders
-/// not there yet are looked at: one above them can have such a name (made through a verbatim path,
-/// by WSL or on a share), and what is in it is reached as in any other.
-fn makes_device_folder(path: &Path) -> bool {
-    if crate::windows_device_path(&path.to_string_lossy()) {
-        return true;
+/// An absolute Windows path written so that Windows takes each name as it is ("\\?\C:\x\aux"):
+/// asked about as "C:\x\aux", Windows may answer for the device. None for a path that can't be
+/// written so (a relative one, or one with "." or ".." in it).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn as_verbatim(path: &str) -> Option<String> {
+    let p = path.replace('/', "\\");
+    if p.starts_with("\\\\?\\") {
+        return Some(p);
     }
-    let there = path.ancestors().find(|a| a.is_dir());
+    let (prefix, rest) = match p.strip_prefix("\\\\") {
+        Some(share) => ("\\\\?\\UNC\\", share),
+        None if p.len() >= 3 && p.as_bytes()[0].is_ascii_alphabetic() && p.as_bytes()[1..3] == *b":\\" => ("\\\\?\\", p.as_str()),
+        None => return None,
+    };
+    let names: Vec<&str> = rest.split('\\').filter(|n| !n.is_empty()).collect();
+    if names.iter().any(|n| matches!(*n, "." | "..")) {
+        return None;
+    }
+    // (a drive by itself keeps its "\")
+    Some(format!("{prefix}{}{}", names.join("\\"), if names.len() == 1 { "\\" } else { "" }))
+}
+
+/// Whether a folder is there, one with a device's name in its path too.
+fn folder_there(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let whole = path.to_string_lossy();
+        if crate::windows_device_part(&whole) {
+            return as_verbatim(&whole).is_some_and(|p| Path::new(&p).is_dir());
+        }
+    }
+    path.is_dir()
+}
+
+/// Whether making the folder `path` would make one with a Windows device's name. Only the folders
+/// not there yet are looked at: one that is there can have such a name (made through a verbatim
+/// path, by WSL or on a share), and what is in it is reached as in any other.
+fn makes_device_folder(path: &Path) -> bool {
+    let whole = path.to_string_lossy().replace('/', "\\");
+    if whole.starts_with("\\\\.\\") || whole.starts_with("\\\\?\\") {
+        // (the device namespace, or a verbatim path, each name of which is used as it is written)
+        return crate::windows_device_path(&whole);
+    }
+    let there = path.ancestors().find(|a| folder_there(a));
     let new = there.and_then(|a| path.strip_prefix(a).ok()).unwrap_or(path);
     crate::windows_device_part(&new.to_string_lossy())
 }
@@ -142,6 +178,10 @@ pub fn make_folder(path: String) -> Result<(), String> {
         return Err(format!("Could not make the folder {path}: a name in it is one Windows keeps for a device (such as CON, NUL or AUX)."));
     }
     not_through_project_link(Path::new(&path))?;
+    // (one that is there is not asked for again: by a device's name, Windows would answer for the device)
+    if folder_there(Path::new(&path)) {
+        return Ok(());
+    }
     std::fs::create_dir_all(&path).map_err(|e| format!("Could not make the folder {path}: {e}"))
 }
 
@@ -514,11 +554,28 @@ mod tests {
             std::fs::create_dir_all(root.join("aux").join("Example")).unwrap();
             assert!(!makes_device_folder(&root.join("aux").join("Example").join("sections").join("s-1")));
             assert!(makes_device_folder(&root.join("aux").join("Example").join("nul").join("s-1")));
+            // (the one there already is not made)
+            assert!(!makes_device_folder(&root.join("aux")));
         }
         std::fs::create_dir_all(&root).unwrap();
         assert!(makes_device_folder(&root.join("CON")) && makes_device_folder(&root.join("CON").join("a")));
         assert!(!makes_device_folder(&root.join("console").join("a")) && !makes_device_folder(&root));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_windows_path_is_written_so_each_name_is_taken_as_it_is() {
+        let at = |p: &str| as_verbatim(p);
+        assert_eq!(at(r"C:\Temp\aux").as_deref(), Some(r"\\?\C:\Temp\aux"));
+        assert_eq!(at("C:/Temp//aux/").as_deref(), Some(r"\\?\C:\Temp\aux"));
+        assert_eq!(at(r"C:\").as_deref(), Some(r"\\?\C:\"));
+        assert_eq!(at(r"\\server\share\aux").as_deref(), Some(r"\\?\UNC\server\share\aux"));
+        assert_eq!(at(r"\\?\C:\aux").as_deref(), Some(r"\\?\C:\aux"));
+        for p in ["aux", r"C:aux", r"C:\a\..\aux", r"\aux", ""] {
+            assert_eq!(at(p), None, "{p}");
+        }
+        assert!(makes_device_folder(Path::new(r"\\.\COM1")) && makes_device_folder(Path::new(r"\\?\GLOBALROOT\Device\x")));
+        assert!(!makes_device_folder(Path::new(r"\\?\C:\aux\nul")));
     }
 
     #[test]

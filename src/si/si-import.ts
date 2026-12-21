@@ -303,11 +303,12 @@ const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s
 
 /**
  * An adduct as ADDUCT found it in a sentence, without a dash that is the sentence's own: a charge
- * has one kind of sign ("[M+H]+– found" is [M+H]+; "−−" is a charge of two only when two H are
- * lost), and a dash standing apart from the bracket is the ion's sign only for an ion that is
- * negative by what it gained or lost ("[M−H] − found", not "[M+H] − found").
+ * has one kind of sign ("[M+H]+– found" is [M+H]+; "−−" is a charge of two only when two H, or two
+ * cations, are lost, or of M itself), and a dash standing apart from the bracket, with a word or a number after it (`rest`, the
+ * text that follows), is the ion's sign only for an ion that is negative by what it gained or lost
+ * ("[M−H] − found", not "[M+H] − found", which is read as "[M+H] found" is).
  */
-export function adductIn(raw: string): string {
+export function adductIn(raw: string, rest: string): string {
   const close = Math.max(raw.lastIndexOf(']'), raw.lastIndexOf(')'));
   const m = /^[[(]/.test(raw) && close > 0 ? CHARGE_TAIL.exec(raw.slice(close + 1)) : null;
   if (!m) return adductText(raw);
@@ -315,8 +316,8 @@ export function adductIn(raw: string): string {
   const [, count, before = '', , after, more] = m;
   let sign = m[3];
   if (/^[-−–⁻]$/.test(sign)) {
-    if (more && !after && /[-−–]\s*2\s*H(?![a-z])/.test(body)) sign += more;
-    if (sign !== '⁻' && /\s$/.test(count)) {
+    if (more && !after && /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body)) sign += more;
+    if (sign !== '⁻' && !before && !after && /\s$/.test(count) && /^\s*[A-Za-z\d]/.test(rest)) {
       let z = -1;
       try { z = hrmsAdduct(superToPlain(body.slice(1, -1)).replace(/\s+/g, '').replace(/[−–]/g, '-')).z; } catch { /* (as written) */ }
       if (z > 0) return adductText(`${body}+`);
@@ -360,7 +361,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (inline) value.ionization = inline.group(1);
   }
   const a = search(ADDUCT, text);
-  if (a) value.adduct = adductIn(a[0]);
+  if (a) value.adduct = adductIn(a[0], text.slice(a.end));
   const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s*(?:m/z)?\\s*[:=]?\\s*(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
   let calcd = '', formula = '';

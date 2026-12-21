@@ -246,8 +246,13 @@ describe('Import SI: a dash after an ion or a formula', () => {
     // (as an ion written with no charge at all has always been read)
     expect(adduct('HRMS (ESI) m/z: [M+H] found 180.1019')).toBe('[M+H]+');
     expect(adduct('HRMS (ESI) m/z: [M+H] − found 180.1019')).toBe('[M+H]+');
+    expect(adduct('HRMS (ESI) m/z: [M−Br] −: 180.1019')).toBe('[M−Br]−');
+    expect(adduct('HRMS (ESI) m/z: [M] •− found 180.1019')).toBe('[M]•−');
+    expect(adduct('HRMS (ESI) m/z: [M−Br] •− found 180.1019')).toBe('[M−Br]•−');
     expect(adduct('HRMS (ESI) m/z: [M−H]−− found 178.0861')).toBe('[M−H]−');
     expect(adduct('HRMS (ESI) m/z: [M−H]− found 178.0861')).toBe('[M−H]−');
+    expect(adduct('HRMS (ESI) m/z: [M]−− found 88.5')).toBe('[M]−−');
+    expect(adduct('HRMS (ESI) m/z: [M−2Na]−− found 88.5')).toBe('[M−2Na]−−');
     expect(adduct('HRMS (ESI) m/z: [M−2H]−− found 88.5')).toBe('[M−2H]−−');
   });
 });
@@ -299,7 +304,7 @@ describe('a dr beside other numbers and colons', () => {
     const before: [string, string][] = [
       ['Compound 3: 10:1 dr.', '10:1'], ['entry 4: 5:1 dr', '5:1'], ['for product 12: 90:10 dr, 85% yield', '90:10'],
       ['for 2: 1.5:1 dr', '1.5:1'], ['Compound 3:10:1 dr', '10:1'], ['entry 14:5:1 dr', '5:1'], ['product 12:90:10 dr', '90:10'],
-      ['3: 10: 1 dr', '10:1'], ['at 12:30:45 dr 5:1', '5:1'], ['Compound 3: 90:5:5 dr', '90:5:5'], ['10:1 dr 5:1 dr', '10:1'],
+      ['3: 10: 1 dr', '10:1'], ['12 : 95 : 5 dr', '95:5'], ['3 : >20:1 dr 5:1 rr', '>20:1'], ['at 12:30:45 dr 5:1', '5:1'], ['Compound 3: 90:5:5 dr', '90:5:5'], ['10:1 dr 5:1 dr', '10:1'],
     ];
     for (const [line, want] of before) expect(dr(line), line).toBe(want);
     const after: [string, string][] = [
