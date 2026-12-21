@@ -54,6 +54,7 @@ describe('1458: a comma with no space after a formula', () => {
     expect(names('Et2O,n-BuLi')).toEqual(['Et2O', 'n-BuLi']);
     expect(names('H2O,t-BuOH')).toEqual(['H2O', 't-BuOH']);
     expect(names('Pd(PPh3)4,1,4-dioxane')).toEqual(['Pd(PPh3)4', '1,4-dioxane']);
+    // (no source needed: reagent text as typed, split at its commas; not a SMILES)
     expect(names('Boc2O,N,N-diisopropylethylamine')).toEqual(['Boc2O', 'N,N-diisopropylethylamine']);
     expect(names('NaBH4,2,6-lutidine')).toEqual(['NaBH4', '2,6-lutidine']);
   });

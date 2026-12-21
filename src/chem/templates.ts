@@ -79,11 +79,6 @@ export interface Template {
   xyz?: [number, number, number][];
   /** Rings (atom indexes in order) drawn aromatic with a circle. */
   circle?: number[][];
-  /**
-   * Bonds that meet a later character of a label (Bond.beginAttach and endAttach: the last CH2 of
-   * NH2CH2CH2): the bond's index, then the character at its first and its second atom (0: the first).
-   */
-  joins?: [number, number, number][];
   /** Lines and circles that go with it (a Newman projection's circle and back bonds): kind, then x1, y1, x2, y2. */
   shapes?: TemplateShape[];
   /** Hapto (η) bonds: the metal, the atoms it is bonded to the middle of (a Cp ring, a C=C), and how the bond is drawn when not plain. */
@@ -110,6 +105,11 @@ export interface Template {
   stubs?: number[];
   /** Atoms (their labels) and bonds drawn in a color of their own: the Knowledge Base's acidic hydrogen. */
   highlight?: { atoms: number[]; bonds: number[]; color: string };
+  /**
+   * Bonds that meet a later character of a label (Bond.beginAttach and endAttach: the last CH2 of
+   * NH2CH2CH2): the bond's index, then the character at its first and its second atom (0: the first).
+   */
+  joins?: [number, number, number][];
 }
 
 export type TemplateHapto = [number, number[], BondDisplay?];
@@ -148,6 +148,8 @@ const BOND_ORDERS = new Set<unknown>([0.5, 1, 1.5, 2, 3, 4]);
 export function parseOwnTemplates(raw: unknown): Template[] {
   if (!Array.isArray(raw)) return [];
   const out: Template[] = [];
+  // (each template's bonds that meet a later character of a label, by its place in `out`)
+  const joinsOf = new Map<number, [number, number, number][]>();
   for (const t of raw as Partial<Template>[]) {
     if (!t || typeof t.id !== 'string' || typeof t.name !== 'string' || !Array.isArray(t.atoms) || !Array.isArray(t.bonds)) continue;
     const n = t.atoms.length;
@@ -157,6 +159,10 @@ export function parseOwnTemplates(raw: unknown): Template[] {
     const attach = Number.isInteger(t.attach) && t.attach! >= 0 && t.attach! < n ? t.attach! : 0;
     const fuse = Array.isArray(t.fuse) && t.fuse.length === 2 && t.fuse.every((i) => Number.isInteger(i) && i >= 0 && i < n) ? t.fuse : undefined;
     const idx = (i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < n;
+    // (a character the label at that end has)
+    const n0 = (v: unknown, atom: number) => Number.isInteger(v) && (v as number) >= 0 && ((v as number) === 0 || (v as number) < (typeof t.atoms![atom][4] === 'string' ? t.atoms![atom][4]!.length : 0));
+    const joins = Array.isArray(t.joins) ? t.joins.filter((j) => Array.isArray(j) && Number.isInteger(j[0]) && !!t.bonds![j[0]] && n0(j[1], t.bonds![j[0]][0]) && n0(j[2], t.bonds![j[0]][1])) : [];
+    if (joins.length) joinsOf.set(out.length, joins);
     const hapto = Array.isArray(t.hapto) ? t.hapto.filter((h) => Array.isArray(h) && idx(h[0]) && Array.isArray(h[1]) && h[1].length >= 2 && h[1].every(idx)) : [];
     // (a variable attachment: its group's atom, outside the ring; the atoms it may be on, each once and
     // all in the ring; the ring, each atom once; and a bond display the drawing knows, or none)
@@ -176,11 +182,8 @@ export function parseOwnTemplates(raw: unknown): Template[] {
       else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = v[5] === undefined ? [v[0], v[1], v[2], v[3] ?? 'solid'] : [v[0], v[1], v[2], v[3] ?? 'solid', null, v[5]];
     }
     out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}) });
-    // (a character the label at that end has)
-    const n0 = (v: unknown, atom: number) => Number.isInteger(v) && (v as number) >= 0 && ((v as number) === 0 || (v as number) < (typeof t.atoms![atom][4] === 'string' ? t.atoms![atom][4]!.length : 0));
-    const joins = Array.isArray(t.joins) ? t.joins.filter((j) => Array.isArray(j) && Number.isInteger(j[0]) && !!t.bonds![j[0]] && n0(j[1], t.bonds![j[0]][0]) && n0(j[2], t.bonds![j[0]][1])) : [];
-    if (joins.length) out[out.length - 1].joins = joins;
   }
+  for (const [k, joins] of joinsOf) out[k].joins = joins;
   return out;
 }
 

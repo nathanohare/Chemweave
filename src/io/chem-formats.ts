@@ -35,7 +35,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, ionCharge, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
@@ -2394,7 +2394,7 @@ function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Capt
     for (const [g, ions] of byGroup) {
       const own = atomsOf.get(g);
       if (!own?.length) continue;
-      if (!repeats && !(own.reduce((q, id) => q + atomCharge(doc.atoms.get(id)!), 0) + ions.reduce((q, c) => q + captionSpecies(doc, c, m)!.charge, 0))) continue;
+      if (!repeats && !(own.reduce((q, id) => q + ionCharge(doc.atoms.get(id)!), 0) + ions.reduce((q, c) => q + captionSpecies(doc, c, m)!.charge, 0))) continue;
       const s = short(own.length < ids.length ? chargeOf(written(own)) : left - extra, ions);
       if (!s) continue;
       times.set(s.ion, s.times);
