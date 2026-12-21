@@ -11,7 +11,7 @@
 import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
 import { safeFilename } from './ids';
-import { parseMarkup, mentionsIn, citationsIn } from './markup';
+import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
 import { readCif, type CifBlock } from '../chem/cif';
@@ -160,7 +160,7 @@ function textPlace(p: SiProject, t: TextPlace): [string, string] {
   return found ? ['section', found.section.id] : ['', ''];
 }
 
-/** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there. */
+/** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   const owners: { key: string; name: string; folder: string; section: SiSection | null }[] = [
@@ -171,6 +171,10 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
     const body = o.section ? await p.readSectionText(o.section) : await p.readFrontText('general');
     const place: [string, string] = o.key === 'general' ? ['front', 'general'] : ['section', o.key];
     let figures: Json | null = null;
+    // (a line meant to place one, whose marker isn't read where it stands: said, as it prints as typed)
+    for (const m of misplacedObjects(body)) {
+      out.push(pw('object', `${o.name}: “${m.line}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with !${m.kind}{${m.id}}, or with !align{left}, !align{center} or !align{right}, one space, and then !${m.kind}{${m.id}}.`, place));
+    }
     for (const obj of textObjects(body)) {
       if (obj.kind === 'figure') {
         figures ??= await p.ownerFigures(o.section ?? 'general');

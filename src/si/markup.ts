@@ -122,6 +122,24 @@ function parseLine(line: string): Paragraph {
   return p;
 }
 
+/**
+ * The lines of a text that were meant to place a figure, table or picture but print as text: its
+ * marker comes after spaces, or after an alignment that isn't read ("!align{middle} !figure{f1}",
+ * or two spaces between the two).
+ */
+export function misplacedObjects(text: string): { line: string; kind: 'image' | 'figure' | 'table'; id: string }[] {
+  const out: { line: string; kind: 'image' | 'figure' | 'table'; id: string }[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trimStart();
+    const at = line.startsWith('!align{') ? line.indexOf('}') + 1 : 0;
+    const m = OBJECT.exec(line.slice(at).trimStart());
+    if (!m) continue;
+    const p = parseLine(raw);
+    if (!p.image && !p.figure && !p.table) out.push({ line: line.slice(0, at + line.slice(at).indexOf('}') + 1), kind: m[1] as 'image' | 'figure' | 'table', id: m[2].trim() });
+  }
+  return out;
+}
+
 /** How many characters a paragraph's heading, object or alignment marker takes at its start ("# ", "!figure{f1} "), as parseLine reads it; 0 when it has none. */
 export function markerLength(line: string): number {
   let i = 0;

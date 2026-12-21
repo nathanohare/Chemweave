@@ -129,6 +129,8 @@ function kindName(name: string): string {
 export function summary(d: ReportData): string {
   if (!d.readable) return d.message;
   const n = d.mz.length;
+  // (spectra whose every peak has an intensity of 0, or none at all: said, as nothing is wrong with the file)
+  if (!n && d.scans) return `${d.kind}: ${d.scans === 1 ? 'its spectrum has' : `its ${d.scans} spectra have`} no peak with any intensity, so no m/z values could be read from it.`;
   if (!n) return `${d.kind}: no m/z values found in it.`;
   let what = `${n} m/z value${n !== 1 ? 's' : ''}`;
   if (d.scans) {

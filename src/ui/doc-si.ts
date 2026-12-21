@@ -230,11 +230,22 @@ export class DocSiUI {
   }
 
   /**
+   * Whether a header or footer is being typed into, which SI fields can't go in (said): they are
+   * numbered and brought up to date in the document's text only, so one there would show nothing.
+   */
+  private inHeader(): boolean {
+    if (!this.f?.box?.hf) return false;
+    this.host.flash('Compound numbers and SI references can’t go in a header or footer. Double-click the document’s text, then insert it there.', 7000);
+    return true;
+  }
+
+  /**
    * References ▸ SI Compound: a compound number for one of the SI's compounds. One the manuscript
    * has numbered already is mentioned again; else it gets a new number (by first mention) or the
    * next letter of a number (2d after 2a–2c), and the number learns which SI compound it is.
    */
   async insertCompound(): Promise<void> {
+    if (this.inHeader()) return;
     const f = this.f;
     const got = await this.view();
     if (!got || !f || this.f !== f) return;
@@ -279,8 +290,8 @@ export class DocSiUI {
   private newNumberAt(): number {
     const f = this.f!;
     const shown = new Set(compoundNumbers(f.t).map((n) => n.seq));
-    // (in a table cell or a text box: its own text, with its own caret; a header or footer counts as before)
-    const b = f.box && !f.box.hf ? f.box : null;
+    // (in a table cell or a text box: its own text, with its own caret)
+    const b = f.box;
     return newNumberAt(f.t, shown, f.ed.start, b ? { id: b.id, cell: b.cell, runs: b.ed.t.runs, caret: b.ed.start } : null);
   }
 
@@ -329,6 +340,7 @@ export class DocSiUI {
 
   /** References ▸ SI Reference: a table's, figure's or scheme's label in the SI, or the SI page it or a compound is on. */
   async insertReference(): Promise<void> {
+    if (this.inHeader()) return;
     const f0 = this.f;
     const got = await this.view();
     if (!got || this.f !== f0) return;

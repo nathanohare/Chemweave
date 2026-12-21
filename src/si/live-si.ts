@@ -656,6 +656,19 @@ const headingInText = (text: string): { heading: string; nucleus: string } | nul
   return m ? { heading: m[0].trim(), nucleus: nucleusOf(m[0]) } : null;
 };
 
+/**
+ * A text that starts with an NMR heading printing doesn't read as one: in lower case ("1h nmr") or
+ * without its mass number ("H NMR"). The report would print it after a heading of its own, so it is
+ * refused, with how to write it. The heading and its nucleus, or null.
+ */
+const nearHeading = (text: string): { heading: string; nucleus: string } | null => {
+  const m = /^[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s?([a-z]{1,2})(?:\s?\{[^{}]{0,40}\})?[\s\-‐‑–−]{0,5}nmr\b/i.exec(plainMarkup(text).trimStart());
+  if (!m) return null;
+  // (the nucleus Chemweave lists, or the first one of the element; another word before NMR, "by NMR", is no heading)
+  const nucleus = nucleusOf(m[0].replace(/nmr$/i, 'NMR')) || (/^\d/.test(m[0]) ? '' : NUCLEI.find((n) => n.replace(/^\d+/, '').toLowerCase() === m[1].toLowerCase()) ?? '');
+  return nucleus ? { heading: m[0], nucleus } : null;
+};
+
 /** `label` undefined: none given (a report kept keeps its own); '' given: emptied. */
 interface NmrItem { c: SiCompound; nucleus: string; text: string; label?: string; id?: string }
 
@@ -673,6 +686,8 @@ function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string
   }
   if (!text) { problems.push(`${where}: give the report's "text", such as "1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).".`); return null; }
   const heading = headingInText(text);
+  const near = heading ? null : nearHeading(text);
+  if (near) { problems.push(`${where}: the text starts with “${near.heading}”, which isn't read as a heading, so the report would print with two. Write it as "${near.nucleus} NMR", or leave the heading out and give the "nucleus".`); return null; }
   const inText = heading?.nucleus ?? '';
   const given = r.nucleus === undefined || r.nucleus === null || r.nucleus === '' ? '' : nucleusOf(r.nucleus);
   if (r.nucleus !== undefined && r.nucleus !== null && r.nucleus !== '' && !given) { problems.push(`${where}: "${partText(r.nucleus) || String(r.nucleus)}" is not a nucleus Chemweave lists: ${listed([...NUCLEI])}.`); return null; }

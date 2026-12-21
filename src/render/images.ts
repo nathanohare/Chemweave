@@ -345,6 +345,17 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
+/** The resolutions a picture's file is believed at, in dots per inch: no screen, camera or scanner gives fewer or more. */
+const DPI_LEAST = 10, DPI_MOST = 4800;
+/**
+ * A resolution a picture's file gives (a PNG's pHYs chunk, a JPEG's JFIF density), or null when it can't be one:
+ * a density of 1 a meter, or billions, is a mistake of the program that wrote it, or the scale of what
+ * is pictured (a microscope's), and would size the picture miles wide or too small to see.
+ */
+export function believableDpi(dpi: number): number | null {
+  return dpi >= DPI_LEAST && dpi <= DPI_MOST ? dpi : null;
+}
+
 /** A picture's size in pixels, from its header. */
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
