@@ -688,6 +688,34 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const catAxisDef = horizontal ? chart.y : chart.x;
   const barsOn = (side: boolean) => data.some((_, i) => isBar(i) && onRight(i) === side);
   const zero = kind === 'column' || kind === 'bar' || kind === 'area' || kind === 'histogram' || (combo && barsOn(false)) ? 'always' : 'auto';
+  const tickFs = fs * 0.92;
+  /** What a point's data label says. */
+  const labelText = (i: number, j: number): string => {
+    const s = chart.series[i], own = onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt;
+    if (kind === 'scatter' && s.labelX) return formatValue(data[i].xs[j], s.labelFmt ?? chart.x.numFmt).text;
+    // (100% stacked and stacked lines: the value itself, not its share or the running total it is drawn at)
+    if (pct) return formatValue(raw[i].ys[j], s.labelFmt).text;
+    return formatValue(stackedLines(chart) ? raw[i].ys[j] : data[i].ys[j], s.labelFmt ?? own).text;
+  };
+  /**
+   * Whether a column's or bar's label goes under its end (left of it, for bars) rather than over it: a negative value's
+   * does, or a positive one's on a reversed axis, so it is outside the bar and not on it.
+   */
+  const labelBack = (i: number, v: number) => isBar(i) && !stackable && (v < 0) !== !!(onRight(i) ? chart.y2 : valueAxisDef)?.reverse;
+  // (such a label is on the side of the category names: an automatic end of the axis leaves room for it between them, as
+  // Excel's automatic axes always go past the data, rather than writing one over the other)
+  data.forEach((d, i) => {
+    const side = onRight(i) ? 'r' : 'l', def = (onRight(i) ? chart.y2 : valueAxisDef) ?? {};
+    if (!chart.series[i].labels || !isBar(i) || stackable || logSide[side] || (def.reverse ? def.max : def.min) !== undefined) return;
+    const L = lim[side], span = Math.max(L[1], 0) - Math.min(L[0], 0);
+    let far = 0, wide = 0;
+    d.ys.forEach((v, j) => {
+      if (!Number.isFinite(v) || !labelBack(i, v)) return;
+      if (Math.abs(v) > Math.abs(far)) far = v;
+      if (horizontal) wide = Math.max(wide, measure(ctx, labelText(i, j), opt(tickFs, { plain: true })));
+    });
+    if (far) grow(far + Math.sign(far) * span * Math.min(0.25, horizontal ? (wide + 8) / (w * 0.5) : (tickFs + 8) / (h * 0.5)), side);
+  });
   const vAxis = numAxis(lim.l[0], lim.l[1], valueAxisDef, zero, Math.max(3, Math.round((horizontal ? w / 80 : h / 40))));
   const v2Axis = anyRight ? numAxis(lim.r[0], lim.r[1], chart.y2 ?? {}, barsOn(true) ? 'always' : 'auto', Math.max(3, Math.round(h / 40))) : null;
   const xAxis = xy ? numAxis(xlo, xhi, chart.x, 'auto', Math.max(3, Math.round(w / 80))) : null;
@@ -699,7 +727,6 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (xTitle) bottom -= fs * 1.5 + 2;
   if (yTitle) left += fs * 1.5 + 2;
   if (y2Title) right -= fs * 1.5 + 2;
-  const tickFs = fs * 0.92;
   // (an axis set to show one level, Chart.oneLevel: each label is its outer groups' labels and its own on one line, "2019 Jan",
   // the outermost first, each group's label over every category it covers; the outer levels draw no groups of their own)
   const cats = boxes ? boxes.cats : chart.oneLevel && !xy ? oneLineCats(data[0]?.cats ?? [], data[0]?.levels) : data[0]?.cats ?? [];
@@ -1071,18 +1098,21 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     d.ys.forEach((v, j) => {
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
-      const fmt = chart.series[i].labelFmt;
-      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : stackedLines(chart) ? formatValue(raw[i].ys[j], fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
+      const t = labelText(i, j);
       const e = endOf(i, j, v);
+      const back = labelBack(i, v);
+      // (a value past the end of the axis has no label: its bar is cut at the plot's edge)
       if (horizontal) {
-        // (a value past the end of the axis has no label: its bar is cut at the plot's edge)
         const x = valAt(e), y = barMid(i, j);
-        if (inside(x, y)) text(ctx, t, x + 4, y + tickFs * 0.35, opt(tickFs, { plain: true }));
+        if (!inside(x, y)) return;
+        // (no room left of the bar, with the axis ended there by hand: on the bar, not over the category names)
+        const left = back && x - 4 - measure(ctx, t, opt(tickFs, { plain: true })) >= plot.x;
+        text(ctx, t, left ? x - 4 : x + 4, y + tickFs * 0.35, opt(tickFs, { align: left ? 'right' : 'left', plain: true }));
       } else {
         const x = bars ? barMid(i, j) : ptX(d, j);
         const y = valAt(e, i);
-        // under a peak drawn downwards
-        const below = chart.series[i].sticks && v < 0;
+        // under a peak drawn downwards, and under a column that hangs down where the plot has room
+        const below = (chart.series[i].sticks && v < 0) || (back && y + tickFs + 4 <= plot.y + plot.h);
         if (inside(x, y)) text(ctx, t, x, below ? y + tickFs + 4 : y - 6, opt(tickFs, { align: 'center', plain: true }));
       }
     });

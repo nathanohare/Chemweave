@@ -118,3 +118,42 @@ describe('1506 ▸ long names on charts', () => {
     }
   });
 });
+
+describe('1506 ▸ data labels of negative columns and bars', () => {
+  const cats = ['A', 'B', 'C'];
+  it('are under the end of a negative column, above the category names', () => {
+    const { words, bars, plot } = drawn('column', [{ ys: [21, -20, -7], labels: true }], cats);
+    expect(word(words, '21').base).toBeLessThan(bars[0].y1);
+    for (const [t, i] of [['-20', 1], ['-7', 2]] as const) {
+      const w = words.filter((x) => x.t === t && x.left > plot.x)[0];
+      expect(w.base).toBeGreaterThan(bars[i].y2 + 8);
+      expect(w.base).toBeLessThanOrEqual(plot.y + plot.h);
+    }
+  });
+  it('are left of the end of a negative bar, clear of the category names', () => {
+    const { words, bars, plot } = drawn('bar', [{ ys: [21, -20, -7], labels: true }], cats);
+    expect(word(words, '21').left).toBeGreaterThan(bars[0].x2);
+    const w = words.filter((x) => x.t === '-20' && x.base < plot.y + plot.h)[0];
+    expect(w.right).toBeLessThan(bars[1].x1);
+    expect(w.left).toBeGreaterThanOrEqual(plot.x);
+  });
+  it('change sides on a reversed axis', () => {
+    const col = drawn('column', [{ ys: [21, -13], labels: true }], ['A', 'B'], { y: { reverse: true } });
+    expect(word(col.words, '21').base).toBeGreaterThan(col.bars[0].y2 + 8);
+    expect(word(col.words, '-13').base).toBeLessThan(col.bars[1].y1);
+    const bar = drawn('bar', [{ ys: [21, -13], labels: true }], ['A', 'B'], { x: { reverse: true } });
+    expect(word(bar.words, '21').right).toBeLessThan(bar.bars[0].x1);
+    expect(word(bar.words, '-13').left).toBeGreaterThan(bar.bars[1].x2);
+  });
+  it('stay on the bar where an axis end set by hand leaves no room, not over the category names', () => {
+    const col = drawn('column', [{ ys: [21, -13], labels: true }], ['A', 'B'], { y: { min: -13 } });
+    expect(col.words.filter((w) => w.t === '-13').every((w) => w.base <= col.plot.y + col.plot.h + 5)).toBe(true);
+    const bar = drawn('bar', [{ ys: [21, -13], labels: true }], ['A', 'B'], { x: { min: -13 } });
+    expect(bar.words.filter((w) => w.t === '-13' && w.base < bar.plot.y + bar.plot.h).every((w) => w.left >= bar.plot.x)).toBe(true);
+  });
+  it('leave the axis alone without labels, and leave stacked columns as they were', () => {
+    expect(drawn('column', [{ ys: [21, -20] }], ['A', 'B']).words.some((w) => w.t === '-30')).toBe(false);
+    const { words, bars } = drawn('column', [{ ys: [21, -13], labels: true }], ['A', 'B'], { stacked: true });
+    expect(word(words, '-13').base).toBeLessThan(bars[1].y2);
+  });
+});
