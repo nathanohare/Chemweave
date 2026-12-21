@@ -55,6 +55,18 @@ describe('note numbers', () => {
     expect(noteLabel(12, 'decimal')).toBe('12');
   });
 
+  it('writes a huge number in digits, and no mark for a broken one, instead of hanging or running out of memory', () => {
+    // (a count read from a file can be any size: past 3,999 Roman numerals stop, as Word's lists do)
+    expect(noteLabel(1e7, 'lowerRoman')).toBe('10000000');
+    expect(noteLabel(1e9, 'upperRoman')).toBe('1000000000');
+    expect(noteLabel(1e12, 'upperLetter')).toBe('1000000000000');
+    expect(noteLabel(1e12, 'chicago')).toBe('1000000000000');
+    expect(noteLabel(Infinity, 'lowerLetter')).toBe('');
+    for (const fmt of ['decimal', 'lowerRoman', 'chicago'] as const) { expect(noteLabel(NaN, fmt)).toBe(''); expect(noteLabel(-Infinity, fmt)).toBe(''); }
+    expect(noteLabel(3999, 'upperRoman')).toBe('MMMCMXCIX');
+    expect(noteLabel(28, 'chicago')).toBe('§§§§§§§');
+  });
+
   it('numbers footnotes and endnotes apart, in the order they come', () => {
     const d = sample(4, { 0: { text: 'a' }, 1: { end: true, text: 'b' }, 2: { text: 'c' }, 3: { end: true, text: 'd' } });
     const f = fieldTexts(d);

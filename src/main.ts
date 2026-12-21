@@ -75,7 +75,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -115,7 +115,7 @@ import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
-  nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
+  nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
@@ -1579,13 +1579,57 @@ window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
   const to = pasteTarget({ typing: isTyping(e.target), inDialog: !!(e.target as HTMLElement | null)?.closest?.('dialog'), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
-  if (to === 'none') return;
+  if (to === 'none') {
+    // (a text box here, and a drawing copied as an object for Word, which has no plain text: its SMILES typed in)
+    const field = e.target as HTMLElement | null;
+    // (a box that pastes only text says so, data-paste-text-only, as a rich field does: a picture there is no reason to leave it empty)
+    if (field && fieldPasteNeedsText({ native: nativeClipboard, typing: isTyping(field), taken: e.defaultPrevented, plainBox: field.tagName === 'INPUT' || field.tagName === 'TEXTAREA' || !!field.closest?.('[data-paste-text-only]'), types: [...(e.clipboardData?.types ?? [])] })) {
+      e.preventDefault();
+      void typeClipboardText(field);
+    }
+    return;
+  }
   e.preventDefault();
   if (to === 'sheet') { void sheetMode.paste(nativeClipboard ? null : e); return; }
   if (to === 'document') { void docMode.paste(nativeClipboard ? null : e); return; }
   if (nativeClipboard) paste();
   else void pasteFrom(() => readPasteEvent(e));
 });
+
+/**
+ * Type the Windows clipboard's text (or a drawing's "SMILES") into a text box, where the caret was
+ * when Ctrl+V was pressed, if that box still has the focus (reading the clipboard takes a moment).
+ */
+async function typeClipboardText(field: HTMLElement): Promise<void> {
+  const box = document.activeElement as HTMLElement | null;
+  const caret = caretOf(box);
+  const text = await nativeText().catch(() => '');
+  const at = document.activeElement;
+  if (!text || !box || at !== box || !(at === field || at.contains(field) || field.contains(at)) || !isTyping(at)) return;
+  putCaret(box, caret);
+  // (as typed, so the box's own Undo takes it back)
+  document.execCommand('insertText', false, text);
+}
+
+/** Where the caret (or selection) is in a text box: an input's or text area's offsets, else the page's selection. */
+function caretOf(box: HTMLElement | null): [number, number, string] | Range | null {
+  if (box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) return box.selectionStart === null ? null : [box.selectionStart, box.selectionEnd ?? box.selectionStart, box.value];
+  const sel = document.getSelection();
+  return sel && sel.rangeCount && box?.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
+}
+
+/** The caret put back where caretOf found it, if it moved (unless the box's text changed meanwhile: then where it is now). */
+function putCaret(box: HTMLElement, caret: [number, number, string] | Range | null): void {
+  if (!caret) return;
+  if (Array.isArray(caret)) {
+    if ((box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) && box.value === caret[2]) { try { box.setSelectionRange(caret[0], caret[1]); } catch { /* (a box kind with no caret) */ } }
+    return;
+  }
+  if (!caret.startContainer.isConnected || !box.contains(caret.startContainer)) return;
+  const sel = document.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(caret);
+}
 
 async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null): Promise<void> {
   const here = sameDrawing('The paste');
@@ -10212,7 +10256,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   const order = showOrder(d.slides, setup, d.settings.customShows ?? [], how.custom ?? setup.custom);
   if (order && !order.length) { flash('The show has no slides to play: every slide it names is hidden or gone (Slide Show ▸ Set Up Show).'); return; }
   const kiosk = setup.type === 'kiosk' && !how.rehearse && !how.windowed;
-  if (kiosk && !d.slides.some((s) => s.transition?.advanceAfter)) flash('In kiosk mode, slides advance only by their timings. Set them with Rehearse Timings (or Design & Transitions ▸ After). Esc ends the show.', 9000);
+  if (kiosk && !d.slides.some((s) => s.transition?.advanceAfter !== undefined)) flash('In kiosk mode, slides advance only by their timings. Set them with Rehearse Timings (or Design & Transitions ▸ After). Esc ends the show.', 9000);
   const opts: ShowOptions = {
     order, noAnimation: setup.noAnimation, noNarration: setup.noNarration, manual: setup.manual, loop: setup.loop, kiosk,
     windowed: how.windowed || (setup.type === 'window' && !notes && !how.rehearse), rehearse: how.rehearse, record: how.record,
@@ -11128,8 +11172,7 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
   const refused = refusedCopyDrawing();
   if (refused) return { ...drawingOf(refused), foreign: true };
   if (nativeClipboard) {
-    const t = await nativeFirst(['CF_UNICODETEXT']);
-    const text = t ? dec(t[1]) : undefined;
+    const text = (await nativeText()) || undefined;
     const own = await nativeFirst([CELLS_FORMAT]);
     if (own) return { own: dec(own[1]), text };
     // (our drawing whole first, then, when that can't be read, as CDXML, then ChemDraw's; G1-11, F1b-R06)
@@ -13343,7 +13386,6 @@ function docKey(e: KeyboardEvent): boolean {
 
 /** What's on the clipboard for a paste into a document: a drawing (from here or ChemDraw), text, or a picture. */
 async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise<DocPaste> {
-  const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
   // (the last drawing copied here, read back: which copy it is, so a figure cut here comes back whole)
   const drawingOf = (d: Doc): Contents => { fitPasted(d, docStyle()); return d.contents(); };
   // (with what the paste says about a ChemDraw copy's element lists, read as plain labels or atoms)
@@ -13353,9 +13395,9 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   if (refused) return drawn(refused);
   if (nativeClipboard) {
     const got = await nativeClipboardDrawing();
-    if (got) return drawn(got);
-    const t = await nativeFirst(['CF_UNICODETEXT']);
-    const text = t ? dec(t[1]) : '';
+    // (with its text, for Keep Text Only and a text box: a drawing copied here as an object for Word has its SMILES only as "SMILES")
+    if (got) { const t = await nativeText().catch(() => ''); return { ...drawn(got), ...(t ? { text: t } : {}) }; }
+    const text = await nativeText();
     if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
     const h = await nativeFirst(['HTML Format']);
     const html = h ? fromCfHtml(h[1]) : undefined;
