@@ -156,14 +156,14 @@ export class PresenterView {
     player.useTimings = !opts.manual;
     player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true });
     player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first }); } else this.setBlank('end'); };
-    // (a zoom's box goes to the audience in slide points, as taps do: its window may be another shape)
-    const inSlide = (r: { x1: number; y1: number; x2: number; y2: number }) => {
-      const at = player.slidePlace, k = at.k || 1;
+    // (a zoom's box goes to the audience in points on the slide it was played from, as taps do: its window may be another shape)
+    const inSlide = (r: { x1: number; y1: number; x2: number; y2: number }, at: { x: number; y: number; k: number }) => {
+      const k = at.k || 1;
       return { x1: (r.x1 - at.x) / k, y1: (r.y1 - at.y) / k, x2: (r.x2 - at.x) / k, y2: (r.y2 - at.y) / k };
     };
     const actions = (this.actions = new ShowActions(deck, player, this.els.canvas, {
       go: (i) => this.go(i, false), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
-      zoomed: (i, rect, out) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect), out }),
+      zoomed: (i, rect, out, at) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect, at), out }),
       tapped: (x, y) => this.link?.send({ kind: 'tap', x, y }),
       flew: (key, go) => this.link?.send({ kind: 'fly', key, go }),
     }));
