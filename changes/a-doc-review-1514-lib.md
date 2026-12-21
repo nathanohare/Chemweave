@@ -1,7 +1,7 @@
 Fixed: My Library: Reset to Automatic removes the custom bibliography text of a reference, which came back when the change was saved.
 Fixed: My Library: Sync with Zotero keeps a note typed on a reference here when the item changes in Zotero.
 Fixed: My Library: syncing a large Zotero library, or adding many references at once, no longer loses one now and then because two were given the same internal ID.
-Fixed: References: titles and journal names from Zotero, PubMed, RIS files and Word citations no longer show HTML tags, such as CO<sub>2</sub>.
+Fixed: References: titles and journal names from Zotero, PubMed, RIS files and Word citations no longer show the HTML tags of their italics, subscripts and superscripts.
 Fixed: My Library: a book chapter synced from Zotero is cited as written by its authors, not also by the book's editors, who are named only when it has no author.
 Fixed: References: pasting PubMed records no longer adds an unrelated article because the next record's list number was read as a PubMed ID.
 Fixed: My Library: conference papers, encyclopedia and dictionary entries and blog posts synced from Zotero say where they appeared.
