@@ -95,12 +95,12 @@ function wrapCell(text: string, width: number, widthOf: (t: string) => number): 
   const out: string[] = [];
   for (const para of text.split(/\r\n|\r|\n/)) {
     let at = 0, guess = 8;
-    do {
+    do { // bounded: each turn takes at least one character
       const rest = para.length - at;
       const fits = (n: number) => widthOf(para.slice(at, at + n).trimEnd()) <= width;
       // the most characters that fit: about as many as in the line before, more while they do, then halving between
       let lo = 0, hi = Math.min(guess, rest);
-      while (lo < hi && fits(hi)) { lo = hi; hi = Math.min(rest, hi * 2); } // bounded: lo grows each turn, to rest at most
+      while (lo < hi && fits(hi)) { lo = hi; hi = Math.min(rest, hi * 2); }
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) lo = mid; else hi = mid; }
       let end = lo;
       if (lo < rest) {
@@ -112,7 +112,7 @@ function wrapCell(text: string, width: number, widthOf: (t: string) => number): 
       out.push(para.slice(at, at + end).trimEnd());
       at += end;
       guess = end + 8;
-    } while (at < para.length); // bounded: each turn takes at least one character
+    } while (at < para.length);
   }
   return out;
 }
