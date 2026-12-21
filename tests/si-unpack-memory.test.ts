@@ -116,6 +116,12 @@ describe('opening a project file in memory (web version)', () => {
       expect(folder.renamed.sort()).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`, `${prefix}SNAPSHOTS/mine.zip → ${prefix}_SNAPSHOTS/mine.zip`]);
       expect(Object.keys(unzipSync(packMemory(folder))).sort()).toEqual(['_Build/notes.txt', '_SNAPSHOTS/mine.zip', 'project.json', 'snapshots/x.zip']);
     }
+    // (a zip tool's entry for an empty build/ is a build folder too, as it is in the desktop app; one deeper down, or that would leave the project, isn't)
+    for (const prefix of ['', 'My SI/']) {
+      expect(made(['project.json', 'build/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`]);
+      expect(made(['project.json', 'build/old/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`]);
+    }
+    for (const dir of ['sections/build/', '../build/', '/build/', 'build2/', 'Build/']) expect(made(['project.json', dir, 'Build/notes.txt']).renamed).toEqual([]);
     // (alone, or deeper in the project, a Build/ keeps its name)
     const alone = made(['project.json', 'Build/notes.txt', 'sections/build/a.txt', 'sections/Build/b.txt']);
     expect(alone.renamed).toEqual([]);

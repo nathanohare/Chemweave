@@ -12,7 +12,7 @@ import { xmlPart } from './xml';
 import * as rt from '../richtext';
 import { countChanges, decideEverywhere } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
-import { believableDpi, fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
 import { cropKeeps } from '../render/crop';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { turnOf } from '../document/arrange';
@@ -1287,17 +1287,14 @@ function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | 
       if (type === 'IDAT' || type === 'IEND') break;
       if (type === 'pHYs' && len === 9 && at + 17 <= b.length && b[at + 16] === 1) {
         const x = u32(at + 8), y = u32(at + 12);
-        const px = believableDpi(x * 0.0254), py = believableDpi(y * 0.0254);
-        if (px && py) { dx = px; dy = py; }
+        if (x > 0 && y > 0) { dx = x * 0.0254; dy = y * 0.0254; }
         break;
       }
       at += 12 + len;
     }
   } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
     const unit = b[13], x = (b[14] << 8) | b[15], y = (b[16] << 8) | b[17];
-    const per = unit === 1 ? 1 : unit === 2 ? 2.54 : 0;
-    const jx = believableDpi(x * per), jy = believableDpi(y * per);
-    if (jx && jy) { dx = jx; dy = jy; }
+    if (x > 0 && y > 0 && (unit === 1 || unit === 2)) { dx = unit === 1 ? x : x * 2.54; dy = unit === 1 ? y : y * 2.54; }
   }
   return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
 }

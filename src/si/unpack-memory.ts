@@ -72,8 +72,9 @@ const OWN_FOLDERS: readonly string[] = ['build', 'snapshots'];
  * (null: the top of the zip), in lower case. Where names in any letter case are one file (Windows,
  * macOS), a Build/ of the person's own beside build/ would be unpacked into it and lost with it at
  * the next save, so the desktop app gives it a name of its own; the web version gives it the same one.
+ * `folders`: the zip's entries for folders, as an empty build/ is one too.
  */
-function ownFoldersIn(paths: readonly (readonly string[])[]): { root: string | null; own: ReadonlySet<string> } {
+function ownFoldersIn(paths: readonly (readonly string[])[], folders: readonly (readonly string[])[]): { root: string | null; own: ReadonlySet<string> } {
   let atTop = false;
   const tops = new Set<string>();
   for (const parts of paths) {
@@ -85,6 +86,9 @@ function ownFoldersIn(paths: readonly (readonly string[])[]): { root: string | n
   const depth = root === null ? 0 : 1;
   for (const parts of paths) {
     if (parts.length > depth + 1 && OWN_FOLDERS.includes(parts[depth]) && (root === null || parts[0].toLowerCase() === root)) own.add(parts[depth]);
+  }
+  for (const parts of folders) {
+    if (parts.length > depth && OWN_FOLDERS.includes(parts[depth]) && (root === null || parts[0].toLowerCase() === root)) own.add(parts[depth]);
   }
   return { root, own };
 }
@@ -109,6 +113,8 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   let total = 0;
   let tooBig = false;
   let badName = '';
+  // (the entries for folders in one of Chemweave's own at the top: only those are kept, however many the zip has)
+  const folders: string[][] = [];
   try {
     unzipSync(bytes, {
       filter: (f) => {
@@ -117,7 +123,11 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
         // the web version would lose that file, and a later save with it)
         // (only a whole name: "private/__proto__" is an ordinary key)
         if (rawEntryParts(f.name)?.join('/') === '__proto__') badName = f.name;
-        if (entryPath(f.name) === null) return false;
+        if (entryPath(f.name) === null) {
+          const dir = /[\\/]$/.test(f.name) ? rawEntryParts(`${f.name}x`)?.slice(0, -1).slice(0, 2) : null;
+          if (dir?.some((d) => OWN_FOLDERS.includes(d))) folders.push(dir);
+          return false;
+        }
         total += zipEntryBytes(f);
         if (total > maxBytes) tooBig = true;
         return false;
@@ -175,7 +185,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (other files keep the zip's order)
   const rank = (e: PlannedEntry): number => (e.parts[e.parts.length - 1] === PROJECT_FILE ? (e.plain ? 2 : 1) : 0);
   planned.sort((a, b) => rank(b) - rank(a));
-  const own = ownFoldersIn(planned.map((p) => p.parts));
+  const own = ownFoldersIn(planned.map((p) => p.parts), folders);
   // (a name as it is kept, before it is told apart from the others there)
   const want = (parts: readonly string[], depth: number): string => (depth + 1 < parts.length ? ownFolderName(parts, depth, own) : null) ?? safeSegment(parts[depth]);
   const reserved = new Set<string>();

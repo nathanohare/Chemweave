@@ -122,20 +122,31 @@ function parseLine(line: string): Paragraph {
   return p;
 }
 
+/** An object's marker however it is typed ("!Figure{f1}", "!figure {f1}"), and what may be typed before it (an alignment that isn't read, a heading's #). */
+const LOOSE_OBJECT = /^!\s?(image|figure|table)\s{0,5}\{([^{}]*)\}/i;
+const BEFORE_OBJECT = /^(?:#+|!\s?align\s{0,5}\{[^{}]*\})/i;
+
 /**
  * The lines of a text that were meant to place a figure, table or picture but print as text: its
- * marker comes after spaces, or after an alignment that isn't read ("!align{middle} !figure{f1}",
- * or two spaces between the two).
+ * marker comes after spaces or a heading's #, after an alignment that isn't read ("!align{middle}
+ * !figure{f1}", or two spaces between the two), or isn't written as it is read ("!Figure{f1}",
+ * "!figure {f1}").
  */
 export function misplacedObjects(text: string): { line: string; kind: 'image' | 'figure' | 'table'; id: string }[] {
   const out: { line: string; kind: 'image' | 'figure' | 'table'; id: string }[] = [];
   for (const raw of text.split('\n')) {
-    const line = raw.trimStart();
-    const at = line.startsWith('!align{') ? line.indexOf('}') + 1 : 0;
-    const m = OBJECT.exec(line.slice(at).trimStart());
+    const line = raw.trim();
+    if (line[0] !== '!' && line[0] !== '#') continue;
+    let rest = line;
+    for (let i = 0; i < 3; i++) {
+      const m = BEFORE_OBJECT.exec(rest);
+      if (!m) break;
+      rest = rest.slice(m[0].length).trimStart();
+    }
+    const m = LOOSE_OBJECT.exec(rest);
     if (!m) continue;
     const p = parseLine(raw);
-    if (!p.image && !p.figure && !p.table) out.push({ line: line.slice(0, at + line.slice(at).indexOf('}') + 1), kind: m[1] as 'image' | 'figure' | 'table', id: m[2].trim() });
+    if (p.image === undefined && p.figure === undefined && p.table === undefined) out.push({ line: line.slice(0, line.length - rest.length + m[0].length), kind: m[1].toLowerCase() as 'image' | 'figure' | 'table', id: m[2].trim() });
   }
   return out;
 }

@@ -160,6 +160,9 @@ function textPlace(p: SiProject, t: TextPlace): [string, string] {
   return found ? ['section', found.section.id] : ['', ''];
 }
 
+/** What is quoted from a text, cut to about 60 characters. */
+const short = (s: string): string => (s.length > 60 ? `${[...s.slice(0, 118)].slice(0, 59).join('').trimEnd()}…` : s);
+
 /** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
@@ -173,7 +176,8 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
     let figures: Json | null = null;
     // (a line meant to place one, whose marker isn't read where it stands: said, as it prints as typed)
     for (const m of misplacedObjects(body)) {
-      out.push(pw('object', `${o.name}: “${m.line}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with !${m.kind}{${m.id}}, or with !align{left}, !align{center} or !align{right}, one space, and then !${m.kind}{${m.id}}.`, place));
+      const marker = `!${m.kind}{${short(m.id)}}`;
+      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right}, one space, and then ${marker}.`, place));
     }
     for (const obj of textObjects(body)) {
       if (obj.kind === 'figure') {

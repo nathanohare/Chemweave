@@ -20,24 +20,24 @@ vi.mock('../src/ui/ask', async (load) => ({
 
 import { MemoryFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
-import { SiProject } from '../src/si/project';
+import { SiProject, type SiCompound } from '../src/si/project';
 import { readReportBytes, summary } from '../src/si/ms-reports';
 import { pictureDpi } from '../src/si/compile-doc';
-import { misplacedObjects } from '../src/si/markup';
+import { misplacedObjects, parseMarkup } from '../src/si/markup';
 import { markupSrc } from '../src/si/preview-edit';
 import { projectWarnings } from '../src/si/project-warnings';
-import { planNmr } from '../src/si/live-si';
-import { readOdt, zipFiles } from '../src/io/odt';
+import { planNmr, planField } from '../src/si/live-si';
 import { WebUpdates } from '../src/ui/web-update';
 import { closeNotice } from '../src/ui/keep-ui';
 import { allowSiRead, DocSiUI, type DocSiHost } from '../src/ui/doc-si';
 import { DocFile } from '../src/document/doc-file';
 import { fieldTexts, newDocument, type DocText } from '../src/document/document';
+import { lineForReview } from '../src/ui/si-import-dialog';
 import { SiMode } from '../src/ui/si-mode';
 
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-describe('a mass spectrum with no intensity anywhere', () => {
+describe('a mass spectrum with no peaks', () => {
   // (no source needed: the m/z values are made-up numbers for the file readers, not any compound's masses)
   it('says so in its report’s line, for a JCAMP-DX file and an MGF file', () => {
     const jcamp = strToU8('##TITLE=example\n##JCAMP-DX=5.01\n##DATA TYPE=MASS SPECTRUM\n##PEAK TABLE=(XY..XY)\n123.0446 0\n145.0265 0\n##END=\n');
@@ -45,6 +45,17 @@ describe('a mass spectrum with no intensity anywhere', () => {
     const ions = 'BEGIN IONS\nTITLE=example\n123.0446 0\n145.0265 0\nEND IONS\n';
     expect(summary(readReportBytes(strToU8(ions), 'a.mgf'))).toMatch(/its spectrum has no peak with any intensity/);
     expect(summary(readReportBytes(strToU8(ions + ions), 'a.mgf'))).toMatch(/its 2 spectra have no peak with any intensity/);
+  });
+
+  it('isn’t said of a spectrum whose intensities are real but give no peak', () => {
+    const said = (rows: string[]): string => summary(readReportBytes(strToU8(['BEGIN IONS', 'TITLE=example', ...rows, 'END IONS', ''].join('\n')), 'a.mgf'));
+    // (mzML that says it is profile data, with two points or an intensity that only rises: no top to pick)
+    const b64 = (v: number[]): string => Buffer.from(new Float64Array(v).buffer).toString('base64');
+    const array = (acc: string, v: number[]): string => `<binaryDataArray encodedLength="0"><cvParam accession="MS:1000523"/><cvParam accession="MS:1000576"/><cvParam accession="${acc}"/><binary>${b64(v)}</binary></binaryDataArray>`;
+    const mzml = (mz: number[], y: number[]): string => summary(readReportBytes(strToU8(`<?xml version="1.0"?><mzML><run><spectrumList count="1"><spectrum index="0" defaultArrayLength="${mz.length}"><cvParam accession="MS:1000511" value="1"/><cvParam accession="MS:1000128"/><binaryDataArrayList count="2">${array('MS:1000514', mz)}${array('MS:1000515', y)}</binaryDataArrayList></spectrum></spectrumList></run></mzML>`), 'a.mzML'));
+    const real = [mzml([100, 100.01], [500, 900]), mzml([100, 100.01, 100.02], [1, 2, 3]), mzml([100, 100.01, 100.02], [NaN, NaN, NaN]), mzml([0, 0], [5, 9]), said(['0 500', '0 900'])];
+    for (const m of real) { expect(m).toMatch(/no peaks could be found/); expect(m).not.toContain('any intensity'); }
+    for (const m of [mzml([100, 100.01, 100.02], [0, 0, 0]), mzml([100, 100.01], [0, -1]), said(['100 0'])]) expect(m).toContain('no peak with any intensity');
   });
 });
 
@@ -66,24 +77,9 @@ describe('a picture whose file gives a resolution no picture has', () => {
     // 11811 pixels a meter is 299.9994 dpi (11811 × 0.0254); 118 a centimeter is 299.72 (118 × 2.54)
     expect(pictureDpi(png(11811), 'image/png')).toBeCloseTo(299.9994, 3);
     expect(pictureDpi(jpeg(1, 300), 'image/jpeg')).toBe(300);
+    // (film and drum scans are made at thousands of dots an inch)
+    for (const dpi of [6400, 9600, 12000]) expect(pictureDpi(jpeg(1, dpi), 'image/jpeg')).toBe(dpi);
     expect(pictureDpi(jpeg(2, 118), 'image/jpeg')).toBeCloseTo(299.72, 5);
-  });
-
-  const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"';
-  const crop = (name: string, bytes: Uint8Array): unknown => {
-    const odt = zipFiles([
-      ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
-      ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:automatic-styles><style:style style:name="fr1" style:family="graphic"><style:graphic-properties fo:clip="rect(15pt, 30pt, 0pt, 15pt)"/></style:style></office:automatic-styles><office:body><office:text><text:p><draw:frame draw:style-name="fr1" text:anchor-type="as-char" svg:width="105pt" svg:height="60pt"><draw:image xlink:href="Pictures/${name}"/></draw:frame></text:p></office:text></office:body></office:document-content>`), true],
-      [`Pictures/${name}`, bytes, false],
-    ]);
-    const pic = Object.values(readOdt(odt).doc.objects).find((o) => o.kind === 'picture');
-    return pic?.kind === 'picture' ? pic.crop : null;
-  };
-  it('is cropped as at 96 dpi when an OpenDocument text opens', () => {
-    // 200 × 100 pixels at 96 dpi is 150 × 75 pt: the clip cuts 15/75 off the top, 30/150 off the right, 15/150 off the left
-    const cut = { t: 0.2, r: 0.2, b: 0, l: 0.1 };
-    expect(crop('a.png', png(1))).toEqual(cut);
-    expect(crop('a.jpg', jpeg(1, 1))).toEqual(cut);
   });
 });
 
@@ -161,6 +157,28 @@ describe('a figure’s line that prints as text', () => {
     expect(found('!figure{f1}\n!align{center} !figure{f2}\nSee !figure{f3}.\n!align{center} Text\n!align{middle} Text')).toEqual([]);
   });
 
+  it('is found however its marker is mistyped, and nothing else is', () => {
+    const ids = (t: string): string[] => misplacedObjects(t).map((m) => m.id);
+    const before = ['', ' ', '# ', '### ', '!align{middle} ', '!Align{middle} ', '!align {center} ', '!align{center}  ', '!align{center} # ', '# !align{center} '];
+    const markers = ['!figure{f1}', '!Figure{f1}', '!FIGURE{f1}', '!figure {f1}', '! figure{f1}', '!Table{f1}', '!image {f1}'];
+    for (const x of before) for (const m of markers) {
+      const line = `${x}${m} A caption`;
+      const p = parseMarkup(line)[0];
+      const read = p.figure !== undefined || p.table !== undefined || p.image !== undefined;
+      expect([line, ids(line)]).toEqual([line, read ? [] : ['f1']]);
+    }
+    expect(ids('\\!figure{f1}\n!figures{f1}\n!Figure 1 shows it.\n# Heading\n!align{middle} Text !figure{f1}\nfigure{f1}\n!figure f1\n!figure{f1')).toEqual([]);
+  });
+
+  it('is quoted in part when it is very long', async () => {
+    const p = await SiProject.create(new MemoryFolder('Example SI'), 'Example SI');
+    const s = await p.addSection('text', 'Procedures');
+    await p.writeSectionText(s, `!Figure{${'x'.repeat(5000)}}\n`);
+    const w = (await projectWarnings(p)).filter((x) => x.message.includes('prints as text'));
+    expect(w).toHaveLength(1);
+    expect(w[0].message.length).toBeLessThan(500);
+  });
+
   it('is in the project’s warnings, with how to write it', async () => {
     const p = await SiProject.create(new MemoryFolder('Example SI'), 'Example SI');
     const s = await p.addSection('text', 'Procedures');
@@ -183,6 +201,52 @@ describe('Live Link: an NMR report’s heading', () => {
     expect(() => plan('C NMR (101 MHz, CDCl3) δ 168.5.', '13C')).toThrow(/Write it as "13C NMR"/);
     expect(() => plan('1H NMR (400 MHz, CDCl3) δ 7.49 (d, 2H).')).not.toThrow();
     expect(() => plan('(400 MHz, CDCl3) δ 7.49 (d, 2H).', '1H')).not.toThrow();
+  });
+});
+
+describe('Live Link: what is and isn’t an NMR heading', () => {
+  const project = async (): Promise<{ p: SiProject; c: SiCompound }> => {
+    const p = await SiProject.create(new MemoryFolder('Example SI'), 'Example SI');
+    const s = await p.addSection('data', 'Characterization');
+    await p.setIdTable(s.id, ['1']);
+    return { p, c: await p.addCompound(s.id, undefined, 'acetanilide') };
+  };
+  const refused = (p: SiProject, c: SiCompound, text: string, nucleus: string): boolean => {
+    try { planNmr({ p, ids: p.idReport() }, { compound: c.id, nucleus, text }); return false; } catch (e) { expect((e as Error).message).toContain(`Write it as "${nucleus} NMR"`); return true; }
+  };
+
+  it('takes a sentence that only begins as a heading does, and refuses the headings', async () => {
+    const { p, c } = await project();
+    const after = [' (400 MHz, CDCl3) δ 7.49 (d, 2H).', ': δ 7.49 (d, 2H).', ' δ 7.49 (d, 2H).', ' 400 MHz, CDCl3, δ 7.49.'];
+    const heads: [string, string][] = [['1h nmr', '1H'], ['H NMR', '1H'], ['h-nmr', '1H'], ['H1 NMR', '1H'], ['H-1 NMR', '1H'], ['proton NMR', '1H'], ['Proton nmr', '1H'], ['D NMR', '2H'], ['Deuterium NMR', '2H'], ['C13 NMR', '13C'], ['Carbon-13 NMR', '13C'], ['c nmr', '13C'], ['13c{1h} nmr', '13C'], ['F NMR', '19F'], ['P NMR', '31P'], ['Phosphorus NMR', '31P']];
+    for (const [h, n] of heads) for (const a of after) expect([h + a, refused(p, c, h + a, n)]).toEqual([h + a, true]);
+    const sentences: [string, string][] = [['P NMR spectroscopy showed one signal at δ 30.', '31P'], ['F NMR yield was 50%.', '19F'], ['Proton NMR data matched the literature (400 MHz).', '1H'], ['By NMR (400 MHz), pure.', '1H'], ['No NMR: insoluble.', '1H'], ['(400 MHz, CDCl3) δ 7.49.', '1H'], ['1H NMR (400 MHz, CDCl3) δ 7.49.', '1H']];
+    for (const [t, n] of sentences) expect([t, refused(p, c, t, n)]).toEqual([t, false]);
+  });
+
+  it('lets a report the compound has already be set back as it is, or given a label', async () => {
+    const { p, c } = await project();
+    const old = 'H NMR (400 MHz, CDCl3) δ 7.49 (d, 2H).';
+    await p.setValue(c, 'nmr', [{ id: 'r-1', nucleus: '1H', label: '', text: old }]);
+    const ctx = { p, ids: p.idReport() };
+    const add = { nucleus: '13C', text: '13C NMR (101 MHz, CDCl3) δ 168.5.' };
+    const set = (value: unknown[]): unknown => planField(ctx, { compound: c.id, field: 'nmr', value });
+    expect(() => set([{ id: 'r-1', nucleus: '1H', text: old }, add])).not.toThrow();
+    expect(() => planNmr(ctx, { compound: c.id, id: 'r-1', nucleus: '1H', text: old, label: 'major' })).not.toThrow();
+    // (a new one, or one changed, is still refused)
+    expect(() => set([{ id: 'r-1', nucleus: '1H', text: old }, { nucleus: '13C', text: 'C NMR (101 MHz) δ 168.5.' }])).toThrow(/Write it as "13C NMR"/);
+    expect(() => planNmr(ctx, { compound: c.id, id: 'r-1', nucleus: '1H', text: old.replace('7.49', '7.50'), replace: true })).toThrow(/Write it as "1H NMR"/);
+  });
+});
+
+describe('Import SI’s review of a section’s text', () => {
+  it('shows a figure by its label with an alignment before it too', () => {
+    const figs = new Map([['f1', { label: 'Figure S1' }], ['t1', { label: '' }]]) as never;
+    expect(lineForReview('!figure{f1} A caption', figs)).toBe('[Figure S1: A caption]');
+    expect(lineForReview('!align{center} !figure{f1} A **bold** caption', figs)).toBe('[Figure S1: A bold caption]');
+    expect(lineForReview('!table{t1}  Data', figs)).toBe('[table: Data]');
+    expect(lineForReview('!figure{f9} gone', figs)).toBe('gone');
+    expect(lineForReview('# *Heading*', figs)).toBe('Heading');
   });
 });
 

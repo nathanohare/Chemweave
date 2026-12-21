@@ -657,16 +657,25 @@ const headingInText = (text: string): { heading: string; nucleus: string } | nul
 };
 
 /**
- * A text that starts with an NMR heading printing doesn't read as one: in lower case ("1h nmr") or
- * without its mass number ("H NMR"). The report would print it after a heading of its own, so it is
- * refused, with how to write it. The heading and its nucleus, or null.
+ * A text that starts with an NMR heading printing doesn't read as one: in lower case ("1h nmr (400 MHz"), without
+ * its mass number ("H NMR (", "proton NMR: δ") or with it after the element ("H1 NMR"). The report
+ * would print it after a heading of its own, so it is refused, with how to write it. Only with what
+ * follows a heading after it (a bracket, a colon, δ, the frequency): "P NMR spectroscopy showed…" is a
+ * sentence. The heading and its nucleus, or null.
  */
+const NEAR_HEADING = /^(\d{0,3})[\s\-‐‑–−]{0,3}([a-z]{1,10}?)[\s\-‐‑–−]{0,3}(\d{0,3})(?:\s?\{[^{}]{0,40}\})?[\s\-‐‑–−]{0,5}nmr(?=[\s\-‐‑–−—]{0,5}(?:[(:δ]|\d{2,4}(?:\.\d{1,3})?\s?MHz))/i;
+/** The elements by name, as a report may start with them ("proton NMR", "carbon-13 NMR"). */
+const ELEMENT_NUCLEI = new Map<string, string>([['proton', '1H'], ['hydrogen', '1H'], ['deuterium', '2H'], ['boron', '11B'], ['carbon', '13C'], ['nitrogen', '15N'],
+  ['fluorine', '19F'], ['silicon', '29Si'], ['phosphorus', '31P'], ['selenium', '77Se'], ['tin', '119Sn'], ['platinum', '195Pt'], ['d', '2H']]);
 const nearHeading = (text: string): { heading: string; nucleus: string } | null => {
-  const m = /^[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s?([a-z]{1,2})(?:\s?\{[^{}]{0,40}\})?[\s\-‐‑–−]{0,5}nmr\b/i.exec(plainMarkup(text).trimStart());
+  const t = plainMarkup(text).trimStart();
+  const m = NEAR_HEADING.exec(t.slice(0, 200).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))));
   if (!m) return null;
   // (the nucleus Chemweave lists, or the first one of the element; another word before NMR, "by NMR", is no heading)
-  const nucleus = nucleusOf(m[0].replace(/nmr$/i, 'NMR')) || (/^\d/.test(m[0]) ? '' : NUCLEI.find((n) => n.replace(/^\d+/, '').toLowerCase() === m[1].toLowerCase()) ?? '');
-  return nucleus ? { heading: m[0], nucleus } : null;
+  const element = m[2].toLowerCase(), digits = m[1] || m[3];
+  const known = [ELEMENT_NUCLEI.get(element), ...NUCLEI.filter((n) => n.replace(/^\d+/, '').toLowerCase() === element)];
+  const nucleus = known.find((n) => n && (!digits || /^\d+/.exec(n)![0] === digits));
+  return nucleus ? { heading: t.slice(0, m[0].length), nucleus } : null;
 };
 
 /** `label` undefined: none given (a report kept keeps its own); '' given: emptied. */
@@ -686,7 +695,8 @@ function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string
   }
   if (!text) { problems.push(`${where}: give the report's "text", such as "1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).".`); return null; }
   const heading = headingInText(text);
-  const near = heading ? null : nearHeading(text);
+  // (a text the compound has already is no news: a list set back as it was read, or a label given to it, isn't refused for it)
+  const near = heading || nmrList(c).some((x) => partText(x.text).trim() === text) ? null : nearHeading(text);
   if (near) { problems.push(`${where}: the text starts with “${near.heading}”, which isn't read as a heading, so the report would print with two. Write it as "${near.nucleus} NMR", or leave the heading out and give the "nucleus".`); return null; }
   const inText = heading?.nucleus ?? '';
   const given = r.nucleus === undefined || r.nucleus === null || r.nucleus === '' ? '' : nucleusOf(r.nucleus);
