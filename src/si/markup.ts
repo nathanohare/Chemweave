@@ -172,6 +172,22 @@ export function plainWithPlaces(text: string): { plain: string; at: number[] } {
   return { plain, at };
 }
 
+/** Where the pictures named in the older picture paragraphs ("!image{images/x.png} Caption") are in stored text: the names' starts and ends, in order. */
+export function imagePlaces(text: string): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  let base = 0;
+  for (const line of text.split('\n')) {
+    const from = ALIGN.exec(line)?.[0].length ?? 0;
+    const m = OBJECT.exec(line.slice(from));
+    if (m?.[1] === 'image') {
+      const start = base + from + '!image{'.length + (m[2].length - m[2].trimStart().length);
+      out.push({ start, end: start + m[2].trim().length });
+    }
+    base += line.length + 1;
+  }
+  return out;
+}
+
 /** Stored text as paragraphs, one per line. */
 export function parseMarkup(text: string): Paragraph[] {
   return text.replace(/\r\n/g, '\n').split('\n').map(parseLine);

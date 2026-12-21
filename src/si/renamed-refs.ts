@@ -2,11 +2,14 @@
 // such as aux.cdxml, or one with a colon) is given another name (src-tauri/src/si_file.rs `unpack`,
 // src/si/unpack-memory.ts). The project's own files (project.json, section.json, compound.json and
 // the rest) may name that file or folder by its old name: an attachment, a picture, a figure's
-// file. Those names are changed here to the new ones, so the project still finds its files.
+// file, a picture placed in a section's text. Those names are changed here to the new ones, so the project still finds its files.
 
 import { sharedSpecialFolder, type SiFolder } from './folder';
 import { fieldDef } from './fields';
+import { imagePlaces } from './markup';
+import { EDIT_KEY } from './picture-edit';
 import { PRIVATE_DIR } from './project';
+import { parsePyJson } from './pyjson';
 
 /** One move: a path inside the project as the project file had it, and where it is now. */
 export type RenamedMove = readonly [from: string, to: string];
@@ -54,95 +57,150 @@ export function workingRenamedRoot(working: string, root: string): string {
   return at.slice(top.length + 1).split('/').slice(1).join('/');
 }
 
+/** Where a string in one of the project's files names a file from: its folder, from the file's own ("" its own, ".." the one above). */
+interface Place { dir: string }
 /**
- * The folders, other than its own, that a project JSON file's names of files are read from
- * (rewriteJsonRefs `extra`): a compound's attachments are named alone and read from the folder of
- * their field (spectra/, files/ or a custom field's, compile-doc.ts spectraSection), its HRMS
- * reports from hrms/ and its private files from private/; a table's cell pictures from the folder of the section the table is in, the
- * one above tables/ (compile-doc.ts table cells).
+ * What a string in a JSON file is: a Place for one the project reads as a file's name, 'text' for
+ * one that never is (a caption, a note, a value typed), 'any' for one of a key not known here (a
+ * person's or another program's), read as a path only when it is written as one.
  */
-/**
- * For a compound.json, the folder its fields read each string from, in the order the strings are
- * written (a spectrum's file from its field's folder, spectra/ unless the field says another, an
- * HRMS report's from hrms/, a private file's from the private folder, any other field's from its
- * own folder or files/), as attachmentDir reads them: one list per string, as the same name may be
- * written for two fields; null for any other JSON file.
- */
-function namesReadFrom(path: string, text: string): Map<string, string[]> | null {
-  if (path.slice(path.lastIndexOf('/') + 1) !== 'compound.json') return null;
-  let data: unknown;
-  try { data = JSON.parse(text); } catch { return null; }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const rec = data as Record<string, unknown>;
-  // (keys that look like numbers come first in a parsed object, not where they were written: the
-  // order can't be told then, and every folder is tried as before)
-  const numeric = (o: object): boolean => Object.keys(o).some((k) => /^\d+$/.test(k));
-  if (numeric(rec)) return null;
-  const subdirs = new Map<string, string>();
-  for (const e of Array.isArray(rec.fields) ? rec.fields : []) {
-    const d = e && typeof e === 'object' ? fieldDef(e as { key?: unknown; custom?: unknown }) : null;
-    if (d?.key && d.subdir && plainPath(d.subdir)) subdirs.set(d.key, d.subdir);
-  }
-  const out = new Map<string, string[]>();
-  let ok = true;
-  const walk = (v: unknown, dir: string, depth: number): void => {
-    if (depth > 40) { ok = false; return; }
-    if (typeof v === 'string') { const list = out.get(v) ?? []; list.push(dir); out.set(v, list); return; }
-    if (Array.isArray(v)) { for (const x of v) walk(x, dir, depth + 1); return; }
-    if (v && typeof v === 'object') { if (numeric(v)) ok = false; for (const x of Object.values(v)) walk(x, dir, depth + 1); }
-  };
-  for (const [key, v] of Object.entries(rec)) {
-    const dir = key === 'fields' ? '' : subdirs.get(key) ?? (key === 'spectra' ? 'spectra' : key === 'hrms' ? 'hrms' : key === 'private_files' ? PRIVATE_DIR : 'files');
-    walk(v, dir, 0);
-  }
-  return ok ? out : null;
+type Meaning = Place | 'text' | 'any';
+type JsonPath = readonly (string | number)[];
+type Json = Record<string, unknown>;
+
+const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Keys whose values are text wherever they are, never a file's name. */
+const TEXT_KEYS = new Set(['caption', 'title', 'name', 'note', 'notes', 'label', 'text', 'struct_caption', 'comment', 'message', 'reason', 'sentence', 'description', 'footnotes', 'top', 'bottom', 'id']);
+/** Keys not known here ('any') whose value may be a file's name alone, with no folder. */
+const FILE_KEYS = new Set(['file', 'original', 'copy', 'image', 'picture', 'path']);
+
+/** The nearest key over a string (a list's own key for one in the list). */
+function keyOf(at: JsonPath): string {
+  for (let i = at.length - 1; i >= 0; i--) { const k = at[i]; if (typeof k === 'string') return k; }
+  return '';
 }
 
-function alsoReadFrom(path: string, text: string): string[] {
-  const name = path.slice(path.lastIndexOf('/') + 1);
-  const dir = dirOf(path);
-  if (dir.slice(dir.lastIndexOf('/') + 1) === 'tables') return ['..'];
-  if (name !== 'compound.json') return [];
-  const out = new Set(['spectra', 'files', 'hrms', PRIVATE_DIR]);
-  try {
-    const data = JSON.parse(text) as { fields?: unknown };
-    for (const e of Array.isArray(data?.fields) ? data.fields : []) {
-      const d = e && typeof e === 'object' ? fieldDef(e as { key?: unknown; custom?: unknown }) : null;
-      if (d?.subdir && plainPath(d.subdir)) out.add(d.subdir);
+/** In a compound.json: its attachments are named alone and read from the folder of their field (project.ts attachmentPath, spectra.ts attachmentDir), HRMS reports from hrms/, private files from private/. */
+function compoundMeaning(data: Json): (at: JsonPath, s: string) => Meaning {
+  const dirs = new Map<string, string>([['spectra', 'spectra'], ['files', 'files'], ['private_files', PRIVATE_DIR]]);
+  for (const list of [data.removed_fields, data.fields]) {
+    for (const e of Array.isArray(list) ? list : []) {
+      const d = isObj(e) ? fieldDef(e) : null;
+      if (d?.kind === 'attachments' && d.subdir) dirs.set(d.key, d.subdir);
     }
-  } catch { /* (not JSON: rewriteJsonRefs leaves it) */ }
-  return [...out];
+  }
+  const dirFor = (key: string): string => dirs.get(key) ?? 'files';
+  return (at, s) => {
+    const inValues = at[0] === 'values';
+    const [key, ...rest] = inValues ? at.slice(1) : at;
+    if (typeof key !== 'string') return 'text';
+    if (key === 'spectra_order') {
+      // (the order set by hand: [field, file name] for each)
+      const row = Array.isArray(data.spectra_order) ? (data.spectra_order as unknown[])[Number(rest[0])] : null;
+      return rest.length === 2 && rest[1] === 1 && Array.isArray(row) ? { dir: dirFor(String(row[0])) } : 'text';
+    }
+    if (key === 'structure') return rest.length === 1 && rest[0] === 'image_override' ? { dir: '' } : 'text';
+    if (key === 'hrms') return (rest.length === 3 && rest[0] === 'reports' && rest[2] === 'file') || (rest.length === 2 && rest[0] === 'found_from' && rest[1] === 'file') ? { dir: 'hrms' } : 'text';
+    if (typeof rest[0] === 'number') {
+      if (rest.length === 2 && (rest[1] === 'file' || rest[1] === 'original')) return { dir: dirFor(key) };
+      if (rest.length === 1 && dirs.has(key)) return s.includes('/') ? 'any' : { dir: dirFor(key) };
+    }
+    return inValues || dirs.has(key) || key === 'fields' || key === 'removed_fields' || key === 'flags' || key === 'dismissed' ? 'text' : 'any';
+  };
+}
+
+/** In a section.json or front.json: a section's own file and its figures' pictures, from its folder. */
+function ownerMeaning(at: JsonPath): Meaning {
+  if (at.length === 1 && at[0] === 'file') return { dir: '' };
+  if (at[0] !== 'figures') return 'any';
+  const [, , key, more] = at;
+  if (at.length === 3) return key === 'file' ? { dir: '' } : 'text';
+  return at.length === 4 && key === EDIT_KEY && (more === 'original' || more === 'copy') ? { dir: '' } : 'text';
+}
+
+/** In a Trash entry's entry.json: the files in the entry, named alone. */
+function trashMeaning(at: JsonPath): Meaning {
+  const [key, more] = at;
+  if (at.length === 1 && (key === 'item' || key === 'edited_original')) return { dir: '' };
+  if (at.length === 2 && (key === 'companions' || key === 'children' || key === 'edited_files' || key === 'files')) return { dir: '' };
+  if (at.length === 2 && key === 'item_values' && (more === 'file' || more === 'original')) return { dir: '' };
+  return key === 'item_values' || key === 'gp' ? 'text' : 'any';
+}
+
+/** What the strings of the JSON file `path` (holding `data`) are. */
+function meaningIn(path: string, data: unknown): (at: JsonPath, s: string) => Meaning {
+  const parts = path.split('/');
+  const name = parts[parts.length - 1];
+  if (name === 'compound.json' && isObj(data)) return compoundMeaning(data);
+  if (name === 'section.json' || path === 'front/front.json') return ownerMeaning;
+  // (a table's cell pictures are read from the folder of the text it is in, the one above tables/)
+  if (parts[parts.length - 2] === 'tables') return (at) => (at[0] !== 'rows' ? 'any' : at[at.length - 1] === 'image' ? { dir: '..' } : 'text');
+  if (parts[0] === 'trash' && parts.length === 3 && name === 'entry.json') return trashMeaning;
+  return () => 'any';
+}
+
+/**
+ * Whether a JSON or text file is one of the project's own, whose names are changed: in front/,
+ * sections/, manuscript/ and trash/, those Chemweave keeps there itself; any other there (a JSON
+ * file attached to a compound, in spectra/, files/ or private/) is the person's data and is never
+ * changed. Elsewhere, any JSON file and no text file.
+ */
+function ownFile(path: string): boolean {
+  let parts = path.split('/');
+  const name = parts[parts.length - 1];
+  const json = /\.json$/i.test(name);
+  if (parts[0] === 'manuscript') return parts.length === 2 && (name === 'check.json' || name === 'dismissed.json');
+  if (parts[0] === 'front') return json ? path === 'front/front.json' || (parts.length === 3 && parts[1] === 'tables') : path === 'front/general_information.txt' || path === 'front/cover_text.txt';
+  const compound = (p: string[]): boolean => p.length === 2 && (p[1] === 'compound.json' || p[1] === 'scheme.json');
+  if (parts[0] === 'trash') {
+    if (parts.length === 3) return name === 'entry.json';
+    // (a section, compound or scheme page in the Trash: its folder, whole, in the entry's)
+    parts = parts.slice(2);
+    if (compound(parts)) return true;
+  } else if (parts[0] === 'sections') parts = parts.slice(1);
+  else return json;
+  const [, ...rest] = parts;
+  if (rest.length === 1) return rest[0] === 'section.json' || rest[0] === 'content.txt';
+  return rest.length === 2 ? json && rest[0] === 'tables' : rest[0] === 'compounds' && compound(rest.slice(1));
 }
 
 /** The folder a path is in ("" at the top). */
 const dirOf = (p: string): string => { const i = p.lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i); };
+const joined = (dir: string, rel: string): string => (dir ? `${dir}/${rel}` : rel);
 
-/** Whether a string is written as a plain path inside the project ("images/a.png": no "./", "//", "..", "\\", drive or leading "/"), the only form that is changed. */
+/** Whether a string is written as a plain path inside the project ("images/a.png": no "./", "//", "..", "\\", drive or leading "/"), the only form of an unknown key's that is changed. */
 function plainPath(s: string): boolean {
   if (!s || s.startsWith('/') || /^[a-z]:/i.test(s) || /[\\\n]/.test(s)) return false;
   return s.split('/').every((x) => x !== '' && x !== '.' && x !== '..');
 }
 
+/** A name as the project's folder reads it (folder.ts norm: "images\\a.png" and "images//a.png" are images/a.png); '' for one it never finds. */
+function readAs(s: string): string {
+  const r = s.replace(/\\/g, '/').split('/').filter((x) => x !== '');
+  return r.some((x) => x === '.' || x === '..') || s.includes('\n') ? '' : r.join('/');
+}
+
+/** The moves, and the same by their old paths in small letters (null: two that differ only in case). */
+interface Moves { exact: ReadonlyMap<string, string>; folded: ReadonlyMap<string, string | null> }
+function movesOf(exact: ReadonlyMap<string, string>): Moves {
+  const folded = new Map<string, string | null>();
+  for (const [from, to] of exact) { const k = from.toLowerCase(); folded.set(k, folded.has(k) ? null : to); }
+  return { exact, folded };
+}
+
 /** The move that holds a path (its own, or a folder's it is in) and where the path is now; null when none does. */
-function movedPath(path: string, moves: ReadonlyMap<string, string>): { from: string; now: string } | null {
+function movedPath(path: string, moves: Moves, fold = false): { from: string; now: string } | null {
   for (let p = path; p; p = dirOf(p)) {
-    const now = moves.get(p);
+    const now = fold ? moves.folded.get(p.toLowerCase()) : moves.exact.get(p);
+    if (now === null) return null;
     if (now !== undefined) return { from: p, now: now + path.slice(p.length) };
   }
   return null;
 }
 
-/**
- * The text of one of the project's JSON files, at `path` (where it is now), with every string
- * value that names a moved file or folder by its old name changed to the new one; null when
- * nothing changed (or it isn't JSON). A string is read as a path from the JSON file's own folder
- * (as it was in the project file) first, then, when it names a folder too ("images/a.png"), from
- * the top of the project. Only strings written as plain paths are looked at, and only the moved
- * part of one is changed: a key, a web address or a caption with a "//" or a "./" in it is never
- * changed, nor a string whose only move is the JSON file's own folder.
- */
-export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<string, string>, back: ReadonlyMap<string, string>, extra: readonly string[] = [], stays: (path: string) => boolean = () => false, readFrom?: ReadonlyMap<string, readonly string[]>): string | null {
-  try { JSON.parse(text); } catch { return null; }
+/** Gives a name as it should be now, or null to leave it; made for one file of the project's, at `path`. `there`: whether a path still finds a file. */
+function renamer(path: string, moves: Moves, back: ReadonlyMap<string, string>, there: (path: string) => boolean): (s: string, m: Meaning, key: string) => string | null {
   const dirNow = dirOf(path);
   // (the folder it is in, by the name it had in the project file)
   let dirWas = dirNow;
@@ -150,60 +208,100 @@ export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<s
     const was = back.get(p);
     if (was !== undefined) { dirWas = was + dirNow.slice(p.length); break; }
   }
-  // (the folders a name is also read from, as the project reads it: `extra`, each a folder in the
-  // JSON file's own (a compound's spectra/ for a spectrum named alone) or ".." for the folder above
-  // (a table's cell pictures, read from its section's folder); with its name now)
-  const bases = [{ was: dirWas, now: dirNow, dir: '' }, ...extra.map((x) => {
-    const was = x === '..' ? dirOf(dirWas) : dirWas ? `${dirWas}/${x}` : x;
-    return { was, now: movedPath(was, moves)?.now ?? was, dir: x };
-  })];
-  let changed = false;
-  // (how many times each string has been met, to find its field's folder in `readFrom`)
-  const met = new Map<string, number>();
-  const out = text.replace(/"(?:[^"\\\n]|\\.)*"(\s*:)?/g, (token, key: string | undefined) => {
-    if (key) return token;
-    let s: unknown;
-    try { s = JSON.parse(token); } catch { return token; }
-    const nth = typeof s === 'string' ? met.get(s) ?? 0 : 0;
-    if (typeof s === 'string') met.set(s, nth + 1);
-    if (typeof s !== 'string' || !plainPath(s)) return token;
-    // (a name alone, with no folder, only when it has an extension: an id or a word such as "aux" is no file's name)
-    if (!s.includes('/') && !/\.[^.]+$/.test(s)) return token;
-    // (from its own folder, when a move holds more of it than that folder: written from its folder as it is now, when still inside it)
-    // (then from each folder it is also read from, the same way; a name that two of those folders
-    // would give different new names is left: which file it means can't be told from the name)
-    // (nor one that still names a file, not moved, in another of those folders: files/trace.pdf
-    // renamed while spectra/trace.pdf stayed is no reason to change the spectrum's name; `stays`
-    // says whether a path is still there; outside review of PR #1208)
-    // (a name the file's fields say where they read it from, a spectrum's from spectra/, an
-    // additional file's from files/ (`readFrom`), only from those folders)
-    const dir = readFrom?.get(s)?.[nth];
-    let found: string | null = null;
-    const unmoved: string[] = [];
-    for (const [i, b] of bases.entries()) {
-      if (i > 0 && dir !== undefined && b.dir !== dir) continue;
-      const near = movedPath(b.was ? `${b.was}/${s}` : s, moves);
-      if (near === null || near.from.length <= b.was.length) { if (i > 0) unmoved.push(b.now ? `${b.now}/${s}` : s); continue; }
-      if (b.now && !near.now.startsWith(b.now + '/')) { if (i === 0) return token; continue; }
-      const next = b.now ? near.now.slice(b.now.length + 1) : near.now;
-      if (i === 0) { if (next === s) return token; changed = true; return JSON.stringify(next); }
-      if (found !== null && found !== next) return token;
-      found = next;
+  /** `s` from the folder `was` (now `now`): its new name from there, null when it isn't moved (more than by that folder's own move). */
+  const from = (s: string, was: string, now: string, fold: boolean): string | null => {
+    const near = movedPath(joined(was, s), moves, fold);
+    if (near === null || near.from.length <= was.length || (now && !near.now.startsWith(now + '/'))) return null;
+    return now ? near.now.slice(now.length + 1) : near.now;
+  };
+  return (s, m, key) => {
+    if (m === 'text') return null;
+    if (m !== 'any') {
+      // (a name the project reads as a file's, from one folder: any name is, "NUL" and "a:1H.pdf" too)
+      const name = readAs(s);
+      if (!name) return null;
+      const was = m.dir === '..' ? dirOf(dirWas) : m.dir ? joined(dirWas, m.dir) : dirWas;
+      const now = movedPath(was, moves)?.now ?? was;
+      const next = from(name, was, now, false);
+      if (next !== null) return next;
+      // (Windows and macOS find a file by its name in any letter case: so do the moves, unless a file is there by that name)
+      const other = from(name, was, now, true);
+      return other !== null && !there(joined(now, name)) ? other : null;
     }
-    if (found !== null && unmoved.some((p) => stays(p))) return token;
-    if (found !== null && found !== s) { changed = true; return JSON.stringify(found); }
+    if (TEXT_KEYS.has(key) || !plainPath(s)) return null;
+    // (a name alone, with no folder, only under a key for a file and with an extension: an id or a word such as "aux" is no file's name)
+    if (!s.includes('/') && !(FILE_KEYS.has(key) && /\.[^.]+$/.test(s))) return null;
+    // (from its own folder first, then, when it names a folder too, from the top of the project,
+    // unless it still finds a file in its own)
+    const near = from(s, dirWas, dirNow, false);
+    if (near !== null) return near;
     const top = s.includes('/') ? movedPath(s, moves) : null;
-    if (top !== null && top.now !== s) { changed = true; return JSON.stringify(top.now); }
-    return token;
-  });
-  return changed ? out : null;
+    return top !== null && !there(joined(dirNow, s)) ? top.now : null;
+  };
+}
+
+/** Every string value in JSON text already known to be good, with where it is (`at` is changed as it goes on: read it at once) and its place in the text, quotes included. */
+function eachString(text: string, f: (at: JsonPath, start: number, end: number) => void): void {
+  const at: (string | number)[] = [];
+  // (for each object or list open: whether the next string in it is a key)
+  const open: { list: boolean; key: boolean }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const top = open[open.length - 1];
+    if (ch === '{' || ch === '[') { open.push({ list: ch === '[', key: ch === '{' }); at.push(ch === '[' ? 0 : ''); }
+    else if (ch === '}' || ch === ']') { open.pop(); at.pop(); }
+    else if (ch === ',' && top) { if (top.list) at[at.length - 1] = Number(at[at.length - 1]) + 1; else top.key = true; }
+    else if (ch === '"') {
+      const start = i++;
+      while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1; // bounded: goes on by one or two characters each time, to the end of the text
+      if (top?.key) { at[at.length - 1] = parsePyJson(text.slice(start, i + 1)) as string; top.key = false; } else f(at, start, i + 1);
+    }
+  }
+}
+
+/** `text` with the places given (in order) written anew. */
+function replaced(text: string, places: readonly { start: number; end: number; now: string }[]): string {
+  const out: string[] = [];
+  let done = 0;
+  for (const p of places) { out.push(text.slice(done, p.start), p.now); done = p.end; }
+  out.push(text.slice(done));
+  return out.join('');
 }
 
 /**
- * Change the names of renamed files and folders in the project's JSON files (`moves`: from
+ * The text of one of the project's files, at `path` (where it is now), with the names of moved
+ * files in it changed to their new ones, every other character left as it is; null when nothing
+ * changed (or a JSON file can't be read). In a JSON file, by what the project reads each value as
+ * (Meaning); in a text (a Custom section's, General Information's), the older picture paragraphs
+ * "!image{images/x.png}".
+ */
+function rewriteRefs(path: string, text: string, moves: Moves, back: ReadonlyMap<string, string>, there: (path: string) => boolean): string | null {
+  const rename = renamer(path, moves, back, there);
+  const places: { start: number; end: number; now: string }[] = [];
+  if (/\.json$/i.test(path)) {
+    let data: unknown;
+    try { data = parsePyJson(text); } catch { return null; }
+    const meaning = meaningIn(path, data);
+    eachString(text, (at, start, end) => {
+      const s = parsePyJson(text.slice(start, end)) as string;
+      const now = rename(s, meaning(at, s), keyOf(at));
+      if (now !== null && now !== s) places.push({ start, end, now: JSON.stringify(now) });
+    });
+  } else {
+    for (const p of imagePlaces(text)) {
+      const now = rename(text.slice(p.start, p.end), { dir: '' }, '');
+      if (now !== null && now !== text.slice(p.start, p.end)) places.push({ ...p, now });
+    }
+  }
+  return places.length ? replaced(text, places) : null;
+}
+
+/**
+ * Change the names of renamed files and folders in the project's own files (`moves`: from
  * renamedMoves) to their new ones. A move whose old path is still in the project (a second copy of
  * a file kept under its name, or a name Windows folds to one already there) is left out: the old
- * name still finds a file. Gives the JSON files changed. Hidden files and build/ are left as they are.
+ * name still finds a file, so it can be done again (a copy recovered after a crash). Gives the
+ * files changed. Hidden files, build/ and the person's own attached files are left as they are.
  */
 export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly RenamedMove[]): Promise<string[]> {
   if (!moves.length) return [];
@@ -218,24 +316,46 @@ export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly Renam
     if (parentGone || !(await folder.exists(from).catch(() => false))) { gone.add(from); live.set(from, to); }
   }
   if (!live.size) return [];
+  const all = movesOf(live);
+  // (whether a file is there by a name, in any letter case)
+  const names = new Map<string, Promise<Set<string>>>();
+  const isThere = async (p: string): Promise<boolean> => {
+    if (await folder.exists(p).catch(() => false)) return true;
+    const dir = dirOf(p);
+    let inDir = names.get(dir);
+    if (!inDir) names.set(dir, (inDir = folder.entries(dir).then((es) => new Set(es.map((e) => e.name.toLowerCase())), () => new Set<string>())));
+    return (await inDir).has(p.slice(dir ? dir.length + 1 : 0).toLowerCase());
+  };
   const changed: string[] = [];
   // (build/ by that very name, and Chemweave's undo holding in a Build/ of the person's own that
   // build/'s files land in on a disk that doesn't tell case apart: folder.ts sharedSpecialFolder)
   const shared = await sharedSpecialFolder(folder, await folder.entries(''), 'build');
-  for (const path of await folder.list('', ['json'])) {
+  for (const path of await folder.list('', ['json', 'txt'])) {
     const parts = path.split('/');
     if (parts[0] === 'build' || (shared !== null && parts[0] === shared && parts[1] === 'chemweave-undo' && parts.length > 2)) continue;
+    if (!ownFile(path)) continue;
     const text = await folder.readText(path);
     if (text === null) continue;
-    const extra = alsoReadFrom(path, text);
-    const from = namesReadFrom(path, text) ?? undefined;
     // (first the paths it would ask about, then whether each is still there, then the change)
     const asked = new Set<string>();
-    if (rewriteJsonRefs(path, text, live, back, extra, (p) => { asked.add(p); return false; }, from) === null) continue;
+    if (rewriteRefs(path, text, all, back, (p) => { asked.add(p); return false; }) === null) continue;
     const there = new Set<string>();
-    for (const p of asked) if (!live.has(p) && await folder.exists(p).catch(() => false)) there.add(p);
-    const next = rewriteJsonRefs(path, text, live, back, extra, (p) => there.has(p), from);
+    for (const p of asked) if (await isThere(p)) there.add(p);
+    const next = rewriteRefs(path, text, all, back, (p) => there.has(p));
     if (next !== null) { await folder.writeText(path, next); changed.push(path); }
   }
   return changed;
+}
+
+/**
+ * Where the notes of renamed files kept with a recovered copy start (renamedMoves' `root`): the
+ * copy holds the project's folder by itself, whose name in the file it came from isn't kept. ""
+ * when a renamed file is found there as the notes say; else the one folder every note starts in.
+ */
+export async function recoveredRenamedRoot(folder: SiFolder, notes: readonly string[]): Promise<string> {
+  const now = notes.map((n) => n.slice(n.indexOf(' → ') + 3)).filter((n) => n.includes('/'));
+  const root = now[0]?.split('/')[0] ?? '';
+  if (!root || !now.every((n) => n.startsWith(root + '/'))) return '';
+  for (const n of now) if (await folder.exists(n).catch(() => false)) return '';
+  return root;
 }
