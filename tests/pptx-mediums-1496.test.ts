@@ -44,6 +44,8 @@ interface More {
   accents?: string[]; fmt?: string; dk1?: string;
   /** The slide's background, and shapes on the layout. */
   bg?: string; layout?: string;
+  /** What the color map has for bg1 and tx1, and the slide's p:timing. */
+  bg1?: string; tx1?: string; timing?: string;
 }
 
 /** A one-slide deck as PowerPoint saves one, with `body` in the slide's shape tree; the ids of `parts` (pictures) are handed to it and to `bg`. */
@@ -61,7 +63,7 @@ function deck(body: (rids: string[]) => string, more: More = {}): Uint8Array {
   pkg.add('ppt/theme/theme1.xml', `${H}<a:theme xmlns:a="${NS.a}" name="Office Theme"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:srgbClr val="${more.dk1 ?? '000000'}"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>${accents}</a:clrScheme><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Arial"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/></a:minorFont></a:fontScheme><a:fmtScheme name="Office">${more.fmt ?? ''}</a:fmtScheme></a:themeElements></a:theme>`, ct('theme'));
   const lRel = pkg.relate(M, REL.slideLayout, '../slideLayouts/slideLayout1.xml');
   const other = '<a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:lvl1pPr>';
-  pkg.add(M, `${H}<p:sldMaster ${X}><p:cSld><p:spTree>${GRP}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
+  pkg.add(M, `${H}<p:sldMaster ${X}><p:cSld><p:spTree>${GRP}</p:spTree></p:cSld><p:clrMap bg1="${more.bg1 ?? 'lt1'}" tx1="${more.tx1 ?? 'dk1'}" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
     `<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="${lRel}"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle>${other}</p:otherStyle></p:txStyles></p:sldMaster>`, ct('presentationml.slideMaster'));
   const L = 'ppt/slideLayouts/slideLayout1.xml';
   pkg.relate(L, REL.slideMaster, '../slideMasters/slideMaster1.xml');
@@ -69,7 +71,7 @@ function deck(body: (rids: string[]) => string, more: More = {}): Uint8Array {
   pkg.relate(S, REL.slideLayout, '../slideLayouts/slideLayout1.xml');
   const rids = (more.parts ?? []).map((p) => { pkg.add(p.path, p.bytes, p.type); return pkg.relate(S, REL.image, '../' + p.path.slice('ppt/'.length)); });
   const bg = (more.bg ?? '').replace('RID', rids[0] ?? '');
-  pkg.add(S, `${H}<p:sld ${X}><p:cSld>${bg}<p:spTree>${GRP}${body(rids)}</p:spTree></p:cSld></p:sld>`, ct('presentationml.slide'));
+  pkg.add(S, `${H}<p:sld ${X}><p:cSld>${bg}<p:spTree>${GRP}${body(rids)}</p:spTree></p:cSld>${more.timing ?? ''}</p:sld>`, ct('presentationml.slide'));
   return pkg.build();
 }
 

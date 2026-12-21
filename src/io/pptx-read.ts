@@ -3746,9 +3746,10 @@ class Reader {
    * How PowerPoint shows linked text: underlined, in the theme's link colour, or in the text's own
    * colour when the link says so (hlinkClr val="tx", which PowerPoint 2019 and later write).
    */
-  private linkLook(click: Element | null, own: string | undefined): { underline: true; color: string } {
+  private linkLook(click: Element | null, own: string | undefined): { underline: true; color?: string } {
     const tx = click ? Array.from(click.getElementsByTagNameNS('*', 'hlinkClr')).some((e) => e.getAttribute('val') === 'tx') : false;
-    if (tx && own) return { underline: true, color: own };
+    // (text with no color of its own, a styled table's say, keeps having none: its link follows the style too)
+    if (tx) return { underline: true, ...(own ? { color: own } : {}) };
     const hex = themeColorHex(this.theme.colors, 'hlink', this.clrMap);
     return { underline: true, color: hex ? `#${hex}` : HLINK };
   }
@@ -4218,7 +4219,7 @@ class Reader {
         const link = this.hlinkOf(kid(rPr, 'hlinkClick'));
         if (link) {
           r.link = link;
-          Object.assign(r, this.linkLook(kid(rPr, 'hlinkClick'), color));
+          Object.assign(r, this.linkLook(kid(rPr, 'hlinkClick'), r.color));
         }
         // what PowerPoint has that isn't read here (a gradient, glow, a double underline, a theme font...)
         const keptRun = readRunKept(rPr);
