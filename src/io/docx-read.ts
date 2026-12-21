@@ -5866,13 +5866,14 @@ const attrOf = (e: Element, n: string): string | null => Array.from(e.attributes
 
 /** The break of a paragraph that holds nothing else, exactly 1 point high where its spacing is set, or null for any other paragraph. */
 function tinyBreak(p: Element): Element | null {
-  const kids = Array.from(p.children);
-  if (kids.length !== 2 || kids[0].localName !== 'pPr' || kids[1].localName !== 'r') return null;
-  for (const c of Array.from(kids[0].children)) {
+  // (by its first children: listing all those of a paragraph of 100,000 pieces took minutes)
+  const pPr = p.firstElementChild, r = pPr?.nextElementSibling;
+  if (pPr?.localName !== 'pPr' || r?.localName !== 'r' || r.nextElementSibling) return null;
+  for (const c of Array.from(pPr.children)) {
     if (!['keepNext', 'spacing', 'ind', 'jc', 'rPr'].includes(c.localName)) return null;
     if (c.localName === 'spacing' && (attrOf(c, 'line') !== '20' || attrOf(c, 'lineRule') !== 'exact')) return null;
   }
-  const rk = Array.from(kids[1].children).filter((k) => k.localName !== 'rPr');
+  const rk = Array.from(r.children).filter((k) => k.localName !== 'rPr');
   return rk.length === 1 && rk[0].localName === 'br' ? rk[0] : null;
 }
 

@@ -2169,7 +2169,8 @@ class DocxWriter {
       // its alt-text title: the table's own title (which of ours it is goes in a hidden bookmark)
       `${title ? `<w:tblCaption w:val="${xmlAttr(title)}"/>` : ''}</w:tblPr>`;
     const grid = `<w:tblGrid>${tab.cols.map((w) => `<w:gridCol w:w="${twips(w)}"/>`).join('')}</w:tblGrid>`;
-    const cellPara = (runs: TextRun[], paras: ParaStyle[] | undefined, jc: Justify, k = 1, outside = false): string => {
+    let outside = true;
+    const cellPara = (runs: TextRun[], paras: ParaStyle[] | undefined, jc: Justify, k = 1): string => {
       const n = paraCount(rt.plainText(runs));
       const ps = fitParas(paras, n);
       const out: string[] = [];
@@ -2186,7 +2187,8 @@ class DocxWriter {
       blockTo(undefined);
       return out.join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;
     };
-    const titlePara = tab.title?.length ? cellPara(tab.title, undefined, 'left', 1, true) : '';
+    const titlePara = tab.title?.length ? cellPara(tab.title, undefined, 'left') : '';
+    outside = false;
     const rows: string[] = [];
     tab.rows.forEach((row, r) => {
       const cells: string[] = [];
@@ -2215,7 +2217,8 @@ class DocxWriter {
       const trPr = (r < tab.head ? '<w:tblHeader/>' : '') + this.revMark(rev);
       rows.push(`<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}${cells.join('')}</w:tr>`);
     });
-    const notesPara = tab.notes?.length ? cellPara(tab.notes, undefined, 'left', NOTE_SCALE, true) : '';
+    outside = true;
+    const notesPara = tab.notes?.length ? cellPara(tab.notes, undefined, 'left', NOTE_SCALE) : '';
     const tbl = `<w:tbl>${tblPr}${grid}${rows.join('')}</w:tbl>`;
     // with a print of how its text looks as written, to tell whether Word changed it (native-print.ts)
     const el = fragment(tbl);
