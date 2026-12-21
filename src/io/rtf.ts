@@ -7,6 +7,7 @@
 import { addUnique } from './add-unique';
 import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
+import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
 import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
@@ -1869,7 +1870,7 @@ export interface RtfDeps {
   /** A picture with its Picture Format effects worked in (Crop to Shape, Remove Background, recolor...), as PNG; null when it can't be made. */
   effectsPicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
   /** A drawing's picture: PNG bytes and its size in points. */
-  picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
+  picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }, want?: PictureWant): Promise<{ png: Uint8Array; w: number; h: number } | null>;
   /** A picture RTF can't hold (GIF, BMP, WebP...) as PNG; null when it can't be read. */
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** A PNG of an SVG picture (w × h pixels). */
@@ -2488,7 +2489,7 @@ class RtfWriter {
     if (o.kind === 'drawing' && this.deps.picture) {
       // (a drawing that can't be drawn is a gray box with the note below, never an aborted save)
       let pic: Awaited<ReturnType<NonNullable<RtfDeps['picture']>>> = null;
-      try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame); } catch { pic = null; }
+      try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame, { svg: false, emf: false }); } catch { pic = null; }
       // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
       if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
       if (pic) return this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale));
