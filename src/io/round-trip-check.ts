@@ -5,11 +5,12 @@
 // Things are matched by where they are, not by id (a file gives them new ids): an atom with the
 // atom read back nearest it (within half a point), a bond by the atoms at its ends, a text, an
 // arrow or a shape by its first point. Every field of a matched pair is compared, numbers to 0.01;
-// fields that hold ids (a bond's ends, a group's number) are compared through the matching, so a
-// renumbered group is not a difference while a group split in two is.
+// fields that hold ids (a bond's ends, a step's roles, a group's number) are compared through the
+// matching, so a renumbered group is not a difference while a group split in two is.
 
 import type { Atom, Arrow, Bond, Caption, Shape } from '../model';
 import { SYMBOLS } from '../chem/elements';
+import { REF_FIELDS, remapField, type IdOf, type RefKind } from './remap-refs';
 
 export interface Difference {
   /** What it is about: "Atom 3 (N)", "Bond 2–3", "Drawing style". */
@@ -36,8 +37,6 @@ const SHARED = new Set(['grp', 'piece']);
 const ATOM_REFS = new Set(['a1', 'a2', 'multi', 'ring', 'atoms', 'ringOf', 'ref']);
 /** Fields that hold bond ids. */
 const BOND_REFS = new Set(['crossing']);
-/** Fields that hold arrow ids (a cycle's small arrow names the arrow it feeds). */
-const ARROW_REFS = new Set(['reagentFor']);
 /** Drawing style fields not compared: its name ("From file" for any style read from a file). */
 const STYLE_SKIP = new Set(['name']);
 /** Bond kinds that point from their first atom to their second. */
@@ -153,6 +152,39 @@ class Bijection {
   }
 }
 
+const plainObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+const mapIds = (kind: RefKind, v: unknown, idOf: IdOf): unknown => (typeof v === 'number' ? idOf(kind, v) : Array.isArray(v) ? v.map((x) => mapIds(kind, x, idOf)) : v);
+
+/** A Smart Scheme's record of the marks it put on its text boxes (`marked`), naming them by their new ids. */
+function namesInSmart(v: unknown, idOf: IdOf): unknown {
+  return plainObj(v) && v.marked !== undefined ? { ...v, marked: mapIds('c', v.marked, idOf) } : v;
+}
+
+/** A Newman projection's structure (`link`) and its mark on it (`mark`), by their new ids. */
+function namesInNewman(v: unknown, idOf: IdOf): unknown {
+  if (!plainObj(v)) return v;
+  const { link, mark } = v;
+  return {
+    ...v,
+    ...(plainObj(link) ? { link: { ...link, atoms: mapIds('a', link.atoms, idOf), front: mapIds('a', link.front, idOf), back: mapIds('a', link.back, idOf) } } : {}),
+    ...(plainObj(mark) ? { mark: { ...mark, arrows: mapIds('r', mark.arrows, idOf), shapes: mapIds('s', mark.shapes, idOf) } } : {}),
+  };
+}
+
+/**
+ * What a value that names things says, without what depends on how the file numbers them: a frame's
+ * members are sets, listed in any order, and a Newman projection's note of its structure as it was
+ * (`key`) is written in atom numbers (the structure itself is compared atom by atom).
+ */
+function withoutNumbering(k: string, v: unknown): unknown {
+  if (!plainObj(v)) return v;
+  if (k === 'newman' && plainObj(v.link)) return { ...v, link: { ...v.link, key: '' } };
+  if (k !== 'frame') return v;
+  const out = { ...v };
+  for (const f of ['atoms', 'captions', 'arrows', 'shapes']) if (Array.isArray(out[f])) out[f] = [...out[f] as number[]].sort((x, y) => x - y);
+  return out;
+}
+
 /** A drawing: an open one (its maps) or one read from a file (its lists), with its style when it has one. */
 export interface Drawing {
   atoms: Map<number, Atom> | Atom[];
@@ -191,10 +223,26 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
   const arrowPair = pairByPlace(a.arrows, b.arrows, (t) => t.tail);
   const arrowId = new Map<number, number>();
   for (const [p, q] of arrowPair) arrowId.set(p.id, q.id);
-  const mapArrow = (v: unknown): unknown => (typeof v === 'number' ? arrowId.get(v) ?? `missing arrow ${v}` : v);
-  const mapKey: MapKey = (k, v) => (ATOM_REFS.has(k) ? mapRef(v) : BOND_REFS.has(k) ? mapBond(v) : ARROW_REFS.has(k) ? mapArrow(v) : v);
+  // texts and shapes too: a step's roles, a glued connector's ends and a frame's members name them
+  const captionPair = pairByPlace(a.captions, b.captions, (t) => t);
+  const shapePair = pairByPlace(a.shapes, b.shapes, (t) => ({ x: t.x1, y: t.y1 }));
+  const ids: Record<RefKind, Map<number, number>> = {
+    a: atomId, b: bondId, r: arrowId,
+    c: new Map([...captionPair].map(([p, q]) => [p.id, q.id])),
+    s: new Map([...shapePair].map(([p, q]) => [p.id, q.id])),
+  };
+  // (a thing with no match gets an id nothing has, so naming it stays a difference)
+  const idOf: IdOf = (kind, id) => ids[kind].get(id) ?? -1 - id;
+  const mapKey: MapKey = (k, v) => (ATOM_REFS.has(k) ? mapRef(v) : BOND_REFS.has(k) ? mapBond(v) : v);
+  /** A field of a thing of this kind that names other things, with their ids as the file read back has them. */
+  const mapNamed = (kind: RefKind, k: string, v: unknown): unknown => {
+    if (kind === 's' && k === 'smart') return namesInSmart(v, idOf);
+    if (kind === 's' && k === 'newman') return namesInNewman(v, idOf);
+    // (a damaged value that names nothing is compared as it is)
+    return remapField(kind, k, v, idOf, false) ?? v;
+  };
 
-  const fields = (what: string, p: Obj, q: Obj): void => {
+  const fields = (what: string, p: Obj, q: Obj, kind?: RefKind): void => {
     for (const k of new Set([...Object.keys(p), ...Object.keys(q)])) {
       if (SKIP.has(k)) continue;
       const x = p[k], y = q[k];
@@ -206,8 +254,9 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
         continue;
       }
       if (k === 'grpPath') continue; // follows grp
-      const mapped = mapKey(k, x);
-      diffValue(k, mapped, y, x, (field, kind, before, after) => { const [sb, sa] = showPair(before, after); out.push({ what: pre + what, kind, field, before: sb, after: sa }); }, mapKey);
+      const push: Push = (field, how, before, after) => { const [sb, sa] = showPair(before, after); out.push({ what: pre + what, kind: how, field, before: sb, after: sa }); };
+      if (kind && (REF_FIELDS[kind].includes(k) || (kind === 's' && (k === 'smart' || k === 'newman')))) diffValue(k, withoutNumbering(k, mapNamed(kind, k, x)), withoutNumbering(k, y), x, push);
+      else diffValue(k, mapKey(k, x), y, x, push, mapKey);
     }
   };
   const atomName = (id: number, d: { atoms: Map<number, Atom> }): string => {
@@ -219,7 +268,7 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
 
   for (const t of a.atoms.values()) {
     const q = atomMap.get(t);
-    if (q) fields(atomName(t.id, a), t as unknown as Obj, q as unknown as Obj);
+    if (q) fields(atomName(t.id, a), t as unknown as Obj, q as unknown as Obj, 'a');
     else out.push({ what: pre + atomName(t.id, a), kind: 'lost' });
   }
   const pairedB = new Set(atomMap.values());
@@ -238,16 +287,14 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
       p = { ...p, a1: t.a2, a2: t.a1, dpos: side };
       if (DIRECTED.has(t.display)) out.push({ what: pre + what, kind: 'changed', field: 'direction', before: `from atom ${t.a1}`, after: `from atom ${t.a2}` });
     }
-    fields(what, p, q as unknown as Obj);
+    fields(what, p, q as unknown as Obj, 'b');
   }
   for (const q of b.bonds.values()) if (!seenBonds.has(q)) out.push({ what: `${pre}Bond ${q.id} (atoms ${q.a1}–${q.a2})`, kind: 'added' });
 
-  const others = <T extends { id: number }>(kind: string, as: Iterable<T>, bs: Iterable<T>, at: (t: T) => { x: number; y: number }, name: (t: T) => string, paired?: Map<T, T>): void => {
-    const la = [...as], lb = [...bs];
-    const m = paired ?? pairByPlace(la, lb, at);
+  const others = <T extends { id: number }>(kind: string, ref: RefKind, la: T[], lb: T[], m: Map<T, T>, name: (t: T) => string): void => {
     for (const t of la) {
       const q = m.get(t);
-      if (q) fields(`${kind} ${t.id}${name(t)}`, t as unknown as Obj, q as unknown as Obj);
+      if (q) fields(`${kind} ${t.id}${name(t)}`, t as unknown as Obj, q as unknown as Obj, ref);
       else out.push({ what: `${pre}${kind} ${t.id}${name(t)}`, kind: 'lost' });
     }
     const got = new Set(m.values());
@@ -257,9 +304,9 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
     const t = (runs ?? []).map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
     return t ? ` “${t.length > 30 ? `${t.slice(0, 29)}…` : t}”` : '';
   };
-  others('Text', a.captions, b.captions, (t) => t, (t) => text(t.runs));
-  others('Arrow', a.arrows, b.arrows, (t) => t.tail, () => '', arrowPair);
-  others('Shape', a.shapes, b.shapes, (t) => ({ x: t.x1, y: t.y1 }), (t) => ` (${t.kind})`);
+  others('Text', 'c', a.captions, b.captions, captionPair, (t) => text(t.runs));
+  others('Arrow', 'r', a.arrows, b.arrows, arrowPair, () => '');
+  others('Shape', 's', a.shapes, b.shapes, shapePair, (t) => ` (${t.kind})`);
 
   if (da.style && db.style) {
     const keep = (o: object): Obj => Object.fromEntries(Object.entries(o).filter(([k]) => !STYLE_SKIP.has(k)));
