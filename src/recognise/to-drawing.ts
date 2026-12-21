@@ -297,23 +297,31 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
   if (flat) problems.push('A stereocenter was read without a wedge or hash bond, so it is drawn without its stereochemistry; check it.');
   if (atoms.some((a) => a.centre)) {
     const parsed = parseSmiles(g.smiles);
-    const index = new Map(parsed.atoms.map((a, i) => [a.sid, i]));
-    const matches = parsed.atoms.length === atoms.length && parsed.atoms.every((a, i) => atoms[i].z === undefined || atoms[i].z === a.z);
+    // (each symbol's atom in the SMILES, as the decoder wrote them: an atom it gave no place is in
+    // the SMILES only, so the two orders can differ; without that list, the same order)
+    const listed = g.smilesAtoms && g.smilesAtoms.length === atoms.length ? g.smilesAtoms : null;
+    const ofSymbol = listed ?? atoms.map((_, i) => i);
+    const symbolOf = new Map(ofSymbol.map((p, i) => [p, i]));
+    const index = new Map(parsed.atoms.map((a, i) => [a.sid, symbolOf.get(i)]));
+    const matches = (listed || parsed.atoms.length === atoms.length) && ofSymbol.every((p, i) => p < parsed.atoms.length && (atoms[i].z === undefined || atoms[i].z === parsed.atoms[p].z));
     // (a wedge read the wrong way round gives the other enantiomer without a word: its sense is
     // checked against the @ or @@ the SMILES has; a centre whose neighbours can't be matched up, or
-    // with no wedge (reported above), is not checked)
-    let reversed = false;
+    // with no wedge (reported above), is not checked, and one the SMILES can't be matched to is
+    // reported, so a wedge is never left unchecked without a word)
+    let reversed = false, unchecked = false;
     atoms.forEach((a, i) => {
       if (!a.centre) return;
       const wedges = bonds.filter((b) => b.a === i && b.display !== 'solid');
       // (one wedge or hash only: it is judged with the other neighbours taken as flat, which a second
       // wedge or hash from the same centre is not, so a centre with two is left unchecked)
       if (wedges.length !== 1) return;
-      const chiral = matches && parsed.atoms[i].chiral;
-      if (!chiral) return;
+      const chiral = matches && parsed.atoms[ofSymbol[i]].chiral;
+      if (!chiral) { if (!matches) unchecked = true; return; }
       // OpenSMILES 3.9.1: the incoming neighbor comes first, then H and the neighbors
       // in SMILES order (including ring closures). A whole molecule has no external atom.
       const refs = chiral.ref.filter((r) => r !== 'ext').map((r) => r === 'H' ? i : index.get(r));
+      // (a neighbour the decoder gave no place: not drawn, so the wedge can't be judged)
+      if (refs.some((r) => r === undefined)) { unchecked = true; return; }
       const neighbors = bonds.filter((b) => b.a === i || b.b === i).map((b) => b.a === i ? b.b : b.a);
       if (refs.length !== 4 || new Set(refs).size !== 4 || refs.some((r) => r === undefined || !pts[r])
         || neighbors.length !== 4 - Number(refs.includes(i)) || neighbors.some((n) => !refs.includes(n))) return;
@@ -329,6 +337,7 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
       }
     });
     if (reversed) problems.push('A wedge points the opposite way from the stereochemistry in the reading. Check its direction.');
+    if (unchecked) problems.push('A wedge could not be checked against the stereochemistry in the reading. Check its direction.');
   }
   return { atoms, bonds, stated, problems, flat };
 }

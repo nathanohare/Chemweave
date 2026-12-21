@@ -13,7 +13,7 @@ import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
-import { atomLabelGraph, labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
+import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
 import { doubleBondGap, wedgeWidth } from '../style';
 import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, mapPad } from '../render/atom-marks';
 
@@ -97,18 +97,48 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   });
   // (the hydrogens of each atom as one count, -1 for an abbreviation)
   const hs = read.map((r) => r.hIso?.length ?? -1);
+  // An abbreviation hanging off by one bond (Et, Ph, OMe, CO2Me) is told from other groups by what
+  // it stands for, not its text: its atoms are added after the drawn ones, its first atom in its
+  // place, so Et and a drawn CH2CH3 (or Ph and a drawn phenyl) on one carbon count as alike. Its
+  // own atom is still never a centre (hs stays -1). One with an R group in it (OR, CO2R), or whose
+  // bond meets another of its characters, is told by its text as before.
+  const nodes = read.map((r) => `${r.z}|${r.label}|${r.charge}|${r.iso}|${r.hIso?.join(',') ?? -1}`);
+  ids.forEach((id, i) => {
+    if (!read[i].label || nb[i].length !== 1) return;
+    const a = doc.atoms.get(id)!;
+    const bid = (doc.adj.get(id) ?? []).find((k) => { const b = doc.bonds.get(k)!; return !outsideValence(b) && index.has(b.a1 === id ? b.a2 : b.a1); });
+    const join = bid === undefined ? undefined : doc.bonds.get(bid)!;
+    if (!join || (join.a1 === id ? join.beginAttach : join.endAttach)) return;
+    const g = atomLabelGraph(a, 1);
+    if (!g || g.atoms.some((m) => m.dummy) || g.bonds.some((b) => b.order === 9)) return;
+    // (a phenyl written with 1.5 bonds made alternating, as a drawn one is)
+    const bonds = labelKekule(g);
+    const ext = nb[i][0][1];
+    const used = g.atoms.map((_, k) => (k === 0 ? ext : 0));
+    for (const b of bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+    const base = nodes.length;
+    const at = (k: number) => (k === 0 ? i : base + k - 1);
+    g.atoms.forEach((m, k) => {
+      const h = m.hCount ?? Math.max(0, Math.round(implicitHydrogens(m.z, Math.ceil(used[k] - 1e-6), m.charge ?? 0)) || 0);
+      // (the label's own charge on its first atom, as Expand Label puts it)
+      const charge = (m.charge ?? 0) + (k === 0 ? a.charge ?? 0 : 0);
+      const node = `${m.z}||${charge}|${(k === 0 ? a.isotope : 0) || m.iso || 0}|${Array<number>(Math.min(8, h)).fill(0).join(',')}`;
+      if (k === 0) nodes[i] = node; else { nodes.push(node); nb.push([]); }
+    });
+    for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
+  });
   const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  let cls = relabel(ids.map((_, i) => { const r = read[i]; return `${r.z}|${r.label}|${r.charge}|${r.iso}|${nb[i].length}|${r.hIso?.join(',') ?? -1}`; }));
+  let cls = relabel(nodes.map((n, i) => `${n}|${nb[i].length}`));
   for (;;) {
     const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
     if (new Set(next).size === new Set(cls).size) break;
     cls = next;
   }
   // ring bonds: all but the bridges (Tarjan), and each atom's ring system
-  const order = new Array<number>(ids.length).fill(-1), low = new Array<number>(ids.length).fill(0);
+  const order = new Array<number>(nb.length).fill(-1), low = new Array<number>(nb.length).fill(0);
   const bridge = new Set<string>();
   let t = 0;
-  for (let root = 0; root < ids.length; root++) {
+  for (let root = 0; root < nb.length; root++) {
     if (order[root] >= 0) continue;
     order[root] = low[root] = t++;
     const stack: { v: number; from: number; k: number }[] = [{ v: root, from: -1, k: 0 }];
@@ -130,7 +160,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     }
   }
   const inRing = (i: number, j: number) => !bridge.has(`${i},${j}`);
-  const system = ids.map((_, i) => i);
+  const system = nb.map((_, i) => i);
   const find = (i: number): number => { while (system[i] !== i) { system[i] = system[system[i]]; i = system[i]; } return i; };
   nb.forEach((list, i) => { for (const [j] of list) if (inRing(i, j)) system[find(i)] = find(j); });
   // A tetrahedral centre as the engine reads one: carbon (or silicon, germanium) with four single

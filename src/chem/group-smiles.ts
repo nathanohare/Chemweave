@@ -210,6 +210,16 @@ export function graphSmiles(whole: MiniGraph, ext0 = 0): string {
   return g.atoms.length ? write(0, -1) : '';
 }
 
+/** Whether every atom of a small graph is reached from its first atom by its bonds. */
+function oneGraphPiece(g: MiniGraph): boolean {
+  if (!g.atoms.length) return true;
+  const nbrs = g.atoms.map(() => [] as number[]);
+  for (const b of g.bonds) { nbrs[b.a]?.push(b.b); nbrs[b.b]?.push(b.a); }
+  const seen = new Set([0]);
+  for (const todo = [0]; todo.length;) for (const n of nbrs[todo.pop()!]) if (!seen.has(n)) { seen.add(n); todo.push(n); }
+  return seen.size === g.atoms.length;
+}
+
 /**
  * The selected atoms as a group: the atom joined to the rest of the drawing (by exactly one bond)
  * and the group's SMILES from there; null with the reason when the selection isn't one group.
@@ -260,6 +270,10 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
     if (!flat || groupFormula(flat, 0) !== groupFormula(g, 0)) return { error: 'A label in this group contains a coordination bond that a contracted group cannot keep. Leave the group drawn out.' };
     g = flat;
   }
+  // (the graph in one piece too, by its own bonds, coordination ones included as graphSmiles walks
+  // them: graphSmiles writes only what it reaches from the group's first atom, so a label read as
+  // two pieces would lose one without a word)
+  if (!oneGraphPiece(g)) return { error: 'A label in the group can\'t be written as one connected group. Leave the group drawn out.' };
   const join = out[0] ? doc.bondBetween(out[0].inside, out[0].outside) : undefined;
   // an aromatic join (order 1.5) is one bond to the group's first atom, as labelTip counts it
   // (a dative join, a pyridine's N→M, takes none of the group's valence: as for a lone group)
