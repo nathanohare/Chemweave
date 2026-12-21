@@ -95,7 +95,7 @@ function withoutPlaces(molblock: string): string {
       if (!atoms || !l.startsWith('M  V30 ')) return l.startsWith('M  V30 ') ? `M  V30 ${l.slice(7).trim()}` : l;
       // (a line ending in "-" goes on in the next: only an atom's first line has its place)
       const first = !cont;
-      cont = l.endsWith('-');
+      cont = l.trimEnd().endsWith('-');
       if (!first) return l;
       const w = l.slice(7).trim().split(/\s+/);
       return `M  V30 ${[...w.slice(0, 2), ...w.slice(5)].join(' ')}`;

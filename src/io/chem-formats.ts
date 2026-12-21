@@ -30,11 +30,11 @@ import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPag
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
-import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
+import { bondsByAtomIndex, molProgramLine, needsV3000, numberedRGroup, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
 // (first written here: the readers that import it from here still can)
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
-import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
+import { nextRecord, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, captionReading, captionSpecies, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -79,7 +79,7 @@ export interface FAtom {
    * for a list of no elements, read as A (any atom).
    */
   list?: true | 'not' | 'empty';
-  /** A query atom with query properties (Marvin mrvQueryProps), read as a plain atom. */
+  /** A query atom with query properties (Marvin mrvQueryProps, a molfile's SUB, UNS, RBC, H count or stereo care), read as a plain atom. */
   query?: true;
 }
 export type FStereo = 'wedge' | 'hash' | 'wavy';
@@ -317,6 +317,9 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     // the old charge column: 1 = +3, 2 = +2, 3 = +1, 4 = doublet radical, 5 = −1, 6 = −2, 7 = −3
     if (ccc >= 1 && ccc <= 7 && ccc !== 4) a.charge = 4 - ccc;
     if (ccc === 4) a.rad = 2;
+    // (hhh, the hydrogens a query asks for plus one, and bbb, the stereo care box: query fields, 0 on
+    // an ordinary atom; BIOVIA CTfile Formats 2020, V2000 atom block)
+    if (parseInt(l.slice(42, 45), 10) > 0 || parseInt(l.slice(45, 48), 10) > 0) a.query = true;
     // the mass difference (columns 35 and 36: -3 to 4 from the most abundant isotope's mass number); any M  ISO line below
     // drops them all, as M  CHG does the charge column
     const dm = v2000LineMass(l);
@@ -388,6 +391,16 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       for (const a of massDiff.splice(0)) delete a.iso;
       pairs('iso');
     } else if (l.startsWith('M  RAD')) pairs('rad');
+    else if (/^M {2}(SUB|UNS|RBC)/.test(l)) {
+      // the substitution, unsaturation and ring bond counts a query asks for (0: none; BIOVIA CTfile
+      // Formats 2020, property block)
+      const n = parseInt(l.slice(6, 9), 10);
+      for (let k = 0; k < n; k++) {
+        const a = atoms[parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1];
+        if (!a) break;
+        if (parseInt(l.slice(14 + k * 8, 17 + k * 8), 10)) a.query = true;
+      }
+    }
     else if (l.startsWith('M  ALS')) {
       if (!alsSeen) { lists.clear(); alsSeen = true; }
       const n = Math.min(parseInt(l.slice(10, 13), 10) || 0, 20);
@@ -612,6 +625,8 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       const rest = aw.slice(6);
       const chg = parseInt(v3Field(rest, 'CHG') ?? '', 10), mass = parseInt(v3Field(rest, 'MASS') ?? '', 10), rad = parseInt(v3Field(rest, 'RAD') ?? '', 10);
       const map = parseInt(aw[5] ?? '', 10);
+      // (what a query asks of the atom, 0 for nothing; BIOVIA CTfile Formats 2020, V3000 atom block)
+      if (rest.some((t) => /^(SUBST|UNSAT|RBCNT|HCOUNT|STBOX)=-?[1-9]\d*$/.test(t))) a.query = true;
       if (chg) a.charge = chg;
       if (mass > 0) a.iso = mass;
       if (rad > 0) a.rad = rad;
@@ -1091,12 +1106,13 @@ export function readRxnFile(text: string): FScene | null {
   if (lines[head].includes('V3000')) {
     let role: FRole | null = null;
     // (the COUNTS line: reactants, products and, optionally, agents; BIOVIA CTfile Formats, V3000 RXN)
-    let want: number[] | null = null;
+    let want: [number, number, number | null] | null = null;
     for (let i = head + 1; i < lines.length; i++) {
+      if (nextRecord(lines[i])) break;
       const w = v30Words(lines[i]);
       if (w === null) continue;
       const c = /^COUNTS\s+(\d+)\s+(\d+)(?:\s+(\d+))?/.exec(w);
-      if (c && !want && !role) { want = [+c[1], +c[2], +(c[3] ?? 0)]; continue; }
+      if (c && !want && !role) { want = [+c[1], +c[2], c[3] === undefined ? null : +c[3]]; continue; }
       const m = /^BEGIN (REACTANT|PRODUCT|AGENT)$/.exec(w);
       if (m) { role = m[1] === 'REACTANT' ? 'reactant' : m[1] === 'PRODUCT' ? 'product' : 'agent'; continue; }
       if (/^END (REACTANT|PRODUCT|AGENT)$/.test(w)) { role = null; continue; }
@@ -1117,22 +1133,23 @@ export function readRxnFile(text: string): FScene | null {
     // branch does, rather than opened with products missing; outside review of PR #1318)
     if (!want || role) return null;
     const has = (r: FRole) => mols.filter((x) => x.role === r).length;
-    if (has('reactant') < want[0] || has('product') < want[1] || has('agent') < want[2]) return null;
+    // (nor one that holds more than it names: which of them belong to the reaction can't be told)
+    if (has('reactant') !== want[0] || has('product') !== want[1] || (want[2] !== null && has('agent') !== want[2])) return null;
   } else {
     const counts = rxnV2000Counts(lines[head + 4] ?? '');
     if (!counts) return null;
     const { nr, np, na } = counts;
     let i = head + 5, k = 0;
-    while (i < lines.length) {
+    while (i < lines.length && !nextRecord(lines[i])) {
       if (!lines[i].startsWith('$MOL')) { i++; continue; }
       const got = molAt(lines, i + 1);
       if (!got) return null;
       const role: FRole = k < nr ? 'reactant' : k < nr + np ? 'product' : 'agent';
-      if (k < nr + np + na) mols.push({ ...got.mol, role });
+      mols.push({ ...got.mol, role });
       k++;
       i = got.end;
     }
-    if (k < nr + np + na) return null;
+    if (k !== nr + np + na) return null;
   }
   // (every program's molecules are kept where they stand, as this program's are, unless the file
   // gives them no usable places: the maintainer, 2026-11-23, F7b Needs Owner 1)
@@ -2629,7 +2646,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
     // (only beside an Abs structure, written as the absolute collection, is an and group one that the writer made)
     const mixed = m.atoms.some((a) => a.enh?.type === 'abs');
     for (const b of m.bonds) {
-      if ((b.stereo !== 'wedge' && b.stereo !== 'hash') || b.order !== 1) continue;
+      if (!hasWedge(b)) continue;
       const l = centres.get(top(b.a));
       if (l) l.push(b.a); else centres.set(top(b.a), [b.a]);
     }
@@ -2657,7 +2674,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
   // (only for a file's text: the chemistry engine writes 0 for every structure it makes, and a SMILES with @ is one enantiomer)
   const flag: ChiralFlag | null = absFlag(m) ? 'Absolute' : fromFile && !m.chiral && chiralPrefs.unflagged === 'absolute' ? 'Racemic' : null;
   if (!flag) return;
-  // (a wedge describes a centre only on a single bond: one read on a double bond, as a ChemDoodle file may have, is none)
+  // (a wedge describes a centre only on a single or 1½ bond (hasWedge): one read on a double bond, as a ChemDoodle file may have, is none)
   const wedged = new Set(m.bonds.filter((b) => wedgedCentre(m, b)).map((b) => top(b.a)));
   for (const p of wedged) {
     const atoms = members.get(p) ?? [];
@@ -2674,9 +2691,14 @@ function absFlag(m: FMol): boolean {
   return !!m.chiral && m.bonds.some((b) => wedgedCentre(m, b));
 }
 
-/** A wedge or hash on a single bond, its centre in no stereo group. */
+/** A wedge or hash that describes a centre: on a single or 1½ bond, as the drawing reads it (stereoSense). */
+function hasWedge(b: FBond): boolean {
+  return (b.stereo === 'wedge' || b.stereo === 'hash') && (b.order === 1 || b.order === 1.5);
+}
+
+/** Such a wedge or hash, its centre in no stereo group. */
 function wedgedCentre(m: FMol, b: FBond): boolean {
-  return (b.stereo === 'wedge' || b.stereo === 'hash') && b.order === 1 && !m.atoms[b.a]?.enh;
+  return hasWedge(b) && !m.atoms[b.a]?.enh;
 }
 
 // ---------------------------------------------------------------- drawing → scene
@@ -2825,7 +2847,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     }
   }
   for (const it of items) {
-    if (it.caption === undefined || used.has(it.caption)) continue;
+    // (not a hidden note or +: these formats can't hide text, so it would show)
+    if (it.caption === undefined || it.hidden || used.has(it.caption)) continue;
     const c = doc.captions.get(it.caption)!;
     const cx = (it.box.x1 + it.box.x2) / 2 / L, cy = -(it.box.y1 + it.box.y2) / 2 / L;
     if (it.plus) scene.pluses.push({ x: cx, y: cy });
@@ -2911,7 +2934,7 @@ function ctabOf(mols: FMol[]): [MAtom[], MBond[], CtabExtra] {
     const sums = bondSums(m.bonds);
     for (const [i, a] of m.atoms.entries()) {
       const z = a.label ? undefined : elementNumber(a.sym);
-      const rg = z === undefined ? /^R(\d+)$/.exec(a.sym) : null;
+      const rg = z === undefined ? numberedRGroup(a.sym) : null;
       const sym = z !== undefined ? a.sym : rg ? 'R#' : '*';
       // (hydrogens the drawing states, as the atom's valence: V2000 vvv, V3000 VAL=)
       const val = a.hCount !== undefined && z !== undefined ? a.hCount + Math.round(sums.get(i) ?? 0) : undefined;
@@ -3112,7 +3135,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
   const rAtom = groups.map(() => aid(extra++));
   const atomXml = (a: FAtom, i: number, ind: string, attach = '') => {
     const z = a.label ? undefined : elementNumber(a.sym);
-    const r = /^R(\d+)$/.exec(a.sym);
+    const r = numberedRGroup(a.sym);
     const el = z !== undefined ? a.sym : r || a.sym === 'R' ? 'R' : mrv ? 'R' : 'Du';
     // (a label kept as an alias: Marvin's mrvAlias; in CML the atom's label)
     const label = z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && !mrv ? `<label value="${att(a.sym)}"/>` : '';
@@ -3292,7 +3315,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
       type: 'molecule',
       atoms: m.atoms.map((a, i) => {
         const z = a.label ? undefined : elementNumber(a.sym);
-        const r = /^R(\d+)$/.exec(a.sym);
+        const r = numberedRGroup(a.sym);
         if (r && !a.charge && !a.iso && !a.rad && !a.map && !a.enh) return { type: 'rg-label', location: [+fx(a.x), +fx(a.y), 0], $refs: [`rg-${r[1]}`] };
         if (r) rLabels++;
         return {
@@ -3340,10 +3363,10 @@ export function writeChemDoodleJson(doc: Doc): WrittenChem & { leftOut: number }
       let byAtom: Map<number, number[]> | null = null;
       const ringIndex = (x: FMol) => (byAtom ??= bondsByAtom(x.bonds));
       return {
-      // (h: hydrogens the drawing states, ChemDoodle's implicit hydrogen count override)
-      a: m.atoms.map((a) => ({ x: +fx(a.x, 3), y: +fx(a.y, 3), ...(a.sym !== 'C' ? { l: a.sym } : {}), ...(a.charge ? { c: a.charge } : {}), ...(a.iso ? { m: a.iso } : {}), ...(a.rad === 2 ? { r: 1 } : a.rad ? { r: 2 } : {}), ...(a.hCount !== undefined ? { h: a.hCount } : {}) })),
-      // (a crossed double bond in a ring of up to seven atoms is cis: written plain, as in ctabOf)
-      b: m.bonds.map((b, k) => ({ b: b.a, e: b.b, ...(b.dative ? { o: 0 } : b.order !== 1 ? { o: b.order } : {}), ...(b.stereo && !(b.stereo === 'wavy' && b.order === 2 && inSmallRing(m, k, ringIndex(m))) ? { s: b.stereo === 'wedge' ? 'protruding' : b.stereo === 'hash' ? 'recessed' : 'ambiguous' } : {}) })),
+        // (h: hydrogens the drawing states, ChemDoodle's implicit hydrogen count override)
+        a: m.atoms.map((a) => ({ x: +fx(a.x, 3), y: +fx(a.y, 3), ...(a.sym !== 'C' ? { l: a.sym } : {}), ...(a.charge ? { c: a.charge } : {}), ...(a.iso ? { m: a.iso } : {}), ...(a.rad === 2 ? { r: 1 } : a.rad ? { r: 2 } : {}), ...(a.hCount !== undefined ? { h: a.hCount } : {}) })),
+        // (a crossed double bond in a ring of up to seven atoms is cis: written plain, as in ctabOf)
+        b: m.bonds.map((b, k) => ({ b: b.a, e: b.b, ...(b.dative ? { o: 0 } : b.order !== 1 ? { o: b.order } : {}), ...(b.stereo && !(b.stereo === 'wavy' && b.order === 2 && inSmallRing(m, k, ringIndex(m))) ? { s: b.stereo === 'wedge' ? 'protruding' : b.stereo === 'hash' ? 'recessed' : 'ambiguous' } : {}) })),
       };
     }),
     ...(scene.arrows.length ? { s: scene.arrows.map((r) => ({ t: 'Line', x1: +fx(r.x1, 3), y1: +fx(r.y1, 3), x2: +fx(r.x2, 3), y2: +fx(r.y2, 3), a: r.kind === 'retro' ? 'retrosynthetic' : r.kind === 'equilibrium' ? 'equilibrium' : r.kind === 'resonance' ? 'resonance' : 'synthetic' })) } : {}),

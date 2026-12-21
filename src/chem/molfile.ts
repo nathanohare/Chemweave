@@ -146,6 +146,15 @@ export interface MolfileOptions {
 /** Stands in for R groups when working out R/S: oganesson, heavier than any atom in a real drawing. */
 const GENERIC_STAND_IN = 'Og';
 
+/**
+ * An R group label a file's number field can hold and give back the same (R1, R12): R0 and R01 are
+ * labels of their own, which 0 (no R group, in M  RGP) or 1 would turn into R or R1, so they are
+ * kept as aliases.
+ */
+export function numberedRGroup(label: string): RegExpExecArray | null {
+  return /^R([1-9]\d{0,8})$/.exec(label);
+}
+
 /** A molfile atom: an element symbol (or R#, *, or a label kept as an alias), position in bond lengths. */
 export interface MAtom {
   sym: string; x: number; y: number; charge: number; iso: number; rad?: number; map?: number; alias?: string;
@@ -999,7 +1008,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (ends.includes(m) && x.label && !x.charge && labelHydrogens(x.label, x.z) === 1 && all(m).length === 1) return true;
       // (or such an end drawn plain on a 1½ bond, its one hydrogen the rule's: an NH typed there is
       // kept as the plain N, as the label box does for an N whose hydrogens the rule gives)
-      if (ends.includes(m) && (!x.label || x.label === SYMBOLS[x.z]) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
+      // (not a file's N stated to have no hydrogen, which is kept as the label N: only one whose
+      // file gave no count has the rule's)
+      if (ends.includes(m) && (!x.label || (x.label === SYMBOLS[x.z] && x.fileLabel && x.hByRule)) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
       return (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2;
     };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
@@ -1263,7 +1274,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const stated = !a.label && !hapticValence.has(id) ? unlabelledStatedValence(doc, id, a, dative, kekule, charged.get(id) ?? 0) : undefined;
       const iso = opts.attachKinds && a.attach ? attachCode(a.attach, a.attachNum) : a.isotope;
       // an R group numbered as drawn (R1) is an R# atom with its number (BIOVIA CTfile: M  RGP, RGROUPS=)
-      const rg = files && dummyLabel ? /^R(\d+)$/.exec(a.label!) : null;
+      const rg = files && dummyLabel ? numberedRGroup(a.label!) : null;
       // (an unlabelled lead, aluminum, magnesium, gallium or indium with bonds, typed, picked from the
       // periodic table or read from a file, shows no hydrogen: written with its bonds as its valence, as
       // a bare label is (shownValence), so a reader adds none, Me3Pb not Me3PbH; outside review of PR #1232)

@@ -686,7 +686,7 @@ export function restoreSheet(
       // M  END is its last line, with no data lines after it)
       const mb = x.source?.molblock;
       const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
-      const end = lines.findIndex((l) => l.startsWith('M  END'));
+      const end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
       const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
       const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
       s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });

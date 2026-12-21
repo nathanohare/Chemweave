@@ -10,15 +10,15 @@ import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
-import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
+import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
+import { labelBonds, labelSpec, layoutLabel, labelDir, atomLabelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
-import { withoutCdxOnly } from './cdx';
+import { renameObjectRefs, withoutCdxOnly } from './cdx';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
@@ -794,6 +794,20 @@ class CdxmlWriter {
     return false;
   }
 
+  /**
+   * Each structure's first bond and first graphic, which its atoms are written before: looked up once.
+   * (All the atoms are written before any bond, and writing them adds or moves only atoms.)
+   */
+  private firstAfterAtoms = new Map<Element, { b?: Element; graphic?: Element }>();
+  private afterAtoms(target: Element): { b?: Element; graphic?: Element } {
+    let at = this.firstAfterAtoms.get(target);
+    if (!at) {
+      const all = kids(target);
+      this.firstAfterAtoms.set(target, at = { b: all.find((e) => e.nodeName === 'b'), graphic: all.find((e) => e.nodeName === 'graphic') });
+    }
+    return at;
+  }
+
   /** Returns true when the atom's element was written or changed. */
   private writeAtom(a: Atom): boolean {
     const target = this.fragOfAtom.get(a.id)!;
@@ -801,13 +815,14 @@ class CdxmlWriter {
     const o = this.orig<Atom>('a', a.id);
     if (!e || !o) {
       const n = this.buildNode(a, target);
-      target.insertBefore(n, this.child(target, 'b') ?? this.child(target, 'graphic'));
+      const at = this.afterAtoms(target);
+      target.insertBefore(n, at.b ?? at.graphic ?? null);
       this.changed = true;
       return true;
     }
     let wrote = false;
     if (e.parentElement !== target) {
-      target.insertBefore(e, this.child(target, 'b'));
+      target.insertBefore(e, this.afterAtoms(target).b ?? null);
       wrote = true;
     }
     if (this.untouched(a) && !a.showStereo && !a.stereoLabel) {
@@ -1278,7 +1293,8 @@ class CdxmlWriter {
     if (a.cdxInner?.type === 'Unspecified' && a.cdxInner.label === label) { n.setAttribute('NodeType', 'Unspecified'); n.removeAttribute('Element'); return; }
     if (this.keptInner(n, a)) return;
     const toks = tokenize(label);
-    if (isGenericLabel(label) || (toks.length === 1 && toks[0].kind === 'generic')) {
+    // (a contracted label is written as its own group, whatever its name means elsewhere)
+    if (!a.group && (isGenericLabel(label) || (toks.length === 1 && toks[0].kind === 'generic'))) {
       n.setAttribute('NodeType', 'GenericNickname');
       n.setAttribute('GenericNickname', label);
       return;
@@ -1286,12 +1302,12 @@ class CdxmlWriter {
     const donations = headDonations(this.doc, a);
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
       .filter((b) => !outsideValence(b) && !donations.has(b.id)).map((b) => b.order));
-    const g = labelGraph(label, ext);
+    const g = atomLabelGraph(a, ext);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
     // as one atom, the line would be an ordinary bond, an NH3 with four bonds)
-    const heavy = g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size;
+    const heavy = !a.group && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size;
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1384,12 +1400,7 @@ class CdxmlWriter {
     if (points !== Math.max(1, this.doc.neighbors(a.id).length) && points !== this.doc.neighbors(a.id).length) return false;
     const fresh = new Map<string, string>();
     for (const e of all) { const id = e.getAttribute('id'); if (id) { const v = this.id(); fresh.set(id, v); e.setAttribute('id', v); } }
-    for (const e of all) {
-      for (const name of ['B', 'E', 'Attachments', 'BondCircularOrdering', 'SupersededBy']) {
-        const v = e.getAttribute(name);
-        if (v !== null) e.setAttribute(name, v.trim().split(/\s+/).map((x) => fresh.get(x) ?? x).join(' '));
-      }
-    }
+    for (const e of all) renameObjectRefs(e, fresh);
     // (the fragment moves with its atom)
     if (k.x !== undefined && k.y !== undefined && (Math.abs(a.x - k.x) > 0.005 || Math.abs(a.y - k.y) > 0.005)) shift(f, a.x - k.x, a.y - k.y);
     n.removeAttribute('Element');
@@ -3082,9 +3093,7 @@ class CdxmlWriter {
     const worked = (r: Arrow): StepRoles => {
       if (!linked) {
         items ??= schemeItems(doc, plainMeasure(doc), { keepHidden: true });
-        const all = [...doc.arrows.values()].filter((a) => isStepArrow(doc, a)).map((a) => ({ arrow: a, roles: rolesOf(a, items!, doc.style.bondLength, doc) }));
-        linkRows(all, items, doc.style.bondLength);
-        linked = new Map(all.map((x) => [x.arrow.id, x.roles]));
+        linked = new Map(arrowRoles(doc, items, { keepHidden: true }).map((x) => [x.arrow.id, x.roles]));
       }
       return linked.get(r.id) ?? interpretArrow(r, items!, doc.style.bondLength);
     };
@@ -3116,7 +3125,7 @@ class CdxmlWriter {
       // (only for one added to what the file's step names, so a file's step is never rewritten otherwise)
       const grew = (st: StepRoles) => {
         items ??= schemeItems(doc, plainMeasure(doc), { keepHidden: true });
-        const now = rolesOf(r, items, doc.style.bondLength, doc);
+        const now = rolesOf(r, itemsFor(doc, r, items), doc.style.bondLength, doc);
         const had = new Set([...st.reactants, ...st.products]), has = new Set([...now.reactants, ...now.products]);
         return [...had].every((x) => has.has(x)) && [...has].some((x) => !had.has(x));
       };

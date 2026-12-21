@@ -8,6 +8,7 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { atomCharge } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
@@ -480,7 +481,7 @@ export type CaptionReading =
 
 /** Whether a text box is one that may hold a species: one line, not a placeholder, not tied to a structure. */
 function mayHold(c: Caption): boolean {
-  return !c.ph && !c.attach && !c.hidden && c.runs.length > 0 && !(c.paras && c.paras.length > 1);
+  return !c.ph && !c.attach && !isHidden(c) && c.runs.length > 0 && !(c.paras && c.paras.length > 1);
 }
 
 interface Memo {

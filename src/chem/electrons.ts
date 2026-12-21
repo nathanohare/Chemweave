@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
-import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
@@ -228,6 +228,24 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
   }
   return { z, ligands, orders };
 }
+
+/**
+ * A label with its metal written last (Cl2Pd, Br2Ni, (Ph3P)2Pd, MePd), read as metalLabelParts reads
+ * it metal first, or null. Only where what comes before splits into whole ligands either way round:
+ * halogens, H, abbreviations and groups in brackets. Ph3PAu and MeOPd, written from the far end of
+ * the ligand in, would come apart (P and Ph, Me and O), so they aren't read.
+ */
+function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
+  const text = metalFormula(label.trim());
+  if (NICKNAMES[label] || leadingMetal(text) !== null) return null;
+  const last = /^(.+?)([A-Z][a-z]?)$/.exec(text);
+  if (!last || !isMetal(elementNumber(last[2]) ?? 0) || GROUP_LIKE.has(last[2])) return null;
+  const parts = metalLabelParts(last[2] + last[1]);
+  const bracketed = new Set([...last[1].matchAll(/\(([^()]+)\)/g)].map((m) => m[1]));
+  const whole = (name: string) => WHOLE_LIGANDS.has(name) || bracketed.has(name) || !!NICKNAMES[name];
+  return parts && isMetal(parts.z) && parts.ligands.length && parts.ligands.every(whole) ? parts : null;
+}
+const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
 const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se']);
@@ -514,7 +532,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (only a label that starts with a metal: ClPd or ClAlEt2 is the metal written last, below, not a
       // chlorine with a Pd or Al ligand; outside review of PR #1318)
       const read = metalLabelParts(a.label);
-      const parts = read && isMetal(read.z) ? read : null;
+      const parts = read && isMetal(read.z) ? read : metalLastParts(a.label);
       if (parts) z = parts.z;
       else {
         // a label that can't be read for its ligands but starts with a metal ([Pd], Pd-X) is counted
