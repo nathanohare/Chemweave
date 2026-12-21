@@ -17,6 +17,8 @@ const BLOCKS = new Set(['P', 'DIV', 'LI', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H
 const CELLS = new Set(['TD', 'TH']);
 /** Elements that start on a line of their own (or a cell of their own): white space beside one is only the markup's. */
 const APART = new Set([...BLOCKS, ...CELLS, 'UL', 'OL', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'BR', 'HR', 'BLOCKQUOTE', 'PRE']);
+/** Elements whose text is never pasted: styles, scripts, the page's head and title, and an SVG's description, metadata and definitions. */
+const NOT_TEXT = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'DESC', 'METADATA', 'DEFS']);
 
 /** What pasted HTML holds, in order: words in a look, line breaks, cell breaks, and SI links. */
 type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; cell?: true } | { k: 'ref'; ref: string; cls: string; label: string; look: Look };
@@ -43,8 +45,9 @@ function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = (
       return;
     }
     if (!(node instanceof Element)) return;
-    const tag = node.tagName;
-    if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'HEAD' || tag === 'TITLE') return;
+    // (upper case: an SVG's <style> and <title> keep their tag names in lower case; an SVG's <desc>, <metadata> and <defs> are not shown either)
+    const tag = node.tagName.toUpperCase();
+    if (NOT_TEXT.has(tag)) return;
     if (tag === 'BR') { out.push({ k: 'br' }); return; }
     // (with `cells`, a tab as Word writes one: the spaces inside it are only for programs that don't know it, as in Document's paste)
     const tabs = cells ? /mso-tab-count\s*:\s*(\d+)/i.exec(node.getAttribute('style') ?? '') : null;

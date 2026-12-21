@@ -11,13 +11,14 @@
 // of the file ("layout"), as the ribbon's Spectrum tab says. The order the files print in is kept
 // in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
 
-import type { Json, SiCompound, SiProject, SiSection } from '../si/project';
+import { valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
 import type { Contents } from '../model';
 import {
   attachmentDir, captionText, clean, effective, headerParts, HEADER_PT, idSizeOf, POSITION_KEYS, SCALE_RANGE, sectionDefaults, shownSize, slotSize,
   spectrumItems, structureBoxAt, structureBoxSize, structureSize, BOX_PAD, DEFAULTS, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, type Crop, type InkMap, type SpectrumLayout,
 } from '../si/spectra';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { structurePicture } from '../si/compile-doc';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
 import { dragPress } from './drag-press';
@@ -116,7 +117,8 @@ export class SiSpectraPage {
   private list = el('div', 'si-spectra-list');
   private stage = el('div', 'si-spectra-stage');
   private settings = el('div', 'si-spectra-settings');
-  private structure: { svg: string; own: { w: number; h: number } | null } | null = null;
+  /** The compound's structure as the box shows it: its drawing's SVG, or its picture's data URL (a picture-only compound). */
+  private structure: { svg?: string; src?: string; own: { w: number; h: number } | null } | null = null;
 
   constructor(private host: SiSpectraHost) {
     const c = host.compound;
@@ -198,6 +200,14 @@ export class SiSpectraPage {
     const contents = mol ? this.host.contentsOf(mol) : null;
     const svg = mol ? this.host.pictureOf(mol) : null;
     this.structure = svg ? { svg, own: contents ? this.host.sizeOf(contents) : null } : null;
+    // (a compound with only a picture for its structure: that picture, at the size Compile prints it; a PDF's is not shown here yet)
+    const st = valuesOf(c).structure;
+    const file = svg || !st || typeof st !== 'object' ? '' : String((st as Json).image_override ?? '');
+    if (file && !/\.pdf$/i.test(file)) {
+      const bytes = await this.p.folder.readBytes(`${c.folder}/${file}`).catch(() => null);
+      const pic = bytes ? structurePicture(file, bytes) : null;
+      if (pic) this.structure = { src: pic.src, own: { w: pic.w, h: pic.h } };
+    }
     this.render();
   }
 
@@ -469,7 +479,8 @@ export class SiSpectraPage {
     box.title = 'Drag to move the structure, ID, and caption together (sets Place to Manual); Alt-drag the ID to move it independently; drag a corner to resize';
     const pic = el('div', 'si-spectra-struct');
     Object.assign(pic.style, { left: `${(g.box.w - g.size.w) / 2 * k}px`, top: `${BOX_PAD * k}px`, width: `${g.size.w * k}px`, height: `${g.size.h * k}px` });
-    if (this.structure) pic.innerHTML = this.structure.svg.replace(/<svg([^>]*?)\swidth="[^"]*"/, '<svg$1').replace(/<svg([^>]*?)\sheight="[^"]*"/, '<svg$1').replace('<svg', '<svg width="100%" height="100%"');
+    if (this.structure?.src) { const img = document.createElement('img'); Object.assign(img, { src: this.structure.src, alt: `Structure ${g.id}` }); Object.assign(img.style, { width: '100%', height: '100%' }); pic.append(img); }
+    else if (this.structure?.svg) pic.innerHTML = this.structure.svg.replace(/<svg([^>]*?)\swidth="[^"]*"/, '<svg$1').replace(/<svg([^>]*?)\sheight="[^"]*"/, '<svg$1').replace('<svg', '<svg width="100%" height="100%"');
     else pic.append(el('span', 'muted', 'No structure'));
     const label = el('div', 'si-spectra-label');
     const dx = eff.label_dx ?? 0, dy = eff.label_dy ?? 0;

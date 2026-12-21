@@ -64,7 +64,8 @@ describe('F020: a pasted reaction stays selected whole', () => {
   it('its arrow and + signs stay selected with its structures before it is kept on the page', () => {
     const b = body('pasteReaction', 'async function pasteReaction(');
     expect(b).not.toContain('selectNewAtoms(made)');
-    expect(b).toMatch(/selectPastedReaction\(made, caps, arrows, brackets\);(\s*\/\/[^\n]*)*\s*\n\s*(const room = )?await keepPasteInsideTold\(\)/);
+    // (comments between the two calls are allowed: taken out first, so the pattern has one \s* run)
+    expect(b.replace(/\/\/[^\n]*/g, '')).toMatch(/selectPastedReaction\(made, caps, arrows, brackets\);\s*(?:const room = )?await keepPasteInsideTold\(\)/);
     const sel = body('selectPastedReaction');
     expect(sel).toMatch(/captions: new Set\(captions\.filter/);
     expect(sel).toMatch(/arrows: new Set\(arrows\.filter/);
@@ -109,8 +110,8 @@ describe('F025, F026: Batch Convert', () => {
   it('into a folder, never writes over a file already there', () => {
     expect(b).toContain('const taken = (name: string) => pathExists(inFolder(name));');
     // (each file is named and written as it is made, so a big batch is never all in memory: review of 2026-11-30)
-    expect(b).toContain('const name = await freeBatchName(it.name, format, used, taken);');
-    expect(b).toContain("await freeBatchName('converted', 'smi', used, taken)");
+    expect(b).toContain('const name = await freeBatchName(it.name, format, used, taken, folder);');
+    expect(b).toContain("await freeBatchName('converted', 'smi', used, taken, folder)");
     expect(b).not.toContain('`${folder}/converted.smi`');
   });
 });

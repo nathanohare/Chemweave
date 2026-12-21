@@ -42,7 +42,8 @@ export function fillXml(bg: Background, w: number, h: number, blip: BlipIds | nu
       const head = `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${blip.id}">${alpha}${ext}</a:blip>`;
       if (bg.fit === 'tile') {
         const t = { sx: 1, sy: 1, tx: 0, ty: 0, align: 'tl' as TileAlign, mirror: 'none' as TileMirror, ...bg.tile };
-        return `${head}<a:srcRect/><a:tile tx="${emu(t.tx)}" ty="${emu(t.ty)}" sx="${pc(t.sx)}" sy="${pc(t.sy)}" flip="${t.mirror}" algn="${t.align}"/></a:blipFill>`;
+        // (a tile's crop, kept as PowerPoint had it)
+        return `${head}${sidesXml('srcRect', bg.crop ?? { l: 0, t: 0, r: 0, b: 0 })}<a:tile tx="${emu(t.tx)}" ty="${emu(t.ty)}" sx="${pc(t.sx)}" sy="${pc(t.sy)}" flip="${t.mirror}" algn="${t.align}"/></a:blipFill>`;
       }
       const { crop, offsets } = pictureFrame(bg, w, h);
       return `${head}${sidesXml('srcRect', crop)}<a:stretch>${sidesXml('fillRect', offsets)}</a:stretch></a:blipFill>`;
@@ -136,8 +137,11 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
         if (tile) {
           const flip = tile.getAttribute('flip') ?? 'none';
           const algn = tile.getAttribute('algn') ?? 'tl';
+          // (a tiled picture's crop is kept for the next save, and said: the slide here shows the whole picture tiled)
+          const cut = pic.crop && !isZero(pic.crop) ? pic.crop : null;
+          if (cut) x.warn('A tiled background picture that is cropped shows uncropped here; the crop is kept when the file is saved.');
           return {
-            kind: 'picture', src: pic.src, px: pic.px, fit: 'tile', ...transparency,
+            kind: 'picture', src: pic.src, px: pic.px, fit: 'tile', ...transparency, ...(cut ? { crop: cut } : {}),
             tile: {
               // (a scale of 0 or below, from a damaged file, is taken as 100%)
               sx: positive(dmlFraction(tile.getAttribute('sx'), 1)), sy: positive(dmlFraction(tile.getAttribute('sy'), 1)),
@@ -324,9 +328,9 @@ export function slideSettingsPrint(sld: Element, transition: (sld: Element) => {
     bits.push(fill ? JSON.stringify(fill) : 'bg');
   } else if (ref) bits.push(`ref:${ref.getAttribute('idx') ?? ''}:${colorOf(ref) ?? ''}`);
   const t = transition(sld);
-  if (t && (t.kind !== 'none' || t.advanceAfter)) {
+  if (t && (t.kind !== 'none' || t.advanceAfter !== undefined)) {
     const dir = t.kind === 'push' || t.kind === 'wipe' || t.kind === 'cover' ? t.dir ?? 'left' : '';
-    bits.push(`${t.kind}:${dir}:${Math.round(t.dur * 1000)}:${t.advanceAfter ? Math.round(t.advanceAfter * 1000) : ''}`);
+    bits.push(`${t.kind}:${dir}:${Math.round(t.dur * 1000)}:${t.advanceAfter !== undefined ? Math.round(t.advanceAfter * 1000) : ''}`);
   }
   // and the transition as written: its kind and options as PowerPoint names them (a kind read here
   // as Fade is still another kind), On Mouse Click, and its sound (by the sound's bytes)

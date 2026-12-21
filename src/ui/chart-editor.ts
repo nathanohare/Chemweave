@@ -8,12 +8,12 @@
 // × closes it.
 
 import { radioGroup } from './radio-keys';
-import { SheetView } from './sheet-view';
+import { SheetView, MAX_BLOCK_CELLS } from './sheet-view';
 import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
-import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData, nameIsRef, mapChartRefs } from '../sheet/chart';
+import { Chart, ChartKind, CHART_NAMES, boundedChartFromRange, sameChartData, nameIsRef, mapChartRefs } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, trimmedCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parsePasted } from '../sheet/csv';
 import { parseRange, type Range } from '../sheet/refs';
@@ -80,12 +80,22 @@ const sameLine = (a: string | undefined, b: string | undefined): boolean => {
  * follows rows and columns inserted or deleted, ChartPane.load, so that column is where it is now).
  */
 export function rechart(c: Chart, s: Sheet, r: Range): Chart {
-  const fresh = chartFromRange(s, r, c.kind);
+  // (bounded as Insert's chart is: one far-off cell, ZZ100000 say, would otherwise make a series of every empty
+  // column; a block still too large keeps the chart as it was; outside review of #1304)
+  const fresh = boundedChartFromRange(s, r, c.kind);
+  if (!fresh) return c;
+  // (each series' own settings, error bars and fitted lines, go with the column its values come from, as a typed
+  // name does: by place in the list, a bubble chart's columns taken in pairs would give them to another measurement;
+  // a chart whose values aren't each one column keeps them by place)
+  const byColumn = c.series.every((o) => { const b = refBlock(o.y); return !!b && b.c1 === b.c2; });
   return {
     ...c,
     series: fresh.series.map((f, i) => {
       const was = c.series.find((o) => typedName(o) && sameLine(o.y, f.y));
-      return { ...withoutNameText(c.series[i]), ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
+      const mine = byColumn ? c.series.find((o) => sameLine(o.y, f.y)) : c.series[i];
+      // (a bubble size the block no longer gives goes: kept, the bubbles would stay on the old cells, not follow the table)
+      const { size: _size, ...own } = withoutNameText(mine);
+      return { ...own, ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
     }),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
@@ -95,7 +105,9 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
 function chartsWhole(c: Chart, s: Sheet): boolean {
   // (a fitted line is a setting of the series, not which cells it charts: a chart with one still
   // takes new rows; chartFromRange makes none)
-  return sameChartData(c, chartFromRange(s, usedBlock(s), c.kind), () => '');
+  // (bounded as rechart is: a block too large to chart is not charted whole)
+  const all = boundedChartFromRange(s, usedBlock(s), c.kind);
+  return !!all && sameChartData(c, all, () => '');
 }
 
 /** What a box charts and how, leaving out its size (which the page owns: dragging the chart's corners). */
@@ -414,6 +426,7 @@ class ChartPane {
     this.view = view;
     const charts = new SheetCharts({ view, edit: (label, fn) => wb.edit(label, () => fn(sheet)), flash: this.flash });
     charts.ownData = true;
+    charts.kindHook = (_k, apply) => this.kindChange(apply);
     charts.target = {
       get: () => this.chart,
       set: (c) => { this.chart = c; this.whole = chartsWhole(c, sheet); this.changed(); },
@@ -537,10 +550,15 @@ class ChartPane {
     if (dropped) this.flash('The chart was changed on the page (by Undo, say), so the pane shows it as it is there now; its own last change was not made.', 6000);
   }
 
+  /** The pane's type buttons, and the settings' Type list and menu (SheetCharts.kindHook): one way, so both chart the same. */
   private setKind(k: ChartKind): void {
-    if (!this.charts || !this.sheet) return;
+    this.charts?.setKind(k);
+  }
+
+  private kindChange(apply: () => void): void {
+    if (!this.sheet) return;
     const was = this.whole;
-    this.charts.setKind(k);
+    apply();
     // a chart of all the data takes it as the new kind takes a table (a bubble chart's columns in pairs, a histogram's one column)
     if (was && this.chart) { this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet)); this.whole = chartsWhole(this.chart, this.sheet); this.changed(); }
   }
@@ -633,6 +651,8 @@ class ChartPane {
     const k = e.key.toLowerCase();
     if (k === 'c' || k === 'x') {
       const R = paneCopyRange(sheet, view.sel.range);
+      // (a selection that is mostly empty can still span millions of cells: as the sheet's own Copy, too many is said, not looped over)
+      if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > MAX_BLOCK_CELLS) { this.flash(`That is too many cells to ${k === 'x' ? 'cut' : 'copy'} at once.`); return true; }
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];
@@ -641,8 +661,15 @@ class ChartPane {
       }
       // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
       const text = rows.length ? rows.join('\n') + '\n' : '';
-      void navigator.clipboard?.writeText(text).catch(() => {});
-      if (k === 'x') wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
+      const written = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard'));
+      // (Cut empties the cells only once their text is on the clipboard: if it can't be put there, nothing is lost;
+      // nor if the cells were changed meanwhile, a paste or a typed value that was never copied)
+      const edits = wb.edits;
+      written.then(() => {
+        if (k !== 'x' || this.wb !== wb || this.sheet !== sheet) return;
+        if (wb.edits !== edits) { this.flash('The cells were changed while they were put on the clipboard, so they were not cut.', 5000); return; }
+        wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
+      }, () => this.flash(k === 'x' ? 'The cells could not be put on the clipboard, so they were not cut.' : 'The cells could not be put on the clipboard.', 5000));
       return true;
     }
     // (Paste: the paste event brings the text; reading the clipboard straight may be refused)

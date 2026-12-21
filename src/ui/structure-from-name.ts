@@ -7,6 +7,7 @@
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { ask } from './ask';
+import { typedChemistryText } from '../chem/text-molfile';
 
 /** The app's name reader: a structure for a name, SMILES or CAS RN, with the reader's notes, or why it couldn't be read. */
 export type ToStructure = (text: string, style: DocStyle) => Promise<{ contents: Contents; notes: string[] } | { error: string }>;
@@ -29,11 +30,11 @@ export async function askStructureFromName(o: {
   closed?: () => boolean;
   ms?: number;
 }): Promise<{ contents: Contents; notes: string[] } | null> {
-  const got = await ask(STRUCTURE_FROM_NAME, [{ name: 'text', label: 'Name, SMILES, or CAS RN', value: '' }], {
-    ok: o.ok, note: `A systematic or common name (ethyl acetate, 4-bromoanisole), a SMILES string, or a CAS Registry Number (50-78-2). ${o.where}`,
+  const got = await ask(STRUCTURE_FROM_NAME, [{ name: 'text', label: 'Name, SMILES, CAS RN, or molfile', value: '', type: 'textarea', growRows: true, enterSubmits: true }], {
+    ok: o.ok, note: `Enter a systematic or common name, a SMILES string, or a CAS Registry Number, or paste a molfile. ${o.where}`,
   });
   if (o.closed && !o.closed()) return null;
-  const text = got?.text.trim();
+  const text = typedChemistryText(got?.text ?? '');
   if (!text) return null;
   const r = await o.toStructure(text, o.style);
   if ('error' in r) { o.flash(r.error, o.ms ?? 8000); return null; }

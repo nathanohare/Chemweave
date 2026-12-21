@@ -198,7 +198,11 @@ export class DocIndexUI {
   async markEntry(): Promise<void> {
     const f = this.host.file();
     if (!f) return;
-    if (f.box) { this.host.flash('Index entries are marked in the document\'s own text (not in text boxes, table cells or notes). Click outside first.'); return; }
+    if (f.box) {
+      if (await this.removeCellMarks(f, 'xe')) return;
+      this.host.flash('Index entries are marked in the document\'s own text (not in text boxes, table cells or notes). Click outside first.');
+      return;
+    }
     const { text, para } = this.selection(f);
     const here = f.t.paras[para]?.xe ?? [];
     const got = await ask('Mark Index Entry', [
@@ -230,6 +234,36 @@ export class DocIndexUI {
     f.ed.update(out.t, 'Mark Index Entry');
     const indexed = Object.values(f.t.objects).some((o) => o.kind === 'index');
     this.host.flash(`Marked ${out.count === 1 ? 'here' : `in ${out.count} paragraphs`}.${indexed ? '' : ' Insert the index with References ▸ Insert Index.'}`, 6000);
+  }
+
+  /**
+   * Mark Entry or Mark Citation in a table cell whose paragraph has index entries or citations (from a Word or RTF file, or a table
+   * made from marked text): they are listed, and can be removed, in one step of Undo. New ones are marked in the document's own text.
+   * False when the caret is not in such a cell.
+   */
+  private async removeCellMarks(f: DocFile, kind: 'xe' | 'ta'): Promise<boolean> {
+    const box = f.box;
+    if (!box?.cell) return false;
+    const ed = box.ed;
+    const para = paraAt(ed.text, ed.start);
+    const ps = ed.t.paras[para];
+    const names = kind === 'xe' ? (ps?.xe ?? []).map((x) => (x.sub ? `${x.main}: ${x.sub}` : x.main)) : (ps?.ta ?? []).map((x) => x.short);
+    if (!names.length) return false;
+    const what = kind === 'xe' ? 'Index Entries' : 'Citations';
+    const got = await ask(`Remove ${what}`, [
+      { name: 'remove', label: `Remove this paragraph's ${what.toLowerCase()}`, type: 'checkbox', value: 'true', help: `Marked here: ${names.join('; ')}` },
+    ], { ok: 'Remove', note: `New ${what.toLowerCase()} are marked in the document's own text, not in table cells.` });
+    this.host.focus();
+    if (!got || got.remove !== 'true' || f.box !== box) return true;
+    let t = ed.t as unknown as DocText;
+    if (kind === 'xe') for (const x of ps?.xe ?? []) t = unmark(t, para, { xe: x });
+    else for (const x of ps?.ta ?? []) t = unmark(t, para, { ta: x.short });
+    const before = ed.t;
+    ed.update({ ...ed.t, paras: t.paras }, `Remove ${what}`);
+    // (a protected document can refuse the change: it says so itself, and nothing was removed)
+    if (ed.t === before) return true;
+    this.host.flash(`${names.length} ${kind === 'xe' ? `index entr${names.length === 1 ? 'y' : 'ies'}` : `citation${names.length === 1 ? '' : 's'}`} removed from this paragraph.`);
+    return true;
   }
 
   /** The heading and the object's paragraph after the caret's, as Insert Table of Contents puts them; gives the object's paragraph. */
@@ -358,7 +392,11 @@ export class DocIndexUI {
   async markCitation(): Promise<void> {
     const f = this.host.file();
     if (!f) return;
-    if (f.box) { this.host.flash('Citations are marked in the document\'s own text (not in text boxes, table cells or notes). Click outside first.'); return; }
+    if (f.box) {
+      if (await this.removeCellMarks(f, 'ta')) return;
+      this.host.flash('Citations are marked in the document\'s own text (not in text boxes, table cells or notes). Click outside first.');
+      return;
+    }
     const { text, para } = this.selection(f);
     const known = authorities(f.t);
     const same = known.find((a) => a.short.toLowerCase() === text.toLowerCase() || a.long.toLowerCase() === text.toLowerCase());

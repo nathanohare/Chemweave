@@ -69,7 +69,8 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
     const n = Math.max(1, Math.floor(opts.cols ?? 1));
     for (let i = 0; i < cells.length; i += n) rows.push(cells.slice(i, i + n));
   } else {
-    rows = parts.slice(first, last + 1).map((runs, i) => cutRuns(runs, ch).map((cell) => ({ runs: cell, ps: paras[first + i] })));
+    // (a paragraph's index entries and citations go with its first cell)
+    rows = parts.slice(first, last + 1).map((runs, i) => cutRuns(runs, ch).map((cell, c) => ({ runs: cell, ps: c === 0 ? paras[first + i] : { ...paras[first + i], xe: undefined, ta: undefined } })));
   }
   const n = Math.max(1, opts.cols ?? 0, ...rows.map((r) => r.length));
   const width = Math.max(18 * n, opts.width);
@@ -81,6 +82,9 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
       if (!x) return { runs: [] };
       const cell: TableCell = { runs: x.runs };
       if (x.ps.align && x.ps.align !== 'left') cell.align = x.ps.align;
+      // (its paragraph's index entries and citations stay with its text: an index lists a cell's on the table's page)
+      const marks = withMarks({}, x.ps);
+      if (marks.xe || marks.ta) cell.paras = [marks];
       return cell;
     })),
     head: 0,
@@ -102,7 +106,8 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   // a table's paragraph has no spacing or indent of its own (as in Word)
   // (the bookmarks of the paragraphs it replaces go with it: links to them still find the table)
   const marks = [...new Set(paras.slice(first, last + 1).flatMap((p) => p.marks ?? []))];
-  const tp = cleanPara({ ...paras[first], ...(marks.length ? { marks } : {}), spaceBefore: 0, spaceAfter: 0, firstLine: 0, indent: undefined, list: undefined, level: undefined, style: undefined, align: undefined, pageBreak: undefined });
+  // (its index entries and citations went into the cells with its text)
+  const tp = cleanPara({ ...paras[first], ...(marks.length ? { marks } : {}), xe: undefined, ta: undefined, spaceBefore: 0, spaceAfter: 0, firstLine: 0, indent: undefined, list: undefined, level: undefined, style: undefined, align: undefined, pageBreak: undefined });
   const N = paraFromStyle(styleOf(t, {}), {});
   const out = [...paras.slice(0, first), tp, ...(atEnd ? [N] : []), ...paras.slice(last + 1)];
   // a section break inside the text taken in moves to the paragraph after the table, so the text
@@ -131,23 +136,38 @@ const cleanStyle = (s: rt.RunStyle): rt.RunStyle => {
   return rest;
 };
 
-/** A cell's text as paragraphs of runs (a table in it as its own text, each row a paragraph). */
-function cellParas(t: DocText, cell: TableCell, sep: Separator): TextRun[][] {
-  const out: TextRun[][] = [];
-  for (const para of splitParagraphs(cell.runs)) {
+/** A paragraph's index entries and marked citations (References ▸ Mark Entry, Mark Citation), which go with its text. */
+type Marks = Pick<ParaStyle, 'xe' | 'ta'>;
+
+/** `b`'s marks added to `a`'s. */
+function withMarks(a: Marks, b: Marks | undefined): Marks {
+  if (!b?.xe?.length && !b?.ta?.length) return a;
+  return { ...(a.xe || b.xe?.length ? { xe: [...(a.xe ?? []), ...(b.xe ?? [])] } : {}), ...(a.ta || b.ta?.length ? { ta: [...(a.ta ?? []), ...(b.ta ?? [])] } : {}) };
+}
+
+/** A cell's text as paragraphs of runs (a table in it as its own text, each row a paragraph), each with the marks its paragraph had. */
+function cellParas(t: DocText, cell: TableCell, sep: Separator): { runs: TextRun[]; marks: Marks }[] {
+  const out: { runs: TextRun[]; marks: Marks }[] = [];
+  splitParagraphs(cell.runs).forEach((para, k) => {
     const inner = para.length === 1 && para[0].obj !== undefined ? t.objects[para[0].obj] : undefined;
-    if (inner?.kind === 'table') out.push(...tableParas(t, inner.table, sep).map((p) => p.runs));
-    else out.push(para);
-  }
-  return out.length ? out : [[]];
+    const own = withMarks({}, cell.paras?.[k]);
+    if (inner?.kind === 'table') {
+      const lines = tableParas(t, inner.table, sep);
+      lines.forEach((l, i) => out.push({ runs: l.runs, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {} }));
+      if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], marks: own });
+    } else out.push({ runs: para, marks: own });
+  });
+  return out.length ? out : [{ runs: [], marks: {} }];
 }
 
 /** A table's text, each row a paragraph (or, with 'para', each cell's paragraphs), cells joined by the separator. */
-function tableParas(t: DocText, tab: TableData, sep: Separator): { runs: TextRun[]; align?: ParaStyle['align'] }[] {
+function tableParas(t: DocText, tab: TableData, sep: Separator): { runs: TextRun[]; align?: ParaStyle['align']; marks?: Marks }[] {
   const ch = sepChar(sep);
-  const out: { runs: TextRun[]; align?: ParaStyle['align'] }[] = [];
+  const out: { runs: TextRun[]; align?: ParaStyle['align']; marks?: Marks }[] = [];
   tab.rows.forEach((row, r) => {
     const line: TextRun[] = [];
+    // (a row's text is one paragraph: the marks of all its cells' paragraphs go on it, on the same page, as the index lists them)
+    let marks: Marks = {};
     let first = true;
     for (let c = 0; c < tab.cols.length; c++) {
       const o = coveringCell(tab, r, c);
@@ -157,7 +177,7 @@ function tableParas(t: DocText, tab: TableData, sep: Separator): { runs: TextRun
       const ps = cellParas(t, cell, sep);
       if (ch === '\n') {
         if (o.r !== r) continue;
-        for (const p of ps) out.push({ runs: p, align: cell.align });
+        for (const p of ps) out.push({ runs: p.runs, align: cell.align, marks: p.marks });
         continue;
       }
       // (a separator added between cells: the look of the text before it, not its marks)
@@ -165,10 +185,11 @@ function tableParas(t: DocText, tab: TableData, sep: Separator): { runs: TextRun
       first = false;
       ps.forEach((p, i) => {
         if (i > 0) line.push({ text: '\n' });
-        line.push(...p);
+        line.push(...p.runs);
+        marks = withMarks(marks, p.marks);
       });
     }
-    if (ch !== '\n') out.push({ runs: line });
+    if (ch !== '\n') out.push({ runs: line, marks });
   });
   return out;
 }
@@ -191,11 +212,13 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
     runs.push(...clean);
     // a paragraph break inside a cell's text makes more paragraphs
     const n = paraCount(rt.plainText(clean));
-    for (let k = 0; k < n; k++) ps.push(l.align && l.align !== 'left' ? { ...N, align: l.align } : N);
+    // (a cell's index entries and citations go with its text, on the first paragraph it makes)
+    for (let k = 0; k < n; k++) ps.push({ ...(l.align && l.align !== 'left' ? { ...N, align: l.align } : N), ...(k === 0 ? withMarks({}, l.marks) : {}) });
   });
   // what belongs to the place, not the table (a section or page starting there, bookmarks) stays with its first line
   const own = paras[p] ?? {};
-  if (ps.length) ps[0] = cleanPara({ ...ps[0], pageBreak: own.pageBreak, colBreak: own.colBreak, section: own.section, marks: own.marks });
+  // (and its own index entries and citations, with the first line's)
+  if (ps.length) ps[0] = cleanPara({ ...ps[0], ...withMarks(withMarks({}, own), ps[0]), pageBreak: own.pageBreak, colBreak: own.colBreak, section: own.section, marks: own.marks });
   const body = rt.normalizeRuns([...rt.sliceRuns(t.runs, 0, at), ...runs, ...rt.sliceRuns(t.runs, at + 1, text.length)]);
   const objects: Record<number, DocObject> = { ...t.objects };
   delete objects[id];

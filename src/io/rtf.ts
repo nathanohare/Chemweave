@@ -542,9 +542,10 @@ class RtfReader {
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
       // (a caption number with no result text: in the look round it)
       if (this.field.seq && !this.field.seq.placed) this.place(this.seqObject(this.field.seq, !!this.st.hidden), this.look());
-      // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its body paragraph, as docx-read keeps them
+      // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its paragraph, a cell's too (the index
+      // and table of authorities read the cells of a table on its paragraph's page), as docx-read keeps them
       const ins = this.field.inst.trim();
-      if (!this.note && (!this.ps.intbl || this.maybe) && /^(XE|TA)\b/i.test(ins)) {
+      if (!this.note && /^(XE|TA)\b/i.test(ins)) {
         const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null, ta = xe ? null : parseTa(ins);
         if (xe) this.xe.push(xe);
         if (ta) this.ta.push(ta);
@@ -730,7 +731,7 @@ class RtfReader {
   private cellParaStyle(): ParaStyle {
     const ps = this.paraStyle();
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
-    // (a paragraph that may be settled as the body's keeps its index and authority entries; one in a cell has them only from while it was in doubt)
+    // (and its index and authority entries)
     if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
     if (this.ta.length) { ps.ta = this.ta; this.ta = []; }
     return ps;
@@ -781,6 +782,11 @@ class RtfReader {
       this.wordCount.set(key, seen);
       // (an item that begins a list or a level begins the count again, even where it has the start the item before had: Restart Numbering)
       if (this.counter.clone().step(out).n !== want) { out.startAt = want; if (began) out.restart = true; }
+    } else if (lv && out.list === 'bullet' && !out.cont) {
+      // (a bulleted item of the list starts its deeper levels' counts again, as a numbered one does: Word restarts a level after any item
+      // above it, ECMA-376 Part 1, 17.9.10 lvlRestart, whatever that item shows)
+      const seen = this.wordCount.get(lv.restart ? `ls${ls}` : `list${lv.listId}`);
+      if (seen) seen.length = Math.min(seen.length, (out.level ?? 0) + 1);
     }
     this.counter.step(out);
   }
@@ -1821,7 +1827,15 @@ function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle)
   let runs = rt.normalizeRuns(c.runs);
   const text = rt.plainText(runs);
   if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-  const paras = [...c.paras.slice(0, paraCount(rt.plainText(runs)) - 1), last].map(({ style: _s, ...p }) => p);
+  const count = paraCount(rt.plainText(runs));
+  // (a cell ending in \par before \cell, as pandoc writes it: that \par's paragraph is the last one, its marks, index entries and citations kept)
+  const ended = text.endsWith('\n') ? c.paras[count - 1] : undefined;
+  const tail: ParaStyle = { ...last };
+  for (const k of ['marks', 'xe', 'ta'] as const) {
+    const got = [...(ended?.[k] ?? []), ...(last[k] ?? [])];
+    if (got.length) (tail as Record<string, unknown>)[k] = got;
+  }
+  const paras = [...c.paras.slice(0, count - 1), tail].map(({ style: _s, ...p }) => p);
   return { runs: runs.length ? runs : [{ text: '' }], ...(paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras } : {}) };
 }
 

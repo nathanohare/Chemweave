@@ -6,7 +6,7 @@
 // "@" offers the project's compounds to mention.
 
 import { startsAsCdxml } from '../io/cdxml-sniff';
-import { copyWasRefused } from '../io/clipboard';
+import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 import { popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
@@ -301,6 +301,17 @@ export class SiRichBox {
       }
       const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host)) : '';
       if (clean && hasFormatting(clean)) { document.execCommand('insertHTML', false, clean); return; }
+      // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, where the caret was, while the box still has the focus)
+      if (!raw && !html && pasteLacksText(e.clipboardData)) {
+        const sel = getSelection();
+        const at = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
+        void nativeText().catch(() => '').then((s) => {
+          if (!s || !el.contains(document.activeElement)) return;
+          if (at?.startContainer.isConnected) { const now = getSelection(); now?.removeAllRanges(); now?.addRange(at); }
+          document.execCommand('insertText', false, multiline ? s : s.replace(/\s*\n\s*/g, ' '));
+        });
+        return;
+      }
       document.execCommand('insertText', false, multiline ? plain : plain.replace(/\s*\n\s*/g, ' '));
     });
   }

@@ -23,7 +23,7 @@ import { defaultTabOf, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, O
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocEntries, tocLevelStyle, tocLines, tofEntries, type TocEntry } from './toc';
-import { EMPTY_INDEX, emptyToa, indexItems, listLines, toaItems, type ListItem } from './index-toa';
+import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedParas, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, authorColours, changesIn, goneInView, hasChanges, hasChangesAnywhere, showChanges, type ReviewView } from './revisions';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
@@ -468,7 +468,7 @@ export class DocLayouter {
   layout(t: DocText, only?: ShownParas): DocLayout {
     const hasToc = Object.values(t.objects).some((o) => o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa');
     // an index or table of authorities lists the pages of the paragraphs marked for it
-    const marked = Object.values(t.objects).some((o) => o.kind === 'index' || o.kind === 'toa') ? t.paras.flatMap((ps, p) => (ps?.xe || ps?.ta ? [p] : [])) : [];
+    const marked = Object.values(t.objects).some((o) => o.kind === 'index' || o.kind === 'toa') ? markedParas(t) : [];
     // fields that show page numbers (a bookmark's page, the page, the number of pages) settle the same way
     const paged = Object.values(t.objects).some((o) => o.kind === 'field' && needsPages(o));
     let lay = this.layoutOnce(t, only);

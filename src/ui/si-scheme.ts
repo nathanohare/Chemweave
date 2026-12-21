@@ -593,6 +593,8 @@ export function readSchemeLayout(v: Record<string, string>): Partial<SchemeLayou
     const x = v[key];
     if (x === undefined) continue;
     const def = SCHEME_DEFAULTS[key];
+    // (a number box left empty, or holding no number, keeps the value it had rather than becoming 0)
+    if (typeof def === 'number' && (!x.trim() || !Number.isFinite(Number(x)))) continue;
     out[key] = typeof def === 'boolean' ? x === 'true' : typeof def === 'number' ? Number(x) : x;
   }
   return out as Partial<SchemeLayout>;

@@ -41,11 +41,61 @@ function forgetOld(now: number): void {
 }
 const listeners: (() => void)[] = [];
 
+/** How many are waiting for pictures to load (onImageReady), to check that a view closed lets go of its own. */
+export const imageWaiters = (): number => listeners.length;
+
 /** Call `fn` whenever a picture finishes loading (to redraw). */
 export function onImageReady(fn: () => void): () => void {
   listeners.push(fn);
   return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
 }
+
+/** Tell every listener a picture is ready: a copy of the list, so one that stops listening (picturesDecoded) doesn't make the next one missed. */
+function tellReady(): void {
+  for (const f of [...listeners]) f();
+}
+
+/**
+ * Paint a picture of a page again a moment after pictures stop arriving (one drawn before its
+ * pictures had loaded shows them as grey boxes), while `alive` holds (an element: while it is on
+ * the page); once it no longer does this stops by itself. A few times at most, so pictures more
+ * than the picture store keeps can't go round forever (as Reuse Slides does). Returns what stops it sooner.
+ */
+export function repaintWhenPictures(alive: Element | (() => boolean), paint: () => void, wait = 150, passes = 8): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined, n = 0;
+  const live = typeof alive === 'function' ? alive : () => alive.isConnected;
+  const off = onImageReady(() => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!live() || n >= passes) { stop(); return; }
+      n++;
+      try { paint(); } catch { /* left as it was */ }
+    }, wait);
+  });
+  const stop = () => { clearTimeout(timer); off(); };
+  return stop;
+}
+
+/**
+ * Run paints a few at a time (`budget` milliseconds of them, then the rest after the page has had
+ * its turn), while `alive` holds, so a long list of slide pictures doesn't hold up the page.
+ */
+export function paintFewAtATime(jobs: (() => void)[], alive: () => boolean, budget = 30): void {
+  const todo = [...jobs];
+  const some = () => {
+    if (!alive()) return;
+    const t0 = performance.now();
+    while (todo.length && performance.now() - t0 < budget) {
+      try { todo.shift()!(); } catch { /* left as it was */ }
+    }
+    if (todo.length) setTimeout(some, 0);
+  };
+  some();
+}
+
+let missed = 0;
+/** A count of the times a picture was asked for and wasn't ready yet: one painted while it went up has grey boxes in it. */
+export function picturesMissed(): number { return missed; }
 
 const shown = new Map<string, string | null>();
 
@@ -88,11 +138,12 @@ export function imageFor(src: string): HTMLImageElement | null {
     e = { img, ready: false, failed: false, used: now };
     cache.set(src, e);
     const entry = e;
-    img.onload = () => { entry.ready = true; for (const f of listeners) f(); };
-    img.onerror = () => { entry.failed = true; for (const f of listeners) f(); };
+    img.onload = () => { entry.ready = true; tellReady(); };
+    img.onerror = () => { entry.failed = true; tellReady(); };
     const s = showableSrc(src);
     if (s) img.src = s; else entry.failed = true;
   }
+  if (!e.ready && !e.failed) missed++;
   return e.ready ? e.img : null;
 }
 
@@ -101,7 +152,8 @@ export function imageFor(src: string): HTMLImageElement | null {
  * ChemDraw a PNG of each (rasterPng) has them: a picture added just before saving isn't left out.
  */
 export function picturesDecoded(srcs: string[], ms = 5000): Promise<void> {
-  const waiting = () => srcs.some((s) => imageLoading(s));
+  // (every picture asked for at once, each starting to load: not one at a time as each before it finishes)
+  const waiting = () => srcs.map((s) => imageLoading(s)).some(Boolean);
   if (!waiting()) return Promise.resolve();
   return new Promise((resolve) => {
     let stop = () => {};
@@ -306,7 +358,7 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
       const w = dv.getInt32(16, true) - dv.getInt32(8, true), h = dv.getInt32(20, true) - dv.getInt32(12, true);
       if (w > 0 && h > 0) return { w, h };
     }
-    if (mime === 'image/svg+xml') return svgSize(new TextDecoder().decode(b.subarray(0, 2000)));
+    if (mime === 'image/svg+xml') return svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
   } catch {
     return null;
   }

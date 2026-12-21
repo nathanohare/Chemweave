@@ -15,15 +15,15 @@
 //   text drawn under them.
 
 import { unzipSync } from 'fflate';
-import { zipEntryBytes } from '../io/ooxml';
-import { MAX_PART_NESTING, nestedDeeperThan, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
+import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 6;
+export const READER_VERSION = 7;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -416,7 +416,7 @@ export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
     const header = rows[h];
     const fields = header.map((c) => P.headerField(c));
-    if (!(fields.some((f) => ['yield', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
+    if (!(fields.some((f) => ['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
     const titles = [...header];
     for (const above of rows.slice(0, h)) {
       if (new Set(above.filter((c) => c.trim())).size < 2) continue; // a title row across the table
@@ -454,11 +454,11 @@ export function partName(targetIn: string): string {
 
 type WBlock = { kind: 'p'; text: string; bold: string[]; images: string[] } | { kind: 'tbl'; el: Element };
 
-/** XML text parsed (DOCTYPE cut out); an Error named ParseError when it isn't well-formed, TooDeep when it nests more than MAX_PART_NESTING deep (parseNoDoctype refuses it). */
+/** XML text parsed (DOCTYPE cut out); an Error named ParseError when it isn't well-formed, TooDeep when it nests more than partNestingLimit() deep (parseNoDoctype refuses it). */
 export function parseXml(text: string): Document {
   const doc = parseNoDoctype(text);
   if (doc.getElementsByTagName('parsererror').length) {
-    const deep = nestedDeeperThan(text, MAX_PART_NESTING);
+    const deep = nestedDeeperThan(text, partNestingLimit());
     const e = new Error(deep ? 'nested too deep' : 'not well-formed');
     e.name = deep ? 'TooDeep' : 'ParseError';
     throw e;
@@ -471,6 +471,9 @@ export const DOCX_MAX_UNPACKED = 512 * 1024 * 1024;
 
 /** A Word file's parts, none unpacked if together they would unpack to more than `max` bytes (zipEntryBytes: the most fflate makes of each entry). */
 export function unzipDocx(bytes: Uint8Array, max = DOCX_MAX_UNPACKED): Record<string, Uint8Array> {
+  // (a Word file with a password to open is a compound file holding the encrypted zip, [MS-OFFCRYPTO]: said so, not called no zip)
+  // (an OpenDocument file with a password, named .docx, likewise)
+  if (passwordKind(bytes) !== null || odfWithPassword(bytes)) { const e = new Error('protected with a password'); e.name = 'Password'; throw e; }
   let total = 0;
   let tooBig = false;
   try { unzipSync(bytes, { filter: (f) => { total += zipEntryBytes(f); if (total > max) tooBig = true; return false; } }); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }
@@ -482,6 +485,7 @@ export function unzipDocx(bytes: Uint8Array, max = DOCX_MAX_UNPACKED): Record<st
 export function docxProblem(name: string, e: unknown, why: string): string {
   if (errName(e) === 'TooLarge') return `“${name}” is too large to read (it unpacks to more than ${DOCX_MAX_UNPACKED / 1024 / 1024} MB).`;
   if (errName(e) === 'TooDeep') return partTooDeep(`“${name}”`).message;
+  if (errName(e) === 'Password') return `“${name}” could not be opened: ${PASSWORD_NOTE.charAt(0).toLowerCase()}${PASSWORD_NOTE.slice(1)}`;
   return `“${name}” could not be opened as a Word document (${errName(e)}). ${why}`;
 }
 

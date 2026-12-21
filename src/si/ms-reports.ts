@@ -150,7 +150,7 @@ export async function readReport(bytes: Uint8Array | null, name: string, pdfText
   if (!bytes) return data('missing', { name, readable: false, message: `${name} is missing from the compound's folder.` });
   const known = reportWithoutReading(name, { size: bytes.length });
   if (known) return known;
-  if (!isPdf(bytes)) return background ? background(bytes, name) : readReportBytes(bytes, name);
+  if (!isPdf(bytes, name)) return background ? background(bytes, name) : readReportBytes(bytes, name);
   let d: ReportData;
   try {
     let text: string;
@@ -229,7 +229,17 @@ export function notOpened(name: string, why = 'Error'): ReportData {
 export const notOpenedMessage = (name: string, why = 'Error'): string =>
   `${name} could not be opened just now (${why}): it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again next time.`;
 
-const isPdf = (b: Uint8Array): boolean => b.length > 5 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d;
+/**
+ * A PDF: "%PDF-" at its start, or, for a file named .pdf that is not a zip, in its first 1024 bytes (readers allow bytes
+ * before it, such as a byte order mark or a mail header; a CSV or zip that only mentions "%PDF-" is not a PDF).
+ */
+const isPdf = (b: Uint8Array, name = ''): boolean => {
+  const at = (i: number): boolean => b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46 && b[i + 4] === 0x2d;
+  if (at(0)) return true;
+  if (extOf(name) !== '.pdf' || isZip(b)) return false;
+  for (let i = 1; i + 5 <= Math.min(b.length, 1024); i++) if (at(i)) return true;
+  return false;
+};
 const isZip = (b: Uint8Array): boolean => b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
 
 /** A report from its bytes, by its name's extension (and its first bytes). Throws ReportReadError (or anything, for a damaged file). */
@@ -479,13 +489,14 @@ const accessions = (text: string): Set<string> => new Set([...text.matchAll(/acc
 const MZML = { f32: 'MS:1000521', f64: 'MS:1000523', zlib: 'MS:1000574', mz: 'MS:1000514', inten: 'MS:1000515', level: 'MS:1000511', centroid: 'MS:1000127', profile: 'MS:1000128' };
 const NUMPRESS = ['MS:1002312', 'MS:1002313', 'MS:1002314', 'MS:1002746', 'MS:1002747', 'MS:1002748'];
 
-export function readMzml(text: string): ReportData {
+/** An mzML file's MS1 spectra; `most` is what all its packed arrays may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
+export function readMzml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], levels: (number | null)[] = [];
   // (parameters kept once in a group at the top and named by the spectra and arrays that have them: MSConvert and others write the usual ones so)
   const groups = new Map<string, string>();
   for (const g of elements(text, 'referenceableParamGroup')) { const id = attr(g.attrs, 'id'); if (id) groups.set(id, g.inner); }
   // (every array of the file unpacks out of one budget: a file of many arrays can't each take the most)
-  const budget: UnpackBudget = { left: MAX_UNPACKED_BYTES };
+  const budget: UnpackBudget = { left: most };
   const withGroups = (part: string): string => part + [...part.matchAll(/<(?:[\w.-]+:)?referenceableParamGroupRef\s[^>]*?\bref\s*=\s*["']([^"']+)["']/g)].map((m) => groups.get(m[1]) ?? '').join('');
   for (const sp of elements(text, 'spectrum')) {
     const listAt = sp.inner.search(/<(?:[\w.-]+:)?binaryDataArrayList/);
@@ -521,7 +532,8 @@ export function readMzml(text: string): ReportData {
 
 // ---------------------------------------------------------------- mzXML
 
-export function readMzxml(text: string): ReportData {
+/** An mzXML file's MS1 spectra; `most` is what all its packed peak lists may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
+export function readMzxml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [];
   let levels = 0;
   // each <scan …> start and the <peaks> that follows it (a nested MS/MS scan has its own); an empty
@@ -529,7 +541,7 @@ export function readMzxml(text: string): ReportData {
   const re = /<(?:[\w.-]+:)?scan(\s[^>]*)?>|<(?:[\w.-]+:)?peaks(?:\s[^>]*?)?\/>|<(?:[\w.-]+:)?peaks(\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?peaks>/g;
   let scan = '';
   let m: RegExpExecArray | null;
-  const budget: UnpackBudget = { left: MAX_UNPACKED_BYTES };
+  const budget: UnpackBudget = { left: most };
   while ((m = re.exec(text))) {
     if (m[3] === undefined && /^<(?:[\w.-]+:)?peaks/.test(m[0])) { levels++; continue; }   // (a scan with no peaks)
     if (m[3] === undefined) { scan = m[1] ?? ''; continue; }
@@ -1071,6 +1083,8 @@ export function splitRows(text: string): [string[][], boolean, boolean] {
 /** m/z values from a table: its header says which columns are m/z (measured or calculated) and intensity; without one, the shape of the numbers. Null when it is no table of m/z values. */
 export function tableValues(rows: string[][], comma = false, kind = 'peak list'): ReportData | null {
   let headerAt: number | null = null, massCols: [number, string][] = [], intenCol: number | null = null;
+  /** The columns whose header says they are measured ("Measured m/z", "Found"), not only "m/z". */
+  let namedMeasured = new Set<number>();
   for (let r = 0; r < Math.min(50, rows.length); r++) {
     const row = rows[r];
     const kinds = row.map((cell) => {
@@ -1080,6 +1094,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
     });
     if (kinds.some(Boolean)) {
       const hasMeas = kinds.includes('meas');
+      namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
       massCols = kinds.map((k, c) => [c, k] as [number, string | null]).filter((x): x is [number, string] => !!x[1]).map(([c, k]) => [c, k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k]);
       const ic = row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)));
       intenCol = ic >= 0 ? ic : null;
@@ -1098,7 +1113,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
         const v = cellNumber(row[c], comma);
         if (v === null || v <= 0) continue;
         if (k === 'calc') calculated.push(v);
-        else { (paired ? measured : plain).push(v); if (inten !== null) intensity.set(v, inten); }
+        else { (paired || namedMeasured.has(c) ? measured : plain).push(v); if (inten !== null) intensity.set(v, inten); }
       }
     }
     return measured.length || calculated.length || plain.length ? tableResult(kind, measured, calculated, plain, intensity) : null;
@@ -1119,6 +1134,11 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   const ic = mzCol + 1 < width ? mzCol + 1 : null;
   for (const r of same) { const v = r[mzCol][0]; plain.push(v); if (ic !== null) intensity.set(v, r[ic][0]); }
   return tableResult(kind, [], [], plain, intensity);
+}
+
+/** Does a table have a header row naming an m/z column (as tableValues finds one)? */
+function hasMassHeader(rows: string[][]): boolean {
+  return rows.slice(0, 50).some((row) => row.some((cell) => cellNumber(cell, false) === null && massNames(String(cell)).length === 1));
 }
 
 function tableResult(kind: string, measured: number[], calculated: number[], plain: number[], intensity: Map<number, number>): ReportData {
@@ -1169,7 +1189,9 @@ function mergedText(reports: ReportData[], kind: string): ReportData {
     }
     for (const v of r.calculated) calculated.push(v);
   }
-  return textResult(kind, measured, calculated, plain, intensity);
+  // (each report already left out its own calculated values: one sheet's calculated mass says nothing of another sheet's peaks)
+  const values = [...new Set([...measured, ...plain])];
+  return data(kind, { mz: values, intensity: values.map((v) => intensity.get(v) ?? NaN), measured: new Set(measured.map(r6)), calculated: [...new Set(calculated)] });
 }
 
 /**
@@ -1276,16 +1298,25 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
 export function readXlsx(content: Uint8Array): ReportData {
   let sheets: string[][][];
   try { sheets = xlsxRows(content); } catch (e) { if (e instanceof ReportReadError) throw e; throw new ReportReadError('This Excel file could not be read (it may be damaged).'); }
-  let best: ReportData | null = null;
+  const tables: ReportData[] = [];
   const calcSheets: ReportData[] = [];
+  /** The sheets whose m/z are under a header naming them (a sheet of numbers alone, such as a calibration list, is read only when no sheet has one). */
+  const headed = new Set<ReportData>();
   for (const rows of sheets) {
     const d = tableValues(rows, false, 'Excel file');
-    if (d && d.mz.length && (!best || d.mz.length > best.mz.length)) best = d;
+    if (d && d.mz.length) { tables.push(d); if (hasMassHeader(rows)) headed.add(d); }
     // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
     else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
-  if (best) return best;
+  // (the m/z of every sheet with a table of them, each sheet's found values kept as found)
+  if (headed.size && headed.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => headed.has(d)));
+  if (tables.length === 1) return tables[0];
+  if (tables.length) {
+    const merged = mergedText(tables, 'Excel file');
+    if (tables.some((d) => d.profile)) { merged.profile = true; merged.scans = tables.reduce((n, d) => n + d.scans, 0); }
+    return merged;
+  }
   // (each sheet read on its own: a header on one sheet says nothing of the values on the next)
   const each = sheets.map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
   const prose = each.length === 1 ? each[0] : mergedText(each, 'Excel file');
@@ -1328,7 +1359,9 @@ export function foundIsFromReport(value: Record<string, unknown>): boolean {
   const found = String(value.found ?? '').trim();
   if (!source || typeof source !== 'object' || Array.isArray(source) || !found) return false;
   const mz = Number((source as Record<string, unknown>).mz);
-  return Number.isFinite(mz) && found === formatMz(mz);
+  // (the m/z is kept to 6 decimals and the box shows 4 from the unrounded value: 100.0937499 is kept as
+  // 100.09375 and shown as 100.0937, so either side of the kept value's rounding counts)
+  return Number.isFinite(mz) && [mz, mz - 5e-7, mz + 5e-7].some((m) => found === formatMz(m));
 }
 
 /**
