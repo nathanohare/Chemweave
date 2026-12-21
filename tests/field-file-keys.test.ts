@@ -149,6 +149,15 @@ describe('the window\'s handler for the file keys (what is typed goes in first)'
     }
   });
 
+  it('a file key the showing file uses for an editing command still runs the file command from a text box, as in the File view', () => {
+    document.body.innerHTML = '<input class="df-find" type="text">';
+    const had = MAPS.sheet['Ctrl+S'];
+    MAPS.sheet['Ctrl+S'] = 'command fill-down';
+    const k = install('sheet');
+    try { press(document.querySelector('input')!, 's'); } finally { k.off(); if (had) MAPS.sheet['Ctrl+S'] = had; else delete MAPS.sheet['Ctrl+S']; }
+    expect(k.ran).toEqual(['save']);
+  });
+
   it('in the File view, Ctrl+N makes the kind of file showing, and that file\'s editing keys are left alone', () => {
     const look = (ctx: FieldKeyMode | 'command', c: string) => MAPS[ctx][c];
     expect(fileKeyAction('Ctrl+N', 'document', look)).toBe('command new-document');

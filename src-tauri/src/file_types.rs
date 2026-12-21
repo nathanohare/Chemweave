@@ -88,6 +88,24 @@ pub fn readable_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<
     args.into_iter().enumerate().filter_map(|(i, a)| if i == 0 { Some(a.to_string_lossy().into_owned()) } else { a.into_string().ok() }).collect()
 }
 
+/// `path` with "." taken out, and each ".." stepping back over the folder before it, so a file given as
+/// "../a.cdxml" matches the tab it is open in. A ".." after a link stays: the system follows the link
+/// before it steps back, so taking both out could name another file.
+fn tidy_path(path: &std::path::Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) && std::fs::symlink_metadata(&out).is_ok_and(|m| m.is_dir()) => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The files named on a command line (the first item is the program itself; options are skipped).
 pub fn files_in(args: impl IntoIterator<Item = String>, cwd: Option<&std::path::Path>) -> Vec<String> {
     args.into_iter()
@@ -96,8 +114,7 @@ pub fn files_in(args: impl IntoIterator<Item = String>, cwd: Option<&std::path::
         .map(|a| {
             let p = PathBuf::from(&a);
             match cwd {
-                // ("./a.cdxml" is a.cdxml there, so it matches the tab it is open in)
-                Some(c) if p.is_relative() => c.join(p).components().collect::<PathBuf>().to_string_lossy().into_owned(),
+                Some(c) if p.is_relative() => tidy_path(&c.join(p)).to_string_lossy().into_owned(),
                 _ => a,
             }
         })
@@ -496,5 +513,24 @@ mod tests {
         assert_eq!(files_in(args, Some(&dir)), vec![f.to_string_lossy().into_owned()]);
         let dotted = PathBuf::from(".").join("a b.cdxml").to_string_lossy().into_owned();
         assert_eq!(files_in(vec!["app".to_string(), dotted], Some(&dir)), vec![f.to_string_lossy().into_owned()]);
+        // one a folder up, by its own name
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let up = PathBuf::from("..").join("a b.cdxml").to_string_lossy().into_owned();
+        assert_eq!(files_in(vec!["app".to_string(), up], Some(&sub)), vec![f.to_string_lossy().into_owned()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_step_back_after_a_link_is_left_to_the_system() {
+        let base = std::env::temp_dir().join(format!("ci-tidy-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real").join("deep")).unwrap();
+        std::os::unix::fs::symlink(base.join("real").join("deep"), base.join("way")).unwrap();
+        std::fs::write(base.join("real").join("a.cdxml"), "real").unwrap();
+        std::fs::write(base.join("a.cdxml"), "other").unwrap();
+        let got = files_in(vec!["app".to_string(), "../a.cdxml".to_string()], Some(&base.join("way")));
+        assert_eq!(std::fs::read_to_string(&got[0]).unwrap(), "real");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

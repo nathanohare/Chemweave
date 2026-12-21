@@ -255,7 +255,7 @@ export class HotkeysDialog {
         if (!chord) return;
         const hs = ed.hotspot();
         const place: KeyContext = hs?.kind === 'atom' ? 'atom' : hs?.kind === 'bond' ? 'bond' : 'space';
-        const act = keymap.lookup(place, chord) ?? keymap.lookup('command', chord);
+        const act = keymap.lookup(place, chord, e) ?? keymap.lookup('command', chord, e);
         if (act) queueMicrotask(() => updateReadout(chord, act));
       });
       if (typeof ResizeObserver !== 'undefined') {

@@ -108,17 +108,41 @@ describe('kept copies, with the shell working on several threads', () => {
     expect([...kept.keys()]).toEqual(['versions/a/1.cdxml', 'versions/a/index.json']);
     // one that never finishes
     void putText(desktopStore, 'versions/b/1.cdxml', 'x');
-    await keptWritten([new Promise(() => {})], 20);
+    await keptWritten([() => new Promise(() => {})], 20);
     expect(calls).toHaveLength(1);
+  });
+
+  it('closing does every step in turn, and ends though a step waits on a copy that never finishes', async () => {
+    const did: string[] = [];
+    // (the recovery copies' delete waits behind a copy on a stick that has stopped answering)
+    void putText(desktopStore, 'recovery/s/tab-1.cdxml', 'x');
+    const gone = desktopStore.remove('recovery/s');
+    await keptWritten([
+      async () => { did.push('copies'); await gone; did.push('never'); },
+      () => { did.push('log'); throw new Error('disk full'); },
+      () => { did.push('library'); },
+    ], 80);
+    expect(did).toEqual(['copies', 'log', 'library']);
+  });
+
+  it('two spellings of one key are one file where capitals do not count', async () => {
+    const was = navigator.userAgent;
+    Object.defineProperty(navigator, 'userAgent', { value: 'Windows NT 10.0', configurable: true });
+    try {
+      const all = [putText(desktopStore, 'versions/A/1.cdxml', 'x'), desktopStore.remove('versions/a')];
+      expect(names()).toEqual(['keep_put versions/A/1.cdxml']);
+      await letAllGo();
+      await Promise.all(all);
+    } finally { Object.defineProperty(navigator, 'userAgent', { value: was, configurable: true }); }
   });
 });
 
 describe('lock files, with the shell working on several threads', () => {
-  const make = () => {
+  const make = (store = memoryStore()) => {
     const tab = { id: 1, name: 'a.cdxml', ref: { kind: 'path', path: '/w/a.cdxml' } } as unknown as Tab;
     const ws = { tabs: [tab], fileTabs: [tab] } as unknown as Workspace;
     const prefs = { ...DEFAULT_KEEP, lockFiles: true };
-    return { tab, keeper: new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore()) };
+    return { tab, keeper: new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, store) };
   };
 
   it('a lock still being written as the app closes is taken away', async () => {
@@ -130,6 +154,66 @@ describe('lock files, with the shell working on several threads', () => {
     await letAllGo();
     await Promise.all([lock, end]);
     expect(locks.size).toBe(0);
+  });
+
+  it('a lock asked for before closing, but only reached after it, is not written', async () => {
+    const { tab, keeper } = make();
+    // (waiting behind the same lock being taken away; and still finding out who has the file)
+    void keeper.lockFor(tab, '/w/a.cdxml');
+    await letAllGo();
+    void keeper.unlockFor(tab, '/w/a.cdxml');
+    void keeper.lockFor(tab, '/w/a.cdxml');
+    keeper.opened(tab);
+    const end = keeper.end();
+    await letAllGo();
+    await end;
+    await letAllGo();
+    expect(locks.size).toBe(0);
+  });
+
+  it('closing waits for a lock a closed tab is having taken away', async () => {
+    const { tab, keeper } = make();
+    void keeper.lockFor(tab, '/w/a.cdxml');
+    await letAllGo();
+    void keeper.unlockFor(tab, '/w/a.cdxml');
+    let ended = false;
+    const end = keeper.end().then(() => { ended = true; });
+    for (let i = 0; i < 5; i++) await tick();
+    expect(names()).toEqual([`remove_lock_file ${lockPath('/w/a.cdxml')}`]);
+    expect(ended).toBe(false);
+    await letAllGo();
+    await end;
+    expect(locks.size).toBe(0);
+  });
+
+  it('a lock file that is never written keeps neither the recovery copies nor the other locks', async () => {
+    const store = memoryStore();
+    const { tab, keeper } = make(store);
+    await putText(store, `recovery/${keeper.recovery.session}/tab-1.cdxml`, 'x');
+    const other = { ...tab, id: 2 } as Tab;
+    void keeper.lockFor(other, '/w/b.cdxml');
+    await letAllGo();
+    void keeper.lockFor(tab, '/w/a.cdxml');
+    await tick();
+    const stuck = calls.splice(0);
+    expect(stuck).toHaveLength(1);
+    const closed = keptWritten([() => keeper.end()], 5000);
+    await letAllGo();
+    await closed;
+    expect(locks.size).toBe(0);
+    expect(store.files.size).toBe(0);
+  }, 10_000);
+
+  it('two spellings of one path take turns where capitals do not count', async () => {
+    const was = navigator.userAgent;
+    Object.defineProperty(navigator, 'userAgent', { value: 'Windows NT 10.0', configurable: true });
+    try {
+      const { tab, keeper } = make();
+      void keeper.lockFor(tab, 'C:\\X\\a.cdxml');
+      void keeper.lockFor({ ...tab, id: 2 } as Tab, 'c:\\x\\A.cdxml');
+      await tick();
+      expect(calls).toHaveLength(1);
+    } finally { Object.defineProperty(navigator, 'userAgent', { value: was, configurable: true }); }
   });
 
   it('a file closed and opened again straight away keeps its new lock', async () => {

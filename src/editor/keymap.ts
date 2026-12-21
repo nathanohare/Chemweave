@@ -39,18 +39,51 @@ const CODE_CHARS: Record<string, string> = {
 };
 
 /**
+ * What each key of the keyboard layout in use types (by its code), where the browser says so
+ * (Chrome, Edge and the Windows app); null where it doesn't.
+ */
+let layout: ReadonlyMap<string, string> | null = null;
+export function setLayout(map: ReadonlyMap<string, string> | null): void { layout = map; }
+
+/** Ask the browser for the layout now, and again when the window comes back or Ctrl goes down (it may have been switched). */
+export function watchLayout(): void {
+  const keys = (navigator as Navigator & { keyboard?: { getLayoutMap?(): Promise<ReadonlyMap<string, string>> } }).keyboard;
+  if (!keys?.getLayoutMap) return;
+  const ask = () => { void Promise.resolve().then(() => keys.getLayoutMap!()).then(setLayout, () => setLayout(null)); };
+  ask();
+  window.addEventListener('focus', ask);
+  window.addEventListener('keydown', (e) => { if (!e.repeat && (e.key === 'Control' || e.key === 'Meta')) ask(); }, true);
+}
+
+/**
+ * Whether a mark typed by a key that has a letter or digit on a US keyboard is the key's name in a
+ * shortcut. On a layout for Latin letters it is (a comma on a French M key); on one for another
+ * alphabet the key keeps its US letter or digit, as its other letters do (Hebrew types / on the Q
+ * key, Bulgarian a comma, Thai - on the 3 key). The key press doesn't say which layout it is from: the
+ * browser's layout map does, where there is one that agrees with the press (for a layout without
+ * Latin letters, Chrome gives the map of the next one that has them). Without it, only the places
+ * the French, Belgian and Dvorak layouts use count.
+ */
+function latinMark(key: string, code: string): boolean {
+  if (key === '-' ? code === 'Digit6' : key === ',' && (code === 'KeyM' || code === 'KeyW')) return true;
+  return layout?.get(code) === key && [...layout.values()].filter((k) => /^[a-z]$/.test(k)).length >= 20;
+}
+
+/**
  * The punctuation mark a key types on its own, when it is one the key map's Ctrl and Alt shortcuts
  * use: a German keyboard has - where a US one has /, and + where it has ]; a French one has - on
  * the 6 key. Null when the physical key is to be read instead:
  * - with Shift held (Ctrl+Shift+= is the = key, whatever Shift makes of it);
  * - on the number pad, whose decimal key types a comma in much of Europe;
  * - for a mark other than - on a digit key, so Ctrl+1 stays Ctrl+1 on a Czech keyboard, whose 1 key types +;
+ * - on a letter or digit key of a layout for another alphabet (latinMark);
  * - with Alt, for the brackets, slash and backquote, which Option types from digit keys on a Mac.
  */
 function typedMark(key: string, code: string, shift: boolean, alt: boolean): string | null {
   if (shift || key.length !== 1 || code.startsWith('Numpad')) return null;
   if (code.startsWith('Digit') && key !== '-') return null;
-  return (alt ? '-+=,' : '-+=,/[]`').includes(key) ? key : null;
+  if (!(alt ? '-+=,' : '-+=,/[]`').includes(key)) return null;
+  return /^(?:Key|Digit)/.test(code) && !latinMark(key, code) ? null : key;
 }
 
 /**
@@ -94,6 +127,19 @@ export function chordOf(e: KeyPress): string | null {
   if (e.code === 'NumpadAdd' || key === 'Add') return '+';
   if (printable) return key;
   return (shift ? 'Shift+' : '') + keyName(key);
+}
+
+/**
+ * What a key press was called before punctuation keys went by the mark they type (the - key of a
+ * German keyboard was Ctrl+/), or null when that is its name now. Not for a letter key: another key
+ * has that letter, and its shortcuts are that key's.
+ */
+function chordBefore(e: KeyPress, chord: string): string | null {
+  const code = e.code ?? '';
+  const base = /^Digit(\d)$/.exec(code)?.[1] ?? CODE_CHARS[code];
+  if (!base || e.shiftKey || !/^(?:Ctrl\+|Alt\+)/.test(chord) || typedMark(e.key, code, false, /(?:^|\+)Alt\+/.test(chord)) === null) return null;
+  const was = chord.slice(0, -1) + base;
+  return was === chord ? null : was;
 }
 
 function keyName(key: string): string {
@@ -419,7 +465,10 @@ export const DEFAULT_KEYS: Record<KeyContext, Record<string, string>> = {
     'Ctrl+L': 'doc-align-left', 'Ctrl+E': 'doc-align-center', 'Ctrl+R': 'doc-align-right', 'Ctrl+J': 'doc-justify',
     'Ctrl+Alt+1': 'style-h1', 'Ctrl+Alt+2': 'style-h2', 'Ctrl+Alt+3': 'style-h3', 'Ctrl+Shift+N': 'style-normal',
     'Ctrl+Enter': 'page-break', 'Ctrl+Shift+Enter': 'col-break', 'Ctrl+1': 'line-single', 'Ctrl+5': 'line-1-5', 'Ctrl+2': 'line-double',
-    'Ctrl+]': 'font-bigger', 'Ctrl+[': 'font-smaller', 'Ctrl+Shift+L': 'doc-bullets',
+    // (Word's Ctrl+Shift+> and Ctrl+Shift+< too, as many keyboards have no ] key: the . and , keys with
+    // Shift, and the key that types < and > beside the left Shift of a German or French keyboard)
+    'Ctrl+]': 'font-bigger', 'Ctrl+[': 'font-smaller', 'Ctrl+Shift+.': 'font-bigger', 'Ctrl+Shift+,': 'font-smaller', 'Ctrl+Shift+>': 'font-bigger', 'Ctrl+<': 'font-smaller',
+    'Ctrl+Shift+L': 'doc-bullets',
     'Ctrl+F': 'find', 'Ctrl+H': 'replace', 'Ctrl+N': 'new-document', 'Ctrl+Shift+E': 'track-changes', 'Ctrl+Alt+M': 'new-comment', 'Alt+=': 'insert-equation',
     'Ctrl+Alt+F': 'insert-footnote', 'Ctrl+Alt+D': 'insert-endnote', 'Ctrl+K': 'insert-link', 'Ctrl+Shift+F5': 'insert-bookmark',
     'Ctrl+Alt+N': 'view-draft', 'Ctrl+Alt+S': 'view-split',
@@ -453,8 +502,17 @@ export class Keymap {
     this.setOverrides(overrides);
   }
 
-  /** The action a key does in a place, if any. */
-  lookup(ctx: KeyContext, chord: string): string | undefined {
+  /**
+   * The action a key does in a place, if any. With the key press `e`, a shortcut the person set
+   * themselves under the name the key had before (chordBefore) still works, unless they have since
+   * set one under its name now.
+   */
+  lookup(ctx: KeyContext, chord: string, e?: KeyPress): string | undefined {
+    const own = this.changes[ctx];
+    if (e && own && !(chord in own)) {
+      const was = chordBefore(e, chord);
+      if (was && own[was]) return own[was] ?? undefined;
+    }
     return this.maps[ctx].get(chord);
   }
 

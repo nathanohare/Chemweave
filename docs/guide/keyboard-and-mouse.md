@@ -233,7 +233,7 @@ The keys that work during the show are listed under [Giving the show](slides.md#
 |---|---|
 | Ctrl+L, Ctrl+E, Ctrl+R, Ctrl+J | Align left, center, right, justify |
 | Ctrl+1, Ctrl+5, Ctrl+2 | Single, 1.5 and double line spacing |
-| Ctrl+], Ctrl+[ | Bigger text, smaller text |
+| Ctrl+Shift+> or Ctrl+], Ctrl+Shift+< or Ctrl+[ | Bigger text, smaller text |
 | Ctrl+Shift+K, Ctrl+Shift+A | Small caps, all caps |
 | Shift+F3 | Change case |
 | Ctrl+Space | Clear the character formatting |

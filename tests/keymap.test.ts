@@ -9,8 +9,7 @@ import { parseAnalysisPrefs } from '../src/chem/analysis-prefs';
 import { describe, it, expect } from 'vitest';
 import {
   chordOf, displayChord, parseAction, Keymap, DEFAULT_KEYS, CONTEXTS, validAction, actionName, actionsFor,
-  registerToolNames, KeyPress,
-} from '../src/editor/keymap';
+  registerToolNames, KeyPress, setLayout } from '../src/editor/keymap';
 import { parseSettings, settingsText, DEFAULT_SETTINGS } from '../src/settings';
 import { stepUiScale } from '../src/ui/ui-scale';
 
@@ -90,6 +89,62 @@ describe('naming key presses', () => {
     expect(ctrl('/', 'BracketLeft')).toBe('Ctrl+/');
     expect(ctrl('[', 'Minus')).toBe('Ctrl+[');
     expect(ctrl(',', 'KeyW')).toBe('Ctrl+,');
+  });
+
+  it('on a layout for another alphabet, a letter or digit key keeps its US letter or digit', () => {
+    const table = (letters: string) => new Map([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((l, i) => [`Key${l}`, letters[i]] as const));
+    const presses = () => {
+      // Hebrew types / on Q, Bulgarian (BDS) a comma on Q, Thai Kedmanee - on 3
+      expect(ctrl('/', 'KeyQ')).toBe('Ctrl+Q');
+      expect(ctrl(',', 'KeyQ')).toBe('Ctrl+Q');
+      expect(ctrl('-', 'Digit3')).toBe('Ctrl+3');
+      expect(DEFAULT_KEYS.sheet[ctrl('-', 'Digit3')!]).toBe('command cell-italic');
+      // French and Dvorak, as before
+      expect(ctrl(',', 'KeyM')).toBe('Ctrl+,');
+      expect(ctrl(',', 'KeyW')).toBe('Ctrl+,');
+      expect(ctrl('-', 'Digit6')).toBe('Ctrl+-');
+    };
+    try {
+      // the browser doesn't say which layout it is; it gives another installed one (US); it gives this one (Hebrew)
+      presses();
+      setLayout(table('abcdefghijklmnopqrstuvwxyz'));
+      presses();
+      setLayout(table('שנבגקכעיןחלךצמםפ/רדאוה\'סטז'));
+      presses();
+      // one for Latin letters with a comma on G (BÉPO): the comma counts
+      expect(ctrl(',', 'KeyG')).toBe('Ctrl+G');
+      setLayout(new Map([...table('abcdefghijklmnopqrstuvwxyz'), ['KeyG', ',']]));
+      expect(ctrl(',', 'KeyG')).toBe('Ctrl+,');
+    } finally { setLayout(null); }
+  });
+
+  it('a shortcut the person set under the key\'s old name still works, until they set one under the new', () => {
+    const minus = press('-', { code: 'Slash', ctrlKey: true });
+    const plus = press('+', { code: 'BracketRight', ctrlKey: true });
+    const km = new Keymap({ command: { 'Ctrl+/': 'command save' }, document: { 'Ctrl+]': 'command word-count' } });
+    expect(km.lookup('command', chordOf(minus)!, minus)).toBe('command save');
+    expect(km.lookup('document', chordOf(plus)!, plus)).toBe('command word-count');
+    // (other places keep the key's own command, and so does a US keyboard)
+    expect(km.lookup('sheet', chordOf(minus)!, minus)).toBe('command delete-cells');
+    expect(km.lookup('command', 'Ctrl+-', press('-', { code: 'Minus', ctrlKey: true }))).toBe('command zoom-out');
+    km.bind('command', 'Ctrl+-', 'command print');
+    expect(km.lookup('command', chordOf(minus)!, minus)).toBe('command print');
+    // the French comma key was Ctrl+M: M is on another key there, and keeps its shortcut to itself
+    const french = new Keymap({ command: { 'Ctrl+M': 'command save' } });
+    const comma = press(',', { code: 'KeyM', ctrlKey: true });
+    expect(french.lookup('command', chordOf(comma)!, comma)).toBe('command preferences');
+  });
+
+  it('text in a document grows and shrinks from every keyboard', () => {
+    const does = (chord: string | null) => DEFAULT_KEYS.document[chord ?? '']?.replace('command ', '');
+    // US: Shift with . and ,; German: the same keys, and the < > key beside Shift
+    expect(does(ctrl('>', 'Period', { shiftKey: true }))).toBe('font-bigger');
+    expect(does(ctrl('<', 'Comma', { shiftKey: true }))).toBe('font-smaller');
+    expect(does(ctrl(':', 'Period', { shiftKey: true }))).toBe('font-bigger');
+    expect(does(ctrl(';', 'Comma', { shiftKey: true }))).toBe('font-smaller');
+    expect(does(ctrl('>', 'IntlBackslash', { shiftKey: true }))).toBe('font-bigger');
+    expect(does(ctrl('<', 'IntlBackslash'))).toBe('font-smaller');
+    expect(does(ctrl(']', 'BracketRight'))).toBe('font-bigger');
   });
 
   it('still reads the physical key where the typed mark would mislead', () => {

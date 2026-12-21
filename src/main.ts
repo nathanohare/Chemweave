@@ -287,7 +287,7 @@ import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxH
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
-import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
+import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, fileKeyAction, isTypingField, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
@@ -6104,7 +6104,8 @@ const styleCheck = new StyleCheck({
  * also reaches the app; their start keys (Ctrl+Alt+Shift+I, Ctrl+Alt+Shift+N, or as set in
  * Keyboard Shortcuts) also work while a menu, the File page or a window is open.
  */
-setAppKeys((e) => { const c = chordOf(e); return !!c && KEY_CONTEXTS.some((x) => keymap.lookup(x.id, c) !== undefined); });
+watchLayout();
+setAppKeys((e) => { const c = chordOf(e); return !!c && KEY_CONTEXTS.some((x) => keymap.lookup(x.id, c, e) !== undefined); });
 function devToolKeys(e: KeyboardEvent): void {
   // a tool's start key first, so it also stops the tool from inside one of its notes
   // (not while typing in a field: AltGr is Ctrl+Alt on many keyboards, so AltGr+Shift+N types Ń;
@@ -6112,7 +6113,7 @@ function devToolKeys(e: KeyboardEvent): void {
   const typing = isTypingTarget(e.target) && !(e.target as Element).closest('.uii');
   if (e.type === 'keydown' && devTools && !e.repeat && !typing && !e.getModifierState?.('AltGraph')) {
     const chord = chordOf(e);
-    const action = devToolFor(chord ? keymap.lookup('command', chord) : null);
+    const action = devToolFor(chord ? keymap.lookup('command', chord, e) : null);
     if (action) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -7902,7 +7903,7 @@ function formatNotes(f: TextFormat): boolean {
 }
 /** Commands whose keys work while typing speaker notes. */
 // the file's own keys (Save, Open, Print…) from any text box, what is typed going in first (editor/field-keys.ts)
-window.addEventListener('keydown', fieldKeyHandler({ lookup: (ctx, c) => keymap.lookup(ctx, c), mode: fileKeyMap, flush: () => flushNotes(), run: (name) => void command(name) }), true);
+window.addEventListener('keydown', fieldKeyHandler({ lookup: (ctx, c, e) => keymap.lookup(ctx, c, e), mode: fileKeyMap, flush: () => flushNotes(), run: (name) => void command(name) }), true);
 
 notesBox.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
@@ -11287,7 +11288,7 @@ function sheetKey(e: KeyboardEvent): boolean {
   // Alt+← and Alt+→ would go back and forward in a browser, leaving the page
   if (chord === 'Alt+ArrowLeft' || chord === 'Alt+ArrowRight') return true;
   for (const ctx of ['sheet', 'command'] as KeyContext[]) {
-    const action = keymap.lookup(ctx, chord);
+    const action = keymap.lookup(ctx, chord, e);
     if (!action) continue;
     // plain keys type in cells and arrows move between them, so the drawing's plain keys don't apply
     if (ctx === 'command' && !/^(Ctrl|Alt)\+|^(Shift\+)?F\d+$/.test(chord)) continue;
@@ -13591,7 +13592,7 @@ function docKey(e: KeyboardEvent): boolean {
   if (chord === 'Alt+ArrowLeft' || chord === 'Alt+ArrowRight') return true;
   if (!/^(Ctrl|Alt)\+|^(Shift\+)?F\d+$/.test(chord)) return false;
   for (const ctx of ['document', 'command'] as KeyContext[]) {
-    const action = keymap.lookup(ctx, chord);
+    const action = keymap.lookup(ctx, chord, e);
     if (!action) continue;
     const { verb, arg } = parseAction(action);
     if (verb !== 'command') continue;
@@ -15291,7 +15292,7 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
       if (e.ctrlKey || e.metaKey || e.altKey) {
         const chord = chordOf(e);
         // (Ctrl+N is New Document beside a document, as the menu says; the file's editing keys do nothing here)
-        const action = chord ? fileKeyAction(chord, fileKeyMap(), (ctx, c) => keymap.lookup(ctx, c)) : null;
+        const action = chord ? fileKeyAction(chord, fileKeyMap(), (ctx, c) => keymap.lookup(ctx, c, e)) : null;
         const a = action ? parseAction(action) : null;
         if (a?.verb === 'command') { e.preventDefault(); e.stopPropagation(); command(a.arg); }
         return;
@@ -15446,8 +15447,8 @@ window.addEventListener('keydown', (e) => {
   altAlone = false;
   // Ctrl+F6 works from anywhere, a text box too
   const chord = chordOf(e);
-  const step = chord && !(e.target as HTMLElement | null)?.closest?.('dialog')
-    ? keymap.keysFor('command', 'command next-region').includes(chord) ? 1 : keymap.keysFor('command', 'command prev-region').includes(chord) ? -1 : 0 : 0;
+  const region = chord && !(e.target as HTMLElement | null)?.closest?.('dialog') ? keymap.lookup('command', chord, e) : null;
+  const step = region === 'command next-region' ? 1 : region === 'command prev-region' ? -1 : 0;
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
   // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
   if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
@@ -15480,7 +15481,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (ws.active.mode !== 'si' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
   const chord = chordOf(e);
-  const action = chord ? keymap.lookup('command', chord) : null;
+  const action = chord ? keymap.lookup('command', chord, e) : null;
   const verb = action ? parseAction(action).arg : '';
   if (verb !== 'undo' && verb !== 'redo') return;
   e.preventDefault();
@@ -16507,7 +16508,8 @@ const updates = new UpdateUI({
       const lost = (await keepForRestart(ws, keepStore(), restartHooks, made)).filter((n) => !agreed.has(n));
       if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
       closingForUpdate = true;
-      await keeper.end(); await diagnostics.end(); await keptWritten([library.flush()]); await releaseSiProjects();
+      await keptWritten([() => keeper.end(), () => diagnostics.end(), () => library.flush()]);
+      await releaseSiProjects();
     } catch (err) {
       unblockUpdate?.();
       unblockUpdate = null;
@@ -18004,10 +18006,9 @@ if (isTauri()) {
         try {
           // (a setting changed just now, such as the file just saved going on File ▸ Recent, is written before the window goes)
           await flushSettings().catch(() => {});
-          await keeper.end();
-          await diagnostics.end();
-          // (a version of a file saved just now, or the library, still being written is finished first)
-          await keptWritten([library.flush()]);
+          // (a version of a file saved just now, or the library, still being written is finished first; none of
+          // it waits longer than keptWritten allows, so a drive that has stopped answering can't keep the window open)
+          await keptWritten([() => keeper.end(), () => diagnostics.end(), () => library.flush()]);
           // (each SI project's Word snapshot, if it changed: waited for a while, then the window goes anyway)
           // (none of a project whose changes Don't Save threw away)
           await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});

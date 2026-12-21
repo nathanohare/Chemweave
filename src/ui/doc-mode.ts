@@ -2194,12 +2194,12 @@ export class DocumentMode {
     const chord = chordOf(e);
     // Word's keys first, then the text styling keys, both from the key map (Edit > Hotkeys)
     if (chord) {
-      const docAction = keymap.lookup('document' as KeyContext, chord);
+      const docAction = keymap.lookup('document' as KeyContext, chord, e);
       if (docAction) {
         const cmd = parseAction(docAction).arg;
         if (this.run(cmd) || this.host.command(cmd)) { e.preventDefault(); return; }
       }
-      const action = keymap.lookup('text', chord);
+      const action = keymap.lookup('text', chord, e);
       if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
       if (action) return run(() => ed.toggle(parseAction(action).arg as rt.Toggle));
     }

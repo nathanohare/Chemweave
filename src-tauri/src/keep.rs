@@ -56,7 +56,7 @@ fn key_path(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
     key_path_in(&root(app)?, key, false)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn keep_folder(app: tauri::AppHandle) -> Result<String, String> {
     Ok(root(&app)?.to_string_lossy().into_owned())
 }
@@ -152,7 +152,7 @@ pub fn file_stamp(path: String) -> Option<serde_json::Value> {
 }
 
 /// The person's user name and the computer's name, for lock files and OneDrive's conflict copies.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn who_am_i() -> serde_json::Value {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let user = env("USERNAME").or_else(|| env("USER")).unwrap_or_default();

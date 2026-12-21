@@ -8389,7 +8389,7 @@ export class Editor {
     }
     const place: KeyContext = hs?.kind === 'atom' ? 'atom' : hs?.kind === 'bond' ? 'bond' : 'space';
     for (const ctx of (this.slideKeys ? [place, 'slides', 'command'] : [place, 'command']) as KeyContext[]) {
-      const action = keymap.lookup(ctx, chord);
+      const action = keymap.lookup(ctx, chord, e);
       if (action && this.runAction(action, hs)) {
         e.preventDefault();
         this.inputTs = e.timeStamp;

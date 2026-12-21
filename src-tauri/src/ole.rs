@@ -287,13 +287,18 @@ pub fn ole_refresh() -> Result<(), String> {
 }
 
 /// The program a LocalServer32 command line starts (`"C:\...\Chemweave.exe" /x`): what is in the
-/// quotes, or all of it when it has none.
+/// quotes, or, when it has none, all up to the ".exe" that ends a word (`C:\...\Chemweave.exe -Embedding`).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn server_exe(command: &str) -> &str {
     let c = command.trim();
     match c.strip_prefix('"') {
         Some(rest) => rest.split('"').next().unwrap_or(rest),
-        None => c,
+        None => {
+            // (capitals changed in ASCII only, so the places are the same in both)
+            let lower = c.to_ascii_lowercase();
+            let end = lower.match_indices(".exe").map(|(i, m)| i + m.len()).find(|&i| c[i..].chars().next().is_none_or(char::is_whitespace));
+            &c[..end.unwrap_or(c.len())]
+        }
     }
 }
 
@@ -1253,6 +1258,10 @@ mod tests {
         assert_eq!(server_exe(r#" "C:\a b\Chemweave.exe" -Embedding"#), r"C:\a b\Chemweave.exe");
         assert_eq!(server_exe(r"C:\Apps\Chemweave.exe"), r"C:\Apps\Chemweave.exe");
         assert_eq!(server_exe(""), "");
+        // unquoted, with arguments (and a folder with .exe in its name)
+        assert_eq!(server_exe(r"C:\Program Files\Chemweave\Chemweave.EXE -Embedding"), r"C:\Program Files\Chemweave\Chemweave.EXE");
+        assert_eq!(server_exe(r"C:\my.exe.files\Chemweave.exe /x"), r"C:\my.exe.files\Chemweave.exe");
+        assert_eq!(server_exe(r"C:\Apps\Chemweave /x"), r"C:\Apps\Chemweave /x");
     }
 
     #[test]
@@ -1265,6 +1274,7 @@ mod tests {
         assert!(takes_registration(false, Some(r#""E:\Chemweave\Chemweave.exe""#), r"C:\Program Files\Chemweave\Chemweave.exe", there));
         // a portable one: not the installed app's
         assert!(!takes_registration(true, Some(installed), own, there));
+        assert!(!takes_registration(true, Some(r"C:\Program Files\Chemweave\Chemweave.exe -Embedding"), own, |p| p == r"C:\Program Files\Chemweave\Chemweave.exe"));
         // its own, however it is written
         assert!(takes_registration(true, Some(r#""e:/chemweave/CHEMWEAVE.EXE""#), own, there));
         // one whose program has gone (this copy, from before its folder was moved)

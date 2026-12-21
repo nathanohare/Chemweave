@@ -3,6 +3,7 @@
 // short paths of plain names: "recovery/<session>/<file>" and "versions/<file id>/<file>".
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { pathKey } from '../io/same-path';
 
 export interface KeptEntry {
   name: string;
@@ -57,7 +58,7 @@ export interface OrderedStore extends KeepStore {
   settled(): Promise<void>;
 }
 
-/** Whether two keys are the same place, or one is a folder the other is in. */
+/** Whether two keys (each as pathKey gives it) are the same place, or one is a folder the other is in. */
 const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
 
 /**
@@ -70,11 +71,12 @@ const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(b + 
 export function inOrder(store: KeepStore): OrderedStore {
   interface Under { key: string; changes: boolean; done: Promise<unknown> }
   const under = new Set<Under>();
-  const before = (key: string, changes: boolean) => [...under].filter((u) => (changes || u.changes) && overlaps(u.key, key)).map((u) => u.done);
+  // (the keys are files' names in the desktop app: two spellings may be one file, as same-path.ts says)
+  const before = (key: string, changes: boolean) => { const k = pathKey(key); return [...under].filter((u) => (changes || u.changes) && overlaps(u.key, k)).map((u) => u.done); };
   const run = <T>(key: string, changes: boolean, f: () => Promise<T>): Promise<T> => {
     const wait = before(key, changes);
     const answer = wait.length ? Promise.all(wait).then(f) : f();
-    const u: Under = { key, changes, done: answer.then(() => {}, () => {}) };
+    const u: Under = { key: pathKey(key), changes, done: answer.then(() => {}, () => {}) };
     under.add(u);
     void u.done.then(() => under.delete(u));
     return answer;
@@ -117,19 +119,37 @@ export const desktopStore: OrderedStore = inOrder({
   where: () => invoke<string>('keep_folder'),
 });
 
-/** The longest closing the window waits for kept copies still being written. */
+/** Wait for `p` to end, done or failed, but never longer than `ms`. */
+export async function within(p: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((r) => { timer = setTimeout(r, ms); });
+  await Promise.race([p.then(() => {}, () => {}), late]);
+  clearTimeout(timer);
+}
+
+/** The longest closing the window waits for its last steps and kept copies still being written. */
 export const KEPT_CLOSE_MS = 10_000;
 
 /**
- * Before the window closes (or the app restarts): the kept copies still being written are finished,
- * and `also` with them, but never waiting longer than `ms`. (Each is written whole or not at all, so
- * one cut off leaves what was kept before it.)
+ * Before the window closes (or the app restarts): what is left to do (`steps`, in order: the lock
+ * files and recovery copies taken away, say), then the kept copies still being written are finished,
+ * all of it never taking longer than `ms`: a write to a drive that has stopped answering never ends,
+ * and the window must still close. For the same reason a step that takes more than its share of the
+ * time doesn't keep the next from starting; it is still waited for at the end. A step that fails is
+ * passed over. (Each copy is written whole or not at all, so one cut off leaves what was kept before it.)
  */
-export async function keptWritten(also: Promise<unknown>[] = [], ms = KEPT_CLOSE_MS, store: OrderedStore = desktopStore): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<void>((r) => { timer = setTimeout(r, ms); });
-  await Promise.race([Promise.allSettled(also).then(() => store.settled()), late]);
-  clearTimeout(timer);
+export async function keptWritten(steps: (() => unknown)[] = [], ms = KEPT_CLOSE_MS, store: OrderedStore = desktopStore): Promise<void> {
+  const all = async () => {
+    const begun: Promise<unknown>[] = [];
+    for (const step of steps) {
+      const p = (async () => { await step(); })().catch(() => {});
+      begun.push(p);
+      await within(p, ms / (steps.length + 1));
+    }
+    await Promise.all(begun);
+    await store.settled();
+  };
+  await within(all(), ms);
 }
 
 /** Copies kept in memory (tests, and browsers that block storage). */

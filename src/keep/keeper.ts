@@ -7,8 +7,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
 import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
 import { browserVersionKey } from './version-handles';
-import { samePath } from '../io/same-path';
-import { keepStore, type KeepStore } from './store';
+import { samePath, PathMap } from '../io/same-path';
+import { keepStore, within, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
 import { Versions, contentHash, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
@@ -41,6 +41,8 @@ const MISSING = 'missing';
 /** How often files are checked for changes made elsewhere, and for lock files. */
 const DISK_MS = 5000;
 const LOCK_MS = 15000;
+/** As the app closes, how long the recovery copies wait for the lock files to go before they go too. */
+const LOCKS_END_MS = 2000;
 /** The web version's browser lock for a running session is this plus the session's id. */
 const SESSION_LOCK = 'chemweave-session:';
 
@@ -120,7 +122,7 @@ export class Keeper {
   /** Lock files being written now, each giving its path once it is there (null: it isn't this app's). */
   private lockWrites = new Set<Promise<string | null>>();
   /** The last thing asked of each lock file: the shell's file work isn't done in the order it is asked for. */
-  private lockTurns = new Map<string, Promise<unknown>>();
+  private lockTurns = new PathMap<Promise<unknown>>();
 
   constructor(private host: KeeperHost, store: KeepStore = keepStore()) {
     this.recovery = new Recovery(store);
@@ -217,16 +219,29 @@ export class Keeper {
     void this.versions.tidy({ keep: this.prefs.versionsKeep, days: this.prefs.versionsDays }).catch(() => {});
   }
 
-  /** The app is closing normally (after the unsaved-changes questions): copies and locks go. */
+  /**
+   * The app is closing normally (after the unsaved-changes questions): copies and locks go. Lock files
+   * on a drive that has stopped answering don't keep the recovery copies here from going; this then
+   * never ends, so whoever waits for it sets a limit (keptWritten, store.ts).
+   */
   async end(): Promise<void> {
     if (this.ended) return;
     this.ended = true;
     clearInterval(this.timer);
-    // (a lock still being written, on a slow share, goes too once it is there)
-    const late = (await Promise.all([...this.lockWrites])).filter((p): p is string => p !== null);
-    await Promise.all([...new Set([...this.locks.values(), ...late])].map((p) => this.removeLock(p, this.recovery.session)));
-    this.locks.clear();
+    const locks = this.endLocks();
+    await within(locks, LOCKS_END_MS);
     await this.recovery.end().catch(() => {});
+    await locks;
+  }
+
+  /** Take away every lock file this app wrote, one still being written (on a slow share) once it is there. */
+  private async endLocks(): Promise<void> {
+    const mine = [...new Set(this.locks.values())];
+    const take = (p: string | null) => (p === null ? undefined : this.removeLock(p, this.recovery.session));
+    this.locks.clear();
+    await Promise.all([...mine.map(take), ...[...this.lockWrites].map((w) => w.then(take))]);
+    // (and one a tab closed just before is having taken away)
+    while (this.lockTurns.size) await Promise.all([...this.lockTurns.values()]);
   }
 
   // ---------------------------------------------------------------- the timer
@@ -715,6 +730,8 @@ export class Keeper {
   }
 
   private async makeLock(lock: string): Promise<boolean> {
+    // (asked for before the app began to close, but only got here now: nothing would take it away)
+    if (this.ended) return false;
     try {
       await invoke('write_lock_file', { path: lock, contents: lockText(this.me, this.recovery.session) });
       return true;

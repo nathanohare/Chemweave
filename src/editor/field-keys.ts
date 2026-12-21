@@ -35,7 +35,7 @@ export function fieldFileCommand(target: EventTarget | null, chord: string | nul
 /** The key maps of the files that have one of their own, before the keys for anywhere. */
 export type FieldKeyMode = 'slides' | 'sheet' | 'document';
 
-/** The action a chord runs in the File view: a file command from the showing file's own keys, else the one for anywhere. */
+/** The action a chord runs in the File view or a text box: a file command from the showing file's own keys, else the one for anywhere. */
 export function fileKeyAction(chord: string, mode: FieldKeyMode | null, lookup: (ctx: FieldKeyMode | 'command', chord: string) => string | undefined | null): string | null {
   const own = mode ? lookup(mode, chord) : null;
   if (own?.startsWith('command ') && FIELD_FILE_KEYS.has(own.slice(8))) return own;
@@ -45,7 +45,7 @@ export function fileKeyAction(chord: string, mode: FieldKeyMode | null, lookup: 
 /** What the file keys' handler needs from the app. */
 export interface FieldKeyHooks {
   /** The action set for a chord in one of the app's key maps ("command save"), if any. */
-  lookup(ctx: FieldKeyMode | 'command', chord: string): string | undefined | null;
+  lookup(ctx: FieldKeyMode | 'command', chord: string, e: KeyboardEvent): string | undefined | null;
   /** The showing file's own key map, asked first (Ctrl+N is New Presentation, Document or Spreadsheet there), or null on a canvas. */
   mode(): FieldKeyMode | null;
   /** Finish what is being typed in boxes that keep it until then (the speaker notes). */
@@ -62,8 +62,7 @@ export interface FieldKeyHooks {
 export function fieldKeyHandler(h: FieldKeyHooks): (e: KeyboardEvent) => void {
   return (e) => {
     if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
-    const mode = h.mode();
-    const name = fieldFileCommand(e.target, chordOf(e), (c) => (mode ? h.lookup(mode, c) : null) ?? h.lookup('command', c));
+    const name = fieldFileCommand(e.target, chordOf(e), (chord) => fileKeyAction(chord, h.mode(), (ctx, c) => h.lookup(ctx, c, e)));
     if (!name) return;
     e.preventDefault();
     e.stopPropagation();

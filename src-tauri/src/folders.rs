@@ -124,7 +124,7 @@ pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<s
 }
 
 /// Make a folder (and those it sits in) if it isn't there.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn make_folder(path: String) -> Result<(), String> {
     if cfg!(windows) && crate::windows_device_part(&path) {
         return Err(format!("Could not make the folder {path}: a name in it is one Windows keeps for a device (such as CON, NUL or AUX)."));
@@ -193,12 +193,53 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the folder `dir` is an SI project's: it has a project.json, and that isn't another
+/// program's file of the same name (which would switch links off in every folder below it, the home
+/// folder say). Another program's is an object with none of the keys an SI project's has, in a folder
+/// with nothing else of a project's. One that can't be read, or is damaged, counts as an SI project's.
+fn is_si_project(dir: &Path) -> bool {
+    let file = dir.join("project.json");
+    if !file.is_file() {
+        return false;
+    }
+    if dir.join("sections").is_dir() || dir.join("references.json").is_file() {
+        return true;
+    }
+    // (an SI project's is small: its settings and the list of its sections)
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > 20_000_000) {
+        return true;
+    }
+    let Ok(bytes) = std::fs::read(&file) else { return true };
+    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(o)) => o.is_empty() || ["section_tree", "format_version", "saved_by_version"].iter().any(|k| o.contains_key(*k)),
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+/// Where the link at `path` leads, read link by link: for one whose file isn't there, and for a
+/// drive on which the whole path can't be asked for (some memory and network drives).
+fn read_links(path: &Path) -> std::io::Result<PathBuf> {
+    let mut at = path.to_path_buf();
+    for _ in 0..40 {
+        if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Ok(at);
+        }
+        let to = std::fs::read_link(&at)?;
+        at = at.parent().unwrap_or(Path::new("")).join(to);
+    }
+    Err(std::io::Error::other("it leads round in circles"))
+}
+
 /// Where a save of `path` writes. A save puts a new file in the old one's place, so for a symbolic
 /// link it goes to the file the link leads to: put in the link's place, the link would become a file
-/// of its own and the one it led to would keep the old drawing. Three links are treated otherwise:
+/// of its own and the one it led to would keep the old drawing. Others:
 /// - one inside an SI project's folder is replaced by the file, never followed: what a link there
 ///   leads to is not the project's own (`through_link`), and may lie outside it;
-/// - one that leads nowhere is replaced too;
+/// - one to a file that isn't there makes that file, when its folder is there. When it isn't (a share
+///   or drive that is away), it is an error: the link stays as it is, and so does the unsaved work;
+/// - one to a file with another extension is an error: a drawing in an unpacked archive may be a link
+///   to a file that has nothing to do with it, such as a start-up script;
 /// - one to anything but an ordinary file, or to a file the app keeps from the page (the AI keys),
 ///   is an error.
 pub(crate) fn save_target(path: &Path) -> Result<PathBuf, String> {
@@ -206,23 +247,40 @@ pub(crate) fn save_target(path: &Path) -> Result<PathBuf, String> {
         return Ok(path.to_path_buf());
     }
     // (looked for from where the link really is too: its folder may itself be reached through a link)
-    let in_project = |p: &Path| p.ancestors().skip(1).any(|d| d.join("project.json").is_file());
+    let in_project = |p: &Path| p.ancestors().skip(1).any(is_si_project);
     let folder = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let really = std::fs::canonicalize(folder).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    // (a drive that can't say where a folder really is: the folder as it was given)
+    let really = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     if in_project(path) || in_project(&really.join("link")) {
         return Ok(path.to_path_buf());
     }
+    let refused = |why: String| Err(format!("Could not save {}: {why}", path.display()));
     let to = match std::fs::canonicalize(path) {
         Ok(to) => to,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(path.to_path_buf()),
-        Err(e) => return Err(format!("Could not save {}: it is a link that can't be followed ({e}).", path.display())),
+        Err(_) => match read_links(path) {
+            Ok(to) => to,
+            Err(e) => return refused(format!("it is a link that can't be followed ({e}).")),
+        },
     };
     let text = to.to_string_lossy();
-    if !std::fs::metadata(&to).is_ok_and(|m| m.is_file()) || (cfg!(windows) && crate::windows_device_path(&text)) {
-        return Err(format!("Could not save {}: it is a link to {}, which is not an ordinary file.", path.display(), to.display()));
+    if cfg!(windows) && crate::windows_device_path(&text) {
+        return refused(format!("it is a link to {}, which is not an ordinary file.", to.display()));
+    }
+    match std::fs::metadata(&to) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return refused(format!("it is a link to {}, which is not an ordinary file.", to.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && to.parent().is_some_and(|d| d.is_dir()) => {}
+        Err(_) => return refused(format!("it is a link to {}, which can't be reached now. Connect its drive or share and save again, or use Save As to save somewhere else.", to.display())),
     }
     if crate::ai::is_key_file_name(&text) {
         return Err("That file holds the AI keys and is kept by the app itself.".into());
+    }
+    let same_kind = match (path.extension(), to.extension()) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    if !same_kind {
+        return refused(format!("it is a link to {}, a different kind of file. Use Save As to save somewhere else.", to.display()));
     }
     not_through_project_link(&to)?;
     Ok(to)
@@ -689,9 +747,23 @@ mod tests {
         for l in ["abs.cdxml", "rel.cdxml", "twice.cdxml"] {
             assert_eq!(save_target(&base.join(l)).unwrap(), file, "{l}");
         }
-        // one that leads nowhere is replaced; one that goes round in circles, or to a folder, a device or the AI keys, is refused
-        symlink("gone.cdxml", base.join("dangling.cdxml")).unwrap();
-        assert_eq!(save_target(&base.join("dangling.cdxml")).unwrap(), base.join("dangling.cdxml"));
+        // one to a file that isn't there makes it, and is refused when its folder isn't there either (a share that is away)
+        symlink("real/gone.cdxml", base.join("dangling.cdxml")).unwrap();
+        assert_eq!(save_target(&base.join("dangling.cdxml")).unwrap(), base.join("real/gone.cdxml"));
+        symlink(base.join("away").join("b.cdxml"), base.join("share.cdxml")).unwrap();
+        let away = save_target(&base.join("share.cdxml")).unwrap_err();
+        assert!(away.contains(&*base.join("away").join("b.cdxml").to_string_lossy()), "{away}");
+        // one to another kind of file (an archive's drawing that is a link to a start-up script), there or not
+        std::fs::write(base.join("real").join(".profile"), "PATH=/bin").unwrap();
+        std::fs::write(base.join("real").join("start.sh"), "true").unwrap();
+        for (n, t) in [("a1.cdxml", "real/.profile"), ("a2.cdxml", "real/start.sh"), ("a3.cdxml", "real/none.sh"), ("noext", "real/.profile")] {
+            symlink(t, base.join(n)).unwrap();
+            assert!(save_target(&base.join(n)).unwrap_err().contains("a different kind of file"), "{n}");
+        }
+        // (capitals make no other kind)
+        symlink("real/a.cdxml", base.join("CAPS.CDXML")).unwrap();
+        assert_eq!(save_target(&base.join("CAPS.CDXML")).unwrap(), file);
+        // one that goes round in circles, or to a folder, a device or the AI keys, is refused
         symlink("loop.cdxml", base.join("loop.cdxml")).unwrap();
         assert!(save_target(&base.join("loop.cdxml")).is_err());
         symlink("real", base.join("folder.cdxml")).unwrap();
@@ -709,6 +781,18 @@ mod tests {
         assert_eq!(save_target(&editor.join("leaf.cdxml")).unwrap(), editor.join("leaf.cdxml"));
         symlink(&editor, base.join("way-in")).unwrap();
         assert_eq!(save_target(&base.join("way-in").join("leaf.cdxml")).unwrap(), base.join("way-in").join("leaf.cdxml"));
+        // another program's project.json in a folder above is no SI project
+        std::fs::write(base.join("project.json"), r#"{"name":"example","version":"1.0"}"#).unwrap();
+        assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), file);
+        // an SI project's own is, and so is a damaged one
+        for text in [r#"{"format_version":1,"section_tree":[]}"#, "{\"title\":"] {
+            std::fs::write(base.join("project.json"), text).unwrap();
+            assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), base.join("rel.cdxml"), "{text}");
+        }
+        // and one with a project's folders beside it, whatever it says
+        std::fs::write(base.join("project.json"), r#"{"name":"example"}"#).unwrap();
+        std::fs::create_dir(base.join("sections")).unwrap();
+        assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), base.join("rel.cdxml"));
         std::fs::remove_dir_all(&base).unwrap();
     }
 
