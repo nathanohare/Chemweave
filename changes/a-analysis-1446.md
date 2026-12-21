@@ -8,3 +8,4 @@ Fixed: SI Project: a solvent ratio in a bracket with the δ, such as "(δ, ppm, 
 Fixed: SI Project: a compound's number before the header, as in "13C NMR of 3 (101 MHz, CDCl3) C=O 171, CH2 60", is no longer read as a shift when nothing ends the preamble.
 Fixed: Check NMR Data and the SI Project keep the shifts of a report whose header comes after them when a full stop follows, as in "7 (ArH), 2 (CH3) (400 MHz, CDCl3)." or "…, 2019.".
 Fixed: Check NMR Data and the SI Project read the solvent of an NMR report written on the line after its frequency ("1H NMR, 400 MHz" then "CDCl3, δ 7.26").
+Fixed: SI Project: the numbers of a solvent ratio written beside the shifts in a δ bracket, such as "(δ, CDCl3/CD3OD 9:1, 171.36)", are no longer read as shifts.

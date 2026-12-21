@@ -306,7 +306,13 @@ function unclosedOpens(text: string, square: boolean): ReadonlySet<number> {
   }
   return open.length ? new Set(open) : NO_UNCLOSED;
 }
-/** The parts of a header, split at its commas, semicolons and line breaks outside round or square brackets: "acetone, external
+/** Whether a line break at `at` ends a part: only after a frequency or a temperature, "1H NMR, 400 MHz" then "CDCl3"; a
+ *  name or formula broken over two lines, "DMSO-" then "d6", "dimethyl" then "sulfoxide-d6", "CDCl3/" then "CD3OD", or a
+ *  word that goes on, "CDCl3" then "capillary", is one part (rule-6 review of batch 1446). */
+const breakEndsPart = (text: string, at: number): boolean =>
+  text[at] === '\n' && /\d\s{0,3}(?:[kMG]?[Hh][Zz]|[°º˚℃]\s{0,2}C?|K)[ \t]*$/.test(text.slice(Math.max(0, at - 24), at));
+/** The parts of a header, split at its commas and semicolons outside round or square brackets, and at a line break after a
+ *  frequency or temperature (breakEndsPart): "acetone, external
  *  reference (TMS, CDCl3)" is two parts, not three, so a reference's bracket stays with its reference word. A bracket that
  *  is never closed is no bracket. In one pass (outside review of PR #1282). */
 export function headerParts(text: string): string[] {
@@ -317,7 +323,7 @@ export function headerParts(text: string): string[] {
     const ch = text[i];
     if (OPENS(ch) && !unclosed.has(i)) depth++;
     else if (CLOSES(ch)) depth = Math.max(0, depth - 1);
-    else if ((ch === ',' || ch === ';' || ch === '\n') && depth === 0) { out.push(text.slice(from, i)); from = i + 1; }
+    else if ((ch === ',' || ch === ';' || breakEndsPart(text, i)) && depth === 0) { out.push(text.slice(from, i)); from = i + 1; }
   }
   out.push(text.slice(from));
   return out;
@@ -363,7 +369,8 @@ export function bracketOfReference(text: string, at: number): boolean {
   while (from > 0 && !/[,;()[\]]/.test(lead[from - 1])) from--;
   return holdsReferenceWord(lead.slice(from));
 }
-/** The parts of a report's preamble, its brackets opened: split at commas, semicolons and line breaks, and each bracket's contents
+/** The parts of a report's preamble, its brackets opened: split at commas, semicolons and a line break after a frequency or
+ *  temperature (breakEndsPart), and each bracket's contents
  *  parts of their own, at any depth ("((CD3)2CO, 25 °C)" is "(CD3)2CO" and "25 °C"; "(CDCl3 (0.03% TMS), 298 K)" is
  *  "CDCl3", "0.03% TMS" and "298 K"). A bracket stays whole in its part when a letter, digit or hyphen follows it, a
  *  formula's "(CD3)2SO" or "[D6]-acetone", when it holds a reference word after a word of its part, "CDCl3
@@ -388,7 +395,7 @@ export function preambleParts(text: string): string[] {
   const cut = (at: number) => { out.push(text.slice(from, at)); from = at + 1; checked = from; reference = false; written = false; };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === ',' || ch === ';' || ch === '\n' || CLOSES(ch)) { cut(i); continue; }
+    if (ch === ',' || ch === ';' || breakEndsPart(text, i) || CLOSES(ch)) { cut(i); continue; }
     const close = OPENS(ch) ? partner.get(i) : undefined;
     if (close === undefined) { if (!/\s/.test(ch)) written = true; continue; }
     // (each stretch of the part is looked at for a reference word once)
@@ -460,12 +467,18 @@ const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
 const NOT_HEADER_ALL = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/gi;
 /** Words just before a bracket that make it a literature comparison: "cf. lit. (300 MHz, acetone)". */
 const QUALIFIED = /(?:^|[^A-Za-z])(?:cf|lit|see|compare|literature)\.?\s{0,3}$/i;
+/** Words just before a bracket that make it a literature comparison for withoutLiteratureBrackets: "cf. (…)", "compare (…)",
+ *  "literature (…)", "lit. (…)"; never a pointer, "see (400 MHz, CDCl3)", nor a bare "lit" in a sentence, "spectrum matched
+ *  lit (CDCl3)", whose brackets may be the report's own (rule-6 review of batch 1446). */
+const LITERATURE_BEFORE = /(?:^|[^A-Za-z])(?:cf\.?|compare|literature|lit\.)\s{0,3}$/i;
+/** The same words at a bracket's start: "(cf. lit. 300 MHz, acetone)", "(lit. 300 MHz)"; never "(see below, 400 MHz)". */
+const LITERATURE_START = /^[\s([]{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
 /** The text with each bracket (round or square) that is a literature comparison blanked, its length kept: one with a
  *  literature word before it, "cf. lit. (300 MHz, acetone)", or at its start, "(cf. lit. 300 MHz, acetone)". For the
  *  preamble's readers of the solvent and frequency, as reportHeaders leaves such a bracket out of the header. A bracket
  *  that is never closed is no bracket. In one pass. */
 export function withoutLiteratureBrackets(text: string): string {
-  if (!/cf|lit|see|compare/i.test(text)) return text;
+  if (!/cf|lit|compare/i.test(text)) return text;
   const unclosed = unclosedOpens(text, true);
   const open: number[] = [];
   // (where each blanked bracket starts and ends; an inner one is inside its outer one, so the last outer one found is kept)
@@ -475,7 +488,7 @@ export function withoutLiteratureBrackets(text: string): string {
     if (OPENS(ch) && !unclosed.has(i)) open.push(i);
     else if (CLOSES(ch) && open.length) {
       const at = open.pop()!;
-      if (QUALIFIED.test(text.slice(Math.max(0, at - 24), at)) || /^[\s([]{0,3}(?:cf|lit|see|compare|literature)\b/i.test(text.slice(at + 1, Math.min(i, at + 40)))) {
+      if (LITERATURE_BEFORE.test(text.slice(Math.max(0, at - 24), at)) || LITERATURE_START.test(text.slice(at + 1, Math.min(i, at + 40)))) {
         while (cuts.length && cuts[cuts.length - 1][0] > at) cuts.pop();
         cuts.push([at, i + 1]);
       }
