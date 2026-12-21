@@ -197,12 +197,19 @@ export function readDxfs(styles: Document | null, colour: (el: Element | null) =
   });
 }
 
-const readCfvo = (el: Element): CfValue => {
+/**
+ * A limit of a color scale, data bar or icon set (18.3.1.11 cfvo), or null for one that is a cell or a formula
+ * (val="$D$1", or type="formula"), which this program can't hold: another limit in its place would shade the
+ * cells differently and be saved over the author's.
+ */
+const readCfvo = (el: Element): CfValue | null => {
   const type = el.getAttribute('type') ?? 'min';
-  const val = Number(el.getAttribute('val'));
   if (type === 'min' || type === 'max') return { type };
-  if (type === 'num' || type === 'percent' || type === 'percentile') return { type, value: Number.isFinite(val) ? val : 0 };
-  return { type: 'auto' };
+  const val = Number((el.getAttribute('val') ?? '').trim());
+  if (!Number.isFinite(val)) return null;
+  if (type === 'num' || type === 'percent' || type === 'percentile') return { type, value: val };
+  // (a formula that is only a number is that number)
+  return type === 'formula' && el.getAttribute('val')?.trim() ? { type: 'num', value: val } : null;
 };
 
 const BACK_OPS: Record<string, CfOp> = Object.fromEntries(Object.entries(CF_OPS).map(([k, v]) => [v, k as CfOp]));
@@ -266,13 +273,15 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
         case 'colorScale': {
           const cs = kid(c, 'colorScale');
           const vos = kids(cs, 'cfvo'), cols = kids(cs, 'color');
-          if (vos.length >= 2 && cols.length === vos.length) rule = { kind: 'scale', stops: vos.map((v, i) => ({ at: readCfvo(v), color: colour(cols[i]) ?? '#ffffff' })) };
+          const ats = vos.map(readCfvo);
+          if (vos.length >= 2 && cols.length === vos.length && ats.every((v) => v !== null)) rule = { kind: 'scale', stops: ats.map((v, i) => ({ at: v!, color: colour(cols[i]) ?? '#ffffff' })) };
           break;
         }
         case 'dataBar': {
           const db = kid(c, 'dataBar');
           const vos = kids(db, 'cfvo');
           const min = vos[0] ? readCfvo(vos[0]) : undefined, max = vos[1] ? readCfvo(vos[1]) : undefined;
+          if (min === null || max === null) break;
           const id = x14Id(c);
           rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: !(id && solidBars.has(id)),
             ...(min && min.type !== 'min' ? { min } : {}), ...(max && max.type !== 'max' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
@@ -283,8 +292,9 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           const name = is?.getAttribute('iconSet') ?? '3TrafficLights1';
           const set = BACK_ICONS[name];
           const vos = kids(is, 'cfvo');
-          if (set && vos.length === 3) {
-            rule = { kind: 'icons', set, limits: [readCfvo(vos[1]), readCfvo(vos[2])],
+          const low = vos[1] ? readCfvo(vos[1]) : null, high = vos[2] ? readCfvo(vos[2]) : null;
+          if (set && vos.length === 3 && low && high) {
+            rule = { kind: 'icons', set, limits: [low, high],
               ...(is?.getAttribute('reverse') === '1' ? { reverse: true } : {}), ...(is?.getAttribute('showValue') === '0' ? { iconOnly: true } : {}) };
           }
           break;

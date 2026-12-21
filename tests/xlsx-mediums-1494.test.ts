@@ -24,6 +24,9 @@ const edit = (f: Files, name: string, fn: (t: string) => string) => {
 };
 const shows = (s: Sheet, r: number, c: number) => { const v = s.value(r, c); return isError(v) ? v.code : v; };
 
+/** Type a block of cells, from A1. */
+const put = (s: Sheet, rows: string[][]) => rows.forEach((row, r) => row.forEach((x, c) => { if (x) s.setInput(r, c, x); }));
+
 const ODS_NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
 /** An .ods file of the `body` of its office:spreadsheet. */
 const ods = (body: string): Uint8Array => zipSync({
@@ -107,5 +110,43 @@ describe('1494 ▸ defined names in .ods files', () => {
       + names(range('TAX2024', '$Data.$A$1') + range('Größe', '$Data.$A$1') + range('Good', '$Data.$A$1') + range('GOOD', '$Data.$A$1') + range('', '$Data.$A$1') + range('Empty', '') + '<table:named-expression/><table:other table:name="x"/>')));
     expect(book.names.map((n) => n.name)).toEqual(['Größe', 'Good']);
     expect(warnings.join(' ')).toContain('1 name was left out');
+  });
+});
+
+// ---------------------------------------------------------------- conditional formatting
+
+const X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main', XM = 'http://schemas.microsoft.com/office/excel/2006/main';
+/** A saved file with the numbers 1 to 5 in A1:A5, words in B1:B3 and `main` as its conditional formatting, `x14` as the Excel 2010 rules of its extLst. */
+async function withRules(main: string, x14 = ''): Promise<Files> {
+  const wb = new Workbook(['Data']);
+  put(wb.sheets[0], [['1', 'alpha'], ['2', 'beta'], ['3', 'gamma'], ['4', ''], ['5', '']]);
+  wb.sheets[0].setInput(0, 3, 'be');
+  const seed = await saved(wb);
+  // (one look, for the highlight rules: dxfId 0)
+  edit(seed, 'xl/styles.xml', (t) => t.replace(/<dxfs [^>]*\/>|<dxfs .*<\/dxfs>|(?=<\/styleSheet>)/, '<dxfs count="1"><dxf><font><b/></font></dxf></dxfs>'));
+  edit(seed, 'xl/worksheets/sheet1.xml', (t) => t.replace('</sheetData>', `</sheetData>${main}`)
+    .replace('</worksheet>', x14 ? `<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="${X14}"><x14:conditionalFormattings>${x14}</x14:conditionalFormattings></ext></extLst></worksheet>` : '</worksheet>'));
+  return seed;
+}
+const onCells = (rule: string, sqref = 'A1:A5') => `<conditionalFormatting sqref="${sqref}">${rule}</conditionalFormatting>`;
+const CF_SAID = /some conditional formatting rules/;
+
+describe('1494 ▸ color scale, data bar and icon set limits that are a cell or a formula', () => {
+  const scale = (first: string) => `<cfRule type="colorScale" priority="1"><colorScale>${first}<cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale></cfRule>`;
+  const bar = (first: string) => `<cfRule type="dataBar" priority="1"><dataBar>${first}<cfvo type="max"/><color rgb="FF638EC6"/></dataBar></cfRule>`;
+  const icons = (second: string) => `<cfRule type="iconSet" priority="1"><iconSet iconSet="3Flags"><cfvo type="percent" val="0"/>${second}<cfvo type="percent" val="67"/></iconSet></cfRule>`;
+
+  it.each([['color scale', scale], ['data bar', bar], ['icon set', icons]] as const)('a %s is left out and said, not given another limit', async (_n, rule) => {
+    for (const limit of ['<cfvo type="num" val="$D$1"/>', '<cfvo type="formula" val="AVERAGE($A$1:$A$5)"/>', '<cfvo type="percent" val="$D$1"/>']) {
+      const { book, warnings } = await reopen(await withRules(onCells(rule(limit))));
+      expect(book.sheets[0].condFormats, limit).toEqual([]);
+      expect(warnings.join(' ')).toMatch(CF_SAID);
+    }
+    // a number is still a number, written as a formula too
+    for (const limit of ['<cfvo type="num" val="2"/>', '<cfvo type="formula" val="2"/>']) {
+      const { book, warnings } = await reopen(await withRules(onCells(rule(limit))));
+      expect(JSON.stringify(book.sheets[0].condFormats[0].rule)).toContain('{"type":"num","value":2}');
+      expect(warnings.join(' ')).not.toMatch(CF_SAID);
+    }
   });
 });
