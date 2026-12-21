@@ -12,7 +12,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { copiedIds } from '../src/io/extract-drawing';
 import { parseOwnTemplates } from '../src/chem/templates';
-import { linearDir, linearOrders, lonePairBent } from '../src/chem/chemgeom';
+import { labelElement, linearDir, linearOrders, lonePairBent } from '../src/chem/chemgeom';
 import { cleanUpOptions } from '../src/chem/cleanup';
 import { schemeItems } from '../src/chem/reaction';
 import { POINTS } from '../src/editor/arrange';
@@ -86,13 +86,40 @@ describe('straight after a variable attachment is dragged from an atom', () => {
     expect([...doc.atoms.values()].some((a) => a.variable)).toBe(false);
   });
 
-  it('Cut copies the group with the attachment it deletes', () => {
-    const { doc, lone } = ringAndLone();
+  it('Cut copies no atom it leaves in the drawing but the ring its point stands for', () => {
+    const { doc, ring, lone } = ringAndLone();
     const ed = editorWith(doc);
-    const { bond } = dragAttachment(doc, ed, { x: 100, y: 260 });
-    const ids = copiedIds(doc, ed.sel);
-    expect(ids.atoms.has(lone)).toBe(true);
-    expect(ids.bonds.has(bond)).toBe(true);
+    const { pt } = dragAttachment(doc, ed, { x: 100, y: 260 });
+    // (what Cut copies, then what it deletes: the attachment, and never the atom it came from)
+    const { took } = ed.cutTargets();
+    const ids = copiedIds(doc, { ...took, leftOut: ed.leftOutOf(took) });
+    ed.selectWithNotes(took, ed.selectionNotes());
+    ed.deleteSelection({ asIs: true, whole: true });
+    expect(ids.atoms.has(pt.id)).toBe(true);
+    expect(ids.atoms.has(lone)).toBe(false);
+    expect(doc.atoms.has(lone)).toBe(true);
+    expect(doc.atoms.has(pt.id)).toBe(false);
+    // (the point is copied with the ring it stands for, as Copy takes it; the ring stays)
+    for (const id of [...ids.atoms]) if (id !== pt.id) expect(ring).toContain(id);
+  });
+
+  it('Delete with a ring and its middle selected and the pointer on the middle\'s bond takes only that bond, as before', () => {
+    // (a ferrocene-like η⁵ bond: a metal bonded to the middle of a ring, the ring and its middle selected)
+    const { doc, ring } = ringAndLone();
+    const { mid, fe, bond } = doc.edit('Draw', () => {
+      const at = doc.centreOf({ multi: ring })!;
+      const mid = doc.addAtom(at.x, at.y, 0, { multi: ring.slice() }).id;
+      const fe = doc.addAtom(at.x, at.y + 40, 26).id;
+      return { mid, fe, bond: doc.addBond(mid, fe, 1).id };
+    });
+    const ed = editorWith(doc);
+    ed.sel = { atoms: new Set([...ring, mid]), bonds: new Set([...doc.bonds.values()].filter((b) => ring.includes(b.a1) && ring.includes(b.a2)).map((b) => b.id)), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    ed.paused = false;
+    ed.setKeyHot({ kind: 'bond', id: bond });
+    inner(ed).onKey(new KeyboardEvent('keydown', { key: 'Delete', cancelable: true }));
+    expect(doc.bonds.has(bond)).toBe(false);
+    expect(ring.every((id) => doc.atoms.has(id))).toBe(true);
+    expect(doc.atoms.has(fe)).toBe(true);
   });
 });
 
@@ -111,17 +138,51 @@ describe('a bond Shift+clicked out of the selection', () => {
     expect(ids.atoms.size).toBe(6);
   });
 
-  it('Cut and Copy in main.ts take the selection as Copy takes it', async () => {
-    const src = (await import('node:fs')).readFileSync('src/main.ts', 'utf8');
-    const copy = src.slice(src.indexOf('function copy(): Promise<void>'), src.indexOf('async function cut('));
-    expect(copy).toMatch(/editor\.copySelection\(\)/);
-    const cut = src.slice(src.indexOf('async function cut('), src.indexOf('function paste('));
-    expect(cut).toMatch(/leftOut/);
+  it('is copied when an atom of it is picked on its own, so Delete takes it with that atom', () => {
+    const { doc, ring } = ringAndLone();
+    const ed = editorWith(doc);
+    ed.sel = { atoms: new Set(ring), bonds: new Set(doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    const out = doc.bondBetween(ring[0], ring[1])!.id;
+    inner(ed).toggleSel({ kind: 'bond', id: out });
+    // (C1 Shift+clicked off and on again: picked on its own, so Delete takes it, and the bond with it)
+    inner(ed).toggleSel({ kind: 'atom', id: ring[0] } as never);
+    inner(ed).toggleSel({ kind: 'atom', id: ring[0] } as never);
+    expect(ed.sel.atoms.has(ring[0])).toBe(true);
+    const ids = copiedIds(doc, ed.copySelection());
+    ed.deleteSelection();
+    expect(doc.bonds.has(out)).toBe(false);
+    expect(ids.bonds.has(out)).toBe(true);
+  });
+
+  it('is left out of Ctrl+arrow\'s Reaction Step copy', () => {
+    const { doc, ring } = ringAndLone();
+    const ed = editorWith(doc);
+    ed.sel = { atoms: new Set(ring), bonds: new Set(doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    inner(ed).toggleSel({ kind: 'bond', id: doc.bondBetween(ring[0], ring[1])!.id });
+    const before = doc.bonds.size;
+    expect(ed.reactionStep('right')).toBe(true);
+    expect(doc.bonds.size - before).toBe(5);
+  });
+
+  it('Cut copies just what its delete takes: not the bond, which stays', () => {
+    const { doc, ring } = ringAndLone();
+    const ed = editorWith(doc);
+    ed.sel = { atoms: new Set(ring), bonds: new Set(doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    const out = doc.bondBetween(ring[0], ring[1])!.id;
+    inner(ed).toggleSel({ kind: 'bond', id: out });
+    // (as Cut in main.ts takes it: cutTargets, with the bonds Delete leaves, leftOutOf)
+    const { took } = ed.cutTargets();
+    const ids = copiedIds(doc, { ...took, leftOut: ed.leftOutOf(took) });
+    ed.selectWithNotes(took, ed.selectionNotes());
+    ed.deleteSelection({ asIs: true, whole: true });
+    expect(ids.bonds.has(out)).toBe(false);
+    expect(doc.bonds.has(out)).toBe(true);
+    for (const id of ids.bonds) expect(doc.bonds.has(id)).toBe(false);
   });
 });
 
 describe('Flip, Keeping Configuration on part of a structure placed in 3-D', () => {
-  it('keeps the selected atoms at their depth beside the atoms bonded to them that stay', () => {
+  it('mirrors the selected atoms about their own middle depth, so they stay on their side of the page', () => {
     const doc = new Doc();
     // a chain of three atoms with 3-D places, the last two selected, and one more with a depth
     const ids = doc.edit('b', () => {
@@ -136,7 +197,7 @@ describe('Flip, Keeping Configuration on part of a structure placed in 3-D', () 
     ed.sel = { atoms: new Set([ids[1], ids[2]]), bonds: new Set([doc.bondBetween(ids[1], ids[2])!.id]), captions: new Set(), arrows: new Set(), shapes: new Set() };
     ed.flip('h', true);
     const z = (id: number) => doc.atoms.get(id)!.xyz![2];
-    // turned over about their own middle depth, 12: the two swap depths, and stay 10 to 14 in front of the first
+    // turned over about their own middle depth, 12: the two swap depths, and stay in front of the page
     expect(z(ids[1])).toBeCloseTo(14, 6);
     expect(z(ids[2])).toBeCloseTo(10, 6);
     expect(z(ids[0])).toBe(0);
@@ -158,6 +219,48 @@ describe('Flip, Keeping Configuration on part of a structure placed in 3-D', () 
     expect(doc.atoms.get(ids[1])!.depth).toBeCloseTo(-14, 6);
     expect(doc.atoms.get(ids[2])!.depth).toBeCloseTo(-10, 6);
   });
+
+  const chain = (depths: (number | undefined)[]) => {
+    const doc = new Doc();
+    const ids = doc.edit('b', () => {
+      const ids = depths.map((d, i) => doc.addAtom(100 + 14 * i, 100, 6, d === undefined ? {} : { depth: d }).id);
+      for (let i = 1; i < ids.length; i++) doc.addBond(ids[i - 1], ids[i], 1);
+      return ids;
+    });
+    const ed = editorWith(doc);
+    const flip = (picked: number[]) => {
+      ed.sel = { atoms: new Set(picked), bonds: new Set([...doc.bonds.values()].filter((b) => picked.includes(b.a1) && picked.includes(b.a2)).map((b) => b.id)), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      ed.flip('h', true);
+    };
+    const z = (id: number) => 0 - (doc.atoms.get(id)!.depth ?? 0);
+    return { ids, flip, z };
+  };
+
+  it('turns a whole structure with a flat atom over through the page, the flat atom staying in it', () => {
+    // a flat atom bonded to two drawn 10 and 14 in front: turned over whole, they go behind it
+    const { ids, flip, z } = chain([undefined, -10, -14]);
+    flip(ids);
+    expect(z(ids[0])).toBe(0);
+    expect(z(ids[1])).toBeCloseTo(-10, 6);
+    expect(z(ids[2])).toBeCloseTo(-14, 6);
+  });
+
+  it('counts a flat atom of the part turned over at the page, and moves it with the rest', () => {
+    // the part's atoms at z 0, 10 and 14 (middle 8), beside a flat atom that stays
+    const { ids, flip, z } = chain([undefined, undefined, -10, -14]);
+    flip(ids.slice(1));
+    expect(z(ids[0])).toBe(0);
+    expect(z(ids[1])).toBeCloseTo(16, 6);
+    expect(z(ids[2])).toBeCloseTo(6, 6);
+    expect(z(ids[3])).toBeCloseTo(2, 6);
+  });
+
+  it('counts a depth that is not a number at the page, not making every depth 0', () => {
+    const { ids, flip, z } = chain([0, Number.NaN, -14]);
+    flip(ids.slice(1));
+    expect(z(ids[1])).toBeCloseTo(14, 6);
+    expect(z(ids[2])).toBeCloseTo(0, 6);
+  });
 });
 
 describe('own templates read from the settings file', () => {
@@ -171,12 +274,18 @@ describe('own templates read from the settings file', () => {
 });
 
 describe('the bent rule for an atom with two double bonds', () => {
-  it('the bond tool straightens what Clean Up draws straight: Si, P and S⁺ as well as C and N', () => {
-    // (no source needed: the two rules are checked to agree, not a chemistry answer; Si is element
-    // 14, P 15, S 16, as in the IUPAC periodic table)
-    for (const [z, q] of [[6, 0], [7, 0], [14, 0], [15, 0], [16, 1], [16, 0], [34, 0], [7, -1]] as const) {
-      expect(linearOrders(z, [2, 2], q)).toBe(!lonePairBent(z, q));
-    }
+  it('the bond tool straightens an atom with two double bonds as VSEPR has it: CO₂, CS₂, allene, azide and SiO₂ straight; SO₂ and SeO₂ bent', () => {
+    // VSEPR (an AX2 centre is linear, AX2E bent): Housecroft and Sharpe, Inorganic Chemistry, 5th
+    // ed. (2018), ch. 2; geometries in the NIST CCCBDB (cccbdb.nist.gov), experimental: CO2 and CS2
+    // linear, SiO2 linear, SO2 bent (119.3°), SeO2 bent (113.8°); allene's middle C linear (C=C=C
+    // 180°), as the azide ion's middle N (N=N⁺=N⁻) is. Z: C 6, N 7, Si 14, S 16, Se 34.
+    expect(linearOrders(6, [2, 2], 0)).toBe(true);
+    expect(linearOrders(7, [2, 2], 1)).toBe(true);
+    expect(linearOrders(14, [2, 2], 0)).toBe(true);
+    expect(linearOrders(16, [2, 2], 0)).toBe(false);
+    expect(linearOrders(34, [2, 2], 0)).toBe(false);
+    // (and Clean Up's rule, lonePairBent, says the same of each)
+    expect([lonePairBent(6, 0), lonePairBent(7, 1), lonePairBent(14, 0), lonePairBent(16, 0), lonePairBent(34, 0)]).toEqual([false, false, false, true, true]);
   });
 
   it('reads a charge typed into the label: an O=S+ straightens for a second double bond', () => {
@@ -205,7 +314,20 @@ describe('the bent rule for an atom with two double bonds', () => {
     const [best] = cleanUpOptions(doc, new Set(ids));
     const [p, a, b] = ids.map((id) => best.pos.get(id)!);
     const ang = Math.acos(((a.x - p.x) * (b.x - p.x) + (a.y - p.y) * (b.y - p.y)) / (Math.hypot(a.x - p.x, a.y - p.y) * Math.hypot(b.x - p.x, b.y - p.y))) * 180 / Math.PI;
-    expect(ang).toBeLessThan(170);
+    // (drawn at the 120° of a trigonal centre, as near 119° as the page's angles go)
+    expect(Math.abs(ang - 119)).toBeLessThan(2);
+  });
+
+  it('reads a charge from a label only as digits then one sign, or a sign alone', () => {
+    // (S2, O2, N3: a count, a group of atoms, not one atom; S+-: no charge)
+    expect(labelElement({ z: 16, label: 'S2' })).toBeNull();
+    expect(labelElement({ z: 8, label: 'O2' })).toBeNull();
+    expect(labelElement({ z: 7, label: 'N3' })).toBeNull();
+    expect(labelElement({ z: 16, label: 'S+-' })).toBeNull();
+    expect(labelElement({ z: 16, label: 'S+' })).toEqual({ z: 16, charge: 1 });
+    expect(labelElement({ z: 16, label: 'S2+' })).toEqual({ z: 16, charge: 2 });
+    expect(labelElement({ z: 16, label: 'S⁻' })).toEqual({ z: 16, charge: -1 });
+    expect(labelElement({ z: 16, label: '³⁴S' })).toEqual({ z: 16, charge: 0 });
   });
 });
 
@@ -255,6 +377,34 @@ describe('a palm and the pen', () => {
     expect(view.ox).toBe(0);
     el.remove();
   });
+
+  it('a finger down as the pen lands stays a palm, and starts no pinch with a finger after the pen lifts', () => {
+    const { el, view, ev } = setUp();
+    ev('pointerdown', 9, 'pen', 300);
+    ev('pointerup', 9, 'pen', 300);
+    ev('pointerdown', 1, 'touch', 100); // a finger, panning, after the pen was seen
+    ev('pointerdown', 9, 'pen', 300);
+    ev('pointerup', 9, 'pen', 300);
+    ev('pointerdown', 2, 'touch', 140);
+    ev('pointermove', 1, 'touch', 60);
+    ev('pointermove', 2, 'touch', 200);
+    expect(view.scale).toBe(1);
+    el.remove();
+  });
+
+  it('a pen whose lift never came is up once its capture is lost, or the window is put away', () => {
+    for (const end of ['capture', 'blur'] as const) {
+      const { el, view, ev } = setUp();
+      ev('pointerdown', 9, 'pen', 300);
+      if (end === 'capture') el.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 9, pointerType: 'pen', bubbles: true }));
+      else window.dispatchEvent(new Event('blur'));
+      // (a finger then pans, as with the pen up)
+      ev('pointerdown', 1, 'touch', 100);
+      ev('pointermove', 1, 'touch', 130);
+      expect(view.ox).toBe(30);
+      el.remove();
+    }
+  });
 });
 
 describe('an electron-pushing arrow whose pointer swung out', () => {
@@ -283,11 +433,26 @@ describe('an electron-pushing arrow whose pointer swung out', () => {
     expect(bulge(swung)).toBe(-side);
   });
 
-  it('is worked out with one search for each drawing of it (editor.ts pushFor)', async () => {
-    const src = (await import('node:fs')).readFileSync('src/editor/editor.ts', 'utf8');
-    const start = src.indexOf('  private pushFor(');
-    const body = src.slice(start, src.indexOf('\n  }\n', start));
-    expect(body.split('pushArrow(').length - 1).toBe(1);
+  it('takes where it swung to from the pointer\'s own line, so a long bond it points at does not turn it', () => {
+    // a lone pair's atom at (0, 0) and a long bond from (30, 0) to (30, −36), whose middle the arrow
+    // points at; the pointer pressed at the atom, swung up to (15, −12), and let go at the bond's end
+    const doc = new Doc();
+    const { o, bond } = doc.edit('b', () => {
+      const o = doc.addAtom(0, 0, 8).id;
+      const b1 = doc.addAtom(30, 0, 6).id, b2 = doc.addAtom(30, -36, 6).id;
+      return { o, bond: doc.addBond(b1, b2, 1).id };
+    });
+    const swing = { x: 15, y: -12 };
+    const r = pushArrow(doc, POINTS, { kind: 'atom', id: o }, { kind: 'bond', id: bond }, { swungPath: [{ x: 0, y: 0 }, swing, { x: 30, y: 0 }] })!;
+    expect(r).not.toBeNull();
+    // (the side of the arrow's own line the swing is on: the bulge is on that side, not the side of
+    // the pointer's end, the point of the path farthest from that line)
+    const side = Math.sign(-(r.head.y - r.tail.y) * (swing.x - r.tail.x) + (r.head.x - r.tail.x) * (swing.y - r.tail.y));
+    expect(side).not.toBe(0);
+    const pts = arrowPoints({ tail: r.tail, head: r.head, sweep: r.sweep, ...(r.bez ? { bez: r.bez } : {}) });
+    let most = 0;
+    for (const q of pts) { const v = -(r.head.y - r.tail.y) * (q.x - r.tail.x) + (r.head.x - r.tail.x) * (q.y - r.tail.y); if (Math.abs(v) > Math.abs(most)) most = v; }
+    expect(Math.sign(most)).toBe(side);
   });
 });
 
@@ -354,5 +519,28 @@ describe('a diagram item\'s structure', () => {
     expect(saltPartner(doc, new Set([na]), new Set([cl]))).toBe(true);
     expect(saltPartner(doc, new Set([na]), new Set([br]))).toBe(true);
     expect(saltPartner(doc, new Set([na, cl]), new Set([br]))).toBe(false);
+  });
+
+  it('still takes a counter-ion drawn neutral with a charge pair inside it, a nitro group, beside Na+', () => {
+    // (4-nitrobenzoate cut down to a nitro group drawn N⁺(=O)O⁻, its usual Lewis structure, on a
+    // carboxylate whose O is drawn without its charge, beside Na⁺: sodium nitrobenzoate)
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const { na, anion } = doc.edit('b', () => {
+      const c = doc.addAtom(100, 100, 6).id;
+      const o1 = doc.addAtom(100 + L, 100, 8).id, o2 = doc.addAtom(100, 100 - L, 8).id;
+      doc.addBond(c, o1, 1);
+      doc.addBond(c, o2, 2);
+      const c2 = doc.addAtom(100 - L, 100, 6).id;
+      doc.addBond(c, c2, 1);
+      const n = doc.addAtom(100 - 2 * L, 100, 7, { charge: 1 }).id;
+      const on1 = doc.addAtom(100 - 3 * L, 100, 8, { charge: -1 }).id, on2 = doc.addAtom(100 - 2 * L, 100 + L, 8).id;
+      doc.addBond(c2, n, 1);
+      doc.addBond(n, on1, 1);
+      doc.addBond(n, on2, 2);
+      const na = doc.addAtom(100 + 2 * L, 100, 11, { label: 'Na', charge: 1 }).id;
+      return { na, anion: new Set([c, o1, o2, c2, n, on1, on2]) };
+    });
+    expect(saltPartner(doc, new Set([na]), anion)).toBe(true);
   });
 });

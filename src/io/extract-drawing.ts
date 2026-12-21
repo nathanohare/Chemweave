@@ -123,9 +123,6 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // too, so a cut copies all it deletes; coordinators #796, from #350)
   // (bonds Shift+clicked out of the selection, which Delete leaves: not copied, coordinators #1158)
   const leftOut = sel?.leftOut;
-  // (a variable attachment point picked on its own, as a Variable Attachment drag leaves it, brings
-  // the group bonded to it, which Delete takes with it: the copy is what Cut deletes, coordinators #1158)
-  const points = sel ? [...sel.atoms].filter((id) => doc.atoms.get(id)?.variable) : [];
   if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
@@ -134,7 +131,6 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
     const b = doc.bonds.get(id);
     if (b) { atoms.add(b.a1); atoms.add(b.a2); }
   }
-  for (const id of points) for (const n of doc.neighbors(id)) atoms.add(n.id);
   // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
   for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);
   if (sel) for (const id of [...atoms]) for (const c of doc.centresOf.get(id) ?? []) {

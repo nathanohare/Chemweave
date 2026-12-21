@@ -1537,8 +1537,8 @@ async function cut(): Promise<void> {
   // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
   const notes = editor.selectionNotes();
   // (a bond Shift+clicked out, which the delete leaves, is left off the clipboard too)
-  const out = notes ? [...notes.out].filter((id) => !s.bonds.has(id)) : [];
-  const took: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes), ...(out.length ? { leftOut: new Set(out) } : {}) };
+  const out = editor.leftOutOf(s);
+  const took: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes), ...(out.size ? { leftOut: out } : {}) };
   // (a stand-in for a picture from a ChemDraw file goes on no clipboard, so it isn't deleted either)
   const left = notCopied(doc, took);
   for (const id of left) took.shapes.delete(id);
@@ -5921,7 +5921,8 @@ function copyCdxmlText(): Promise<void> | void {
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
   // (with something selected, never null)
-  const sel = chemistrySelection(doc, editor.sel, true)!;
+  // (a bond Shift+clicked out of the selection left out, as Copy leaves it: editor.copySelection)
+  const sel = chemistrySelection(doc, editor.copySelection(), true)!;
   const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(NOTHING_TO_COPY); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
@@ -5930,7 +5931,8 @@ function copyCdxmlText(): Promise<void> | void {
 /** Copy the selection as an SVG picture: structures, shapes, diagrams and pictures alike (nothing when nothing is selected). */
 async function copySvgOfSelection(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
-  const sel = editor.sel;
+  // (a bond Shift+clicked out of the selection left out, as Copy leaves it)
+  const sel = editor.copySelection();
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
@@ -15827,7 +15829,7 @@ splitInsert.addEventListener('click', async () => {
   if (!pair || cellEdit) return;
   editor.closeCaption();
   const live = ws.pane === pair.drawing || ws.active === pair.drawing;
-  const part = extractDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.sel : null);
+  const part = extractDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copySelection() : null);
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {

@@ -124,7 +124,8 @@ function crowding(doc: Doc, p: Vec, L: number, ignore: Set<number>): number {
  * Whether an atom of element `z` whose two bonds have these orders is linear (sp) and so drawn
  * with its bonds at 180°, as the IUPAC graphical representation recommendations (2008) ask: a
  * triple bond and one other (an alkyne or nitrile carbon, a diazonium N), or two double bonds on
- * C or N (an allene, ketene, CO2, isocyanate or azide centre; not S or Se, as SO2 is bent).
+ * a main-group atom with no lone pair left (an allene, ketene, CO2, isocyanate or azide centre,
+ * Si, P or S⁺; not a neutral S or Se, as SO2 is bent: lonePairBent).
  */
 export function linearOrders(z: number, orders: number[], charge = 0): boolean {
   if (orders.length !== 2) return false;
@@ -162,14 +163,19 @@ export function labelElement(a: { z: number; label?: string | null; charge?: num
   while (j > i && (digitOf(t[j - 1]) >= 0 || PLUS.includes(t[j - 1]) || MINUS.includes(t[j - 1]))) j--;
   if (t.slice(i, j) !== sym) return null;
   const tail = t.slice(j);
-  if (own || !tail) return { z: a.z, charge: own };
-  let n = 0, signs = 0, sign = 0;
-  for (const c of tail) {
+  if (!tail) return { z: a.z, charge: own };
+  // (a charge is digits then one sign, 2+ or ²⁺, or a sign alone: digits with no sign are a count,
+  // S2 or O3, a group of atoms, not this atom; two signs, S+-, are not a charge either)
+  const last = tail[tail.length - 1];
+  const sign = PLUS.includes(last) ? 1 : MINUS.includes(last) ? -1 : 0;
+  if (!sign) return null;
+  let n = 0;
+  for (const c of tail.slice(0, -1)) {
     const d = digitOf(c);
-    if (d >= 0) n = n * 10 + d;
-    else { signs++; sign = PLUS.includes(c) ? 1 : -1; }
+    if (d < 0) return null;
+    n = n * 10 + d;
   }
-  return { z: a.z, charge: sign * (n || signs) };
+  return { z: a.z, charge: own || sign * (n || 1) };
 }
 
 /**

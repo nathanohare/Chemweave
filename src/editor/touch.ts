@@ -91,8 +91,12 @@ export function installPenAndTouch(h: TouchHost): void {
   // touches taken back from the editor: their lost pointer capture is theirs, not the pen's
   const takenBack = new Set<number>();
   el.addEventListener('lostpointercapture', (e) => {
+    // (a pen whose capture is lost is up, even when its pointerup never came)
+    if (e.pointerType === 'pen') penDown = false;
     if (takenBack.delete(e.pointerId)) take(e);
   }, true);
+  // (the window put away mid-stroke: the pen is neither down nor hovering when it comes back)
+  window.addEventListener('blur', () => { penDown = false; hoverAt = -Infinity; });
 
   // capture phase, so these run before the editor's own listeners on the same element
   el.addEventListener('pointerdown', (e) => {
@@ -102,7 +106,10 @@ export function installPenAndTouch(h: TouchHost): void {
       penSeen = true;
       penDown = true;
       takeBackGiven();
-      // (fingers down already stop panning or pinching while the pen draws: a palm come to rest)
+      // (fingers down already are a palm come to rest: they stop panning or pinching while the pen
+      // draws, and stay a palm till they lift, so they never start a pinch with a later finger)
+      for (const id of fingers.keys()) palms.add(id);
+      fingers.clear();
       gesture = null;
       pan = null;
       return;
@@ -146,6 +153,9 @@ export function installPenAndTouch(h: TouchHost): void {
       // a pen hovering over the drawing (Apple Pencil hover, a Surface pen) is a pen there too: a
       // palm given to the editor before it is taken back, as when the pen lands (coordinators #1151)
       penSeen = true;
+      // (a pen moving with no button down is off the screen: its lift was missed, as when the
+      // window lost it mid-stroke)
+      if (penDown && e.buttons === 0) penDown = false;
       if (!penDown) hoverAt = e.timeStamp;
       takeBackGiven();
       return;
