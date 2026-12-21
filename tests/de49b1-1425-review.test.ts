@@ -120,6 +120,7 @@ describe('de49b1-1425 review: the lost-stereocenter line in Structure from Pictu
 
 describe('de49b1-1425 review: Enter in the Name or SMILES boxes', () => {
   it('sends a one-line box, a pasted line break at its end included, and starts a line with Shift+Enter', async () => {
+    // (ethanol, CCO: PubChem CID 702)
     const got = ask('From Name or SMILES', [{ name: 'text', label: 'Name, SMILES, CAS RN, or molfile', value: '', type: 'textarea', growRows: true, enterSubmits: true }]);
     const ta = document.querySelector<HTMLTextAreaElement>('dialog.ask textarea')!;
     ta.value = 'CCO\n';
@@ -128,7 +129,7 @@ describe('de49b1-1425 review: Enter in the Name or SMILES boxes', () => {
     expect(enter(ta)).toBe(false);
     ta.value = 'CCO\n';
     expect(enter(ta)).toBe(true);
-    expect(await got).toEqual({ text: 'CCO\n' });
+    expect(await got).toEqual({ text: 'CCO\n' }); // (ethanol, PubChem CID 702, as typed)
   });
 
   it('sends Structure from Name or SMILES after a pasted line break at the end', async () => {

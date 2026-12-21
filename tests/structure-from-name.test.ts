@@ -24,7 +24,8 @@ describe('askStructureFromName', () => {
   });
 
   it('reads a SMILES that wrapped where it was copied as one line, and sends on Enter, #1425 review', async () => {
-    // (benzene, Kekulé SMILES, broken in two by a line break as a narrow column wraps it)
+    // (benzene, Kekulé SMILES C1=CC=CC=C1, PubChem CID 241, broken in two by a line break as a
+    // narrow column wraps it)
     answers.push({ text: 'C1=CC=C\nC=C1\n' });
     const toStructure = vi.fn(async () => ({ contents, notes: [] }));
     await askStructureFromName({ toStructure, style, flash: vi.fn(), ok: 'Insert', where: '' });
