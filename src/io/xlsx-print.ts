@@ -217,12 +217,14 @@ export function quarterTurned(rot: number | undefined): boolean {
 /**
  * One object as a drawing anchor. `pic` is the relationship of a picture's image; `from` and
  * `to` are its corners in cells, `x`, `y` its place on the sheet in pixels (those of the box turned a
- * quarter, for an object quarterTurned).
+ * quarter, for an object quarterTurned). That box can start before the sheet's left or top edge, by `left` and `top`
+ * (0 or less), where an anchor can't: the anchor is against the edge then, and the object's own place (its xfrm) says
+ * where it is, for this program to read back (readObjects).
  */
-export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: number; y: number }, pic?: string): string {
+export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: number; y: number; left?: number; top?: number }, pic?: string): string {
   // (the object's own box, unturned, about the same center)
   const box = quarterTurned(o.rot) ? { w: o.h, h: o.w } : { w: o.w, h: o.h };
-  const own = { x: at.x + (box.w - o.w) / 2, y: at.y + (box.h - o.h) / 2 };
+  const own = { x: at.x + (at.left ?? 0) + (box.w - o.w) / 2, y: at.y + (at.top ?? 0) + (box.h - o.h) / 2 };
   const look = objectLook(o);
   const placement = o.placement ?? (o.kind === 'picture' ? 'oneCell' : 'twoCell');
   const from: Corner = { col: o.at.col, colOff: o.at.dx, row: o.at.row, rowOff: o.at.dy };
@@ -312,9 +314,9 @@ export interface ReadAnchor {
  * The objects of a drawing part that are pictures, shapes, text boxes or lines (not charts, and
  * not our structures' pictures). `image` gives a picture's data: URL from its relationship;
  * `place` turns an anchor element into a corner and size (`turned`: those of its box turned a quarter
- * about its center). Counts what can't be shown.
+ * about its center, `left` and `top` how far that box starts before the sheet's edges, 0 or less). Counts what can't be shown.
  */
-export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element, turned?: boolean) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean): { objects: SheetObject[]; skipped: number; reshaped: number } {
+export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element, turned?: { left: number; top: number }) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean): { objects: SheetObject[]; skipped: number; reshaped: number } {
   const objects: SheetObject[] = [];
   let skipped = 0, reshaped = 0;
   for (const anchor of kids(dr.documentElement)) {
@@ -342,7 +344,10 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     const ext = kid(xf, 'ext'), size = (k: string) => Number(ext?.getAttribute(k) ?? NaN) / PX;
     const near = (a: number, b: number) => Math.abs(a - b) < 1.5;
     const asIs = near(size('cx'), placed.w) && near(size('cy'), placed.h) && !near(placed.w, placed.h);
-    const at = quarterTurned(rot) && !asIs ? place(anchor, true) ?? placed : placed;
+    // (where its turned box starts by its own place, when that is before the sheet's edge and the box still reaches the sheet)
+    const off = kid(xf, 'off'), w = size('cx'), h = size('cy');
+    const before = (k: string, own: number, box: number) => { const v = Number(off?.getAttribute(k) ?? NaN) / PX + (own - box) / 2; return v < 0 && v > -box ? v : 0; };
+    const at = quarterTurned(rot) && !asIs ? place(anchor, { left: before('x', w, h), top: before('y', h, w) }) ?? placed : placed;
     const o: SheetObject = {
       id: newObjectId(), kind: 'shape', at: { row: at.from.row, col: at.from.col, dx: Math.round(at.from.colOff), dy: Math.round(at.from.rowOff) },
       w: Math.max(1, Math.round(at.w)), h: Math.max(1, Math.round(at.h)),

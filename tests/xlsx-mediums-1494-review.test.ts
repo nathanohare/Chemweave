@@ -104,3 +104,105 @@ describe('1494 review ▸ names in .ods files', () => {
     expect(shows((await reopen(await saved(book))).book.sheets[0], 0, 1)).toBe(7);
   });
 });
+
+// ---------------------------------------------------------------- turned objects at the sheet's edge
+
+describe('1494 review ▸ turned pictures and shapes at the sheet\'s top and left edges', () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const drawing = 'xl/drawings/drawing1.xml';
+  const at = (row: number, col: number, dx = 0, dy = 0) => ({ row, col, dx, dy });
+  const withObject = (o: Partial<SheetObject>, change?: (s: Sheet) => void): Workbook => {
+    const wb = new Workbook(['Data']);
+    change?.(wb.sheets[0]);
+    wb.sheets[0].setObjects([{ id: newObjectId(), kind: 'picture', src: PNG, at: at(0, 0), w: 400, h: 100, rot: 90, ...o } as SheetObject]);
+    return wb;
+  };
+  const place = (wb: Workbook) => { const { at: a, w, h } = wb.sheets[0].objects[0]; return { ...a, w, h }; };
+
+  it.each([
+    ['a wide one at A1', { w: 400, h: 100 }], ['a tall one at A1', { w: 100, h: 200, rot: 270 }], ['a shape', { kind: 'shape', shape: 'rect' }],
+    ['one that doesn\'t move with cells', { placement: 'absolute' }], ['one a little way in', { at: at(1, 1, 7, 3), w: 300, h: 40 }], ['a tall one in column B', { at: at(12, 1, 5, 0), w: 60, h: 300 }],
+  ] as [string, Partial<SheetObject>][])('%s stays where it is, saved twice', async (_what, o) => {
+    const was = withObject(o);
+    const f = await saved(was);
+    const back = (await reopen(f)).book;
+    expect(place(back)).toEqual(place(was));
+    expect(place((await reopen(await saved(back))).book)).toEqual(place(was));
+    // Excel's anchor has no place before the first row or column
+    expect(text(f, drawing)).not.toMatch(/<xdr:(?:row|col|rowOff|colOff)>-|<xdr:pos [^>]*="-/);
+  });
+
+  it('with the first column hidden too', async () => {
+    const was = withObject({ at: at(5, 1), w: 100, h: 200 }, (s) => s.setColHidden(0, true));
+    expect(place((await reopen(await saved(was))).book)).toEqual(place(was));
+  });
+
+  it('moved in Excel, or with a damaged place, is where its anchor says', async () => {
+    // (moved four rows down: the anchor counts, whatever the xfrm still says)
+    const f = await saved(withObject({}));
+    edit(f, drawing, (t) => t.replace(/<xdr:row>(\d+)</g, (_, r: string) => `<xdr:row>${Number(r) + 4}<`));
+    // its box is 100 x 400 from the top of row 5, so the object itself starts 150 px further down
+    expect(place((await reopen(f)).book)).toMatchObject({ row: 4 + Math.floor(150 / DEFAULT_ROW_H), dy: 150 % DEFAULT_ROW_H, w: 400, h: 100 });
+    for (const y of ['-99999999999999', 'NaN', '1e999']) {
+      const g = await saved(withObject({}));
+      edit(g, drawing, (t) => t.replace(/(<a:off x="[^"]*" y=)"[^"]*"/, `$1"${y}"`));
+      expect(place((await reopen(g)).book), y).toMatchObject({ row: Math.floor(150 / DEFAULT_ROW_H), dy: 150 % DEFAULT_ROW_H });
+    }
+    expect(DEFAULT_COL_W).toBeGreaterThan(0);
+  });
+});
+
+// ---------------------------------------------------------------- conditional formatting
+
+describe('1494 review ▸ conditional formatting', () => {
+  const sheet = 'xl/worksheets/sheet1.xml';
+  const withRule = async (rule: CfRule): Promise<Files> => {
+    const wb = new Workbook(['Data']);
+    ['alpha', 'beta', '3', '4'].forEach((x, r) => wb.sheets[0].setInput(r, 0, x));
+    wb.sheets[0].setCondFormats([newCondFormat([{ r1: 0, c1: 0, r2: 3, c2: 0 }], rule)]);
+    return saved(wb);
+  };
+  const rules = async (f: Files) => (await reopen(f)).book.sheets[0].condFormats.map((c) => c.rule);
+  const look = { bold: true };
+
+  it.each([['begins', 'be', 'LEFT(A1,LEN("be"))', 'LEFT(A1,2)'], ['ends', 'ta', 'RIGHT(A1,LEN("ta"))', 'RIGHT(A1,2)']] as const)('a %s rule whose formula counts the letters is still one on text', async (op, words, long, counted) => {
+    const f = await withRule({ kind: 'text', op, text: words, look });
+    edit(f, sheet, (t) => t.replace(long.replace(/"/g, '&quot;'), counted).replace(long, counted));
+    expect(await rules(f)).toEqual([{ kind: 'text', op, text: words, look }]);
+    // (another count tests something else: Excel's formula is what counts)
+    edit(f, sheet, (t) => t.replace(counted, counted.replace('2', '3')));
+    expect((await rules(f))[0].kind).toBe('formula');
+  });
+
+  it('a data bar\'s copy for Excel 2010 runs the cell\'s whole width (MS-XLSX x14:dataBar: 10 and 90 percent where not said)', async () => {
+    const copy = /<x14:dataBar[^>]*>/.exec(text(await withRule({ kind: 'bar', color: '#638ec6', gradient: true }), sheet))![0];
+    expect(copy).toContain(' minLength="0"');
+    expect(copy).toContain(' maxLength="100"');
+  });
+
+  it.each(['num', 'percent', 'percentile'])('a %s limit with no number is left out and said, not read as 0', async (type) => {
+    for (const val of ['', ' val=""', ' val=" "']) {
+      const f = await withRule({ kind: 'average', look });
+      edit(f, sheet, (t) => t.replace(/<conditionalFormatting.*<\/conditionalFormatting>/, `<conditionalFormatting sqref="A1:A4"><cfRule type="colorScale" priority="1"><colorScale><cfvo type="${type}"${val}/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale></cfRule></conditionalFormatting>`));
+      const { book, warnings } = await reopen(f);
+      expect(book.sheets[0].condFormats).toEqual([]);
+      expect(warnings.join(' ')).toMatch(/some conditional formatting rules/);
+    }
+  });
+});
+
+// ---------------------------------------------------------------- charts read by relative references
+
+describe('1494 review ▸ a chart reading its own sheet without $', () => {
+  it.each(['', 'Data!'])('follows rows put in above its data in Excel (sheet named: "%s")', async (pre) => {
+    const wb = new Workbook(['Data']), s = wb.sheets[0];
+    [['x', 'y'], ['1', '2'], ['2', '4'], ['3', '8']].forEach((row, r) => row.forEach((x, c) => s.setInput(r, c, x)));
+    const chart = chartFromRange(s, { r1: 0, c1: 0, r2: 3, c2: 1 }, 'scatter');
+    s.setCharts([{ ...chart, series: chart.series.map((x) => ({ ...x, name: `=${pre}B1`, y: `=${pre}B2:B4`, fit: { kind: 'arrhenius' } }) as typeof x) }]);
+    const f = await saved(wb);
+    // what Excel does when two rows are put in at the top: the hidden name's rows and the chart's own references move
+    edit(f, 'xl/workbook.xml', (t) => t.replace(/\$(\d+):\$(\d+)/g, (_, a: string, b: string) => `$${Number(a) + 2}:$${Number(b) + 2}`));
+    edit(f, 'xl/charts/chart1.xml', (t) => t.replace(/<c:f>([^<]*)<\/c:f>/g, (_, ref: string) => `<c:f>${ref.replace(/([AB]\$?)(\d)/g, (_m, c: string, r: string) => `${c}${Number(r) + 2}`)}</c:f>`));
+    expect((await reopen(f)).book.sheets[0].charts[0].series[0]).toMatchObject({ name: `=${pre}B3`, y: `=${pre}B4:B6`, fit: { kind: 'arrhenius' } });
+  });
+});

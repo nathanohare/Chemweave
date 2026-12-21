@@ -1533,10 +1533,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       }
       // (one turned about 90 or 270 degrees: by its box turned a quarter about its center, as Excel anchors it)
       const turned = quarterTurned(o.rot);
-      const pc = turned ? cols.place(0, cols.start(o.at.col) + o.at.dx + (o.w - o.h) / 2, o.h) : cols.place(o.at.col, o.at.dx, o.w);
-      const pr = turned ? rows.place(0, rows.start(o.at.row) + o.at.dy + (o.h - o.w) / 2, o.w) : rows.place(o.at.row, o.at.dy, o.h);
+      const left = turned ? cols.start(o.at.col) + o.at.dx + (o.w - o.h) / 2 : 0, top = turned ? rows.start(o.at.row) + o.at.dy + (o.h - o.w) / 2 : 0;
+      const pc = turned ? cols.place(0, left, o.h) : cols.place(o.at.col, o.at.dx, o.w);
+      const pr = turned ? rows.place(0, top, o.w) : rows.place(o.at.row, o.at.dy, o.h);
       const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
-      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos }, pic));
+      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos, left: Math.min(0, left), top: Math.min(0, top) }, pic));
     }
     // notes and comments (a dashboard's stand-in has none), and objects embedded in the sheet kept
     // from the file read, which share the notes' VML drawing (their shapes numbered after the notes')
@@ -2802,7 +2803,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const t = drawRels.get(rid)?.target;
           const bytes = t ? pkg.bytes(t) : null;
           return bytes ? bytesDataUrl(bytes, t!, pkg.contentType(t!)) : null;
-        }, (a, turned) => { const p = anchorPlace(a, colPx, rowPx); return p && turned ? turnedPlace(p, colPx, rowPx) : p; }, theme, (name, el) => {
+        }, (a, turned) => { const p = anchorPlace(a, colPx, rowPx); return p && turned ? turnedPlace(p, colPx, rowPx, turned) : p; }, theme, (name, el) => {
           // (only a structure's own picture, named for its cell as saved here: another object called
           // "Structure ..." is read like any other)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
@@ -3327,8 +3328,21 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
   return { from: a, w, h, placement };
 }
 
-/** An anchor's place with its width and height exchanged about its center (the box of an object quarterTurned). */
-function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: number) => number): ReadAnchor {
+/**
+ * An anchor's place with its width and height exchanged about its center (the box of an object quarterTurned).
+ * `before`: how far the object's turned box starts before the sheet's left and top edges (0 or less), as its own place
+ * says. An anchor can't, so one against that edge is moved back by it (objectAnchorXml); one elsewhere is as it stands.
+ */
+function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: number) => number, before: { left: number; top: number }): ReadAnchor {
+  // (against the edge: nothing but hidden rows or columns before it)
+  const atEdge = (i: number, off: number, size: (i: number) => number) => {
+    let px = off;
+    // bounded: stops at the first row or column that shows
+    while (px < 0.5 && i > 0) px += size(--i);
+    return px < 0.5;
+  };
+  const dx = before.left && atEdge(p.from.col, p.from.colOff, colPx) ? before.left : 0;
+  const dy = before.top && atEdge(p.from.row, p.from.rowOff, rowPx) ? before.top : 0;
   // (off the sheet's top or left edge, which the turned box can be though its anchor is not: before the first cell)
   const move = (i: number, off: number, by: number, size: (i: number) => number, count: number) => {
     off += by;
@@ -3338,7 +3352,7 @@ function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: num
     while (i < count - 1 && off >= size(i)) off -= size(i++);
     return { i, off };
   };
-  const c = move(p.from.col, p.from.colOff, (p.w - p.h) / 2, colPx, MAX_COLS), r = move(p.from.row, p.from.rowOff, (p.h - p.w) / 2, rowPx, MAX_ROWS);
+  const c = move(p.from.col, p.from.colOff, dx + (p.w - p.h) / 2, colPx, MAX_COLS), r = move(p.from.row, p.from.rowOff, dy + (p.h - p.w) / 2, rowPx, MAX_ROWS);
   return { ...p, from: { col: c.i, colOff: c.off, row: r.i, rowOff: r.off }, w: p.h, h: p.w };
 }
 
