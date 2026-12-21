@@ -199,6 +199,15 @@ export class SmartPane {
   private lastExpandedScheme: number | null = null;
   private untuckedFor: number | null = null;
   private lastPickedSig = '';
+  /** The selection on the page whose card was last opened (markPicked). */
+  private openedFor = '';
+  /** The drawing's version when the rows were drawn. */
+  private drawnVersion = -1;
+  /** A press on the pane that isn't over yet: rows drawn again under it would lose its click. */
+  private pressed = false;
+  /** The control that last took the focus here. Until the focus has settled after it leaves, the rows stay as they are. */
+  private focusAt: Element | null = null;
+  private settling = false;
   /** The species a row changes places with, whether a species ends its route, and whether it can be removed. */
   private beside: (k: number, d: 1 | -1) => number | undefined = () => undefined;
   private ends: (k: number) => boolean = () => false;
@@ -278,7 +287,15 @@ export class SmartPane {
     this.el.setAttribute('aria-label', 'Smart Scheme');
     // keys typed here are the pane's, not the drawing's shortcuts
     this.el.addEventListener('keydown', (e) => e.stopPropagation());
-    this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.el.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      // (a list box's own drop-down takes the release)
+      this.pressed = dragPress(e) && !(e.target as HTMLElement).closest('select');
+    });
+    const released = () => { if (this.pressed) { this.pressed = false; this.settleSoon(); } };
+    for (const t of ['pointerup', 'pointercancel', 'contextmenu', 'blur']) window.addEventListener(t, (e) => { if (t !== 'blur' || e.target === window) released(); }, true);
+    this.el.addEventListener('focusin', (e) => { this.focusAt = e.target as Element; });
+    this.el.addEventListener('focusout', () => this.settleSoon());
     // a number typed in (Steps in each row, Size) and finished: the rows left as they were while it
     // was typed in are drawn again now (the rich rows do this themselves)
     this.el.addEventListener('focusout', (e) => {
@@ -293,6 +310,41 @@ export class SmartPane {
     if (!want) { this.untuckedFor = null; return false; }
     if (this.untuckedFor === id || this.el.contains(document.activeElement)) return false;
     return true;
+  }
+
+  /** The rows must stay as they are for now: a press, a drag or the focus is on its way through the pane. */
+  private busy(): boolean {
+    return this.pressed || this.dragFrom !== null || (this.focusAt !== null && this.focusAt.isConnected && this.focusAt !== document.activeElement);
+  }
+
+  /** Bring the rows up to date once the press is over (its click has been taken) and the focus is where it was going. */
+  private settleSoon(): void {
+    if (this.settling) return;
+    this.settling = true;
+    setTimeout(() => {
+      this.settling = false;
+      const at = document.activeElement;
+      this.focusAt = at && this.el.contains(at) ? at : null;
+      if (this.busy()) return;
+      this.showState();
+      // the caret went on to another row, with nothing typed there yet: the rows are drawn again round it
+      const f = this.fields.get(this.activeKey), id = this.shown;
+      if (f && f.el === at && !f.unfinished() && id !== null && id === this.hooks.selected() && this.hooks.doc().shapes.get(id)?.smart && (this.drawnFor === '' || this.hooks.doc().version !== this.drawnVersion)) {
+        const what = this.rowOf.get(this.activeKey), sel = f.selection(), top = this.scrolled();
+        this.caretTo(id, what);
+        const g = this.fields.get(this.activeKey);
+        if (sel && g && g.el === document.activeElement) g.select(sel[0], sel[1]);
+        this.scrolled(top);
+      }
+      this.refresh();
+    }, 0);
+  }
+
+  /** How far the pane and its cards are scrolled; given back, scrolled there again. */
+  private scrolled(to?: number[]): number[] {
+    const els = [this.el, this.el.querySelector<HTMLElement>('.sp-drawer')];
+    if (to) els.forEach((e, i) => { if (e) e.scrollTop = to[i]; });
+    return els.map((e) => e?.scrollTop ?? 0);
   }
 
   private currentPick(id: number): { slot?: number; step?: number } | undefined {
@@ -335,6 +387,11 @@ export class SmartPane {
     }
     const doc = this.hooks.doc();
     const tucked = this.isAutoTucked(id);
+    if (this.shown === id && this.busy()) {
+      // (drawn again, or the pane moved, from under the pointer or the focus: the click or the Tab would be lost)
+      this.settleSoon();
+      return;
+    }
     this.currentPick(id);
     const key = `${id} ${doc.version} ${this.folded} ${tucked} ${this.expandedSlot}:${this.settingsOpen}`;
     // a row being typed in is left alone until it is finished
@@ -354,9 +411,13 @@ export class SmartPane {
   /** Mark the row of the species or step selected on the page (and bring it into view in a long list). */
   private markPicked(): void {
     const at = this.hooks.picked?.();
-    if (at?.slot !== undefined) {
+    // its card opens when it is selected; after that the card being worked in stays open
+    const sig = `${this.shown}:${at?.slot ?? ''}:${at?.step ?? ''}`;
+    const fresh = sig !== this.openedFor;
+    this.openedFor = sig;
+    if (fresh && at?.slot !== undefined) {
       this.expandCardDom(at.slot);
-    } else if (at?.step !== undefined) {
+    } else if (fresh && at?.step !== undefined) {
       const stepEl = this.el.querySelector<HTMLElement>(`.sp-step[data-step="${at.step}"]`);
       const parentCard = stepEl?.closest<HTMLElement>('.sp-card[data-k]');
       if (parentCard?.dataset.k !== undefined) this.expandCardDom(Number(parentCard.dataset.k));
@@ -372,12 +433,19 @@ export class SmartPane {
     if (!this.el.contains(document.activeElement)) row.scrollIntoView?.({ block: 'nearest' });
   }
 
+  /** Open the card a row is in: a row in a closed card can't take the focus. */
+  private openCardOf(f: RichField): void {
+    const k = f.el.closest<HTMLElement>('.sp-card[data-k]')?.dataset.k;
+    if (k !== undefined) this.expandCardDom(Number(k));
+  }
+
   /** Draw the rows again and put the cursor back in the row that stands for `what`. */
   private caretTo(id: number, what: string | undefined, all = false): void {
     this.render(id);
     const back = what === undefined ? undefined : [...this.rowOf].find(([, w]) => w === what)?.[0];
     const g = back === undefined ? undefined : this.fields.get(back);
     if (!g) return;
+    this.openCardOf(g);
     if (all) g.focusAll();
     else { g.el.focus(); g.select(g.parts().reduce((n, p) => n + p.text.length, 0)); }
   }
@@ -398,7 +466,7 @@ export class SmartPane {
       const keys = [...this.fields.keys()];
       const next = keys.slice(keys.indexOf(key) + 1).find((x) => /^s\d+$/.test(x));
       const g = this.fields.get(next ?? key);
-      if (g) g.focusAll();
+      if (g) { this.openCardOf(g); g.focusAll(); }
       return true;
     }
     if (sl && e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -448,12 +516,16 @@ export class SmartPane {
     if (f && g) f.handOver(g);
     else f?.handOver(f);
     if (!g) return;
+    this.openCardOf(g);
     g.el.focus();
     g.select(g.parts().reduce((n, p) => n + p.text.length, 0));
   }
 
   hide(): void {
     this.untuckedFor = null;
+    // (selected again later, a species opens its card again)
+    this.lastPickedSig = this.openedFor = '';
+    this.pressed = false;
     if (this.host) { this.showEmpty(); return; }
     if (this.shown === null) return;
     this.shown = null;
@@ -466,7 +538,8 @@ export class SmartPane {
    * overflows), clamped inside `area`.
    */
   place(): void {
-    if (this.shown === null || this.host) return;
+    // (not while it is pressed: the click would land beside what was pressed)
+    if (this.shown === null || this.host || this.pressed) return;
     const s = this.hooks.doc().shapes.get(this.shown);
     if (!s) { this.hide(); return; }
     const r = this.hooks.screenRect({
@@ -541,7 +614,10 @@ export class SmartPane {
     this.currentPick(id);
     this.shown = id;
     this.drawnFor = `${id} ${doc.version} ${this.folded} ${tucked} ${this.expandedSlot}:${this.settingsOpen}`;
+    this.drawnVersion = doc.version;
     this.drawnShape = this.shapeOf(id);
+    // (the row being dragged is gone with the rows)
+    this.dragFrom = null;
     this.rowOf.clear();
     this.fields.clear();
     this.bar = null;
@@ -631,7 +707,12 @@ export class SmartPane {
         label,
         chem: () => chemOn,
         looks: true,
-        done,
+        done: (v) => {
+          const was = this.hooks.doc().version;
+          done(v);
+          // refused (a species keeps its name when its row is emptied): the row shows the drawing's text again
+          if (this.hooks.doc().version === was) { this.drawnFor = ''; this.settleSoon(); }
+        },
         onState: (x) => { if (x === this.active) this.showState(); },
         keys: (e, x) => this.rowKey(id, key, x, e),
         history: (redo) => this.history(id, key, redo),
@@ -660,14 +741,15 @@ export class SmartPane {
       });
       f.el.addEventListener('blur', (e) => {
         const next = e.relatedTarget as Node | null;
-        if ((!next || !this.el.contains(next)) && !this.symbols) this.showState();
+        // (while the pane is pressed the bar stays: hidden, it would move what is pressed from under the pointer)
+        if ((!next || !this.el.contains(next)) && !this.symbols && !this.pressed) this.showState();
+        // (the rows are brought up to date by the focusout, once the focus has settled)
         setTimeout(() => {
           if (!this.el.contains(document.activeElement)) {
             this.symbols = false;
-            this.showState();
+            if (!this.pressed) this.showState();
             this.hooks.hot?.(id, null);
           }
-          this.refresh();
         }, 0);
       });
       if (key === this.activeKey && this.active) this.active = f;
@@ -724,6 +806,9 @@ export class SmartPane {
     }
     this.el.append(paneHead);
 
+    /** The scheme's settings as the drawing has them now. */
+    const smartNow = (): Partial<SmartData> => this.hooks.doc().shapes.get(id)?.smart ?? {};
+
     // Collapsible Settings Strip (`div.sp-settings-strip`)
     const settingsStrip = document.createElement('div');
     settingsStrip.className = 'sp-settings-strip';
@@ -745,6 +830,8 @@ export class SmartPane {
         i.addEventListener('change', () => {
           const n = Math.round(Number(i.value));
           if (n >= 1 && n <= 12) this.hooks.arrange(id, { perRow: n });
+          // (a change refused, by Lock Structures or as out of range, isn't left showing; so with the settings below)
+          i.value = String(smartNow().perRow ?? 3);
         });
         l.append(labTxt, i);
         settingsStrip.append(l);
@@ -772,7 +859,10 @@ export class SmartPane {
         const ccwChk = document.createElement('input');
         ccwChk.type = 'checkbox';
         ccwChk.checked = !!data.anticlockwise;
-        ccwChk.addEventListener('change', () => this.hooks.arrange(id, { anticlockwise: ccwChk.checked }));
+        ccwChk.addEventListener('change', () => {
+          this.hooks.arrange(id, { anticlockwise: ccwChk.checked });
+          ccwChk.checked = !!smartNow().anticlockwise;
+        });
         ccwLab.append(ccwChk, document.createTextNode(' Counterclockwise'));
         settingsStrip.append(ccwLab);
       }
@@ -843,9 +933,11 @@ export class SmartPane {
         hPt = Math.max(40, smartUnitToPt(v, sizeUnit));
         wPt = Math.max(40, cw > 0 && ch > 0 ? hPt * (cw / ch) : cw);
       }
-      wInput.value = formatSmartSize(wPt, sizeUnit);
-      hInput.value = formatSmartSize(hPt, sizeUnit);
+      const was = this.hooks.doc().version;
       this.hooks.resize?.(id, wPt, hPt);
+      // refused: the same size can be asked for again
+      if (this.hooks.doc().version === was) lastSizeSig = '';
+      syncSizeInputs();
     };
 
     wInput.addEventListener('change', () => commitSize('w'));
@@ -972,10 +1064,12 @@ export class SmartPane {
         const arrowsChk = document.createElement('input');
         arrowsChk.type = 'checkbox';
         arrowsChk.setAttribute('aria-label', `Show incoming and outgoing arrows for step ${stepIdx + 1}`);
-        arrowsChk.checked = (l.arrow.step as { reagentArrows?: boolean } | undefined)?.reagentArrows ?? !!data.reagentArrows;
+        const arrowsOn = () => (doc.arrows.get(l.arrow.id)?.step as { reagentArrows?: boolean } | undefined)?.reagentArrows ?? !!smartNow().reagentArrows;
+        arrowsChk.checked = arrowsOn();
         arrowsChk.addEventListener('change', () => {
           if (this.hooks.stepReagentArrows) this.hooks.stepReagentArrows(id, stepIdx, arrowsChk.checked);
           else this.hooks.arrange(id, { reagentArrows: arrowsChk.checked });
+          arrowsChk.checked = arrowsOn();
         });
         arrowsLab.append(arrowsChk, document.createTextNode(' Arrows'));
         secHead.append(stepTitle, arrowsLab);
@@ -1209,6 +1303,7 @@ export class SmartPane {
         this.dragFrom = null;
         li.classList.remove('dragging');
         clearDropMarks();
+        this.settleSoon();
       });
       li.addEventListener('dragover', (e) => {
         if (this.dragFrom === null || !canDrop(this.dragFrom, k)) return;
@@ -1470,14 +1565,19 @@ export class SmartPane {
     return { species, steps: round, loops, slot, step };
   }
 
+  /** The button a menu was opened from, or the one that took its place when the rows were drawn again since. */
+  private anchorNow(anchor: HTMLElement): HTMLElement {
+    return anchor.isConnected ? anchor : this.el.querySelector<HTMLElement>('.sp-add-menu') ?? this.el;
+  }
+
   private openLoop(id: number, anchor: HTMLElement, read: SmartRead, at?: { slot?: number; step?: number }): void {
-    void askLoop(anchor, this.loopAsk(read, at)).then((got) => { if (got) this.hooks.addLoop(id, got.join, got.count); });
+    void askLoop(this.anchorNow(anchor), this.loopAsk(read, at)).then((got) => { if (got) this.hooks.addLoop(id, got.join, got.count); });
   }
 
   private openBranch(id: number, anchor: HTMLElement, read: SmartRead, at?: { slot?: number; step?: number }): void {
     const { species, slot } = this.loopAsk(read, at);
     const line = !read.net && !read.closed;
-    void askBranch(anchor, { species, slot, ...(line ? { line } : {}) }).then((got) => { if (got) this.hooks.addBranch(id, got.slot, got.dir); });
+    void askBranch(this.anchorNow(anchor), { species, slot, ...(line ? { line } : {}) }).then((got) => { if (got) this.hooks.addBranch(id, got.slot, got.dir); });
   }
 
   /**
@@ -1550,6 +1650,9 @@ export class SmartPane {
 
   /** Put the cursor in the row of a species just added (all its text selected, to type over). */
   focusCaption(frame: number, caption: number): void {
+    // (it is called with the press over: the rows are drawn now, for the caret to go in)
+    this.pressed = false;
+    this.focusAt = null;
     this.untuckedFor = frame;
     this.folded = false;
     const read = readSmart(this.hooks.doc(), this.hooks.measure(), frame);

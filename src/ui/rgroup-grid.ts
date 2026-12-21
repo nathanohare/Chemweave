@@ -82,8 +82,11 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const col0 = td.cellIndex, row0 = tr.sectionRowIndex;
     // (one row's empty cells at its end are not written: Me then a tab leaves the next box as it was)
     let lines = withoutTrailingBlanks(text.replace(/\r/g, '').split('\n').filter((l, i, a) => l.trim() || i < a.length - 1).map((l) => l.split('\t').map((c) => c.trim())), (c) => c === '');
-    // a first line that repeats the R labels is their header, not a compound
-    if (lines.length > 1 && lines[0].length === labels.length && lines[0].every((c, k) => c === labels[k])) lines = lines.slice(1);
+    // a first line that repeats the R labels is their header, not a compound: either the line is just those
+    // labels, or its cells that land in the R columns are (No. and any column past the last say nothing)
+    const landing = labels.map((l, k) => [lines[0]?.[k + 1 - col0], l] as const).filter(([c]) => c !== undefined);
+    const header = (lines[0]?.length === labels.length && lines[0].every((c, k) => c === labels[k])) || (landing.length > 0 && landing.every(([c, l]) => c === l));
+    if (lines.length > 1 && header) lines = lines.slice(1);
     lines.forEach((cells, i) => {
       const row = body.rows[row0 + i] ?? addRow();
       cells.forEach((c, k) => { const box = row.cells[col0 + k]?.querySelector('input'); if (box) box.value = c; });
