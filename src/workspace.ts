@@ -28,7 +28,7 @@ import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, wr
 import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
-import { networkPath } from './io/path-name';
+import { onAnotherComputer } from './io/network-place';
 import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { hasChangesAnywhere } from './document/revisions';
@@ -1652,6 +1652,9 @@ export class Workspace {
   /** Each tab's save in progress (the last one started), which the next save of it waits for. */
   private writing = new Map<Tab, Promise<unknown>>();
 
+  /** Whether a save of the tab's file is under way (any question it asks first included). */
+  saving(tab: Tab): boolean { return this.writing.has(this.mainOf(tab)); }
+
   /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. */
   private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved'): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
@@ -1857,11 +1860,14 @@ export class Workspace {
       this.hooks.flash(`${baseName(path)} lists a workspace that is already being opened, so it was not opened again.`, 8000);
       return;
     }
+    if (!this.workspacesOpening.length) this.listedLeftClosed = false;
     this.workspacesOpening.push(here);
     try { await this.quietly(() => this.openWorkspaceFiles(text, path)); } finally { this.workspacesOpening.pop(); }
   }
   /** The workspaces being opened now, outermost first (where each came from). */
   private workspacesOpening: string[] = [];
+  /** Files on another computer, listed by the workspace being opened or by one it lists, were left closed. */
+  private listedLeftClosed = false;
   /**
    * How many links in files the app is following now (a count, so two followed at once each
    * keep it set until both are done). While any is, a workspace opened from one: the
@@ -1882,7 +1888,9 @@ export class Workspace {
     const opened: (Tab | null)[] = [];
     const missing: string[] = [];
     // (opened from a link: files on another computer are asked about once, and left closed on No)
-    const far = this.fromLink > 0 ? [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)))] : [];
+    const listed = this.fromLink > 0 ? [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)))].filter((f) => !samePath(f, path)) : [];
+    const isFar = await Promise.all(listed.map((f) => onAnotherComputer(f)));
+    const far = listed.filter((_, i) => isFar[i]);
     const farSet = new Set(far);
     const farOk = !far.length || window.confirm(`${baseName(path)} lists files on another computer on the network:\n\n${far.slice(0, 5).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen them? Only open files you trust, from computers you trust.`);
     const leftClosed: string[] = [];
@@ -1917,9 +1925,12 @@ export class Workspace {
     if (show) this.activate(show);
     // (the tab showing already is not entered again by activate: the window still has to fit the drawing that came in beside it)
     if (pair && show && show === showing) this.hooks.enter(show, false);
-    this.workspacePath = path;
+    // (with files it lists left closed, here or in a workspace it lists, it is not the one Save Workspace
+    // writes back to: that would take them off its list. Save Workspace asks for a place instead)
+    if (leftClosed.length) this.listedLeftClosed = true;
+    this.workspacePath = this.listedLeftClosed ? null : path;
     this.hooks.remember?.(path);
     const n = opened.filter((t) => t).length;
-    this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : '') + (leftClosed.length ? ` Not opened (on another computer): ${leftClosed.join(', ')}.` : ''), missing.length || leftClosed.length ? 15000 : 4000);
+    this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : '') + (leftClosed.length ? ` Not opened (on another computer): ${leftClosed.join(', ')}. Save Workspace asks where to save, so ${baseName(path)} keeps its list.` : ''), missing.length || leftClosed.length ? 15000 : 4000);
   }
 }

@@ -7,6 +7,7 @@ import { radioGroup } from './radio-keys';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
+import { onAnotherComputer } from '../io/network-place';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
 import { BLANK_START, INVISIBLE_START } from '../text/invisible';
 
@@ -95,7 +96,8 @@ export async function followLink(given: string): Promise<void> {
     if (/^[a-z][a-z0-9+.-]+:/i.test(path.replace(BLANK_START, ''))) { refuse(); return; }
     // a path on another computer (\\server\share, //server/share) is read from that computer, which
     // asks this one to sign in to it: the person says yes first, before anything is read, here too
-    const network = networkPath(path);
+    // (a mapped drive or a link to a share too, which only the desktop app can tell)
+    const network = networkPath(path) || (isTauri() && await onAnotherComputer(path));
     if (network && !window.confirm(`Open ${path}?\n\nIt is on another computer on the network, and it may open in your computer's default app for this file type. Only open files you trust, from computers you trust.`)) return;
     if (host.openHere && await host.openHere(path).catch(() => false)) return;
     if (!isTauri()) { window.open(/^file:/i.test(link) ? link : `file:///${path.replace(/\\/g, '/')}`, '_blank', 'noopener'); return; }
