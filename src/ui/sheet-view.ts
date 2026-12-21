@@ -1404,10 +1404,7 @@ export class SheetView {
     const key = `${s.uid}|${this.wb!.edits}`;
     if (this.breakCache?.key === key) return this.breakCache;
     const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language));
-    const { rows, cols } = breakLines(p);
-    // breaks between two pages (not the edges of what prints), which Page Break Preview can drag
-    const innerRows = new Set(p.pages.filter((a) => p.pages.some((b) => b.rows[1] === a.rows[0] - 1 && b.cols[0] === a.cols[0])).map((a) => a.rows[0]));
-    const innerCols = new Set(p.pages.filter((a) => p.pages.some((b) => b.cols[1] === a.cols[0] - 1 && b.rows[0] === a.rows[0])).map((a) => a.cols[0]));
+    const { rows, cols, innerRows, innerCols } = breakLines(p);
     this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), pages: p.pages, innerRows, innerCols };
     return this.breakCache;
   }

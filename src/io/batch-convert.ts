@@ -13,8 +13,7 @@ import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { isDeviceName } from '../si/ids';
 import { cxLeftOutNote } from '../chem/reaction-io';
-import { addQueryCounts, chemFormatOf, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
-import { allSpecies } from '../chem/species';
+import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
@@ -220,7 +219,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     // (as Save As MOL writes it)
     case 'mol': {
       if (!d.atoms.size) return null;
-      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) });
+      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species: drawingSpecies(d) });
       mols?.push(ex);
       return ex.molblock;
     }
@@ -251,7 +250,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
   if (!d.atoms.size) return null;
-  const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
+  const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), drawingSpecies(d));
   if (unknownLabels.length || repeatLeft) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;

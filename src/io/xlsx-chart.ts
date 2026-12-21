@@ -683,8 +683,8 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   if (eb && kind !== 'pie') {
     const t = val(eb, 'errValType');
     const dir = val(eb, 'errBarType');
-    if (kind === 'scatter' && t === 'percentage' && numVal(eb, 'val') === 100 && (dir === 'minus' || dir === 'plus') && bool(eb, 'noEndCap')) {
-      // sticks to zero: a mass spectrum
+    if (kind === 'scatter' && t === 'percentage' && numVal(eb, 'val') === 100 && dir === 'minus' && bool(eb, 'noEndCap')) {
+      // sticks to zero: a mass spectrum (a plus bar runs away from zero, to twice the value: an error bar)
       s.sticks = true;
       const ebc = colourIn(kid(eb, 'spPr'));
       if (ebc) s.color = ebc;

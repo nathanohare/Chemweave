@@ -249,9 +249,31 @@ export interface SubtotalOptions {
   above?: boolean;
 }
 
+/** A label Subtotal writes in its rows ("Water Total", "Grand Average"), in Excel's words too. */
+// (the names of SUBTOTAL_FUNCTIONS, longest first where one starts another)
+const SUBTOTAL_LABEL = /(?:^Grand | )(?:Total|Sum|Count Numbers|Count|Average|Max|Min|Product|StdDevp|StdDev|Varp|Var)$/;
+
+/**
+ * A row Subtotal put in: one with a SUBTOTAL formula it wrote (marked so), or, in a file from
+ * elsewhere (Excel's subtotals, or saved before rows were marked), one with a SUBTOTAL formula and
+ * a subtotal's label. A SUBTOTAL formula typed into a row of data doesn't make it one.
+ */
 const isSubtotalRow = (s: Sheet, r: number, R: Range) => {
-  for (let c = R.c1; c <= R.c2; c++) if (/^=\s*SUBTOTAL\s*\(/i.test(s.cell(r, c)?.input ?? '')) return true;
-  return false;
+  let formula = false, label = false;
+  for (let c = R.c1; c <= R.c2; c++) {
+    const cell = s.cell(r, c);
+    if (!/^=\s*SUBTOTAL\s*\(/i.test(cell?.input ?? '')) {
+      // (the label as typed, not its shown value: within one edit the values are worked out
+      // again only at its end, so once rows are deleted or put in they no longer line up with the
+      // cells, #371; and not trimmed at the start: a blank group's label is " Total")
+      const text = cell?.input;
+      if (text && !text.startsWith('=') && SUBTOTAL_LABEL.test(text.trimEnd())) label = true;
+      continue;
+    }
+    if (cell!.subtotal) return true;
+    formula = true;
+  }
+  return formula && label;
 };
 
 /** Remove All: the subtotal rows go, and the outline with them. Returns the table's block afterwards. */
@@ -328,6 +350,7 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
     for (const c of o.cols) {
       const col = colName(c);
       s.setInput(row, c, `=SUBTOTAL(${o.fn},${col}${from + 1}:${col}${to + 1})`);
+      s.setCell(row, c, { ...s.cell(row, c), subtotal: true });
       s.patchStyle({ r1: row, c1: c, r2: row, c2: c }, { bold: true });
     }
   };

@@ -370,7 +370,8 @@ export function validationsXml(list: Validation[], fn: (f: string) => string, lo
 export function readLimit(kind: ValidationKind, f: string | null | undefined, dateShift = 0): string | undefined {
   if (f === null || f === undefined) return undefined;
   // (in this program's spelling: Excel's _xlfn., _xlws. and _xlpm. prefixes off)
-  const t = readFileFormula(f.trim()).slice(1);
+  // (with no leading = of its own, which some writers add: Excel writes none)
+  const t = readFileFormula(f.trim().replace(/^=/, '')).slice(1);
   if (kind === 'list') {
     const lit = /^"((?:[^"]|"")*)"$/.exec(t);
     return lit ? fromExcelTypedList(lit[1].replace(/""/g, '"')) : '=' + t;

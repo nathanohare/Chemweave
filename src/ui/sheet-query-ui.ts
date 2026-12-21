@@ -20,6 +20,7 @@ import type { Sheet, Workbook } from '../sheet/workbook';
 import { cellName, parseCellRef, parseRange } from '../sheet/refs';
 import { formatValue } from '../sheet/numfmt';
 import { isError, type Value } from '../sheet/values';
+import { tokenize } from '../sheet/formula';
 import {
   type Query, type QuerySource, type QueryStep, type QTable, type ColType, type FilterTest,
   TYPE_NAMES, FILTER_NAMES, DELIMITERS, FILE_ORIGINS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
@@ -114,13 +115,73 @@ async function readFile(file: string, types: FileType[], wb: Workbook, queryId: 
   return got.bytes;
 }
 
-/** A workbook from its bytes (no structures drawn: only its values are wanted). */
-async function readBook(bytes: Uint8Array, name: string): Promise<Workbook> {
+/**
+ * A workbook from its bytes. Its formulas and structures are worked out by the chemistry engine of
+ * the workbook asking (`owner`), waiting for its answers, so a structure comes as its SMILES and a
+ * property worked out from one (=MW(A2)) as its value; one still not worked out comes blank.
+ */
+async function readBook(bytes: Uint8Array, name: string, owner: Workbook, item?: string): Promise<Workbook> {
   const ext = name.replace(/^.*\./, '').toLowerCase();
-  if (ext === 'ods' || isOds(bytes)) return readOds(bytes).book;
-  if (ext === 'xls' || isXls(bytes)) return readXls(bytes).book;
-  return (await readXlsx(bytes)).book;
+  const book = ext === 'ods' || isOds(bytes) ? readOds(bytes).book
+    : ext === 'xls' || isXls(bytes) ? readXls(bytes).book : (await readXlsx(bytes)).book;
+  // (without the item read, as for the Navigator's list, nothing is worked out: that waits for every structure of the file)
+  const chem = item ? owner.chem : undefined;
+  if (!chem) return book;
+  // only the sheets the item's values can come from: the structures of the others would be worked out for nothing
+  const keep = sheetsRead(book, item!);
+  if (keep && keep.length < book.sheets.length) {
+    // (the Query Editor still lists every table and sheet of the file)
+    everyItem.set(book, bookItems(book));
+    book.build(() => book.setSheets(keep));
+    book.active = 0;
+  }
+  book.chem = chem;
+  book.recalc();
+  // (a property of a structure worked out from another can ask the engine again once the first
+  // answers come: a few rounds, as far as the engine has answers)
+  for (let pass = 0; pass < 8 && chem.settled && chem.busy !== false; pass++) {
+    await chem.settled();
+    book.recalc();
+  }
+  return book;
 }
+
+/**
+ * The sheets whose cells the values of a workbook's table or sheet (`item`, as bookItems gives it)
+ * can come from: its own and those its formulas point at, and theirs, in the workbook's order.
+ * Null when the formulas can't tell (INDIRECT, a defined name or a table's name, a PivotTable, a
+ * formula that can't be read), and every sheet may be needed.
+ */
+export function sheetsRead(book: Workbook, item: string): Sheet[] | null {
+  const [kind, ...rest] = item.split(':');
+  const name = rest.join(':').toLowerCase();
+  const start = kind === 'table' ? book.sheets.find((s) => s.tables.some((t) => t.name.toLowerCase() === name)) : book.sheets.find((s) => s.name.toLowerCase() === name);
+  if (!start) return null;
+  const named = new Set([...book.names.map((n) => n.name.toUpperCase()), ...book.sheets.flatMap((s) => s.tables.map((t) => t.name.toUpperCase()))]);
+  const byName = new Map(book.sheets.map((s) => [s.name.toLowerCase(), s] as const));
+  const need = new Set<Sheet>([start]);
+  const todo = [start];
+  while (todo.length) {
+    const s = todo.pop()!;
+    if (s.pivots.length) return null;
+    const texts = [...[...s.cells.values()].flatMap((c) => (c.input?.startsWith('=') ? [c.input] : [])), ...[...s.colDefs.values()].map((d) => d.formula)];
+    for (const text of texts) {
+      let tokens;
+      try { tokens = tokenize(text.slice(1)); } catch { return null; }
+      for (const t of tokens) {
+        if (t.t === 'fn' && (t.v.toUpperCase() === 'INDIRECT' || named.has(t.v.toUpperCase()))) return null;
+        if (t.t === 'name' && named.has(t.v.toUpperCase())) return null;
+        if (t.t !== 'ref' || t.v.sheet === undefined) continue;
+        const o = byName.get(t.v.sheet.toLowerCase());
+        if (o && !need.has(o)) { need.add(o); todo.push(o); }
+      }
+    }
+  }
+  return book.sheets.filter((s) => need.has(s));
+}
+
+/** The tables and sheets of a source workbook as it was in its file, for one read with only the sheets an item needs (readBook). */
+const everyItem = new WeakMap<Workbook, { item: string; label: string }[]>();
 
 /** The tables and sheets of a workbook that a query can read: "table:Name" and "sheet:Name". */
 function bookItems(wb: Workbook): { item: string; label: string }[] {
@@ -201,7 +262,7 @@ async function fetchSource(src: QuerySource, wb: Workbook, queryId: number): Pro
     case 'web': return { bytes: await fetchWebSource(src.url) };
     case 'workbook': {
       const bytes = await readFile(src.file, BOOK_TYPES, wb, queryId);
-      return { bytes, book: await readBook(bytes, src.file) };
+      return { bytes, book: await readBook(bytes, src.file, wb, src.item) };
     }
   }
 }
@@ -323,7 +384,7 @@ export class SheetQueries {
     if (!got) return;
     let book: Workbook;
     try {
-      book = await readBook(got.bytes, got.name);
+      book = await readBook(got.bytes, got.name, wb);
     } catch (e) {
       this.host.flash(`${got.name} could not be read: ${(e as Error).message}`, 8000);
       return;
@@ -333,6 +394,10 @@ export class SheetQueries {
     const pick = await this.navigator(`Navigator: ${got.name}`, items.map((x) => ({ id: x.item, label: x.label, table: () => bookTable(book, x.item, 20, 100).table })));
     if (pick === null) return;
     const label = pick.replace(/^[a-z]+:/, '');
+    // (the item picked, with its structures and the properties worked out from them)
+    if (wb.chem) {
+      try { book = await readBook(got.bytes, got.name, wb, pick); } catch (e) { this.host.flash(`${got.name} could not be read: ${(e as Error).message}`, 8000); return; }
+    }
     this.start({ kind: 'workbook', file: got.ref.kind === 'path' ? got.ref.path : got.name, item: pick }, { bytes: got.bytes, book }, label, wb);
   }
 
@@ -556,7 +621,18 @@ export class SheetQueries {
         const tables = htmlTables(decodeText(fetched.bytes));
         if (tables.length > 1) select('Table', tables.map((x, i) => [String(i), `${x.name} (${x.table.rows.length} rows)`]), String(src.table), (v) => { q.source = { ...src, table: Number(v) }; reparse(); render(); });
       } else if (src.kind === 'workbook' && fetched?.book) {
-        select('Item', bookItems(fetched.book).map((x) => [x.item, x.label]), src.item, (v) => { q.source = { ...src, item: v }; reparse(); render(); });
+        const was = fetched;
+        select('Item', (everyItem.get(was.book!) ?? bookItems(was.book!)).map((x) => [x.item, x.label]), src.item, (v) => {
+          q.source = { ...src, item: v };
+          // (read again for the item now chosen: the book read holds only the sheets the last one needed)
+          if (!wb.chem) { reparse(); render(); return; }
+          void readBook(was.bytes, src.file, wb, v).then((book) => {
+            if (fetched !== was || q.source.kind !== 'workbook' || q.source.item !== v) return;
+            fetched = { bytes: was.bytes, book };
+            reparse();
+            render();
+          }, (e: Error) => { problem = e.message; render(); });
+        });
       }
       if (src.kind !== 'web' && !(src.kind === 'json' && src.url) && !(src.kind === 'text' && isUrl(src.file))) {
         const b = el('button', undefined, 'Change Source…');
@@ -570,7 +646,7 @@ export class SheetQueries {
           // a workbook is read before anything is changed: one that can't be read leaves the editor as it was
           let book: Workbook | undefined;
           if (src.kind === 'workbook') {
-            try { book = await readBook(g.bytes, g.name); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
+            try { book = await readBook(g.bytes, g.name, wb, q.source.kind === 'workbook' ? q.source.item : undefined); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
           }
           stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
@@ -643,7 +719,11 @@ export class SheetQueries {
       const res = runSteps(raw, q.steps);
       if ('error' in res) return `Step ${res.step + 1} (${stepName(q.steps[res.step])}): ${res.error}`;
       const out = await this.load(q, res.table, fresh, where);
-      if (out === null && stagedFile) rememberFile(wb, q.id, stagedFile.name, stagedFile.bytes);
+      if (out === null) {
+        // a refresh still reading the source as it was (a file since replaced under the same name) gives way to these results
+        this.beginRefresh(wb, q);
+        if (stagedFile) rememberFile(wb, q.id, stagedFile.name, stagedFile.bytes);
+      }
       return out;
     };
     w.actions('Close & Load', () => finish('default'), [['Close & Load To…', async () => { const p = await finish('ask'); if (typeof p === 'string') w.error(p); else if (p !== false) w.close(); }]]);
@@ -803,15 +883,34 @@ export class SheetQueries {
 
   // ---------------------------------------------------------------- refreshing
 
+  /** Each workbook's latest refresh of each query (by its number): an earlier one still reading gives way to it. */
+  private readonly refreshing = new WeakMap<Workbook, Map<number, symbol>>();
+
+  private beginRefresh(wb: Workbook, q: Query): symbol {
+    const token = Symbol(q.name);
+    let mine = this.refreshing.get(wb);
+    if (!mine) this.refreshing.set(wb, (mine = new Map()));
+    mine.set(q.id, token);
+    return token;
+  }
+
+  /** Whether results read for `q` with `token` may still be written: no later refresh of it began, and its source and steps are the same. */
+  private stillCurrent(wb: Workbook, q: Query, token: symbol): boolean {
+    const cur = wb.queries.find((x) => x.id === q.id);
+    return !!cur && this.refreshing.get(wb)?.get(q.id) === token && JSON.stringify([cur.source, cur.steps]) === JSON.stringify([q.source, q.steps]);
+  }
+
   /**
    * What refreshing a query with its results `t` would do: a problem to report, or the writing
    * (to run inside an edit) and whether it would cover cells that have something in them. Null
    * when the query has gone. It is worked out for `wb`, the workbook the results were read for,
    * which may not be the one showing now.
    */
-  private refreshPlan(wb: Workbook, q: Query, t: QTable): { problem: string } | { label: string; cover: boolean; trim: boolean; write: () => string | null } | null {
+  private refreshPlan(wb: Workbook, q: Query, t: QTable, token: symbol): { problem: string } | { label: string; cover: boolean; trim: boolean; write: () => string | null } | null {
     const cur = wb.queries.find((x) => x.id === q.id);
     if (!cur) return null;
+    // (results read for steps since changed, or overtaken by a later refresh, would put back what that one wrote)
+    if (!this.stillCurrent(wb, q, token)) return { problem: `${q.name} was not refreshed: it was changed or refreshed again while its source was read.` };
     const place = queryTable(wb, cur);
     if (!place) {
       return { label: 'Refresh', cover: false, trim: false, write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
@@ -838,6 +937,7 @@ export class SheetQueries {
     // (the source takes time to read, and another workbook may be showing when it is back: query
     // numbers repeat from file to file, so its results must not go into that one)
     const wb = this.wb;
+    const token = this.beginRefresh(wb, q);
     const moved = `${q.name} was not refreshed: another workbook is showing now.`;
     let t: QTable;
     try {
@@ -850,7 +950,7 @@ export class SheetQueries {
     // cover or remove is judged with it
     const v = this.host.view;
     v.commitEdit();
-    const plan = this.refreshPlan(wb, q, t);
+    const plan = this.refreshPlan(wb, q, t, token);
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
     if (plan.cover || plan.trim) {
@@ -866,8 +966,9 @@ export class SheetQueries {
           : `${q.name} returned fewer rows and would remove data in columns added by hand. Refresh anyway?`;
       const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Refresh', note });
       if (!ok) return `${q.name} was not refreshed.`;
-      // (the question may have been open while the person went to another workbook)
+      // (the question may have been open while the person went to another workbook, or refreshed or changed the query)
       if (this.wb !== wb) return moved;
+      if (!this.stillCurrent(wb, q, token)) return `${q.name} was not refreshed: it was changed or refreshed again while this question was open.`;
     }
     let said: string | null = null;
     wb.edit(plan.label, () => { said = plan.write(); }, v.place());
@@ -889,20 +990,21 @@ export class SheetQueries {
    */
   async readQueries(): Promise<{ problems: string[]; write: () => string[] }> {
     const problems: string[] = [];
-    const read: { q: Query; t: QTable }[] = [];
+    const read: { q: Query; t: QTable; token: symbol }[] = [];
     // (the workbook the sources were read for: the writing goes into it, whichever one is showing later)
     const wb = this.wb;
-    for (const q of wb.queries.slice()) {
+    const requests = wb.queries.map((q) => ({ q, token: this.beginRefresh(wb, q) }));
+    for (const { q, token } of requests) {
       try {
-        read.push({ q, t: await runQuery(q, wb) });
+        read.push({ q, token, t: await runQuery(q, wb) });
       } catch (e) {
         problems.push(`${q.name}: ${(e as Error).message}`);
       }
     }
     const write = (): string[] => {
       const out: string[] = [];
-      for (const { q, t } of read) {
-        const plan = this.refreshPlan(wb, q, t);
+      for (const { q, t, token } of read) {
+        const plan = this.refreshPlan(wb, q, t, token);
         if (!plan) continue;
         if ('problem' in plan) { out.push(plan.problem); continue; }
         if (plan.cover) { out.push(`${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`); continue; }

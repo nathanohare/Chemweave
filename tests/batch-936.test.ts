@@ -81,6 +81,11 @@ describe('a stereo signature tells like centres apart by where they sit (from #9
     return d;
   };
   const sig = (d: Doc) => stereoSig(d, new Set(d.atoms.keys()));
+  it('distinguishes clustered and alternating marks beyond sixteen bonds, #1425', () => {
+    // Drawing fixtures for the signature. The marks are separated by seventeen edges.
+    const sparse = (f: number[]) => ring(Array.from({ length: 68 }, (_, i) => i % 17 ? 0 : f[i / 17]));
+    expect(sig(sparse([1, 1, -1, -1]))).not.toBe(sig(sparse([1, -1, 1, -1])));
+  });
   it('three up then three down is not the alternating isomer', () => {
     expect(sig(ring([1, 1, 1, -1, -1, -1]))).not.toBe(sig(ring([1, -1, 1, -1, 1, -1])));
   });

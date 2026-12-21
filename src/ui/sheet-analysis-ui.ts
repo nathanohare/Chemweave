@@ -8,7 +8,7 @@ import { ToolWindow, absText, ONE_CELL } from './tool-window';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
-import { cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
 import { Range, fitsOnSheet, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
@@ -555,7 +555,7 @@ export class SheetAnalysis {
     if (!fitsOnSheet(R)) return 'sheet' in target ? 'The output does not fit on the sheet: choose a cell further up or to the left.' : 'The output is larger than a sheet.';
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
-      const busy = target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
+      const busy = calculatedIn(target.sheet, R) || target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
           .then((ok) => { if (!ok) return 'Choose another output range.'; go(); return null; });

@@ -251,7 +251,8 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     const f = await host.pickPdf();
     if (!f) return;
     // (a plain file name made from the id: an id from a shared library file can hold ../ or a drive)
-    const name = pdfFileName(r.id);
+    // (not a file another reference's PDF is kept under)
+    const name = pdfFileName(r.id, lib.now.references.filter((x) => x.id !== r.id && x.pdf).map((x) => x.pdf!));
     try {
       await lib.place.writeFile(name, f.bytes);
     } catch (e) {

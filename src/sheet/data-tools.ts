@@ -920,7 +920,8 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
 
 /**
  * Common words spelled with element symbols ("No" is nobelium, "OK" oxygen and potassium): read
- * as words, so "No" and "no" are still a repeat. NO (nitric oxide) beside No is the cost.
+ * as words, so "No" and "no" are still a repeat. Under an explicit chemistry heading, an
+ * all-capitals formula made of separate element symbols (NO) keeps its own spelling.
  */
 const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of', 'if', 'is', 'so', 'us', 'ok', 'hi', 'ho', 'now', 'sun']);
 
@@ -1028,8 +1029,9 @@ const CHEMICAL_HEADING = /smiles|structure|formula/i;
  */
 function rowKey(s: Sheet, cols: number[], head: number | null, first: number, last: number): (r: number) => string {
   const chemical = new Map<number, boolean>();
+  const explicit = new Set<number>();
   for (const c of cols) {
-    if (head !== null && CHEMICAL_HEADING.test(s.shownText(head, c))) { chemical.set(c, true); continue; }
+    if (head !== null && CHEMICAL_HEADING.test(s.shownText(head, c))) { chemical.set(c, true); explicit.add(c); continue; }
     let n = 0, like = 0, signal = false;
     for (let r = first; r <= last; r++) {
       if (s.cell(r, c)?.structure) { n++; like++; signal = true; continue; }
@@ -1042,7 +1044,12 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
   }
   const exact = (r: number, c: number): boolean => {
     if (s.cell(r, c)?.structure) return true;
-    return !!chemical.get(c) && moleculeLike(s.shownText(r, c).trim());
+    if (!chemical.get(c)) return false;
+    const t = s.shownText(r, c).trim();
+    if (explicit.has(c) && /^[A-Z]{2}$/.test(t) && WORDS.has(t.toLowerCase())) {
+      return formulaPart(t, false) && formulaPart(t[0] + t[1].toLowerCase(), false);
+    }
+    return moleculeLike(t);
   };
   // a drawing with no molecule worked out (still calculating, which shows as …, an error, or no
   // SMILES: a diagram, or no chemistry engine) is matched by the drawing itself, never by what it

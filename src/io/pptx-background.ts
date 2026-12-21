@@ -42,7 +42,8 @@ export function fillXml(bg: Background, w: number, h: number, blip: BlipIds | nu
       const head = `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${blip.id}">${alpha}${ext}</a:blip>`;
       if (bg.fit === 'tile') {
         const t = { sx: 1, sy: 1, tx: 0, ty: 0, align: 'tl' as TileAlign, mirror: 'none' as TileMirror, ...bg.tile };
-        return `${head}<a:srcRect/><a:tile tx="${emu(t.tx)}" ty="${emu(t.ty)}" sx="${pc(t.sx)}" sy="${pc(t.sy)}" flip="${t.mirror}" algn="${t.align}"/></a:blipFill>`;
+        // (a tile's crop, kept as PowerPoint had it)
+        return `${head}${sidesXml('srcRect', bg.crop ?? { l: 0, t: 0, r: 0, b: 0 })}<a:tile tx="${emu(t.tx)}" ty="${emu(t.ty)}" sx="${pc(t.sx)}" sy="${pc(t.sy)}" flip="${t.mirror}" algn="${t.align}"/></a:blipFill>`;
       }
       const { crop, offsets } = pictureFrame(bg, w, h);
       return `${head}${sidesXml('srcRect', crop)}<a:stretch>${sidesXml('fillRect', offsets)}</a:stretch></a:blipFill>`;
@@ -136,8 +137,11 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
         if (tile) {
           const flip = tile.getAttribute('flip') ?? 'none';
           const algn = tile.getAttribute('algn') ?? 'tl';
+          // (a tiled picture's crop is kept for the next save, and said: the slide here shows the whole picture tiled)
+          const cut = pic.crop && !isZero(pic.crop) ? pic.crop : null;
+          if (cut) x.warn('A tiled background picture that is cropped shows uncropped here; the crop is kept when the file is saved.');
           return {
-            kind: 'picture', src: pic.src, px: pic.px, fit: 'tile', ...transparency,
+            kind: 'picture', src: pic.src, px: pic.px, fit: 'tile', ...transparency, ...(cut ? { crop: cut } : {}),
             tile: {
               // (a scale of 0 or below, from a damaged file, is taken as 100%)
               sx: positive(dmlFraction(tile.getAttribute('sx'), 1)), sy: positive(dmlFraction(tile.getAttribute('sy'), 1)),
