@@ -208,6 +208,39 @@ describe('Expand Generic Structure: review cases', () => {
     }
   });
 
+  it('leaves out R = H on a carbon bonded to a metal, which has the hydrogen without it', () => {
+    // Pd–CH2–R1 with R1 = H is methylpalladium: a metal and a methyl group, CH3 (IUPAC 2013, P-29.2.1)
+    const doc = new Doc();
+    const [c, r] = doc.edit('Draw', () => {
+      const metal = doc.addAtom(-L, 0, 46);
+      const d = doc.addAtom(0, 0);
+      const g = doc.addAtom(L, 0, 0, { label: 'R1' });
+      doc.addBond(metal.id, d.id);
+      doc.addBond(d.id, g.id);
+      return [d.id, g.id];
+    });
+    const variant = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['H']);
+    expect(variant.atoms.has(r)).toBe(false);
+    expect(variant.degree(c)).toBe(1);
+    expect(mol(variant).formula).toBe('CH3Pd');
+  });
+
+  it('leaves out R = H on the nitrogen of a pyrrole drawn with aromatic bonds', () => {
+    // pyrrole, C4H5N (PubChem CID 8027)
+    const doc = new Doc();
+    const r = doc.edit('Draw', () => {
+      const at = Array.from({ length: 5 }, (_, i) => doc.addAtom(Math.cos((i * 2 * Math.PI) / 5) * L, Math.sin((i * 2 * Math.PI) / 5) * L, i ? 6 : 7));
+      at.forEach((a, i) => doc.addBond(a.id, at[(i + 1) % 5].id, 1.5));
+      const g = doc.addAtom(2 * L, 0, 0, { label: 'R1' });
+      doc.addBond(at[0].id, g.id);
+      return g.id;
+    });
+    const variant = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['H']);
+    expect(variant.atoms.has(r)).toBe(false);
+    expect(variant.bonds.size).toBe(5);
+    expect(mol(variant).formula).toBe('C4H5N');
+  });
+
   it('keeps R = H on tin, whose hydrogens are written rather than worked out', () => {
     // trimethylstannane, (CH3)3SnH, C3H10Sn (PubChem CID 12623)
     const doc = new Doc();
