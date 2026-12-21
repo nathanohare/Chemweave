@@ -2538,7 +2538,7 @@ class Reader {
       if (!bytes || bytesHash(bytes) !== t.print) t = {};
     }
     let layer = got.layer;
-    let fx = got.fx;
+    let fx = layer ? got.fx : got.live;
     if (!layer && typeof t.orig === 'string' && t.fx && typeof t.fx === 'object') {
       const bg = t.fx.bg && typeof t.fx.bg === 'object' ? t.fx.bg as BackgroundRemoval : undefined;
       const sharpen = typeof t.fx.sharpen === 'number' ? Math.max(-1, Math.min(1, t.fx.sharpen)) : undefined;
@@ -2575,8 +2575,9 @@ class Reader {
       img.px = imageSize(bytes, mime) ?? img.px;
       img.mime = mime;
     } else if (!asIs) {
-      delete fx.sharpen;
-      delete fx.bg;
+      // (shown as PowerPoint shows it, with the settings of its own, not those worked into it already)
+      fx = got.live;
+      if (!fx) return undefined;
     }
     if (fx.bg && typeof t.tol === 'number' && t.tol > 0 && t.tol <= 1) fx.bg.tol = t.tol;
     return tidyFx(fx);

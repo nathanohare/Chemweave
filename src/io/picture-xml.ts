@@ -108,6 +108,8 @@ function colourIn(el: Element | null): string | null {
 /** What a read picture's settings came to, and what it had that isn't kept here. */
 export interface ReadPictureFx {
   fx?: PictureFx;
+  /** The settings on the picture itself, without those of its layer, which are worked into the picture shown already: for one shown without its layer. */
+  live?: PictureFx;
   /** The layer: the original picture, when the blip has effects worked in (its relationship id). */
   layer?: string;
   /** Effects Office has that aren't kept here (artistic effects, saturation, colour temperature…). */
@@ -122,6 +124,8 @@ const num = (el: Element, name: string, dflt = 0) => dmlFraction(el.getAttribute
 /** A picture's settings from its a:blip (and its geometry from spPr). */
 export function readPictureFx(blip: Element | null, spPr: Element | null): ReadPictureFx {
   const fx: PictureFx = {};
+  /** The settings of the layer. */
+  const worked: PictureFx = {};
   let dropped = false;
   let layer: string | undefined;
   for (const el of kids(blip)) {
@@ -164,15 +168,15 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
           for (const e of kids(lay, 'imgEffect')) {
             const it = kids(e)[0];
             if (!it) continue;
-            if (it.localName === 'sharpenSoften') { const v = num(it, 'amount'); if (v) fx.sharpen = Math.max(-1, Math.min(1, v)); }
-            else if (it.localName === 'brightnessContrast') { const b = num(it, 'bright'), c = num(it, 'contrast'); if (b) fx.bright = b; if (c) fx.contrast = c; }
+            if (it.localName === 'sharpenSoften') { const v = num(it, 'amount'); if (v) worked.sharpen = Math.max(-1, Math.min(1, v)); }
+            else if (it.localName === 'brightnessContrast') { const b = num(it, 'bright'), c = num(it, 'contrast'); if (b) worked.bright = b; if (c) worked.contrast = c; }
             else if (it.localName === 'backgroundRemoval') {
               const bg: BackgroundRemoval = {};
               const pts = (tag: string) => kids(it, tag).map((m) => [num(m, 'x1'), num(m, 'y1')] as [number, number]);
               const keep = pts('foregroundMark'), drop = pts('backgroundMark');
               if (keep.length) bg.keep = keep;
               if (drop.length) bg.drop = drop;
-              fx.bg = bg;
+              worked.bg = bg;
             } else dropped = true;
           }
         }
@@ -192,7 +196,7 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
     if (gd) fx.shapeAdj = { prst, gd };
   }
   const reshaped = !!spPr && (!!kid(spPr, 'custGeom') || (!!prst && prst !== 'rect' && prst !== 'roundRect' && !knownShape(prst)));
-  const tidy = tidyFx(fx);
-  return { ...(tidy ? { fx: tidy } : {}), ...(layer ? { layer } : {}), dropped, ...(reshaped ? { reshaped } : {}) };
+  const live = tidyFx(fx), tidy = tidyFx({ ...fx, ...worked });
+  return { ...(tidy ? { fx: tidy } : {}), ...(live ? { live } : {}), ...(layer ? { layer } : {}), dropped, ...(reshaped ? { reshaped } : {}) };
 }
 

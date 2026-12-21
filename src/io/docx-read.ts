@@ -3842,13 +3842,14 @@ class DocxReader {
     const got = readPictureFx(blip, kid(pic, 'spPr'));
     if (got.dropped) this.warn('pictureFx');
     if (got.reshaped) this.warn('pictureShape');
-    const fx = got.fx;
+    let fx = got.fx;
     const layer = got.layer && !svg ? this.relTarget(got.layer) : null;
     // (an SVG original, which Word has only a bitmap of, from our part)
     const svgSrc = fx && layer ? this.svgOriginal(name, layer, target) : null;
-    // (a layer stored in a format not shown here, as Word's own HD Photo (.wdp), is no use: the picture stays as Word shows it)
+    // (a layer stored in a format not shown here, as Word's own HD Photo (.wdp), is no use: the picture stays as Word shows it,
+    // with the settings of its own, not the layer's, which are in it already)
     if (fx && layer && (svgSrc || this.showable(layer))) target = layer;
-    else if (fx) { delete fx.sharpen; delete fx.bg; }
+    else fx = got.live;
     const mine = /^Picture (\d+)$/.exec(name);
     const tol = mine ? this.model?.pictureTol?.[Number(mine[1])] : undefined;
     if (fx?.bg && typeof tol === 'number' && tol > 0 && tol <= 1) fx.bg.tol = tol;

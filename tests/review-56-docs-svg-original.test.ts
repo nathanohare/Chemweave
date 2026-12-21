@@ -9,6 +9,10 @@ import { readDocx } from '../src/io/docx-read';
 import { newDocument, objectRun, runStyleOf, type DocText } from '../src/document/document';
 import { rgbaToPng } from '../src/render/emf-read';
 import { fromDataUrl } from '../src/render/images';
+import { Doc } from '../src/model';
+import { Deck } from '../src/deck/deck';
+import { writePptx } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
 
 const svg = (r: number) => `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><circle cx="20" cy="10" r="${r}"/></svg>`)}`;
 /** A bitmap told from others by its shade. */
@@ -57,6 +61,25 @@ describe('an SVG picture with its background removed, saved as Word', () => {
     expect(strFromU8(unzipSync(await save(doc([{ src: svg(5) }])))['customXml/item1.xml'])).not.toContain('svg+xml');
   });
 
+  /** An SVG padded with a comment to 27 million characters, 36 million as base64: one fits in the 64 million kept, two do not. */
+  const big = (r: number) => `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><circle cx="20" cy="10" r="${r}"/><!--${'x'.repeat(27e6)}--></svg>`)}`;
+
+  it('leaves the part of the file with our data small enough to open again, however large the SVGs', async () => {
+    const file = await save(doc([{ src: big(5), fx: FX }, { src: big(6), fx: FX }]));
+    expect(unzipSync(file, { filter: (f) => f.name === 'customXml/item1.xml' })['customXml/item1.xml'].length).toBeLessThan(70e6);
+  }, 120_000);
+
+  it('is kept for as many as fit: a file past that has the bitmap for the rest, and still opens', async () => {
+    const a = big(5);
+    const file = await save(doc([{ src: a, fx: FX }, { src: big(6), fx: FX }, { src: a, fx: FX }, { src: svg(7), fx: FX }]));
+    const { pics } = await open(file);
+    expect(pics.map((p) => p.src.slice(5, p.src.indexOf(';')))).toEqual(['image/svg+xml', 'image/png', 'image/svg+xml', 'image/svg+xml']);
+    expect(pics[0].src === a && pics[2].src === a).toBe(true);
+    // (the bitmap of the original, with its settings, as for any picture)
+    expect(fromDataUrl(pics[1].src).bytes).toEqual(png(16));
+    expect(pics.map((p) => p.fx)).toEqual(Array(4).fill(FX));
+  }, 120_000);
+
   it('is used while one of the two bitmaps is as written, and not for another picture put in its place', async () => {
     const file = await save(doc([{ src: svg(5), fx: FX }]));
     const media = Object.keys(unzipSync(file)).filter((k) => /media\/.*\.png$/.test(k));
@@ -99,6 +122,55 @@ describe('a picture with effects worked in whose original Word stored as HD Phot
     // (the bitmap with the background already out: that effect is not worked in again, the ones Word shows live stay)
     expect(fromDataUrl(pics[0].src).bytes).toEqual(png(100));
     expect(pics[0].fx).toEqual({ bright: 0.2 });
+  });
+
+  /** Brightness and contrast as Word 2010 and later write them: among the effects of the layer (MS-ODRAWXML, brightnessContrast), worked into the picture shown. */
+  const LAYER_LIGHT = '<a14:imgEffect><a14:brightnessContrast bright="40000" contrast="30000"/></a14:imgEffect>';
+  const lit = (b: Uint8Array) => changed(b, (z) => {
+    const was = strFromU8(z['word/document.xml']), now = was.replace('</a14:imgLayer>', `${LAYER_LIGHT}</a14:imgLayer>`);
+    expect(now).not.toBe(was);
+    z['word/document.xml'] = strToU8(now);
+  });
+
+  it('does not have the brightness and contrast of the layer worked in twice; those of the picture itself stay', async () => {
+    const src = `data:image/png;base64,${btoa(String.fromCharCode(...png(9)))}`;
+    for (const [fx, left] of [[{ ...FX }, undefined], [{ ...FX, bright: 0.2 }, { bright: 0.2 }], [{ sharpen: 0.5, contrast: 0.1 }, { contrast: 0.1 }]] as const) {
+      const file = lit(await save(doc([{ src, fx }])));
+      const { t, pics } = await open(asWord(file));
+      expect(fromDataUrl(pics[0].src).bytes).toEqual(png(100));
+      expect(pics[0].fx).toEqual(left);
+      // (nor after it is saved and opened again)
+      expect((await open(await save(t))).pics[0].fx).toEqual(left);
+      // with an original that can be shown, it is the original with all of them
+      const whole = (await open(file)).pics[0];
+      expect(fromDataUrl(whole.src).bytes).toEqual(png(9));
+      expect(whole.fx).toMatchObject({ ...fx, bright: 0.4, contrast: 0.3, ...('bg' in fx ? { bg: FX.bg } : {}) });
+    }
+  });
+
+  it('is the same in PowerPoint', async () => {
+    const src = `data:image/png;base64,${btoa(String.fromCharCode(...png(9)))}`;
+    const host = new Doc(), d = Deck.blank(host);
+    d.attach();
+    host.edit('Picture', () => host.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 300, y2: 200, src, px: { w: 4, h: 4 }, fx: { contrast: 0.1 } }));
+    const file = new Uint8Array(await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes })) }, { picture: async () => null, svgToPng: async () => png(1) }));
+    const pic = (layer: string) => {
+      const z = unzipSync(file);
+      const rels = 'ppt/slides/_rels/slide1.xml.rels', slide = 'ppt/slides/slide1.xml';
+      z[`ppt/media/${layer}`] = layer.endsWith('.png') ? png(5) : new Uint8Array([0x49, 0x49, 0xbc, 0x01, 0x20, 0, 0, 0]);
+      z[rels] = strToU8(strFromU8(z[rels]).replace('</Relationships>', `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${layer}"/></Relationships>`));
+      const was = strFromU8(z[slide]);
+      const now = was.replace('<a:lum contrast="10000"/>', `<a:lum contrast="10000"/><a:extLst><a:ext uri="{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}"><a14:imgProps xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><a14:imgLayer r:embed="rId99"><a14:imgEffect><a14:sharpenSoften amount="50000"/></a14:imgEffect>${LAYER_LIGHT}</a14:imgLayer></a14:imgProps></a:ext></a:extLst>`);
+      expect(now).not.toBe(was);
+      z[slide] = strToU8(now);
+      return readPptx(zipSync(z)).slides[0].contents.shapes.find((s) => s.kind === 'picture')!;
+    };
+    const hd = pic('hdphoto1.wdp');
+    expect(fromDataUrl(hd.src!).bytes).toEqual(png(9));
+    expect(hd.fx).toEqual({ contrast: 0.1 });
+    const whole = pic('original.png');
+    expect(fromDataUrl(whole.src!).bytes).toEqual(png(5));
+    expect(whole.fx).toEqual({ sharpen: 0.5, bright: 0.4, contrast: 0.3 });
   });
 
   it('is still the SVG it was made from', async () => {

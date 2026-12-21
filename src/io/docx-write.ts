@@ -302,6 +302,9 @@ function drawingKey(contents: Contents, frame?: unknown): string | null {
   } catch { return null; }
 }
 
+/** The most characters of SVG originals kept in our part (pictureSvg): a part past 256 MB is not opened again (ooxml.ts, MAX_PART), and the drawings are in it too. */
+const MOST_SVG_KEPT = 64 * 1024 * 1024;
+
 /** Whether a drawing holds a cropped picture. */
 const cutsPictures = (c: Contents): boolean => c.shapes.some((s) => s.kind === 'picture' && !!s.crop && (s.crop.l > 0 || s.crop.t > 0 || s.crop.r > 0 || s.crop.b > 0));
 
@@ -2068,10 +2071,12 @@ class DocxWriter {
         blip = this.media(main, png, 'png');
         if (!baked) svgId = this.media(main, bytes, 'svg');
         // (with effects worked in, Word shows the bitmap made and keeps a bitmap of the original: the SVG goes in our part)
+        // (as many as fit: past MOST_SVG_KEPT the file has the bitmap of the original only)
         else {
           const src = dataUrl(bytes, mime), first = this.svgOriginals.get(src);
-          if (first === undefined) this.svgOriginals.set(src, id);
-          (this.model.pictureSvg ??= {})[id] = { ...(first === undefined || first === id ? { src } : { same: first }), layer: bytesHash(png), shown: bytesHash(baked) };
+          const fits = first !== undefined || this.svgKept + src.length <= MOST_SVG_KEPT;
+          if (first === undefined && fits) { this.svgOriginals.set(src, id); this.svgKept += src.length; }
+          if (fits) (this.model.pictureSvg ??= {})[id] = { ...(first === undefined || first === id ? { src } : { same: first }), layer: bytesHash(png), shown: bytesHash(baked) };
         }
       } else blip = this.media(main, bytes, ext);
       if (baked) { layer = blip; blip = this.media(main, baked, 'png'); }
@@ -2103,6 +2108,8 @@ class DocxWriter {
 
   /** The SVG originals in our part so far (pictureSvg), by the first picture with each: written once. */
   private svgOriginals = new Map<string, number>();
+  /** How many characters they come to. */
+  private svgKept = 0;
 
   private mediaCount = 0;
   private mediaFiles = new MediaFiles();
