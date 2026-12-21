@@ -239,12 +239,17 @@ function cssSize(v: string): number | null {
   return m[2] === 'px' ? n * 0.75 : m[2] === 'em' || m[2] === '%' ? null : n;
 }
 
+/** One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is no part of the value). */
 function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   for (const part of s.split(';')) {
     const i = part.indexOf(':');
-    if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) return part.slice(i + 1).trim();
+    if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) {
+      const v = part.slice(i + 1).trim();
+      const mark = v.lastIndexOf('!');
+      return mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important' ? v.slice(0, mark).trim() : v;
+    }
   }
   return null;
 }

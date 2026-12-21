@@ -193,17 +193,19 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// An error when the file `path` is itself a link and sits below an SI project's folder (a folder
-/// with a project.json above it): a save puts its temporary file in the link's place, so the link
-/// would be lost and the file it leads to left as it was, and Undo could not put the link back.
-/// Such a file is read as absent (si_read_file), so it is not written over either. A link outside
-/// every project, and a file in a linked folder, are not looked at.
-pub(crate) fn not_over_project_link(path: &Path) -> Result<(), String> {
-    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Ok(());
-    }
-    if path.ancestors().skip(1).any(|d| d.join("project.json").is_file()) {
-        return Err(format!("{} is a link to another file, inside an SI project's folder, so the app doesn't write over it.", path.display()));
+/// An error when `path` is a file of the open SI project `root` (the project's folder, which the page
+/// names when it writes a project's own file) and is itself a link: a save puts its temporary file
+/// in the link's place, so the link would be lost and the file it leads to left as it was, and Undo
+/// could not put the link back. Such a file is read as absent (si_read_file), so it is not written
+/// over either. A save that names no project (a drawing, a document), a folder that holds no
+/// project.json (where a snapshot goes), and a file in a linked folder, are not looked at.
+pub(crate) fn not_over_project_link(root: Option<&Path>, path: &Path) -> Result<(), String> {
+    let Some(root) = root else { return Ok(()) };
+    // (the file itself, by its plain path)
+    let file: PathBuf = path.components().collect();
+    let below = file.strip_prefix(root).is_ok_and(|rest| rest.components().next().is_some());
+    if below && root.join("project.json").symlink_metadata().is_ok() && std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{} is a link to another file, inside an SI project's folder, so the app doesn't write over it.", file.display()));
     }
     Ok(())
 }
@@ -662,12 +664,17 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("notes.txt"), outside.join("linked.txt")).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
         std::fs::write(root.join("notes").join("own.txt"), "x").unwrap();
-        assert!(not_over_project_link(&root.join("notes").join("linked.txt")).is_err());
-        // a plain file, a new one, a file in a linked folder, and a link outside every project are written
-        assert!(not_over_project_link(&root.join("notes").join("own.txt")).is_ok());
-        assert!(not_over_project_link(&root.join("notes").join("new.txt")).is_ok());
-        assert!(not_over_project_link(&root.join("linked").join("notes.txt")).is_ok());
-        assert!(not_over_project_link(&outside.join("linked.txt")).is_ok());
+        let check = |p: &Path| not_over_project_link(Some(&root), p);
+        assert!(check(&root.join("notes").join("linked.txt")).is_err());
+        // (however its path is written)
+        assert!(check(Path::new(&format!("{}/", root.join("notes").join("linked.txt").display()))).is_err());
+        // a plain file, a new one, a file in a linked folder, and a link outside the project are written
+        assert!(check(&root.join("notes").join("own.txt")).is_ok());
+        assert!(check(&root.join("notes").join("new.txt")).is_ok());
+        assert!(check(&root.join("linked").join("notes.txt")).is_ok());
+        assert!(check(&outside.join("linked.txt")).is_ok());
+        // so is a linked file in a folder that is no project (where a snapshot goes)
+        assert!(not_over_project_link(Some(&outside), &outside.join("linked.txt")).is_ok());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

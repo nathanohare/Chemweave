@@ -112,7 +112,8 @@ export function xmlAttr(s: string): string {
 export function hex6(color: string | undefined): string {
   if (!color) return '000000';
   const c = color.trim();
-  let m = /^#?([0-9a-f]{6})/i.exec(c);
+  // (an opacity after the six, #rrggbbaa, is left off)
+  let m = /^#?([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(c);
   if (m) return m[1].toUpperCase();
   m = /^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c);
   if (m) return (m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toUpperCase();

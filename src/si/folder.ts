@@ -327,12 +327,14 @@ export class DiskFolder implements SiFolder {
   async writeText(rel: string, text: string): Promise<void> {
     await this.ask(rel);
     await this.parentOf(rel);
-    await this.invoke('write_text_file', { path: this.abs(rel), contents: text });
+    // (`root`: the file is one of the project's own, so one that is a link is not written over;
+    // folders.rs not_over_project_link)
+    await this.invoke('write_text_file', { path: this.abs(rel), contents: text, root: this.where });
   }
   async writeBytes(rel: string, bytes: Uint8Array): Promise<void> {
     await this.ask(rel);
     await this.parentOf(rel);
-    await this.invoke('write_binary_file', bytes as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)) } });
+    await this.invoke('write_binary_file', bytes as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)), root: encodeURIComponent(this.where) } });
   }
   async exists(rel: string): Promise<boolean> { return inside(rel) !== null && this.invoke<boolean>('path_exists', { path: this.abs(rel) }); }
   async list(rel: string, extensions: readonly string[]): Promise<string[]> {
