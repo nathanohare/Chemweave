@@ -322,7 +322,7 @@ describe('Data Validation windows (coordinators #539)', () => {
     save();
     expect(s.validationAt(7, 0)).toBeUndefined();
     expect(s.validationAt(2, 0)?.kind).toBe('whole');
-  });
+  }, 30_000); // (up to 2.9 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('does not check a formula left in the hidden boxes when Allow is Any value', () => {
     const r = rig(['Data']);

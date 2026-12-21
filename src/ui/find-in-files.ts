@@ -5,7 +5,7 @@
 // the file there with the structure selected. Files that haven't changed since the last search
 // aren't read again (the index, see file-index.ts).
 
-import { emptyIndex, searchFiles, type FileIndex, type Hit, type SearchDeps, type SearchMode } from '../library/file-index';
+import { emptyIndex, failedList, searchFiles, type FileIndex, type Hit, type SearchDeps, type SearchMode } from '../library/file-index';
 import { addCloseX } from './window-x';
 import { SEARCHED_EXTENSIONS, spotText } from '../library/structures';
 import { queryNotes } from '../io/chem-formats';
@@ -259,7 +259,7 @@ export class FindInFilesWindow {
       const secs = ((Date.now() - t0) / 1000).toFixed(1);
       const narrowed = r.query ? queryNotes(r.query).map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}.`).join('') : '';
       this.status.textContent = `${r.stopped ? 'Stopped. ' : ''}Found ${r.hits.length ? `${r.hits.length} structure${r.hits.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}` : 'nothing'} (${listed.files.length} file${listed.files.length === 1 ? '' : 's'} searched, ${r.read} read, in ${secs} s).`
-        + (r.failed.length ? ` ${r.failed.length} couldn't be read: ${r.failed.slice(0, 3).map((f) => fileOf(f.path)).join(', ')}${r.failed.length > 3 ? '…' : ''}.` : '')
+        + (r.failed.length ? ` ${r.failed.length} couldn't be read: ${failedList(r.failed, fileOf)}.` : '')
         + (listed.complete ? '' : ' (Only the first 20,000 files were searched: choose a smaller folder.)')
         + narrowed;
       if (r.hits.length) this.picked = 0;

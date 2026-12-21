@@ -1,12 +1,13 @@
 // The redraw check on pull requests: drags in a big drawing in the built app of the branch being
 // merged into and of the pull request (each served by `vite preview`), in turns on the same
 // machine, and fails when a redraw is over its budget or got more than 40% slower
-// (bench/redraw.mjs). The fastest of each side's runs is compared, as scripts/bench-gate.mjs does.
+// (bench/redraw.mjs). The fastest of each side's 5 runs is compared, as scripts/bench-gate.mjs does
+// (5, not 3: one structure's redraw takes a few ms, and a few ms of noise was failing the 40% step).
 // node scripts/redraw-gate.mjs <base url> <head url> [runs per side]
 import { launch } from '../bench/browser.mjs';
 import { redrawOnce, redrawVerdict } from '../bench/redraw.mjs';
 
-const [baseUrl, headUrl, per = '3'] = process.argv.slice(2);
+const [baseUrl, headUrl, per = '5'] = process.argv.slice(2);
 const browser = await launch();
 const runs = { base: [], head: [] };
 try {

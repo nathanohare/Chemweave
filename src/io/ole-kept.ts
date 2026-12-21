@@ -3,11 +3,11 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
-import { parseNoDoctype } from './xml';
+import { parseSvgText } from './xml';
 import { Doc, type Arrow, type Atom, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { mapPin } from '../chem/pins';
-import { extractDrawing } from './clipboard';
+import { extractDrawing, keepPasted } from './clipboard';
 import { bytesHash } from './ooxml';
 import { MOST_UNPACKED } from './inflate-capped';
 import { REF_FIELDS, remapField, remapFrames, remapStep, type IdOf, type RefKind } from './remap-refs';
@@ -113,6 +113,8 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedId
       if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);
     }
   }
+  // the ChemDraw records kept with the drawing (Doc.kept), naming the copies, as a paste keeps them
+  keepPasted(doc, src, all);
   return all;
 }
 
@@ -288,7 +290,7 @@ export function drawingInSvg(svg: Uint8Array): { cdxml: string; box: string } | 
   const text = new TextDecoder().decode(svg);
   if (!text.includes(SVG_NS)) return null;
   try {
-    const dom = parseNoDoctype(text, 'image/svg+xml');
+    const dom = parseSvgText(text);
     const el = dom.getElementsByTagNameNS(SVG_NS, 'drawing')[0];
     const cdxml = el?.textContent ?? '';
     return cdxml ? { cdxml, box: el.getAttribute('box') ?? '' } : null;

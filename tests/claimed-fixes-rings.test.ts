@@ -190,7 +190,7 @@ describe('R/S next to undefined groups', () => {
     expect(v3000).toBe(true);
     expect(t.atoms.some(([i]) => i === index(c))).toBe(false);
     expect(t.undecided).toContain(index(c));
-  }, 30000);
+  });
 });
 
 describe('3-D ring fusion keeps valences', () => {

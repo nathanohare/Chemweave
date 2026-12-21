@@ -403,21 +403,30 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       const look = lookOf(obj);
       // a picture cut to a shape has the shape's outline for its shadow and frame
       const cut = obj?.kind === 'picture' ? obj.fx?.shape : undefined;
+      // (a turned or flipped picture or figure has its shadow and frame turned with it, about its
+      // middle, as on screen; the shadow still falls down and to the right of the page)
+      const turn = turnOf(obj);
       const outline = (dx: number, lines = false) => {
         c.beginPath();
-        if (obj?.kind === 'textbox' && obj.geo) traceGeo(c, obj.geo, { x: o.x + dx, y: o.y + dx, w: o.w, h: o.h }, lines);
-        else if (!cut || !traceShape(c, cut, o.x + dx, o.y + dx, o.w, o.h)) c.rect(o.x + dx, o.y + dx, o.w, o.h);
+        if (turn) { c.save(); c.translate(dx, dx); turnAbout(c, o, turn); }
+        const d = turn ? 0 : dx;
+        if (obj?.kind === 'textbox' && obj.geo) traceGeo(c, obj.geo, { x: o.x + d, y: o.y + d, w: o.w, h: o.h }, lines);
+        else if (!cut || !traceShape(c, cut, o.x + d, o.y + d, o.w, o.h)) c.rect(o.x + d, o.y + d, o.w, o.h);
       };
+      // (the path is recorded as it is drawn, so the turn is taken off once it is filled or stroked)
+      const done = () => { if (turn) c.restore(); };
       if (look?.shadow) {
         // a PDF has no blur: the shadow is a grey box, lighter when soft
         const s = SHADOWS[look.shadow];
         c.fillStyle = look.shadow === 'soft' ? '#c9c9c9' : '#8c8c8c';
         outline(s.off);
         c.fill();
+        done();
         if (!(obj?.kind === 'picture' && hasFx(obj.fx))) {
           c.fillStyle = '#fff';
           outline(0);
           c.fill();
+          done();
         }
       }
       if (obj?.kind === 'table') {
@@ -446,7 +455,6 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
         const fr = obj.frame;
         const pic = drawn && fr ? { ...drawn, box: { x1: fr.x, y1: fr.y, x2: fr.x + fr.w, y2: fr.y + fr.h } } : drawn;
-        const turn = turnOf(obj);
         if (pic) ctx.items.push(...(turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o)));
       }
       if (look?.frame) {
@@ -454,6 +462,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         c.lineWidth = look.frame;
         outline(0, true);
         c.stroke();
+        done();
       }
     };
     drawHfBodies(c, t, lay, p.index, drawObject);

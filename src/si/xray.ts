@@ -120,7 +120,8 @@ export function xrayDrawing(block: CifBlock, stored: Json, maxW: number): { spec
     const [w, h] = size(Math.max(0.05, k));
     return { spec, w: Math.round(w * 10) / 10, h: Math.round(h * 10) / 10 };
   } catch (e) {
-    return { error: e instanceof CrystalError ? e.message : 'its CIF could not be read' };
+    // (a fragment, as xrayBlock's: the callers end the sentence, so a message's own full stop is left off)
+    return { error: e instanceof CrystalError ? e.message.trim().replace(/\.+$/, '') : 'its CIF could not be read' };
   }
 }
 

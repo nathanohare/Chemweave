@@ -78,10 +78,13 @@ const LABEL = /^[A-Z][a-z]?\d+$/;
  * Is a cell shown as chemistry: when its look says so (the C₉H₈ button), or, left unset and the
  * workbook spots formulas in typed text (`auto`, Workbook.autoChem), when it holds text with a
  * formula in it (Pd(PPh3)4, 1H NMR), as a caption would show it. A cell the button turned off
- * (false), numbers, and labels like Q1 stay plain.
+ * (false), numbers, and labels like Q1 stay plain, and so does one with its own raised or lowered text (`runs`).
  */
-export function showsChem(chem: boolean | undefined, v: unknown, auto = true): boolean {
+export function showsChem(chem: boolean | undefined, v: unknown, auto = true, runs?: readonly { pos?: string }[]): boolean {
   if (chem !== undefined) return chem;
+  // (a cell with a raised or lowered run of its own, as a file wrote it (x²), has its text as it is: formulas in it are not
+  // formatted over it. `runs` are the cell's while they still fit its text, runsOf, so typing new text brings automatic back)
+  if (runs?.some((r) => r.pos && r.pos !== 'base')) return false;
   if (!auto || typeof v !== 'string' || !/[A-Za-z]/.test(v) || LABEL.test(v)) return false;
   let got = seen.get(v);
   if (got === undefined) {

@@ -82,8 +82,9 @@ export class SheetCompounds {
         else if (m && !isError(m)) out.push({ r, c, q: { smiles: m.smiles }, shown: s.shownText(r, c) || m.formula, was: undefined, sid: cell.structure.id });
         continue;
       }
-      const val = s.values.get(keyOf(r, c));
-      if (typeof val === 'string' && val.trim() && !cell?.input?.startsWith('=')) out.push({ r, c, q: { name: val.trim() }, shown: val.trim(), was: val });
+      if (s.spillOwner.has(k) || s.effectiveInput(r, c)?.startsWith('=')) continue;
+      const val = s.values.get(k);
+      if (typeof val === 'string' && val.trim()) out.push({ r, c, q: { name: val.trim() }, shown: val.trim(), was: val });
     }
     return out;
   }
@@ -148,12 +149,13 @@ export class SheetCompounds {
     const wrote = this.host.editSheet(s, onlyCards ? 'Refresh Compound Data' : 'Compound Data Type', (sh) => {
       for (const f of found) {
         const cell = sh.cell(f.r, f.c);
+        const k = keyOf(f.r, f.c);
         // skip a cell changed while the look-ups ran (a name as it was typed, spaces and all; a
         // drawing replaced by another; a card that is no longer there, or no longer this compound,
         // when it was a refresh)
         if (onlyCards ? cell?.compound?.cid !== f.card.cid
           : f.sid !== undefined ? cell?.structure?.id !== f.sid
-            : cell?.structure || sh.values.get(keyOf(f.r, f.c)) !== f.was) continue;
+            : cell?.structure || sh.spillOwner.has(k) || sh.effectiveInput(f.r, f.c)?.startsWith('=') || sh.values.get(k) !== f.was) continue;
         sh.setCompound(f.r, f.c, f.card);
         made++;
       }

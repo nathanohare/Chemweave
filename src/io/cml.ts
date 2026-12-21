@@ -28,12 +28,11 @@
 import type { Atom, Bond, Contents } from '../model';
 import { Doc, isMetalAtom, outsideValence, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
-import { bareRingCarbon } from '../chem/aromatic';
-import { drawnSmallRing } from '../chem/stereo-ring';
-import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
+import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
-import { descendants, withoutDoctype } from './xml';
+import { descendants, parseNoDoctype } from './xml';
+import { cutTo } from '../text/space-runs';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -58,8 +57,9 @@ function kids(el: Element): Element[] {
 
 function parse(text: string): Element | null {
   try {
-    // (its DOCTYPE taken out first, and entities it declares refused, as for other XML files read)
-    const doc = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
+    // (its DOCTYPE taken out first, and entities it declares refused, as for other XML files read;
+    // nested deeper than the parts of an Office file may be, refused before it is parsed)
+    const doc = parseNoDoctype(text);
     if (doc.getElementsByTagName('parsererror').length) return null;
     return doc.documentElement;
   } catch {
@@ -88,16 +88,45 @@ function moleculeOf(el: Element): Element | null {
 
 const ORDERS: Record<string, number> = { S: 1, D: 2, T: 3, A: 1.5, partial01: PARTIAL, partial12: 1.5, partial23: 2, hbond: PARTIAL, other: PARTIAL };
 
+/**
+ * A bond's stereo mark as Chem4Word writes it (W, H, S, Thick), from its bondStereo's text; or as a
+ * dictRef, cml:W or cml:H, as the CML schema has it; or from MDL convention values as Marvin and
+ * other programs write them (BIOVIA CTfile Formats, bond stereo: 1 wedge, 6 hash, 4 either on a
+ * single bond, 3 a crossed, either, double bond).
+ */
+function stereoMark(st: Element | undefined, order: number): string {
+  const text = st?.textContent?.trim() ?? '';
+  if (text || !st) return text;
+  const ref = /^cml:([WH])$/.exec(st.getAttribute('dictRef')?.trim() ?? '');
+  if (ref && order === 1) return ref[1];
+  if (st.getAttribute('convention') !== 'MDL') return '';
+  const v = st.getAttribute('conventionValue')?.trim();
+  if (order === 1) return v === '1' ? 'W' : v === '6' ? 'H' : v === '4' ? 'S' : '';
+  return order === 2 && v === '3' ? 'S' : '';
+}
+
 /** A CML bond order as the number it is read as (S, D, T, A, partial01, hbond, or a number; 1 when it is none of them). */
 function orderValue(o: string): number {
   return ORDERS[o] ?? (Number.isFinite(Number(o)) && Number(o) > 0 ? Math.min(4, Number(o)) : 1);
 }
 
 /**
+ * The most characters of an atom's label read from a CML or Marvin file (an elementType that isn't
+ * an element, a label or alias, a group's title; a long condensed label is about 30): cut silently,
+ * as a damaged or hostile file can make it any length, and a label's layout takes time for each
+ * character. readCml and readCmlFile (chem-formats.ts) both cut with cmlLabel.
+ */
+export const MAX_CML_LABEL = 200;
+
+/** A label read from a CML or Marvin file, cut to MAX_CML_LABEL characters. */
+export const cmlLabel = (s: string): string => cutTo(s, MAX_CML_LABEL);
+
+/**
  * The atoms and bonds of a CML document, at its own coordinates (y down, as Chem4Word keeps
  * them); null when it has none. Atoms that are a group (Chem4Word's functional groups: OMe, Ph,
  * CO2Et) keep their name as the label.
  */
+
 export function readCml(text: string): Contents | null {
   const root = parse(text);
   if (!root || !isCml(root)) return null;
@@ -149,7 +178,9 @@ export function readCml(text: string): Contents | null {
       register(idsIn.get(m)!, key, id, own);
     }
     atoms.push({
-      id, x, y, z: z ?? 6, label: z === undefined ? type : null,
+      // (an elementType that isn't an element is shown as the atom's label: cut to MAX_CML_LABEL characters, as a damaged
+      // or hostile file can make it any length, and a label's layout takes time for each character)
+      id, x, y, z: z ?? 6, label: z === undefined ? cmlLabel(type) : null,
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
       isotope: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
       just: 'auto',
@@ -177,7 +208,7 @@ export function readCml(text: string): Contents | null {
     if (a1 === undefined || a2 === undefined || a1 === a2) continue;
     const o = cmlOrder(b);
     const order = orderValue(o);
-    const stereo = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
+    const stereo = stereoMark(all(b, 'bondStereo')[0], order);
     let display: Bond['display'] = stereo === 'W' ? 'wedge' : stereo === 'H' ? 'hashWedge' : stereo === 'S' ? 'wavy' : stereo === 'Thick' ? 'bold' : order === PARTIAL ? 'dash' : 'solid';
     // our own look for it, while its stereo mark is still the one written beside it
     const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
@@ -211,7 +242,6 @@ export function readCml(text: string): Contents | null {
     const { sum, drawn } = stats.get(id) ?? NO_BONDS;
     const label = statedHLabel(a.z, n - drawn, sum, a.charge, a.radical);
     if (label) a.label = label;
-    if (label === 'C') a.fileLabel = true;
   }
   return { atoms, bonds, captions: [], arrows: [], shapes: [] };
 }
@@ -287,8 +317,18 @@ function enhIn(v: string | null): Atom['enhStereo'] | undefined {
 
 /** The hydrogens on an atom for CML's hydrogenCount (drawn ones included), or null when not known: a group label, or a count that depends on an aromatic ring. */
 function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
-  if (a.z === 1 || !hasImplicitH(a.z) || cmlElementType(a) !== SYMBOLS[a.z]) return null;
+  if (a.z === 1 || cmlElementType(a) !== SYMBOLS[a.z]) return null;
   const { sum, drawn, aromatic } = stats.get(a.id) ?? NO_BONDS;
+  // (a lead or aluminum label with its hydrogens, PbH3 or a bare bonded Pb: its count, where the
+  // reader gives the same label back (statedHLabel); left out, the engine gave the atom its own
+  // hydrogens; review of the #1300 fix)
+  // (spelled either way, H3Pb as PbH3, and not a ChemDraw file's label with no count of its own, whose
+  // hydrogens are the rule's, as the molfile writer's shownValence has them; outside review of PR #1232)
+  if (!hasImplicitH(a.z)) {
+    const label = a.label && !(a.fileLabel && a.hByRule) ? labelWithoutCharge(a.label, a.z) : null;
+    const shown = label === null ? null : labelHydrogens(label, a.z);
+    return shown !== null && statedHLabel(a.z, shown, sum, a.charge, a.radical) !== null ? shown + drawn : null;
+  }
   const label = a.label && labelWithoutCharge(a.label, a.z);
   // (an aromatic atom's count depends on its ring, except a singlet carbene's, which has none beside its bonds)
   const rule = aromatic && a.radical !== 'singlet' ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
@@ -299,7 +339,7 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   // the rule's: as this program's molfile says, shownValence)
   // (an aromatic carbon labelled C has its ring's count, as an unlabelled one has and as the molfile
   // writer gives it: the label shows no hydrogens of its own there)
-  const n = label && !(a.fileLabel && a.hByRule) && !(aromatic && !a.fileLabel && a.z === 6 && label === 'C') ? labelHydrogens(label, a.z) : rule;
+  const n = label && !(a.fileLabel && a.hByRule) && !(aromatic && a.z === 6 && label === 'C') ? labelHydrogens(label, a.z) : rule;
   return n === null ? null : n + drawn;
 }
 
@@ -524,6 +564,13 @@ const SIG_SPIN: Record<string, string> = { 2: 'd', 3: 't' };
 const NO_H = 'noH:';
 /** Whether a molecule's signature compares an atom's hydrogenCount: an element with implicit hydrogens, not H, not aromatic (whose count the writer leaves to the ring). */
 const hCounted = (type: string, aromatic: boolean): boolean => { const z = elementNumber(type); return z !== undefined && z !== 1 && hasImplicitH(z) && !aromatic; };
+/**
+ * Whether a molecule's signature compares an atom's hydrogenCount where the file gives one: lead,
+ * aluminum and the other main-group elements whose hydrogens only a label states (statedH, with a
+ * highest valence: not iron, whose count hydrogenCount never writes), so a PbH3 made PbH2
+ * is a changed structure, as hydrogenCount writes it; outside review of PR #1232.
+ */
+const hStated = (type: string): boolean => { const z = elementNumber(type); return z !== undefined && z !== 1 && !hasImplicitH(z) && statedH(z) && maxValence(z) !== undefined; };
 /** A hydrogenCount as a number's text ("04" is 4), or '' when there is none. */
 const sigH = (v: string): string => (/^\s*\d+\s*$/.test(v) ? String(Number(v)) : '');
 
@@ -596,7 +643,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
       // (the order as this program reads it and writes it again: a hydrogen bond is partial01, partial12 is A)
-      const mark = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
+      const mark = stereoMark(all(b, 'bondStereo')[0], orderValue(cmlOrder(b)));
       // (a look of Chem4Word's own that isn't a wedge's or a plain line's: a dative, hydrogen, ionic or dashed bond, which the valence doesn't count as a bond)
       const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
       const looks = !own || own === 'solid' || own in STEREO_OUT;
@@ -612,7 +659,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     // changed structure; a file that leaves some out is matched without them, the counts it gave checked)
     // (only where the writer gives a count too: not on hydrogens, metals or aromatic atoms, hCounted)
     const arom = new Set(bonds.filter((b) => b.order === 'A').flatMap((b) => [b.a, b.b]));
-    for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) ? sigH(a.h) : '';
+    for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) || hStated(a.type) ? sigH(a.h) : '';
     // (a count left out is the valence rule's, as CML and Chem4Word read it: worked out where the
     // atom's bonds are plain single, double or triple ones to non-metals and it has no spin or
     // radical marked, so a change to the hydrogens of such an atom is a changed structure. Others,
@@ -666,16 +713,6 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   c = ionicHapto(c);
-  // Use the same atoms and bonds for the XML and the kept-name signatures.
-  if (c.atoms.some((a) => a.label === 'C') || c.bonds.some((b) => b.order === 2 && b.display === 'wavy')) {
-    const d = new Doc();
-    d.restoreContents(c);
-    c = {
-      ...c,
-      atoms: c.atoms.map((a) => bareRingCarbon(d, a.id) ? { ...a, label: null } : a),
-      bonds: c.bonds.map((b) => b.order === 2 && b.display === 'wavy' && drawnSmallRing(d, b) ? { ...b, display: 'solid' as const } : b),
-    };
-  }
   const names = keptNames(old);
   // (signatures are worked out only when some molecule of the old CML has names to give back)
   const anyNames = [...names.values()].some((l) => l.some((e) => e.names.length));
@@ -729,7 +766,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     const sigAtoms = (withH: boolean) => atoms.map((a) => ({
       key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0,
       spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', rad: !!a.radical,
-      h: withH && hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
+      h: withH && (hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) || hStated(cmlElementType(a))) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
     }));
     const sigBonds = (): SigBond[] => bonds.map((b) => {
       // (as the c4w:display written names it: a partial bond's dashes are its order's, not a look of its own)
@@ -757,7 +794,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
  */
 function ionicHapto(c: Contents): Contents {
   const byId = new Map(c.atoms.map((a) => [a.id, a]));
-  const hapto = c.atoms.filter((a) => a.multi && !a.variable && (a.multi.length % 2 === 1 || [4, 6].includes(a.multi.length)));
+  const hapto = c.atoms.filter((a) => a.multi && !a.variable && a.multi.length % 2 === 1);
   if (!hapto.length) return c;
   const d = new Doc();
   d.restoreContents(c);

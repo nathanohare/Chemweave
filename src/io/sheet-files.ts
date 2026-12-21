@@ -17,8 +17,11 @@ import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
 import { readOds, isOds } from './ods';
+import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
+import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
 import { sdHeader, sdTitle, sdValue } from './sd-text';
+import { withoutBom } from '../text/bom';
 
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
@@ -40,6 +43,11 @@ const baseOf = (name: string) => baseName(name).replace(/\.[^.]+$/, '');
 /** Open a sheet file. */
 export async function readSheetFile(bytes: Uint8Array, name: string, deps: SheetFileDeps, query?: QueryCounts): Promise<{ book: Workbook; warnings: string[] }> {
   const ext = extOf(name);
+  // (a file with a password to open is a compound file whatever its name says: not read as text, nor called damaged)
+  // (a legacy Word or Excel file with a password too, before the name is looked at: it is not a workbook whatever it is called)
+  if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
+  // (and an OpenDocument file with one, a text or a spreadsheet, named .csv or .txt: not read as the text of its zip)
+  if (odfWithPassword(bytes)) throw new Error(ODF_PASSWORD_NOTE);
   if (ext === 'ods' || isOds(bytes)) return readOds(bytes);
   if (ext === 'xlsx' || ext === 'xlsm' || (isZip(bytes) && !['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext))) return withMacroNote(await readXlsx(bytes, deps), ext);
   if (ext === 'xls' || isXls(bytes)) return readXls(bytes);
@@ -158,13 +166,13 @@ function decodeWith(bytes: Uint8Array, encoding: string | undefined, guess: bool
   if (bytes[0] === 0xfe && bytes[1] === 0xff && (!encoding || encoding === 'auto' || encoding === 'utf-16be')) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
   if (encoding && encoding !== 'auto') {
     try {
-      return new TextDecoder(encoding).decode(bytes).replace(/^\ufeff/, '');
+      return withoutBom(new TextDecoder(encoding).decode(bytes));
     } catch {
       // (a label this browser doesn't know: read as if none were chosen)
     }
   }
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '');
+    return withoutBom(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     return new TextDecoder(guess ? guessCodePage(bytes) : 'windows-1252').decode(bytes);
   }
@@ -384,6 +392,8 @@ export function readSdf(
   // taken for the titles on saving (a Name item), so that the item stays an item
   const named = recs.some((r) => r.title) || fields.some((f) => TITLE_HEAD.test(f));
   let failed = 0, wide = 0, flatLost = 0;
+  // (a sheet ends at row 1,048,576: the header row and then as many records as fit; the rest are said to be left out)
+  const tall = Math.max(0, recs.length - (MAX_ROWS - 1));
   // (atom lists and query bonds a drawing can't hold, said as opening a molfile says them)
   const query: QueryCounts = more.query ?? {};
   wb.build(() => {
@@ -397,6 +407,7 @@ export function readSdf(
     s.setColWidth(0, 160);
     recs.forEach((rec, i) => {
       const r = i + 1;
+      if (r >= MAX_ROWS) return;
       // (an SD file's record: a real file, so its crossed double bonds stay crossed)
       // (`drawn`: a 3-D record laid out flat by the engine, drawn in its place)
       const contents = molblockContents(drawn[i] ?? rec.molblock, st, { fromFile: true, query });
@@ -429,6 +440,7 @@ export function readSdf(
   if (flatLost) warnings.push(flattenNote(flatLost));
   for (const n of queryNotes(query)) warnings.push(`${n.charAt(0).toUpperCase()}${n.slice(1)}.`);
   if (truncated) warnings.push(truncatedNote(truncated));
+  if (tall) warnings.push(`This file has more records than the ${(MAX_ROWS - 1).toLocaleString('en-US')} rows below the header that a sheet holds. The last ${tall.toLocaleString('en-US')} record${tall > 1 ? 's were' : ' was'} not opened.`);
   if (wide) warnings.push(`${wide} data item column${wide > 1 ? 's' : ''} past column XFD, the end of the sheet, ${wide > 1 ? 'were' : 'was'} not opened.`);
   return { book: wb, warnings };
 }

@@ -7,10 +7,11 @@ import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { paraAt, paraRange } from '../text/paragraphs';
 import { wordEnd, wordStart } from '../text/editing';
-import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, type DocObject, type DocText, type FormType } from '../document/document';
+import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, usedObjects, type DocObject, type DocText, type FormType } from '../document/document';
 import { sectionAt, sectionsOf } from '../document/sections';
 import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
 import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
+import { itemsFromText } from '../document/form-items';
 import { ask } from './ask';
 
 export interface DocIndexHost {
@@ -74,7 +75,8 @@ export class DocIndexUI {
     if (!got || this.host.file() !== f) return;
     if (got.pw !== got.pw2) { this.host.flash('The passwords don\'t match. The document is not protected.', 6000); return; }
     const edit = got.edit as ProtectKind;
-    if (edit === 'forms' && !Object.values(f.t.objects).some((o) => o.kind === 'form')) {
+    // (form fields in the text: one deleted is still in the objects until saved, and can't be filled in)
+    if (edit === 'forms' && ![...usedObjects(f.t)].some((id) => f.t.objects[id]?.kind === 'form')) {
       this.host.flash('There are no form fields to fill in yet: add them with Review ▸ Text Field, Check Box or Drop-Down first. The document is not protected.', 8000);
       return;
     }
@@ -113,8 +115,9 @@ export class DocIndexUI {
     if (o.type === 'text' && got.value) out.value = got.value;
     if (o.type === 'check' && got.checked === 'true') out.checked = true;
     if (o.type === 'drop') {
-      out.items = got.items.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 25);
-      if (o.value && out.items.includes(o.value)) out.value = o.value;
+      // (a blank line is a blank entry, as Word's list can have one; the blank lines at the end are only a typed Enter)
+      out.items = itemsFromText(got.items, o.items);
+      if (o.value !== undefined && out.items.includes(o.value)) out.value = o.value;
     }
     return out;
   }
@@ -136,6 +139,8 @@ export class DocIndexUI {
     const f = this.host.file();
     const o = f?.t.objects[id];
     if (!f || o?.kind !== 'form') return;
+    // (only protection for filling in forms lets a field be filled in: under any other, what was typed would be turned away)
+    if (f.t.protect && f.t.protect.edit !== 'forms') { this.refused(f); return; }
     let next: FormObject | null = null;
     if (o.type === 'check') next = { ...o, checked: !o.checked || undefined };
     else {
@@ -146,7 +151,8 @@ export class DocIndexUI {
       ], { ok: 'Apply', ...(o.help ? { note: o.help } : {}) });
       this.host.focus();
       if (!got || this.host.file() !== f) return;
-      next = { ...o, value: got.value || undefined };
+      // (a drop-down's blank choice stays a choice: '' is kept, where a text field's empty entry is none)
+      next = { ...o, value: o.type === 'drop' ? got.value : got.value || undefined };
     }
     const cur = f.t.objects[id];
     if (cur?.kind !== 'form') return;
@@ -195,7 +201,11 @@ export class DocIndexUI {
   async markEntry(): Promise<void> {
     const f = this.host.file();
     if (!f) return;
-    if (f.box) { this.host.flash('Index entries are marked in the document\'s own text (not in text boxes, table cells or notes). Click outside first.'); return; }
+    if (f.box) {
+      if (await this.removeCellMarks(f, 'xe')) return;
+      this.host.flash('Index entries are marked in the document\'s own text (not in text boxes, table cells or notes). Click outside first.');
+      return;
+    }
     const { text, para } = this.selection(f);
     const here = f.t.paras[para]?.xe ?? [];
     const got = await ask('Mark Index Entry', [
@@ -227,6 +237,36 @@ export class DocIndexUI {
     f.ed.update(out.t, 'Mark Index Entry');
     const indexed = Object.values(f.t.objects).some((o) => o.kind === 'index');
     this.host.flash(`Marked ${out.count === 1 ? 'here' : `in ${out.count} paragraphs`}.${indexed ? '' : ' Insert the index with References ▸ Insert Index.'}`, 6000);
+  }
+
+  /**
+   * Mark Entry or Mark Citation in a table cell whose paragraph has index entries or citations (from a Word or RTF file, or a table
+   * made from marked text): they are listed, and can be removed, in one step of Undo. New ones are marked in the document's own text.
+   * False when the caret is not in such a cell.
+   */
+  private async removeCellMarks(f: DocFile, kind: 'xe' | 'ta'): Promise<boolean> {
+    const box = f.box;
+    if (!box?.cell) return false;
+    const ed = box.ed;
+    const para = paraAt(ed.text, ed.start);
+    const ps = ed.t.paras[para];
+    const names = kind === 'xe' ? (ps?.xe ?? []).map((x) => (x.sub ? `${x.main}: ${x.sub}` : x.main)) : (ps?.ta ?? []).map((x) => x.short);
+    if (!names.length) return false;
+    const what = kind === 'xe' ? 'Index Entries' : 'Citations';
+    const got = await ask(`Remove ${what}`, [
+      { name: 'remove', label: `Remove this paragraph's ${what.toLowerCase()}`, type: 'checkbox', value: 'true', help: `Marked here: ${names.join('; ')}` },
+    ], { ok: 'Remove', note: `New ${what.toLowerCase()} are marked in the document's own text, not in table cells.` });
+    this.host.focus();
+    if (!got || got.remove !== 'true' || f.box !== box) return true;
+    let t = ed.t as unknown as DocText;
+    if (kind === 'xe') for (const x of ps?.xe ?? []) t = unmark(t, para, { xe: x });
+    else for (const x of ps?.ta ?? []) t = unmark(t, para, { ta: x.short });
+    const before = ed.t;
+    ed.update({ ...ed.t, paras: t.paras }, `Remove ${what}`);
+    // (a protected document can refuse the change: it says so itself, and nothing was removed)
+    if (ed.t === before) return true;
+    this.host.flash(`${names.length} ${kind === 'xe' ? `index entr${names.length === 1 ? 'y' : 'ies'}` : `citation${names.length === 1 ? '' : 's'}`} removed from this paragraph.`);
+    return true;
   }
 
   /** The heading and the object's paragraph after the caret's, as Insert Table of Contents puts them; gives the object's paragraph. */
@@ -355,7 +395,11 @@ export class DocIndexUI {
   async markCitation(): Promise<void> {
     const f = this.host.file();
     if (!f) return;
-    if (f.box) { this.host.flash('Citations are marked in the document\'s own text (not in text boxes, table cells or notes). Click outside first.'); return; }
+    if (f.box) {
+      if (await this.removeCellMarks(f, 'ta')) return;
+      this.host.flash('Citations are marked in the document\'s own text (not in text boxes, table cells or notes). Click outside first.');
+      return;
+    }
     const { text, para } = this.selection(f);
     const known = authorities(f.t);
     const same = known.find((a) => a.short.toLowerCase() === text.toLowerCase() || a.long.toLowerCase() === text.toLowerCase());

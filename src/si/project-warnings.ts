@@ -303,7 +303,8 @@ async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   for (const s of [...p.sections.filter((x) => x.type === 'xray'), ...[...p.anchored.values()].flat()]) {
     const { error, note } = await xrayCheck(p, s);
-    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${error} It is omitted from the SI until it can be drawn.`, ['section', s.id]));
+    // (one full stop after the error, whether or not its own message ended with one)
+    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${error.trim().replace(/\.+$/, '')}. It is omitted from the SI until it can be drawn.`, ['section', s.id]));
     // (drawn, but without the molecules its symmetry would add)
     else if (note) out.push(pw('xray', `X-ray structure “${s.name}”: ${note}`, ['section', s.id]));
   }

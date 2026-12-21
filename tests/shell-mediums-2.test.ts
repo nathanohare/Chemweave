@@ -468,7 +468,7 @@ describe('high-severity app fixes (set app)', () => {
     // formula, weight, SMILES, name and check of an SI structure
     const host = body('function loadSiMode(');
     expect(host).toContain('chem.analyze([{ molblock: engineMolfileOf(mol, siStyleNow()), map: [] }])');
-    expect(host).toContain('smiles: (mol) => chem.molToSmiles(engineMolfileOf(mol, siStyleNow())),');
+    expect(host).toContain('smiles: async (mol) => (keptNumberedLeft(mol, siStyleNow()) ? null : chem.molToSmiles(engineMolfileOf(mol, siStyleNow()))),');
     expect(host).toContain('const mol = engineMolfileOf(kept, siStyleNow());');
     expect(main.match(/chem\.siFacts\((?!siEngineMols\()/g)).toBeNull();
   });

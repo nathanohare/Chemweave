@@ -2,8 +2,6 @@
 // species joined by dots) and MDL RXN files (V2000: a $RXN header, the counts of reactants and
 // products, then each species as a $MOL molfile). Agents are what is written over the arrow.
 
-import { cxFields, cxRecord } from './cx-fields';
-
 export interface ReactionParts<T> {
   reactants: T[];
   agents: T[];
@@ -12,8 +10,16 @@ export interface ReactionParts<T> {
 
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
-  const t = cxRecord(text)?.smiles ?? text.trim();
-  if (!t || /\s/.test(t)) return false;
+  // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
+  // ending in \|$, which is tried again from each space before a bar, " | | | …")
+  let t = text.trim();
+  const sp = t.search(/\s/);
+  if (sp >= 0) {
+    const extras = t.slice(sp).trimStart();
+    if (!(extras.length >= 2 && extras.startsWith('|') && extras.endsWith('|') && !/[\n\r\u2028\u2029]/.test(extras))) return false;
+    t = t.slice(0, sp);
+  }
+  if (!t) return false;
   const parts = t.split('>');
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
 }
@@ -26,10 +32,10 @@ const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
  * anything else. From ChemAxon's "ChemAxon Extended SMILES and SMARTS" documentation.
  */
 export function cxSmiles(text: string): { smiles: string; extras: string } | null {
-  const m = cxRecord(text);
+  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
   // (a dative bond, N->[Cu] or [Cu]<-N, is a bond, not a reaction's arrow)
-  const plain = m ? m.smiles.replace(/->|<-/g, '-') : '';
-  return m && SMILES_CHARS.test(plain) && !plain.includes('>') ? { smiles: m.smiles, extras: m.extras } : null;
+  const plain = m ? m[1].replace(/->|<-/g, '-') : '';
+  return m && SMILES_CHARS.test(plain) && !plain.includes('>') ? { smiles: m[1], extras: m[2] } : null;
 }
 
 /**
@@ -55,7 +61,7 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
     let n = 0;
     for (const tok of smilesAtoms(cx.smiles)) rank.push(/^\[\d*H(?![a-z])/.test(tok) ? -1 : n++);
     let cur: { type: 'and' | 'or'; n: number } | null = null;
-    for (const tok of cxFields(cx.extras)) {
+    for (const tok of cx.extras.split(',')) {
       const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
       let at: number;
       if (f) { cur = f[1] === 'a' ? null : { type: f[1][0] === '&' ? 'and' : 'or', n: +f[1].slice(1) }; at = +f[2]; }
@@ -88,11 +94,11 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
  */
 export function cxSmilesLeftOut(extras: string): string[] {
   const out: string[] = [];
-  const fields = cxFields(extras);
-  if (fields.some((s) => /^Sg[DH]?:/.test(s))) out.push('S-groups (polymer brackets, data)');
-  if (fields.some((s) => s.startsWith('LN:'))) out.push('link nodes');
-  if (fields.some((s) => s.startsWith('LO:'))) out.push('ligand orders');
-  if (fields.some((s) => s.startsWith('$_AV:'))) out.push('atom values');
+  // (a field may follow a space: "| Sg:n:1|", "|a:1, Sg:…|")
+  if (/(^|,)\s*Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
+  if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
+  if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
+  if (/\$_AV:/.test(extras)) out.push('atom values');
   return out;
 }
 
@@ -118,8 +124,8 @@ export function cxLeftOutNote(text: string): string {
  * is given.
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
-  const m = cxRecord(text);
-  const [r, a, p] = (m?.smiles ?? text.trim()).split('>');
+  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
+  const [r, a, p] = (m ? m[1] : text.trim()).split('>');
   const each = (s: string | undefined) => (s ?? '').split('.').filter(Boolean);
   const parts = { reactants: each(r), agents: each(a), products: each(p) };
   if (!m) return parts;
@@ -141,7 +147,7 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
   };
   // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
   let field: string | null = null;
-  for (const tok of cxFields(m.extras)) {
+  for (const tok of m[2].split(',')) {
     const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
     if (f) { field = f[1]; add(field, +f[2]); continue; }
     if (field && /^\d+$/.test(tok)) { add(field, +tok); continue; }
@@ -175,9 +181,9 @@ function smilesAtomCount(smiles: string): number {
  */
 export function groupsAsInMolblock(cx: string, withCoords: string, molblock: string): string | null {
   const plain = cxSmiles(cx), coords = cxSmiles(withCoords);
-  if (!plain || !cxFields(plain.extras).some((s) => /^[&o]\d+:/.test(s))) return cx;
+  if (!plain || !/(^|,)[&o]\d+:/.test(plain.extras)) return cx;
   if (!coords || plain.smiles !== coords.smiles) return null;
-  const c = /^\(([^)]*)\)/.exec(cxFields(coords.extras).find((s) => s.startsWith('(')) ?? '');
+  const c = /^\(([^)]*)\)/.exec(coords.extras);
   if (!c) return null;
   const at = c[1].split(';').map((t) => t.split(',').map((v) => parseFloat(v) || 0));
   // the molfile's V3000 atoms and its and/or collections (a line ending in "-" goes on to the next)
@@ -212,8 +218,7 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
   };
   const renamed = new Map<string, string>();
   let field: string | null = null;
-  const fields = cxFields(plain.extras);
-  for (const tok of fields) {
+  for (const tok of plain.extras.split(',')) {
     const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
     let i: number;
     if (f) { field = f[1]; i = +f[2]; } else if (field && /^\d+$/.test(tok)) i = +tok; else { field = null; continue; }
@@ -222,8 +227,7 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
     if (!n || n[0] !== field[0]) return null;
     renamed.set(field, n);
   }
-  const extras = fields.map((s) => s.replace(/^(&\d+|o\d+):/, (_m, g: string) => `${renamed.get(g) ?? g}:`));
-  return `${plain.smiles} |${extras.join(',')}|`;
+  return `${plain.smiles} |${plain.extras.replace(/(^|,)(&\d+|o\d+):/g, (_m, lead: string, g: string) => `${lead}${renamed.get(g) ?? g}:`)}|`;
 }
 
 /**
@@ -250,7 +254,7 @@ export function reactionSmiles(parts: ReactionParts<string>, shared = false): st
       // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
       const own = shared ? across : new Map<string, string>();
       let cur: number[] | null = null;
-      for (const tok of cxFields(cx.extras)) {
+      for (const tok of cx.extras.split(',')) {
         const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
         if (f) {
           let name = 'a';

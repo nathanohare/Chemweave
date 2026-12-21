@@ -17,7 +17,8 @@
 // (CDX_KEEP), and written back from it, so a CDX file opened and saved as CDX keeps them.
 // A CDXML file leaves these attributes out (withoutCdxOnly): they mean nothing to ChemDraw there.
 
-import { withoutDoctype, MAX_NESTING, MAX_OBJECT_ID } from './xml';
+import { withoutDoctype, MAX_NESTING } from './xml';
+import { pushAll } from './min-max';
 
 // ---------------------------------------------------------------- objects
 
@@ -586,7 +587,7 @@ class Bytes {
 // ---------------------------------------------------------------- CDXML → CDX
 
 /** The data of one property, from its CDXML attribute value; null when it cannot be written. */
-function encodeValue(p: Prop, v: string, countBox = false): Uint8Array | null {
+function encodeValue(p: Prop, v: string): Uint8Array | null {
   const b = new Bytes();
   // (numbers only for the kinds made of them: a picture's hex text can be millions long)
   const n = p.kind === 'hex' || p.kind === 'str' ? [] : nums(v);
@@ -621,11 +622,7 @@ function encodeValue(p: Prop, v: string, countBox = false): Uint8Array | null {
     case 'pt2': if (n.length < 2) return null; position(b, n[1], n[0]); break;
     // unlike 2D points, ChemDraw stores 3D points x first (the documentation says z first)
     case 'pt3': if (n.length < 2) return null; position(b, n[0], n[1], n[2] ?? 0); break;
-    case 'rect':
-      if (n.length < 4) return null;
-      if (countBox) position(b, n[1], n[0], n[3], n[2]);
-      else { b.i32(fix(n[1])); b.i32(fix(n[0])); b.i32(fix(n[3])); b.i32(fix(n[2])); edged = false; }
-      break;
+    case 'rect': if (n.length < 4) return null; b.i32(fix(n[1])); b.i32(fix(n[0])); b.i32(fix(n[3])); b.i32(fix(n[2])); edged = false; break;
     case 'str': b.u16(0); b.bytes(encode1252(v)); break;
     case 'id': if (!Number.isFinite(n[0])) return null; b.u32(n[0]); break;
     case 'ids': for (const x of n) b.u32(x); break;
@@ -747,8 +744,7 @@ function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()):
     const tagType = e.nodeName === 'objecttag' && a.name === 'Value' ? e.getAttribute('TagType') : null;
     const plain = p.kind === 'str' && ((e.nodeName === 'objecttag' && a.name !== 'Value') || (e.nodeName === 'chemicalproperty' && a.name === 'Name'));
     const data = tagType === 'Double' || tagType === 'Long' ? encodeValue({ ...p, kind: tagType === 'Double' ? 'f64' : 'i32' }, v)
-      : plain ? encode1252(v) : encodeValue(p, v, a.name === 'BoundingBox'
-        && ['graphic', 'embeddedobject', 'table', 'tlcplate', 'spectrum'].includes(e.nodeName));
+      : plain ? encode1252(v) : encodeValue(p, v);
     if (data) writeProp(out, a.name === 'Formula' && e.nodeName === 'fragment' ? TAG_MOLE_FORMULA : p.tag, data);
   }
 }
@@ -827,46 +823,11 @@ function writeObject(out: Bytes, e: Element, depth: number): void {
 /** The most levels of objects inside objects a CDX file is read or written with: as many as a CDXML file is read with (MAX_NESTING), so a drawing that opens can be saved as CDX. */
 export const MAX_CDX_DEPTH = MAX_NESTING;
 
-/** Fit drawing objects and their references into CDX's unsigned 32-bit IDs.
- * Font indices, coordinates and other numeric properties are independent. */
-export function fitObjectIds(root: Element): Map<string, string> {
-  const used = new Set<number>();
-  const large = new Set<string>();
-  const refs: Attr[] = [];
-  const elements = [root];
-  for (const e of elements) {
-    for (const child of kids(e)) elements.push(child);
-    for (const attr of Array.from(e.attributes)) {
-      const kind = P[attr.name]?.kind;
-      const object = attr.name === 'id' && e.nodeName !== 'font';
-      if (!object && kind !== 'id' && kind !== 'ids' && kind !== 'idsCounted'
-        && !(e.nodeName === 'represent' && attr.name === 'object')) continue;
-      refs.push(attr);
-      for (const id of attr.value.split(/[\s,]+/)) {
-        if (!/^\d+$/.test(id)) continue;
-        if (+id <= MAX_OBJECT_ID) used.add(+id);
-        else large.add(id);
-      }
-    }
-  }
-  const renamed = new Map<string, string>();
-  let next = 1;
-  for (const id of large) {
-    // bounded: each occupied ID is passed at most once across all replacements.
-    while (next <= MAX_OBJECT_ID && used.has(next)) next++;
-    if (next > MAX_OBJECT_ID) throw new Error('The drawing has too many objects for a ChemDraw file.');
-    renamed.set(id, String(next++));
-  }
-  if (renamed.size) for (const attr of refs) attr.value = attr.value.replace(/[^\s,]+/g, (id) => renamed.get(id) ?? id);
-  return renamed;
-}
-
 /** A CDXML document as CDX. With `notes`, what had to be changed to fit CDX is said in it. */
 export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
   clamped = 0;
   const root = new DOMParser().parseFromString(withoutDoctype(xml), 'application/xml').documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('not a CDXML document');
-  if (/\d{10}/.test(xml)) fitObjectIds(root);
   const out = new Bytes(1 << 16);
   out.bytes(HEADER);
   // the document's own properties follow the header directly
@@ -1056,7 +1017,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
       const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx, depth + 1);
       // an object of a kind not known here: what it holds is kept, in its place
       if (child.name) node.children.push(child);
-      else node.children.push(...child.children.filter((c) => c.name !== 'represent'));
+      else pushAll(node.children, child.children.filter((c) => c.name !== 'represent'));
       continue;
     }
     let len = r.u16();

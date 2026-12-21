@@ -1,0 +1,10 @@
+Fixed: Canvas: Chemistry ▸ Chiral Flag (and the command line's chiral flag setting) now takes away every chiral flag of the structure, hidden ones too, even one stuck to nothing, so showing a hidden flag later no longer brings back the old one.
+Fixed: Canvas: a hidden chiral flag stuck to an atom is saved in CDXML on the page, not inside its structure.
+Fixed: Canvas: Clean Up Reaction on only the second and third rows, or the second row alone, of a wrapped scheme keeps each row under the one above instead of pulling its arrow up beside the first row's product.
+Fixed: Canvas: under Lock Structures, Clean Up Cycle, Arrange, Format and Clean Up Reaction on text alone (a Smart Scheme or a reaction with no structure in it) still work; they stop only when the scheme has structures. Clean Up Cycle with no scheme selected says what it needs.
+Fixed: Canvas: under Lock Structures, the Smart pane no longer resizes a Smart Scheme that has structures, sets step names or reagent arrows, adds, removes, moves or reverses species and steps, draws structures in it, or edits loops; it says the structures are locked. Typing conditions or a loop name still works and leaves the structures where they are.
+Fixed: Canvas: Clean Up Structure under Lock Structures puts the + signs midway between starting materials or products that stay where they are, not against one of them.
+Fixed: Canvas: Clean Up Structure under Lock Structures leaves an arrow as drawn when a product or starting material that stays lies too far off the line the arrow would take.
+Fixed: Canvas: a salt whose structure joins two grouped salts, however many, is counted once, so a balanced salt no longer takes another typed ion as its counterion.
+Fixed: Canvas: the note after pasting a reaction is shown right away and joined to the page-edge notice when there is one, so neither covers the other or another drawing's notice.
+Fixed: Canvas: dragging one end of a curved arrow keeps its other end on the gap between two atoms where a bond is forming, instead of moving it to a lone pair or dot beside the gap.

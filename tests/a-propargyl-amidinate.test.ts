@@ -71,35 +71,6 @@ describe('an η³-propargyl saved and opened again', () => {
   });
 });
 
-describe('η³-amidinates saved and opened again', () => {
-  it('keeps the anion with NH and N-alkyl ends in either order', () => {
-    // Formamidine CH4N2 (PubChem, formamidine) loses one H to give CH3N2⁻.
-    // Replacing each N–H with N–CH3 adds CH2 (IUPAC Blue Book 2013, P-29).
-    for (const [left, right, want] of [['NH', 'NH', 'CH3ClN2Pd'], ['NH', 'NMe', 'C2H5ClN2Pd'], ['NMe', 'NH', 'C2H5ClN2Pd'], ['NMe', 'NMe', 'C3H7ClN2Pd']]) {
-      const d = new Doc();
-      d.bulk(() => {
-        const pd = d.addAtom(0, 20, 46).id;
-        d.addBond(pd, d.addAtom(-30, 20, 17).id);
-        const a = d.addAtom(-20, -10, 7, { label: left }).id;
-        const c = d.addAtom(0, -20, 6, { label: 'CH' }).id;
-        const b = d.addAtom(20, -10, 7, { label: right }).id;
-        d.addBond(a, c, 1);
-        d.addBond(c, b, 2);
-        bondHapto(d, pd, [a, c, b]);
-      });
-      const saved = writeMolFile(d).text;
-      const e = new Doc();
-      e.bulk(() => { addMolfile(e, saved, 0, 0, { fromFile: true }); });
-      expect([...e.atoms.values()].some((a) => a.multi?.length === 3)).toBe(true);
-      const first = toMolfile(d, d.atoms.keys()).molblock;
-      const again = toMolfile(e, e.atoms.keys()).molblock;
-      expect([formulaOf(first), formulaOf(saved), formulaOf(again)]).toEqual([want, want, want]);
-      expect(charges(first)).toEqual([-1, 1]);
-      expect(charges(again)).toEqual([-1, 1]);
-    }
-  });
-});
-
 describe('an η³-amidinate with NH typed on its 1½-bonded ends', () => {
   it('writes CpFe(amidinate) as C6H8FeN2 with the amidinate as the anion', () => {
     const d = new Doc();

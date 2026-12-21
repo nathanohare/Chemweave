@@ -6,7 +6,8 @@
 import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
-import { compareDecks, stable, type SlideChange, type SlideView } from '../deck/compare';
+import { compareDecks, matchSlides, stable, type SlideChange, type SlideView } from '../deck/compare';
+import { isFileVersion } from '../deck/other-version';
 import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
 
 export interface SlideCompareHost {
@@ -29,7 +30,10 @@ export function viewsOf(d: Deck): SlideView[] {
     if (key === undefined) keys.set(id, (key = `own:${stable({ ...layoutDef(d.master, id), id: '' })}`));
     return key;
   };
-  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf } }));
+  // (a reference by what it is, not by the id each deck gives it: the same paper cited in both versions is no change;
+  // a References slide set to list them all shows the deck's whole list, which Accept brings over with it)
+  const refOf = (id: string): unknown => { const r = d.references.find((x) => x.id === id); if (!r) return id; const { id: _id, ...rest } = r; return rest; };
+  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.map(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, ownItems: s.ownItems } }));
 }
 
 type State = 'open' | 'accepted' | 'rejected';
@@ -59,6 +63,8 @@ export class SlideComparePane {
   private original: Slide[] = [];
   /** Slides put in by Accept in place of others (old → new). */
   private replaced = new Map<Slide, Slide>();
+  /** The other version's slides matched with this deck's (as they were when the comparison began): where links to them go. */
+  private pairs = new Map<Slide, Slide>();
 
   constructor(private host: SlideCompareHost) {
     // pinned, it stands down the right side of the window, as PowerPoint's Revisions pane
@@ -107,6 +113,7 @@ export class SlideComparePane {
     this.rows.clear();
     this.original = [];
     this.replaced.clear();
+    this.pairs.clear();
     this.seen = '';
     this.unwatch?.();
     this.unwatch = null;
@@ -156,6 +163,7 @@ export class SlideComparePane {
     this.replaced.clear();
     this.rows.clear();
     const changes = compareDecks(viewsOf(mine), viewsOf(theirs));
+    this.pairs = new Map(matchSlides(viewsOf(mine), viewsOf(theirs)).pairs.map(([i, j]) => [theirs.slides[j], mine.slides[i]]));
     this.items = changes.map((c) => ({
       change: c,
       state: 'open',
@@ -220,13 +228,28 @@ export class SlideComparePane {
     return true;
   }
 
-  /** Accept one change; false when it could not be made. */
-  private accept(it: Item): boolean {
+  /** Accept one change; false when it could not be made. `ids`: numbers set aside for the other version's slides going in with it (Accept All). */
+  private accept(it: Item, ids?: Map<number, number>): boolean {
     const mine = this.mine!, theirs = this.theirs!;
     const c = it.change;
+    // (a version read from a file numbers its slides by their places there: a link to one of its slides goes to
+    // the slide here matched with it, where that is now. Another open version numbers them as this deck does,
+    // so its links already name the right slides here and stay as they are)
+    const file = isFileVersion(theirs);
+    const links = new Map<number, number>();
+    if (file) {
+      for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
+      // (and to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
+      for (const o of this.items) {
+        if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
+        const t = theirs.slides[o.change.theirs];
+        if (t) links.set(t.id, o.made.id);
+      }
+    }
+    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), ...(file ? { links, theirs: theirs.slides.map((x) => x.id) } : {}) });
     if (c.kind === 'inserted') {
       const after = this.after(it);
-      mine.pasteSlides({ ...theirs.copySlides([c.theirs]), version: true }, false, after);
+      mine.pasteSlides(from(c.theirs), false, after);
       it.made = mine.slides[after + 1];
     } else if (c.kind === 'deleted') {
       const i = this.where(it.slide!);
@@ -238,7 +261,7 @@ export class SlideComparePane {
       const i = this.where(it.slide!);
       if (i < 0) return false;
       const old = mine.slides[i];
-      if (!mine.replaceSlide(i, { ...theirs.copySlides([c.theirs]), version: true })) return false;
+      if (!mine.replaceSlide(i, from(c.theirs))) return false;
       it.made = mine.slides[i];
       this.replaced.set(old, it.made);
     }
@@ -258,10 +281,14 @@ export class SlideComparePane {
   private all(yes: boolean): void {
     if (yes && !this.ready()) return;
     let n = 0;
+    // (the slides going in, each given its number here first: a link from one to another is kept, whichever goes in first)
+    const coming = yes ? this.items.filter((it) => this.stateOf(it) === 'open' && it.change.kind === 'inserted').map((it) => this.theirs!.slides[(it.change as { theirs: number }).theirs]?.id).filter((x): x is number => x !== undefined) : [];
+    const fresh = coming.length ? this.mine!.reserveSlideIds(coming.length) : [];
+    const ids = new Map(coming.map((id, k) => [id, fresh[k]]));
     const each = () => {
       for (const it of this.items) {
         if (this.stateOf(it) !== 'open') continue;
-        if (!yes) { it.state = 'rejected'; n++; } else if (this.accept(it)) n++;
+        if (!yes) { it.state = 'rejected'; n++; } else if (this.accept(it, ids)) n++;
       }
     };
     // Accept All is one step: one Undo takes every accepted change back (F183)

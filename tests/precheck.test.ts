@@ -1,7 +1,8 @@
 // scripts/precheck.mjs: its options, the changed tests it adds, and when the fix-tests check runs.
 import { describe, expect, it } from 'vitest';
-import { existsSync } from 'node:fs';
-import { addsFixed, changedTests, HOSTILE, LINT_TESTS, options } from '../scripts/precheck.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { addsFixed, changedTests, HOSTILE, LINT_TESTS, options, staleBase } from '../scripts/precheck.mjs';
+import { lostFrozen } from '../scripts/frozen-check.mjs';
 
 describe('precheck', () => {
   it('takes origin/staging unless --base says otherwise', () => {
@@ -24,7 +25,35 @@ describe('precheck', () => {
     expect(addsFixed('+  fixed: y\n')).toBe(true);
     expect(addsFixed('-Fixed: old\n+Changed: z\n')).toBe(false);
   });
+  it('checks the branch\'s commit identities, as the commit identities job in Checks does', () => {
+    expect(readFileSync('scripts/precheck.mjs', 'utf8')).toMatch(/'scripts\/commit-identity-check\.mjs', base\]/);
+    expect(readFileSync('.github/workflows/ci.yml', 'utf8')).toMatch(/commit-identities:[\s\S]*?fetch-depth: 0[\s\S]*?node scripts\/commit-identity-check\.mjs HEAD\^1 HEAD\^2/);
+  });
   it('names lint tests that exist', () => {
     expect([...LINT_TESTS, HOSTILE[0]].filter((t) => !existsSync(t))).toEqual([]);
+  });
+  it('fails on a base that is not the remote\'s, and goes on when the remote can\'t be asked', () => {
+    expect(staleBase('aaa', 'bbb')).toBe(true);
+    expect(staleBase('aaa', 'aaa')).toBe(false);
+    expect(staleBase('aaa', null)).toBe(false);
+  });
+});
+
+describe('frozen prints are only ever added to', () => {
+  const before = "const FROZEN = [\n  { what: 'a', frozen: ['1.abc'], },\n  { what: 'b', frozen: ['2.def', '2.fed'] },\n];";
+  it('passes a value added beside the old ones', () => {
+    expect(lostFrozen(before, before.replace("['1.abc']", "['1.abc', '1.new']"))).toEqual([]);
+  });
+  it('names a value edited or deleted', () => {
+    expect(lostFrozen(before, before.replace("'1.abc'", "'1.xyz'"))).toEqual(['1.abc']);
+    expect(lostFrozen(before, before.replace("'2.def', ", ''))).toEqual(['2.def']);
+  });
+  it('reads a value that holds brackets of its own', () => {
+    const sig = `frozen: ['["bullet",1,18,false,"•","","ctr"]'],`;
+    expect(lostFrozen(sig, sig)).toEqual([]);
+    expect(lostFrozen(sig, sig.replace('18', '20'))).toEqual(['["bullet",1,18,false,"•","","ctr"]']);
+  });
+  it('reads a value written over more than one line', () => {
+    expect(lostFrozen("frozen: [\n  'x1',\n  'x2',\n]", "frozen: ['x1']")).toEqual(['x2']);
   });
 });

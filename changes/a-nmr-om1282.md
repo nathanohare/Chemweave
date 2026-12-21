@@ -1,0 +1,7 @@
+Fixed: SI Project: a carbon peak list in a bracket with its δ whose shifts are labeled with a bare C, as in "(CDCl₃, δ 170.5 C, 128.4 CH)", is read as shifts instead of the bare C being taken for a temperature and the whole list for a header.
+Fixed: Check NMR Data and SI Project: a count of scans or a temperature after a carbon peak list ("16 scans", "25 °C") is no longer read as a shift.
+Fixed: SI Project: a ²H report whose header names only a reference capillary, such as "CDCl₃ capillary", no longer shows that reference as the sample's solvent in the spectrum caption, and Check NMR Data no longer takes it as the solvent either.
+Fixed: Check NMR Data and SI Project: a very long run of letters and digits pasted into a report is read at once instead of freezing the app.
+Fixed: Check NMR Data and SI Project: a reference written "CDCl₃ in capillary", "CDCl₃ in a sealed capillary", "CDCl₃ (capillary)" or "external reference (TMS, CDCl₃)", inside the header's brackets or written after it, is no longer read as the sample's solvent, so the solvent named before it, such as acetone, is the one used.
+Fixed: Check NMR Data: a carbon peak list of whole-number shifts with carbon labels, "171 C, 60 CH₂, 21 CH₃", or of whole numbers after a δ, "δ 171, 60, 21", is read as the SI Project reads it, instead of no shifts being found.
+Fixed: SI Project: the caption of a ²H spectrum whose header gives the solvent with its amount in brackets, "sample (CHCl₃, 0.5 mL)", shows CHCl₃ instead of "sample (CHCl₃".

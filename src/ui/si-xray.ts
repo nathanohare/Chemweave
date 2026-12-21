@@ -10,6 +10,7 @@ import type { CrystalSpec } from '../design/xray';
 import { SiRichBox } from './si-rich';
 import { addInfo } from './info-tip';
 import { marksHtml, marksPlain } from '../chem/crystal';
+import { svgDataUrl } from '../io/xml';
 
 export interface SiXrayHost {
   project: SiProject;
@@ -69,15 +70,53 @@ export class SiXrayPage {
   private get s(): SiSection { return this.host.section; }
   private get data(): Json { return this.s.data; }
 
-  /** Save a change to the section; false when it could not be (said to the person). */
-  private async save(change: Json, redraw = false): Promise<boolean> {
-    for (const [k, v] of Object.entries(change)) { if (v === undefined) delete this.data[k]; else this.data[k] = v; }
+  /**
+   * Save a change to the section; false when it could not be (said to the person). The page is
+   * drawn again after it when `redraw` is true, and after a change refused or put back unless it is
+   * 'kept' (a caption box, which keeps its typing to try again), so no control shows a value that
+   * isn't saved.
+   */
+  private async save(change: Json, redraw: boolean | 'kept' = false): Promise<boolean> {
+    // (nothing is changed in a project open read-only, not even the section as it is held here)
+    if (this.readOnly()) { if (redraw !== 'kept') this.host.redraw(); return false; }
+    const data = this.data;
+    const keys = Object.keys(change);
+    const now = (k: string): unknown => (Object.hasOwn(data, k) ? data[k] : undefined);
+    // (what is saved of each key, kept while saves overlap: a failed save goes back to it, not to
+    // a value an earlier save still being written set, which may fail too)
+    for (const k of keys) if (!this.saved.has(k)) this.saved.set(k, now(k));
+    this.saving++;
+    const set = (to: Json): void => { for (const [k, v] of Object.entries(to)) { if (v === undefined) delete data[k]; else data[k] = v; } };
+    set(change);
     const s = this.s;
-    const write = (): Promise<void> => this.host.project.saveSection(s);
+    const write = async (): Promise<void> => {
+      // (the section is written as it is when the save starts: saveSection reads it at once)
+      const wrote = keys.map((k) => [k, now(k)] as const);
+      await this.host.project.saveSection(s);
+      for (const [k, v] of wrote) this.saved.set(k, v);
+    };
     let ok = true;
-    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) { ok = false; this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000); }
-    if (redraw) this.host.redraw();
+    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) {
+      ok = false;
+      // (as it is saved, so the page shows that; a key changed again since, by a later change
+      // still being saved, keeps that one)
+      set(Object.fromEntries(keys.filter((k) => data[k] === change[k]).map((k) => [k, this.saved.get(k)])));
+      this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
+    } finally {
+      if (--this.saving === 0) this.saved.clear();
+    }
+    if (redraw === true || (!ok && redraw !== 'kept')) this.host.redraw();
     return ok;
+  }
+  /** Saves still being written, and what is saved of the keys they change (see save). */
+  private saving = 0;
+  private readonly saved = new Map<string, unknown>();
+
+  /** Whether the project is open read-only (said to the person when it is). */
+  private readOnly(): boolean {
+    if (!this.host.project.readOnly) return false;
+    this.host.flash('This SI project is open read-only.');
+    return true;
   }
 
   private async build(): Promise<void> {
@@ -140,7 +179,7 @@ export class SiXrayPage {
     this.drawn = got;
     const img = el('img');
     img.alt = `Crystal structure ${this.s.name}`;
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(crystalSvg(got.spec, got.w, got.h));
+    img.src = svgDataUrl(crystalSvg(got.spec, got.w, got.h));
     img.style.width = `${got.w * (96 / 72)}px`;
     pic.append(img);
     // (a structure cut short says so under it, as the Crystal Structure window does)
@@ -158,7 +197,7 @@ export class SiXrayPage {
       auto.checked = !typed;
       capBox.replaceChildren();
       if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText()))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
       this.boxes.push(box);
       capBox.append(box.el);
     };
@@ -215,7 +254,7 @@ export class SiXrayPage {
       tcapAuto.checked = !typed;
       tcapBox.replaceChildren();
       if (!typed) { tcapBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(tAutoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
       this.boxes.push(box);
       tcapBox.append(box.el);
     };
@@ -268,7 +307,7 @@ export class SiXrayPage {
 
   /** The ribbon's Crystal Structure commands. */
   async command(cmd: string): Promise<void> {
-    if (cmd === 'choose-cif') return this.chooseCif();
+    if (cmd === 'choose-cif') { if (this.readOnly()) return; return this.chooseCif(); }
     if (cmd === 'copy-table') return this.copyTable();
     if (!this.drawn) { this.host.flash(str(this.data.file) ? 'The structure can’t be drawn, so there is nothing to show.' : 'Choose the CIF file first (Crystal Structure ▸ Choose CIF).'); return; }
     if (cmd === 'edit') return this.edit();
@@ -335,14 +374,17 @@ export class SiXrayPage {
       copy: (text, html) => this.host.copyRich(text, html),
     });
     if (!got?.crystal) return;
+    // (the window can be looked at and copied from; nothing it changed is kept in a project open read-only)
+    if (this.readOnly()) return;
     const c = got.crystal;
+    let block: string | undefined;
     if (picked) {
       const file = picked as { name: string; text: string; bytes: Uint8Array };
       try { await this.host.project.attachSectionFile(this.s, file.name, file.bytes); } catch (e) { this.host.flash(`The CIF could not be used: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
       const first = readCif(file.text).filter((b) => b.rows('_atom_site_label').length)[0]?.name ?? '';
-      if (c.name !== first) this.data.block = c.name;
-    } else if (c.name && c.name !== (this.block.name ?? '')) this.data.block = c.name;
-    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)) }, true);
+      if (c.name !== first) block = c.name;
+    } else if (c.name && c.name !== (this.block.name ?? '')) block = c.name;
+    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)), ...(block !== undefined ? { block } : {}) }, true);
   }
 }
 
@@ -353,7 +395,7 @@ async function svgCanvas(svg: string, w: number, h: number, dpi: number): Promis
   c.width = Math.max(1, Math.round(w * k));
   c.height = Math.max(1, Math.round(h * k));
   const img = new Image();
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  img.src = svgDataUrl(svg);
   await img.decode();
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#fff';

@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Doc, type Contents } from '../src/model';
 import { ACS_1996, type DocStyle } from '../src/style';
 import { addMolfile } from '../src/io/chem-formats';
-import { clipboardChemistryText, molfileOrSmiles } from '../src/chem/text-molfile';
+import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from '../src/chem/text-molfile';
 import { cxLeftOutNote } from '../src/chem/reaction-io';
 import { smilesToMol } from '../src/cli/engine';
 import { readDrawings } from '../src/cli/ops';
@@ -54,7 +54,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES with CXSMILES', () 
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
       flattenNote: () => '',
-      nameToMolfile: async (t: string) => t === 'poly(ethene)'
+      ownMolfile, nameToMolfile: async (t: string) => t === 'poly(ethene)'
         ? { mb: (await smilesToMol('CC'))!, attach: [], warnings: ['Polymer brackets are not drawn yet; the repeat unit\'s ends are shown as R.'] }
         : { error: `not a name: ${t}` },
     });
@@ -106,7 +106,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
       flattenNote: () => '',
-      nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
+      ownMolfile, nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
     });
     // ethanol, CCO (PubChem CID 702)
     const got = await fromText('CCO');
@@ -131,7 +131,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
       flattenNote: () => '',
-      nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
+      ownMolfile, nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
     });
     expect(await fromText('CCO')).toEqual({ error: expect.stringMatching(/chemistry engine stopped/) });
     expect(named).toBe(0);
@@ -253,7 +253,7 @@ describe('CXSMILES with a dative bond (outside round 2)', () => {
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
       flattenNote: () => '',
-      nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
+      ownMolfile, nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
     });
     expect(await fromText('CCO')).toEqual({ error: expect.stringMatching(/Background worker could not start/) });
     expect(named).toBe(0);
@@ -279,7 +279,7 @@ describe('CXSMILES with a dative bond (outside round 2)', () => {
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
       flattenNote: () => '',
-      nameToMolfile: async (t: string) => ({ error: `not a name: ${t}` }),
+      ownMolfile, nameToMolfile: async (t: string) => ({ error: `not a name: ${t}` }),
     });
     await fromText('*CC* |Sg:n:1,2::ht|');
     expect(said).toEqual([{ m: expect.stringMatching(/S-groups/), win: diagramWindow }]);

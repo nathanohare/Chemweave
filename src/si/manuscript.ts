@@ -163,6 +163,8 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): { run: numb
     if (starts[i] >= stop) return;
     for (const m of r.text.matchAll(ID_TOKEN)) {
       const a = starts[i] + m.index!, b = a + m[0].length;
+      // (a run may go on past the references' heading: one bold run over several paragraphs)
+      if (a >= stop) break;
       const before = full.slice(Math.max(0, a - 24), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
       if (NOT_COMPOUND.test(before)) continue;
       const after = full.slice(b, b + 12);

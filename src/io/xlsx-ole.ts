@@ -15,7 +15,7 @@
 // All three are kept, with their relationship ids and shape ids written afresh on saving (the
 // writer numbers shapes after the notes' own boxes, which share the VML drawing).
 
-import { kid, kids, NS, bytesHash, type PackageReader, type Package } from './ooxml';
+import { kid, kids, NS, bytesHash, sameBytes, type PackageReader, type Package } from './ooxml';
 import { elementXml } from './kept-parts';
 
 const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
@@ -248,7 +248,7 @@ export interface OleWriteState {
   embedNo: number;
   mediaNo: number;
   /** The pictures written so far, by type and print: written once and related from each part that shows them. */
-  media?: Map<string, string>;
+  media?: Map<string, { name: string; bytes: Uint8Array }[]>;
 }
 
 /**
@@ -265,11 +265,18 @@ export function writeSheetOle(pkg: Package, objects: KeptSheetOle[], sheetPath: 
     const media = /^(emf|wmf|png|jpe?g|gif|bmp|tiff?)$/.test(p.ext) || /\/image$/.test(p.rel);
     // (a picture once, however many parts relate to it: the sheet's object and its VML shape share one, as in Excel's files)
     const key = media ? `${p.ext}|${bytesHash(p.bytes)}` : '';
-    let name = media ? state.media?.get(key) : undefined;
+    // (the same picture is found by its bytes, not by its print alone: two different pictures can print alike, and the
+    // second would then show the first's)
+    let name = media ? state.media?.get(key)?.find((m) => sameBytes(m.bytes, p.bytes))?.name : undefined;
     if (!name) {
       name = media ? `xl/media/image_ole${++state.mediaNo}.${p.ext}` : `xl/embeddings/oleObject${++state.embedNo}.${p.ext}`;
       pkg.add(name, p.bytes, p.type ?? undefined);
-      if (media) (state.media ??= new Map()).set(key, name);
+      if (media) {
+        const m = (state.media ??= new Map());
+        const list = m.get(key) ?? [];
+        list.push({ name, bytes: p.bytes });
+        m.set(key, list);
+      }
     }
     return pkg.relate(from, p.rel, `../${name.slice(3)}`);
   };

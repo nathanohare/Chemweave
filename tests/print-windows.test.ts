@@ -39,8 +39,17 @@ describe('printing in the Windows app', () => {
     await settle();
     const fields = vi.mocked(ask).mock.calls.at(-1)![1];
     expect(fields.find((f) => f.name === 'printer')!.value).toBe('Microsoft Print to PDF');
-    expect(calls.at(-1)).toEqual(['print_page', { printer: 'Office laser', w: 792, h: 612, copies: 2, pages: '1-2,3' }]);
+    expect(calls.at(-1)).toEqual(['print_page', { printer: 'Office laser', w: 792, h: 612, copies: 2, pages: '1-2,3', collate: true, duplex: 'default', color: 'default' }]);
     expect(window.print).not.toHaveBeenCalled();
+    expect(document.getElementById('print-root')).toBeNull();
+  });
+
+  it('prints with what the Print screen chose, asking nothing more', async () => {
+    const asked = vi.mocked(ask).mock.calls.length;
+    printPages({ pages: ['<svg/>'], w: 612, h: 792 }, { printer: 'Office laser', copies: 3, collate: false, duplex: 'long', color: 'gray' });
+    await settle();
+    expect(vi.mocked(ask).mock.calls.length).toBe(asked);
+    expect(calls.at(-1)).toEqual(['print_page', { printer: 'Office laser', w: 612, h: 792, copies: 3, pages: '', collate: false, duplex: 'long', color: 'gray' }]);
     expect(document.getElementById('print-root')).toBeNull();
   });
 
