@@ -15,7 +15,7 @@ import { chartPictureNow } from '../render/chart-box-paint';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_CT, COMMENT_REL, writeSlideComments } from './pptx-comments';
 import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, type OleMark, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
-import { bakedPart, tidyFx } from '../render/picture-fx';
+import { bakedPart, isAdjustGd, tidyFx } from '../render/picture-fx';
 import { blipEffectsXml, pictureGeomXml } from './picture-xml';
 import { turnAbout, type Rect, type Vec } from '../geom';
 import { layoutText, ASCENT, FONT_STACK, PPT_SINGLE, type Measure } from '../text/layout';
@@ -2427,14 +2427,11 @@ export function connectorSpPr(r: Arrow, lw: number, clr: ColourXml = srgbXml): {
   return { frame, geom, ln, curved: curved || !!r.elbow };
 }
 
-/** Adjust values as the reader writes them (Shape.adjust.gd): name and a plain value only. */
-const ADJUST_GD = /^(<a:gd name="[A-Za-z0-9]+" fmla="val -?\d+"\/>)+$/;
-
 /** A library shape's outline `w` × `h` points big: PowerPoint's preset when it has one, else a custom shape with these outlines (as PowerPoint and Word both write them). */
 export function geoGeomXml(geo: string | undefined, w: number, h: number, adjust?: Shape['adjust']): string {
   const def = geoDef(geo);
   // (with the adjust values the file gave this preset, while it is still that preset)
-  if (def.prst) return `<a:prstGeom prst="${def.prst}"><a:avLst>${adjust && adjust.prst === def.prst && typeof adjust.gd === 'string' && ADJUST_GD.test(adjust.gd) ? adjust.gd : ''}</a:avLst></a:prstGeom>`;
+  if (def.prst) return `<a:prstGeom prst="${def.prst}"><a:avLst>${adjust && adjust.prst === def.prst && isAdjustGd(adjust.gd) ? adjust.gd : ''}</a:avLst></a:prstGeom>`;
   const o = def.draw(w, h);
   const ta = textArea(def, 0, 0, w, h);
   // the text's box through guides (LibreOffice ignores a text box given as plain numbers)

@@ -19,6 +19,7 @@ import { ask } from './ask';
 import { molfileToSave, molNoteSentences, type MolNoteSource } from '../io/chem-formats';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996 } from '../style';
+import { trimEndNewlines } from '../text/space-runs';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = Object.assign(document.createElement(tag), props);
@@ -139,7 +140,7 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
 
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
 export function compoundSdf(c: LibCompound): string {
-  const lines = c.molfile.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+  const lines = trimEndNewlines(c.molfile.replace(/\r\n?/g, '\n')).split('\n');
   lines[0] = sdTitle(c.label || c.name || '');
   // (each item's lines as SD export writes them: no blank line, none starting $$$$; sheet-files.ts sdValue)
   const item = (k: string, v: string) => (sdValue(v) ? `> <${k}>\n${sdValue(v)}\n\n` : '');

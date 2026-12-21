@@ -328,9 +328,9 @@ export function slideSettingsPrint(sld: Element, transition: (sld: Element) => {
     bits.push(fill ? JSON.stringify(fill) : 'bg');
   } else if (ref) bits.push(`ref:${ref.getAttribute('idx') ?? ''}:${colorOf(ref) ?? ''}`);
   const t = transition(sld);
-  if (t && (t.kind !== 'none' || t.advanceAfter)) {
+  if (t && (t.kind !== 'none' || t.advanceAfter !== undefined)) {
     const dir = t.kind === 'push' || t.kind === 'wipe' || t.kind === 'cover' ? t.dir ?? 'left' : '';
-    bits.push(`${t.kind}:${dir}:${Math.round(t.dur * 1000)}:${t.advanceAfter ? Math.round(t.advanceAfter * 1000) : ''}`);
+    bits.push(`${t.kind}:${dir}:${Math.round(t.dur * 1000)}:${t.advanceAfter !== undefined ? Math.round(t.advanceAfter * 1000) : ''}`);
   }
   // and the transition as written: its kind and options as PowerPoint names them (a kind read here
   // as Fade is still another kind), On Mouse Click, and its sound (by the sound's bytes)
