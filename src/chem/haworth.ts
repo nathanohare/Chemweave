@@ -8,7 +8,7 @@
 import type { Doc } from '../model';
 import { ringsAmong, ringBonds } from './aromatic';
 
-/** A Haworth ring: its atoms in order round it, its bonds, those drawn bold, and the groups hanging off each ring atom. */
+/** A Haworth ring: its atoms in order round it, its bonds, those of its front edge (bold, or the wedges that taper it), and the groups hanging off each ring atom. */
 export interface HaworthRing {
   ring: number[];
   bonds: number[];
@@ -49,8 +49,9 @@ function firstAtoms(doc: Doc, g: HaworthRing['groups'][number]): number[] {
 /**
  * The Haworth rings among `atoms`: rings of five to seven atoms drawn flat (no depth or 3-D place
  * on any ring atom), every ring bond a plain single bond or a bold one, two or more of them bold in
- * one unbroken run (the front edge), drawn flattened (FLAT) as a ring seen edge-on, each group
- * joined to it by a plain bond (no wedge or hash: a ring drawn flat with its stereo shown by wedges
+ * one unbroken run (the front edge; tapered, a wedge at either end of the bold run with its wide end
+ * on it, counts as bold), drawn flattened (FLAT) as a ring seen edge-on, each group
+ * joined to it by a plain or wavy bond (no wedge or hash: a ring drawn flat with its stereo shown by wedges
  * and two ring bonds set bold is not a Haworth ring) and leaning no more than GROUP_LEAN from
  * straight up or down off the front edge. A group joined to a ring carbon by a double bond is no
  * group of the turn: the mirror flips it as any group. A ring whose groups reach another ring (a
@@ -66,8 +67,21 @@ export function haworthRings(doc: Doc, atoms: ReadonlySet<number>): HaworthRing[
     if (ring.some((id) => { const a = doc.atoms.get(id)!; return a.depth !== undefined || a.xyz !== undefined || a.hDot !== undefined; })) continue;
     const bonds = ringBonds(doc, ring);
     if (bonds.length !== ring.length) continue;
-    if (!bonds.every((id) => { const b = doc.bonds.get(id)!; return b.order === 1 && (b.display === 'solid' || b.display === 'bold'); })) continue;
+    if (!bonds.every((id) => { const b = doc.bonds.get(id)!; return b.order === 1 && (b.display === 'solid' || b.display === 'bold' || b.display === 'wedge'); })) continue;
     const bold = new Set(bonds.filter((id) => doc.bonds.get(id)!.display === 'bold'));
+    // (and the wedge at each end of a tapered front edge, its wide end on the bold bond)
+    const tapers = bonds.map((_, k) => k).filter((k) => doc.bonds.get(bonds[k])!.display === 'wedge');
+    if (tapers.length) {
+      const n = bonds.length;
+      // (bonds[k] joins ring[k] and ring[k + 1]; a wedge runs from its narrow end a1 to its wide end a2)
+      const ends = (k: number) => {
+        const before = bold.has(bonds[(k + n - 1) % n]), after = bold.has(bonds[(k + 1) % n]);
+        return doc.bonds.get(bonds[k])!.a2 === ring[k] ? before && !after : after && !before;
+      };
+      // (one bold bond needs a wedge at both ends: with only one, the ring's wedge is as likely a stereocenter's)
+      if (tapers.length > 2 || (bold.size < 2 && tapers.length < 2) || !tapers.every(ends)) continue;
+      for (const id of tapers.map((k) => bonds[k])) bold.add(id);
+    }
     if (bold.size < 2 || bold.size === bonds.length) continue;
     // one unbroken run of bold bonds round the ring
     const n = bonds.length;
@@ -129,7 +143,8 @@ export function haworthRings(doc: Doc, atoms: ReadonlySet<number>): HaworthRing[
       const at = doc.atoms.get(g.at)!;
       return firstAtoms(doc, g).every((id) => {
         const bid = (doc.adj.get(g.at) ?? []).find((x) => { const b = doc.bonds.get(x)!; return b.a1 === id || b.a2 === id; });
-        if (bid === undefined || doc.bonds.get(bid)!.display !== 'solid') return false;
+        // (a wavy bond, an anomer not said, shows no face to keep, so it may be turned as a plain one is)
+        if (bid === undefined || (doc.bonds.get(bid)!.display !== 'solid' && doc.bonds.get(bid)!.display !== 'wavy')) return false;
         const f = doc.atoms.get(id)!;
         const vx = f.x - at.x, vy = f.y - at.y;
         const lean = Math.atan2(Math.abs(vx * u.x + vy * u.y), Math.abs(vy * u.x - vx * u.y)) * 180 / Math.PI;
