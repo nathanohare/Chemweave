@@ -339,3 +339,36 @@ describe('the Sketch tool', () => {
     expect(doc.atoms.has(id)).toBe(true);
   });
 });
+
+describe('text opened and closed with nothing typed', () => {
+  // (as the PowerPoint reader makes runs: the text first, and one style split over two runs)
+  const runs = () => [{ text: 'Ben', bold: true }, { text: 'zene', bold: true }, { text: ' ring' }] as any[];
+  it('makes no Undo step in a shape', () => {
+    const { doc, ed } = editor();
+    let id = 0;
+    doc.edit('Build', () => { id = doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 200, y2: 80, textAlign: 'center', text: { runs: runs() } } as never).id; });
+    const top = doc.topStep;
+    ed.editGeoText(id);
+    ed.closeCaption();
+    expect(doc.topStep).toBe(top);
+    expect(doc.shapes.get(id)!.text!.runs).toEqual(runs());
+  });
+  it('makes no Undo step in a table cell or a text box', () => {
+    const { doc, ed } = editor();
+    const t = emptyTable(2, 2, 10);
+    t.rows[1][0] = { runs: runs() };
+    let id = 0, cap = 0;
+    doc.edit('Build', () => {
+      const lay = ed.r.tableLayout(t);
+      id = doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }).id;
+      cap = doc.addCaption({ x: 0, y: 200, runs: runs(), justify: 'left' }).id;
+    });
+    const top = doc.topStep;
+    ed.editTable(id, { r: 1, c: 0 });
+    ed.closeCaption();
+    expect(doc.topStep).toBe(top);
+    ed.typeInto(cap);
+    ed.closeCaption();
+    expect(doc.topStep).toBe(top);
+  });
+});

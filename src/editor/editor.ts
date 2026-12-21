@@ -9701,7 +9701,7 @@ export class Editor {
           if (!(unused && (this.forUndo || doc.dropStep(fresh!.step)))) doc.edit('Delete Text', () => doc.removeCaption(cur.id));
         }
         // (nothing typed: no step, though the editor hands the runs back with their fields in another order)
-        else if ((Object.keys(fields) as (keyof Caption)[]).some((k) => !sameData(cur[k], fields[k]))) {
+        else if ((Object.keys(fields) as (keyof Caption)[]).some((k) => !sameData(k === 'runs' ? rt.normalizeRuns(cur.runs) : cur[k], fields[k]))) {
           doc.edit('Edit Text', () => doc.updateCaption(cur.id, fields));
         }
       } else if (!empty) {
@@ -10029,7 +10029,9 @@ export class Editor {
         const empty = !plainText(res.runs).trim();
         const text = empty ? undefined : { runs: res.runs, ...(res.paras?.length ? { paras: res.paras } : {}) };
         const align = res.justify === 'center' ? undefined : res.justify;
-        if (JSON.stringify(text) !== JSON.stringify(cur.text) || align !== cur.textAlign) doc.edit('Type in Shape', () => doc.updateShape(id, { text, textAlign: align }));
+        // (nothing typed: no step, though the editor hands the runs back joined and with their fields in another order)
+        const was = cur.text && plainText(cur.text.runs).trim() ? { runs: rt.normalizeRuns(cur.text.runs), ...(cur.text.paras?.length ? { paras: cur.text.paras } : {}) } : undefined;
+        if (!sameData(text, was) || (align ?? 'center') !== (cur.textAlign ?? 'center')) doc.edit('Type in Shape', () => doc.updateShape(id, { text, textAlign: align }));
       }
       this.requestScene();
       this.changed();
@@ -10162,7 +10164,9 @@ export class Editor {
         const last = part.c + spanOf(t, part.r, part.c) - 1;
         t = setColumnWidth(t, last, t.cols[last] + res.wrap - wrap);
       }
-      if (JSON.stringify(t) !== JSON.stringify(cur.table)) doc.edit('Edit Table', () => this.updateTable(id, t));
+      // (nothing typed: no step, as for a shape's text)
+      const own = partRuns(cur.table, part);
+      if (!sameData(t, setPart(cur.table, part, { runs: unstyledRuns(rt.normalizeRuns(own.runs), look), paras: own.paras }))) doc.edit('Edit Table', () => this.updateTable(id, t));
       repaint(t);
       this.changed();
     });

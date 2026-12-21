@@ -10,3 +10,4 @@ Fixed: Canvas: Sketch tool: a handwritten letter is no longer read while its nex
 Fixed: Canvas: an ID label dragged far from its structure stays linked to that structure when the file is saved and opened again, even next to another structure.
 Fixed: Canvas: a linked label moved in ChemDraw now stays where it was put, instead of jumping back at the next change here.
 Fixed: Canvas: deleting or unlinking an ID label now closes the gap it leaves above the formula and masses under it.
+Fixed: Canvas and Slides: opening the text of a shape, table cell or text box and closing it with nothing typed no longer adds an Undo step or marks the file as changed.
