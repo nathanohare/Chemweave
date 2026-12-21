@@ -40,6 +40,8 @@ export interface FlagEntry { anchor: string; flag: FlagRecord; resolved: boolean
 
 /** The Spectra section's name (SI Assistant's spectra.DEFAULT_NAME). */
 const SPECTRA_NAME = 'Spectra';
+/** The vector copies a text's figure may keep beside its picture, of the same name (the drawing it was pasted as). */
+const TEXT_FIGURE_VECTORS = ['cdxml', 'emf', 'pdf', 'cdx'] as const;
 
 /** The project.json format this reads and writes. A newer one opens read-only (it may hold what this would lose). */
 export const FORMAT_VERSION = 1;
@@ -1419,7 +1421,7 @@ export class SiProject {
     const front = owner === 'general' ? await this.frontDataToChange() : null;
     const others: Record<string, Uint8Array> = {};
     const vext = (opts.vectorExt ?? '').toLowerCase().replace(/^\./, '');
-    if (opts.vector && ['emf', 'pdf', 'cdxml', 'cdx'].includes(vext)) others[vext] = opts.vector;
+    if (opts.vector && (TEXT_FIGURE_VECTORS as readonly string[]).includes(vext)) others[vext] = opts.vector;
     const rel = await this.addPictureIn(folder, (opts.stem || 'figure') + (ext.startsWith('.') ? ext : `.${ext}`), bytes, others);
     const id = newId('f');
     const entry: Json = { file: rel, label: (opts.label ?? '').trim() };
@@ -1600,17 +1602,21 @@ export class SiProject {
     if (file && (await this.folder.exists(join(s.folder, file)))) {
       const main = join(s.folder, file);
       const stem = main.replace(/\.[^./]+$/, '');
-      const companions = kind === 'figure' && stem !== main ? [`${stem}.cdxml`, `${stem}.emf`].filter((x) => x !== main) : [];
+      // (every vector copy addTextFigure keeps beside the picture: TEXT_FIGURE_VECTORS)
+      // (one another figure of the section shows as its own file, in a project made elsewhere, stays)
+      const others = new Set(Object.entries(figs).filter(([k, v]) => k !== id && isObj(v)).map(([, v]) => join(s.folder, str((v as Json).file))));
+      const companions = kind === 'figure' && stem !== main ? TEXT_FIGURE_VECTORS.map((x) => `${stem}.${x}`).filter((x) => x !== main && !others.has(x)) : [];
       const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
       // (an older project's edited copy: its original goes too, with how it was edited, so Restore
-      // brings back both, unless another figure of the section shows that original)
+      // brings back both, unless another figure of the section shows that original; its vector copies, as
+      // the picture's own, stay when another figure shows one of them: outside review of #1295)
       const edit = kind === 'figure' ? pictureEditOf(fig) : null;
       const origPaths: string[] = [];
       if (edit && file !== edit.original) {
         const shared = Object.entries(figs).some(([k, v]) => k !== id && isObj(v) && (str(v.file) === edit.original || (isObj(v[EDIT_KEY]) && str((v[EDIT_KEY] as Json).original) === edit.original)));
         const om = join(s.folder, edit.original);
         const os = om.replace(/\.[^./]+$/, '');
-        if (!shared && nameOf(om) !== nameOf(main) && (await this.folder.exists(om))) origPaths.push(om, ...(os !== om ? [`${os}.cdxml`, `${os}.emf`].filter((x) => x !== om) : []));
+        if (!shared && nameOf(om) !== nameOf(main) && (await this.folder.exists(om))) origPaths.push(om, ...(os !== om ? TEXT_FIGURE_VECTORS.map((x) => `${os}.${x}`).filter((x) => x !== om && !others.has(x)) : []));
       }
       const origHere: string[] = [];
       for (const x of origPaths) if (await this.folder.exists(x)) origHere.push(x);

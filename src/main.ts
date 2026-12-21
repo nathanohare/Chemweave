@@ -115,7 +115,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
-import { pathKey, samePath } from './io/same-path';
+import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
@@ -6517,7 +6517,9 @@ const webUpdates = new WebUpdates({
   anyDirty: () => ws.anyDirty || siWebDirty(),
   recoveryOn: () => keepPrefs.recoveryMinutes > 0,
   // (an SI project held in memory has no recovery copy yet: its unsaved changes keep the "Leave site?" question)
-  keepForReload: async () => !siWebDirty() && keeper.keepForReload(),
+  // (the other tabs are copied all the same, so they are offered when the page is back)
+  keepForReload: async () => (await keeper.keepForReload()) && !siWebDirty(),
+  uncopyable: () => siWebDirty(),
   reloading: () => { webReloading = true; },
 });
 /** File > AutoSave shows whether the tab showing saves itself. */
@@ -13130,16 +13132,17 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
 
 /** Bumped whenever an SI project changes (by its folder; `siAllVersion` for all of them), so what was compiled is made again: only that project's. */
 let siAllVersion = 0;
-const siVersions = new Map<string, number>();
+// (each kept by the project's path as samePath compares paths, so a second spelling of it finds the same entry)
+const siVersions = new PathMap<number>();
 const siVersionOf = (path: string): string => `${siAllVersion}.${siVersions.get(path) ?? 0}`;
 const siBump = (path: string | null): void => {
   if (path === null) { siAllVersion++; return; }
   siVersions.set(path, (siVersions.get(path) ?? 0) + 1);
-  for (const key of siCompiled.keys()) if (key !== path && samePath(key, path)) siCompiled.delete(key);
+  siCompiled.delete(path);
 };
-const siCompiled = new Map<string, { version: string; view: Promise<SiView | null> }>();
+const siCompiled = new PathMap<{ version: string; view: Promise<SiView | null> }>();
 /** SI projects linked documents read that aren't open in a tab (read-only), by folder. */
-const siLinked = new Map<string, SiProjectT>();
+const siLinked = new PathMap<SiProjectT>();
 let siChangeTimer = 0;
 /** The projects changed since the documents last followed (null: every project), so none is missed (review F331). */
 const siChangedPaths = new Set<string | null>();
@@ -13157,7 +13160,7 @@ function siChanged(path: string | null): void {
 }
 
 /** Linked projects being read now (by path), so the pictures and the compile asking at once read it once. */
-const siReading = new Map<string, Promise<SiProjectT | null>>();
+const siReading = new PathMap<Promise<SiProjectT | null>>();
 function siProjectAt(path: string): Promise<SiProjectT | null> {
   const going = siReading.get(path);
   if (going) return going;
@@ -13205,7 +13208,7 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
 }
 
 /** The copies linked project files were read from (by file), and the file as it was then. */
-const siLinkedCopies = new Map<string, { w: SiWorkingT; stamp: FileStamp }>();
+const siLinkedCopies = new PathMap<{ w: SiWorkingT; stamp: FileStamp }>();
 /** A linked project file's copy is no longer needed. */
 function dropLinkedCopy(path: string, keep?: SiWorkingT): void {
   const c = siLinkedCopies.get(path);
@@ -13236,7 +13239,7 @@ function siSignature(p: SiProjectT): Promise<string> {
  * SI); else (the window came to the front) only what was read is compared, and nothing is
  * compiled again unless it differs. True when the linked documents should follow.
  */
-const siRereading = new Map<string, Promise<boolean>>();
+const siRereading = new PathMap<Promise<boolean>>();
 function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
   if (ws.tabs.some((t) => !!t.si && samePath(t.si.key, path)) || !siLinked.has(path)) return Promise.resolve(false);
   const going = siRereading.get(path);
@@ -13267,7 +13270,7 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
 
 // the window came to the front, or a Document linked to an SI came up in its tab: the SI, which
 // Chem SI Assistant may have open, may have changed (read again at most every 15 s)
-const siFocusAt = new Map<string, number>();
+const siFocusAt = new PathMap<number>();
 function checkLinkedSi(): void {
   const path = ws.active.document?.t.siLink?.path;
   // (each SI on its own: a Document linked to another SI is checked however lately this one was)

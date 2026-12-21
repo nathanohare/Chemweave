@@ -251,6 +251,8 @@ export class SiSchemePage {
         mentionable: () => this.host.mentionable(),
         refused: (m) => this.host.flash(m),
         picture: (ref) => this.inlinePics.get(ref.slice(STRUCT.length)) ?? null,
+        // (a structure of this scheme's own: one copied from another scheme lives in that one's folder)
+        hasStructure: (ref) => Object.hasOwn(E.editorData(this.k).inline, ref.slice(STRUCT.length)),
         changed: (t) => void this.act('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), false, true).then((ok) => { if (!ok) rb.unsaved(); }),
       }, true, which === 'top' ? 'Conditions above' : 'Conditions below');
       rb.el.classList.add('si-scheme-cond', `si-cond-${which}`);

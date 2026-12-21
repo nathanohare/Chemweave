@@ -336,16 +336,17 @@ const TOOLS: Tool[] = [
         compound: { type: 'string', description: 'The compound (printed ID or internal id), for one report or for every report in "reports" that names none.' },
         nucleus: { type: 'string', description: 'For one report: its nucleus, such as "1H" or "13C".' },
         text: { type: 'string', description: 'For one report: its text.' },
+        id: { type: 'string', description: 'For one report: the id of the report to fill or replace ("r-3a4b5c6d", as app_read_si lists it), when the compound has more than one of that nucleus.' },
         reports: {
-          type: 'array', minItems: 1, description: 'Several reports: each {"compound", "nucleus", "text"} ("compound" may be left out when given above).',
-          items: { type: 'object', properties: { compound: { type: 'string' }, nucleus: { type: 'string' }, text: { type: 'string' } }, required: ['text'] },
+          type: 'array', minItems: 1, description: 'Several reports: each {"compound", "nucleus", "text", "id"} ("compound" may be left out when given above; "id" only to fill or replace that report).',
+          items: { type: 'object', properties: { compound: { type: 'string' }, nucleus: { type: 'string' }, text: { type: 'string' }, id: { type: 'string' } }, required: ['text'] },
         },
-        replace: { type: 'boolean', description: 'Replace a report of that nucleus that has text, instead of adding another (default false). Only when the chemist agreed.' },
+        replace: { type: 'boolean', description: 'Replace a report of that nucleus that has text, instead of adding another (default false). Only when the chemist agreed. With two or more of that nucleus, give the "id" of the one to replace.' },
       },
     },
     async run(args) {
-      const { compound, nucleus, text, reports } = args;
-      const got = await app({ op: 'si-add-nmr', ...tabArg(args), compound, nucleus, text, reports, replace: args.replace === true });
+      const { compound, nucleus, text, reports, id } = args;
+      const got = await app({ op: 'si-add-nmr', ...tabArg(args), compound, nucleus, text, reports, ...(id !== undefined ? { id } : {}), replace: args.replace === true });
       return String(got.done ?? 'Done.');
     },
   },

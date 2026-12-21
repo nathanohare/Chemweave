@@ -393,6 +393,8 @@ export interface SpectrumWindowHost {
   checkData?(): void;
   /** The window's quality setting was changed (the panel's list follows the rows that quality gives). */
   qualityChanged?(): void;
+  /** The window's spectrometer frequency was changed (the panel's Peak Report follows it); optional. */
+  mhzChanged?(): void;
   /** Opens Settings ▸ NMR Prediction; optional. */
   openSettings?(): void;
 }
@@ -489,7 +491,7 @@ export class SpectrumWindow {
       hd.addEventListener('pointerup', up);
       hd.addEventListener('pointercancel', up);
     });
-    el.querySelector('.nmr-spec-mhz')!.addEventListener('change', (e) => { this.sf = Number((e.target as HTMLSelectElement).value); this.refresh(); });
+    el.querySelector('.nmr-spec-mhz')!.addEventListener('change', (e) => { this.sf = Number((e.target as HTMLSelectElement).value); this.refresh(); host.mhzChanged?.(); });
     el.querySelector('.nmr-spec-quality')!.addEventListener('change', (e) => { this.quality = (e.target as HTMLSelectElement).value as NmrQuality; this.refresh(); host.qualityChanged?.(); });
     el.querySelector('.nmr-spec-solvent')?.addEventListener('change', (e) => sol?.set((e.target as HTMLSelectElement).value));
     el.querySelector('.nmr-spec-check')?.addEventListener('click', () => host.checkData?.());
