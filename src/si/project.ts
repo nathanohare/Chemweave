@@ -25,7 +25,7 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
-import { squareUp } from './tables';
+import { squareUp, tableFile, tablePath } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1197,7 +1197,7 @@ export class SiProject {
         const t = tables.get(c.id)!;
         const next = { ...t, [CAPTION_KEY]: c.caption };
         copyFloats(t, next);
-        const path = join(s.folder, 'tables', `${c.id}.json`);
+        const path = await tableFile(this.folder, s.folder, c.id);
         await this.writeJson(path, next);
         restore.push(() => this.writeJson(path, t));
       }
@@ -1228,7 +1228,7 @@ export class SiProject {
         const t = await this.readTable(s, id);
         if (!t) throw new SiProjectError('This table is no longer in the project.');
         t[CAPTION_KEY] = caption;
-        await this.writeJson(join(s.folder, 'tables', `${id}.json`), t);
+        await this.writeJson(await tableFile(this.folder, s.folder, id), t);
       });
     }
     await this.setFigureEntry(s, id, (entry) => {
@@ -1240,12 +1240,12 @@ export class SiProject {
 
   /** A table of a Custom section's text (tables/t-….json), null when it is missing or can't be read. */
   async readTable(s: SiSection, id: string): Promise<Json | null> {
-    const got = await this.readJson(join(s.folder, 'tables', `${id}.json`));
+    const got = await this.readJson(await tableFile(this.folder, s.folder, id));
     return got.ok && got.data && typeof got.data === 'object' && !Array.isArray(got.data) ? (got.data as Json) : null;
   }
   async writeTable(s: SiSection, table: Json): Promise<void> {
     this.checkWritable();
-    await this.writeJson(join(s.folder, 'tables', `${String(table.id)}.json`), table);
+    await this.writeJson(await tableFile(this.folder, s.folder, String(table.id)), table);
   }
 
   /**
@@ -1277,7 +1277,7 @@ export class SiProject {
       else delete next[CAPTION_KEY];
       // (a copy as written: the editor's cells can change while the file is written)
       const written = cloneJson(next);
-      await this.writeJson(join(s.folder, 'tables', `${id}.json`), next);
+      await this.writeJson(await tableFile(this.folder, s.folder, id), next);
       return written;
     });
   }
@@ -1442,7 +1442,7 @@ export class SiProject {
     this.checkWritable();
     const id = str(table.id) || newId('t');
     const folder = owner === 'general' ? 'front' : owner.folder;
-    await this.writeJson(join(folder, 'tables', `${safeFilename(id)}.json`), { ...table, id });
+    await this.writeJson(tablePath(folder, id), { ...table, id });
     return id;
   }
 
@@ -1598,9 +1598,9 @@ export class SiProject {
     const fig = kind === 'figure' && Object.hasOwn(figs, id) && isObj(figs[id]) ? (figs[id] as Json) : {};
     // (the caption the figure or table keeps, else an older project's, on its line)
     const caption = storedCaption(kind === 'figure' ? fig : await this.readTable(s, id)) ?? captionFromLine(line);
-    const file = kind === 'figure' ? str(fig.file) : `tables/${safeFilename(id)}.json`;
-    if (file && (await this.folder.exists(join(s.folder, file)))) {
-      const main = join(s.folder, file);
+    const file = kind === 'figure' ? str(fig.file) : (await tableFile(this.folder, s.folder, id)).slice(s.folder.length + 1);
+    const main = join(s.folder, file);
+    if (file && (await this.folder.exists(main))) {
       const stem = main.replace(/\.[^./]+$/, '');
       // (every vector copy addTextFigure keeps beside the picture: TEXT_FIGURE_VECTORS)
       // (one another figure of the section shows as its own file, in a project made elsewhere, stays)

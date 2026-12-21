@@ -48,6 +48,7 @@ import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlo
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile, rekeyPreviewFormats, type PreviewFormat } from './preview-format';
+import { ownValue, tableFile } from './tables';
 import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, type CellWidthRange } from './table-format';
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
@@ -410,9 +411,9 @@ class Compiler {
       for (let index = 0; index < objs.length; index++) {
         const o = objs[index];
         if (o.kind === 'table') {
-          const t = dict(await this.readJson(joinPath(owner.folder, 'tables', `${o.id}.json`)));
+          const t = dict(await this.readJson(await tableFile(this.p.folder, owner.folder, o.id)));
           this.labels.add('table', o.id, owner.key, index, str(t.label));
-        } else this.labels.add('figure', o.id, owner.key, index, str(dict(owner.figures[o.id]).label));
+        } else this.labels.add('figure', o.id, owner.key, index, str(dict(ownValue(owner.figures, o.id)).label));
       }
     };
     await ownerObjects(await this.owner('general'));
@@ -677,7 +678,7 @@ class Compiler {
     let file = '', widthCm = 0;
     let edit: PictureEdit | null = null;
     if (p.figure && owner) {
-      const entry = dict(owner.figures[p.figure]);
+      const entry = dict(ownValue(owner.figures, p.figure));
       file = str(entry.file);
       edit = shownEdit(entry);
       widthCm = Number(entry.width ?? entry.width_cm ?? 0) || 0;
@@ -802,7 +803,7 @@ class Compiler {
   }
 
   private async table(owner: Owner | null, id: string, label: string, caption: Run[], where: string, align?: Justify): Promise<void> {
-    const data = owner ? dict(await this.readJson(joinPath(owner.folder, 'tables', `${id}.json`))) : {};
+    const data = owner ? dict(await this.readJson(await tableFile(this.p.folder, owner.folder, id))) : {};
     const rows = list(data.rows).filter(Array.isArray) as unknown[][];
     const nCols = Math.max(0, ...rows.map((r) => r.length));
     if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (tables/${id}.json); omitted.`); return; }

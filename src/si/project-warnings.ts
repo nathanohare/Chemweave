@@ -10,10 +10,10 @@
 
 import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
-import { safeFilename } from './ids';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
-import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
+import { computeLabels, textObjects, type SiLabels } from './labels';
+import { ownValue, tableFile } from './tables';
 import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
 import { crystalPartialNote } from '../design/xray';
@@ -67,7 +67,7 @@ async function tableTexts(p: SiProject, owner: string, folder: string, body: str
   const out: TextPlace[] = [];
   for (const para of parseMarkup(body)) {
     if (!para.table) continue;
-    const t = await readJson(p, tablePath(folder, para.table));
+    const t = await readJson(p, await tableFile(p.folder, folder, para.table));
     if (!isObj(t)) continue;
     const cells = tableBody(t);
     if (cells) out.push({ kind: 'table', owner, where: `${where} ▸ table`, text: cells });
@@ -174,11 +174,11 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
     for (const obj of textObjects(body)) {
       if (obj.kind === 'figure') {
         figures ??= await p.ownerFigures(o.section ?? 'general');
-        const file = text(dict(figures[obj.id]).file);
+        const file = text(dict(ownValue(figures, obj.id)).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
           out.push(pw('object', `${o.name}: a figure's picture is missing, so the figure is omitted from the SI. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
         }
-      } else if (obj.kind === 'table' && !(await p.folder.exists(join(o.folder, 'tables', `${safeFilename(obj.id)}.json`)))) {
+      } else if (obj.kind === 'table' && !(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {
         out.push(pw('object', `${o.name}: a table's file is missing, so the table is omitted from the SI. Restore it from the Trash if it was removed.`, place));
       }
     }
@@ -209,9 +209,9 @@ async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
       let figures: Json | null = null;
       for (const obj of textObjects(body)) {
         if (obj.kind === 'image') placed.get('figure')!.add(obj.id);
-        else if (obj.kind === 'figure') placed.get('figure')!.add(text(dict((figures ??= await p.ownerFigures(section ?? 'general'))[obj.id]).file));
+        else if (obj.kind === 'figure') placed.get('figure')!.add(text(dict(ownValue((figures ??= await p.ownerFigures(section ?? 'general')), obj.id)).file));
         else {
-          const t = dict(await readJson(p, tablePath(folder, obj.id)));
+          const t = dict(await readJson(p, await tableFile(p.folder, folder, obj.id)));
           for (const row of Array.isArray(t.rows) ? t.rows : []) for (const cell of Array.isArray(row) ? row : []) placed.get('table')!.add(text(dict(cell).image));
         }
       }

@@ -6,6 +6,8 @@
 // top-left cell. Whatever else a cell or table holds is kept as it is. Nothing here is user
 // interface, so it is tested directly (tests/si-tables.test.ts).
 
+import type { SiFolder } from './folder';
+import { safeFilename } from './ids';
 import type { Json } from './project';
 import type { Paragraph, Run } from './markup';
 import { writeMarkup } from './markup';
@@ -32,7 +34,24 @@ export interface Span { r: number; c: number; rows: number; cols: number }
 /** Is a value read from a file an object (not a list)? */
 export const isJsonObject = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const dict = (v: unknown): Json => (isJsonObject(v) ? v : {});
+/** What `o` itself holds under an id from a text (undefined for "__proto__" or "constructor", which every object has). */
+export const ownValue = (o: Json, id: string): unknown => (Object.hasOwn(o, id) ? o[id] : undefined);
 const num = (v: unknown, d: number): number => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 ? n : d; };
+
+/** Where a new table's file goes, from the project folder (an owner's tables/<id>.json, its name one every system can make). */
+export const tablePath = (ownerFolder: string, id: string): string => [ownerFolder, 'tables', `${safeFilename(id)}.json`].filter(Boolean).join('/');
+
+/**
+ * Where a table's file is: every reader and writer of one asks here. An id typed by hand that is
+ * no file name (CON, CLOCK$) is kept under a changed one (con_.json), but one made elsewhere, or
+ * by an earlier version, may be under the id itself: that file is still the table's own, unless
+ * one was since made under the changed name.
+ */
+export async function tableFile(folder: Pick<SiFolder, 'exists'>, ownerFolder: string, id: string): Promise<string> {
+  const now = tablePath(ownerFolder, id);
+  const old = [ownerFolder, 'tables', `${id}.json`].filter(Boolean).join('/');
+  return old !== now && !(await folder.exists(now)) && (await folder.exists(old)) ? old : now;
+}
 
 /** A new table: `rows` × `cols` empty cells, the first row its header, every column centred. */
 export function newTable(id: string, rows = 3, cols = 3): Json {

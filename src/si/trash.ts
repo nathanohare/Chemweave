@@ -14,6 +14,7 @@
 
 import { parsePyJson, dumpPyJson } from './pyjson';
 import { newId, safeFilename } from './ids';
+import { tableFile } from './tables';
 import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
 import { isAppFile } from './folder';
 import { editorData, findStep, START, syncChildren } from './scheme-edit';
@@ -406,7 +407,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const lines = text.split('\n');
   const mark = (x: string): string => `!${kind}{${x}}`;
   const inText = !!id && lines.some((l) => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; });
-  const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(join(s.folder, 'tables', `${safeFilename(id)}.json`)));
+  const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
   const refill = inText && !hasFile;
   if (!refill && (!id || used.has(id))) id = newId(kind === 'figure' ? 'f' : 't');
   const restored = [item];
