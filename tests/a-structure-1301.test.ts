@@ -101,6 +101,7 @@ describe('a ring carbon with a label and a charge', () => {
       const got = selectedGroup(doc, ids);
       expect('smiles' in got ? canonical(got.smiles.replace(/\*/g, '')) : got.error, JSON.stringify(c)).toBe(want);
     }
+    // (methylcyclopentadienide, no source needed: the ring drawn here, with a methyl for one H)
     const { doc, ids } = circled(5, { 0: { label: 'CMe', charge: -1 } });
     const got = selectedGroup(doc, ids);
     expect('smiles' in got ? canonical(got.smiles) : got.error).toBe(canonical('C[c-]1cccc1'));
@@ -323,6 +324,7 @@ describe('a charged group with deuterium', () => {
       atoms: [{ z: 6, charge: 0 }, { z: 7, charge: 1 }, ...mass.map((m) => ({ z: 1, charge: 0, ...(m ? { mass: m } : {}) }))],
       bonds: [{ a: 0, b: 1, order: 1 }, ...mass.map((_, i) => ({ a: 1, b: 2 + i, order: 1 }))],
     });
+    // (no source needed: the group built above, an N⁺ with its three deuteriums written out)
     expect(canonical(chargedGroupSmiles(mol([2, 2, 2]), 1, 0)!)).toBe(canonical('[2H][N+]([2H])[2H]'));
     expect(canonical(chargedGroupSmiles(mol([2, undefined, undefined]), 1, 0)!)).toBe(canonical('[2H][NH2+]'));
     expect(chargedGroupSmiles(mol([undefined, undefined, undefined]), 1, 0)).toBe('[NH3+]');
