@@ -585,7 +585,8 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   /** `n` characters from `p` on, of one or two bytes, as far as the record goes. */
   const codesAt = (p: number, n: number, wide: boolean): number[] => {
     const codes: number[] = [];
-    for (let i = 0; i < n && p + (wide ? 2 : 1) <= recEnd; i++, p += wide ? 2 : 1) codes.push(wide ? dv.getUint16(p, true) : bytes[p]);
+    const step = wide ? 2 : 1, most = Math.min(n, Math.floor((recEnd - p) / step));
+    for (let i = 0; i < most; i++) codes.push(wide ? dv.getUint16(p + i * step, true) : bytes[p + i]);
     return codes;
   };
   /** The text an EmrText object at `at` describes ([MS-EMF] 2.2.5), its string and advances counted from the start of the record at `o`. How many characters it read. */
