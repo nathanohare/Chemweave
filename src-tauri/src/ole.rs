@@ -87,26 +87,52 @@ pub fn ole_close(id: u32) -> Result<(), String> {
 /// file keeps its name.
 #[tauri::command]
 pub fn ole_object_folder() -> Result<String, String> {
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = objects_parent().join(format!("{stamp:x}"));
-    private_dir(&dir).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
+    let dir = object_folder_in(&std::env::temp_dir(), &objects_name()).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
     Ok(dir.to_string_lossy().into_owned())
 }
 
-/// The folder the objects' folders are made in. On Linux and other Unix systems the temporary
-/// folder is shared by every user, so it is named for this user ("Chemweave objects 1000"): one
-/// made by another user, first or on purpose, never stops this one's objects from opening.
-fn objects_parent() -> std::path::PathBuf {
+/// The name of the folder the objects' folders are made in. On Linux and other Unix systems the
+/// temporary folder is shared by every user, so each user has their own ("Chemweave objects 1000").
+fn objects_name() -> String {
     #[cfg(unix)]
     {
         // (SAFETY: getuid has no preconditions and cannot fail)
         let me = unsafe { libc::getuid() };
-        std::env::temp_dir().join(format!("Chemweave objects {me}"))
+        format!("Chemweave objects {me}")
     }
     #[cfg(not(unix))]
     {
-        std::env::temp_dir().join("Chemweave objects")
+        "Chemweave objects".into()
     }
+}
+
+/// A new folder for one object in the folder `name` of the temporary folder `temp`. That name is the
+/// same every time, so something else can be there already (a folder of another user's, a link, a
+/// file): private_dir refuses it, and the object goes in a new folder with a random name instead,
+/// just as private. A random name that is taken is refused too, and another one tried.
+fn object_folder_in(temp: &std::path::Path, name: &str) -> std::io::Result<std::path::PathBuf> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = temp.join(name).join(format!("{stamp:x}"));
+    let mut failed = match private_dir(&dir) {
+        Ok(()) => return Ok(dir),
+        Err(e) => e,
+    };
+    for _ in 0..4 {
+        // (made in `temp` itself, never through a folder found there)
+        let dir = temp.join(format!("{name} {:016x}{:016x}", random_part(), random_part()));
+        match new_private_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
+}
+
+/// A number no other program can guess: the standard library seeds each thread's hash keys from the
+/// system's random numbers (and moves on one for each new set of keys).
+fn random_part() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish()
 }
 
 /// A new folder that only this user can open: on Linux the system's temporary folder is shared by
@@ -116,13 +142,13 @@ fn objects_parent() -> std::path::PathBuf {
 /// the object's own folder must not be there already. Windows and macOS give each user a temporary
 /// folder of their own.
 fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    let mut b = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        b.mode(0o700);
-    }
     if let Some(parent) = dir.parent() {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
         b.recursive(true);
         b.create(parent)?;
         #[cfg(unix)]
@@ -136,9 +162,20 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
             }
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         }
-        b.recursive(false);
     }
-    // (fails if something is there already, so a folder or link made beforehand is never used)
+    new_private_dir(dir)
+}
+
+/// Make one folder, only this user's to open, in a folder that is there. It fails if something is
+/// there already, so a folder or link made beforehand is never used.
+fn new_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
     b.create(dir)?;
     #[cfg(unix)]
     {
@@ -169,6 +206,87 @@ mod private_dir_tests {
         let parent = std::path::Path::new(&d).parent().unwrap();
         assert_eq!(parent.file_name().unwrap().to_string_lossy(), format!("Chemweave objects {me}"));
         let _ = std::fs::remove_dir(&d);
+    }
+
+    /// An empty folder standing in for the shared temporary folder.
+    fn shared(name: &str) -> std::path::PathBuf {
+        let base = std::env::temp_dir().join(format!("chemweave-objects-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[test]
+    fn an_object_still_opens_when_its_usual_folder_is_taken() {
+        use std::os::unix::fs::MetadataExt;
+        let base = shared("taken");
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        // what can be at that name: a link to a folder, a link to nothing, a file, and another
+        // user's folder (which only root can make here, so elsewhere that part is skipped)
+        std::os::unix::fs::symlink(&elsewhere, base.join("link")).unwrap();
+        std::os::unix::fs::symlink(base.join("nothing"), base.join("dangling")).unwrap();
+        std::fs::write(base.join("file"), b"x").unwrap();
+        let mut names = vec!["link", "dangling", "file"];
+        let theirs = base.join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        if std::os::unix::fs::chown(&theirs, Some(12345), None).is_ok() {
+            names.push("theirs");
+        }
+        // (SAFETY: getuid has no preconditions and cannot fail)
+        let me = unsafe { libc::getuid() };
+        for name in names {
+            let a = super::object_folder_in(&base, name).unwrap();
+            let b = super::object_folder_in(&base, name).unwrap();
+            assert_ne!(a, b, "{name}");
+            for d in [&a, &b] {
+                // a real folder of this user's, straight in the temporary folder and closed to the others
+                assert_eq!(d.parent().unwrap(), base, "{name}");
+                assert!(!d.starts_with(base.join(name)), "{name}");
+                let m = std::fs::symlink_metadata(d).unwrap();
+                assert!(m.file_type().is_dir(), "{name}");
+                assert_eq!(m.uid(), me, "{name}");
+                assert_eq!(m.permissions().mode() & 0o777, 0o700, "{name}");
+            }
+        }
+        // nothing was put in what was there
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0);
+        assert!(!base.join("nothing").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_usual_folder_is_used_when_it_is_this_users() {
+        let base = shared("own");
+        let usual = base.join("usual");
+        std::fs::create_dir(&usual).unwrap();
+        std::fs::set_permissions(&usual, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let d = super::object_folder_in(&base, "usual").unwrap();
+        assert_eq!(d.parent().unwrap(), usual);
+        // (a looser mode from an earlier version is put right)
+        assert_eq!(std::fs::metadata(&usual).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_made_anywhere_is_an_error() {
+        let base = shared("none");
+        std::fs::write(base.join("not a folder"), b"x").unwrap();
+        assert!(super::object_folder_in(&base.join("not a folder"), "usual").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_new_folder_never_takes_over_what_is_there() {
+        let base = shared("new");
+        let real = base.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, base.join("link")).unwrap();
+        for name in ["real", "link"] {
+            assert!(super::new_private_dir(&base.join(name)).is_err(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
