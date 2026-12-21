@@ -1,12 +1,10 @@
 Fixed: Canvas: Align and Distribute now move a structure and the ID label or descriptors linked to it as one object, so the label stays in its place and structures end up evenly spaced. Arrange in a Row, Column or Grid does the same for linked captions and descriptors.
 Fixed: Canvas: when a structure is cut in two, its formula and masses now stay with the larger piece, as its ID label does, instead of going to whichever piece was drawn first.
-Fixed: Canvas: dragging with a Ring tool from an atom that already has three bonds, or with Alt held, now attaches the ring by a new bond in the direction dragged, as a click there does, and the preview shows it. A ring drawn there with the Sketch tool does the same, so no carbon ends up with five bonds.
+Fixed: Canvas: dragging with a Ring tool from an atom that already has three bonds, or with Alt held, now attaches the ring by a new bond in the direction dragged, as a click there does, and the preview shows it. No carbon ends up with five bonds.
 Fixed: Canvas: Scale now resizes a table's columns and rows with it, and every structure in the table stays in its own cell.
 Fixed: Canvas: after an energy diagram, orbital diagram, TLC plate, gel or torsion chart is scaled, its levels, spots and lanes are again found and dragged where they are drawn, and it no longer jumps when it is next changed. The same holds for plates and torsion charts on slides whose size is changed.
 Fixed: Canvas: labeling an attachment point, with a key or in the label box, now turns it into the atom or group you typed. Before, it went on looking like an attachment point but was exported as the new atom.
 Fixed: Canvas: changing an atom to another element clears the mass number of the old one, so a carbon-13 made nitrogen is plain nitrogen.
-Fixed: Canvas: Sketch tool: a stroke drawn along a bond that runs past its far end now counts as drawn along the bond (one order higher) instead of making a double or triple bond single.
-Fixed: Canvas: Sketch tool: a handwritten letter is no longer read while its next stroke is still being drawn, so a slowly written H is not read in two pieces.
 Fixed: Canvas: an ID label dragged far from its structure stays linked to that structure when the file is saved and opened again, even next to another structure.
 Fixed: Canvas: a linked label moved in ChemDraw now stays where it was put, instead of jumping back at the next change here.
 Fixed: Canvas: deleting or unlinking an ID label now closes the gap it leaves above the formula and masses under it.

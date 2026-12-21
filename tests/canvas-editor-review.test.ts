@@ -329,28 +329,6 @@ describe('labeling an atom that was something else', () => {
   });
 });
 
-describe('the Sketch tool', () => {
-  it('holds a letter from the moment the pen goes down for its next stroke', () => {
-    const { doc, ed } = editor();
-    let id = 0;
-    doc.edit('Build', () => { id = doc.addAtom(200, 200, 6).id; });
-    ed.tool = { kind: 'sketch' };
-    const o = ed.r.overlay;
-    o.setPointerCapture = () => {};
-    // (the first stroke of a letter, waiting for the next)
-    ed.sketcher.pending.push([{ x: 200, y: 197 }, { x: 200, y: 203 }]);
-    ed.sketcher.wait();
-    expect(ed.sketcher.timer).not.toBeNull();
-    ed.onDown(new MouseEvent('pointerdown', { button: 0, clientX: 10, clientY: 10 }));
-    expect(ed.drag.mode).toBe('sketch');
-    expect(ed.sketcher.timer).toBeNull();
-    ed.abandonPress();
-    expect(ed.sketcher.timer).not.toBeNull();
-    ed.sketcher.clear();
-    expect(doc.atoms.has(id)).toBe(true);
-  });
-});
-
 describe('text opened and closed with nothing typed', () => {
   // (as the PowerPoint reader makes runs: the text first, and one style split over two runs)
   const runs = () => [{ text: 'Ben', bold: true }, { text: 'zene', bold: true }, { text: ' ring' }] as any[];

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import type { Vec } from '../src/geom';
 import { classify, readSymbol, Sketcher, type SketchHost } from '../src/editor/sketch';
@@ -165,64 +165,5 @@ describe('sketching chemistry', () => {
     sk.stroke(segs(zz));
     expect(atoms.every((id) => doc.atoms.has(id))).toBe(true);
     expect(bonds.every((id) => doc.bonds.has(id))).toBe(true);
-  });
-});
-
-describe('sketching from atoms with bonds', () => {
-  // isobutane's middle carbon (PubChem CID 6360) has three bonds: one more is all it takes
-  it('hangs a ring drawn from an atom with three bonds on a new bond', () => {
-    const doc = new Doc(), L = doc.style.bondLength;
-    let mid = 0;
-    doc.edit('Build', () => {
-      const c = doc.addAtom(0, 0, 6);
-      mid = c.id;
-      for (const deg of [180, 240, 300]) doc.addBond(c.id, doc.addAtom(L * Math.cos(deg * Math.PI / 180), L * Math.sin(deg * Math.PI / 180), 6).id, 1);
-    });
-    const { h } = host(doc);
-    new Sketcher(h).stroke(polygon({ x: 0, y: L * 1.05 }, L, 6));
-    expect(doc.degree(mid)).toBe(4);
-    expect(doc.atoms.size).toBe(10);
-  });
-
-  it('takes a stroke along a bond that ends past the far atom as one along the bond, not a plain bond over it', () => {
-    for (const [order, display, to] of [[2, 'solid', 3], [1, 'wedge', 2], [3, 'solid', 3]] as const) {
-      const doc = new Doc(), L = doc.style.bondLength;
-      let id = 0;
-      doc.edit('Build', () => { id = doc.addBond(doc.addAtom(0, 0, 6).id, doc.addAtom(L, 0, 6).id, order, display).id; });
-      const { h } = host(doc);
-      new Sketcher(h).stroke(segs([{ x: 0, y: 0 }, { x: 1.5 * L, y: 0 }]));
-      expect(doc.atoms.size).toBe(2);
-      expect(doc.bonds.get(id)!.order).toBe(to);
-    }
-  });
-});
-
-describe('a letter written in several strokes', () => {
-  it('waits while the next stroke is being drawn, however long that takes', () => {
-    vi.useFakeTimers();
-    try {
-      const doc = new Doc(), L = doc.style.bondLength;
-      let id = 0;
-      doc.edit('Build', () => { id = doc.addAtom(0, 0, 6).id; });
-      const { h, said } = host(doc);
-      const s = new Sketcher(h), size = 0.5 * L;
-      const at = (...p: [number, number][]) => segs(p.map(([x, y]) => ({ x: (x - 0.5) * size, y: (y - 0.5) * size })), 6);
-      for (const stroke of [at([0.1, 0], [0.1, 1]), at([0.9, 0], [0.9, 1]), at([0.1, 0.5], [0.9, 0.5])]) {
-        vi.advanceTimersByTime(400);
-        s.hold();
-        vi.advanceTimersByTime(400);
-        s.stroke(stroke);
-      }
-      vi.advanceTimersByTime(1000);
-      expect(said).toEqual([]);
-      expect(doc.atoms.get(id)!.z).toBe(1);
-      expect(doc.atoms.get(id)!.charge).toBe(0);
-      // a press that draws nothing starts the pause again
-      s.stroke(at([0.1, 0], [0.1, 1]));
-      s.hold();
-      s.release();
-      vi.advanceTimersByTime(1000);
-      expect(s.pending).toEqual([]);
-    } finally { vi.useRealTimers(); }
   });
 });
