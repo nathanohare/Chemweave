@@ -4,5 +4,5 @@ Fixed: SI Project: the ID table of a project open read-only can no longer be dra
 Fixed: SI Project: saving a figure's label no longer switches the ribbon back to the figure after a table was clicked.
 Fixed: SI Project: choosing another CIF for a crystal structure is one step of Undo, together with its view.
 Fixed: SI Project: Remove Manuscript File no longer says the file is in the Trash when it could not be moved there, and the arrow keys in the Trash window keep the selected item in view.
-Fixed: Import SI: a DOI typed or corrected in the references can be looked up; the References list follows a change of a heading's level; and a section renamed, or a spectrum given to a compound, shows that way on every page of the window.
+Fixed: Import SI: a DOI typed or corrected in the references can be looked up, and one changed during its lookup no longer gets the other paper's details; the References list follows a change of a heading's level; and a section renamed, or a spectrum given to a compound, shows that way on every page of the window.
 Fixed: Import SI: a section renamed while the headings are being worked out again keeps its new name, and the summary counts only the compounds the import made when it says how many have no structure.
