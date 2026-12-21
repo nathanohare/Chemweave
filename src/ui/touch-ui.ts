@@ -66,7 +66,6 @@ export const PAD_KEYS: PadKey[][] = [
     { face: '⬡', title: 'Ring: cyclohexyl on an atom, fused ring on a bond', atom: 'atom cyclohexyl', bond: 'fuse 6' },
     { face: '⬠', title: 'Five-membered ring', atom: 'atom cyclopentyl', bond: 'fuse 5' },
     { face: '⌫', title: 'Clear the atom’s label, or delete the bond', atom: 'atom clear', bond: 'bond delete' },
-    { face: '✎', title: 'Sketch: draw bonds, rings and letters freehand with the pen', cmd: 'tool-sketch', cls: 'pad-sketch' },
     { face: '↶', title: 'Undo', cmd: 'undo' },
     { face: '↷', title: 'Redo', cmd: 'redo' },
   ],
@@ -148,11 +147,6 @@ export function showKeypad(show: boolean): void {
 export function keypadShowing(): boolean {
   const pad = document.querySelector<HTMLElement>('.atom-pad');
   return !!pad && !pad.hidden;
-}
-
-/** The keypad's Sketch key looks pressed while the sketch tool is picked. */
-export function markSketch(on: boolean): void {
-  document.querySelector('.atom-pad .pad-sketch')?.setAttribute('aria-pressed', String(on));
 }
 
 // ------------------------------------------------------------------ long press = right-click

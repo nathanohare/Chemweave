@@ -4,7 +4,6 @@
 
 import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type GuideLine as CanvasGuideLine, type CanvasGuides } from './guides';
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
-import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
 import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
@@ -139,8 +138,6 @@ export type Tool =
   | { kind: 'element' }
   /** Mass fragmentation: a line dragged across bonds (or a click on one) breaks them, and each piece gets its formula and mass. */
   | { kind: 'fragment' }
-  /** Freehand with the pen: lines become bonds, loops rings, letters labels, a scribble erases (sketch.ts). */
-  | { kind: 'sketch' }
   /** Drag a structure to turn it in perspective: as a flat sheet, or (`real`) its true 3-D shape (perspective.ts). */
   | { kind: 'perspective'; real: boolean }
   /** Click a single bond for its Newman projection: the end clicked nearer is in front (newman.ts). */
@@ -173,7 +170,6 @@ export const TOOLS: Record<string, Tool> = {
   eraser: { kind: 'eraser' },
   element: { kind: 'element' },
   fragment: { kind: 'fragment' },
-  sketch: { kind: 'sketch' },
   perspective: { kind: 'perspective', real: false },
   'perspective-3d': { kind: 'perspective', real: true },
   newman: { kind: 'newman' },
@@ -399,7 +395,7 @@ interface Drag {
   ctrl: boolean;
   /** Ctrl+drag: the atoms there were before the copy was made, which stay put (a table or diagram copied over them doesn't take them along). */
   stay?: ReadonlySet<number>;
-  mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'sketch' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot';
+  mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot';
   last: Vec;
   /** A TLC plate's spot pressed (the plate not locked): dragging moves it up or down its lane, changing its Rf. */
   spot?: { frame: number; lane: number; index: number; at: Vec; /** An MO diagram's level instead (its place in the diagram's levels): dragging moves it up or down, a click adds an electron. */ mo?: number; /** A selected Energy Diagram's level: dragging moves its energy up or down on the page. */ energy?: { path: number; col: number; label: string; gAtY: (py: number, step?: number) => number }; /** A selected Energy Diagram's Max ΔG‡ or Overall ΔG double-arrow: dragging moves it along the X-axis. */ energySpan?: { kind: 'barrier' | 'overall' } };
@@ -580,8 +576,6 @@ export class Editor {
   enterFinishesText: (what: 'text' | 'other') => boolean = () => false;
 
   options = {
-    /** The pen sketches whatever tool is picked (View > Window and Colours > Touch Mode > Pen Always Sketches). */
-    penSketch: false,
     /** After 1 or 0 on the atom under the mouse, the highlight stays there (ChemDraw). */
     keepHotspotOnBond: true,
     /** A highlight set by a key stays when the mouse moves into empty space, as in ChemDraw; off, it follows the mouse once it moves. */
@@ -742,23 +736,7 @@ export class Editor {
    */
   painter: { things: (sel: Selection) => void; text: (ed: TextEditing) => void } | null = null;
 
-  /** Reads the pen's strokes as bonds, rings, letters and erasing (the Sketch tool). */
-  readonly sketcher: Sketcher;
-
   constructor(public doc: Doc, public r: Renderer, public host: HTMLElement) {
-    const self = this;
-    this.sketcher = new Sketcher({
-      // the drawing showing now (the editor moves between tabs' drawings)
-      get doc() { return self.doc; },
-      label: (id, text) => { this.runAction(`label ${text}`, { kind: 'atom', id }); },
-      atomKey: (id, act) => { this.atomKey(id, act); },
-      setHot: (id) => { this.lastEdited = id; if (this.doc.atoms.has(id)) this.setKeyHot({ kind: 'atom', id }); },
-      done: () => this.changed(),
-      repaint: () => this.requestOverlay(),
-      say: (msg) => this.say(msg),
-      scale: () => this.r.view.scale,
-      locked: () => this.structuresLocked,
-    });
     const el = r.overlay;
     // tablets: fingers pan and pinch, a long press opens the menu (before the editor's own listeners)
     // (the renderer's view is read each time: zooming, fitting and the Settings shortcut sandbox put a new view object in its place)
@@ -930,8 +908,6 @@ export class Editor {
     if (!t) return;
     // (choosing a tool ends Link Steps in Order, setting nothing)
     if (this.linking) this.stopLinking(false);
-    // letters still being written are read before the tool changes
-    if (t.kind !== 'sketch') this.sketcher.flush();
     this.tool = t;
     this.toolName = name;
     // (a curved arrow half drawn through points is dropped)
@@ -1551,13 +1527,6 @@ export class Editor {
       return;
     }
     this.closeCaption();
-    // the Sketch tool (or the pen, when it always sketches): ink, read when the pen lifts
-    if (e.button === 0 && !this.painter && (this.tool.kind === 'sketch' || this.options.penSketch && e.pointerType === 'pen')) {
-      this.r.overlay.setPointerCapture(e.pointerId);
-      const p = this.wallPoint(this.docPoint(e)), rect = this.r.overlay.getBoundingClientRect();
-      this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'sketch', last: p, path: [p] };
-      return;
-    }
     // the Freeform pen: each press puts the next point down (drag out from it to curve through it)
     if (e.button === 0 && !this.painter && this.tool.kind === 'pen') {
       this.r.overlay.setPointerCapture(e.pointerId);
@@ -1724,14 +1693,6 @@ export class Editor {
       const rect = this.r.overlay.getBoundingClientRect();
       if (Math.hypot(e.clientX - rect.left - d.startScreen.x, e.clientY - rect.top - d.startScreen.y) > 3) d.moved = true;
       d.last = this.wallPoint(this.docPoint(e));
-      this.requestOverlay(e.timeStamp);
-      return;
-    }
-    if (d.mode === 'sketch') {
-      // every point the pen reported, for smooth ink
-      for (const c of e.getCoalescedEvents?.() ?? [e]) d.path!.push(this.wallPoint(this.docPoint(c)));
-      d.moved = true;
-      d.last = d.path![d.path!.length - 1];
       this.requestOverlay(e.timeStamp);
       return;
     }
@@ -2010,7 +1971,6 @@ export class Editor {
       case 'template':
       case 'fragment':
         return 'draw';
-      case 'sketch':
       case 'pen':
       case 'newman':
         return 'none';
@@ -2064,15 +2024,6 @@ export class Editor {
     const p = this.wallPoint(this.docPoint(e));
     if (d.mode === 'pen') {
       if (e.type !== 'pointercancel') this.penPress(d.start, d.moved ? sub(d.last, d.start) : null);
-      this.requestOverlay(e.timeStamp);
-      return;
-    }
-    if (d.mode === 'sketch') {
-      // a stroke we cancel ourselves (two fingers came down, or a long press) is not ink; one the
-      // system cancels at the lift (Safari does, when iPadOS wants the pencil) still is
-      // (a cancel's own position can be stale, so the ink ends where it last moved)
-      if (e.type !== 'pointercancel') d.path!.push(p);
-      if (e.type !== 'pointercancel' || e.isTrusted) this.sketcher.stroke(d.path!);
       this.requestOverlay(e.timeStamp);
       return;
     }
@@ -10773,29 +10724,10 @@ export class Editor {
         this.drawPreview(ctx, d);
       }
     }
-    this.drawInk(ctx, px);
     this.drawArrowHelpers(ctx, px, mk.box);
     this.captionEd?.draw(ctx);
     this.drawAids(ctx, px);
     this.overlayTop?.(ctx);
-  }
-
-  /** The pen's ink: the stroke being drawn, and letters waiting to be read. */
-  private drawInk(ctx: CanvasRenderingContext2D, px: number): void {
-    const strokes = [...this.sketcher.pending];
-    if (this.drag?.mode === 'sketch' && this.drag.path) strokes.push(this.drag.path);
-    if (!strokes.length) return;
-    ctx.save();
-    ctx.strokeStyle = this.dark ? 'rgba(120, 170, 255, 0.9)' : 'rgba(30, 90, 216, 0.8)';
-    ctx.lineWidth = 2 * px;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const s of strokes) {
-      ctx.beginPath();
-      s.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
   /** While drawing a connector (or dragging its end), the connection points of the shape under the pointer. */
