@@ -23,7 +23,7 @@ import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 6;
+export const READER_VERSION = 7;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;

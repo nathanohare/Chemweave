@@ -19,7 +19,8 @@ import { allWarnings } from '../src/si/checks';
 import { formatMz, foundIsFromReport, isMeasured, readReport, readXlsx, tableValues, updateFound } from '../src/si/ms-reports';
 import { compareStructures, eeValue, sameEe } from '../src/si/ms-check';
 import { headerField, tableRecords } from '../src/si/ms-parse';
-import { wordTable } from '../src/si/ms-read';
+import { READER_VERSION, wordTable } from '../src/si/ms-read';
+import { cloneJson } from '../src/si/pyjson';
 import { squareUp } from '../src/si/tables';
 import { SiSpectraPage } from '../src/ui/si-spectra';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
@@ -92,7 +93,6 @@ describe('Import SI: optical rotation at another wavelength', () => {
   it('does not take the wavelength for the temperature', () => {
     // ([α] measured at the mercury line, 546 nm, as well as the sodium D line, 589 nm: IUPAC Gold Book, "specific rotation")
     expect(I.parseRotation('[α]546 +12.3 (c 1.0, CHCl3)').temperature).toBeUndefined();
-    expect(I.parseRotation('[α]546 20 = +12.3 (c 1.0, CHCl3)')).toMatchObject({ value: '+12.3', temperature: '20' });
     expect(I.parseRotation('[α]D20 +12.3 (c 1.0, CHCl3)').temperature).toBe('20');
   });
 });
@@ -396,5 +396,92 @@ describe('Review round', () => {
     v.yield = { percent: '50', mass: '0.0574', mass_unit: 'lb' };
     v.scale = { value: '0.50', unit: 'mol' };
     expect(allWarnings(p, c, p.idReport(), f).filter((w) => w.check === 'yield')).toEqual([]);
+  });
+});
+
+describe('Outside review round', () => {
+  it('says isotope labels on different atoms are an isotope difference, not one of stereochemistry', async () => {
+    // ethan-2-d-1-ol and ethan-1-d-1-ol: one deuterium each, on different carbons (positional isotopomers;
+    // IUPAC Recommendations 2013, P-82.2: isotopically substituted compounds)
+    const mol = (smiles: string): string => { const m = RDKit.get_mol(smiles); try { return m.get_molblock(); } finally { m.delete(); } };
+    expect((await compareStructures(facts, '[2H]CCO', mol('CC([2H])O')))[0]).toBe('isotope');
+    // ((R)- and (S)-ethan-1-d-1-ol still differ in their stereochemistry)
+    expect((await compareStructures(facts, 'C[C@H]([2H])O', mol('C[C@@H]([2H])O')))[0]).toBe('stereo');
+  });
+
+  it('copies a table file with nested "__proto__" keys once per object, not twice', () => {
+    // (no source needed: made-up data; a getter counts how often the deepest object is copied)
+    let reads = 0;
+    const leaf = Object.defineProperty({}, 'n', { get: () => { reads++; return 1; }, enumerable: true });
+    let v: object = leaf;
+    for (let i = 0; i < 12; i++) { const o = {}; Object.defineProperty(o, '__proto__', { value: v, enumerable: true, writable: true, configurable: true }); v = o; }
+    const copy = cloneJson(v) as Record<string, unknown>;
+    expect(reads).toBe(1);
+    expect(Object.prototype.hasOwnProperty.call(copy, '__proto__')).toBe(true);
+  });
+
+  it('keeps an optical rotation measured at another wavelength as text instead of printing it as [α]D', () => {
+    // ([α] measured at the mercury line, 546 nm, as well as the sodium D line, 589 nm: IUPAC Gold Book, "specific rotation")
+    expect(I.parseRotation('[α]546 +12.3 (c 1.0, CHCl3)')).toEqual({});
+    expect(I.parseRotation('[α]546 20 = +12.3 (c 1.0, CHCl3)')).toEqual({});
+    // (589 nm is the D line itself)
+    expect(I.parseRotation('[α]589 20 = +12.3 (c 1.0, CHCl3)')).toMatchObject({ value: '+12.3', temperature: '20' });
+    expect(I.parseRotation('[α]D20 +12.3 (c 1.0, CHCl3)')).toMatchObject({ value: '+12.3', temperature: '20' });
+  });
+
+  it('keeps a plain peak of one Excel sheet that equals a calculated mass on another sheet', () => {
+    // (no source needed: made-up peak lists, the values only have to come back as they were written)
+    const cell = (r: number, c: string, t: string) => `<c r="${c}${r}" t="inlineStr"><is><t>${t}</t></is></c>`;
+    const sheet = (rows: string[][]) => strToU8(`<worksheet><sheetData>${rows.map((row, i) => `<row r="${i + 1}">${row.map((v, k) => cell(i + 1, 'AB'[k], v)).join('')}</row>`).join('')}</sheetData></worksheet>`);
+    const xlsx = zipSync({
+      'xl/worksheets/sheet1.xml': sheet([['m/z'], ['181.0497'], ['203.0316']]),
+      'xl/worksheets/sheet2.xml': sheet([['Calculated m/z', 'Measured m/z'], ['181.0497', '181.0499']]),
+    });
+    const d = readXlsx(xlsx);
+    // (no source needed: the made-up values written above)
+    expect(d.mz).toContain(181.0499);
+    expect(d.mz).toContain(181.0497);
+  });
+
+  it('reads the manuscript again now that yields are read differently', () => {
+    // (the NMR and GC yield columns are read on their own since reader version 7)
+    expect(READER_VERSION).toBeGreaterThanOrEqual(7);
+  });
+
+  it('reads an NMR yield header with a long run of spaces quickly', () => {
+    // (no source needed: a made-up header; the time only has to stay short)
+    const s = `yield${'\u00a0'.repeat(60000)}x`;
+    const t0 = performance.now();
+    headerField(s);
+    expect(performance.now() - t0).toBeLessThan(250);
+  });
+
+  it('reads "quant." in an NMR yield column', () => {
+    // (no source needed: a made-up table, the values only have to come back as they were written)
+    const t = wordTable([['Entry', 'Product', 'NMR yield (%)'], ['1', '2a', 'quant.']]);
+    const [rec] = tableRecords(t!);
+    expect(rec.yield_nmr).toBe('quant.');
+  });
+
+  it('keeps a structure PDF’s page warning when Compile reads only its first page', async () => {
+    const f = exampleFolder();
+    f.files.delete(`${C2A}/structure.mol`);
+    const c0 = JSON.parse(new TextDecoder().decode(f.files.get(`${C2A}/compound.json`))) as Json;
+    (c0.values as Json).structure = { image_override: 'structure.pdf', image_source: 'pdf' };
+    f.files.set(`${C2A}/compound.json`, new TextEncoder().encode(JSON.stringify(c0)));
+    f.files.set(`${C2A}/structure.pdf`, new Uint8Array([37, 80, 68, 70]));
+    f.files.set(`${C2A}/spectra/2a_1H.pdf`, new Uint8Array([37, 80, 68, 70]));
+    const p = await SiProject.open(f);
+    const pages = [{ src: 'data:image/png;base64,AAAA', w: 300, h: 200, of: 2 }, { src: '', w: 300, h: 200, of: 2, failed: true }];
+    const host: CompileHost = {
+      contentsOf: () => null,
+      sizeOf: () => ({ w: 108, h: 79.2 }),
+      facts: async (mols) => mols.map(() => null),
+      pdfPages: async (_b, most) => pages.slice(0, most ?? pages.length),
+    };
+    // (an earlier drawing of all its pages, In Line with Text, found that page 2 could not be drawn)
+    p.noteUndrawnPages('c-26c39a99', 'structure', 'structure.pdf', [2], 2);
+    await compileSi(p, host);
+    expect(p.undrawnPages.get('c-26c39a99')?.get('structure\nstructure.pdf')).toEqual([2]);
   });
 });

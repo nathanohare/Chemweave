@@ -351,7 +351,7 @@ const FIELD: [string, RegExp][] = [
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (an NMR, GC or HPLC yield is not the isolated yield: its column would write over that one)
   // (the method next to "yield": "NMR yield", "Yield (GC)"; not "Yield (%) / ee (HPLC)", whose HPLC is the ee's)
-  ['yield_nmr', /\b(?:q?nmr|gc|hplc|u?plc|lc)(?:[- ]ms)?\s+yield|yield\s*[([]?\s*(?:by\s+)?(?:1h\s+)?(?:q?nmr|gc|hplc|uplc|lc)\b/i],
+  ['yield_nmr', /\b(?:q?nmr|gc|hplc|u?plc|lc)(?:[- ]ms)?\s+yield|yield(?:\s*[([]\s*|\s+)?(?:by\s+)?(?:1h\s+)?(?:q?nmr|gc|hplc|uplc|lc)\b/i],
   ['yield', /yield/i], ['ee', /^ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
   ['er', /^er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
   ['dr', /^dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],
@@ -465,7 +465,7 @@ export const isRacemic = (text: unknown): boolean => /^rac(?:\.|emic)?$/i.test(n
 function cellValue(kind: string, text0: unknown): string {
   const text = String(text0 ?? '').trim();
   if (/\d/.test(text)) return text;
-  if ((kind === 'yield' || kind === 'conversion') && isQuant(text)) return QUANT;
+  if ((kind === 'yield' || kind === 'yield_nmr' || kind === 'conversion') && isQuant(text)) return QUANT;
   if ((kind === 'ee' || kind === 'er') && isRacemic(text)) return RACEMIC;
   return '';
 }

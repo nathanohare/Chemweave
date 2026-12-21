@@ -593,8 +593,11 @@ export function parseRotation(textIn: string): Values {
   const m = search(rx('\\[\\s*[αa]\\s*\\]\\s*(?P<a>[^=:\\s(]*)(?:\\s+(?P<b>[^=:\\s(+\\-−–\\d][^=:\\s(]*|\\d{1,3}(?:\\.\\d+)?(?=\\s*[=:])|\\d{1,3}(?![\\d.,])))?(?:\\s*[=:]\\s*|\\s+|(?=[+\\-−–]))(?P<v>[+\\-−–]?\\s*\\d+(?:\\.\\d+)?)'), text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-') };
-  // (a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", not the temperature)
-  const temp = [...`${m.group('a') ?? ''} ${m.group('b') ?? ''}`.matchAll(/\d+(?:\.\d+)?/g)].map((t) => t[0]).find((t) => Number(t) < 300);
+  // (a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", not the temperature; the field prints
+  // [α]D, so a rotation at another line than D (589 nm) is kept as text to print as written)
+  const nums = [...`${m.group('a') ?? ''} ${m.group('b') ?? ''}`.matchAll(/\d+(?:\.\d+)?/g)].map((t) => t[0]);
+  if (nums.some((t) => Number(t) >= 300 && Number(t) !== 589)) return {};
+  const temp = nums.find((t) => Number(t) < 300);
   if (temp) value.temperature = temp;
   const [inside] = paren(lstrip(text.slice(m.end), ' ,'), 0);
   if (inside) {

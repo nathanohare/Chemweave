@@ -712,10 +712,15 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
     if (x.slice(15, 23) === y.slice(15, 23)) return ['charge', f, ...formulas(mixture)];
     // (the key's second block holds isotopes as well as stereochemistry: the same once the isotope labels go is an isotope difference)
     const sa = mixture ? a.pieces.flatMap((p) => p.copies).join('.') : ma.smiles, sb = mixture ? b.pieces.flatMap((p) => p.copies).join('.') : mb.smiles;
-    // (only when the labels themselves differ: with the same labels, a centre that is one only by its label is still stereo)
-    if ((ISOTOPE_LABEL.test(sa) || ISOTOPE_LABEL.test(sb)) && isotopeLabels(sa) !== isotopeLabels(sb)) {
+    if (ISOTOPE_LABEL.test(sa) || ISOTOPE_LABEL.test(sb)) {
       const [ua, ub] = [await keysOf(facts, unlabelled(sa)), await keysOf(facts, unlabelled(sb))];
-      if (ua?.whole && ua.whole === ub?.whole) return ['isotope', f, ...formulas(mixture)];
+      if (ua?.whole && ua.whole === ub?.whole) {
+        // (other labels, or the same labels on other atoms, "[2H]CCO" and "CC([2H])O": an isotope difference; the same
+        // labels in the same places differ only in stereochemistry, also at a centre that is one only by its label)
+        if (isotopeLabels(sa) !== isotopeLabels(sb)) return ['isotope', f, ...formulas(mixture)];
+        const [na, nb] = [await keysOf(facts, unstereo(sa)), await keysOf(facts, unstereo(sb))];
+        if (na?.whole && nb?.whole && na.whole !== nb.whole) return ['isotope', f, ...formulas(mixture)];
+      }
     }
     return ['stereo', f, ...formulas(mixture)];
   }
@@ -728,6 +733,8 @@ const ISOTOPE_LABEL = /\[\d+[A-Za-z*]/;
 const isotopeLabels = (smiles: string): string => (smiles.match(/\[\d+(?:[A-Z][a-z]?|[a-z*])/g) ?? []).map((l) => l.slice(1)).sort().join('.');
 /** A SMILES without its isotope labels. */
 const unlabelled = (smiles: string): string => smiles.replace(/\[\d+(?=[A-Za-z*])/g, '[');
+/** A SMILES without its stereochemistry (tetrahedral and double-bond marks). */
+const unstereo = (smiles: string): string => smiles.replace(/@+/g, '').replace(/[/\\]/g, '');
 
 // ---------------------------------------------------------------- merging
 

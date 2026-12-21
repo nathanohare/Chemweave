@@ -737,7 +737,7 @@ class Compiler {
   }
 
   /** The pages (numbered from 1) of the PDF drawn last that could not be drawn, and how many pages were drawn. */
-  private lastPdf: { failed: number[] | 'all'; drawn: number } = { failed: [], drawn: 0 };
+  private lastPdf: { failed: number[] | 'all'; drawn: number; partial?: boolean } = { failed: [], drawn: 0 };
   /** The attached PDFs drawn by a full compile, by compound ("field\nfile"): what was found about any other is forgotten at the end. */
   private undrawnSeen = new Map<string, Set<string>>();
 
@@ -751,7 +751,7 @@ class Compiler {
       seen.add(`${field}\n${file}`);
       this.undrawnSeen.set(owner, seen);
     }
-    this.p.noteUndrawnPages(owner, field, file, this.lastPdf.failed, this.lastPdf.drawn, this.preview);
+    this.p.noteUndrawnPages(owner, field, file, this.lastPdf.failed, this.lastPdf.drawn, this.preview || !!this.lastPdf.partial);
   }
 
   /** noteUndrawn for a PDF just drawn by pdfPictures, when it was drawn or could not be read (not when PDFs can't be placed here). */
@@ -782,6 +782,8 @@ class Compiler {
     this.pdfPageCount = of;
     if (this.preview && of > pages.length) this.notes.push(`${where}: the live preview shows the first page of ${name} (it has ${of}); Compile prints them all.`);
     this.failedPages(pages, name, where);
+    // (only the first pages read, as for a structure box or a table cell: what a fuller drawing found about the rest stays)
+    if (of > pages.length) this.lastPdf.partial = true;
     return pages.map((pg) => {
       let w = pg.w, h = pg.h;
       if (widthPt) { h *= widthPt / w; w = widthPt; }

@@ -1189,7 +1189,9 @@ function mergedText(reports: ReportData[], kind: string): ReportData {
     }
     for (const v of r.calculated) calculated.push(v);
   }
-  return textResult(kind, measured, calculated, plain, intensity);
+  // (each report already left out its own calculated values: one sheet's calculated mass says nothing of another sheet's peaks)
+  const values = [...new Set([...measured, ...plain])];
+  return data(kind, { mz: values, intensity: values.map((v) => intensity.get(v) ?? NaN), measured: new Set(measured.map(r6)), calculated: [...new Set(calculated)] });
 }
 
 /**
