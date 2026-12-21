@@ -408,7 +408,10 @@ function isotopeFormula(mol: NewmanMol, a: number, from: number, nb: Neighbours)
     const bracketed = rest.filter((r) => r !== last).map(([t, p]) => `(${t})${p.n > 1 ? p.n : ''}`).join('');
     // (a charge on an atom with several groups goes after them, N(CD3)3+, else right after its hydrogens, ND2+CH3)
     const late = kids.length > 1;
-    return head + (late ? '' : q) + oText() + halogens + bracketed + (last ? last[0] : '') + (late ? q : '');
+    const before = head + (late ? '' : q) + oText() + halogens + bracketed;
+    // (iPr right after a T, CHTiPr, would read as titanium and a propyl group: CHTCH(CH3)2)
+    const end = last ? last[0] : '';
+    return before + (before.endsWith('T') && end === 'iPr' ? 'CH(CH3)2' : end) + (late ? q : '');
   };
   const text = group(a, from, new Set());
   return text !== null && text.length <= MAX_FORMULA ? text : null;

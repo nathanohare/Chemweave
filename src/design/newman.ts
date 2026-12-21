@@ -10,7 +10,7 @@ import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
-import { massHead, tokenize, type Token } from '../chem/labels';
+import { labelSpec, layoutLabel, massHead, tokenize, type Token } from '../chem/labels';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
@@ -166,19 +166,33 @@ export function reversedLabel(label: string, isotopes = false): string {
   return toks.map((t, i) => t.text + (t.count > 1 || t.explicit ? String(t.count) : '') + (i === toks.length - 1 ? '' : t.charge)).reverse().join('') + charge;
 }
 
+/** A typed label as the canvas draws it on an atom whose bond leaves to the right (the group is on the left). */
+const drawnOnLeft = (label: string): string =>
+  layoutLabel(labelSpec(6, label, 0, 0, 1, 1)!, [{ x: 1, y: 0 }], 10, (t, s) => t.length * s).runs.slice().sort((p, q) => p.dx - q.dx).map((r) => r.text).join('');
+
+/**
+ * A label with isotopes in it as it has to be stored to be drawn turned round on the left, the bond at
+ * the joining atom. The label layout turns some labels by itself and keeps others as written (with a
+ * double bond, a mass number or a charge inside), so each way of writing it is tried: as it is, turned
+ * (C¹⁸OOH stored HO¹⁸OC), and turned back with its charge last (NHD+CH3 stored NHDCH3+, drawn H3CDHN+).
+ */
+function storedForLeft(label: string): string {
+  const want = reversedLabel(label, true);
+  return [label, want, reversedLabel(want, true)].find((t) => drawnOnLeft(t) === want) ?? want;
+}
+
 /**
  * A group's label as a sawhorse's atom keeps it: the joining atom's element, its mass number (the
  * atom's own, drawn raised before its symbol) and the rest as text. `left`: the group is left of its
- * atom, where a label turns round by itself unless it has punctuation the label layout keeps as
- * written (a double bond, a mass number inside it); such a label is written turned round here, so
- * the bond meets the joining atom.
+ * atom, where a label with isotopes in it is written so that it is drawn turned round (storedForLeft).
  */
 export function sawhorseLabel(label: string, left: boolean): { el: string; label: string; isotope?: number } {
   const lead = /^[⁰¹²³⁴⁵⁶⁷⁸⁹]*(?=[A-Z])/.exec(label)?.[0] ?? '';
   const bare = label.slice(lead.length);
-  const el = /^[A-Z][a-z]?/.exec(bare)?.[0] ?? 'C';
-  const kept = /[^A-Za-z0-9()+−-]|\([^)]*\(|[+−].*[A-Za-z]/.test(bare);
-  const turned = (t: string) => (left && kept && saysIsotope(tokenize(label)) ? reversedLabel(t, true) : t);
+  const isotopes = saysIsotope(tokenize(label));
+  // (the O of ¹⁸OiPr and the N of ¹⁵NiPr, not an Oi or nickel)
+  const el = (isotopes ? /^[A-Z](?=iPr|tBu)/.exec(bare)?.[0] : undefined) ?? /^[A-Z][a-z]?/.exec(bare)?.[0] ?? 'C';
+  const turned = (t: string) => (left && isotopes ? storedForLeft(t) : t);
   const dt = el === 'D' ? 2 : el === 'T' ? 3 : 0;
   if (dt && bare === el) return { el, label: bare, isotope: dt };
   if (!lead) return { el, label: turned(label) };

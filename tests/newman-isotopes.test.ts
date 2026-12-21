@@ -7,10 +7,10 @@ import { createRequire } from 'node:module';
 import { Molecule, Resources } from 'openchemlib';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
-import { atomLabelGraph, labelGraph, labelSpec, layoutLabel, parseSmiles, tokenize } from '../src/chem/labels';
+import { addFileNicknames, atomLabelGraph, labelGraph, labelSpec, layoutLabel, parseSmiles, removeNickname, tokenize } from '../src/chem/labels';
 import { SYMBOLS, elementNumber, implicitHydrogens } from '../src/chem/elements';
 import { groupLabel, groupSmiles, newmanView, type NewmanMol } from '../src/chem/newman';
-import { captionText, drawNewman, NEWMAN_LOOK, reversedLabel, type NewmanData } from '../src/design/newman';
+import { captionText, drawNewman, NEWMAN_LOOK, reversedLabel, sawhorseLabel, type NewmanData } from '../src/design/newman';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cases, caseName } from './matrix';
@@ -160,6 +160,89 @@ describe('isotopes on a sawhorse projection', () => {
     for (const x of [m, d3]) readCdxml(writeCdxml(draw(x, 'sawhorse', 'right').doc));
     expect(labelGraph('CO2CH3')!.atoms.some((a) => a.iso)).toBe(false);
     expect(tokenize('OCD3')).toHaveLength(3);
+  });
+
+  /** Mass `m` on the group's atom k (0 the joining one) and these masses on that atom's hydrogens, in turn. */
+  const twoKinds = (smi: string, mass: number, hs: number[], k = 0) => {
+    const m = molecule(smi);
+    m.atoms[k + 2] = { ...m.atoms[k + 2], ...(mass ? { mass } : {}) };
+    const at = m.bonds.filter((b) => b.a === k + 2 && m.atoms[b.b].z === 1).map((b) => b.b);
+    hs.forEach((h, i) => { if (h) m.atoms[at[i]] = { ...m.atoms[at[i]], mass: h }; });
+    return m;
+  };
+
+  it('keeps two nuclides at once in one group, also saved and opened', () => {
+    const bad: string[] = [];
+    for (const [smi, mass, hs] of [['O', 18, [2]], ['O', 18, [3]], ['N', 15, [2]], ['N', 15, [2, 2]], ['N', 15, [2, 3]], ['N', 15, [3, 3]], ['C', 13, [2, 2, 2]], ['C', 13, [2, 3]], ['S', 34, [2]], ['CC', 13, [2, 3]],
+      ['[NH3+]', 15, [2, 2]], ['[NH2+]C', 15, [2]], ['NC', 15, [2]], ['CC(C)C', 13, [3]], ['C(=O)O', 13, []], ['Cc1ccccc1', 13, [2, 2]]] as [string, number, number[]][]) for (const side of ['left', 'right'] as const) {
+      const m = twoKinds(smi, mass, hs), want = JSON.stringify(nuclides(m)), { doc, g } = draw(m, 'sawhorse', side);
+      const back = readCdxml(writeCdxml(doc)).doc, twice = readCdxml(writeCdxml(back)).doc;
+      for (const [when, d] of [['drawn', doc], ['opened', back], ['opened twice', twice]] as const) {
+        const got = JSON.stringify(drawnNuclides(toMolfile(d, d.atoms.keys()).molblock));
+        if (got !== want) bad.push(`${g.label} ${side} ${when}: ${got}, not ${want}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('never writes iPr right after a T, which would read as titanium', () => {
+    for (const [smi, hs, text] of [['CC(C)C', [3], 'CHTCH(CH3)2'], ['NC(C)C', [3], 'NTCH(CH3)2'], ['CC(C)C', [3, 3], 'CT2iPr'], ['CC(C)C', [2], 'CHDiPr']] as [string, number[], string][]) {
+      const m = twoKinds(smi, 0, hs);
+      expect(groupLabel(m, 2, 0)).toBe(text);
+      expect(tokenize(text).map((t) => t.text)).not.toContain('Ti');
+    }
+  });
+
+  it('on the left turns a label with a charge or a mass number inside it once, not twice', () => {
+    const spelled = (label: string) => {
+      const s = sawhorseLabel(label, true);
+      const lay = layoutLabel(labelSpec(elementNumber(s.el)!, s.label, 0, s.isotope ?? 0, 1, 1)!, [{ x: 1, y: 0 }], 10, (t, z) => t.length * z);
+      return lay.runs.slice().sort((p, q) => p.dx - q.dx).map((r) => r.text).join('');
+    };
+    for (const [label, drawn] of [['NHD+CH3', 'H3CDHN+'], ['ND2+CH3', 'H3CD2N+'], ['OD+CH3', 'H3CDO+'], ['CH2NHD+CH3', 'H3CDHN+H2C'], ['¹⁵NC', 'C¹⁵N'], ['C¹⁵N', '¹⁵NC'], ['¹³CH2CH3', 'H3CH213C'],
+      // (an R* typed by hand turns as OR does)
+      ['OR*', 'R*O'], ['CHR*', 'R*HC'], ['NR*2', 'R*2N'], ['CO2R*', 'R*O2C'], ['OR', 'RO']]) expect(spelled(label), label).toBe(drawn);
+  });
+
+  it('saved and opened again names no group after one with isotopes its label doesn’t show, whatever the group', () => {
+    const plain = ['CH2iPr', 'CH2tBu', 'CH2Ph', 'CO2CH3', 'OiPr', 'SiMe3', 'C6H5'];
+    const ways: [string, string][] = [['CH2iPr', '[13CH2][CH]([CH3])[CH3]'], ['CH2tBu', '[13CH2][C]([CH3])([CH3])[CH3]'], ['CH2Ph', '[13CH2]c1ccccc1'], ['CO2CH3', '[13C](=[O])[O][CH3]'], ['OiPr', '[18O][CH]([CH3])[CH3]'], ['SiMe3', '[29Si]([CH3])([CH3])[CH3]'], ['C6H5', 'c1[13cH]cccc1']];
+    for (const [label, group] of ways) {
+      const doc = new Doc();
+      doc.edit('t', () => { const c = doc.addAtom(0, 0, 6); doc.addBond(c.id, doc.addAtom(20, 0, 6, { label, group }).id); });
+      const back = readCdxml(writeCdxml(doc)).doc;
+      // (its own atom keeps the group)
+      expect([...back.atoms.values()].find((a) => a.label === label)?.group, label).toBe(group);
+    }
+    for (const label of plain) expect(labelGraph(label)!.atoms.filter((a) => a.iso), label).toEqual([]);
+  });
+
+  it('saved and opened again gives R no meaning elsewhere', () => {
+    // an azide's NR, an amidinium's CR and a trimethylammonium's N+R, then an isocyanate written NR
+    for (const smi of ['N=[N+]=[N-]', 'C(N)=[NH2+]', '[N+](C)(C)C', 'S(=O)(=O)[O-]']) readCdxml(writeCdxml(draw(molecule(smi), 'sawhorse', 'right').doc));
+    for (const label of ['NR', 'CR', 'SR']) {
+      expect(labelGraph(label)!.atoms, label).toHaveLength(2);
+      expect(labelGraph(label)!.atoms[1].dummy, label).toBe(true);
+    }
+    expect(labelGraph('N+R')).toBeNull();
+    const { doc } = draw(molecule('N=C=O'), 'sawhorse', 'right');
+    expect(toMolfile(doc, doc.atoms.keys()).generic).toHaveLength(1);
+  });
+
+  it('a name that is no formula is still learned from the file', () => {
+    expect(addFileNicknames({ Qxz: '[13CH2][CH3]' }).added).toEqual(['Qxz']);
+    removeNickname('Qxz');
+  });
+
+  it('a label over a drawn ¹³C that joins by another atom doesn’t take its mass number from it when opened', () => {
+    for (const [z, label, isotope] of [[6, 'OMe', 13], [6, 'NMe2', 14], [7, 'NMe2', 13], [8, 'OMe', 18], [1, 'HN', 2]] as const) {
+      const doc = new Doc();
+      doc.edit('t', () => { const c = doc.addAtom(0, 0, 6); doc.addBond(c.id, doc.addAtom(20, 0, z, { label, isotope }).id); });
+      const iso = (d: Doc) => toMolfile(d, d.atoms.keys()).molblock.split('\n').filter((l) => l.startsWith('M  ISO'));
+      const back = readCdxml(writeCdxml(doc)).doc;
+      expect([...back.atoms.values()].find((a) => a.label), label).toMatchObject({ z, isotope });
+      expect(iso(back), label).toEqual(iso(doc));
+    }
   });
 
   it('draws D and T on the bond itself', () => {
