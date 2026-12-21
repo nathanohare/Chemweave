@@ -104,9 +104,14 @@ export function nearestDots(a: readonly { dx: number; dy: number }[], b: readonl
   return best;
 }
 
-/** Whether two spots of a radical dot are on the same side of their atom (no more than a right angle apart, seen from the atom). */
-export function sameSide(a: { dx: number; dy: number }, b: { dx: number; dy: number }): boolean {
-  return a.dx * b.dx + a.dy * b.dy >= 0;
+/**
+ * Whether two spots of a radical dot are on the same side of their atom (no more than a right
+ * angle apart, seen from the atom): from the atom to each dot's middle (`spot`) where it is kept,
+ * not to the glyph's own place, which is off it by half the dot's width and its baseline.
+ */
+export function sameSide(a: { dx: number; dy: number; spot?: { x: number; y: number } }, b: { dx: number; dy: number; spot?: { x: number; y: number } }): boolean {
+  const u = a.spot ?? { x: a.dx, y: a.dy }, v = b.spot ?? { x: b.dx, y: b.dy };
+  return u.x * v.x + u.y * v.y >= 0;
 }
 const lerpV = (a: Vec, b: Vec, t: number): Vec => ({ x: a.x * (1 - t) + b.x * t, y: a.y * (1 - t) + b.y * t });
 const lerpC = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];

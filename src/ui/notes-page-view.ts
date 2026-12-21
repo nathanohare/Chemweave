@@ -32,7 +32,7 @@ export class NotesPageView {
   }
 
   show(on: boolean): void {
-    if (!on) { this.flush(); this.round++; }
+    if (!on) { this.flush(); this.round++; this.unwatch?.(); this.unwatch = undefined; }
     this.shown = on;
     this.el.hidden = !on;
     if (on) this.rebuild();
@@ -114,7 +114,9 @@ export class NotesPageView {
     this.el.scrollTop = scroll;
     // (a few at a time, and again once pictures still loading, drawn grey at first, are in: until the pages are drawn anew or put away)
     const live = () => round === this.round;
-    repaintWhenPictures(live, () => paintFewAtATime(todo, live));
+    // (the last pages' watch is let go first: it would otherwise wait on, holding their pictures, until a picture loads)
+    this.unwatch?.();
+    this.unwatch = repaintWhenPictures(live, () => paintFewAtATime(todo, live));
     paintFewAtATime(todo, live);
   }
 
@@ -139,6 +141,8 @@ export class NotesPageView {
 
   /** Which building of the pages is current (the pictures of an older one stop being painted when a newer begins). */
   private round = 0;
+  /** Stops the pages' wait for pictures still loading (repaintWhenPictures). */
+  private unwatch?: () => void;
 
   /** Bring the current slide's page into view. */
   reveal(i: number): void {

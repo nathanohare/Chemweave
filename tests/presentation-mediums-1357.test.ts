@@ -420,6 +420,29 @@ describe('Compare Presentations', () => {
     }
   });
 
+  it('Accept on one change keeps a link to a slide the other version (read from a file) put in, accepted on its own before', () => {
+    const a = deckOf(['Intro', 'Results'], {}, true);
+    const drawn = deckOf(['Intro', 'New', 'Results'], { Results: 'New' });
+    const b = otherVersionOfFile({ slides: drawn.slides.map((s, i) => ({ layout: s.layout, contents: drawn.docOf(i).contents(), notes: s.notes })) as never, size: drawn.size, master: drawn.master });
+    const pane = new SlideComparePane({ deck: () => a, flash: () => {}, changed: () => {} });
+    const acceptOn = (head: string) => {
+      const row = [...document.querySelectorAll('.sc-pane:not([hidden]) .sc-item')].find((r) => r.querySelector('.sc-head')!.textContent!.startsWith(head))!;
+      ([...row.querySelectorAll('.sc-act button')].find((x) => x.textContent === 'Accept') as HTMLButtonElement).click();
+    };
+    try {
+      expect(pane.start(a, b, 'Reviewer.pptx')).toBe(2);
+      // the new slide first, then the slide that links to it, one at a time
+      acceptOn('Inserted slide');
+      acceptOn('Changed slide');
+      expect(linksOf(a)).toEqual({ Results: 'New' });
+      // (closed, it lets go of both versions' slides: the matched pairs too)
+      pane.close();
+      expect((pane as unknown as { pairs: Map<unknown, unknown> }).pairs.size).toBe(0);
+    } finally {
+      pane.close();
+    }
+  });
+
   // Fulmer, G. R. et al., Organometallics 2010, 29, 2176-2179 (doi 10.1021/om100106e): a reference with a DOI, as one
   // deck has it typed with a wrong year and the other corrected.
   const fulmer = { type: 'article', authors: ['Fulmer, Gregory R.'], title: 'NMR Chemical Shifts of Trace Impurities', journal: 'Organometallics', year: '2010', volume: '29', issue: '9', pages: '2176–2179', doi: '10.1021/om100106e', url: '', publisher: '', note: '' } as const;

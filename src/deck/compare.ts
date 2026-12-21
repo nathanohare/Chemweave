@@ -497,7 +497,8 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   if (resized) out.push(`Resized: ${resized} object${resized > 1 ? 's' : ''}`);
   if (a.notes.trim() !== b.notes.trim()) out.push('Speaker notes changed');
   if (a.show && b.show) {
-    const trans = (x?: Transition) => JSON.stringify(x && x.kind !== 'none' ? x : null);
+    // (no effect is none, but for its After time: After 0 seconds is a time of its own, as is any other)
+    const trans = (x?: Transition) => JSON.stringify(!x ? null : x.kind !== 'none' ? x : x.advanceAfter !== undefined ? { advanceAfter: x.advanceAfter } : null);
     if (trans(a.show.transition) !== trans(b.show.transition)) out.push('Transition changed');
     // (the animations by what they do and to what: the things they act on are named by numbers each deck gives its own, so each is looked up on its slide)
     const effects = (x: Anim[] | undefined, c: Contents) => stable((x ?? []).map(({ target, trigger, ...r }) => ({ ...r, target: targetKey(target, c), trigger: trigger ? targetKey(trigger, c) : undefined })));

@@ -41,6 +41,9 @@ function forgetOld(now: number): void {
 }
 const listeners: (() => void)[] = [];
 
+/** How many are waiting for pictures to load (onImageReady), to check that a view closed lets go of its own. */
+export const imageWaiters = (): number => listeners.length;
+
 /** Call `fn` whenever a picture finishes loading (to redraw). */
 export function onImageReady(fn: () => void): () => void {
   listeners.push(fn);

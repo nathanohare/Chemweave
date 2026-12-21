@@ -473,6 +473,12 @@ describe('Solver: a Max Time of 0 seconds', () => {
     button(d, 'Close (Keep Model)').click();
     expect(d.querySelector('.tool-error')!.textContent).toContain('Max Time');
     expect(wb.names.length).toBe(0);
+    // (nor is text that is not a number, or a time the window would show as 30 the next time)
+    for (const typed of ['abc', '0s', '1000000']) {
+      box('Max Time').value = typed;
+      button(d, 'Close (Keep Model)').click();
+      expect(wb.names.length).toBe(0);
+    }
     box('Max Time').value = '12';
     button(d, 'Close (Keep Model)').click();
     const { modelFromNames } = await import('../src/sheet/solver');

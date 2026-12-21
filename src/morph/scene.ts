@@ -51,8 +51,12 @@ export interface MNode {
   p: Vec;
   label: MLabel | null;
   charge: MCharge | null;
-  /** A radical's dots, as '•' glyphs placed relative to the atom (the animation draws no symbols). */
-  dots?: GlyphRun[];
+  /**
+   * A radical's dots, as '•' glyphs placed relative to the atom (the animation draws no symbols),
+   * each with `spot`: from the atom to the dot's middle (the glyph's own place is off it by the
+   * glyph's half width and baseline).
+   */
+  dots?: (GlyphRun & { spot?: { x: number; y: number } })[];
   color: RGB;
   /** Which drawn structure (fragment) it belongs to: its smallest atom id. */
   frag: string;
@@ -353,7 +357,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     // (a '•' at the size whose dot is as wide as the still drawing's, 2 × RADICAL_DOT, centered on its spot;
     // beside a charged bare atom the dot keeps off the charge's side, so it doesn't sit on the sign)
     const size = doc.style.labelSize * (a.s ?? 1), ds = (2 * RADICAL_DOT) / DOT_WIDTH, w = r.measure(DOT, ds);
-    const dots = radicalDotSpots(doc, a, lay?.boxes ?? [], size, false, chargeWay ? [chargeWay] : []).map((p) => ({ text: DOT, dx: p.x - a.x - w / 2, dy: p.y - a.y + ds * DOT_MIDDLE, size: ds }));
+    const dots = radicalDotSpots(doc, a, lay?.boxes ?? [], size, false, chargeWay ? [chargeWay] : []).map((p) => ({ text: DOT, dx: p.x - a.x - w / 2, dy: p.y - a.y + ds * DOT_MIDDLE, size: ds, spot: { x: p.x - a.x, y: p.y - a.y } }));
     if (dots.length) out.dots = dots;
   }
   if (kind.attach) out.at = kind.attach;

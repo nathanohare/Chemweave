@@ -207,6 +207,23 @@ describe('Slide show ▸ ink', () => {
   });
 });
 
+describe('Slide show ▸ a text box with one paragraph moved by its animation', () => {
+  it('keeps a link in another paragraph where that paragraph still shows', () => {
+    const d = deckOf(1);
+    const doc = d.docOf(0);
+    let id = 0;
+    doc.edit('s', () => { id = doc.addCaption({ x: 100, y: 100, runs: [{ text: 'One\n' }, { text: 'Two', link: 'https://example.org/' }], justify: 'left' }).id; });
+    // only the first paragraph goes right half the slide (480 pt); the second, with the link, stays
+    const a = { ...newAnim({ kind: 'caption', id, para: 0 }, 'path'), path: 'M 0 0 L 0.5 0 E' };
+    const f = new SlideFrames(d.page(0), doc, [a], 960, 540, 1, '#fff');
+    expect(f.linkAt(100, 118, 0)).toBe('https://example.org/');
+    expect(f.linkAt(100, 118, 1)).toBe('https://example.org/');
+    // (and the first paragraph is clicked where it went, not where it was)
+    expect(f.textAt(580, 95, () => true, 1)?.id).toBe(id);
+    expect(f.textAt(100, 95, () => true, 1)).toBeNull();
+  });
+});
+
 describe('Slide show ▸ a text box played a paragraph at a time and as a whole', () => {
   it('plays an effect on the whole box too, on every paragraph', () => {
     const d = deckOf(1);
@@ -262,6 +279,36 @@ describe('Design ▸ an energy diagram with a drawn structure on a slide resized
     expect(after.atoms.size).toBe(3);
     // the diagram drawn again from its numbers (as the Energy Diagram window's OK does), where its plot now is
     const s = after.shapes.get(frame)!, mg = s.energy!.margins!;
+    after.edit('re', () => putEnergy(after, plainMeasure(after), s.energy!, { x: Math.min(s.x1, s.x2) + mg.l, y: Math.min(s.y1, s.y2) + mg.t }, frame));
+    expect(after.atoms.size).toBe(3);
+  });
+});
+
+describe('Design ▸ an energy diagram whose drawn structure has a caption and widths of its own, on a slide resized with Ensure Fit', () => {
+  it('keeps that structure scaled as a whole, so it is drawn once again afterwards', async () => {
+    const { ENERGY_DEFAULTS, ENERGY_PRESETS, putEnergy } = await import('../src/design/energy');
+    const { plainMeasure } = await import('../src/chem/reaction');
+    const d = deckOf(1);
+    const doc = d.docOf(0);
+    // ethanol, CH3CH2OH, with a bold bond of its own width and a caption under it
+    const t = new Doc();
+    t.edit('d', () => {
+      const a = t.addAtom(0, 0), b = t.addAtom(26, -15), o = t.addAtom(52, 0, 8, { label: 'OH' });
+      t.addBond(a.id, b.id, 1); t.updateBond(t.addBond(b.id, o.id, 1).id, { boldWidth: 4 });
+      t.addCaption({ x: 0, y: 60, runs: [{ text: 'ethanol' }] });
+    });
+    const base = { ...ENERGY_DEFAULTS, ...ENERGY_PRESETS.find((p) => p.id === 'one-step')!.data, w: 200, h: 140 };
+    const data = { ...base, paths: [{ ...base.paths[0], points: base.paths[0].points.map((q, i) => (i === 1 ? { ...q, drawn: t.contents() } : q)) }] };
+    const frame = doc.edit('e', () => putEnergy(doc, plainMeasure(doc), data, { x: 100, y: 100 }));
+    expect(doc.atoms.size).toBe(3);
+    // (half the size, Ensure Fit: everything scaled by one half)
+    d.setSize({ w: d.size.w / 2, h: d.size.h / 2 }, 'fit');
+    const after = d.docOf(0);
+    const s = after.shapes.get(frame)!, mg = s.energy!.margins!;
+    const kept = s.energy!.paths[0].points[1].drawn!;
+    // the caption and the bond's own width go with the atoms, scaled by one half
+    expect(kept.captions[0].y).toBeCloseTo(30);
+    expect(kept.bonds.find((b) => b.boldWidth !== undefined)!.boldWidth).toBeCloseTo(2);
     after.edit('re', () => putEnergy(after, plainMeasure(after), s.energy!, { x: Math.min(s.x1, s.x2) + mg.l, y: Math.min(s.y1, s.y2) + mg.t }, frame));
     expect(after.atoms.size).toBe(3);
   });

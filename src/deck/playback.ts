@@ -368,6 +368,24 @@ export class SlideFrames {
     return !mine.length || mine.some((l) => states.get(l.part)?.visible ?? true);
   }
 
+  /**
+   * `hit` asked of a point on a text box where it is on the text as drawn (turned back with the box,
+   * and as `at` not turned back), for each of the box's
+   * parts in turn (a part for each paragraph, when played a paragraph at a time, takes only the
+   * point in its own paragraph): the first answer, when the text there is showing.
+   */
+  private onParas<T>(c: Caption, lay: ReturnType<typeof layoutText>, p: Vec, done: number, fired: Map<string, { done: number; t: number }> | undefined, hit: (q: Vec, at: Vec) => T | null): T | null {
+    for (const { q: at, para } of this.unmovedParas(c.id, p, done, fired)) {
+      const q = c.rot ? turnAbout(at, c, -c.rot) : at;
+      const here = this.paraAt(lay, q.y - c.y);
+      if (para !== undefined && here !== undefined && here !== para) continue;
+      if (!this.showing(done, 'captions', c.id, fired, here)) continue;
+      const r = hit(q, at);
+      if (r) return r;
+    }
+    return null;
+  }
+
   /** The paragraph of a text box that its point `y` (from the box's own origin) is in. */
   private paraAt(lay: ReturnType<typeof layoutText>, y: number): number | undefined {
     return lay.lines?.find((l) => y >= l.y - l.ascent && y <= l.y + l.descent)?.para;
@@ -406,8 +424,16 @@ export class SlideFrames {
       let b = this.triggerBoxes.get(t.part);
       if (b === undefined) this.triggerBoxes.set(t.part, (b = selectionBox(this.doc, t.part.sel, plainMeasure(this.doc))));
       // (the trigger where it is drawn: moved, grown or turned by its own animations so far)
+      if (!b) continue;
+      const inside = (q: Vec) => q.x >= b!.x1 - 2 && q.x <= b!.x2 + 2 && q.y >= b!.y1 - 2 && q.y <= b!.y2 + 2;
+      // (a text box played a paragraph at a time: each paragraph where its own animations put it)
+      const cap = t.part.kind === 'text' && t.part.sel.captions.size === 1 && !t.part.sel.shapes.size ? this.doc.captions.get([...t.part.sel.captions][0]) : undefined;
+      if (cap && this.layers.some((l) => l.part.para !== undefined && l.part.sel.captions.has(cap.id))) {
+        if (this.onParas(cap, this.layoutOf(cap), p, done, idle, (_q, at) => inside(at) || null)) return key;
+        continue;
+      }
       const q = this.unmovedIn((part) => part === t.part || !!this.sharing.get(t.part)?.some((l) => l.part === part), p, done, idle);
-      if (b && q.x >= b.x1 - 2 && q.x <= b.x2 + 2 && q.y >= b.y1 - 2 && q.y <= b.y2 + 2) return key;
+      if (inside(q)) return key;
     }
     return null;
   }
@@ -503,6 +529,27 @@ export class SlideFrames {
     return { x: c.x + (back.x - c.x) / k, y: c.y + (back.y - c.y) / k };
   }
 
+  /**
+   * A text box's point taken back through each of its parts in turn (one for each paragraph, when
+   * it is played a paragraph at a time, each moved about its own box as draw() does it), with the
+   * paragraph the part is (none: the whole box). The point as it is when no part is moved.
+   */
+  private unmovedParas(id: number, p: Vec, done: number, fired?: Map<string, { done: number; t: number }>): { q: Vec; para?: number }[] {
+    const states = this.statesAt(done, fired);
+    const out: { q: Vec; para?: number }[] = [];
+    if (states) {
+      for (const L of this.layers) {
+        if (!L.part.sel.captions.has(id)) continue;
+        const e = states.get(L.part)?.emph;
+        if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1)) { out.push({ q: p, para: L.part.para }); continue; }
+        const m = moved(e, this.page.size), c = { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 }, k = e.scale || 1;
+        const back = turnAbout({ x: p.x - m.x, y: p.y - m.y }, c, -e.rot);
+        out.push({ q: { x: c.x + (back.x - c.x) / k, y: c.y + (back.y - c.y) / k }, para: L.part.para });
+      }
+    }
+    return out.length ? out : [{ q: p }];
+  }
+
   /** What the animations played so far did to the first part `mine` takes that they moved, grown or turned: moved by `m`, grown by `k` and turned by `rot` about `c`. */
   private motionIn(mine: (part: Part) => boolean, done: number, fired?: Map<string, { done: number; t: number }>): { m: Vec; c: Vec; rot: number; k: number } | null {
     const states = this.statesAt(done, fired);
@@ -547,11 +594,9 @@ export class SlideFrames {
     for (const c of doc.captions.values()) {
       if (c.hidden || !c.runs.some((r) => r.link) || !this.showing(done, 'captions', c.id, fired)) continue;
       const lay = this.layoutOf(c);
-      // (where the point is on the text as drawn: moved, grown or turned by its animations so far)
-      const at = this.unmoved('captions', c.id, p, done, fired);
-      const q = c.rot ? turnAbout(at, c, -c.rot) : at;
-      if (!this.showing(done, 'captions', c.id, fired, this.paraAt(lay, q.y - c.y))) continue;
-      const span = linkAtPoint(lay, c.runs, q.x - c.x, q.y - c.y);
+      // (where the point is on the text as drawn: moved, grown or turned by its animations so far,
+      // each paragraph by its own when it is played a paragraph at a time)
+      const span = this.onParas(c, lay, p, done, fired, (q) => linkAtPoint(lay, c.runs, q.x - c.x, q.y - c.y));
       if (!span) continue;
       // (not when a picture, table or filled shape is drawn over the text there)
       const over = this.shapesAt(p, done, fired).filter(({ s, q }) => covers(s, q)).map(({ s }) => s);
@@ -573,12 +618,10 @@ export class SlideFrames {
     for (const c of doc.captions.values()) {
       if (c.hidden || !want(c) || !this.showing(done, 'captions', c.id, fired)) continue;
       const lay = this.layoutOf(c);
-      // (where the point is on the text as drawn: moved, grown or turned by its animations so far)
-      const at = this.unmoved('captions', c.id, p, done, fired);
-      const q = c.rot ? turnAbout(at, c, -c.rot) : at;
-      if (!this.showing(done, 'captions', c.id, fired, this.paraAt(lay, q.y - c.y))) continue;
+      // (where the point is on the text as drawn: moved, grown or turned by its animations so far,
+      // each paragraph by its own when it is played a paragraph at a time)
       const b = lay.box, m = 2;
-      if (q.x - c.x >= b.x1 - m && q.x - c.x <= b.x2 + m && q.y - c.y >= b.y1 - m && q.y - c.y <= b.y2 + m) top = c;
+      if (this.onParas(c, lay, p, done, fired, (q) => q.x - c.x >= b.x1 - m && q.x - c.x <= b.x2 + m && q.y - c.y >= b.y1 - m && q.y - c.y <= b.y2 + m || null)) top = c;
     }
     return top;
   }

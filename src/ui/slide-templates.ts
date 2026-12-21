@@ -157,7 +157,9 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
         .then(() => { if (!d.isConnected) return; forgetTextWidths(); for (const r of repaint) r(); });
     }
     // and once pictures still loading (a look's background picture) are in
-    repaintWhenPictures(d, () => { for (const r of repaint) r(); });
+    // (let go when the window closes, not only once another picture loads)
+    const unwatch = repaintWhenPictures(d, () => { for (const r of repaint) r(); });
+    d.addEventListener('close', unwatch);
   });
 }
 

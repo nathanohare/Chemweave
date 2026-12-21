@@ -33,7 +33,7 @@ import { UpdateUI } from '../src/ui/update-ui';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { sceneOf } from '../src/morph/scene';
-import { frame } from '../src/morph/frame';
+import { frame, sameSide } from '../src/morph/frame';
 import { chemMap } from '../src/morph/atom-map';
 
 const noop = () => undefined;
@@ -554,6 +554,25 @@ describe('Slides ▸ Morph: radical dots and radical-ion signs (batch 1311)', ()
     const dots = f.texts.filter((t) => t.text === '•');
     expect(dots.length).toBeGreaterThan(0);
     expect(dots.every((t) => t.alpha < 1)).toBe(true);
+  }));
+
+  it('tells the side of a dot from the atom to its middle, not to where its glyph is put', arial(() => {
+    const doc = new Doc();
+    const ids = doc.edit('b', () => {
+      // a methyl-type radical carbon with its partner on the left: its dot is on the right
+      const a = doc.addAtom(0, 0, 6, { radical: 'doublet' }), l = doc.addAtom(-14.4, 0, 6);
+      doc.addBond(a.id, l.id, 1);
+      return [a.id, l.id];
+    });
+    const d = sceneOf(doc, ids, new Renderer(noCanvas, noCanvas)).nodes.get(String(ids[0]))!.dots![0];
+    // (the dot's middle, kept with it, is where the glyph is put plus half its width, less its baseline)
+    expect(d.spot).toBeDefined();
+    expect(d.spot!.x).toBeGreaterThan(d.dx);
+    // (no source needed: offsets in points) two spots a little under a right angle apart, whose glyphs' places
+    // (moved left 1 and down 1.2, as a dot's are) look more than a right angle apart
+    const at = (x: number, y: number) => ({ dx: x - 1, dy: y + 1.2, spot: { x, y } });
+    expect(sameSide(at(0.5, -3), at(3, 0.3))).toBe(true);
+    expect(sameSide(at(-3, 0), at(3, 0))).toBe(false);
   }));
 
   it('pairs each dot with the nearest spot, not the one in the same place in the list', async () => {

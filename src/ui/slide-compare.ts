@@ -113,6 +113,7 @@ export class SlideComparePane {
     this.rows.clear();
     this.original = [];
     this.replaced.clear();
+    this.pairs.clear();
     this.seen = '';
     this.unwatch?.();
     this.unwatch = null;
@@ -236,7 +237,15 @@ export class SlideComparePane {
     // so its links already name the right slides here and stay as they are)
     const file = isFileVersion(theirs);
     const links = new Map<number, number>();
-    if (file) for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
+    if (file) {
+      for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
+      // (and to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
+      for (const o of this.items) {
+        if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
+        const t = theirs.slides[o.change.theirs];
+        if (t) links.set(t.id, o.made.id);
+      }
+    }
     const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), ...(file ? { links, theirs: theirs.slides.map((x) => x.id) } : {}) });
     if (c.kind === 'inserted') {
       const after = this.after(it);

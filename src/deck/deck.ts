@@ -1056,11 +1056,15 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
  * when it is next drawn, not drawn a second time beside the scaled ones).
  */
 function scaleEnergy(e: EnergyData, k: number): EnergyData {
-  const scaled = (c: Contents): Contents => ({
-    ...c,
-    atoms: c.atoms.map((a) => ({ ...a, x: a.x * k, y: a.y * k, s: (a.s ?? 1) * k })),
-    bonds: c.bonds.map((b) => ({ ...b, s: (b.s ?? 1) * k })),
-  });
+  // (everything in it, as on the slide: its atoms, bonds and their own widths, and its text,
+  // arrows, shapes and what is pinned to it, about its own origin)
+  const scaled = (c: Contents): Contents => {
+    const t = new Doc();
+    t.restoreContents(c);
+    const o = { w: 0, h: 0 };
+    t.bulk(() => scaleContents(t, o, o, k, true));
+    return t.contents();
+  };
   const mg = e.margins;
   return {
     ...e, w: e.w * k, h: e.h * k,

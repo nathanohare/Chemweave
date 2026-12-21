@@ -806,11 +806,14 @@ export class SheetAnalysis {
     });
     // Excel takes a Constraint Precision above 0 and below 1 (0 would ask for exact answers and run to Max Time)
     // and a Max Time above 0 (0 would stop before the first try): refused, not quietly made 30 seconds
+    // (text that is not a number is refused too, rather than quietly taken as the default; an empty box is the default;
+    // a Max Time of a million seconds or more is refused, as the window would show it as 30 the next time)
     const precisionProblem = (): string | null => {
-      const p = numberOr(precision.value, 1e-6);
+      const typed = (box: HTMLInputElement, fallback: number) => (box.value.trim() ? Number(box.value.trim()) : fallback);
+      const p = typed(precision, 1e-6);
       if (!(p > 0 && p < 1)) return 'Constraint Precision: enter a number above 0 and below 1 (such as 0.000001).';
-      const t = numberOr(maxTime.value, 30);
-      return t > 0 ? null : 'Max Time: enter a number of seconds above 0 (such as 30).';
+      const t = typed(maxTime, 30);
+      return t > 0 && t < 1e6 ? null : 'Max Time: enter a number of seconds above 0 and below 1,000,000 (such as 30).';
     };
     let solving = false;
     w.actions('Solve', async () => {
