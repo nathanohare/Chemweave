@@ -411,7 +411,7 @@ import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
 import { type OrientPrefs, DEFAULT_ORIENT } from './orientation-prefs';
-import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, fixedCount, crossesWalls, clampMove, insetWalls, wrapPieces } from './page-grid';
+import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, fixedCount, crossesWalls, clampMove, insetWalls, ontoOnePage, PASTE_MARGIN, wrapPieces } from './page-grid';
 import { paintPages, GRAY_ROOM_EXTRA } from './ui/page-grid-view';
 import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
@@ -1674,7 +1674,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     }
     // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
     // where the paste goes is taken first, as the window moves the pointer off the page)
-    const point = at ?? pastePoint();
+    const point = at ?? pastePoint(), chosen = !!at || !!editor.mouseOnPage;
     // (and a compound label a different compound here already has: said, and the paste can be cancelled)
     if (!(await labelsAllowPaste(got.doc)) || here.left()) return 'cancelled';
     const pick = await askStereoGroups(doc, got.doc).catch(() => 'renumber' as const);
@@ -1684,7 +1684,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file says them)
     const listNote = pastedElementListNote(got.doc);
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     const said = [done.note, listNote].filter(Boolean).join(' ');
@@ -1748,7 +1748,7 @@ function placeTable(t: TableData, label: string, top?: Vec): number {
   finishTyping();
   renderer.useStyle(doc);
   const lay = renderer.tableLayout(t);
-  const c = top ?? pasteCentre();
+  const c = top ?? pasteCentre({ w: lay.width, h: lay.height });
   const x1 = c.x - lay.width / 2, y1 = top ? top.y : c.y - lay.height / 2;
   let id = 0;
   doc.edit(label, () => { id = doc.addShape({ kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table: t }).id; });
@@ -1825,10 +1825,17 @@ function placingPage(): { w: number; h: number } | undefined {
   return deck && !deck.current?.canvas ? deck.size : undefined;
 }
 
-/** Where pasted things go: the middle of the slide's content area in Slides mode, else the middle of the window. */
-function pasteCentre(): { x: number; y: number } {
+/**
+ * Where pasted things go: the middle of the slide's content area in Slides mode, else the middle of
+ * the window (for something `size` big, as near it as keeps the whole of it on one page of the page grid).
+ */
+function pasteCentre(size?: { w: number; h: number }): { x: number; y: number } {
   const a = slideContentArea();
-  return a ? { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 } : renderer.toDoc(renderer.width / 2, renderer.height / 2);
+  if (a) return { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 };
+  const c = renderer.toDoc(renderer.width / 2, renderer.height / 2), p = size && gridPage();
+  if (!p) return c;
+  const d = ontoOnePage(p, { x1: c.x - size.w / 2, y1: c.y - size.h / 2, x2: c.x + size.w / 2, y2: c.y + size.h / 2 });
+  return { x: c.x + d.x, y: c.y + d.y };
 }
 
 /**
@@ -1842,8 +1849,8 @@ function pastePoint(): { x: number; y: number } {
 /** Paste a SMILES string or a molfile as a structure. With `quiet`, text that isn't one is left (false) without a message. */
 async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!chem.ready) { flash(engineDownText('')); return true; }
-  const c = pastePoint();
-  if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c, quiet);
+  const c = pastePoint(), under = !!editor.mouseOnPage;
+  if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c, quiet, !under);
   let mb: string | null = text.includes('M  END') ? text : null;
   // (a real molfile, its fourth line the V2000 or V3000 counts line, or SD records, is answered even
   // on a quiet paste when it can't be read; other text that only contains "M  END" is left for a text box)
@@ -1906,7 +1913,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
     doc.edit('Paste', () => {
       ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep, query });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-      editor.placeClear(placingPage());
+      editor.placeClear(placingPage(), !under);
     });
     // (a molfile with no atoms adds nothing: the text is pasted as text instead)
     if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
@@ -1945,7 +1952,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
   const paras = rich && rich.paras.length > 1 ? rich.paras : undefined;
   finishTyping();
   renderer.useStyle(doc);
-  const c = pastePoint();
+  const c = pastePoint(), under = !!editor.mouseOnPage;
   // long text wraps: to the slide's content area, or about 25 bond lengths on a drawing
   const area = slideContentArea();
   const most = area ? area.x2 - area.x1 : doc.style.bondLength * 25;
@@ -1957,7 +1964,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
   doc.edit('Paste Text', () => {
     id = doc.addCaption({ x: c.x - (b.x1 + b.x2) / 2, y: c.y - (b.y1 + b.y2) / 2, runs, justify: 'left', ...(paras ? { paras } : {}), ...(wrap ? { wrap } : {}) }).id;
     editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set([id]), arrows: new Set(), shapes: new Set() };
-    editor.placeClear(placingPage());
+    editor.placeClear(placingPage(), !under);
   });
   editor.changed();
 }
@@ -2469,7 +2476,7 @@ async function insertChart(): Promise<void> {
   const pane = await loadChartPane();
   if (here.left()) return;
   const { w, h } = pane.chartPoints(box.chart);
-  const c = pasteCentre();
+  const c = pasteCentre({ w, h });
   let made: Shape | null = null;
   doc.edit('Insert Chart', () => {
     made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: chartBoxPng(box, w, h), px: { w: box.chart.w, h: box.chart.h }, chart: box });
@@ -2569,7 +2576,7 @@ async function insertMedia(audio: boolean): Promise<void> {
   const room = deck ? { w: deck.size.w * 0.6, h: deck.size.h * 0.6 } : { w: (renderer.width * 0.6) / renderer.view.scale, h: (renderer.height * 0.6) / renderer.view.scale };
   const k = type.audio ? 0.375 : Math.min(0.75, room.w / px.w, room.h / px.h);
   const w = px.w * k, h = px.h * k;
-  const c = deck && type.audio ? { x: deck.size.w / 2, y: deck.size.h / 2 } : pasteCentre();
+  const c = deck && type.audio ? { x: deck.size.w / 2, y: deck.size.h / 2 } : pasteCentre({ w, h });
   let made: Shape | null = null;
   doc.edit(type.audio ? 'Insert Audio' : 'Insert Video', () => {
     made = doc.addShape({
@@ -4481,11 +4488,11 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
       ids = addMolfile(doc, mb, c.x, c.y);
     });
   } else {
-    const c = pastePoint();
+    const c = pastePoint(), under = !!editor.mouseOnPage;
     doc.edit('Assistant: Draw Structure', () => {
       ids = addMolfile(doc, mb, c.x, c.y);
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-      editor.placeClear(placingPage());
+      editor.placeClear(placingPage(), !under);
     });
   }
   selectNewAtoms(ids);
@@ -4593,7 +4600,7 @@ const liveHost: LiveHost = {
     try {
       for (const id of old) doc.removeAtom(id);
       editor.sel = insertDrawing(doc, src, at);
-      if (!old.length) editor.placeClear(placingPage());
+      if (!old.length) editor.placeClear(placingPage(), !editor.mouseOnPage);
       doc.commit();
     } catch (e) {
       doc.abandon();
@@ -4786,7 +4793,7 @@ function moveWithBrackets(atoms: number[], shapes: number[], dx: number, dy: num
   for (const id of shapes) moveItemShape(doc, id, { x: dx, y: dy });
 }
 
-async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false): Promise<boolean> {
+async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false, onto = false): Promise<boolean> {
   let mols: { reactants: string[]; agents: string[]; products: string[] } | null = null;
   const rxnFile = isRxn(text);
   // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)
@@ -4911,7 +4918,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set(brackets) };
       // tidied and moved clear of what is there, in the same undo step
       editor.cleanUpReaction();
-      editor.placeClear(placingPage());
+      editor.placeClear(placingPage(), onto);
     });
     placed = true;
     // (what was left out or narrowed and the Lock Structures notice in one message, so neither replaces the other; said before
@@ -5732,7 +5739,7 @@ const nameDialog = new NameDialog(async (name, closed) => {
     doc.edit('Structure from Name or SMILES', () => {
       ids = addNamed(got, c.x, c.y, doc, query);
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-      editor.placeClear(placingPage());
+      editor.placeClear(placingPage(), true);
     });
     selectNewAtoms(ids);
   } catch (err) {
@@ -5752,7 +5759,7 @@ const sequenceDialog = new SequenceDialog((t) => {
     doc.edit('Structure from Sequence', () => {
       ids = placeTemplate(doc, t, freePlacement(c, doc.style.bondLength), { noMerge: true });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-      editor.placeClear(placingPage());
+      editor.placeClear(placingPage(), true);
     });
     selectNewAtoms(ids);
   } catch (err) {
@@ -9549,9 +9556,9 @@ async function insertReference(): Promise<void> {
   const f = citeFormatOf(got.style, got.style === preferredCiteStyle().style ? preferredCiteStyle().options : undefined);
   const runs = referenceRuns(got.refs, got.form, f, got.numbered);
   const size = doc.style.captionSize;
-  const c = pasteCentre();
   const area = slideContentArea();
   const w = area ? (area.x2 - area.x1) * 0.8 : doc.style.bondLength * 24;
+  const c = pasteCentre({ w, h: 2 * size });
   let id = -1;
   doc.edit(got.refs.length === 1 ? 'Insert Reference' : 'Insert References', () => {
     id = doc.addCaption({ x: c.x - w / 2, y: c.y, runs: runs.map((r) => ({ ...r, ...(r.text === '\n' ? {} : { size }) })), justify: 'left', wrap: w }).id;
@@ -9635,7 +9642,7 @@ function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: numbe
   const room = deck ? { w: deck.size.w * 0.8, h: deck.size.h * 0.8 } : { w: (renderer.width * 0.8) / renderer.view.scale, h: (renderer.height * 0.8) / renderer.view.scale };
   const k = Math.min(0.75, room.w / px.w, room.h / px.h);
   const w = px.w * k, h = px.h * k;
-  const c = at ?? pasteCentre();
+  const c = at ?? pasteCentre({ w, h });
   let made: Shape | null = null;
   doc.edit('Insert Picture', () => {
     made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: dataUrl(bytes, mime), px });
@@ -15933,7 +15940,7 @@ splitInsert.addEventListener('click', async () => {
     const keep = pick === 'keep';
     doc.edit('Insert Structure', () => {
       editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert Structure', keep);
-      editor.placeClear(placingPage());
+      editor.placeClear(placingPage(), true);
     });
     editor.changed();
   }
@@ -21714,9 +21721,6 @@ function pageEdgesMenu(): MenuItem | null {
  * or its pieces are wrapped at the page's edges like a line of text (asked, unless a choice is set
  * in Settings ▸ Page Grid). The change joins the paste, so one undo takes both back.
  */
-/** How far in from a fixed page edge a paste is kept (points: a quarter of an inch). */
-const PASTE_MARGIN = 18;
-
 // (quiet: never asks; an assistant's Live Link insert adds pages, as "Adding pages" does)
 async function keepPasteInside(quiet = false): Promise<void> {
   const told = await keepPasteInsideTold(quiet);
@@ -21765,6 +21769,8 @@ async function keepPasteInsideTold(quiet = false): Promise<string | null> {
     }
     const now = editor.selBox();
     if (now) { const d = clampMove(now, { x: 0, y: 0 }, insetWalls(walls, PASTE_MARGIN, now)); if (d.x || d.y) for (const u of units(doc, sel, editor.measure())) moveUnit(doc, u, d); }
+    // (moved in, it may be over what was there: beside that instead, still inside)
+    editor.placeClear(placingPage());
   });
   editor.changed();
   return crossesWalls(editor.selBox() ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;

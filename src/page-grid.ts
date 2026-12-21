@@ -114,6 +114,32 @@ export function insetWalls(walls: Rect, margin: number, box: Rect): Rect {
   return { x1, y1, x2, y2 };
 }
 
+/** How far in from a page's edge or line things are kept when they are put down (points: a quarter of an inch). */
+export const PASTE_MARGIN = 18;
+
+/** The one page of the grid all of `box` is on, or null when it lies across a page line. */
+export function pageCell(p: PageSetup, box: Rect): Rect | null {
+  const c = cell(box.x1, p.w), r = cell(box.y1, p.h);
+  if (Math.max(c, lastCell(box.x2, p.w)) !== c || Math.max(r, lastCell(box.y2, p.h)) !== r) return null;
+  return { x1: c * p.w, y1: r * p.h, x2: (c + 1) * p.w, y2: (r + 1) * p.h };
+}
+
+/**
+ * The move that takes `box`, something put down with no place chosen for it, onto one page (the one
+ * its middle is on), a little way in from the page's lines, so it doesn't print cut in two. One wider
+ * or taller than a page stays where it is that way.
+ */
+export function ontoOnePage(p: PageSetup, box: Rect): Vec {
+  const w = wallsOf(p);
+  const axis = (a: number, b: number, size: number, first: number | undefined, last: number | undefined) => {
+    if (b - a > size) return 0;
+    const at = Math.min(Math.max(cell((a + b) / 2, size), first ?? -Infinity), last ?? Infinity);
+    const m = Math.min(PASTE_MARGIN, (size - (b - a)) / 2);
+    return Math.min(Math.max(a, at * size + m), (at + 1) * size - m - (b - a)) - a;
+  };
+  return { x: axis(box.x1, box.x2, p.w, w.l, w.r), y: axis(box.y1, box.y2, p.h, w.t, w.b) };
+}
+
 /** Whether a box goes past a fixed edge. */
 export function crossesWalls(box: Rect, walls: Rect, slack = 0.5): boolean {
   return box.x1 < walls.x1 - slack || box.y1 < walls.y1 - slack || box.x2 > walls.x2 + slack || box.y2 > walls.y2 + slack;

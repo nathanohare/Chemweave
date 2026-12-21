@@ -39,7 +39,7 @@ import { ASCENT, blankRoomAt } from '../text/layout';
 import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
 import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
 import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
-import { clampMove, inWalls } from '../page-grid';
+import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } from '../page-grid';
 
 /** A change to a text box's settings from the ribbon (see Editor.setTextBox). */
 export type TextBoxChange =
@@ -96,7 +96,7 @@ import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFra
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
@@ -5015,7 +5015,7 @@ export class Editor {
       // (a tree of the structures picked: the first leads to each of the others)
       if (id !== null && layout === 'tree' && picked.length >= 2) fanSteps(doc, m, id);
       if (id !== null) arrangeSmart(doc, m, id, data);
-      if (id !== null && picked.length < 2) { this.sel = emptySel(); this.sel.shapes.add(id); this.moveClear(page); }
+      if (id !== null && picked.length < 2) { this.sel = emptySel(); this.sel.shapes.add(id); this.moveClear(page, undefined, true); }
     });
     if (id === null) return false;
     this.selectOnly({ kind: 'shape', id });
@@ -7441,7 +7441,7 @@ export class Editor {
     this.doc.edit('Catalytic Cycle', () => {
       const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations, this.sel.captions);
       // drawn round selected structures it stays put; otherwise it goes beside what is there
-      smart = this.cycleSmart(made, stations.flatMap((st) => st.atoms), look, [], [], stations.length || exact ? undefined : () => this.moveClear(page));
+      smart = this.cycleSmart(made, stations.flatMap((st) => st.atoms), look, [], [], stations.length || exact ? undefined : () => this.moveClear(page, undefined, true));
     });
     if (smart !== null) this.selectOnly({ kind: 'shape', id: smart });
     this.changed();
@@ -7471,10 +7471,12 @@ export class Editor {
 
   /**
    * Move what was just pasted (the selection) the least it takes to sit clear of everything
-   * else, so pasting twice doesn't stack one copy on the other. Call inside an edit.
+   * else, so pasting twice doesn't stack one copy on the other. `onto`: no place was chosen for it
+   * (it is in the middle of the window), so it goes wholly on one page first. Call inside an edit.
    */
-  placeClear(page?: { w: number; h: number }): void {
+  placeClear(page?: { w: number; h: number }, onto = false): void {
     const doc = this.doc, m = this.measure();
+    if (onto) this.ontoPage(page);
     const mine = withFrameContents(doc, this.sel);
     const b = selectionBox(doc, mine, m);
     if (!b) return;
@@ -7484,10 +7486,31 @@ export class Editor {
     for (const id of doc.arrows.keys()) if (!mine.arrows.has(id)) others.arrows.add(id);
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
     const boxes = units(doc, others, m).map((u) => u.box);
-    const t = clearOffset(b, boxes, doc.style.bondLength, page);
+    const t = this.clearMove(b, boxes, doc.style.bondLength, page);
     // (what was there before stays: a table or diagram pasted over its original doesn't take the original's structures along)
     const stay = new Set([...doc.atoms.keys()].filter((id) => !this.sel.atoms.has(id)));
     if (t.x || t.y) this.moveSelection(t.x, t.y, stay);
+  }
+
+  /** Where something put down there may go: on the slide, or on a drawing inside the page grid's fixed edges. */
+  private roomFor(b: Rect, page?: { w: number; h: number }): Room | undefined {
+    const walls = page ? null : this.walls?.();
+    return page ?? (walls ? insetWalls(walls, PASTE_MARGIN, b) : undefined);
+  }
+
+  /** The least move that takes `b` clear of `boxes` (clearOffset), staying on the page of the grid it is on when that has room, and always inside the fixed edges. */
+  private clearMove(b: Rect, boxes: readonly Rect[], gap: number, page?: { w: number; h: number }): Vec {
+    const own = !page && this.doc.page && this.walls?.() ? pageCell(this.doc.page, b) : null;
+    if (own) { const t = clearOffset(b, boxes, gap, insetWalls(own, PASTE_MARGIN, b)); if (t.x || t.y) return t; }
+    return clearOffset(b, boxes, gap, this.roomFor(b, page));
+  }
+
+  /** Move the selection, put down where the window's middle happens to be, wholly onto one page of the page grid. */
+  private ontoPage(page?: { w: number; h: number }): void {
+    const b = !page && this.doc.page && this.walls?.() ? this.selBox() : null;
+    if (!b) return;
+    const d = ontoOnePage(this.doc.page!, b);
+    if (d.x || d.y) this.moveSelection(d.x, d.y, new Set([...this.doc.atoms.keys()].filter((id) => !this.sel.atoms.has(id))));
   }
 
   /**
@@ -7507,16 +7530,18 @@ export class Editor {
     for (const id of doc.captions.keys()) others.captions.add(id);
     for (const id of doc.arrows.keys()) others.arrows.add(id);
     for (const id of doc.shapes.keys()) others.shapes.add(id);
-    return spotBeside(b, w, h, units(doc, others, m).map((u) => u.box), doc.style.bondLength, page);
+    return spotBeside(b, w, h, units(doc, others, m).map((u) => u.box), doc.style.bondLength, this.roomFor({ x1: 0, y1: 0, x2: w, y2: h }, page));
   }
 
   /**
    * Move what was just put down (the selection) off whatever else is on the page, the least it
    * takes (beside the nearest free gap, not past the whole drawing), then bring it into view.
+   * `onto`: as placeClear's.
    * Call inside an edit.
    */
-  private moveClear(page?: { w: number; h: number }, stay?: ReadonlySet<number>): void {
+  private moveClear(page?: { w: number; h: number }, stay?: ReadonlySet<number>, onto = false): void {
     const doc = this.doc, m = this.measure();
+    if (onto) this.ontoPage(page);
     // (what stays is no part of what moves, so it is what the selection moves clear of)
     const mine = withFrameContents(doc, this.sel, stay);
     const others = emptySel();
@@ -7529,17 +7554,18 @@ export class Editor {
     const gap = doc.style.bondLength;
     const boxes = units(doc, others, m).map((u) => u.box);
     const hit = (o: Rect) => b.x1 < o.x2 && o.x1 < b.x2 && b.y1 < o.y2 && o.y1 < b.y2;
-    let go = clearOffset(b, boxes, gap, page);
+    let go = this.clearMove(b, boxes, gap, page);
     if (!go.x && !go.y && boxes.some(hit)) {
       // no free gap near: past everything else (to the right, or below when that runs off the page)
       const o = selectionBox(doc, others, m)!;
-      const over = (t: Vec) => !page ? 0 : Math.max(0, -(b.x1 + t.x)) + Math.max(0, b.x2 + t.x - page.w) + Math.max(0, -(b.y1 + t.y)) + Math.max(0, b.y2 + t.y - page.h);
+      const room = this.roomFor(b, page), r = room && roomBox(room);
+      const over = (t: Vec) => !r ? 0 : Math.max(0, r.x1 - (b.x1 + t.x)) + Math.max(0, b.x2 + t.x - r.x2) + Math.max(0, r.y1 - (b.y1 + t.y)) + Math.max(0, b.y2 + t.y - r.y2);
       const tries = [{ x: o.x2 + gap - b.x1, y: 0 }, { x: 0, y: o.y2 + gap - b.y1 }, { x: o.x1 - gap - b.x2, y: 0 }, { x: 0, y: o.y1 - gap - b.y2 }];
       go = tries.reduce((best, t) => (over(t) < over(best) ? t : best));
       // on a page too full for it, as near that side as the page allows (it may overlap a little)
-      if (page) {
-        go.x = Math.min(Math.max(go.x, -b.x1), page.w - b.x2);
-        go.y = Math.min(Math.max(go.y, -b.y1), page.h - b.y2);
+      if (r) {
+        go.x = Math.min(Math.max(go.x, r.x1 - b.x1), r.x2 - b.x2);
+        go.y = Math.min(Math.max(go.y, r.y1 - b.y1), r.y2 - b.y2);
       }
     }
     if (go.x || go.y) this.moveSelection(go.x, go.y, stay);

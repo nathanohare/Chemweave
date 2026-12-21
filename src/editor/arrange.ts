@@ -549,16 +549,23 @@ export const rotation = (c: Vec, ang: number) => (p: Vec): Vec => {
 export const mirrorX = (cx: number) => (p: Vec): Vec => ({ x: 2 * cx - p.x, y: p.y });
 export const mirrorY = (cy: number) => (p: Vec): Vec => ({ x: p.x, y: 2 * cy - p.y });
 
+/** Where things put down have to stay: a slide of this size, or a box (open sides at infinity). */
+export type Room = { w: number; h: number } | Rect;
+/** A room as a box. */
+export const roomBox = (r: Room): Rect => ('w' in r ? { x1: 0, y1: 0, x2: r.w, y2: r.h } : r);
+const insideRoom = (r: Rect, x1: number, y1: number, x2: number, y2: number) => x1 >= r.x1 && y1 >= r.y1 && x2 <= r.x2 && y2 <= r.y2;
+
 /**
  * How far to move a box `b` (something just pasted) so that it overlaps none of `others`,
  * moving it as little as possible: the shifts tried line it up a `gap` beside one of the boxes
- * near it. Inside `page` when one is given. (0, 0) when it is clear already, or when nothing
+ * near it (or, when it is past an edge of `page`, just inside that edge). Inside `page` when one is given. (0, 0) when it is clear already, or when nothing
  * near enough is clear.
  */
-export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?: { w: number; h: number }): Vec {
+export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?: Room): Vec {
   const w = b.x2 - b.x1, h = b.y2 - b.y1;
   const hits = (t: Vec, o: Rect) => b.x1 + t.x < o.x2 + gap / 2 && o.x1 < b.x2 + t.x + gap / 2 && b.y1 + t.y < o.y2 + gap / 2 && o.y1 < b.y2 + t.y + gap / 2;
-  const onPage = (t: Vec) => !page || (b.x1 + t.x >= 0 && b.y1 + t.y >= 0 && b.x2 + t.x <= page.w && b.y2 + t.y <= page.h);
+  const room = page && roomBox(page);
+  const onPage = (t: Vec) => !room || insideRoom(room, b.x1 + t.x, b.y1 + t.y, b.x2 + t.x, b.y2 + t.y);
   const zero = { x: 0, y: 0 };
   if (!others.some((o) => hits(zero, o))) return zero;
   // only the boxes it could land among (nearest first), so huge drawings stay quick
@@ -567,6 +574,10 @@ export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?
   const dist = (o: Rect) => Math.hypot(Math.max(o.x1 - cx, 0, cx - o.x2), Math.max(o.y1 - cy, 0, cy - o.y2));
   const near = others.filter((o) => dist(o) < reach).sort((p, q) => dist(p) - dist(q)).slice(0, 80);
   const xs = [0], ys = [0];
+  if (room) {
+    if (b.x1 < room.x1) xs.push(room.x1 - b.x1); else if (b.x2 > room.x2) xs.push(room.x2 - b.x2);
+    if (b.y1 < room.y1) ys.push(room.y1 - b.y1); else if (b.y2 > room.y2) ys.push(room.y2 - b.y2);
+  }
   for (const o of near) {
     xs.push(o.x2 + gap - b.x1, o.x1 - gap - b.x2);
     ys.push(o.y2 + gap - b.y1, o.y1 - gap - b.y2);
@@ -586,11 +597,12 @@ export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?
  * (clearOffset, with `b` among what to keep clear of); failing that too, to the right, kept on the
  * page as far as the page allows.
  */
-export function spotBeside(b: Rect, w: number, h: number, others: readonly Rect[], gap: number, page?: { w: number; h: number }): Vec {
+export function spotBeside(b: Rect, w: number, h: number, others: readonly Rect[], gap: number, page?: Room): Vec {
   const box = (p: Vec): Rect => ({ x1: p.x, y1: p.y, x2: p.x + w, y2: p.y + h });
   const all = [b, ...others];
   const clear = (p: Vec) => !all.some((o) => p.x < o.x2 + gap / 2 && o.x1 < p.x + w + gap / 2 && p.y < o.y2 + gap / 2 && o.y1 < p.y + h + gap / 2);
-  const onPage = (p: Vec) => !page || (p.x >= 0 && p.y >= 0 && p.x + w <= page.w && p.y + h <= page.h);
+  const room = page && roomBox(page);
+  const onPage = (p: Vec) => !room || insideRoom(room, p.x, p.y, p.x + w, p.y + h);
   const tries: Vec[] = [{ x: b.x2 + gap, y: b.y1 }, { x: b.x1, y: b.y2 + gap }];
   for (const p of tries) if (onPage(p) && clear(p)) return p;
   for (const p of tries) {
@@ -599,9 +611,9 @@ export function spotBeside(b: Rect, w: number, h: number, others: readonly Rect[
     if (onPage(q) && clear(q)) return q;
   }
   const p = { ...tries[0] };
-  if (page) {
-    p.x = Math.max(0, Math.min(p.x, page.w - w));
-    p.y = Math.max(0, Math.min(p.y, page.h - h));
+  if (room) {
+    p.x = Math.max(room.x1, Math.min(p.x, room.x2 - w));
+    p.y = Math.max(room.y1, Math.min(p.y, room.y2 - h));
   }
   return p;
 }
