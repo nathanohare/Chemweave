@@ -5,6 +5,7 @@
 // cell holds and how its value was worked out.
 
 import { cssEscape, tickMenuItems } from './escape';
+import { buttonFor, under } from './command-button';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
@@ -858,7 +859,7 @@ export class SheetMode {
           else this.host.flash('Dashboard tiles support scatter, line, column, bar, area, pie, Sankey, treemap and decomposition tree charts. Insert this chart type on a sheet instead.', 5000);
         } else this.charts.insert(name.slice(6) as ChartKind);
         break;
-      case 'chart-gallery': this.chartGallery.toggle(this.ribbon.querySelector<HTMLElement>('[data-sh="chart-gallery"]')); break;
+      case 'chart-gallery': this.chartGallery.toggle(buttonFor('chart-gallery', { kind: 'sh' }) ?? this.ribbon.querySelector<HTMLElement>('[data-sh="chart-gallery"]')); break;
       case 'dash-add-chart': void this.dashUi.addTile('chart'); break;
       case 'dash-add-kpi': void this.dashUi.addTile('kpi'); break;
       case 'dash-add-table': void this.dashUi.addTile('table'); break;
@@ -1429,7 +1430,7 @@ export class SheetMode {
     const v = this.view;
     const R = v.sel.range;
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
-    if (!kind) { const b = this.ribbon.querySelector('[data-sh=insert]')!.getBoundingClientRect(); this.insertMenu(b.left, b.bottom + 2); return; }
+    if (!kind) { const b = under('insert', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.insertMenu(b.left, b.bottom); return; }
     const n = kind === 'row' ? Math.min(R.r2, R.r1 + 999) - R.r1 + 1 : Math.min(R.c2, R.c1 + 199) - R.c1 + 1;
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
     if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
@@ -1443,7 +1444,7 @@ export class SheetMode {
     const v = this.view;
     const R = v.sel.range;
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
-    if (!kind) { const b = this.ribbon.querySelector('[data-sh=delete]')!.getBoundingClientRect(); this.deleteMenu(b.left, b.bottom + 2); return; }
+    if (!kind) { const b = under('delete', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.deleteMenu(b.left, b.bottom); return; }
     const s = v.sheet!;
     const n = deleteCount(R, kind, kind === 'row' ? s.lastRow : s.lastCol);
     const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));

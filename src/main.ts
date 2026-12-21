@@ -43,6 +43,7 @@ import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
+import { QUICK_ACCESS_FROM, buttonFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
@@ -1257,8 +1258,9 @@ $('#help-close').addEventListener('click', () => $<HTMLDialogElement>('#help').c
 const LAYOUT_PREVIEWS = new Set(['align-hcenter-auto', 'align-vcenter-auto', 'align-hcenter-box', 'align-vcenter-box', 'align-hcenter-focal', 'align-vcenter-focal', 'distribute-h', 'distribute-v', 'distribute-h-gaps', 'distribute-v-gaps', 'distribute-h-focal', 'distribute-v-focal', 'distribute-h-auto', 'distribute-v-auto', 'arrange-row', 'arrange-column']);
 let layoutPreviewOn: string | null = null;
 document.addEventListener('pointerover', (e) => {
-  const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-cmd], [data-hover-cmd]');
-  const cmd = el ? el.dataset.hoverCmd ?? el.dataset.cmd ?? null : null;
+  // (a right-click menu's row says its command in data-hover-cmd)
+  const row = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-hover-cmd]');
+  const cmd = row?.dataset.hoverCmd ?? commandAt(e.target)?.cmd ?? null;
   // (the ribbon's Distribute buttons space things the way their menu says)
   // (and the Align Center and Middle buttons line up what theirs says)
   const how = cmd === 'distribute-h' || cmd === 'distribute-v' ? (focalPrefs.distribute === 'gaps-only' ? cmd : `${cmd}-${focalPrefs.distribute === 'focal' ? 'focal' : 'auto'}`)
@@ -1304,7 +1306,7 @@ function alignMenu(r: DOMRect): void {
 function refreshAlignTips(): void {
   const by = focalPrefs.align === 'focal' ? 'focal points' : focalPrefs.align === 'box' ? 'box centers' : 'focal points when set, else box centers';
   for (const [cmd, name] of [['align-hcenter', 'Align Center'], ['align-vcenter', 'Align Middle']] as const)
-    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) b.dataset.tip = b.title = `${name} (${by}; change with the arrow beside it)`;
+    setCommandTip(cmd, `${name} (${by}; change with the arrow beside it)`);
 }
 
 /** What the Distribute buttons make equal: the ▾ choice ('gaps-only' is Equal Gaps always). */
@@ -1314,10 +1316,8 @@ function distributeHow(): 'gaps' | 'focal' | 'auto' { return focalPrefs.distribu
 function refreshDistributeTips(): void {
   const by = focalPrefs.distribute === 'focal' ? 'equal focal point spacing' : focalPrefs.distribute === 'gaps-only' ? 'equal gaps' : 'focal points when set, else equal gaps';
   for (const [cmd, name] of [['distribute-h', 'Distribute Horizontally'], ['distribute-v', 'Distribute Vertically']] as const)
-    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) {
-      // kept as the button's own tip, which refreshKeys adds the shortcut to
-      b.dataset.tip = b.title = `${name} (${by}; change with the arrow beside it)`;
-    }
+    // (kept as the button's own tip, which refreshKeys adds the shortcut to)
+    setCommandTip(cmd, `${name} (${by}; change with the arrow beside it)`);
 }
 
 // the Presentation and Design ribbons' Distribute, Align Center and Align Middle buttons get the same ▾ as the Canvas ribbon's
@@ -1326,15 +1326,10 @@ for (const b of document.querySelectorAll<HTMLElement>(['distribute-h', 'distrib
   b.setAttribute('aria-haspopup', 'menu');
   b.insertAdjacentHTML('beforeend', '<span class="cr-drop" aria-hidden="true">▾</span>');
 }
-document.addEventListener('click', (e) => {
-  const drop = (e.target as HTMLElement | null)?.closest('.cr-drop');
-  const b = drop?.closest<HTMLElement>('.ribbon:not(#canvas-ribbon) [data-cmd]');
-  if (!b) return;
-  e.stopPropagation();
-  e.preventDefault();
-  if (b.dataset.cmd === 'align-hcenter' || b.dataset.cmd === 'align-vcenter') alignMenu(b.getBoundingClientRect());
-  else distributeMenu(b.getBoundingClientRect());
-}, true);
+// (the Canvas ribbon opens its own buttons' menus, below a flyout's row too: canvas-ribbon.ts)
+onDropArrow('.ribbon:not(#canvas-ribbon) [data-cmd], .ribbon [data-own-cmd]', (cmd, r) => {
+  if (cmd === 'align-hcenter' || cmd === 'align-vcenter') alignMenu(r); else distributeMenu(r);
+});
 
 /**
  * Show Reaction Roles (Ctrl+Shift+8, as Word's Show/Hide ¶): every reaction step's starting
@@ -1969,7 +1964,7 @@ const NEW_CYCLE_LOOK: CycleLook = { names: 'full', reagentArrows: true };
 async function smartGallery(): Promise<void> {
   finishTyping();
   // (from the Schemes flyout, under its button: the list has closed)
-  const anchor = [...document.querySelectorAll<HTMLElement>('.ribbon button[data-cmd="smart-scheme"], .toolbox button[data-cmd="smart-scheme"], .ribbon .rb-fly:has(.rb-fly-menu [data-cmd="smart-scheme"]) > .rb-fly-btn')].find((b) => b.getBoundingClientRect().width > 0) ?? null;
+  const anchor = buttonFor('smart-scheme', { also: '.ribbon .rb-fly:has(.rb-fly-menu [data-cmd="smart-scheme"]) > .rb-fly-btn' });
   const work = $('#work').getBoundingClientRect();
   const { showSmartGallery } = await import('./ui/smart-gallery');
   const pick = await showSmartGallery({
@@ -9492,9 +9487,8 @@ async function zoteroSlides(command: ZoteroCommand): Promise<void> {
 
 /** Insert > Zotero ▾ on a presentation: Zotero's commands in a menu under the button. */
 function zoteroSlidesMenu(): void {
-  const b = document.querySelector<HTMLElement>('[data-cmd="zotero-menu"]');
-  const r = b?.getBoundingClientRect();
-  showContextMenu(r ? r.left : 200, r ? r.bottom : 120, [{ cmd: 'zotero-cite' }, { cmd: 'zotero-bib' }, { cmd: 'zotero-refresh' }, null, { cmd: 'zotero-prefs' }, { cmd: 'zotero-unlink' }], { run: (cmd) => void command(cmd), key: commandKey });
+  const at = under('zotero-menu');
+  showContextMenu(at.left, at.bottom, [{ cmd: 'zotero-cite' }, { cmd: 'zotero-bib' }, { cmd: 'zotero-refresh' }, null, { cmd: 'zotero-prefs' }, { cmd: 'zotero-unlink' }], { run: (cmd) => void command(cmd), key: commandKey });
 }
 
 /** Insert > Presentation > References Slide: a slide after the last one listing the references the slides show (or all of them), kept up to date. */
@@ -14108,9 +14102,6 @@ function pickedGeo(): Shape[] {
   return [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'geo' && !x.diagram);
 }
 
-/** The ribbon or menu button pressed last (a drop-down it opens goes under it, a copy in a group of your own too). */
-let lastPressed: Element | null = null;
-document.addEventListener('click', (e) => { lastPressed = (e.target as Element | null)?.closest?.('[data-cmd], [data-own-cmd], [data-doc]') ?? null; }, true);
 // (a copy in a group of your own is pressed as its button is)
 mirrorPressed();
 /**
@@ -14118,7 +14109,7 @@ mirrorPressed();
  * `also`: the other buttons that run it (a Document ribbon's data-doc one).
  */
 function dropAnchor(cmd: string, also = ''): HTMLElement {
-  return dropAnchorFor(cmd, lastPressed, also) ?? document.querySelector<HTMLElement>('#ribbon .rb-tabs')!;
+  return dropAnchorFor(cmd, undefined, also) ?? document.querySelector<HTMLElement>('#ribbon .rb-tabs')!;
 }
 
 /** Shape Styles: the gallery of ready-made looks for the shapes picked, in the deck's colours. */
@@ -14249,10 +14240,10 @@ const COMMANDS: Record<string, () => unknown> = {
   new: () => { finishTab(); ws.newDrawing(); },
   'preflight': () => {
     finishTyping();
-    void preflightPane.get().then((p) => { if (p.open) p.refresh(); else p.show(document.querySelector<HTMLElement>('[data-cmd="preflight"]:not([hidden])')); })
+    void preflightPane.get().then((p) => { if (p.open) p.refresh(); else p.show(buttonFor('preflight')); })
       .catch((e) => flash(`Check Figure for Journal could not open: ${String(e)}`));
   },
-  'check-accessibility': () => { finishTyping(); if (accessibility.open) accessibility.refresh(); else accessibility.show(document.querySelector<HTMLElement>('[data-cmd="check-accessibility"]:not([hidden])')); },
+  'check-accessibility': () => { finishTyping(); if (accessibility.open) accessibility.refresh(); else accessibility.show(buttonFor('check-accessibility')); },
   'alt-text': () => { finishTyping(); void drawingAltText(); },
   'new-slides': () => { finishTab(); ws.newSlides(); offerTemplates('slides'); },
   'new-design': () => newDesign(),
@@ -14401,16 +14392,14 @@ const COMMANDS: Record<string, () => unknown> = {
   'lock-items-deck': () => { const d = deckNow(); if (d) { finishTyping(); d.setItemsLocked(!!d.master.itemsUnlocked); showMasterView(); } },
   'layout-title-look': () => { const d = masterViewNow(); const def = d?.pageLayout(); if (d && def) { finishTyping(); d.setLayoutMeta({ titleLook: !def.titleLook }, 'Title Slide Colors'); } },
   'shape-fill-menu': () => {
-    const b = [...document.querySelectorAll<HTMLElement>('.ribbon [data-cmd="shape-fill-menu"]')].find((x) => x.offsetParent);
-    const r = b?.getBoundingClientRect();
-    showContextMenu(r ? r.left : 200, r ? r.bottom + 2 : 120, [{ cmd: 'shape-picture-fill', label: 'Picture…' }, { cmd: 'shape-no-picture-fill', label: 'No Picture' }], { run: (cmd) => void command(cmd), key: commandKey });
+    const at = under('shape-fill-menu', undefined, { gap: 2 });
+    showContextMenu(at.left, at.bottom, [{ cmd: 'shape-picture-fill', label: 'Picture…' }, { cmd: 'shape-no-picture-fill', label: 'No Picture' }], { run: (cmd) => void command(cmd), key: commandKey });
   },
   'section-menu': () => {
-    const b = document.querySelector<HTMLElement>('#ribbon [data-cmd="section-menu"]');
-    const r = b?.getBoundingClientRect();
+    const at = under('section-menu', undefined, { gap: 2 });
     const d = deckNow();
     const items: MenuItem[] = d?.sections.length ? [{ cmd: 'add-section' }, null, ...sectionItems()] : [{ cmd: 'add-section' }];
-    showContextMenu(r ? r.left : 200, r ? r.bottom + 2 : 120, items, { run: (cmd) => void command(cmd), key: commandKey });
+    showContextMenu(at.left, at.bottom, items, { run: (cmd) => void command(cmd), key: commandKey });
   },
   'view-normal': () => setSlideView('normal'),
   'view-outline': () => setSlideView(outlineView.shown ? 'normal' : 'outline'),
@@ -17521,8 +17510,8 @@ function commandKey(cmd: string): string | undefined {
 
 /** Show the current keys in the menus and tool tips, and tick the options that are on. */
 function refreshKeys(): void {
-  for (const b of document.querySelectorAll<HTMLButtonElement>('.menu button[data-cmd], .ribbon button[data-cmd], .ribbon button[data-sh], .ribbon button[data-doc]')) {
-    const k = commandKey((b.dataset.cmd ?? b.dataset.sh ?? b.dataset.doc)!);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.menu button[data-cmd], .ribbon button[data-cmd], .ribbon button[data-own-cmd], .ribbon button[data-sh], .ribbon button[data-doc]')) {
+    const k = commandKey((commandOf(b) ?? b.dataset.sh ?? b.dataset.doc)!);
     if (b.closest('.ribbon')) {
       const base = b.dataset.tip ?? (b.dataset.tip = b.title);
       b.title = k ? `${base} (${k})` : base;
@@ -21151,11 +21140,11 @@ quickBar = new QuickBar($('#quick-bar'), {
 });
 // right-click a menu item, or a ribbon button that runs a menu command, to put it on the quick bar (or take it off)
 document.addEventListener('contextmenu', (e) => {
-  const b = (e.target as Element).closest<HTMLButtonElement>('header .menu [data-cmd], #backstage .menu [data-cmd], .ribbon button[data-cmd]');
-  if (!b || !quickBar) return;
+  const at = commandAt(e.target, QUICK_ACCESS_FROM);
+  if (!at || !quickBar) return;
   e.preventDefault();
   const qb = quickBar;
-  showContextMenu(e.clientX, e.clientY, [...qb.menuFor(b.dataset.cmd!), { cmd: 'qa-edit', label: 'Customize Quick Access Toolbar…' }], { run: (c) => qb.run(c), key: () => undefined });
+  showContextMenu(e.clientX, e.clientY, [...qb.menuFor(at.cmd), { cmd: 'qa-edit', label: 'Customize Quick Access Toolbar…' }], { run: (c) => qb.run(c), key: () => undefined });
 });
 
 // ---------------------------------------------------------------- Search Commands (Alt+Q)

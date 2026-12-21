@@ -6,7 +6,8 @@
 import { cutAt } from '../feedback';
 import { commandIcon } from './command-icons';
 import { topMenuEntry } from './context-menu';
-import { cmdSel, cssEscape } from './escape';
+import { cssEscape } from './escape';
+import { buttonFor } from './command-button';
 
 /** What is changed in one ribbon. Groups are named "g:<name>" (the ribbon's) or "own:<id>" (yours). */
 export interface RibbonPrefs {
@@ -348,13 +349,10 @@ export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): 
  * (a copy in a group of your own, which has no data-cmd, included), else under a button for it
  * that is showing, else under the tabs of the ribbon showing. Null when no ribbon is showing.
  */
-export function dropAnchorFor(cmd: string, pressed: Element | null, also = ''): HTMLElement | null {
-  const shows = (x: Element | null): x is HTMLElement => x instanceof HTMLElement && x.isConnected && !!x.offsetParent;
-  // (`also`: the other buttons that run it, as a Document ribbon's data-doc button and its copies)
-  const sel = `${cmdSel(cmd)}, [data-own-cmd="${cssEscape(cmd)}"]${also ? `, ${also}` : ''}`;
-  if (shows(pressed) && pressed.matches(sel)) return pressed;
-  const b = [...document.querySelectorAll<HTMLElement>(sel)].find(shows);
-  return b ?? [...document.querySelectorAll<HTMLElement>('.ribbon .rb-tabs')].find(shows) ?? null;
+export function dropAnchorFor(cmd: string, pressed?: Element | null, also = ''): HTMLElement | null {
+  // (`pressed`: the button pressed last when not given; `also`: the other buttons that run it, as a Document ribbon's data-doc button and its copies)
+  return buttonFor(cmd, { pressed, also })
+    ?? [...document.querySelectorAll<HTMLElement>('.ribbon .rb-tabs')].find((x) => x.isConnected && !!x.offsetParent) ?? null;
 }
 
 /** A group of your own, as the ribbon shows it: its buttons in columns of three, its name under them. */
