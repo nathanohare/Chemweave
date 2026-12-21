@@ -1287,7 +1287,10 @@ class CdxmlWriter {
       .filter((b) => !outsideValence(b) && !donations.has(b.id)).map((b) => b.order));
     const g = labelGraph(label, ext);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
-    const heavy = g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el');
+    // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
+    // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
+    // as one atom, the line would be an ordinary bond, an NH3 with four bonds)
+    const heavy = g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size;
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1418,7 +1421,7 @@ class CdxmlWriter {
         Charge: m.charge || null,
         // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom)
         Isotope: !m.dummy && m.iso ? m.iso : null,
-        NumHydrogens: donors.has(i) ? m.hCount ?? null : null,
+        NumHydrogens: donors.has(i) || (i === 0 && donations.size) ? m.hCount ?? null : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,
       }));

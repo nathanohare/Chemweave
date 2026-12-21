@@ -502,7 +502,7 @@ export class CompoundLibraryWindow {
     const got = await ask('Add by Name or SMILES', [
       { name: 'text', label: 'Name, SMILES, CAS RN, or molfile', value: '', type: 'textarea', growRows: true, enterSubmits: true },
       { name: 'label', label: 'Number', value: '', placeholder: 'its compound number, if it has one' },
-    ], { ok: 'Add', note: 'A systematic or common name (4-bromoanisole, caffeine), a SMILES string or a CAS RN (50-78-2). Names are read on this computer; CAS RNs are looked up on PubChem.' });
+    ], { ok: 'Add', note: 'A systematic or common name (4-bromoanisole, caffeine), a SMILES string, a CAS RN (50-78-2), or a pasted molfile. Names are read on this computer; CAS RNs are looked up on PubChem.' });
     const text = typedChemistryText(got?.text ?? '');
     if (!got || !text) return;
     const s = await this.host.fromText(text);

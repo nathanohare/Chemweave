@@ -2827,6 +2827,9 @@ export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGr
  */
 export function labelAtomAt(label: string, ext: number, at: number, takes = 1, toMetal = false, others = ext - takes): number | null {
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
+  // (a metal complex read in another spelling, Pd[P(Ph)3]2 as Pd(PPh3)2: the characters of the text
+  // as written are not those it was read from, so no character tells an atom; the first atom joins)
+  if (metalFormula(label) !== label) return null;
   // (the graph first: it is null for a label too big to read, so the text is never spelled out past it)
   const g = labelGraph(label, ext);
   if (!g || g.atoms.length < 2) return null;

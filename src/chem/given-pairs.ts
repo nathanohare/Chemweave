@@ -2,25 +2,42 @@
 // pair: the atom that gives it keeps the hydrogens it has as a free molecule. Used for text boxes
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
-import { otherIsMetal, outsideValence, type Atom, type Doc } from '../model';
+import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, metalFormula } from './elements';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, kekulize, labelDonates, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelDonates, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
-/** Lines from a label's first atom to a metal that take none of the donor's valence. */
+/**
+ * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
+ * NH3 on Pt)? One rule for the molfile writer, CDXML files, the label's tooltip and Contract, so they
+ * agree. Its other bonds count by bond order (the NH of C=NH on a metal is an imine's N giving its
+ * pair). Not a label with a + charge of its own, NH3 with a + on Al−: its pair already makes the
+ * bond, the charge-separated form of the adduct, an ordinary bond (outside review of PR #1232). In a
+ * file (`files`), not a line drawn with a wedge, hash or wavy line either, which is written as drawn
+ * (a coordination bond goes from its donor and has no stereo of its own), except a CO's: M–C≡O as an
+ * ordinary bond is a file no reader takes. `look`: the bond as the file writes it (a chair drawn flat).
+ */
+export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boolean; look?: Bond } = {}): boolean {
+  if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
+  if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
+  const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
+    .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + o.order, 0);
+  return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+}
+
+/**
+ * Lines from a label's first atom to a metal that take none of the donor's valence: a drawn dative
+ * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file).
+ */
 export function headDonations(doc: Doc, a: Atom): Set<number> {
   const out = new Set<number>();
   if (!a.label) return out;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
-  const ordinary = bonds.filter((b) => !outsideValence(b));
-  // (the valence the label's other bonds use, a double bond counted twice, as the molfile writer and
-  // the electron count give it: the NH of C=NH on a metal is an imine's N giving its lone pair)
-  const others = ordinary.filter((b) => !otherIsMetal(doc, b, a.id)).reduce((s, b) => s + b.order, 0);
-  const donor = labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
-  for (const b of bonds) {
+  for (const id of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(id)!;
     const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
-    if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || (donor && !outsideValence(b)))) out.add(b.id);
+    if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
   }
   return out;
 }

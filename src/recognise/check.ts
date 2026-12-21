@@ -6,7 +6,7 @@ import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { toMolfile } from '../chem/molfile';
 import { addMolfile } from '../io/chem-formats';
-import { addRead } from './to-drawing';
+import { addRead, type Placed } from './to-drawing';
 import type { ReadResult } from './reader';
 
 /** Below this the reader's own confidence marks a structure as doubtful (on test pictures, most below it were wrong). */
@@ -39,7 +39,7 @@ export function placeRead(doc: Doc, r: ReadResult, molblock: string | null, cx: 
 export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): Promise<Checked> {
   const doc = new Doc();
   doc.style = { ...style };
-  let placed: { ids: number[]; problems: string[] } = { ids: [], problems: [] };
+  let placed: Placed = { ids: [], problems: [] };
   const pending = r.kind === 'smiles' && r.smiles ? await chem.smilesToMol(r.smiles) : null;
   doc.edit('Read', () => {
     if (r.kind === 'graph') placed = addRead(doc, r.graph, r.w, r.h, 0, 0);
@@ -68,11 +68,11 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
   // (a stereocentre the reading has, [C@H] or [C@@H], that the drawing placed from it doesn't, a
   // wedge the engine's molfile left out: counted as centres, @@ once, in the SMILES before any CXSMILES
   // extension; not when the engine couldn't read the drawing at all, which is said above, an empty
-  // answer included, nor again for a centre the picture reader already said was read without a wedge)
+  // answer included, nor again for the centres the picture reader already said were read without a
+  // wedge: those are taken off the count, so another centre lost beside them is still reported)
   const centers = (s: string) => (s.trim().split(/\s/, 1)[0].match(/@@?/g) ?? []).length;
   const source = r.kind === 'graph' ? r.graph.smiles : r.smiles;
-  const unwedged = placed.problems.some((p) => p.startsWith('A stereocenter was read without a wedge'));
-  if (smiles && !unwedged && centers(source) > centers(smiles)) {
+  if (smiles && centers(source) - (placed.flat ?? 0) > centers(smiles)) {
     problems.push('Some stereocenters in the reading could not be confirmed in the drawing. Check the wedges.');
   }
   return { doc, smiles, problems, molblock: pending };

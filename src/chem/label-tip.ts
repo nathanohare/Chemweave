@@ -3,9 +3,9 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { LONE_PAIR, givenPairs } from './given-pairs';
+import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
-import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 
 import { ligandByAbbr } from './ligands';
@@ -140,17 +140,16 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
  */
 export function labelTipBonds(doc: Doc, a: Atom): number[] {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
-  const toMetal = (b: Bond) => { const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1); return !!o && isMetalAtom(o); };
-  // (by bond order, as the molfile writer counts them: a C=NH's N on a metal gives its lone pair)
-  const others = bonds.filter((b) => !toMetal(b)).reduce((t, b) => t + b.order, 0);
-  const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+  // (the lines along which the label gives a metal its lone pair, by the molfile writer's rule: a
+  // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't)
+  const donor = (b: Bond) => labelGivesPair(doc, a, b);
   // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2: none of its valence, as the writer and the electron count read it)
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
   const gives = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; return !!a.label && !a.group && !!at && otherIsMetal(doc, b, a.id) && labelJoinAt(a.label, all, at, joinValence(b), true).gives; };
   // (and a metal's line to a later atom joined as that atom's own bond, the O of CH2CH(Me)O with a Cl
   // on its CH2, is that atom's bond, whatever the label's first atom gives, as the writer saves it)
   const later = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return false; const j = labelJoinAt(a.label, all, at, joinValence(b), true); return !j.gives && !!j.k; };
-  const ext = bonds.map((b) => ((donor && toMetal(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
+  const ext = bonds.map((b) => ((donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
   if (ext.length) return ext;
   // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)

@@ -7,6 +7,8 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, statedH } from '../chem/elemen
 import { ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { parseSmiles } from '../chem/labels';
 import { possibleStereocentres } from '../chem/stereo';
+import { groupGraph } from '../chem/group-smiles';
+import { groupFormula } from '../chem/group-formula';
 import type { ReadGraph } from './molscribe';
 
 export interface ReadAtom {
@@ -212,7 +214,12 @@ export function layout(g: ReadGraph, bonds: ReadBond[], w: number, h: number, bo
   return pts.map(([x, y]) => [x * k, y * k]);
 }
 
-export interface Placed { ids: number[]; problems: string[] }
+export interface Placed {
+  ids: number[];
+  problems: string[];
+  /** Stereocentres of the reading drawn flat, read with no wedge or hash (reported in `problems`). */
+  flat?: number;
+}
 
 /** Add what was read to the drawing, centred at (cx, cy). */
 export function addRead(doc: Doc, g: ReadGraph, w: number, h: number, cx: number, cy: number): Placed {
@@ -255,7 +262,7 @@ function statedHydrogens(a: ReadAtom, bondOrderSum: number): { radical?: 'double
 }
 
 /** What was read as it is placed: its atoms, bonds (aromatic rings given double bonds), each atom's stated hydrogens, and the problems found. */
-export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; bonds: ReadBond[]; stated: { radical?: 'doublet' | 'triplet'; label?: string }[]; problems: string[] } {
+export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; bonds: ReadBond[]; stated: { radical?: 'doublet' | 'triplet'; label?: string }[]; problems: string[]; flat: number } {
   const atoms = g.symbols.map(parseSymbol);
   const bonds = readBonds(g);
   const problems: string[] = [];
@@ -286,7 +293,7 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
   const degree = atoms.map(() => 0);
   for (const b of bonds) { degree[b.a]++; degree[b.b]++; }
   const allene = (i: number) => atoms[i].z === 6 && doubles[i] === 2 && degree[i] === 2;
-  const flat = atoms.some((a, i) => a.centre && !wedged.has(i) && !missed.has(i) && !allene(i));
+  const flat = atoms.filter((a, i) => a.centre && !wedged.has(i) && !missed.has(i) && !allene(i)).length;
   if (flat) problems.push('A stereocenter was read without a wedge or hash bond, so it is drawn without its stereochemistry; check it.');
   if (atoms.some((a) => a.centre)) {
     const parsed = parseSmiles(g.smiles);
@@ -323,12 +330,12 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
     });
     if (reversed) problems.push('A wedge points the opposite way from the stereochemistry in the reading. Check its direction.');
   }
-  return { atoms, bonds, stated, problems };
+  return { atoms, bonds, stated, problems, flat };
 }
 
 /** Add what was read to the drawing with each atom at the point given (drawing points). */
 export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Placed {
-  const { atoms, bonds, stated, problems } = readPlaced(g, pts);
+  const { atoms, bonds, stated, problems, flat } = readPlaced(g, pts);
   const ids: number[] = [];
   atoms.forEach((a, i) => {
     const atom = doc.addAtom(pts[i][0], pts[i][1], a.z ?? 6, {
@@ -340,8 +347,36 @@ export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Plac
   const marked = new Set(bonds.filter((b) => b.display !== 'solid').map((b) => b.a));
   if (atoms.some((a, i) => a.z === 6 && !a.centre && !marked.has(i))) {
     const possible = possibleStereocentres(doc, ids);
-    if (ids.some((id, i) => possible.has(id) && atoms[i].z === 6 && !atoms[i].centre && !marked.has(i)))
+    if (ids.some((id, i) => possible.has(id) && atoms[i].z === 6 && !atoms[i].centre && !marked.has(i) && !abbreviationAlike(doc, id)))
       problems.push('A possible stereocenter has no wedge. Check whether the picture specifies its configuration.');
   }
-  return { ids, problems };
+  return { ids, problems, flat };
+}
+
+/**
+ * Has the atom an abbreviation on it (Et, Ph) that is the same group as another of its branches
+ * drawn out (CH2CH3)? possibleStereocentres tells an abbreviation from a drawn group by its text, so
+ * a carbon with Et and a drawn ethyl would be taken for a possible stereocenter. Told here by the
+ * groups' formulas (a branch in a ring, which reaches the atom again, is no group): two groups of one
+ * formula, n-propyl and isopropyl, are taken as alike too, so no warning is given for them.
+ */
+function abbreviationAlike(doc: Doc, id: number): boolean {
+  const branch = (n: number): Set<number> | null => {
+    const seen = new Set([n]);
+    for (const todo = [n]; todo.length;) {
+      const at = todo.pop()!;
+      for (const m of doc.neighbors(at)) {
+        if (m.id === id) { if (at !== n) return null; continue; }
+        if (seen.size > 200) return null;
+        if (!seen.has(m.id)) { seen.add(m.id); todo.push(m.id); }
+      }
+    }
+    return seen;
+  };
+  const formulas = doc.neighbors(id).map((n) => {
+    const part = branch(n.id);
+    const g = part && groupGraph(doc, part, n.id);
+    return { label: !!n.label && !!g && g.atoms.length > 1, formula: g ? groupFormula(g, 1) : null };
+  });
+  return formulas.some((f, i) => f.label && f.formula !== null && formulas.some((o, j) => j !== i && o.formula === f.formula));
 }

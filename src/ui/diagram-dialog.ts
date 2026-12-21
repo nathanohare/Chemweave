@@ -533,8 +533,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const key = rowKeys[i];
       const typed = await ask(
         'From Name or SMILES',
-        [{ name: 'text', label: `Name, SMILES or CAS number for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }],
-        { ok: 'Draw', note: `Enter a name, SMILES, or CAS number for ${who}, or paste a molfile.` },
+        [{ name: 'text', label: `Name, SMILES, CAS RN, or molfile for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }],
+        { ok: 'Draw', note: `Enter a name, SMILES, or CAS RN for ${who}, or paste a molfile.` },
       );
       const text = typedChemistryText(typed?.text ?? '');
       if (!text) return;

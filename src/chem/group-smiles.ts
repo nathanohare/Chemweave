@@ -50,7 +50,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       const read = a.group ? inner : inner - laterJoinValence(doc, id, a.label, inner, (b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1));
       const asRead = atomLabelGraph(a, read);
       if (!asRead) return null;
-      const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read }) ?? asRead;
+      const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false }) ?? asRead;
       const base = g.atoms.length;
       // (also one with its group kept from the file, where that group is the label read as written)
       // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)
