@@ -3042,6 +3042,8 @@ async function show3dModel(): Promise<void> {
       // the compound as drawn now, taken just before the rotation: a stereo edit made while the window
       // was open is part of what the rotation must keep, not a change it made
       const was = toMolfile(doc, doc.fragmentOf(root), '').molblock;
+      // (edits still being made go into the history first, so the rotation's step is the last one)
+      settlePendingEdits();
       const stepBefore = doc.topStep;
       let unshown = 0;
       doc.edit('3-D Rotation', () => ({ unshown } = placeView(doc, ex.map, v.view)));
@@ -3054,7 +3056,9 @@ async function show3dModel(): Promise<void> {
       const after = await chem.molToSmiles(toMolfile(doc, doc.fragmentOf(root), '').molblock).catch(() => null);
       if (unshown || (before && after && after !== before)) {
         // only while the rotation is still the last change: never an edit made during the check (review F307),
-        // and never an earlier step of the person's when the rotation made none
+        // and never an earlier step of the person's when the rotation made none (notes or text typed
+        // meanwhile saved first, as Undo would save them and then take them back instead)
+        if (!here.left()) settlePendingEdits();
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {
           undo();
           flash(unclearStereoMessage(true, true), 7000);
@@ -8034,6 +8038,9 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
   const read = chem.ready && (!keep || [...doc.bonds.values()].some((b) => b.display === 'bold' && (all.bonds.has(b.id) || all.atoms.has(b.a1))));
   const ids = read ? flipStructureAtoms(doc, all.atoms, all.bonds) : [];
   const before = ids.length ? flipMolfile(doc, ids) : '';
+  // (edits still being made go into the history before the flip, so the Haworth check below, which
+  // undoes the flip only while it is the last step, finds it so; saved later, they would be after it)
+  if (keep && before) settlePendingEdits();
   const sel = { atoms: new Set(editor.sel.atoms), bonds: new Set(editor.sel.bonds), captions: new Set(editor.sel.captions), arrows: new Set(editor.sel.arrows), shapes: new Set(editor.sel.shapes) };
   const r = editor.flip(axis, keep);
   const after = () => flipMolfile(doc, ids.filter((id) => doc.atoms.has(id)));
@@ -8044,12 +8051,15 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
       const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
       void flipChangedMolecule(before, after(), smiles).then((changed) => {
         if (!changed) return;
-        // (speaker notes typed since are saved first, as Undo saves them: then the flip is no longer
-        // the last change, and Undo would take the notes back instead of it)
-        flushNotes();
-        if (doc.contentsKey !== key || doc.topStep !== step || deckNow()?.historyLength !== history) return;
         // (only while the drawing is in front: Undo goes to a spreadsheet's, a document's or an SI project's own history)
-        if (siActive() || sheetActive() || docActive()) return;
+        const front = !siActive() && !sheetActive() && !docActive();
+        // (edits made since, notes or text still being typed, are saved first, as Undo saves them: then
+        // the flip is no longer the last change, and Undo would take them back instead of it)
+        if (front) settlePendingEdits();
+        if (!front || doc.contentsKey !== key || doc.topStep !== step || deckNow()?.historyLength !== history) {
+          flash('The flip may have changed the molecule: the chemistry engine reads the turned Haworth ring as another one. It was not corrected, as something else has changed since. Undo back to the flip and flip again.', 8000);
+          return;
+        }
         undo();
         // (not undone, a drag under way: not flipped again either)
         if (doc.topStep === step && deckNow()?.historyLength === history) return;
@@ -8083,18 +8093,29 @@ function flipped(r: boolean | 'stereo', other?: Promise<boolean>): void {
 }
 
 /** Undo and Redo: in Slides mode the deck's history covers every slide and the slide list; a sheet has its own. */
-function undo(): void {
-  // a change still waiting in the chart pane goes onto the page first (as the pane's own Ctrl+Z
-  // does), so Undo takes it back, and it can't come back later over what was undone
+/**
+ * Edits still being made go into the history, as Undo needs them: a change still waiting in the chart
+ * pane goes onto the page (as the pane's own Ctrl+Z does), so Undo takes it back and it can't come
+ * back later over what was undone; with the drawing in front (`drawing`), typing on it stops, so Undo
+ * never takes away the text being typed in under the typing, and speaker notes being typed are saved.
+ * A check that undoes its own step later (Flip, Preserve Stereochemistry's Haworth check, the 3-D
+ * Model's Place on Page) calls this before it notes the history it compares with, and again before
+ * it compares, so that Undo then takes back its step and never the person's edits.
+ */
+function settlePendingEdits(drawing = true): void {
   flushChartPaneNow();
+  if (!drawing) return;
+  editor.finishTypingForUndo();
+  flushNotes();
+}
+
+function undo(): void {
+  settlePendingEdits(!siActive() && !sheetActive() && !docActive());
   if (siActive()) { void siMode?.undo(false).then(refreshHistory, () => {}); return; }
   if (sheetActive()) { sheetMode.undo(); return; }
   if (docActive()) { docMode.run('undo'); return; }
   // (a drawing box over a presentation, such as a structure being drawn for a cell: its own Undo, not the deck's)
   const d = drawingOnTop() ? null : deckNow();
-  // typing stops first, so Undo never takes away the text being typed in under the typing
-  editor.finishTypingForUndo();
-  flushNotes();
   if (!d) { editor.undo(); return; }
   if (d.undo()) editor.afterUndo();
   refreshHistory();

@@ -24,6 +24,31 @@ describe('a Marvin file whose group is drawn out at many placeholders', () => {
   });
 });
 
+describe('a very large Marvin file', () => {
+  // (no source needed: made-up groups of two carbons joined by many copies of one bond, as a damaged
+  // file may list them, and many placeholders that name each)
+  const bigGroup = (id: string, title: string, bonds: number) => `<molecule id="${id}" role="SuperatomSgroup" title="${title}"><atomArray atomID="${id}a ${id}b" elementType="C C" x2="0 1" y2="0 0" sgroupAttachmentPoint="1 0"/><bondArray>${`<bond atomRefs2="${id}a ${id}b" order="1"/>`.repeat(bonds)}</bondArray></molecule>`;
+  const molecule = (k: number, title: string, bonds: number, places: number) => {
+    const rs = Array.from({ length: places }, (_, j) => `m${k}r${j}`);
+    return `<molecule><atomArray atomID="m${k}c ${rs.join(' ')}" elementType="C ${rs.map(() => 'R').join(' ')}" sgroupRef="0 ${rs.map(() => `sg${k}`).join(' ')}" x2="0 ${rs.map((_, j) => j + 1).join(' ')}" y2="0 ${rs.map(() => 1).join(' ')}"/><bondArray>${rs.map((r) => `<bond atomRefs2="m${k}c ${r}" order="1"/>`).join('')}</bondArray>${bigGroup(`sg${k}`, title, bonds)}</molecule>`;
+  };
+  const file = (mols: string[]) => `<cml><MDocument>${mols.map((m) => `<MChemicalStruct>${m}</MChemicalStruct>`).join('')}</MDocument></cml>`;
+  it('is read quickly when a group with very many bonds is named as a label at many placeholders', () => {
+    // (a group titled with a label's name, an ethyl, whose bonds are 40,000 copies of one bond)
+    const t0 = performance.now();
+    const scene = readMrv(file([molecule(0, 'Et', 40_000, 2_000)]))!;
+    expect(performance.now() - t0).toBeLessThan(3_000);
+    expect(scene.mols).toHaveLength(1);
+  }, 60_000);
+  it('stops drawing out groups once the bonds they add over the whole file pass the limit, not each structure\'s', () => {
+    // (five structures, each with a group of 4,000 bonds at 20 placeholders: 400,000 bonds in all)
+    const scene = readMrv(file(Array.from({ length: 5 }, (_, k) => molecule(k, 'Big', 4_000, 20))))!;
+    const bonds = scene.mols.reduce((t, m) => t + m.bonds.length, 0);
+    // (each structure's own 20 bonds, the groups' 4,000 bonds kept once as labels' groups, and at most 40,000 drawn out)
+    expect(bonds).toBeLessThanOrEqual(40_000 + 5 * (4_000 + 20));
+  }, 60_000);
+});
+
 describe('a label read back as its group from a Marvin file written here', () => {
   // (butan-2-ol drawn as an ethyl and a CH(OH)CH3 label, its stereocentre C2 in an "and" group)
   const drawn = (iso: number) => {
@@ -79,6 +104,16 @@ describe('LaTeX typed deeper than is read as structure', () => {
     const deep = texts(parseMath(tex)).find((t) => t.includes('a'));
     expect(deep).toBeDefined();
     expect(deep).toContain('a & b');
+    expect(deep!.match(/\\begin/g)?.length).toBe(deep!.match(/\\end/g)?.length);
+  });
+  it('keeps a matrix past the limit whole when another environment is inside it, to the matrix\'s own \\end', () => {
+    const N = 300;
+    const inner = '\\begin{pmatrix} \\begin{array}{c} x \\end{array} & b \\end{pmatrix}';
+    const tex = `${'\\begin{matrix}'.repeat(N)}${inner} & c${'\\end{matrix}'.repeat(N)}`;
+    const deep = texts(parseMath(tex)).find((t) => t.includes('pmatrix'));
+    expect(deep).toBeDefined();
+    expect(deep).toContain('\\end{array} & b \\end{pmatrix} & c');
+    // (to the \end of the matrix it began at, each environment's \begin with its \end)
     expect(deep!.match(/\\begin/g)?.length).toBe(deep!.match(/\\end/g)?.length);
   });
 });

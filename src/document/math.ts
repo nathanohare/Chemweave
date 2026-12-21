@@ -164,8 +164,8 @@ class Reader {
   }
 
   /**
-   * At a \begin of a matrix, the whole matrix as its text, to the \end that ends it (as matrixRows
-   * reads it: each \begin of a matrix inside it counted, and any \end), its name with it; or to a
+   * At a \begin of a matrix, the whole matrix as its text, to the \end that ends it (each \begin
+   * inside it, of a matrix or of another environment, counted with its own \end), its name with it; or to a
    * brace that closes the group round it. Null, nothing read, anywhere else. Text past the levels
    * read is read so: the matrix's & and \\ are never taken as the row breaks of one round it.
    */
@@ -180,7 +180,9 @@ class Reader {
       s += tokText(x);
       if (x.k === 'open') depth++;
       else if (x.k === 'close') depth--;
-      else if (x.k === 'cmd' && x.v === 'begin' && this.matrixEnvAt(this.i)) open++;
+      // (every environment's \begin with its \end, a matrix's or another's, \begin{array} in it:
+      // an \end{array} is not the \end of the matrix round it)
+      else if (x.k === 'cmd' && x.v === 'begin') open++;
       else if (x.k === 'cmd' && x.v === 'end' && --open === 0) {
         // (its name, after any spaces)
         while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) s += tokText(this.toks[this.i++]);

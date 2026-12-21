@@ -52,7 +52,8 @@ export interface FolderEntry { name: string; folder: boolean; size?: number; mod
  * into the person's Build/. Chemweave never makes a Build/ itself, so that folder is the person's
  * own and stays in the project's copies; only what Chemweave put in it is left out (ownInSpecial).
  * On a disk that tells case apart, and in the web's folder in memory, null. Null when there is a
- * folder by that very name, which is the one left out whole.
+ * folder by that very name, which is the one left out whole (build/ from every copy, snapshots/
+ * from snapshots; a project file keeps snapshots/).
  */
 export async function sharedSpecialFolder(folder: SiFolder, top: Iterable<{ name: string; folder: boolean }>, name: 'build' | 'snapshots'): Promise<string | null> {
   let other: string | null = null;
@@ -68,12 +69,15 @@ export async function sharedSpecialFolder(folder: SiFolder, top: Iterable<{ name
 
 /**
  * What Chemweave itself puts in its special folder, by the name inside it: in build/, the undo
- * holding folder (UNDO_HOLDING); in snapshots/, the snapshots (Save Snapshot's date-and-time names,
- * as SI Assistant's too). Left out of the project's copies from a shared folder (sharedSpecialFolder).
+ * holding folder (UNDO_HOLDING); in snapshots/, the snapshots, by the very names Save Snapshot
+ * gives them (snapshot.ts saveSnapshot: date, time to the second, the label as a slug, a number
+ * in brackets for a second one), so a zip of the person's own named by a date is kept. Left out
+ * of the project's copies from a shared folder (sharedSpecialFolder).
  */
 export function ownInSpecial(name: 'build' | 'snapshots', entry: string, folder: boolean): boolean {
-  return name === 'build' ? folder && entry === 'chemweave-undo' : !folder && /^\d{4}-\d{2}-\d{2}_\d{4,6}.*\.zip$/i.test(entry);
+  return name === 'build' ? folder && entry === 'chemweave-undo' : !folder && OWN_SNAPSHOT.test(entry);
 }
+const OWN_SNAPSHOT = /^\d{4}-\d{2}-\d{2}_\d{6}(?:_[a-z0-9_-]{1,48})?(?: \(\d+\))?\.zip$/;
 
 /** Changes that are never held up: the lock itself, and Chemweave's own working files in build/. */
 const unguarded = (rel: string): boolean => /^(\.lock$|build(\/|$))/.test(rel);

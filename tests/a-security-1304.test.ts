@@ -153,7 +153,8 @@ describe('an SI project whose build/ and snapshots/ folders are stored with capi
   async function project(f = new MemoryFolder('P')): Promise<[SiProject, MemoryFolder]> {
     const p = await SiProject.create(f, 'P');
     f.files.set('Build/undo.json', new TextEncoder().encode('{}'));
-    f.files.set('Snapshots/2026-01-01_1200_old.zip', new Uint8Array([1, 2, 3]));
+    // (as Save Snapshot names one: date, time to the second, the label made a slug)
+    f.files.set('Snapshots/2026-01-01_120000_old.zip', new Uint8Array([1, 2, 3]));
     return [p, f];
   }
 
@@ -163,10 +164,14 @@ describe('an SI project whose build/ and snapshots/ folders are stored with capi
     const [p, f] = await project(new CaseBlindFolder('P'));
     f.files.set('Build/chemweave-undo/u1/sections/a.json', new TextEncoder().encode('{}'));
     f.files.set('Snapshots/list.txt', new TextEncoder().encode('own'));
+    f.files.set('Snapshots/2026-01-01_120000 (2).zip', new Uint8Array([1]));
+    // (the person's own zip, named by date as people often do, but not as Save Snapshot names one)
+    f.files.set('Snapshots/2025-03-01_1200 raw.zip', new Uint8Array([1]));
     const got = await snapshotFiles(p);
-    expect(got).toEqual(expect.arrayContaining(['project.json', 'Build/undo.json', 'Snapshots/list.txt']));
+    expect(got).toEqual(expect.arrayContaining(['project.json', 'Build/undo.json', 'Snapshots/list.txt', 'Snapshots/2025-03-01_1200 raw.zip']));
     expect(got.some((x) => /chemweave-undo/.test(x))).toBe(false);
-    expect(got).not.toContain('Snapshots/2026-01-01_1200_old.zip');
+    expect(got).not.toContain('Snapshots/2026-01-01_120000_old.zip');
+    expect(got).not.toContain('Snapshots/2026-01-01_120000 (2).zip');
   });
 
   it('keeps JSON files in the person\'s own Build/ up to date when a file is renamed, on a disk that doesn\'t tell case apart', async () => {
@@ -184,7 +189,7 @@ describe('an SI project whose build/ and snapshots/ folders are stored with capi
   it('keeps them, the person\'s own folders, in a snapshot where case is told apart', async () => {
     const [p] = await project();
     const got = await snapshotFiles(p);
-    expect(got).toEqual(expect.arrayContaining(['project.json', 'Build/undo.json', 'Snapshots/2026-01-01_1200_old.zip']));
+    expect(got).toEqual(expect.arrayContaining(['project.json', 'Build/undo.json', 'Snapshots/2026-01-01_120000_old.zip']));
   });
 
   it('keeps Build/ in the project file, and still on the next save of one that had build/ beside it', async () => {
