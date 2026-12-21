@@ -608,7 +608,7 @@ class OdtReader {
     const len = (n: string, ns: 'fo' | 'svg' = 'fo') => Math.max(0, points(attr(pp, ns, n)) ?? 0);
     const space = len(kind === 'header' ? 'margin-bottom' : 'margin-top') || len('margin');
     // (a file saved here says how much it takes)
-    const lines = this.own ? 0 : Math.max(...shown.map((e) => kids(e).filter(isPara).slice(0, 20).reduce((sum, p) => sum + 1.15 * (this.resolved(attr(p, 'text', 'style-name'), 'paragraph').text.size ?? 12), 0)));
+    const lines = this.own ? 0 : maxOf(shown.map((e) => kids(e).filter(isPara).slice(0, 20).reduce((sum, p) => sum + 1.15 * (this.resolved(attr(p, 'text', 'style-name'), 'paragraph').text.size ?? 12), 0)));
     // (no more than half the page: a damaged file can give any)
     return Math.min((this.page.h ?? this.b.doc.page.h) / 2, Math.max(len('min-height'), len('height', 'svg'), lines + space));
   }

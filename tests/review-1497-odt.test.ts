@@ -50,7 +50,8 @@ describe('ODT floating pictures (V09-23)', () => {
     const frame = /<draw:frame [^>]*draw:name="Setup"[^>]*>/.exec(content)![0];
     expect(frame).toContain('text:anchor-type="paragraph"');
     expect(frame).toContain('svg:x="300pt" svg:y="12pt"');
-    expect(content).toMatch(new RegExp(`style:name="${/draw:style-name="([^"]+)"/.exec(frame)![1]}"[^>]*><style:graphic-properties [^>]*style:wrap="parallel"`));
+    const style = /draw:style-name="([^"]+)"/.exec(frame)![1];
+    expect(content.split('<style:style ').find((x) => x.startsWith(`style:name="${style}"`))).toContain('style:wrap="parallel"');
     expect(objectOf(await again(t), 'picture').float).toMatchObject({ wrap: 'square', x: 300, y: 12, name: 'Setup', gap: 5 });
   });
 
