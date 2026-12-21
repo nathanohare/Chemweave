@@ -66,6 +66,7 @@ import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, ke
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { readMasterHF } from '../deck/notes-pages';
 import { readShowPr, readCustShows } from '../deck/show-setup';
+import { readPrintPr } from '../deck/print-settings';
 import { NARRATION_NAME } from '../deck/narration';
 import { readTransition, readTiming, readMediaTiming, type Transition, type Anim, type AnimTarget } from '../deck/animation';
 import { mediaMime } from '../deck/media';
@@ -680,7 +681,9 @@ class Reader {
     if (sections) summaryEnds(slides, sections);
     // Set Up Show, and custom shows
     const props = this.r.relOfType(main, REL.presProps);
-    let show = readShowPr(props ? this.r.xml(props)?.documentElement ?? null : null);
+    const propsRoot = props ? this.r.xml(props)?.documentElement ?? null : null;
+    let show = readShowPr(propsRoot);
+    const print = readPrintPr(propsRoot);
     // (From/To count the file's slides: a canvas's keyframe slides are one slide here; coordinators #232)
     if (show && joined.joined && (show.from !== undefined || show.to !== undefined)) {
       const last = slidePaths.length, count = slides.length;
@@ -714,7 +717,7 @@ class Reader {
     }
     const sk = skippedText(counted);
     if (sk) this.warnings.add(`Not shown yet from the ChemDraw objects: ${sk}.`);
-    const settings: DeckSettings = { ...(show ? { show } : {}), ...(customShows.length ? { customShows } : {}), ...(view ? { view } : {}), ...(this.refs?.list.length ? { refs: this.refs } : {}) };
+    const settings: DeckSettings = { ...(show ? { show } : {}), ...(print ? { print } : {}), ...(customShows.length ? { customShows } : {}), ...(view ? { view } : {}), ...(this.refs?.list.length ? { refs: this.refs } : {}) };
     return {
       size: this.size, master: this.masterOut, slides, warnings: [...this.warnings], design: this.design, ...(sections ? { sections } : {}), ...(Object.keys(settings).length ? { settings } : {}),
       ...(joined.edited ? { canvasEdited: joined.edited } : {}),
