@@ -48,7 +48,7 @@ import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlo
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile, rekeyPreviewFormats, type PreviewFormat } from './preview-format';
-import { ownValue, tableFile } from './tables';
+import { ownValue, tableFile, tableFileName } from './tables';
 import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, type CellWidthRange } from './table-format';
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
@@ -806,7 +806,7 @@ class Compiler {
     const data = owner ? dict(await this.readJson(await tableFile(this.p.folder, owner.folder, id))) : {};
     const rows = list(data.rows).filter(Array.isArray) as unknown[][];
     const nCols = Math.max(0, ...rows.map((r) => r.length));
-    if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (tables/${id}.json); omitted.`); return; }
+    if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (${owner ? await tableFileName(this.p.folder, owner.folder, id) : `tables/${id}.json`}); omitted.`); return; }
     const look: RunStyle = { ...this.b.styleLook({}), size: 10 };
     // the table as the SI tab's commands see it: its cells' spans, alignment and own look, its
     // header rows, the ACS rules, the columns' widths and the cell margins (table-format.ts)

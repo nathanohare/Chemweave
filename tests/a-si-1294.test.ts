@@ -145,6 +145,122 @@ describe('files renamed as an SI project file is unpacked', () => {
   });
 });
 
+describe('files renamed as an SI project file is unpacked: which files are changed', () => {
+  it('follows the files the program itself lists in a compound: a spectrum, an HRMS report and a private file', async () => {
+    // (listed by the project's own commands, so in the layout it saves; the folder is then packed with
+    // names Windows can't use, as another system or an earlier version could have made them)
+    const { f, p } = await openProject();
+    const c = p.compounds[0];
+    const bytes = strToU8('%PDF-1.4');
+    await p.addPrivateFile(c, 'one.pdf', bytes);
+    await p.addHrmsReport(c, 'two.pdf', bytes);
+    await p.addAttachment(c, 'spectra', 'three.pdf', bytes).then(async (name) => {
+      (c.data.values as Record<string, unknown>).spectra = [{ type: '1H', file: name }];
+      await p.saveCompound(c);
+    });
+    const device: Record<string, string> = { 'one.pdf': 'aux.pdf', 'two.pdf': 'prn.pdf', 'three.pdf': 'nul.pdf' };
+    const zip: Record<string, Uint8Array> = {};
+    for (const [k, v] of f.files) {
+      const to = k.replace(/(one|two|three)\.pdf$/, (n) => device[n]);
+      zip[`Example/${to}`] = k.endsWith('compound.json') ? strToU8(strFromU8(v).replace(/"(one|two|three)\.pdf"/g, (n) => JSON.stringify(device[JSON.parse(n) as string]))) : v;
+    }
+    const g = unpackToMemory(zipSync(zip), 'Example.chemsi');
+    expect(g.renamed.length).toBe(3);
+    await refs.rewriteRenamedRefs(g, refs.renamedMoves(g.renamed, g.renamedRoot));
+    const values = (json(g, `${c.folder}/compound.json`) as { values: Record<string, unknown> }).values;
+    expect(values).toMatchObject({ private_files: [{ file: '_aux.pdf' }], hrms: { reports: [{ file: '_prn.pdf' }] }, spectra: [{ file: '_nul.pdf' }] });
+    for (const at of ['private/_aux.pdf', 'hrms/_prn.pdf', 'spectra/_nul.pdf']) expect(g.files.has(`${c.folder}/${at}`), at).toBe(true);
+  });
+
+  it('follows the cell pictures of a table in the Trash', async () => {
+    const table = { id: 't-1', rows: [[{ text: 'images/aux.png', image: 'images/aux.png' }]] };
+    for (const [name, home] of [['in the project', 'sections/s-1_a'], ['in the Trash too', 'trash/e2/s-1_a']]) {
+      const f = await opened({
+        [`${home}/section.json`]: { id: 's-1', type: 'text' },
+        [`${home}/images/aux.png`]: 'x',
+        'trash/e1/entry.json': { kind: 'table', name: 'Table', item: 't-1.json', owner: 's-1', object_id: 't-1' },
+        'trash/e1/t-1.json': table,
+        'trash/e3/entry.json': { kind: 'compound_file', item: 'mine.json' },
+        'trash/e3/mine.json': table,
+      });
+      expect(json(f, 'trash/e1/t-1.json'), name).toEqual({ id: 't-1', rows: [[{ text: 'images/aux.png', image: 'images/_aux.png' }]] });
+      expect(json(f, 'trash/e3/mine.json'), name).toEqual(table);
+    }
+  });
+
+  it('never changes a person\'s own file at the top of the project, in a folder of their own, or named as a text elsewhere', async () => {
+    const mine = '{"file":"images/aux.png"}';
+    const f = await opened({
+      'mine.json': mine, 'raw/data.json': mine, 'images/aux.png': 'x',
+      'references.json': { items: [{ path: 'images/aux.png' }] },
+      'sections/s-1/section.json': { id: 's-1', type: 'data' },
+      'sections/s-1/content.txt': '!image{images/aux.png}',
+      'sections/s-1/images/aux.png': 'x',
+    });
+    expect(text(f, 'mine.json')).toBe(mine);
+    expect(text(f, 'raw/data.json')).toBe(mine);
+    expect(text(f, 'sections/s-1/content.txt')).toBe('!image{images/aux.png}');
+    expect(json(f, 'references.json')).toEqual({ items: [{ path: 'images/_aux.png' }] });
+  });
+
+  it('never takes a word in the list of a compound\'s fields for a file', async () => {
+    const data = { id: 'c-1', fields: [{ key: 'files', file: 'aux.pdf' }], removed_fields: [{ key: 'files', file: 'aux.pdf' }] };
+    const f = await opened({ [CMPD]: data, [`${IN_C}/files/aux.pdf`]: '%PDF' });
+    expect(json(f, CMPD)).toEqual(data);
+  });
+
+  it('never takes the project\'s own folder for the one a recovered copy came from', async () => {
+    for (const own of ['sections', 'front', 'manuscript', 'trash']) {
+      expect(await refs.recoveredRenamedRoot(new MemoryFolder('Example'), [`${own}/x/aux.pdf → ${own}/x/_aux.pdf`]), own).toBe('');
+    }
+    const f = new MemoryFolder('Example');
+    f.files.set('sections/x/_aux.pdf', strToU8('x'));
+    expect(await refs.recoveredRenamedRoot(f, ['sections/sections/x/aux.pdf → sections/sections/x/_aux.pdf'])).toBe('sections');
+  });
+});
+
+describe('SI Project: tables whose ids give one file name', () => {
+  const SECTION = 's-c1aa3466';
+  const one = (t: string): Record<string, unknown> => ({ rows: [[t]] });
+
+  it('each keeps its own file, whichever is made or read first', async () => {
+    for (const ids of [['t', 't.', '.t'], ['.t', 't', 't.'], ['con', 'con_'], ['con_', 'con'], ['a:b', 'a_b', 'a?b']]) {
+      const { f, p } = await openProject();
+      const s = p.sections.find((x) => x.folder.includes(SECTION))!;
+      for (const id of ids) expect(await p.readTable(s, id), id).toBeNull();
+      for (const id of ids) { if (id === ids[1]) await p.addTextTable(s, { id, ...one(id) }); else await p.writeTable(s, { id, ...one(id) }); }
+      for (const id of ids) expect(await p.readTable(s, id), id).toMatchObject({ id, ...one(id) });
+      for (const id of ids) await p.writeTable(s, { id, ...one(`${id} again`) });
+      for (const id of ids) expect(await p.readTable(s, id), id).toMatchObject({ id, ...one(`${id} again`) });
+      expect([...f.files.keys()].filter((k) => k.startsWith(`${s.folder}/tables/`) && ids.includes((json(f, k) as { id: string }).id)).length).toBe(ids.length);
+    }
+  });
+
+  it('a table copied by hand, with the first one\'s id still in it, is read under its own', async () => {
+    const { f, p } = await openProject();
+    const s = p.sections.find((x) => x.folder.includes(SECTION))!;
+    f.files.set(`${s.folder}/tables/t-9.json`, strToU8(JSON.stringify({ id: 't-8', ...one('copy') })));
+    expect(await p.readTable(s, 't-9')).toMatchObject(one('copy'));
+  });
+
+  it('a damaged file is never passed over for a new one', async () => {
+    const { f, p } = await openProject();
+    const s = p.sections.find((x) => x.folder.includes(SECTION))!;
+    f.files.set(`${s.folder}/tables/con_.json`, strToU8('{"id":"con", '));
+    expect(await p.readTable(s, 'con')).toBeNull();
+    await p.writeTable(s, { id: 'con', ...one('new') }).catch(() => {});
+    expect(f.files.has(`${s.folder}/tables/con_~2.json`)).toBe(false);
+  });
+
+  it('a missing one is named by the file it would be in', async () => {
+    const { p } = await openProject();
+    const s = p.sections.find((x) => x.folder.includes(SECTION))!;
+    await p.writeSectionText(s, '!table{con}');
+    const { notes } = await compileSi(p, { contentsOf: () => null, sizeOf: () => null, facts: async (m) => m.map(() => null) });
+    expect(notes.find((n) => n.includes('table could not be found'))).toContain('(tables/con_.json)');
+  });
+});
+
 describe('SI Project: a table whose id is a device\'s name', () => {
   it('is read, printed and checked from the file it is kept in', async () => {
     const { f, p } = await openProject();

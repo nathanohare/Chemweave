@@ -4,11 +4,15 @@
 // the rest) may name that file or folder by its old name: an attachment, a picture, a figure's
 // file, a picture placed in a section's text. Those names are changed here to the new ones, so the project still finds its files.
 
-import { sharedSpecialFolder, type SiFolder } from './folder';
+import type { SiFolder } from './folder';
 import { fieldDef } from './fields';
 import { imagePlaces } from './markup';
 import { EDIT_KEY } from './picture-edit';
-import { PRIVATE_DIR } from './project';
+import { CUSTOM_TEXT_FILE } from './custom-text';
+import { FLAGS_FILE } from './flag-threads';
+import { PREVIEW_FORMAT_FILE } from './preview-format';
+import { PRIVATE_DIR, PROJECT_FILE, REFERENCES_FILE, SECTION_FILE, SECTIONS_DIR, TEXT_CONTENT_FILE, TRASH_DIR } from './project';
+import { SI_STYLES_FILE } from './si-styles';
 import { parsePyJson } from './pyjson';
 
 /** One move: a path inside the project as the project file had it, and where it is now. */
@@ -57,8 +61,8 @@ export function workingRenamedRoot(working: string, root: string): string {
   return at.slice(top.length + 1).split('/').slice(1).join('/');
 }
 
-/** Where a string in one of the project's files names a file from: its folder, from the file's own ("" its own, ".." the one above). */
-interface Place { dir: string }
+/** Where a string in one of the project's files names a file from: its folder, from the file's own ("" its own, ".." the one above), or `at`, a folder of the project (where it is now). */
+interface Place { dir: string; at?: string }
 /**
  * What a string in a JSON file is: a Place for one the project reads as a file's name, 'text' for
  * one that never is (a caption, a note, a value typed), 'any' for one of a key not known here (a
@@ -95,6 +99,8 @@ function compoundMeaning(data: Json): (at: JsonPath, s: string) => Meaning {
     const inValues = at[0] === 'values';
     const [key, ...rest] = inValues ? at.slice(1) : at;
     if (typeof key !== 'string') return 'text';
+    // (which fields there are, not what is in them)
+    if (!inValues && (key === 'fields' || key === 'removed_fields')) return 'text';
     if (key === 'spectra_order') {
       // (the order set by hand: [field, file name] for each)
       const row = Array.isArray(data.spectra_order) ? (data.spectra_order as unknown[])[Number(rest[0])] : null;
@@ -106,7 +112,7 @@ function compoundMeaning(data: Json): (at: JsonPath, s: string) => Meaning {
       if (rest.length === 2 && (rest[1] === 'file' || rest[1] === 'original')) return { dir: dirFor(key) };
       if (rest.length === 1 && dirs.has(key)) return s.includes('/') ? 'any' : { dir: dirFor(key) };
     }
-    return inValues || dirs.has(key) || key === 'fields' || key === 'removed_fields' || key === 'flags' || key === 'dismissed' ? 'text' : 'any';
+    return inValues || dirs.has(key) || key === 'flags' || key === 'dismissed' ? 'text' : 'any';
   };
 }
 
@@ -128,25 +134,43 @@ function trashMeaning(at: JsonPath): Meaning {
   return key === 'item_values' || key === 'gp' ? 'text' : 'any';
 }
 
+/** What the project's other files say about the ones to change (ownersOf). */
+interface Owners {
+  /** Where the pictures of a table in the Trash are: the folder of the section it is from, by the trash/ folder it is in. */
+  tables: ReadonlyMap<string, string>;
+  /** The sections with a text of their own (content.txt), by folder. */
+  texts: ReadonlySet<string>;
+}
+
+/** In a table: its cells' pictures, read from the folder of the text it is in. */
+const tableMeaning = (place: Place) => (at: JsonPath): Meaning => (at[0] !== 'rows' ? 'any' : at[at.length - 1] === 'image' ? place : 'text');
+
 /** What the strings of the JSON file `path` (holding `data`) are. */
-function meaningIn(path: string, data: unknown): (at: JsonPath, s: string) => Meaning {
+function meaningIn(path: string, data: unknown, owners: Owners): (at: JsonPath, s: string) => Meaning {
   const parts = path.split('/');
   const name = parts[parts.length - 1];
   if (name === 'compound.json' && isObj(data)) return compoundMeaning(data);
   if (name === 'section.json' || path === 'front/front.json') return ownerMeaning;
   // (a table's cell pictures are read from the folder of the text it is in, the one above tables/)
-  if (parts[parts.length - 2] === 'tables') return (at) => (at[0] !== 'rows' ? 'any' : at[at.length - 1] === 'image' ? { dir: '..' } : 'text');
-  if (parts[0] === 'trash' && parts.length === 3 && name === 'entry.json') return trashMeaning;
+  if (parts[parts.length - 2] === 'tables') return tableMeaning({ dir: '..' });
+  if (parts[0] === 'trash' && parts.length === 3) {
+    if (name === 'entry.json') return trashMeaning;
+    const at = owners.tables.get(dirOf(path));
+    if (at !== undefined) return tableMeaning({ dir: '', at });
+  }
   return () => 'any';
 }
 
+/** The project's own JSON files at its top. */
+const TOP_FILES = new Set([PROJECT_FILE, REFERENCES_FILE, CUSTOM_TEXT_FILE, FLAGS_FILE, PREVIEW_FORMAT_FILE, SI_STYLES_FILE]);
+
 /**
- * Whether a JSON or text file is one of the project's own, whose names are changed: in front/,
- * sections/, manuscript/ and trash/, those Chemweave keeps there itself; any other there (a JSON
- * file attached to a compound, in spectra/, files/ or private/) is the person's data and is never
- * changed. Elsewhere, any JSON file and no text file.
+ * Whether a JSON or text file is one of the project's own, whose names are changed: those Chemweave
+ * keeps itself at the top and in front/, sections/, manuscript/ and trash/. Any other (a JSON file
+ * attached to a compound, or put in the project's folder or a folder of the person's own there) is
+ * the person's data and is never changed.
  */
-function ownFile(path: string): boolean {
+function ownFile(path: string, owners: Owners): boolean {
   let parts = path.split('/');
   const name = parts[parts.length - 1];
   const json = /\.json$/i.test(name);
@@ -154,14 +178,14 @@ function ownFile(path: string): boolean {
   if (parts[0] === 'front') return json ? path === 'front/front.json' || (parts.length === 3 && parts[1] === 'tables') : path === 'front/general_information.txt' || path === 'front/cover_text.txt';
   const compound = (p: string[]): boolean => p.length === 2 && (p[1] === 'compound.json' || p[1] === 'scheme.json');
   if (parts[0] === 'trash') {
-    if (parts.length === 3) return name === 'entry.json';
+    if (parts.length === 3) return json && (name === 'entry.json' || owners.tables.has(dirOf(path)));
     // (a section, compound or scheme page in the Trash: its folder, whole, in the entry's)
     parts = parts.slice(2);
     if (compound(parts)) return true;
   } else if (parts[0] === 'sections') parts = parts.slice(1);
-  else return json;
+  else return parts.length === 1 && TOP_FILES.has(name);
   const [, ...rest] = parts;
-  if (rest.length === 1) return rest[0] === 'section.json' || rest[0] === 'content.txt';
+  if (rest.length === 1) return rest[0] === SECTION_FILE || (rest[0] === TEXT_CONTENT_FILE && owners.texts.has(dirOf(path)));
   return rest.length === 2 ? json && rest[0] === 'tables' : rest[0] === 'compounds' && compound(rest.slice(1));
 }
 
@@ -203,11 +227,11 @@ function movedPath(path: string, moves: Moves, fold = false): { from: string; no
 function renamer(path: string, moves: Moves, back: ReadonlyMap<string, string>, there: (path: string) => boolean): (s: string, m: Meaning, key: string) => string | null {
   const dirNow = dirOf(path);
   // (the folder it is in, by the name it had in the project file)
-  let dirWas = dirNow;
-  for (let p = dirNow; p; p = dirOf(p)) {
-    const was = back.get(p);
-    if (was !== undefined) { dirWas = was + dirNow.slice(p.length); break; }
-  }
+  const wasAt = (dir: string): string => {
+    for (let p = dir; p; p = dirOf(p)) { const was = back.get(p); if (was !== undefined) return was + dir.slice(p.length); }
+    return dir;
+  };
+  const dirWas = wasAt(dirNow);
   /** `s` from the folder `was` (now `now`): its new name from there, null when it isn't moved (more than by that folder's own move). */
   const from = (s: string, was: string, now: string, fold: boolean): string | null => {
     const near = movedPath(joined(was, s), moves, fold);
@@ -220,7 +244,7 @@ function renamer(path: string, moves: Moves, back: ReadonlyMap<string, string>, 
       // (a name the project reads as a file's, from one folder: any name is, "NUL" and "a:1H.pdf" too)
       const name = readAs(s);
       if (!name) return null;
-      const was = m.dir === '..' ? dirOf(dirWas) : m.dir ? joined(dirWas, m.dir) : dirWas;
+      const was = m.at !== undefined ? wasAt(m.at) : m.dir === '..' ? dirOf(dirWas) : m.dir ? joined(dirWas, m.dir) : dirWas;
       const now = movedPath(was, moves)?.now ?? was;
       const next = from(name, was, now, false);
       if (next !== null) return next;
@@ -275,13 +299,13 @@ function replaced(text: string, places: readonly { start: number; end: number; n
  * (Meaning); in a text (a Custom section's, General Information's), the older picture paragraphs
  * "!image{images/x.png}".
  */
-function rewriteRefs(path: string, text: string, moves: Moves, back: ReadonlyMap<string, string>, there: (path: string) => boolean): string | null {
+function rewriteRefs(path: string, text: string, owners: Owners, moves: Moves, back: ReadonlyMap<string, string>, there: (path: string) => boolean): string | null {
   const rename = renamer(path, moves, back, there);
   const places: { start: number; end: number; now: string }[] = [];
   if (/\.json$/i.test(path)) {
     let data: unknown;
     try { data = parsePyJson(text); } catch { return null; }
-    const meaning = meaningIn(path, data);
+    const meaning = meaningIn(path, data, owners);
     eachString(text, (at, start, end) => {
       const s = parsePyJson(text.slice(start, end)) as string;
       const now = rename(s, meaning(at, s), keyOf(at));
@@ -296,12 +320,44 @@ function rewriteRefs(path: string, text: string, moves: Moves, back: ReadonlyMap
   return places.length ? replaced(text, places) : null;
 }
 
+/** What the project's section.json and entry.json files say about the files beside them (Owners). */
+async function ownersOf(folder: SiFolder, paths: readonly string[]): Promise<Owners> {
+  const read = async (path: string): Promise<Json> => {
+    const text = await folder.readText(path).catch(() => null);
+    if (text === null) return {};
+    try { const v = parsePyJson(text); return isObj(v) ? v : {}; } catch { return {}; }
+  };
+  const texts = new Set<string>();
+  const sections = new Map<string, string>();
+  const from = new Map<string, string>();
+  for (const path of paths) {
+    const parts = path.split('/');
+    const name = parts[parts.length - 1];
+    const inTrash = parts[0] === TRASH_DIR;
+    if (name === SECTION_FILE && parts.length === (inTrash ? 4 : 3) && (inTrash || parts[0] === SECTIONS_DIR)) {
+      const data = await read(path);
+      const dir = dirOf(path);
+      // (with no type it is read as a Custom section, project.ts)
+      if (!data.type || typeof data.type !== 'string' || data.type === 'text' || data.type === 'custom') texts.add(dir);
+      const id = typeof data.id === 'string' && data.id ? data.id : parts[parts.length - 2].split('_')[0];
+      // (a section in the project before one of the same ID in the Trash)
+      if (!inTrash || !sections.has(id)) sections.set(id, dir);
+    } else if (inTrash && parts.length === 3 && name === 'entry.json') {
+      const data = await read(path);
+      if (data.kind === 'table' && typeof data.owner === 'string') from.set(dirOf(path), data.owner);
+    }
+  }
+  const tables = new Map<string, string>();
+  for (const [dir, owner] of from) { const at = sections.get(owner); if (at !== undefined) tables.set(dir, at); }
+  return { tables, texts };
+}
+
 /**
  * Change the names of renamed files and folders in the project's own files (`moves`: from
  * renamedMoves) to their new ones. A move whose old path is still in the project (a second copy of
  * a file kept under its name, or a name Windows folds to one already there) is left out: the old
  * name still finds a file, so it can be done again (a copy recovered after a crash). Gives the
- * files changed. Hidden files, build/ and the person's own attached files are left as they are.
+ * files changed. Hidden files, build/ and the person's own files are left as they are.
  */
 export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly RenamedMove[]): Promise<string[]> {
   if (!moves.length) return [];
@@ -327,35 +383,38 @@ export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly Renam
     return (await inDir).has(p.slice(dir ? dir.length + 1 : 0).toLowerCase());
   };
   const changed: string[] = [];
-  // (build/ by that very name, and Chemweave's undo holding in a Build/ of the person's own that
-  // build/'s files land in on a disk that doesn't tell case apart: folder.ts sharedSpecialFolder)
-  const shared = await sharedSpecialFolder(folder, await folder.entries(''), 'build');
-  for (const path of await folder.list('', ['json', 'txt'])) {
-    const parts = path.split('/');
-    if (parts[0] === 'build' || (shared !== null && parts[0] === shared && parts[1] === 'chemweave-undo' && parts.length > 2)) continue;
-    if (!ownFile(path)) continue;
+  const paths = await folder.list('', ['json', 'txt']);
+  const owners = await ownersOf(folder, paths);
+  for (const path of paths) {
+    if (!ownFile(path, owners)) continue;
     const text = await folder.readText(path);
     if (text === null) continue;
     // (first the paths it would ask about, then whether each is still there, then the change)
     const asked = new Set<string>();
-    if (rewriteRefs(path, text, all, back, (p) => { asked.add(p); return false; }) === null) continue;
+    if (rewriteRefs(path, text, owners, all, back, (p) => { asked.add(p); return false; }) === null) continue;
     const there = new Set<string>();
     for (const p of asked) if (await isThere(p)) there.add(p);
-    const next = rewriteRefs(path, text, all, back, (p) => there.has(p));
+    const next = rewriteRefs(path, text, owners, all, back, (p) => there.has(p));
     if (next !== null) { await folder.writeText(path, next); changed.push(path); }
   }
   return changed;
 }
 
+/** The folders a project has at its top. */
+const OWN_FOLDERS = new Set([SECTIONS_DIR, TRASH_DIR, 'front', 'manuscript', 'snapshots', 'build']);
+
 /**
  * Where the notes of renamed files kept with a recovered copy start (renamedMoves' `root`): the
  * copy holds the project's folder by itself, whose name in the file it came from isn't kept. ""
- * when a renamed file is found there as the notes say; else the one folder every note starts in.
+ * when a renamed file is found there as the notes say; else the one folder every note starts in,
+ * unless that is only one of the project's own (sections/…, whose renamed files are gone).
  */
 export async function recoveredRenamedRoot(folder: SiFolder, notes: readonly string[]): Promise<string> {
   const now = notes.map((n) => n.slice(n.indexOf(' → ') + 3)).filter((n) => n.includes('/'));
   const root = now[0]?.split('/')[0] ?? '';
   if (!root || !now.every((n) => n.startsWith(root + '/'))) return '';
   for (const n of now) if (await folder.exists(n).catch(() => false)) return '';
-  return root;
+  if (!OWN_FOLDERS.has(root.toLowerCase())) return root;
+  for (const n of now) if (await folder.exists(n.slice(root.length + 1)).catch(() => false)) return root;
+  return '';
 }

@@ -19,7 +19,8 @@ const partsOf = (num: string): string => {
 /** The pattern of a dr: all its parts, else its two. */
 export const drPattern = (num: string): string => String.raw`(?:${partsOf(num)}|${num}\s*:\s*${num})`;
 
-const OWN_AFTER = /^\s*[=:]?\s*[<>≥≤]?\s*\d+(?:\.\d+)?(?:\s*:\s*\d+(?:\.\d+)?)+(?!\.?\d|\s*:\s*\d|\s*(?:[der]\.?r\b|[EZ]\s*\/))/i;
+/** A ratio that is the label's own, after it ("dr" in "at 12:30:45 dr 5:1"), not one with a label of its own ("10:1 dr 5:1 rr"); read in text with single spaces. */
+const OWN_AFTER = /^\s?[=:]?\s?[<>≥≤]?\s?\d+(?:\.\d+)?(?:\s?:\s?\d+(?:\.\d+)?)+(?!\.?\d|\s?:\s?\d|\s?(?:[der]\.?r\b|[EZ]\s?\/))/i;
 /** Words a compound's or an entry's number follows: that number is a label, though a colon comes after it. */
 const LABELLED = /\b(?:compounds?|cmpds?|entry|entries|example|run|no\.?)\s*$/i;
 const PRODUCT = /\b(?:products?|isomers?|for)\s*$/i;

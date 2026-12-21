@@ -90,7 +90,7 @@ import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
-import { newTable } from '../si/tables';
+import { newTable, tableFileName } from '../si/tables';
 import { nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
@@ -5013,7 +5013,7 @@ export class SiMode {
     }
     await this.act(async () => {
       const t = await p.readTable(s, ref.id);
-      if (!t) throw new SiProjectError(`The table’s file (tables/${ref.id}.json) is missing or could not be read.`);
+      if (!t) throw new SiProjectError(`The table’s file (${await tableFileName(p.folder, s.folder, ref.id)}) is missing or could not be read.`);
       apply(t);
       await p.writeTable(s, t);
     }, true, undefined, undefined, 'widths' in change ? 'Column Width' : 'AutoFit Column');

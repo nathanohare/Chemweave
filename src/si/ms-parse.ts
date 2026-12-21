@@ -62,11 +62,12 @@ const PATTERNS: [string, string, true?][] = [
 ];
 const CASE_SENSITIVE = new Set(['ez', 'time', 'scale', 'temperature']);
 // (true: only where the number does not go on from a word, a point or a hyphen before it)
-const COMPILED: [string, RegExp][] = PATTERNS.map(([k, p, own]) => {
+const compile = ([k, p, own]: (typeof PATTERNS)[number]): [string, RegExp] => {
   const re = new RegExp(p, CASE_SENSITIVE.has(k) ? 'g' : 'gi');
   if (k === 'dr' && p.startsWith('(?<v>')) return [k, guarded(re, (m, s) => drBeforeLabel(s, m.index, m.index + m[0].length, m.groups!.v))];
   return [k, own ? notAfter(re, /[\w.-]/) : re];
-});
+};
+const COMPILED = PATTERNS.map(compile);
 const PCT = () => new RegExp(String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%`, 'g');
 
 // Footnote markers: "90%a", "8k[c]", "8k^c", "[a]" (a ring-fusion letter is not one: "benzo[b]thiophene")
@@ -446,7 +447,7 @@ export function findTables(lines: Line[]): Table[] {
 }
 
 /** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r."): DR, labelled. */
-const ANY_RATIO = new RegExp(String.raw`(?:\bd\.?r\.?\s*[=:]?\s*)?${DR}(?:\s*d\.?r\.?(?![a-z]))?`, 'gi');
+const [, ANY_RATIO] = compile(['any ratio', String.raw`(?:\bd\.?r\.?\s*[=:]?\s*)?${DR}(?:\s*d\.?r\.?(?![a-z]))?`]);
 
 /** An er labelled as one in a cell ("97:3 er", "er = 97:3"): the prose patterns' own. */
 function labelledEr(text: string): RegExpExecArray | null {

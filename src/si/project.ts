@@ -25,7 +25,7 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
-import { squareUp, tableFile, tablePath } from './tables';
+import { squareUp, tableFile } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1437,12 +1437,12 @@ export class SiProject {
     return id;
   }
 
-  /** Store a table of a text (tables/<id>.json); gives its id ("!table{id}" in the text). */
+  /** Store a table of a text (in its tables/, tableFile); gives its id ("!table{id}" in the text). */
   async addTextTable(owner: SiSection | 'general', table: Json): Promise<string> {
     this.checkWritable();
     const id = str(table.id) || newId('t');
     const folder = owner === 'general' ? 'front' : owner.folder;
-    await this.writeJson(tablePath(folder, id), { ...table, id });
+    await this.writeJson(await tableFile(this.folder, folder, id), { ...table, id });
     return id;
   }
 
