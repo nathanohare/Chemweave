@@ -288,7 +288,7 @@ function pictureKey(src: string): string {
   const png = src.startsWith('data:image/png;base64,');
   const step = png ? Math.max(1, Math.floor(src.length / 4096)) : 1;
   let h1 = 0x811c9dc5, h2 = 0x050c5d1f;
-  for (let i = 0; i < src.length; i += step) {
+  for (let i = 0; i < src.length; i += step) { // bounded: step is at least 1 (above)
     const c = src.charCodeAt(i);
     h1 = Math.imul(h1 ^ c, 0x01000193);
     h2 = Math.imul(h2 ^ c ^ (i & 0xff), 0x01000193) ^ (h2 >>> 15);

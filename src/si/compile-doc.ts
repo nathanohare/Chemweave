@@ -23,7 +23,7 @@ import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
 import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
-import { fieldDef, hrmsAdduct, partText } from './fields';
+import { fieldDef, hrmsAdduct, partText, percentText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
 import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
 import { readReportFile } from './report-files';
@@ -85,7 +85,7 @@ export interface CompileHost {
 }
 
 /** A page of a PDF drawn as a picture: its data URL, its size in points and in pixels, and how many pages the PDF has. */
-export interface PagePicture { src: string; w: number; h: number; px?: { w: number; h: number }; of?: number; /** The page could not be drawn: `src` only says so. */ failed?: boolean }
+export interface PagePicture { src: string; w: number; h: number; px?: { w: number; h: number }; of?: number; /** The page could not be drawn: `src` only says so. */ failed?: boolean; /** The page is drawn without a picture on it that could not be decoded. */ incomplete?: boolean }
 
 export interface CompiledSi {
   doc: DocText;
@@ -773,6 +773,8 @@ class Compiler {
     const bad = pages.flatMap((pg, i) => (pg.failed ? [i + 1] : []));
     this.lastPdf = { failed: bad, drawn: pages.length };
     if (bad.length) this.notes.push(`${where}: ${bad.length === 1 ? `page ${bad[0]}` : `pages ${bad.join(', ')}`} of ${name} could not be drawn; a box marks ${bad.length === 1 ? 'its' : 'their'} place.`);
+    const part = pages.flatMap((pg, i) => (pg.incomplete ? [i + 1] : []));
+    if (part.length) this.notes.push(`${where}: a picture on ${part.length === 1 ? `page ${part[0]}` : `pages ${part.join(', ')}`} of ${name} could not be read and is missing from the document; save the PDF again from where it was made.`);
   }
 
   /**
@@ -965,7 +967,8 @@ class Compiler {
     // (a sub-section without its own orientation follows its section's)
     const landscape = ownOrientation(s) ? ownOrientation(s) === 'landscape' : was;
     if (landscape !== was) this.orient(landscape ? 'landscape' : 'portrait');
-    else if (startsNewPage(s.data) && (!this.preview || this.whole)) this.b.pendingBreak = true;
+    // (turned back at once, after another turned section: no section break is waiting, so the new page is asked for here)
+    if ((landscape === was || !this.pendingSection) && startsNewPage(s.data) && (!this.preview || this.whole)) this.b.pendingBreak = true;
     await this.sectionBody(s, level, landscape);
     if (this.landscape !== was) this.orient(was ? 'landscape' : 'portrait');
   }
@@ -1168,7 +1171,7 @@ class Compiler {
       if ('yield' in b) yieldText = str(b.yield).trim();
       else if (linked && fieldKeys(linked).includes('yield')) {
         const pct = partText(dict(valuesOf(linked).yield).percent).trim();
-        if (pct) yieldText = `${pct}%`;
+        if (pct) yieldText = percentText(pct);
       }
       return { contents, label, yieldText, dx: Number(b.label_dx) || 0, dy: Number(b.label_dy) || 0 };
     };

@@ -347,10 +347,10 @@ export const ADDUCT_ABBREVIATIONS: Record<string, string> = {
   TFA: 'C2F3O2',
 };
 
-const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\](\d*)([+\-−])([•·.]?)$/;
+const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\](\d*)([•·.]?)([+\-−])([•·.]?)$/;
 const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 
-/** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+•. */
+/** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+• or [M]•+. */
 export function parseAdduct(label: string): Adduct {
   let text = subToPlain(label.trim()).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
   // (no adduct is this long, as chem/hrms.ts's reader says too: refused before the patterns below read it)
@@ -388,14 +388,14 @@ export function parseAdduct(label: string): Adduct {
     });
     for (const [k, c] of labeledFormula(formula)) delta.set(k, (delta.get(k) ?? 0) + n * c);
   }
-  const z = (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1);
+  const z = (m[3] ? Number(m[3]) : 1) * (m[5] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
-  return { label, multimer, delta, charge: z, radical: !!m[5] };
+  return { label, multimer, delta, charge: z, radical: !!(m[4] || m[6]) };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */
 export function adductDisplay(label: string): string {
-  const m = /^(\[.*\])(\d*[+\-−][•·.]?)$/.exec(label.trim());
+  const m = /^(\[.*\])(\d*[•·.]?[+\-−][•·.]?)$/.exec(label.trim());
   if (!m) return label;
   const charge = m[2].replace(/−/g, '-').replace(/[.·]/g, '•');
   return m[1].replace(/-/g, '−') + charge.replace(/[0-9+-]/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'['0123456789+-'.indexOf(c)]);
