@@ -209,6 +209,10 @@ export const compoundsOf = (s: SiSection): SiCompound[] => s.items.flatMap((i) =
 const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
 const parentOf = (rel: string): string => rel.slice(0, Math.max(0, rel.lastIndexOf('/')));
 const nameOf = (rel: string): string => rel.slice(rel.lastIndexOf('/') + 1);
+/** Whether a record's file names a file in its folder: not empty, not the folder itself or one above it (a hand-edited or damaged record). */
+const isFileName = (rel: string): boolean => !!rel.trim() && !/[\\/]$/.test(rel) && !rel.split(/[\\/]/).some((x) => x === '' || x === '.' || x === '..');
+/** Whether a figure's record names a picture of its section: a file with an extension, not one of the section's own (section.json, content.txt). */
+const isSectionPicture = (rel: string): boolean => isFileName(rel) && /\.[^./\\]+$/.test(rel) && ![SECTION_FILE, TEXT_CONTENT_FILE].includes(rel.toLowerCase());
 
 export class SiProject {
   settings: Json = {};
@@ -259,6 +263,8 @@ export class SiProject {
   references: Json[] = [];
   /** Problems found reading the project, said once when it opens. */
   warnings: string[] = [];
+  /** What a change left undone that did not stop it (a file that would not go to the Trash), to say once: the SI page takes them after each change. */
+  leftUndone: string[] = [];
   /** Warnings attached when the project was opened (such as files renamed on unpack) that stay across reload(). */
   private stickyWarnings: string[] = [];
 
@@ -1065,13 +1071,18 @@ export class SiProject {
    */
   deleteSection(id: string): Promise<void> { return this.exclusive(() => this.deleteSectionNow(id)); }
 
+  /** Why a section can't be deleted (it is the Spectra section or holds it), or null. */
+  sectionHeld(s: SiSection): string | null {
+    if (!this.subtree(s).some((x) => x.type === 'spectra')) return null;
+    return s.type === 'spectra' ? 'The Spectra section can’t be deleted: it holds the compounds’ spectra pages. Leave it out of the compiled SI in Compile instead.' : `“${s.name}” holds the Spectra section, which can’t be deleted. Move the Spectra section out of it first.`;
+  }
+
   private async deleteSectionNow(id: string): Promise<void> {
     this.checkWritable();
     const s = this.section(id);
     const all = this.subtree(s);
-    if (all.some((x) => x.type === 'spectra')) {
-      throw new SiProjectError(s.type === 'spectra' ? 'The Spectra section can’t be deleted: it holds the compounds’ spectra pages. Leave it out of the compiled SI in Compile instead.' : `“${s.name}” holds the Spectra section, which can’t be deleted. Move the Spectra section out of it first.`);
-    }
+    const held = this.sectionHeld(s);
+    if (held) throw new SiProjectError(held);
     const anchoredTo = s.type === 'xray' && s.data.anchored ? str(s.data.compound) : '';
     const list = anchoredTo ? (this.anchored.get(anchoredTo) ?? []) : s.parentId ? this.section(s.parentId).children : this.top;
     const index = list.indexOf(s);
@@ -1598,7 +1609,8 @@ export class SiProject {
     const fig = kind === 'figure' && Object.hasOwn(figs, id) && isObj(figs[id]) ? (figs[id] as Json) : {};
     // (the caption the figure or table keeps, else an older project's, on its line)
     const caption = storedCaption(kind === 'figure' ? fig : await this.readTable(s, id)) ?? captionFromLine(line);
-    const file = kind === 'figure' ? str(fig.file) : `tables/${safeFilename(id)}.json`;
+    // (never a folder or the section's own file, which a hand-edited or damaged record can name)
+    const file = kind === 'figure' ? (isSectionPicture(str(fig.file)) ? str(fig.file) : '') : `tables/${safeFilename(id)}.json`;
     if (file && (await this.folder.exists(join(s.folder, file)))) {
       const main = join(s.folder, file);
       const stem = main.replace(/\.[^./]+$/, '');
@@ -2186,12 +2198,18 @@ export class SiProject {
     const item = (items as Json[]).find((i) => isObj(i) && i.file === file);
     if (!item) return;
     const path = this.attachmentPath(c, def, file);
+    // (an entry of a hand-edited or damaged file that names no file, or a folder: only the entry goes, never the folder)
+    if (!isFileName(file)) {
+      (items as Json[]).splice((items as Json[]).indexOf(item), 1);
+      await this.saveCompound(c);
+      return;
+    }
     // The original kept for this file is the one its entry names. An entry that names none (an older
     // one) has the .cdxml or .emf of its own stem, unless that file is another entry's file or original:
     // "1H.pdf" never takes "1H.emf", the original of "1H.svg", to the Trash with it.
     const original = str(item.original);
     let originals: string[];
-    if (original) originals = original !== file ? [this.attachmentPath(c, def, original)].filter((x) => x !== path) : [];
+    if (original) originals = original !== file && isFileName(original) ? [this.attachmentPath(c, def, original)].filter((x) => x !== path) : [];
     else {
       const used = new Set<string>();
       for (const v of Object.values(valuesOf(c))) {
@@ -2360,6 +2378,10 @@ export class SiProject {
     // (the folder moves first: when it can't, the scheme page's box is left as it was)
     const was = c.folder;
     let moved = false;
+    const [srcList, dstList] = [[...src.list], [...dst.list]];
+    const [sectionWas, schemeWas] = [c.sectionId, c.schemeId];
+    const editorWas = src.scheme ? cloneJson(src.scheme.data.editor) : undefined;
+    const copies: string[] = [];
     if (src.section !== dst.section) {
       // (another section: its folder moves into that section's compounds folder)
       const dest = await this.freeFolder(join(dst.section.folder, COMPOUNDS_DIR), nameOf(c.folder));
@@ -2370,23 +2392,36 @@ export class SiProject {
     }
     // (the boxes' own files from before go to the Trash only once all is saved: `after`)
     const after: (() => Promise<void>)[] = [];
-    if (src.scheme && src.scheme !== dst.scheme) {
-      try {
-        await E.compoundLeaving(this, src.scheme, c.id, true, after);
-      } catch (e) {
-        if (moved && await this.folder.move(c.folder, was).then(() => true, () => false)) { this.renameKnown(c.folder, was); c.folder = was; }
-        throw e;
+    let srcSaved = false;
+    try {
+      if (src.scheme && src.scheme !== dst.scheme) copies.push(...await E.compoundLeaving(this, src.scheme, c.id, false, after));
+      src.list.splice(at, 1);
+      if (!moved && src.list === dst.list && index > at) index--;
+      c.sectionId = dst.section.id;
+      c.schemeId = dst.scheme?.id ?? null;
+      dst.list.splice(Math.max(0, Math.min(index, dst.list.length)), 0, c);
+      if (dst.scheme) E.syncChildren(dst.scheme);
+      if (src.list !== dst.list) { await this.saveContainer(src); srcSaved = true; }
+      await this.saveContainer(dst);
+    } catch (e) {
+      // (a save failed: the compound goes back where it was, in the folder and in both lists, and the
+      // page it left, when that was saved already, is saved with it again; left as moved only when its
+      // folder can't come back, so that it is shown where its files are)
+      if (moved) {
+        if (!(await this.folder.move(c.folder, was).then(() => true, () => false))) throw e;
+        this.renameKnown(c.folder, was);
+        c.folder = was;
       }
+      c.sectionId = sectionWas;
+      c.schemeId = schemeWas;
+      src.list.splice(0, src.list.length, ...srcList);
+      if (dst.list !== src.list) dst.list.splice(0, dst.list.length, ...dstList);
+      if (src.scheme) src.scheme.data.editor = editorWas as Json;
+      if (srcSaved) await this.saveContainer(src).catch(() => {});
+      for (const x of copies) await this.setAside(x).catch(() => {});
+      throw e;
     }
-    src.list.splice(at, 1);
-    if (!moved && src.list === dst.list && index > at) index--;
-    c.sectionId = dst.section.id;
-    c.schemeId = dst.scheme?.id ?? null;
-    dst.list.splice(Math.max(0, Math.min(index, dst.list.length)), 0, c);
-    if (dst.scheme) E.syncChildren(dst.scheme);
-    if (src.list !== dst.list) await this.saveContainer(src);
-    await this.saveContainer(dst);
-    await E.runAfter(after);
+    await E.runAfter(this, after);
   }
 
   /** A compound page made a scheme page (Change to Reaction Scheme…): the new scheme page takes its place, with the compound as the product of its one step (its data and ID kept). */
@@ -2522,7 +2557,7 @@ export class SiProject {
     }
     this.renameKnown(c.folder, inTrash);
     this.gone.add(c);
-    for (const f of after) await f().catch(() => { /* (the files stay in the scheme's folder, unused) */ });
+    if (after.length) await (await import('./scheme-edit')).runAfter(this, after);
     // its X-ray structures stay in the project, in the tree after its section
     await this.freeAnchored([c.id], s).catch(() => {});
   }

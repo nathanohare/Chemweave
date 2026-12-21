@@ -389,6 +389,9 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
 export function addFormat(items: readonly PreviewFormat[], src: string, printed: string, a: number, b: number, look: FormatLook): PreviewFormat[] {
   if (b <= a) return [...items];
   const keys = Object.keys(look) as (keyof FormatLook)[];
+  // (a subscript takes the place of a superscript and the other way round: turned off later, the one before doesn't come back)
+  if (look.sub) keys.push('sup');
+  if (look.sup) keys.push('sub');
   const out: PreviewFormat[] = [];
   for (const f of items) {
     if (f.src !== src) { out.push(f); continue; }
