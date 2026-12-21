@@ -126,10 +126,20 @@ function mailLike(s: string): boolean {
   return host.length >= 3 && host.slice(1, -1).includes('.');
 }
 
-/** `word` without the punctuation after it (a full stop ends the sentence, not the link), counted back from its end. */
+/**
+ * `word` without the punctuation after it (a full stop ends the sentence, not the link), counted back from its end.
+ * A closing bracket with its opening one in the word is part of the address (…/wiki/Mercury_(element)).
+ */
 function withoutTrailingPunctuation(word: string): string {
+  const count = (c: string) => word.split(c).length - 1;
+  /** Closing brackets with no opening one. */
+  const extra = { ')': count(')') - count('('), ']': count(']') - count('[') };
   let i = word.length;
-  while (i > 0 && '.,;:!?)]\'"’”'.includes(word[i - 1])) i--;
+  while (i > 0 && '.,;:!?)]\'"’”'.includes(word[i - 1])) {
+    const c = word[i - 1];
+    if ((c === ')' || c === ']') && extra[c]-- <= 0) break;
+    i--;
+  }
   return word.slice(0, i);
 }
 

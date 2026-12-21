@@ -16,7 +16,7 @@
 // data by its Word integration's source, EndNote's record by its XML export format.
 
 import { parseNoDoctype } from '../io/xml';
-import { cleanRef, newRefId, surname, type RefType, type Reference } from './references';
+import { cleanRef, newRefId, plainTitle, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -132,8 +132,8 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
   const type = CSL_TYPES[str(item.type)] ?? 'misc';
   return cleanRef({
     id, type, authors,
-    title: str(item.title),
-    journal: str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title']),
+    title: plainTitle(str(item.title)),
+    journal: plainTitle(str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title'])),
     year, volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
     doi: str(item.DOI), url: str(item.URL), publisher: type === 'thesis' ? str(item.publisher) || str(item.authority) : str(item.publisher),
     note: str(item.note),
@@ -155,7 +155,9 @@ export function cslFromRef(r: Reference): Json {
   const stored = r.live && r.live.app !== 'endnote' ? r.live.item : undefined;
   const was = stored ? refFromCsl(stored, r.id) : null;
   const out: Json = stored ? structuredClone(stored) : { id: r.live?.id ?? r.id, type: TO_CSL[r.type] };
-  const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(r[k]);
+  // (a title kept with its tags, by a file saved when they were not taken out, is the manager's own, not a change here)
+  const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal) };
+  const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(now[k]);
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
   if (changed('authors')) out.author = r.authors.map(cslName);

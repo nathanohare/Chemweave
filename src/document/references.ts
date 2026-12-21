@@ -210,6 +210,19 @@ type Json = Record<string, unknown>;
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
 
+/** The tags a title is marked up with (HTML's looks, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
+const TITLE_TAG = /<\/?(?:i|b|u|em|strong|sub|sup|sc|scp|span|small|br|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>/gi;
+
+/**
+ * A title as Zotero, PubMed or a RIS file has it, as plain text: "CO<sub>2</sub>" → "CO2", also with its
+ * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
+ */
+export function plainTitle(text: string): string {
+  // (the entities first, one at a time; the x on each side keeps one that is a space)
+  const decoded = text.replace(/&#?\w+;/g, (e) => stripTags(`x${e}x`).slice(1, -1));
+  return decoded.replace(TITLE_TAG, (t) => (/^<\/?br/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
+}
+
 /** Text without the HTML tags and entities Crossref titles can carry (<i>, <sub>, &amp;). */
 function stripTags(text: string): string {
   // again until none is left, so a tag cut in two by another (<<i>i>) goes too
@@ -386,8 +399,8 @@ function risRef({ tags: e, AU }: RisEntry): Reference {
   // (an end page alone is the page: no dash with nothing before it)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || '';
   return cleanRef({
-    type, authors: AU, title: e.TI || e.T1 || '',
-    journal: e.J2 || e.JO || e.JA || e.T2 || e.JF || '',
+    type, authors: AU, title: plainTitle(e.TI || e.T1 || ''),
+    journal: plainTitle(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
     doi: e.DO ?? '', url: e.UR ?? '', publisher: e.PB ?? '', note: e.N1 ?? '',
   });

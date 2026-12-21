@@ -414,7 +414,7 @@ Give a password if you want one: it is needed to stop the protection. Click **Re
 
 ## Comments
 
-1. Select some words (or just click in a word) and choose **Review** tab ▸ **New Comment** (Ctrl+Alt+M, or right-click ▸ **New Comment**). The first time, it asks for the name to put on your comments.
+1. Select some words (or just click in a word) and choose **Review** tab ▸ **New Comment** (Ctrl+Alt+M, **Insert ▸ New Comment**, or right-click ▸ **New Comment**). The first time, it asks for the name to put on your comments.
 2. Type the comment in the card that opens beside the page and press Enter (Shift+Enter starts a new line). Escape on an empty card removes it again.
 3. The words a comment is on are shaded. Click in them, or click the card, to see that comment; the cards line up beside their words.
 

@@ -6,7 +6,7 @@
 // drag a tab stop to move it, or down off the ruler to take it away.
 
 import type { ParaStyle, TabStop } from '../model';
-import { DEFAULT_TAB } from '../text/layout';
+import { DEFAULT_TAB, listPlaces } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
 import { defaultTabOf } from '../document/document';
 import type { DocView } from './doc-view';
@@ -22,6 +22,8 @@ export interface RulerGeometry {
   /** Pixels to a point. */
   zoom: number;
   para: ParaStyle;
+  /** A list item: how far in from its indent its bullet or number is, and its text (points). */
+  list?: { mark: number; text: number };
   /** How far apart the document's default tab stops are (points): DEFAULT_TAB when not given. */
   defaultTab?: number;
 }
@@ -48,7 +50,16 @@ export function rulerGeometryOf(f: DocFile, view: Pick<DocView, 'toScreen' | 'zo
   const sx = (x: number) => view.toScreen(x, y).x;
   const colL = l?.band?.[0] ?? p.x + pg.left;
   const colR = l?.band?.[1] ?? p.x + p.w - pg.right;
-  return { colLeft: sx(colL), colRight: sx(colR), pageLeft: sx(p.x), pageRight: sx(p.x + p.w), zoom: view.zoom, para: f.ed.currentPara(), defaultTab: defaultTabOf(f.t) };
+  const para = f.ed.currentPara();
+  let list: RulerGeometry['list'];
+  if (para.list && l) {
+    // (the number is on the item's first line)
+    let i = c.line;
+    while (i > 0 && !lay.text.lines[i].marker && lay.text.lines[i - 1].para === l.para) i--;
+    const first = lay.text.lines[i];
+    list = listPlaces(para, first.marker?.size ?? first.size, first.marker?.w);
+  }
+  return { colLeft: sx(colL), colRight: sx(colR), pageLeft: sx(p.x), pageRight: sx(p.x + p.w), zoom: view.zoom, para, ...(list ? { list } : {}), defaultTab: defaultTabOf(f.t) };
 }
 
 /** Whether the ruler shows (kept in the settings); `changed` saves it. */
@@ -120,21 +131,32 @@ export class Ruler {
     const g = this.geo!;
     const p = g.para;
     const left = p.indent ?? 0;
-    const out = { first: left + (p.list ? 0 : p.firstLine ?? 0), left, right: p.indentRight ?? 0, tabs: [...(p.tabs ?? [])] };
+    // (a list's top marker is at its bullet or number, the bottom one at its text)
+    const { mark, text } = this.listAt();
+    const out = { first: left + (p.list ? mark : p.firstLine ?? 0), left: left + text, right: p.indentRight ?? 0, tabs: [...(p.tabs ?? [])] };
     const d = this.drag;
     if (!d) return out;
-    const pt = this.ptAt(d.x, d.free);
+    // (where the paragraph's indent goes with the grip there)
+    const pt = this.ptAt(d.x, d.free) - (d.grip.kind === 'first' ? mark : d.grip.kind === 'hang' || d.grip.kind === 'left' ? text : 0);
     const width = (g.colRight - g.colLeft) / g.zoom;
-    switch (d.grip.kind) {
+    // (a list's first line is its number or bullet, whose text keeps its distance from it: every indent grip moves the item)
+    const kind = p.list && (d.grip.kind === 'first' || d.grip.kind === 'hang') ? 'left' : d.grip.kind;
+    switch (kind) {
       // (an indent into the margin, from a Word file, can stay there: no further out than it is, never pushed back to 0)
       case 'first': out.first = Math.max(Math.min(0, out.first), Math.min(width - out.right - 9, pt)); break;
       case 'hang': out.left = Math.max(Math.min(0, out.left), Math.min(width - out.right - 9, pt)); break;
       // (the first line moves with it, and is kept short of the right indent too: no further right than the room the farther of the two has)
       case 'left': { const dd = Math.max(Math.min(0, -Math.min(out.left, out.first)), Math.min(Math.max(0, width - out.right - 9 - Math.max(out.left, out.first)), pt - left)); out.left += dd; out.first += dd; break; }
       case 'right': out.right = Math.max(Math.min(0, out.right), Math.min(width - Math.max(out.left, out.first) - 9, width - pt)); break;
-      case 'tab': if (d.off) out.tabs.splice(d.grip.i, 1); else out.tabs[d.grip.i] = { ...out.tabs[d.grip.i], pos: Math.max(1, Math.min(width, pt)) }; break;
+      case 'tab': if (d.grip.kind !== 'tab') break; if (d.off) out.tabs.splice(d.grip.i, 1); else out.tabs[d.grip.i] = { ...out.tabs[d.grip.i], pos: Math.max(1, Math.min(width, pt)) }; break;
     }
     return out;
+  }
+
+  /** How far in from the paragraph's indent a list item's bullet or number and its text are (0 for other text). */
+  private listAt(): { mark: number; text: number } {
+    const g = this.geo!;
+    return (g.para.list && g.list) || { mark: 0, text: 0 };
   }
 
   /** Points from the left margin at an x across the ruler. */
@@ -221,9 +243,14 @@ export class Ruler {
     switch (d.grip.kind) {
       case 'first': case 'hang': case 'left': {
         // (a grip that could not move, as a paragraph already past the right indent, is no change and no undo step)
-        if (m.left === (p.indent ?? 0) && m.first === (p.indent ?? 0) + (p.list ? 0 : p.firstLine ?? 0)) break;
+        if (p.list) {
+          const indent = Math.round((m.left - this.listAt().text) * 100) / 100;
+          if (Math.abs(indent - (p.indent ?? 0)) >= 0.01) this.host.setParas({ indent: indent || undefined }, 'indent');
+          break;
+        }
+        if (m.left === (p.indent ?? 0) && m.first === (p.indent ?? 0) + (p.firstLine ?? 0)) break;
         const firstLine = m.first - m.left;
-        this.host.setParas(p.list ? { indent: m.left || undefined } : { indent: m.left || undefined, firstLine: Math.abs(firstLine) < 0.01 ? undefined : firstLine }, 'indent');
+        this.host.setParas({ indent: m.left || undefined, firstLine: Math.abs(firstLine) < 0.01 ? undefined : firstLine }, 'indent');
         break;
       }
       case 'right': this.host.setParas({ indentRight: m.right || undefined }, 'indent'); break;
