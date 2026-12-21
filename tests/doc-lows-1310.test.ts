@@ -18,6 +18,8 @@ import { blankRef, duplicateFinder, findDuplicate, newReferences, refsAsHere, ty
 import { headingsOf } from '../src/document/navigation';
 import { canFold, changeLevel, foldHeadings, hiddenParas, levelsOf, moveParas, newOutline, outlineMarks } from '../src/document/doc-views';
 import { titlesKeptMessage } from '../src/document/compare-names';
+import { placeRef, writeCite, type CiteLive } from '../src/document/live-cites';
+import { moveHeading } from '../src/document/navigation';
 import { TOF_NAMES, tofEntries } from '../src/document/toc';
 import type { TableData } from '../src/model';
 
@@ -257,6 +259,118 @@ describe('which references are one work', () => {
     const { doc: d, changes } = compareDocuments(twice, structuredClone(twice), opts as never);
     expect(changes).toBe(0);
     expect(d.references!.map((r) => r.id)).toEqual(['r-1', 'r-2']);
+  });
+});
+
+describe('which references are one work, by their authors, places and DOIs', () => {
+  const same = (a: Partial<Reference>, b: Partial<Reference>) => {
+    const x = ref('a', 'Introduction', a), y = ref('b', 'Introduction', b);
+    const got = [!!findDuplicate([x], y), !!findDuplicate([y], x), duplicateFinder([x])(y), !newReferences([x], [y]).length];
+    expect(new Set(got).size, JSON.stringify([a, b])).toBe(1);
+    return got[0];
+  };
+  const by = (a: string, b: string) => same({ authors: [a] }, { authors: [b] });
+  it('not two people with one family name', () => {
+    expect(by('Smith, Alice', 'Smith, Brian')).toBe(false);
+    expect(by('Smith A', 'Brian Smith')).toBe(false);
+    expect(by('Smith, J. A.', 'Smith, J. B.')).toBe(false);
+    for (const [a, b] of [['Smith, Alice', 'Smith, A.'], ['Smith, A. B.', 'Smith AB'], ['Smith, Alice B.', 'A. Smith'], ['Smith', 'Smith, Brian'], ['Doe, Jean-Pierre', 'Doe J.-P.'], ['Doe, John, Jr.', 'John Doe'], ['Doe, Jr., John', 'Doe, John A.'], ['\u00c9mile Doe', 'Doe, E.']]) expect(by(a, b), `${a} / ${b}`).toBe(true);
+    // (on one id too: pasted from another document, and in Compare)
+    const own = { objects: { 1: { kind: 'cite', refs: ['r-1'] } }, references: [ref('r-1', 'Introduction', { authors: ['Smith, Brian'] })] };
+    expect(refsAsHere(own as never, [ref('r-1', 'Introduction', { authors: ['Smith, Alice'] })]).references![0].id).not.toBe('r-1');
+    // (and a citation read from a Word file)
+    const list = [ref('a', 'Introduction', { authors: ['Smith, Alice'] })];
+    placeRef(list, { ...ref('b', 'Introduction', { authors: ['Smith, Brian'] }), live: { app: 'zotero', id: '7' } });
+    expect(list).toHaveLength(2);
+  });
+  it('nor one person\'s in two volumes or on other pages', () => {
+    expect(same({ pages: '12\u201319' }, { pages: '300' })).toBe(false);
+    expect(same({ volume: '1' }, { volume: '2' })).toBe(false);
+    expect(same({ pages: '12\u201319' }, { pages: '12' })).toBe(true);
+    expect(same({ pages: 'pp. 12-19', volume: '' }, { pages: '12\u201319' })).toBe(true);
+    expect(same({ pages: '' }, { pages: '300' })).toBe(true);
+  });
+  it('one whose author\'s family name is written in capitals after the given name', () => {
+    expect(by('Jane DOE', 'Doe, Jane')).toBe(true);
+    expect(by('Wei LI', 'Li, Wei')).toBe(true);
+    expect(by('Jane A. DOE', 'Doe J')).toBe(true);
+    expect(by('Jane DOE', 'Roe, Jane')).toBe(false);
+    expect(by('Jane DOE', 'Doe, Alan')).toBe(false);
+  });
+  it('the one with the same DOI, before one with the same id and title but no DOI', () => {
+    const here = [ref('r-1', 'An example'), ref('r-2', 'An example', { doi: '10.1000/a' })];
+    const own = { objects: { 1: { kind: 'cite', refs: ['r-1'] } }, references: [ref('r-1', 'An example', { doi: 'https://doi.org/10.1000/A' })] };
+    expect((refsAsHere(own as never, here) as unknown as typeof own).objects[1].refs).toEqual(['r-2']);
+    // (two with the DOI: the one with the id)
+    const twice = [ref('r-0', 'An example', { doi: '10.1000/a' }), ref('r-1', 'An example', { doi: '10.1000/a' })];
+    expect((refsAsHere(own as never, twice) as unknown as typeof own).objects[1].refs).toEqual(['r-1']);
+  });
+  it('found quickly for ten thousand references, all with ids taken here', () => {
+    const list = (n: string) => Array.from({ length: 10_000 }, (_, i) => ref(`r-${i}`, `${n} ${i}`));
+    const t = performance.now();
+    const got = refsAsHere({ objects: {}, references: list('There') }, list('Here'));
+    expect(got.references).toHaveLength(10_000);
+    // (a fraction of a second; one by one it takes many times this)
+    expect(performance.now() - t).toBeLessThan(4000);
+  }, 60000);
+  it('and Compare marks a citation changed to another author\'s work of the same title and year', () => {
+    const both = [ref('r-1', 'Introduction'), ref('r-2', 'Introduction', { authors: ['Roe, Rich'] })];
+    const cites = (id: string): DocText => ({ ...citing(both[0]), references: structuredClone(both), objects: { 1: { kind: 'cite', refs: [id] } } as never });
+    expect(compareDocuments(cites('r-1'), cites('r-2'), opts as never).changes).toBe(2);
+    expect(combineDocuments(cites('r-1'), cites('r-2'), opts as never).changes).toBe(2);
+    expect(compareDocuments(cites('r-2'), cites('r-2'), opts as never).changes).toBe(0);
+  });
+  it('and Combine names a kept title once, in words that read well', () => {
+    const now = { ...citing(ref('r-1', 'An example')), references: [ref('r-1', 'An example'), ref('r-2', 'An example')] };
+    const was = { ...citing(ref('r-1', 'An exmaple')), references: [ref('r-1', 'An exmaple', { doi: '10.1000/a' })] };
+    now.references.forEach((r) => { r.doi = '10.1000/a'; });
+    const { titlesKept } = combineDocuments(was, now, opts as never);
+    expect(titlesKept).toEqual(['An exmaple']);
+    expect(titlesKeptMessage(titlesKept)).toContain('The original title was kept: ');
+    expect(titlesKeptMessage(['a', 'b'])).toContain('The original titles were kept: ');
+  });
+});
+
+describe('a citation with a page and prefix from a reference manager', () => {
+  const live: CiteLive = { app: 'zotero', id: 'c1', items: { 'r-1': { locator: '42', prefix: 'see ', suffix: ', etc.', 'suppress-author': true } } };
+  const there = ref('r-1', 'An example', { doi: '10.1000/a' });
+  const written = (o: unknown, refs: Reference[]) => { const c = o as { refs: string[]; live: CiteLive }; return writeCite('zotero', c.refs.map((id) => refs.find((r) => r.id === id)!), c.live, '1').instr; };
+  it('keeps them when pasted where the reference has another id', () => {
+    const here = [ref('r-9', 'An example', { doi: '10.1000/a' })];
+    const got = refsAsHere({ objects: { 1: { kind: 'cite', refs: ['r-1'], live } }, references: [there] }, here);
+    const instr = written(got.objects[1], here);
+    for (const x of ['"locator":"42"', '"prefix":"see "', '"suffix":", etc."', '"suppress-author":true']) expect(instr).toContain(x);
+  });
+  it('keeps the first\'s when two there are one here', () => {
+    const items = { 'r-1': { locator: '1' }, 'r-2': { locator: '2' } };
+    const got = refsAsHere({ objects: { 1: { kind: 'cite', refs: ['r-1', 'r-2'], live: { app: 'zotero', items } as never } }, references: [there, { ...there, id: 'r-2' }] }, []);
+    expect((got.objects[1].live as CiteLive).items).toEqual({ 'r-1': { locator: '1' } });
+  });
+  it('keeps them when Combine brings it into a document with another id for the reference', () => {
+    const was = { ...citing(ref('r-9', 'An example', { doi: '10.1000/a' })), runs: [{ text: 'As shown before.' }], objects: {} } as DocText;
+    const now = { ...citing(there), objects: { 1: { kind: 'cite', refs: ['r-1'], live } } as never } as DocText;
+    const { doc: d } = combineDocuments(was, now, opts as never);
+    const cite = Object.values(d.objects).find((o) => o.kind === 'cite');
+    expect(written(cite, d.references!)).toContain('"locator":"42"');
+  });
+});
+
+describe('a heading with a line break in it that starts a section', () => {
+  const t = doc({
+    runs: [{ text: 'Text\nLong\nheading\nBody\nNext' }],
+    paras: [{}, { style: 'Heading1', section: { kind: 'nextPage' } }, { style: 'Heading1', soft: true }, {}, { style: 'Heading1' }] as never,
+  });
+  it('is one heading in the Navigation Pane and Outline view, and moves whole', () => {
+    expect(headingsOf(t).map((h) => [h.para, h.text])).toEqual([[1, 'Long heading'], [4, 'Next']]);
+    expect(levelsOf(t)).toEqual([0, 1, 0, 0, 1]);
+    const moved = moveHeading(t, 1, 5)!.t;
+    expect(moved.runs.map((r) => r.text).join('')).toBe('Text\nNext\nLong\nheading\nBody');
+  });
+  it('comes back from Word and RTF files with its section and its line break', async () => {
+    for (const got of [(await readDocx(await writeDocx(t, deps))).doc, readRtf(await writeRtf(t)).doc]) {
+      expect(got.runs.map((r) => r.text).join('')).toBe('Text\nLong\nheading\nBody\nNext');
+      expect(got.paras!.map((p) => [!!p.section, !!p.soft])).toEqual([[false, false], [true, false], [false, true], [false, false], [false, false]]);
+    }
   });
 });
 

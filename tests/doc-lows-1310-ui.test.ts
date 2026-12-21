@@ -10,9 +10,10 @@ import { describe, expect, it, vi } from 'vitest';
 const answers = vi.hoisted(() => ({ ask: null as Record<string, string> | null, during: null as (() => void) | null, fields: null as unknown, structure: null as unknown }));
 vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<object>()), ask: async (_title: string, fields: unknown) => { answers.fields = fields; answers.during?.(); return answers.ask; } }));
 vi.mock('../src/ui/structure-from-name', async (orig) => ({ ...(await orig<object>()), askStructureFromName: async () => answers.structure }));
+vi.mock('../src/ui/references-dialog', async (orig) => ({ ...(await orig<object>()), chooseReferences: async () => ['r-a'] }));
 
 import { docMode, press, type } from './doc-mode-harness';
-import { fieldTexts, newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
+import { fieldTexts, newDocument, objectRun, usedObjects, type DocObject, type DocText } from '../src/document/document';
 import { DocFile } from '../src/document/doc-file';
 import { blankRef, type Reference } from '../src/document/references';
 import { sectionsOf } from '../src/document/sections';
@@ -88,6 +89,19 @@ describe('Undo after a picture is changed between two stretches of typing', () =
   }, 60000);
 });
 
+describe('Undo of a picture\'s change while a text box inside a table cell is typed in', () => {
+  it('leaves the caret in the text box', async () => {
+    const picture: DocObject = { kind: 'picture', src: PNG, w: 50, h: 40 };
+    const { dm, f, ta } = await docMode({ runs: [{ text: 'x' }, objectRun(2, {}), objectRun(3, {})], paras: [{}], objects: { 1: { kind: 'textbox', runs: [{ text: 'Box' }], w: 60 }, 2: { kind: 'table', table: { cols: [100], head: 0, rows: [[{ runs: [{ text: 'A' }, objectRun(1, {})] }]] } }, 3: picture } as never });
+    priv(dm).startBox(1);
+    type(ta, ' one');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, 3: { ...picture, w: 90 } } } as DocText, 'Chart');
+    dm.run('undo');
+    expect((f.t.objects[3] as { w: number }).w).toBe(50);
+    expect(f.box?.id).toBe(1);
+  }, 60000);
+});
+
 describe('References ▸ Compound Number', () => {
   const two = { 1: { kind: 'seq', name: 'Compound' }, 2: { kind: 'seq', name: 'Compound' } };
   /** The number the dialog offers for a new compound, then the one put in. */
@@ -159,6 +173,61 @@ describe('References ▸ SI Reference with the caret in a text box or a note', (
   }, 60000);
 });
 
+describe('ribbon and keyboard commands that insert into the text, in a text box, note, cell or header', () => {
+  const start = () => docMode({
+    runs: [{ text: 'Body' }, objectRun(1, {}), objectRun(2, {}), objectRun(3, {}), objectRun(5, {})], paras: [{}], references: [blankRef('article', 'r-a')],
+    objects: { 1: { kind: 'textbox', runs: [{ text: 'Box' }], w: 200 }, 2: { kind: 'note', runs: [{ text: 'Note' }] }, 3: { kind: 'table', table: { cols: [100], head: 0, rows: [[{ runs: [{ text: 'Cell' }] }]] } }, 5: { kind: 'seq', name: 'Figure' } } as never,
+  });
+  /** What kind of object each command run through the ribbon puts in, and where: the box, or the text. */
+  const put = async (into: (dm: Private) => void, cmd: string, answer: Record<string, string>) => {
+    const { dm, f } = await start();
+    const ui = (dm as unknown as { siUi: { view: () => Promise<unknown> } }).siUi;
+    ui.view = async () => ({ link: {}, view: { ...view, targets: [target, { key: 'c:1', kind: 'compound', label: '1', caption: 'Methane' }] } });
+    into(priv(dm));
+    const b = f.box!;
+    const had = new Set(Object.keys(f.t.objects));
+    answers.ask = answer;
+    try {
+      dm.run(cmd);
+      await vi.waitFor(() => expect(Object.keys(f.t.objects).some((k) => !had.has(k))).toBe(true));
+      await tick();
+    } finally { answers.ask = null; }
+    const id = Number(Object.keys(f.t.objects).find((k) => !had.has(k)));
+    const inBody = f.t.runs.some((r) => r.obj === id);
+    if (inBody) expect(f.box).toBeNull();
+    else expect(f.box!.ed.t.runs.some((r) => r.obj === id) && f.box!.id === b.id).toBe(true);
+    dm.run('undo');
+    expect(usedObjects(f.t).has(id)).toBe(false);
+    return inBody ? 'text' : 'box';
+  };
+  const commands: [string, Record<string, string>][] = [
+    ['compound-number', { which: 'new' }], ['cross-reference', { target: 'c:5', what: 'text' }], ['si-reference', { key: 't:1', what: 'label' }],
+    ['si-compound', { key: 'c:1', as: 'new' }], ['insert-field', { code: 'date', format: '', target: '' }], ['doc-property', { code: 'title' }], ['insert-date', { format: 'd MMMM yyyy', own: '', update: 'true' }],
+  ];
+  it('put it in the text box or table cell', async () => {
+    for (const [cmd, answer] of commands) {
+      expect(await put((x) => x.startBox(1), cmd, answer), `${cmd} in a box`).toBe('box');
+      expect(await put((x) => x.startCell(3, 0, 0), cmd, answer), `${cmd} in a cell`).toBe('box');
+    }
+  }, 120000);
+  it('put a field in a header, and what a note can\'t hold in the text', async () => {
+    const hf = (x: Private) => { (x as unknown as { startHf(page: number, kind: string): boolean }).startHf(0, 'header'); };
+    expect(await put(hf, 'insert-field', { code: 'date', format: '', target: '' })).toBe('box');
+    expect(await put((x) => x.startBox(2), 'si-reference', { key: 't:1', what: 'label' })).toBe('text');
+    expect(await put((x) => x.startBox(2), 'compound-number', { which: 'new' })).toBe('text');
+  }, 120000);
+  it('Insert Citation goes into the text box and the footnote', async () => {
+    for (const id of [1, 2]) {
+      const { dm, f } = await start();
+      priv(dm).startBox(id);
+      dm.run('insert-citation');
+      await vi.waitFor(() => expect(Object.values(f.t.objects).some((o) => o.kind === 'cite')).toBe(true));
+      expect((f.t.objects[id] as { runs: TextRun[] }).runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'cite')).toBe(true);
+      expect(f.box?.id).toBe(id);
+    }
+  }, 60000);
+});
+
 const ref = (id: string, title: string, over: Partial<Reference> = {}): Reference => ({ ...blankRef('article', id), title, year: '2020', journal: 'J. Example', authors: ['Doe, Jane'], ...over });
 
 describe('a citation pasted from another document', () => {
@@ -227,6 +296,14 @@ describe('the count of words selected another way than by the caret', () => {
     expect(wordsBox()).toBe('Words4');
     f.ed.setCaret(1);
     expect(status()).not.toContain(' of 6');
+  }, 60000);
+  it('still is every stretch after they are formatted', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Bold one', bold: true }, { text: ' plain ' }, { text: 'bold', bold: true }, { text: 'er plain\n' }, { text: 'Last', bold: true }], paras: [{}, {}] });
+    f.ed.setCaret(2);
+    priv(dm).selectSimilar();
+    dm.run('doc-italic');
+    expect(f.t.runs.filter((r) => r.italic).map((r) => r.text)).toEqual(['Bold one', 'bold', 'Last']);
+    expect(status()).toContain('4 of 6 words');
   }, 60000);
 });
 

@@ -17,7 +17,7 @@ import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import { innerObjects, nextObjectId, type DocObject, type DocText } from './document';
 import { countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
-import { forgetShownText, joinReferences, normaliseDoi, type Reference } from './references';
+import { forgetShownText, itemsById, joinReferences, sameWorks } from './references';
 
 export type CompareLevel = 'word' | 'char';
 
@@ -68,9 +68,8 @@ function hashOf(s: string): string {
 
 const WORD_CHAR = /[\p{L}\p{N}\p{M}_'’\-]/u;
 
-/** How an object compares: what it is, with citations naming their references by DOI or title, not by id. */
-function objectKeys(t: DocText): Map<number, string> {
-  const refs = new Map((t.references ?? []).map((r) => [r.id, refKey(r)]));
+/** How an object compares: what it is, with citations naming their references by the work each is (`refs`, see refWorks), not by id. */
+function objectKeys(t: DocText, refs: Map<string, string>): Map<number, string> {
   const out = new Map<number, string>();
   const open = new Set<number>();
   // (the objects inside a table's cells, a note or a text box are part of it: by what they are, not by their numbers, which differ from one document to the other)
@@ -95,8 +94,6 @@ function objectKeys(t: DocText): Map<number, string> {
   for (const k of Object.keys(t.objects)) keyOf(Number(k));
   return out;
 }
-
-const refKey = (r: Reference): string => (r.doi ? 'doi:' + normaliseDoi(r.doi).toLowerCase() : `t:${r.title.trim().toLowerCase()}|${r.year}`);
 
 /** How many cells the character starting at cell `i` takes: two for both halves of a pair (a character outside the first plane), else one. */
 function charCells(cells: Cell[], i: number): number {
@@ -319,7 +316,7 @@ class Builder {
     this.copied.set(id, nid);
     if (!o) return nid;
     let c: DocObject = structuredClone(o);
-    if (c.kind === 'cite') c = { ...c, refs: c.refs.map((r) => this.refMap.get(r) ?? r) };
+    if (c.kind === 'cite') c = { ...c, refs: c.refs.map((r) => this.refMap.get(r) ?? r), ...(c.live ? { live: { ...c.live, ...itemsById(c.live, this.refMap) } } : {}) };
     if (c.kind === 'table') {
       for (const inner of innerObjects(o)) this.copy(inner);
       c = { ...c, table: { ...c.table, rows: c.table.rows.map((row) => row.map((cell) => ({ ...cell, runs: cell.runs.map((r) => (r.obj !== undefined ? { ...r, obj: this.copied.get(r.obj) ?? r.obj } : r)) }))) } };
@@ -349,11 +346,10 @@ class Builder {
   }
 }
 
-/** A document with the details the result has for its references, so a citation of one that was corrected still matches its own. */
-function refsJoined(t: DocText, refs: Reference[], map: Map<string, string>): DocText {
-  if (!t.references?.length) return t;
-  const byId = new Map(refs.map((r) => [r.id, r]));
-  return { ...t, references: t.references.map((r) => ({ ...(byId.get(map.get(r.id) ?? r.id) ?? r), id: r.id })) };
+/** Which work each of a document's references is, among the joined list's (`works`, from sameWorks; `map`: its ids to that list's), so both documents' citations are told apart as joinReferences does. */
+function refWorks(t: DocText, works: Map<string, string>, map?: Map<string, string>): Map<string, string> {
+  // (marked, so as not to match the bare id of a reference that is in no list)
+  return new Map((t.references ?? []).map((r) => { const id = map?.get(r.id) ?? r.id; return [r.id, `work:${works.get(id) ?? id}`]; }));
 }
 
 /**
@@ -370,7 +366,8 @@ export function compareDocuments(original: DocText, revised: DocText, opts: Comp
   // (compared as they are, so a bibliography both show alike still matches)
   const A0 = acceptedText(original), A = forgetShownText(A0, refs);
   const ca = cellsOf(A0, 0), cb = cellsOf(B, 1);
-  const ta = tokensOf(ca, objectKeys(refsJoined(A0, refs, map)), level), tb = tokensOf(cb, objectKeys(B), level);
+  const works = sameWorks(refs);
+  const ta = tokensOf(ca, objectKeys(A0, refWorks(A0, works, map)), level), tb = tokensOf(cb, objectKeys(B, refWorks(B, works)), level);
   const ops = tidy(tokenDiff(ta, tb));
   const out = new Builder(B, A, map, 1);
   const who = { author: opts.author, date: opts.date ?? revisionDate() };
@@ -422,7 +419,8 @@ export function combineDocuments(original: DocText, revised0: DocText, opts: Com
   const revised = forgetShownText(revised0, refs);
   const ca = cellsOf(original, 0), cb = cellsOf(revised0, 1);
   const so = slotsOf(ca), sr = slotsOf(cb);
-  const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original), objectKeys(refsJoined(revised0, refs, map))];
+  const works = sameWorks(refs);
+  const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original, refWorks(original, works)), objectKeys(revised0, refWorks(revised0, works, map))];
   const ta = tokensOf(so.base, keys[0], level), tb = tokensOf(sr.base, keys[1], level);
   const ops = tidy(tokenDiff(ta, tb));
   const out = new Builder(original, revised, map, 0);
@@ -464,6 +462,7 @@ export function combineDocuments(original: DocText, revised0: DocText, opts: Com
   const doc: DocText = { ...original, runs, paras, objects: out.objects };
   if (refs.length) doc.references = refs;
   const titles = new Map((original.references ?? []).map((r) => [r.id, r.title.trim()]));
-  const titlesKept = (revised0.references ?? []).flatMap((r) => { const kept = titles.get(map.get(r.id) ?? ''); return kept && r.title.trim() && kept !== r.title.trim() ? [kept] : []; });
+  // (each once: the revised copy may list one work twice)
+  const titlesKept = [...new Set((revised0.references ?? []).flatMap((r) => { const kept = titles.get(map.get(r.id) ?? ''); return kept && r.title.trim() && kept !== r.title.trim() ? [kept] : []; }))];
   return { doc, changes: countChanges(doc), titlesKept };
 }

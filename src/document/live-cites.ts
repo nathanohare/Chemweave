@@ -16,7 +16,7 @@
 // data by its Word integration's source, EndNote's record by its XML export format.
 
 import { parseNoDoctype } from '../io/xml';
-import { cleanRef, newRefId, surname, type RefType, type Reference } from './references';
+import { cleanRef, findDuplicate, newRefId, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -366,8 +366,7 @@ export function placeRef(refs: Reference[], got: Reference): string {
   // one of ours, written for the manager under its own id
   const ours = refs.find((r) => !r.live && r.id === link.id && !otherWork(r, got));
   if (ours) return ours.id;
-  const doi = got.doi.toLowerCase();
-  const same = refs.find((r) => (doi ? r.doi.toLowerCase() === doi : !!got.title && r.title.trim().toLowerCase() === got.title.trim().toLowerCase() && r.year === got.year));
+  const same = findDuplicate(refs, got);
   if (same) { same.live ??= link; return same.id; }
   if (refs.some((r) => r.id === got.id)) got.id = newRefId(refs.map((r) => r.id));
   refs.push(got);

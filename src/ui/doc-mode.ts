@@ -272,7 +272,14 @@ const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|mark-entry$|mark-citation$)/;
+
+/**
+ * Commands that put a number, field, reference or citation into the text, and what they put there:
+ * a table cell takes any of them, a text box or note what BOX_TAKES says (in a header, a field; the
+ * others leave it first).
+ */
+const TEXT_INSERTS = new Map([['compound-number', 'seq'], ['si-compound', 'seq'], ['cross-reference', 'ref'], ['insert-citation', 'cite'], ['si-reference', 'si'], ['insert-field', 'field'], ['doc-property', 'field'], ['insert-date', 'field']]);
 
 /** A new table's look: Word's grid, the ACS rules in the text, or the ACS table drawn as a figure. */
 export const TABLE_KINDS: [string, string][] = [
@@ -1221,7 +1228,7 @@ export class DocumentMode {
       if (redo) f.ed.redo(); else f.ed.undo();
       const o = f.t.objects[id];
       if (cell && o?.kind === 'table' && o.table.rows[cell.r]?.[cell.c] && !isCovered(o.table, cell.r, cell.c)) this.startCell(id, cell.r, cell.c);
-      else if (!over || !objectOffsets(f.t.runs).has(id) || !this.startBox(id)) this.changed('selection');
+      else if (!over || !usedObjects(f.t).has(id) || !this.startBox(id)) this.changed('selection');
       return;
     }
     if (redo) this.ed.redo(); else this.ed.undo();
@@ -1586,6 +1593,8 @@ export class DocumentMode {
     const ranges = sim.ranges;
     f.ed.update(t, 'Format');
     this.similar = { t: f.t, ranges, at: [f.ed.start, f.ed.end] };
+    // (counted again: the change let go of the selection, and the count was the caret's)
+    this.updateStatus();
     this.redraw();
     return true;
   }
@@ -2676,6 +2685,12 @@ export class DocumentMode {
     const b = f.box;
     if (!b || b.cell) return null;
     return b.hf ? 'hf' : f.t.objects[b.id]?.kind === 'note' ? 'note' : 'textbox';
+  }
+
+  /** Whether the table cell, text box, note or header typed into takes what a command puts in (`kind`, from TEXT_INSERTS). */
+  private boxTakes(f: DocFile, kind: string | undefined): boolean {
+    const inBox = this.boxKind(f);
+    return !!kind && (!!f.box?.cell || (inBox === 'hf' ? kind === 'field' : !!inBox && BOX_TAKES[inBox](kind)));
   }
 
   /**
@@ -4483,7 +4498,7 @@ export class DocumentMode {
     const f = this.file;
     if (!f) return false;
     // in a text box, the text buttons work on its text; other commands leave it first
-    if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))) this.stopBox();
+    if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd)) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox();
     if (/^table-/.test(cmd)) { this.tableCommand(cmd); return true; }
     if (/^outline-/.test(cmd)) { this.outlineCommand(cmd); return true; }
     const kind = VIEW_COMMANDS[cmd];

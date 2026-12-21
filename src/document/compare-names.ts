@@ -26,7 +26,7 @@ export function compareMessage(changes: number, readNotes: { name: string; warni
 export function titlesKeptMessage(titles: string[]): string {
   if (!titles.length) return '';
   const shown = titles.slice(0, 2).map((x) => `“${x.length > 60 ? `${x.slice(0, 58)}…` : x}”`).join(', ');
-  return `Reference titles differ between the two documents. The original's ${titles.length === 1 ? 'was' : 'were'} kept: ${shown}${titles.length > 2 ? ` and ${titles.length - 2} more` : ''}.`;
+  return `Reference titles differ between the two documents. The original ${titles.length === 1 ? 'title was' : 'titles were'} kept: ${shown}${titles.length > 2 ? ` and ${titles.length - 2} more` : ''}.`;
 }
 
 /** The status line after Compare for slides: the file named once; when its reading left something out, the slides are not said to be the same. */
