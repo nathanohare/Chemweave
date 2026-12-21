@@ -8,8 +8,14 @@ name: ChemDraw library check
 # paths miss. Other pull requests skip it. The library is downloaded and built here, never kept in
 # the repository; the build is cached until scripts/revvity-oracle/ changes.
 
+# A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
+# marked ready for review, which starts the real run (ready_for_review). A run by hand
+# (workflow_dispatch) still runs it on a draft's branch. Why (2026-12-21): about 300 runs of draft
+# pull requests filled the queue and held up every merge; builders run `npm run precheck` before
+# each push anyway. See tests/ci-workflows.test.ts, "draft pull requests".
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src/io/**'
       - 'src/text/**'
@@ -34,6 +40,7 @@ concurrency:
 
 jobs:
   chemdraw-library:
+    if: !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
