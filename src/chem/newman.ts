@@ -310,16 +310,30 @@ function sixRing(mol: NewmanMol, a: number, from: number, nb: { atom: number; or
   return null;
 }
 
-/** Is the group an aryl: a benzene ring, whatever is on it? */
+/** The rings of a group that its atom `a` is in, one through each bond from it (none for a ring that runs through the bond itself). */
+function ringsAt(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): number[][] {
+  if (!sideOf(mol, a, from, nb)) return [];
+  return heavy(mol, a, nb, from).flatMap((n) => { const ring = ringThrough(mol, a, n.atom, nb); return ring ? [ring] : []; });
+}
+
+/** Is the group an aryl, joined at an aromatic ring of five or six atoms (phenyl, naphthyl, pyridyl, furyl), whatever is on it? */
 function isAryl(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): boolean {
-  const ring = sixRing(mol, a, from, nb);
-  return !!ring && ring.every((x) => nb[x].filter((n) => ring.includes(n.atom)).some((n) => n.order === 1.5 || n.order === 2));
+  return ringsAt(mol, a, from, nb).some((ring) => {
+    if (ring.length !== 5 && ring.length !== 6) return false;
+    // (a double bond drawn in the next ring of a naphthalene counts, so the way its double bonds are drawn doesn't matter; a C=O doesn't)
+    const inside = (x: number) => nb[x].some((n) => ring.includes(n.atom) && (n.order === 1.5 || n.order === 2));
+    const unsaturated = ring.filter((x) => inside(x) || nb[x].some((n) => n.order === 2 && ringThrough(mol, x, n.atom, nb)));
+    const rest = ring.filter((x) => !unsaturated.includes(x));
+    if (ring.length === 6) return !rest.length && ring.filter(inside).length >= 4;
+    // (furan, pyrrole, thiophene: one atom gives its lone pair)
+    return ring.some(inside) && (!rest.length || (rest.length === 1 && [7, 8, 16, 34].includes(mol.atoms[rest[0]].z)));
+  });
 }
 
 /** Is the group 4-methylphenyl (the p-tolyl of a tosylate)? */
 function isTolyl(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): boolean {
-  if (!isAryl(mol, a, from, nb)) return false;
-  const ring = sixRing(mol, a, from, nb)!;
+  const ring = isAryl(mol, a, from, nb) ? sixRing(mol, a, from, nb) : null;
+  if (!ring) return false;
   const on = ring.flatMap((x, i) => heavy(mol, x, nb, from).filter((n) => !ring.includes(n.atom)).map((n) => ({ i, atom: n.atom })));
   return on.length === 1 && on[0].i === 3 && mol.atoms[on[0].atom].z === 6 && hCount(mol, on[0].atom, nb) === 3;
 }
@@ -409,12 +423,18 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
   if (name) return name;
   const whole = condensed(mol, a, from, nb);
   if (whole && whole.length <= LONGEST_LABEL) return whole;
-  // anything else: as much of its start as is a short unbranched chain, then R (Ar for a benzene ring with groups on it)
+  // anything else: as much of its start as is a short unbranched chain, then R (Ar for an aromatic ring that isn't a plain phenyl)
   let text = '', prev = from, cur = a;
   for (let i = 0; i < 4; i++) {
     const oxo = oxoHead(mol, cur, prev, nb);
-    if (oxo) return text + (oxo.head === 'CO' && mol.atoms[oxo.rest].z === 8 && !mol.atoms[oxo.rest].charge ? 'CO2' : oxo.head) + 'R';
+    if (oxo) {
+      const o = oxo.rest, ester = oxo.head === 'CO' && mol.atoms[o].z === 8 && !mol.atoms[o].charge;
+      const [end, before] = ester ? [heavy(mol, o, nb, cur)[0]?.atom, o] : [o, cur];
+      return text + (ester ? 'CO2' : oxo.head) + (end !== undefined && isAryl(mol, end, before, nb) ? 'Ar' : 'R');
+    }
     if (isAryl(mol, cur, prev, nb)) return text + 'Ar';
+    // (another ring is R from its first atom: a cyclopropyl's CH and an R would leave out one of its bonds. A charged atom keeps its sign)
+    if (!mol.atoms[cur].charge && ringsAt(mol, cur, prev, nb).length) return text + 'R';
     text += atomText(mol, cur, nb);
     const next = heavy(mol, cur, nb, prev);
     if (!next.length) return text;

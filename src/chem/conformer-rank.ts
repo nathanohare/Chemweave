@@ -93,17 +93,25 @@ export function fittedRmsd(p: number[], q: number[], idx: number[]): number {
  * image among them, and the lower a shape's symmetry the more of its copies are different: the count
  * goes as one over this number. (It is the same count as the symmetry number and the number of
  * optical isomers in statistical mechanics; worked out from the shape, it doesn't depend on which
- * copies a search happened to find.) Ions with no bonds are left out: they are only put near the
- * molecule. An atom may lie up to `tol` Å from its image, as relaxed shapes are never exact.
+ * copies a search happened to find.) With several molecules it is worked out for each and multiplied:
+ * how a second one happens to lie beside the first says nothing about the first's symmetry. Ions with
+ * no bonds are left out. An atom may lie up to `tol` Å from its image, as relaxed shapes are never exact.
  */
-export function symmetryOrder(atoms: { z: number; mass?: number }[], bonds: { a: number; b: number }[] | undefined, xyz: number[], tol = 0.3): number {
-  const degree = atoms.map(() => 0);
-  for (const b of bonds ?? []) { degree[b.a]++; degree[b.b]++; }
-  const use = atoms.map((_, i) => i).filter((i) => !bonds || degree[i]);
-  if (use.length < 3) return 1;
-  const kind = use.map((i) => `${atoms[i].z} ${atoms[i].mass ?? 0} ${degree[i]}`);
-  const mid = [0, 1, 2].map((k) => use.reduce((s, i) => s + xyz[3 * i + k], 0) / use.length);
-  const p = use.map((i): V3 => [xyz[3 * i] - mid[0], xyz[3 * i + 1] - mid[1], xyz[3 * i + 2] - mid[2]]);
+export function symmetryOrder(atoms: { z: number; mass?: number }[], bonds: { a: number; b: number }[] | undefined, xyz: number[], tol = 0.2): number {
+  const degree = atoms.map(() => 0), molecule = atoms.map((_, i) => i);
+  const root = (i: number): number => { while (molecule[i] !== i) i = molecule[i]; return i; };
+  for (const b of bonds ?? []) { degree[b.a]++; degree[b.b]++; molecule[root(b.a)] = root(b.b); }
+  const parts = new Map<number, number[]>();
+  atoms.forEach((_, i) => { const k = bonds ? root(i) : 0; parts.set(k, [...(parts.get(k) ?? []), i]); });
+  const kind = atoms.map((a, i) => `${a.z} ${a.mass ?? 0} ${degree[i]}`);
+  return [...parts.values()].reduce((n, use) => n * shapeOrder(use.map((i) => kind[i]), use.map((i): V3 => [xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]]), tol), 1);
+}
+
+/** symmetryOrder of one molecule: its atoms' kinds and places. */
+function shapeOrder(kind: string[], at: V3[], tol: number): number {
+  if (at.length < 3) return 1;
+  const mid = [0, 1, 2].map((k) => at.reduce((s, u) => s + u[k], 0) / at.length);
+  const p = at.map((u): V3 => [u[0] - mid[0], u[1] - mid[1], u[2] - mid[2]]);
   const r = p.map((u) => Math.hypot(...u));
   // two atoms fix a turn about the middle: the farthest one, and the one farthest from the line through it
   const a = r.indexOf(Math.max(...r));
@@ -121,7 +129,9 @@ export function symmetryOrder(atoms: { z: number; mass?: number }[], bonds: { a:
   const local = p.map((u) => from.map((e) => dot3(u, e)));
   const apart = (i: number, j: number) => Math.hypot(p[i][0] - p[j][0], p[i][1] - p[j][1], p[i][2] - p[j][2]);
   const ab = apart(a, b);
-  let count = 0;
+  // (each way counted once: atoms i and j that lie nearly in line from the middle give the same turn
+  // again, a little off, which counted hexane's middle gauche form as twice as symmetric as it is)
+  const ways = new Set<string>();
   for (let i = 0; i < p.length; i++) {
     if (kind[i] !== kind[a] || Math.abs(r[i] - r[a]) > tol) continue;
     for (let j = 0; j < p.length; j++) {
@@ -130,17 +140,22 @@ export function symmetryOrder(atoms: { z: number; mass?: number }[], bonds: { a:
       for (const hand of [1, -1]) {
         const taken = new Set<number>();
         const fits = local.every((l, k) => {
-          const at = [0, 1, 2].map((x) => l[0] * to[0][x] + l[1] * to[1][x] + hand * l[2] * to[2][x]);
-          const image = p.findIndex((q, m) => kind[m] === kind[k] && !taken.has(m) && Math.hypot(q[0] - at[0], q[1] - at[1], q[2] - at[2]) <= tol);
+          const x = [0, 1, 2].map((c) => l[0] * to[0][c] + l[1] * to[1][c] + hand * l[2] * to[2][c]);
+          let image = -1, near = tol;
+          p.forEach((q, m) => {
+            if (kind[m] !== kind[k] || taken.has(m)) return;
+            const d = Math.hypot(q[0] - x[0], q[1] - x[1], q[2] - x[2]);
+            if (d <= near) { near = d; image = m; }
+          });
           taken.add(image);
           return image >= 0;
         });
-        if (fits) count++;
+        if (fits) ways.add(`${hand} ${[...taken].join(' ')}`);
       }
     }
   }
   // (a shape always lies on itself)
-  return Math.max(1, count);
+  return Math.max(1, ways.size);
 }
 
 /**

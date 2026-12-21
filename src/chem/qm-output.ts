@@ -485,8 +485,10 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const no = (k: number) => kept[k].i + 1;
   // the energy: the last job's at a correlated level (MP2, CCSD(T), a composite…) if there is one,
   // else the last job's; never a higher level's dropped without a word (review F1d-R05). An
-  // excited state's energy (TD-DFT, CIS) ranks with these.
-  const rank = (p: QmResult) => (p.scf === null ? -1 : p.energyFrom ? 1 : 0);
+  // excited state's energy (TD-DFT, CIS) ranks with these in a Gaussian log. An ORCA job isn't marked
+  // with its correlated method (its FINAL SINGLE POINT ENERGY is at it already), so there the last job's is
+  // taken: a TD-DFT job never goes before a coupled-cluster one after it.
+  const rank = (p: QmResult) => (p.scf === null ? -1 : p.energyFrom && p.program !== 'ORCA' ? 1 : 0);
   const top = Math.max(...parts.map(rank));
   const eAt = parts.map((p) => rank(p) === top && top >= 0).lastIndexOf(true);
   const eIdx = eAt >= 0 ? eAt : parts.length - 1;
@@ -569,7 +571,7 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   }
   // (another job's correlated energy, at another level, that isn't the one taken)
   const level = (p: QmResult) => `${p.energyFrom ?? ''} ${p.theory}`;
-  const unused = parts.flatMap((p, i) => (i !== eAt && rank(p) === 1 && level(p) !== level(e) ? [`The log also has ${article(p.energyFrom!)} ${p.energyFrom} energy (${p.theory || 'its route'}) in job ${no(i)}: not used; the energy is job ${no(eIdx)}'s.`] : []));
+  const unused = parts.flatMap((p, i) => (i !== eAt && p.scf !== null && p.energyFrom && level(p) !== level(e) ? [`The log also has ${article(p.energyFrom)} ${p.energyFrom} energy (${p.theory || 'its route'}) in job ${no(i)}: not used; the energy is job ${no(eIdx)}'s.`] : []));
   const lastE = parts.map((p) => p.scf !== null).lastIndexOf(true);
   const later = top === 1 && lastE > eAt && !(tAt >= 0 && tAt !== eAt && parts[tAt].theory !== e.theory)
     ? [`The ${e.energyFrom} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}), not from the last job (${parts[lastE].theory || 'its route'}).`] : [];
@@ -932,8 +934,11 @@ const ORCA_EXCITED = /^[ \t]*(?:TD-|SF-|CIS|RPA)[^\n]{0,40}EXCITED STATES/m;
 /**
  * An ORCA job's result, named an excited state's when the job works out excited states (`own`, its
  * block, or the excited states it prints; `block`, the settings it runs with): its FINAL SINGLE POINT
- * ENERGY is the SCF energy plus the excitation energy of the root of interest, not the ground state's.
- * The level reads TD-B3LYP/… as for Gaussian.
+ * ENERGY is the SCF energy plus the excitation energy of the root of interest, not the ground state's,
+ * in a single point too (seen in the ORCA 5.0 and 6.0 outputs of cclib's test data,
+ * https://github.com/cclib/cclib/blob/master/data/ORCA/basicORCA6.0/dvb_td.out: under "CIS/TD-DFT TOTAL
+ * ENERGY" come E(SCF), "DE(CIS) = … Eh (Root  1)" and their sum E(tot), which is the FINAL SINGLE POINT ENERGY). Where the output has those lines they decide: an energy without the excitation
+ * energy in it stays the ground state's. The level reads TD-B3LYP/… as for Gaussian.
  */
 function orcaExcited(r: QmResult, text: string, own: OrcaExcitedBlock | null, block: OrcaExcitedBlock | null = own): QmResult {
   if (!own && !ORCA_EXCITED.test(text)) return r;
@@ -942,9 +947,22 @@ function orcaExcited(r: QmResult, text: string, own: OrcaExcitedBlock | null, bl
   const kind = b.flip ? (hf ? 'SF-CIS' : 'SF-TD-DFT') : hf ? (b.tda ? 'CIS' : 'TD-HF') : 'TD-DFT';
   const theory = b.flip ? r.theory && `SF-TD-${r.theory}` : excitedTheory(r.theory, kind);
   if (r.scf === null) return { ...r, theory };
+  const at = text.lastIndexOf('CIS/TD-DFT TOTAL ENERGY'), sum = at < 0 ? '' : text.slice(at, at + 600);
+  const ground = fortran(/E\(SCF\)\s*=\s*(-?\d+\.\d+)/.exec(sum)), gap = /\bDE\([^)\n]*\)\s*=\s*(-?\d+\.\d+)\s*Eh(?:\s*\(Root\s+(\d+)\))?/.exec(sum);
+  if (ground !== null && gap) {
+    // (a dispersion correction is added to the energy after these lines)
+    const over = r.scf - ground - (fortran(last(text, /^Dispersion correction\s+(-?\d+\.\d+)/m)) ?? 0);
+    if (Math.abs(over) < Math.abs(over - Number(gap[1]))) return r;
+  }
   // (FollowIRoot: the root changes when states cross in an optimization, and the last one printed is the energy's)
   const now = last(text, /The IROOT now is:[ .]*(\d+)/);
-  return { ...r, theory, energyFrom: `${kind} excited-state`, excitedRoot: now ? Number(now[1]) : b.root, excitedSpin: b.spin };
+  const out: QmResult = { ...r, theory, energyFrom: `${kind} excited-state`, excitedRoot: now ? Number(now[1]) : Number(gap?.[2] ?? b.root), excitedSpin: b.spin };
+  if (r.free === null && r.enthalpy === null) return out;
+  // the thermochemistry says which electronic energy it is built on: with the ground state's, its enthalpy,
+  // free energy and imaginary frequencies are the ground state's and don't go with this energy
+  const on = fortran(last(text, /^[ \t]*Electronic energy\s+\.\.\.\s+(-?\d+\.\d+)/m));
+  if (on !== null && Math.abs(on - r.scf) < 1e-3) return out;
+  return { ...out, free: null, enthalpy: null, imaginary: null, note: `The enthalpy and free energy in the output are not shown to be the excited state's (${on === null ? 'it doesn\'t say which electronic energy they are built on' : `they are built on an electronic energy of ${on} Eh`}), so they are not used with the ${out.energyFrom} energy: the free energy needs frequencies on the excited state.` };
 }
 
 /** Whether an ORCA job's input asks to move the atoms: a simple-input word for an optimization, a transition-state search, a

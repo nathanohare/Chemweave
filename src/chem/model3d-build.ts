@@ -19,9 +19,10 @@ export interface Conformer {
   /** Its share at 25 °C from the Boltzmann distribution over the conformers kept (0 to 1). */
   population?: number;
   /**
-   * How many forms this conformer stands for: copies that differ only by swapping equivalent atoms
-   * (the two methyls of an isopropyl, a ring flipped over) or by a mirror, counted in its population.
-   * Gauche butane counts 2 and anti butane 1 (see symmetryOrder in conformer-rank.ts).
+   * How many forms this conformer stands for next to the others, worked out from its symmetry and
+   * counted in its population: gauche butane 2 (mirror images), anti butane 1. A swap of equivalent
+   * atoms that every conformer has (a phenyl ring flipped over) changes no share and isn't counted
+   * (see symmetryOrder in conformer-rank.ts).
    */
   degeneracy?: number;
 }
