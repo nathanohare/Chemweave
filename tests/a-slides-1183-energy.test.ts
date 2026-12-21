@@ -8,6 +8,7 @@ import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energ
 import { plainMeasure } from '../src/chem/reaction';
 import { fitPasted } from '../src/io/fit-drawing';
 import { drawingSvg, extractDrawing, nativeDrawing, nativeDrawingText } from '../src/io/clipboard';
+import { applyStyle } from '../src/drawing-styles';
 import { ACS_1996 } from '../src/style';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -120,6 +121,21 @@ describe('an energy diagram made another size', () => {
     const mg = frame.energy!.margins!;
     part.edit('re', () => putEnergy(part, plainMeasure(part), frame.energy!, { x: Math.min(frame.x1, frame.x2) + mg.l, y: Math.min(frame.y1, frame.y2) + mg.t }, frame.id));
     expect(part.atoms.size).toBe(3);
+  });
+});
+
+describe('an energy diagram in another drawing style', () => {
+  // (a drawing style with bonds and labels twice as large, on what is there and on new work only)
+  it.each(['restyle', 'new-only'] as const)('%s: the next redraw draws no second copy of its structures, and keeps their size', (how) => {
+    const { doc, redraw } = diagram();
+    const next = { ...doc.style, bondLength: 2 * doc.style.bondLength, labelSize: 2 * doc.style.labelSize, lineWidth: 2 * doc.style.lineWidth };
+    doc.edit('Drawing Style', () => applyStyle(doc, next, how));
+    const long = () => Math.max(...[...doc.bonds.values()].map((b) => { const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!; return Math.hypot(p.x - q.x, p.y - q.y); }));
+    const was = [long(), ...[...doc.atoms.values()].map((a) => a.s)];
+    redraw();
+    expect(doc.atoms.size).toBe(3);
+    expect(long()).toBeCloseTo(was[0]!, 3);
+    expect([...doc.atoms.values()].map((a) => a.s)).toEqual(was.slice(1));
   });
 });
 

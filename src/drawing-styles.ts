@@ -183,6 +183,13 @@ function showsLabel(doc: Doc, a: Atom): boolean {
 /** Change `doc` to style `next`. Call inside an edit; one undo takes it all back. */
 export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
   const old = doc.style;
+  // (an energy diagram keeps its species' structures to find them on the diagram when it is drawn again: they
+  // change as the ones on it do, or each would be drawn a second time beside itself)
+  for (const s of [...doc.shapes.values()]) {
+    if (!s.energy?.paths.some((p) => p.points.some((q) => q.drawn?.atoms.length))) continue;
+    const paths = s.energy.paths.map((p) => ({ ...p, points: p.points.map((q) => (q.drawn?.atoms.length ? { ...q, drawn: restyleContents(q.drawn, old, next, how) } : q)) }));
+    doc.updateShape(s.id, { energy: { ...s.energy, paths } });
+  }
   if (how === 'restyle') {
     for (const frag of doc.fragments()) {
       const ids = [...frag];
