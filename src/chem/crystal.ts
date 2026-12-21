@@ -515,10 +515,15 @@ export function spaceGroupMarked(text: string): string {
   // so is every underscore of a symbol written with them for spaces from its lattice letter on,
   // "P_4_2_2" or "P_43_21_2")
   const plain = cifPlain(text);
-  const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? n + m + (more ? ' ' : '') : all));
+  const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? `${n}\u2060${m}` + (more ? ' ' : '') : all));
   let parts = screws.replace(/_/g, ' ').split(/\s+/).filter(Boolean);
   if (parts.length === 4 && parts.filter((p) => p === '1').length === 2) parts = [parts[0], ...parts.slice(1).filter((p) => p !== '1')];
-  return parts.map((p) => p.replace(/-(\d)/g, '$1̅').replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), '$1_{$2}').replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
+  // (with its screw axes written with underscores, two other digits together are two rotation axes: the 22 of "P6_522",
+  // the 32 of "P4_332"; with none, two digits are a screw axis only where one n_m has m less than n: "P 65 2 2", not "F23")
+  // (nor on an R lattice, whose "R32" is R 3 2)
+  const marked = screws.includes('\u2060'), rhombohedral = /^\s*R/i.test(plain);
+  const axes = (p: string) => (marked ? p.replace(/(\d)\u2060(\d)/g, '$1_{$2}') : p.replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), (all, n: string, m: string) => (!rhombohedral && Number(m) < Number(n) ? `${n}_{${m}}` : all)));
+  return parts.map((p) => axes(p.replace(/-(\d)/g, '$1̅')).replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
 }
 
 /**
