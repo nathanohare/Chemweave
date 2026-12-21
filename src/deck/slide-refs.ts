@@ -339,7 +339,7 @@ export function layoutEntries(entries: RefEntry[], width: number, size: number, 
 function trimLine(l: LaidLine, size: number, measure: Measure): LaidLine {
   const last = l.pieces[l.pieces.length - 1];
   if (last && /\s$/.test(last.text)) {
-    last.text = last.text.replace(/\s+$/, '');
+    last.text = last.text.trimEnd();
     l.width = last.x + measure(last.text, size, !!last.italic, !!last.bold);
   }
   return l;

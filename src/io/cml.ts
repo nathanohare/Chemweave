@@ -31,7 +31,8 @@ import { toMolfile } from '../chem/molfile';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
-import { descendants, withoutDoctype } from './xml';
+import { descendants, parseNoDoctype } from './xml';
+import { cutTo } from '../text/space-runs';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -56,8 +57,9 @@ function kids(el: Element): Element[] {
 
 function parse(text: string): Element | null {
   try {
-    // (its DOCTYPE taken out first, and entities it declares refused, as for other XML files read)
-    const doc = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
+    // (its DOCTYPE taken out first, and entities it declares refused, as for other XML files read;
+    // nested deeper than the parts of an Office file may be, refused before it is parsed)
+    const doc = parseNoDoctype(text);
     if (doc.getElementsByTagName('parsererror').length) return null;
     return doc.documentElement;
   } catch {
@@ -109,10 +111,22 @@ function orderValue(o: string): number {
 }
 
 /**
+ * The most characters of an atom's label read from a CML or Marvin file (an elementType that isn't
+ * an element, a label or alias, a group's title; a long condensed label is about 30): cut silently,
+ * as a damaged or hostile file can make it any length, and a label's layout takes time for each
+ * character. readCml and readCmlFile (chem-formats.ts) both cut with cmlLabel.
+ */
+export const MAX_CML_LABEL = 200;
+
+/** A label read from a CML or Marvin file, cut to MAX_CML_LABEL characters. */
+export const cmlLabel = (s: string): string => cutTo(s, MAX_CML_LABEL);
+
+/**
  * The atoms and bonds of a CML document, at its own coordinates (y down, as Chem4Word keeps
  * them); null when it has none. Atoms that are a group (Chem4Word's functional groups: OMe, Ph,
  * CO2Et) keep their name as the label.
  */
+
 export function readCml(text: string): Contents | null {
   const root = parse(text);
   if (!root || !isCml(root)) return null;
@@ -164,7 +178,9 @@ export function readCml(text: string): Contents | null {
       register(idsIn.get(m)!, key, id, own);
     }
     atoms.push({
-      id, x, y, z: z ?? 6, label: z === undefined ? type : null,
+      // (an elementType that isn't an element is shown as the atom's label: cut to MAX_CML_LABEL characters, as a damaged
+      // or hostile file can make it any length, and a label's layout takes time for each character)
+      id, x, y, z: z ?? 6, label: z === undefined ? cmlLabel(type) : null,
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
       isotope: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
       just: 'auto',

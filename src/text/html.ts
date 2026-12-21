@@ -8,6 +8,7 @@ import * as rt from '../richtext';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
+import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
 const OWN_ATTR = 'data-chem-illustrator-text';
@@ -634,8 +635,9 @@ function trimParagraphEnds(runs: TextRun[]): TextRun[] {
   for (let i = 0; i < out.length; i++) {
     const r = out[i];
     const next = out[i + 1];
-    if (!next || next.text.startsWith('\n')) r.text = r.text.replace(/ +$/, '');
-    r.text = r.text.replace(/ +\n/g, '\n');
+    if (!next || next.text.startsWith('\n')) r.text = trimEndSpaces(r.text);
+    // (a run of spaces is matched whole and dropped when a line break follows it: ` +\n` would retry from each space of a long run)
+    r.text = r.text.replace(/ +/g, (run: string, at: number, all: string) => (all[at + run.length] === '\n' ? '' : run));
   }
   return rt.normalizeRuns(out);
 }

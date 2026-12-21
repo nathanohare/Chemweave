@@ -275,7 +275,7 @@ export const BULLET_NAMES = ['Round', 'Hollow', 'Square', 'Diamond', 'Arrow', 'C
 const roman = (n: number): string => {
   const parts: [number, string][] = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
   let s = '';
-  for (const [v, r] of parts) while (n >= v) { s += r; n -= v; }
+  for (const [v, r] of parts) while (n >= v) { s += r; n -= v; } // bounded: formatNumber passes n ≤ 3,999
   return s;
 };
 const letters = (n: number): string => {

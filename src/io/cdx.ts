@@ -18,6 +18,7 @@
 // A CDXML file leaves these attributes out (withoutCdxOnly): they mean nothing to ChemDraw there.
 
 import { withoutDoctype, MAX_NESTING } from './xml';
+import { pushAll } from './min-max';
 
 // ---------------------------------------------------------------- objects
 
@@ -1016,7 +1017,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
       const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx, depth + 1);
       // an object of a kind not known here: what it holds is kept, in its place
       if (child.name) node.children.push(child);
-      else node.children.push(...child.children.filter((c) => c.name !== 'represent'));
+      else pushAll(node.children, child.children.filter((c) => c.name !== 'represent'));
       continue;
     }
     let len = r.u16();

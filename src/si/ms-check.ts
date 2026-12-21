@@ -30,6 +30,7 @@ import { dumpPyJson, parsePyJson } from './pyjson';
 import { fp } from './pyrepr';
 import { allBoxes } from './scheme-edit';
 import { compoundsOf, printedName, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
+import { oneSpace } from '../text/space-runs';
 
 export const MANUSCRIPT_DIR = 'manuscript';
 export const CACHE_FILE = 'check.json';
@@ -443,13 +444,14 @@ function siPart(c: SiCompound, key: string): string {
 
 const NUMBER = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?)/;
 
+// (numberOf, ratioOf and drRange read runs of spaces as one: their patterns would retry from each space of a long run)
 function numberOf(text: string): [string, number] | null {
-  const m = NUMBER.exec(P.normalize(str(text)));
+  const m = NUMBER.exec(oneSpace(P.normalize(str(text))));
   return m ? [m[1], parseFloat(m[2].replace(',', '.'))] : null;
 }
 
 function ratioOf(text: string): [string, number, number] | null {
-  const m = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(P.normalize(str(text)));
+  const m = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(oneSpace(P.normalize(str(text))));
   return m ? [m[1], parseFloat(m[2].replace(',', '.')), parseFloat(m[3].replace(',', '.'))] : null;
 }
 
@@ -469,7 +471,9 @@ export function sameYield(a: string, b: string): boolean {
 const pct = (value: string): string => (/\d/.test(String(value)) ? `${value}%` : String(value));
 
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
-export function eeValue(text: string): [string, number, boolean] | null {
+export function eeValue(textIn: string): [string, number, boolean] | null {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(textIn);
   if (P.isRacemic(text)) return ['', 0, false];
   const r = ratioOf(text);
   if (r) {
@@ -488,7 +492,7 @@ export function sameEe(a: [string, number, boolean], b: [string, number, boolean
 
 /** The range of major:minor ratios a printed dr stands for, at the precision printed. */
 function drRange(text: string): [number, number] {
-  const m = /(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(P.normalize(text))!;
+  const m = /(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(oneSpace(P.normalize(text)))!;
   const as = m[1].replace(',', '.'), bs = m[2].replace(',', '.');
   const half = (s: string): number => 0.5 * 10 ** -(s.includes('.') ? s.split('.')[1].length : 0);
   const a = parseFloat(as), b = parseFloat(bs), ha = half(as), hb = half(bs);

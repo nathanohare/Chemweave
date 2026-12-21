@@ -45,7 +45,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
@@ -2256,7 +2256,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const ourChartIds = new Set<number>(), ourTileIds = new Set<number>();
   const foreignTiles: Tile[] = [];
   /** Cells added or changed in Excel on dashboards' stand-ins, by dashboard. */
-  const excelCells: { after: Sheet; cells: [number, Cell][]; changed: number; objects: SheetObject[]; notes: [number, CellNote][] }[] = [];
+  const excelCells: { after: Sheet; cells: [number, Cell][]; changed: number; objects: SheetObject[]; notes: [number, CellNote][]; charts: Chart[]; ole: KeptSheetOle[]; hiddenRows: number[]; hiddenCols: number[]; widths: [number, number][]; heights: [number, number][] }[] = [];
+  /** Charts added in Excel on dashboards' stand-ins (not the stand-in's own, made for its tiles), by dashboard. */
+  const dashCharts = new Map<Sheet, Chart[]>();
   /** The entry of a dashboard in excelCells (made when its sheet is read; used when Excel added something to it). */
   const excelOn = new Map<Sheet, (typeof excelCells)[number]>();
   const sheetDocs: { name: string; ws: Element | null; sheetId?: number }[] = [];
@@ -2746,6 +2748,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (got.objects.length) { for (const o of got.objects) seenObjectId(o.id); s.setObjects(got.objects); }
         // charts: Excel's, or ours (our own copy where the data it charts is unchanged)
         const charts: Chart[] = [];
+        // (each one's name in the drawing: on a dashboard's stand-in, its own charts are named for their tiles' charts)
+        const frameNames = new Map<Chart, string>();
         for (const gf of Array.from(dr.getElementsByTagNameNS(XDR, 'graphicFrame'))) {
           let anchor = gf.parentElement;
           while (anchor && !/Anchor$/.test(anchor.localName)) anchor = anchor.parentElement;
@@ -2790,19 +2794,27 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             const { alt: _was, placement: _had, ...kept } = mine;
             const chart = withFile({ ...withExcelEdits(kept, got.chart), at, w: got.chart.w, h: got.chart.h, ...placement, ...alt });
             charts.push(chart);
+            frameNames.set(chart, name);
             if (dupId) foreignCharts.push(chart);
             continue;
           }
           if (got.partial) notKept.add('parts of combined charts');
           const made = withFile({ ...got.chart, ...alt, ...placement });
           charts.push(made);
+          frameNames.set(made, name);
           if (!mine || dupId) foreignCharts.push(made);
+        }
+        // (on a dashboard's stand-in, the charts added in Excel: they go to the sheet beside it, with the cells they read)
+        if (ms?.dashboard) {
+          const own = new Set(ms.dashboard.tiles.flatMap((t) => (t.kind === 'chart' ? [`Chart ${t.chart.id}`] : [])));
+          dashCharts.set(s, charts.filter((c) => !own.has(frameNames.get(c) ?? '')));
         }
         if (charts.length) s.setCharts(charts);
       }
       // a dashboard: the stand-in Excel was given goes, and the dashboard comes back
       if (ms?.dashboard) {
-        const entry = { after: s, cells: [] as [number, Cell][], changed: 0, objects: [] as SheetObject[], notes: [] as [number, CellNote][] };
+        const entry = { after: s, cells: [] as [number, Cell][], changed: 0, objects: [] as SheetObject[], notes: [] as [number, CellNote][], charts: dashCharts.get(s) ?? [], ole: [] as KeptSheetOle[],
+          hiddenRows: [] as number[], hiddenCols: [] as number[], widths: [] as [number, number][], heights: [] as [number, number][] };
         excelCells.push(entry);
         excelOn.set(s, entry);
         // cells added or changed in Excel (not as the stand-in was saved) go to a sheet of their
@@ -2818,11 +2830,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             const w = saved.get(k);
             if (w === undefined || cell.input?.startsWith('=') || !sameWrote(raw.get(k) ?? null, w)) changed++;
           }
-          // (the cells are kept whenever the sheet as Excel saved it is made: for notes, pictures or shapes added there too, it says it holds them)
-          const e = excelOn.get(s)!;
-          e.cells = [...s.cells];
-          e.changed = changed;
+          excelOn.get(s)!.changed = changed;
         }
+        // (the cells are kept whenever the sheet as Excel saved it is made, in a file saved before the stand-in was listed
+        // too: for notes, pictures, shapes, charts or embedded objects added there, it holds the cells they go with or read)
+        excelOn.get(s)!.cells = [...s.cells];
+        // (and its hidden rows and columns, which its charts leave out, and their sizes)
+        Object.assign(excelOn.get(s)!, { hiddenRows: [...s.hiddenRows.keys()], hiddenCols: [...s.hiddenCols.keys()], widths: [...s.colWidths], heights: [...s.rowHeights] });
         // (pictures and shapes added there too: the stand-in has none of its own)
         if (s.objects.length) { excelOn.get(s)!.objects = [...s.objects]; s.setObjects([]); }
         if (s.lastRow >= 0) s.clear({ r1: 0, c1: 0, r2: Math.max(0, s.lastRow), c2: Math.max(0, s.lastCol) }, 'all');
@@ -2886,7 +2900,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         restored.changed++;
         return false;
       });
-      if (ole.length) { s.ole = ole; oleObjects.push(...ole); }
+      // (a dashboard holds no embedded objects: those Excel added go to the sheet beside it with the cells)
+      if (ole.length) { const onDash = excelOn.get(s); if (onDash) onDash.ole = ole; else s.ole = ole; oleObjects.push(...ole); }
       if (commentsPath || threadedPath) {
         const notes = readNotes(commentsPath ? pkg.xml(commentsPath) : null, shownNotes(vmlPath ? pkg.text(vmlPath) : null), threadedPath ? pkg.xml(threadedPath) : null, personsDoc);
         // (a dashboard holds no notes: those Excel added go to the sheet beside it with the cells)
@@ -3011,10 +3026,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const activeSheet = book.sheets[Math.min(Math.max(0, activeTab), book.sheets.length - 1)];
   // cells added or changed in Excel on a dashboard's stand-in: the sheet as Excel saved it, on a
   // sheet of its own after the dashboard; formulas naming the dashboard's sheet name the new one
-  if (excelCells.some((e) => e.changed || e.objects.length || e.notes.length)) {
+  if (excelCells.some((e) => e.changed || e.objects.length || e.notes.length || e.charts.length || e.ole.length)) {
     book.build(() => {
-      for (const { after, cells, changed, objects, notes } of excelCells) {
-        if (!changed && !objects.length && !notes.length) continue;
+      for (const { after, cells, changed, objects, notes, charts, ole, hiddenRows, hiddenCols, widths, heights } of excelCells) {
+        if (!changed && !objects.length && !notes.length && !charts.length && !ole.length) continue;
         const taken = new Set(book.sheets.map((x) => x.name.toLowerCase()));
         let name = '';
         for (let n = 1; !name || taken.has(name.toLowerCase()); n++) {
@@ -3027,6 +3042,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           sheet.setCell(rowOf(k), colOf(k), input === cell.input ? cell : { ...cell, input });
         }
         if (objects.length) sheet.setObjects(objects);
+        for (const r of hiddenRows) sheet.setRowHidden(r, true);
+        for (const c of hiddenCols) sheet.setColHidden(c, true);
+        for (const [c, px] of widths) sheet.setColWidth(c, px);
+        for (const [r, px] of heights) sheet.setRowHeight(r, px);
+        // (charts added in Excel read the cells there, now on this sheet; objects embedded in Excel are kept on it)
+        if (charts.length) sheet.setCharts(charts.map((c) => mapChartRefs(c, (f) => renameSheetInFormula(f, after.name, name))));
+        if (ole.length) sheet.ole = ole;
         // (a picture placed in a cell there goes with the cell)
         const there = pointers.get(after);
         if (there) { pointers.set(sheet, there); pointers.delete(after); }
@@ -3038,8 +3060,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           ...(changed ? [`${changed} cell${changed > 1 ? 's' : ''} added or changed`] : []),
           ...(objects.length ? [`${objects.length} picture${objects.length > 1 ? 's' : ''} or shape${objects.length > 1 ? 's' : ''} added`] : []),
           ...(notes.length ? [`${notes.length} note${notes.length > 1 ? 's' : ''} added`] : []),
+          ...(charts.length ? [`${charts.length} chart${charts.length > 1 ? 's' : ''} added`] : []),
+          ...(ole.length ? [`${ole.length} embedded object${ole.length > 1 ? 's' : ''} added`] : []),
         ];
-        warnings.push(`The dashboard ${after.name} was changed in Excel (${what.join(', ')}). A dashboard holds no cells, pictures or notes, so the sheet as Excel saved it is on the sheet ${name}, next to it.`);
+        warnings.push(`The dashboard ${after.name} was changed in Excel (${what.join(', ')}). A dashboard holds no cells, pictures, shapes, notes or embedded objects, and no charts but its tiles, so the sheet as Excel saved it is on the sheet ${name}, next to it.`);
       }
     });
   }

@@ -75,6 +75,13 @@ describe('figures made without a window', () => {
     expect(e.paths.map((p) => p.points.map((q) => q.g))).toEqual([[0, 30, -10], [0, 15, -10]]);
   });
 
+  it('leaves out an energy diagram level marked as having no value ("-", "n/a"), as the window does', async () => {
+    const doc = new Doc();
+    await addFigure(doc, 'energy', { paths: [{ name: 'A', levels: [{ label: 'SM', energy: 0 }, { label: 'TS', energy: '-' }, { label: 'I', energy: 'n/a' }, { label: 'P', energy: -10 }] }] });
+    const e = [...doc.shapes.values()].find((s) => s.energy)!.energy!;
+    expect(e.paths[0].points.map((q) => q.g)).toEqual([0, null, null, -10]);
+  });
+
   it('draws butane\'s torsion chart with anti lowest and gauche minima near 60°', async () => {
     const doc = new Doc();
     await addFigure(doc, 'torsion', { smiles: 'CCCC', step: 15 });

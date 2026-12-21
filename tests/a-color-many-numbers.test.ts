@@ -18,8 +18,11 @@ describe('colors: many numbers before a bad ending', () => {
     expect(performance.now() - t).toBeLessThan(1000);
   });
 
-  it('still reads colors with decimals, a trailing point, a leading point and exponents', () => {
-    for (const c of ['rgb(1.5 2. .3 / 50%)', 'rgba(1e2, 2, 3, 0.5)', 'hsl(0.5turn, 50%, 50%)', 'rgb(255 0 0)']) expect(safeColor(c)).toBe(c);
+  it('still reads colors with decimals, a leading point and exponents', () => {
+    for (const c of ['rgb(1.5 2 .3 / 50%)', 'rgba(1e2, 2, 3, 0.5)', 'hsl(0.5turn, 50%, 50%)', 'rgb(255 0 0)']) expect(safeColor(c)).toBe(c);
     expect(safeColor('rgb(1.2.3)')).toBeNull();
+    // (a point with no digit after it ends no number in CSS: "2." is the number 2 and a stray point,
+    // CSS Syntax Module Level 3, "consume a number", so rgb() with it is no color)
+    expect(safeColor('rgb(1.5 2. .3 / 50%)')).toBeNull();
   });
 });
