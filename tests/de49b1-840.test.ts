@@ -221,7 +221,7 @@ describe('Custom sections: tables and their placements', () => {
   });
 
   it('reads placements as the text prints them: a line that is no placement gives no Trash caption', async () => {
-    const { p, s } = await customSection(() => 'Before\n!align{center}  !table{t-1} cap', table);
+    const { p, s } = await customSection(() => 'Before\n!align{middle} !table{t-1} cap', table);
     await p.deleteTextObject(s, 'table', 't-1');
     const [e] = await listTrash(p);
     expect(String(e.info.caption ?? '')).not.toContain('!table');
