@@ -58,7 +58,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { countText, documentText, rangeText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -2336,12 +2336,12 @@ export class DocumentMode {
   /**
    * The text selected as a document of its own (File > Print > Print Selection): the same styles and
    * page, its lists numbered and its fields (page references, citations, caption and compound
-   * numbers) reading as they do here. Null with nothing selected, or the cursor in a text box or header.
+   * numbers) reading as they do here, or as in the markup it is printed in (`review`). Null with nothing selected, or the cursor in a text box or header.
    */
-  selectionAsDoc(): DocText | null {
+  selectionAsDoc(review?: ReviewView): DocText | null {
     const f = this.file;
     if (!f || f.box || f.textEd !== f.ed || f.ed.collapsed) return null;
-    const ed = f.ed, sel = ed.selected(), shown = fieldTexts(f.t);
+    const ed = f.ed, sel = ed.selected(), shown = fieldTexts(f.t, undefined, undefined, review ? (r) => goneInView(r, review) : f.gone);
     const runs = sel.runs.map((r) => (r.obj !== undefined && shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : r));
     const paras = numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], sel.paras);
     return { ...f.t, runs, paras, track: undefined };
@@ -6826,8 +6826,15 @@ export class DocumentMode {
       let before = el.value;
       // (once the box is left it shows what the document has: text that could not be applied doesn't stay in it)
       const leave = () => { this.focus(); if (this.file) this.updateRibbon(); };
-      el.addEventListener('focus', () => { before = el.value; });
-      el.addEventListener('change', () => { if (el.value !== before) { before = el.value; f(); } leave(); });
+      // (a change made by Tab or a click on another box comes as this one loses the focus: the other one keeps it)
+      let left = false;
+      el.addEventListener('focus', () => { before = el.value; left = false; });
+      el.addEventListener('change', () => {
+        if (el.value !== before) { before = el.value; f(); }
+        if (document.activeElement === el) leave();
+        else { left = true; if (this.file) this.updateRibbon(); }
+      });
+      el.addEventListener('blur', (e) => { if (left && !e.relatedTarget) this.focus(); left = false; });
       el.addEventListener('keydown', (e) => {
         e.stopPropagation();
         if (e.key === 'Enter') { e.preventDefault(); before = el.value; f(); leave(); }

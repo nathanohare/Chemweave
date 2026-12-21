@@ -496,14 +496,20 @@ export function trackFormattingIn(before: TextRun[], after: TextRun[], places: r
     const here = ai < after.length ? [{ ...after[ai], text: after[ai].text.slice(a - aAt, b - aAt) }] : [];
     for (const r of here) {
       if (!inside || !was || r.obj !== undefined || parseRev(r.rev)?.kind === 'ins') { out.push(r); continue; }
-      const first = parseFmt(was.fmt)?.old ?? lookOf(rt.styleOf(was));
-      const same = rt.sameStyle(first, lookOf(rt.styleOf(r)));
       const { fmt: _f, ...rest } = r;
+      const look = lookOf(rt.styleOf(r)), before = lookOf(rt.styleOf(was));
+      // (nothing changed here: a change tracked on it before stays its author's)
+      if (rt.sameStyle(before, look)) { out.push(was.fmt ? { ...rest, fmt: was.fmt } : rest); continue; }
+      const first = parseFmt(was.fmt)?.old ?? before;
+      const same = rt.sameStyle(first, look);
       out.push(same ? rest : { ...rest, fmt: fmtText({ ...who, old: first }) });
     }
   }
   return rt.normalizeRuns(out);
 }
+
+/** Where characters sit: at most one of these applies. */
+const POSITION = ['sub', 'sup', 'formula'] as const;
 
 /**
  * A run of one copy of a text with the tracked formatting change a reviewer made to the same run of
@@ -518,6 +524,8 @@ export function withFormatChange(run: TextRun, theirs: TextRun): TextRun {
   const now = lookOf(rt.styleOf(theirs)) as Record<string, unknown>, was = lookOf(f.old) as Record<string, unknown>;
   const look = { ...here };
   for (const k of new Set([...Object.keys(now), ...Object.keys(was)])) if (now[k] !== was[k]) look[k] = now[k];
+  // (lowered, raised or a formula: only one of them applies, so the one they set takes the place of ours)
+  if (POSITION.some((k) => now[k] && now[k] !== was[k])) for (const k of POSITION) look[k] = now[k];
   if (rt.sameStyle(rt.cleanStyle(look), rt.cleanStyle(here))) return run;
   const out = revertFmt(run, look);
   // (theirs undoes ours: as it was before both, so nothing is left to decide)
@@ -599,7 +607,12 @@ export const reviewers = (runs: TextRun[]): string[] => [...authorColours(runs).
  * taken out, and the paragraphs a hidden paragraph mark joins taking the first one's style, as
  * cutting that text would.
  */
-export function shownOnly<T extends Revisable>(t: T, view: ReviewView): T {
+export const shownOnly = <T extends Revisable>(t: T, view: ReviewView): T => cutGone(t, (r) => goneInView(r, view));
+
+/** The same with every text in it (text boxes, notes, table cells, headers and footers), without what the view leaves out (`gone`). */
+export const withoutGone = <T extends WithObjects>(t: T, gone: (r: TextRun) => boolean): T => everywhere(t, (x) => cutGone(x, gone));
+
+function cutGone<T extends Revisable>(t: T, left: (r: TextRun) => boolean): T {
   if (!t.runs.some((r) => r.rev)) return t;
   const text = rt.plainText(t.runs);
   const out: TextRun[] = [];
@@ -607,7 +620,7 @@ export function shownOnly<T extends Revisable>(t: T, view: ReviewView): T {
   let at = 0;
   for (const r of t.runs) {
     const len = r.text.length;
-    if (r.rev && goneInView(r, view)) gone.push([at, at + len]);
+    if (r.rev && left(r)) gone.push([at, at + len]);
     else out.push(r);
     at += len;
   }

@@ -22,7 +22,7 @@ import { COMPOUND, newDocument, objectRun, type DocText } from '../src/document/
 import { blankRef } from '../src/document/references';
 import { sectionsOf } from '../src/document/sections';
 import { protection } from '../src/document/protect';
-import { revText, setTrackFormatting } from '../src/document/revisions';
+import { revText, setTrackFormatting, type ReviewView } from '../src/document/revisions';
 import type { SiFinding, SiView } from '../src/si/manuscript';
 import { DocSiPanel, DocSiUI, useSiLabel, type DocSiHost } from '../src/ui/doc-si';
 import { DocTablesUI } from '../src/ui/doc-tables-ui';
@@ -54,6 +54,49 @@ describe('Header from Top while a header linked to the section before is typed i
     (dm as never as { closeHf(): void }).closeHf();
     dm.run('undo');
     expect(sectionsOf(f.t).map((s) => s.page.header)).toEqual(was);
+  }, 60000);
+});
+
+describe('leaving Header from Top after typing in it', () => {
+  it('for another box leaves the focus there, for nothing gives it back to the document', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Text' }], paras: [{}] });
+    const focus = vi.spyOn(dm as never as { focus(): void }, 'focus');
+    const el = field('#doc-hf-top');
+    // (a browser sends the change as the box loses the focus, before blur; jsdom sends none for a value set by a script)
+    el.addEventListener('blur', () => { el.dispatchEvent(new Event('change', { bubbles: true })); }, { capture: true });
+    const order: string[] = [];
+    el.addEventListener('change', () => order.push(document.activeElement === el ? 'in' : 'leaving'));
+    el.focus();
+    el.value = '1 in';
+    focus.mockClear();
+    field('#doc-hf-bottom').focus();
+    expect(order).toEqual(['leaving']);
+    expect(f.t.page.header).toBe(72);
+    expect(focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field('#doc-hf-bottom'));
+    el.focus();
+    el.value = '0.75 in';
+    focus.mockClear();
+    el.blur();
+    expect(f.t.page.header).toBe(54);
+    expect(focus).toHaveBeenCalled();
+  }, 60000);
+});
+
+describe('Print Selection with a caption deleted while changes are tracked', () => {
+  it('numbers its fields as the markup it is printed in shows them', async () => {
+    const rev = del;
+    const seq = { kind: 'seq', name: 'Figure' };
+    const { dm, f } = await docMode({
+      runs: [{ text: 'Figure ', rev }, { text: '\uFFFC', obj: 1, rev }, { text: '\n', rev }, { text: 'Figure ' }, { text: '\uFFFC', obj: 2 }],
+      paras: [{}, {}], objects: { 1: seq, 2: seq },
+    } as never);
+    f.ed.selectAll();
+    const said = (review?: ReviewView) => dm.selectionAsDoc(review)!.runs.filter((r) => !r.rev).map((r) => r.text).join('');
+    expect(said({ mode: 'none' })).toBe('Figure 1');
+    expect(said({ mode: 'all' })).toBe('Figure 2');
+    f.review = { mode: 'none' };
+    expect(said()).toBe('Figure 1');
   }, 60000);
 });
 

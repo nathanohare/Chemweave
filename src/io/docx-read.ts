@@ -1790,7 +1790,10 @@ class DocxReader {
       const whole = citationTexts(fresh), left = citationTexts(fresh, gone);
       const kept = this.keptCites.filter((id) => left.has(id));
       const fits = (texts: Map<number, string>) => kept.every((id) => { const o = t.objects[id]; return o?.kind === 'cite' && nums(o.live?.text) === nums(texts.get(id)); });
-      if (kept.length && !fits(whole) && fits(left)) all = accepted;
+      // (or, where the citations' numbers fit both, its bibliography has an entry for each reference cited without what was deleted, and not for each cited with it)
+      const count = (s: string) => s.split(' ').filter(Boolean).length;
+      const listsLeft = this.keptBibs.length > 0 && this.keptBibs.every((id) => { const o = t.objects[id]; return o?.kind === 'bib' && o.live?.entries?.length === count(accepted); }) && count(accepted) !== count(all);
+      if (fits(left) && (listsLeft || (kept.length && !fits(whole)))) all = accepted;
     }
     for (const id of this.keptCites) {
       const o = t.objects[id];

@@ -1128,7 +1128,13 @@ export function mathText(src: string): string {
         if (!s) return '';
         return [...s].length === 1 ? s + ACCENT_CHARS[n.mark] : `${n.mark}(${s})`;
       }
-      case 'over': return `${flat(n.body).trimEnd()}${limits(n.under, n.over)}`;
+      case 'over': {
+        const one = n.body.t === 'row' && n.body.kids.length === 1 ? n.body.kids[0] : n.body;
+        const s = flat(one).trimEnd();
+        // (over or under more than one term: in brackets, or it reads as the last one's)
+        const many = one.t === 'frac' || (one.t !== 'delim' && s.trim().includes(' '));
+        return `${many ? `(${s.trim()})` : s}${limits(n.under, n.over)}`;
+      }
       case 'arrow': {
         // (what is over it and what is under it, those there are)
         const said = [n.over, n.under].map((x) => (x ? flat(x).trim() : '')).filter(Boolean);

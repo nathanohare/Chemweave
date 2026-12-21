@@ -140,6 +140,11 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
   });
 }
 
+/** Whether a reference has any detail (a title, authors, a year…), not only its type and its manager's link. */
+export function hasDetails({ id: _i, type: _t, live: _l, ...said }: Reference): boolean {
+  return Object.values(said).some((v) => (Array.isArray(v) ? v.length > 0 : !!v));
+}
+
 /** A family and given name for CSL ("Fulmer, Gregory R." → family Fulmer, given Gregory R.). */
 function cslName(a: string): Json {
   if (!a.includes(',')) return { literal: a };
@@ -195,10 +200,9 @@ function fromCslCitation(app: CiteManager, json: Json): ManagerCite {
     const uris = (Array.isArray(it.uris) ? it.uris : Array.isArray(it.uri) ? it.uri : []).map(str).filter(Boolean);
     const ref = refFromCsl(data);
     // (a code that names its item without its details says nothing of them: no details are kept, rather than empty ones that would stand for them)
-    // (nor does one with only empty values, or only what is no detail of a reference, a language say)
-    const { id: _r, type: _t, live: _l, ...said } = ref;
-    const details = Object.values(said).some((v) => (Array.isArray(v) ? v.length > 0 : !!v));
-    ref.live = { app, id, ...(uris.length ? { uris } : {}), ...(details ? { item: data } : {}) };
+    // (nor does one with only empty values; one that says only what no field here holds, an ISBN say, is kept to go back as it came)
+    const says = Object.entries(data).some(([k, v]) => k !== 'id' && k !== 'type' && v !== undefined && v !== null && v !== '' && !(typeof v === 'object' && !Object.keys(v).length));
+    ref.live = { app, id, ...(uris.length ? { uris } : {}), ...(says ? { item: data } : {}) };
     const { id: _i, itemData: _d, uris: _u, uri: _u2, ...extra } = it;
     items.push({ ref, extra });
   }

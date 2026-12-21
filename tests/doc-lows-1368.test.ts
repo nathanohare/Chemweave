@@ -15,7 +15,9 @@ import { bibliography, blankRef, citationTexts, type Reference } from '../src/do
 import { decideEverywhere, decideFormatting, fmtText, goneInView, revText, setTrackFormatting, type ReviewView } from '../src/document/revisions';
 import { textToTable } from '../src/document/table-convert';
 import { citationFromCode } from '../src/document/zotero-live';
-import { checkAgainstSi, useSiValue, type SiView } from '../src/si/manuscript';
+import { checkAgainstSi, compoundNumbers, linkTypedIds, mentionCounts, numberKey, renumberPlan, useSiValue, type SiView } from '../src/si/manuscript';
+import { newNumberAt } from '../src/ui/doc-si';
+import { cslFromRef, readCiteField, writeCite } from '../src/document/live-cites';
 import { writeDocx } from '../src/io/docx-write';
 import { readDocx } from '../src/io/docx-read';
 import { writeDocumentFile } from '../src/io/doc-files';
@@ -145,6 +147,96 @@ describe('numbers in No Markup, with a caption and a citation deleted while chan
   });
 });
 
+describe('the rest of what is numbered in No Markup', () => {
+  const refs = ['A', 'B'].map((title, i): Reference => ({ ...blankRef(), id: `r${i + 1}`, title }));
+  it('a live citation that is itself deleted, or no longer in the text, does not keep the deleted ones counted', () => {
+    const live = { kind: 'cite', refs: ['r1'], live: { text: '[1]', for: 'r1' } };
+    const t = doc([obj(1, { rev: del }), obj(2)], { 1: live, 2: { kind: 'cite', refs: ['r2'] }, 3: live }, { references: refs });
+    expect(citationTexts(t, hides).get(2)).toMatch(/1/);
+    expect(citationTexts(t).get(2)).toMatch(/2/);
+  });
+  it('a caption number that starts again at each heading does not start at a deleted one', () => {
+    const seq = { kind: 'seq', name: 'Figure', switches: '\\s 1' };
+    const make = (runs: TextRun[], styles: string[]) => doc(runs, { 1: seq, 2: seq }, { paras: styles.map((style) => ({ style })) } as never);
+    const text = (rev?: string, mark?: string): TextRun[] => [{ text: 'One\n' }, obj(1), { text: '\n' }, { text: 'Two', ...(rev ? { rev } : {}) }, { text: '\n', ...(mark ? { rev: mark } : {}) }, obj(2)];
+    const styles = ['Heading1', 'Normal', 'Heading1', 'Normal'];
+    expect(fieldTexts(make(text(), styles), undefined, undefined, hides).get(2)).toBe('1');
+    // (deleted whole, and joined to the caption before it by a deleted paragraph mark)
+    const joined = make([{ text: 'One\n' }, obj(1), { text: '\n', rev: del }, { text: 'Two\n' }, obj(2)], styles);
+    for (const t of [make(text(del, del), styles), joined]) {
+      expect(fieldTexts(t).get(2)).toBe('1');
+      expect(fieldTexts(t, undefined, undefined, hides).get(2)).toBe('2');
+    }
+    expect(fieldTexts(decideEverywhere(joined, true)).get(2)).toBe('2');
+  });
+  it('a kept manager bibliography, when the citations fit both ways, stands for the citations it lists', async () => {
+    // (the deleted citation is the last, so the number of the first is 1 either way)
+    const t = { ...doc([obj(1), { text: ' and ' }, obj(2, { rev: del }), { text: '\n' }, obj(3)], { 1: { kind: 'cite', refs: ['r1'] }, 2: { kind: 'cite', refs: ['r2'] }, 3: { kind: 'bib' } }, { references: refs }), citeManager: 'zotero' } as DocText;
+    const listed = async (gone?: (r: TextRun) => boolean) => (await readDocx(await writeDocx(t, { picture: async () => null, ...(gone ? { gone: () => gone } : {}) } as never), { keepBibliography: () => true })).doc;
+    const back = await listed(hides);
+    expect(bibliography(back)).toHaveLength(2);
+    expect(bibliography(decideEverywhere(back, false))).toHaveLength(2);
+    expect(bibliography(back, hides)).toHaveLength(1);
+    expect(bibliography(decideEverywhere(back, true))).toHaveLength(1);
+    // (saved from All Markup, its own entries still stand for both)
+    const whole = await listed();
+    const bib = Object.values(whole.objects).find((o) => o.kind === 'bib') as { live?: { for?: string; entries?: unknown[] } };
+    expect([bib.live?.for?.split(' ').length, bib.live?.entries?.length]).toEqual([2, 2]);
+  });
+});
+
+describe('the SI checks in No Markup, with a compound deleted while changes are tracked', () => {
+  const view = { title: 'SI', pages: new Map(), targets: [
+    { key: 'a', kind: 'compound', label: '1', caption: 'Phenol' }, { key: 'b', kind: 'compound', label: '2', caption: 'Anisole' },
+  ], data: new Map([['a', { yield: '50' }], ['b', { yield: '85' }]]) } as unknown as SiView;
+  /** Compound 1 (deleted), compound 2, and a table with its yield, retyped from 4 to 92. */
+  const make = (more: { si?: boolean } = {}): DocText => doc([
+    { text: 'Old ', rev: del }, obj(1, { rev: del, bold: true }), { text: '\n', rev: del }, { text: 'New ' }, obj(2, { bold: true }), { text: '\n' }, obj(3), { text: '\n' },
+  ], {
+    1: { kind: 'seq', name: 'Compound' }, 2: { kind: 'seq', name: 'Compound', ...(more.si ? { si: { '': 'b' } } : {}) }, 4: { kind: 'ref', target: 2 },
+    3: { kind: 'table', table: { cols: [90, 90], head: 1, rows: [[{ runs: [{ text: 'Product' }] }, { runs: [{ text: 'Yield (%)' }] }], [{ runs: [obj(4)] }, { runs: [{ text: '4', rev: del }, { text: '92' }] }]] } },
+  });
+  it('use the numbers and the values on the page', () => {
+    const t = make();
+    expect(compoundNumbers(t, hides).map((n) => [n.seq, n.number])).toEqual([[2, '1']]);
+    expect(compoundNumbers(t).map((n) => n.number)).toEqual(['1', '2']);
+    // (not linked: the SI compound with the number shown)
+    expect([...mentionCounts(t, view, hides)]).toEqual([['a', 2]]);
+    expect([...mentionCounts(t, view)]).toEqual([['a', 1], ['b', 2]]);
+    const found = checkAgainstSi(t, view, hides);
+    expect(found.map((x) => [x.key, x.what, x.manuscript, x.si])).toEqual([['a', 'yield', '92', '50']]);
+    // (as after Accept All)
+    expect(checkAgainstSi(decideEverywhere(t, true), view).map((x) => x.message)).toEqual(found.map((x) => x.message));
+    // the SI's value goes in the place of the one shown, the deleted text left alone
+    const cell = (useSiValue(t, found[0])!.objects[3] as { table: { rows: { runs: TextRun[] }[][] } }).table.rows[1][1].runs;
+    expect(cell.map((r) => [r.text, !!r.rev])).toEqual([['4', true], ['50', false]]);
+  });
+  it('offer no value where deleted text is inside the number', () => {
+    const t = make();
+    (t.objects[3] as { table: { rows: { runs: TextRun[] }[][] } }).table.rows[1][1].runs = [{ text: '9' }, { text: '1', rev: del }, { text: '2' }];
+    const found = checkAgainstSi(t, view, hides);
+    expect(found.map((x) => [x.manuscript, x.at])).toEqual([['92', undefined]]);
+  });
+  it('Renumber SI gives the SI the number shown', () => {
+    const t = make({ si: true });
+    expect(renumberPlan(t, view, hides)).toEqual([{ key: 'b', from: '2', to: '1' }]);
+    expect(renumberPlan(t, view)).toEqual([]);
+    expect(numberKey(t, 2, hides)).toEqual({ key: 'b', id: '1' });
+  });
+  it('typed numbers in deleted text are not made compound numbers, and the others keep their places', () => {
+    const t = doc([{ text: 'Old 1\n', rev: del, bold: true }, { text: 'Then ' }, { text: '1', bold: true }, { text: '9', bold: true, rev: del }, { text: ' and ' }, { text: '2b', bold: true }]);
+    const got = linkTypedIds(t, view, hides);
+    expect(got.typed).toEqual(['1', '2b']);
+    expect(got.changed).toEqual([]);
+    expect(rt.plainText(got.t.runs)).toBe('Old 1\nThen \uFFFC9 and \uFFFCb');
+  });
+  it('a new number is counted without the deleted ones', () => {
+    const t = make();
+    expect(newNumberAt(t, new Set([2]), 12, null, hides)).toBe(2);
+    expect(newNumberAt(t, new Set([1, 2]), 12, null, hides)).toBe(2);
+  });
+});
+
 describe('Check Chemistry\'s formatting while changes are tracked', () => {
   const make = (text: string, track = true) => new TextEditing({ runs: [{ text }], justify: 'left' }, { size: 10, track: track ? () => who : undefined } as never, (x, z) => x.length * z * 0.5, 10);
   it('is a tracked formatting change that Reject takes back', () => {
@@ -156,6 +248,17 @@ describe('Check Chemistry\'s formatting while changes are tracked', () => {
     expect(runs.filter((r) => r.sub && r.fmt).map((r) => r.text)).toEqual(['2', '2']);
     expect(decideFormatting(runs, false).some((r) => r.sub)).toBe(false);
     expect(decideFormatting(runs, true).filter((r) => r.sub)).toHaveLength(2);
+  });
+  it('leaves another reviewer\'s change on characters it does not change', () => {
+    setTrackFormatting(true);
+    const theirs = fmtText({ author: 'Example Lab', date: who.date, old: {} } as never);
+    const ed = new TextEditing({ runs: [{ text: 'H' }, { text: '2', sub: true, fmt: theirs }, { text: 'O and CO2' }], justify: 'left' }, { size: 10 } as never, (x, z) => x.length * z * 0.5, 10);
+    ed.track = () => who as never;
+    ed.fix([{ start: 1, end: 2, pos: 'sub' }, { start: 10, end: 11, pos: 'sub' }] as never);
+    const subs = ed.t.runs.filter((r) => r.sub);
+    expect(subs).toHaveLength(2);
+    expect(subs[0].fmt).toBe(theirs);
+    expect(subs[1].fmt).toMatch(/^Researcher\|/);
   });
   it('is not marked with changes not tracked', () => {
     const ed = make('H2O', false);
@@ -232,6 +335,18 @@ describe('Combine with a formatting change the reviewer tracked', () => {
     const off = combineDocuments(base, doc([{ text: 'in vacuo', fmt: fmtText({ author: 'Example Lab', date: who.date, old: { bold: true } } as never) }]), { author: 'Researcher' }).doc.runs[0];
     expect([off.bold, off.fmt]).toEqual([undefined, undefined]);
   });
+  it('moves characters one way when the original and the reviewer moved them opposite ways', () => {
+    for (const [ours, theirs] of [['sup', 'sub'], ['sub', 'sup'], ['formula', 'sup']] as const) {
+      const base = doc([{ text: '2', [ours]: true, fmt: look }]);
+      const run = combineDocuments(base, doc([{ text: '2', [theirs]: true, fmt: fmtText({ author: 'Example Lab', date: who.date, old: {} } as never) }]), { author: 'Researcher' }).doc.runs[0];
+      expect([run[ours], run[theirs]]).toEqual([undefined, true]);
+      const back = decideFormatting([run], false)[0];
+      expect([back.sub, back.sup, back.formula]).toEqual([undefined, undefined, undefined]);
+    }
+    // (a reviewer who only made it bold moves nothing)
+    const bold = combineDocuments(doc([{ text: '2', sup: true, fmt: look }]), doc([{ text: '2', bold: true, fmt: look }]), { author: 'Researcher' }).doc.runs[0];
+    expect([bold.sup, bold.bold]).toEqual([true, true]);
+  });
   it('keeps it in a table cell too, and leaves text no one formatted alone', () => {
     const cell = (runs: TextRun[]) => doc([{ text: 'T\n' }, obj(1)], { 1: { kind: 'table', table: { cols: [90], head: 0, rows: [[{ runs }]] } } });
     const { doc: got } = combineDocuments(cell([{ text: 'in vacuo' }]), cell([{ text: 'in vacuo', italic: true, fmt: look }]), { author: 'Researcher' });
@@ -305,7 +420,33 @@ describe('a Zotero citation that names its item without the item\'s details', ()
   });
 });
 
+describe('a reference manager\'s item with only part of its details', () => {
+  const uri = 'http://zotero.org/users/local/abc/items/EXAMPLE1';
+  it('keeps the kind of reference when the item does not say one', () => {
+    const had: Reference = { ...blankRef(), id: 'r1', type: 'article', title: 'NMR Chemical Shifts of Trace Impurities', live: { app: 'zotero', id: '7', uris: [uri] } };
+    const got = (data: object) => citationFromCode(`ITEM CSL_CITATION ${JSON.stringify({ citationItems: [{ id: 7, uris: [uri], itemData: data }] })}`, [had])!.list[0];
+    expect([got({ id: 7, volume: '29' }).type, got({ id: 7, volume: '29' }).volume]).toEqual(['article', '29']);
+    expect(got({ id: 7, title: 'A New Title' }).type).toBe('article');
+    expect(got({ id: 7, type: 'book', title: 'A New Title' }).type).toBe('book');
+  });
+  it('keeps what no field here holds (an ISBN, a language) to go back as it came, and nothing for an empty one', () => {
+    const read = (data: object) => readCiteField(`ADDIN CSL_CITATION ${JSON.stringify({ citationID: 'x', citationItems: [{ id: 'ITEM-1', uris: ['http://www.mendeley.com/documents/?uuid=example'], itemData: data }], mendeley: { formattedCitation: '1' } })}`)!.items[0].ref;
+    const ref = read({ id: 'ITEM-1', type: 'book', ISBN: '978-0-00-000000-2', language: 'en' });
+    expect(cslFromRef(ref)).toMatchObject({ type: 'book', ISBN: '978-0-00-000000-2', language: 'en' });
+    expect(writeCite('mendeley', [ref], undefined, '1').instr).toContain('978-0-00-000000-2');
+    expect(read({ id: 'ITEM-1', type: 'book', title: '', author: [], issued: {} }).live).not.toHaveProperty('item');
+  });
+});
+
 describe('an equation as plain text, as in a table cell', () => {
+  it('puts more than one term in brackets when something is over or under them all', () => {
+    expect(mathText('\\overset{k}{A+B}')).toBe('(A + B)^k');
+    expect(mathText('\\underset{k}{A+B}')).toBe('(A + B)_k');
+    expect(mathText('\\overset{k}{\\frac{a}{b}}')).toBe('((a)/(b))^k');
+    expect(mathText('\\overset{k}{\\left(A+B\\right)}')).toBe('(A + B)^k');
+    expect(mathText('\\overset{k}{AB}')).toBe('AB^k');
+    expect(mathText('A \\overset{k}{\\rightarrow} B')).toBe('A →^kB');
+  });
   it('keeps what a root, an accent, a limit and a longer script say', () => {
     expect(mathText('\\sqrt[3]{x}')).toBe('√[3](x)');
     expect(mathText('\\sqrt{x}')).toBe('√(x)');

@@ -1416,7 +1416,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
-  const resets = headingResets(t);
+  const resets = headingResets(t, gone);
   // numbers inside tables count in their place too
   t = { ...t, runs: flatRuns(t, false, gone) };
   const order = objectsInText(t.runs);
@@ -1500,12 +1500,29 @@ export function savedFieldTexts(t: Parameters<typeof fieldTexts>[0], pages?: (pa
  * comes after such a heading with no number of its name between: null when the text has no styles or no such caption number. Each caption
  * number is asked in the order of the text, once.
  */
-function headingResets(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'paras' | 'styles'>>): ((id: number, o: { name: string; switches?: string }) => boolean) | null {
+function headingResets(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'paras' | 'styles'>>, gone?: (r: TextRun) => boolean): ((id: number, o: { name: string; switches?: string }) => boolean) | null {
   const styles = t.styles;
   if (!styles || !Object.values(t.objects).some((o) => o.kind === 'seq' && o.switches !== undefined && /\\s\s*\d/i.test(o.switches))) return null;
   const at = objectParas(t);
   const paras = fitParas(t.paras ?? [], paraCount(rt.plainText(t.runs)));
   const levels = paras.map((ps) => styleOf({ styles }, ps).outline ?? 0);
+  if (gone) {
+    // (a heading the view leaves out starts nothing again; paragraphs joined by a mark it leaves out are one, in the style of the first with text shown, or the last)
+    const shows = levels.map(() => false), joined = levels.map(() => false);
+    let q = 0;
+    for (const r of t.runs) {
+      const off = gone(r);
+      r.text.split('\n').forEach((x, i) => { if (i) joined[q++] = off; if (x && !off) shows[q] = true; });
+    }
+    for (let a = 0; a < levels.length;) {
+      let b = a;
+      while (joined[b] && b + 1 < levels.length) b++;
+      let own = a;
+      while (own < b && !shows[own]) own++;
+      for (let p = a; p <= b; p++) if (p !== own) levels[p] = 0;
+      a = b + 1;
+    }
+  }
   // (each level's last heading at or before each paragraph, made when a caption number of that level is first met)
   const upTo = new Map<number, number[]>();
   const lastHead = (n: number, p: number): number => {
