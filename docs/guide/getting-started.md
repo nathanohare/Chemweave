@@ -271,7 +271,7 @@ Other ways to get a canvas out:
 - **File ▸ Export ▸ Export PDF…** saves a PDF.
 - **File ▸ Export ▸ Export Picture…** saves a PNG or TIFF at the resolution you choose (300 or 600 dpi for journals), or an SVG, EMF or EPS, on the page color or see-through.
 - **File ▸ Export ▸ Export Molfile…** saves the selected structures (or all of them) as a `.mol` file.
-- **File ▸ Print…** (Ctrl+P) prints on Letter or A4, at actual size or as large as fits.
+- **File ▸ Print…** (Ctrl+P) shows the pages as they will print, at actual size or fitted to the paper, with margins, color and page choices beside them.
 - **Edit ▸ Copy** (Ctrl+C) copies the selection; with nothing selected it copies nothing. In the Windows app it pastes into Word and PowerPoint as a sharp picture, or as a drawing you can double-click to edit here when that is turned on (see [Files and sharing](files-and-sharing.md)). Its text form is the structures' SMILES, or a reaction SMILES (starting materials>reagents>products) when the copy is a reaction scheme. Chemistry programs and the app's own boxes read it; a copy that pastes as an editable drawing in Word doesn't also paste as text into a text editor or a notebook, so use **Copy as SMILES** there. **Edit ▸ Copy As ▸ Copy as SMILES** (Ctrl+Alt+C), **Copy as Molfile Text** (Ctrl+Alt+O) and **Copy as CDXML Text** (Ctrl+D) copy text instead; like Copy, they and the other **Copy As** commands copy nothing when nothing is selected.
 
 Presentations, spreadsheets, documents and designs save in their own formats; see their pages. To save every open tab together, see **File ▸ Workspace ▸ Save Workspace** in [Files and sharing](files-and-sharing.md).
