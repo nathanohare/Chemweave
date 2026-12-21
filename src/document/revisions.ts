@@ -469,6 +469,22 @@ export function trackFormattingIn(before: TextRun[], after: TextRun[], places: r
   return rt.normalizeRuns(out);
 }
 
+/**
+ * A run of one copy of a text with the tracked formatting change a reviewer made to the same run of
+ * another copy (Combine): what they changed, on the look it has here, which is what rejecting puts
+ * back. The run as it is when it has a formatting change of its own, or theirs changes nothing here.
+ */
+export function withFormatChange(run: TextRun, theirs: TextRun): TextRun {
+  const f = run.fmt ? null : parseFmt(theirs.fmt);
+  if (!f || parseRev(run.rev)?.kind === 'ins') return run;
+  const here = lookOf(rt.styleOf(run)) as Record<string, unknown>;
+  const now = lookOf(rt.styleOf(theirs)) as Record<string, unknown>, was = lookOf(f.old) as Record<string, unknown>;
+  const look = { ...here };
+  for (const k of new Set([...Object.keys(now), ...Object.keys(was)])) if (now[k] !== was[k]) look[k] = now[k];
+  if (rt.sameStyle(rt.cleanStyle(look), rt.cleanStyle(here))) return run;
+  return { ...revertFmt(run, look), fmt: fmtText({ ...f, old: here }) };
+}
+
 /** Accept (keep the new look) or reject (put back the old look) the formatting changes between two places. */
 export function decideFormatting(runs: TextRun[], accept: boolean, start = 0, end = Infinity): TextRun[] {
   if (!runs.some((r) => r.fmt)) return runs;

@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
-import { parseRev, revText, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
+import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
 import { paintParas, paintRange, paintRuns, paraLook, picksParagraph, runLook, type TextLook } from '../format-painter';
 
@@ -782,20 +782,31 @@ export class TextEditing {
    */
   fix(edits: FixEdit[], kind = 'format'): void {
     if (!edits.length) return;
-    let runs = this.t.runs;
     let paras = this.t.paras;
+    const styled: { start: number; end: number; patch: Partial<rt.RunStyle> }[] = [];
     for (const e of edits) {
       const patch: Partial<rt.RunStyle> = {};
       if (e.pos) Object.assign(patch, { sub: e.pos === 'sub' || undefined, sup: e.pos === 'sup' || undefined, formula: undefined });
       if (e.italic !== undefined) patch.italic = e.italic || undefined;
       if (e.bold !== undefined) patch.bold = e.bold || undefined;
-      if (Object.keys(patch).length) runs = rt.applyStyle(runs, e.start, e.end, patch);
+      if (Object.keys(patch).length && e.end > e.start) styled.push({ start: e.start, end: e.end, patch });
     }
+    let runs = rt.applyStyles(this.t.runs, styled);
     // (nothing changed, the look was already there: no step of Undo that does nothing)
     if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return;
     let anchor = this.anchor, focus = this.focus;
     const moved = (at: number, e: FixEdit, len: number) => (at >= e.end ? at + len - (e.end - e.start) : at > e.start ? e.start + len : at);
     const who = this.track?.();
+    if (who && trackingFormatting() && styled.length) {
+      // (tracked like formatting by hand: the places in order and apart, as trackFormattingIn takes them)
+      const places: [number, number][] = [];
+      for (const e of [...styled].sort((a, b) => a.start - b.start)) {
+        const last = places[places.length - 1];
+        if (last && e.start <= last[1]) last[1] = Math.max(last[1], e.end);
+        else places.push([e.start, e.end]);
+      }
+      runs = trackFormattingIn(this.t.runs, runs, places, who);
+    }
     for (const e of [...edits].filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start)) {
       const text = rt.plainText(runs);
       const style = rt.typingStyle(runs, e.start, e.end, this.defaults);
