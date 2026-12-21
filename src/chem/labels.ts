@@ -2384,8 +2384,9 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
       const one: Item = { tok: { ...first.tok, count: 1, explicit: false } };
       return [one, centre, { tok: { ...first.tok, count: 1, explicit: false } }, ...units.slice(2).flat()];
     }
-    // (O2N first is a nitro group: O2NCH2, O2NC6H4, as CH2NO2 and C6H4NO2 read forwards)
-    if (units.length > 2 && first.tok.text === 'O' && first.tok.count === 2 && el(mid, 'N')) {
+    // (O2N first is a nitro group: O2NCH2, O2NC6H4, as CH2NO2 and C6H4NO2 read forwards; not with a
+    // mass number on it, 18O2N, which the abbreviation's atoms wouldn't keep)
+    if (units.length > 2 && !first.tok.mass && first.tok.text === 'O' && first.tok.count === 2 && el(mid, 'N')) {
       const nitro = 'NO2';
       return [...flip([...units.slice(2)].reverse().flat()), { tok: { kind: 'nick', text: nitro, count: 1, charge: '' } }];
     }
