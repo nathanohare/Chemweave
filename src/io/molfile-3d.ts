@@ -92,7 +92,8 @@ export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs 
   const head = end < 0 ? molblock : molblock.slice(0, end);
   const tail = end < 0 ? '' : molblock.slice(end);
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
-  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 +BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head)) return { molblock, flattened: false, failed: true };
+  const counts = head.split(/\r\n?|\n/, 4)[3] ?? '';
+  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 +BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head) || (!/V3000/.test(counts) && (parseInt(counts.slice(6, 9), 10) || 0) > 0)) return { molblock, flattened: false, failed: true };
   try {
     const flat = await engine.flatten3D(head, keepHs);
     return flat ? { molblock: tail ? flat.replace(/\s*$/, '\n') + tail : flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };

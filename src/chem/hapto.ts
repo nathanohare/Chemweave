@@ -7,6 +7,7 @@ import type { Atom, Bond, BondDisplay, Doc } from '../model';
 import { isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment } from '../geom';
 import { ringsThroughBond } from './aromatic';
+import { FILL_MAX_RING } from './ring-fill';
 
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 
@@ -42,22 +43,26 @@ export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): 
   const L = doc.style.bondLength || 14.4;
   let best: number[] | null = null, bestArea = Infinity;
   const seen = new Set<number>();
-  for (const a of doc.atomsNear(p, 2.2 * L)) {
-    if (a.multi) continue;
-    for (const bid of doc.adj.get(a.id) ?? []) {
-      if (seen.has(bid)) continue;
-      seen.add(bid);
-      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond)
-      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
-        if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
-        // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
-        if (ok && !ring.every(ok)) continue;
-        const pts = ring.map((id) => doc.atoms.get(id)!);
-        if (!inside(p, pts)) continue;
-        const ar = Math.abs(area2(pts));
-        if (ar < bestArea) { bestArea = ar; best = ring; }
+  const accept = (e: Bond) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2)));
+  for (const reach of [2.2 * L, 5.5 * L]) {
+    for (const a of doc.atomsNear(p, reach)) {
+      if (a.multi || (ok && !ok(a.id))) continue;
+      for (const bid of doc.adj.get(a.id) ?? []) {
+        if (seen.has(bid)) continue;
+        seen.add(bid);
+        // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond)
+        for (const ring of ringsThroughBond(doc, bid, FILL_MAX_RING, accept)) {
+          if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
+          // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
+          if (ok && !ring.every(ok)) continue;
+          const pts = ring.map((id) => doc.atoms.get(id)!);
+          if (!inside(p, pts)) continue;
+          const ar = Math.abs(area2(pts));
+          if (ar < bestArea) { bestArea = ar; best = ring; }
+        }
       }
     }
+    if (best) break;
   }
   return best;
 }

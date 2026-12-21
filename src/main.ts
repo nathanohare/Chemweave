@@ -47,7 +47,7 @@ import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenu
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
-import { withCompoundParts } from './editor/compound-parts';
+import { withCompoundParts, withTiedText } from './editor/compound-parts';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
 import { atomsBox, type Align, units, moveUnit, joinLoose } from './editor/arrange';
@@ -1514,7 +1514,7 @@ function textSelected(): boolean {
 
 /** Copy the selection, or the whole drawing when nothing is selected. */
 function copy(): Promise<void> {
-  return copyDrawing(doc, editor.hasSelection() ? editor.sel : null).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  return copyDrawing(doc, editor.hasSelection() ? withTiedText(doc, editor.sel) : null).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
 async function cut(): Promise<void> {
@@ -1523,7 +1523,7 @@ async function cut(): Promise<void> {
   // is made (review F304)
   // (with every part of a compound object in it, a diagram's structures and their linked text
   // too: what Delete takes, so nothing is deleted that wasn't copied; coordinators #796, from #350)
-  const s = withCompoundParts(doc, editor.sel);
+  const s = withTiedText(doc, withCompoundParts(doc, editor.sel));
   // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
   const notes = editor.selectionNotes();
   const took = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
@@ -1603,7 +1603,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     const keep = pick === 'keep';
     const before = historyMark();
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel, stay) => { editor.sel = sel; editor.placeClear(placingPage(), stay); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     if (done.note) flash(done.note, 8000);
@@ -1631,9 +1631,10 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
       return null;
     })).catch(() => null) : null;
     if (here.left() || told) return;
-    const c = mb ? molContents(mb) : null;
+    const notes: string[] = [];
+    const c = mb ? molContents(mb, [], doc.style, notes) : null;
     if (c) drawing = structureDoc(c, doc.style);
-    if (c) leftOutNote = cxLeftOutNote(got.text);
+    if (c) { const cx = cxLeftOutNote(got.text); if (cx) notes.push(cx); leftOutNote = notes.join(' '); }
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
   const here = sameDrawing('The structure');
@@ -1979,11 +1980,14 @@ async function energyDiagram(id: number | null): Promise<void> {
 }
 
 /** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
-function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style): Contents | null {
+function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style, notes?: string[]): Contents | null {
   const tmp = new Doc();
   tmp.style = { ...style };
-  try { tmp.bulk(() => { addNamed({ mb, attach }, 0, 0, tmp); }); } catch { return null; }
-  return tmp.atoms.size ? tmp.contents() : null;
+  const query: QueryCounts = {};
+  try { tmp.bulk(() => { addNamed({ mb, attach, query }, 0, 0, tmp); }); } catch { return null; }
+  if (!tmp.atoms.size) return null;
+  if (notes) for (const n of queryNotes(query)) notes.push(`${n.charAt(0).toUpperCase()}${n.slice(1)}.`);
+  return tmp.contents();
 }
 
 /** The Energy Diagram window's Structure column: drawn in the drawing area, pasted, or from a name, in the drawing style `style` gives (the drawing's, or a Document's own). */
@@ -1999,7 +2003,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
       // (as From Name or SMILES: a 3-D molfile laid out flat, and the note said above the window)
       const notes = [];
       if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
-      const c = mb ? molContents(mb, [], style()) : null;
+      const c = mb ? molContents(mb, [], style(), notes) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
       if (note) notes.push(note);
       if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
@@ -2024,7 +2028,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     const notes = [];
     if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
     if (mb) {
-      const c = molContents(mb, [], style());
+      const c = molContents(mb, [], style(), notes);
       const note = cxLeftOutNote(text);
       if (note) notes.push(note);
       // (said above the Energy Diagram or Diagram window, never under its backdrop)
@@ -3985,8 +3989,8 @@ async function casToMolfile(got: { smiles: string; note: string } | { error: str
 }
 
 /** Adds a named structure centred at (x, y), its attachment points drawn as wavy lines. Use inside doc.edit (or `to`'s bulk). */
-function addNamed(got: { mb: string; attach: number[] }, x: number, y: number, to: Doc = doc): number[] {
-  const ids = addMolfile(to, got.mb, x, y);
+function addNamed(got: { mb: string; attach: number[]; query?: QueryCounts }, x: number, y: number, to: Doc = doc): number[] {
+  const ids = addMolfile(to, got.mb, x, y, got.query ? { query: got.query } : undefined);
   for (const i of got.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -5535,10 +5539,11 @@ const nameDialog = new NameDialog(async (name, closed) => {
   if (here.left() || closed()) return null;
   if ('error' in got) return got;
   const c = pasteCentre();
+  const query: QueryCounts = {};
   try {
     let ids: number[] = [];
     doc.edit('Structure from Name or SMILES', () => {
-      ids = addNamed(got, c.x, c.y);
+      ids = addNamed({ ...got, query }, c.x, c.y);
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
@@ -5546,7 +5551,8 @@ const nameDialog = new NameDialog(async (name, closed) => {
   } catch (err) {
     return { error: String(err) };
   }
-  if (got.warnings.length) flash('Note: ' + got.warnings.join(' '), 9000);
+  const notes = [...got.warnings, ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)];
+  if (notes.length) flash('Note: ' + notes.join(' '), 9000);
   return null;
 }, () => !namesReady);
 
@@ -5719,7 +5725,7 @@ function copyMolfile(): Promise<void> {
 function copyCdxmlText(): Promise<void> | void {
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
-  const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
+  const sel0 = chemistrySelection(doc, editor.sel, editor.hasSelection()), sel = sel0 ? withTiedText(doc, sel0) : null;
   const part = sel ? embedDrawingOf(doc, sel) : extractDrawing(withoutHidden(doc), null);
   if (isEmpty(part)) { flash(WHY.copy); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
@@ -5727,7 +5733,7 @@ function copyCdxmlText(): Promise<void> | void {
 
 /** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
 async function copySvgOfSelection(): Promise<void> {
-  const sel = editor.hasSelection() ? editor.sel : null;
+  const sel = editor.hasSelection() ? withTiedText(doc, editor.sel) : null;
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
@@ -10895,12 +10901,13 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   }
   const d = new Doc();
   d.style = { ...style };
+  const query: QueryCounts = {};
   try {
-    d.bulk(() => { addNamed(got!, 0, 0, d); });
+    d.bulk(() => { addNamed({ ...got!, query }, 0, 0, d); });
   } catch (err) {
     return { error: String(err) };
   }
-  return { contents: d.contents(), notes: got.warnings };
+  return { contents: d.contents(), notes: [...got.warnings, ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)] };
 }
 
 // the New Spreadsheet window's pictures draw their example SMILES as structures
@@ -13400,7 +13407,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       else if (sel.captions.size) editor.reveal('caption', [...sel.captions][0]);
       else if (!sel.shapes.size && !sel.arrows.size) {
         // (nothing picked because what is there is held: Lock Structures, a locked or hidden figure, a hidden ChemDraw object)
-        const held = editor.structuresLocked || figureHeld(doc).locked.atoms.size > 0 || drawnAtomIds(doc).length < doc.atoms.size;
+        const held = editor.heldTouching(where) || (!where.length && editor.structuresLocked);
         flash(held ? 'That is in structures that are locked or hidden: unlock or show them to change it.' : 'That is part of a picture, chart or table: change it there.');
       }
     },
@@ -15404,7 +15411,8 @@ splitInsert.addEventListener('click', async () => {
   if (!pair || cellEdit) return;
   editor.closeCaption();
   const live = ws.pane === pair.drawing || ws.active === pair.drawing;
-  const part = extractDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.sel : null);
+  const fromDoc = ws.docOf(pair.drawing);
+  const part = extractDrawing(fromDoc, live && editor.hasSelection() ? withTiedText(fromDoc, editor.sel) : null);
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
@@ -15422,8 +15430,9 @@ splitInsert.addEventListener('click', async () => {
     if (pick === 'cancel' || here.left()) return;
     const keep = pick === 'keep';
     doc.edit('Insert Structure', () => {
+      const stay = editor.existingAtoms();
       editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert Structure', keep);
-      editor.placeClear(placingPage());
+      editor.placeClear(placingPage(), stay);
     });
     editor.changed();
   }

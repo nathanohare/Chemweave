@@ -455,12 +455,13 @@ export function setPasteFallback(d: Doc, get: () => Promise<Doc | null>): void {
  * drawing read from our whole-drawing format, the CDXML copied beside it is pasted instead
  * (`prepare` fits it first), with a note. The error when nothing could be pasted.
  */
-export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string } | { error: string }> {
+export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection, stay: ReadonlySet<number>) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string } | { error: string }> {
   const put = (d: Doc): Selection => {
+    const stay = new Set(doc.atoms.keys());
     doc.begin('Paste');
     try {
       const sel = insertDrawing(doc, d, at(), 'Paste', keepGroups);
-      after?.(sel);
+      after?.(sel, stay);
       doc.commit();
       return sel;
     } catch (err) {

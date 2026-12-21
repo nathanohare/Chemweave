@@ -7,7 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
-import { figureHeld } from '../editor/frames';
+import { atomDrawn, figureHeld } from '../editor/frames';
 import { atomCharge } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
@@ -581,7 +581,7 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   const forced = c.chem !== undefined;
   if (c.chem === false) r = { species: null, why: 'plain', forced };
   // (the text of a hidden figure, an energy diagram's or a Newman projection's, isn't drawn: not read either, figureHeld)
-  else if (figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
+  else if (c.hidden || c.ole?.hidden || figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
   else if (!forced && !mayHold(c)) r = { species: null, why: 'tied', forced };
   else if (!forced && s.arrowText.has(c.id)) r = { species: null, why: 'arrow', forced };
   else {
@@ -718,8 +718,13 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
   // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
   const charge = (f: Iterable<number>) => { let q = 0; for (const id of f) { const a = doc.atoms.get(id); if (a) q += ionCharge(a); } return q; };
   if (!charge(frag)) return [];
+  const shown = [...frag].some((id) => atomDrawn(doc, id));
   const groups = new Set<number>();
-  for (const id of frag) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }
+  for (const id of frag) {
+    if (shown && !atomDrawn(doc, id)) continue;
+    const g = doc.atoms.get(id)?.grp;
+    if (g !== undefined) groups.add(g);
+  }
   if (!groups.size) return [];
   const seen = new Set(frag);
   const out: Set<number>[] = [];
@@ -727,6 +732,7 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
     if (seen.has(a.id) || a.grp === undefined || !groups.has(a.grp)) continue;
     const f = doc.fragmentOf(a.id);
     for (const id of f) seen.add(id);
+    if (shown && [...f].some((id) => !atomDrawn(doc, id))) continue;
     if (charge(f)) out.push(f);
   }
   return out;
@@ -737,12 +743,20 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
  * counted with the structure as one salt.
  */
 export function groupedIons(doc: Doc, atoms: Iterable<number>, m?: Measure): Caption[] {
+  const ids = [...atoms];
+  const shown = ids.some((id) => atomDrawn(doc, id));
+  const held = figureHeld(doc).hidden.captions;
   const groups = new Set<number>();
-  for (const id of atoms) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }
+  for (const id of ids) {
+    if (shown && !atomDrawn(doc, id)) continue;
+    const g = doc.atoms.get(id)?.grp;
+    if (g !== undefined) groups.add(g);
+  }
   if (!groups.size) return [];
   const out: Caption[] = [];
   for (const c of doc.captions.values()) {
     if (c.grp === undefined || !groups.has(c.grp)) continue;
+    if (shown && (c.hidden || c.ole?.hidden || held.has(c.id))) continue;
     const sp = captionSpecies(doc, c, m);
     if (sp && sp.charge) out.push(c);
   }

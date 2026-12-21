@@ -4,6 +4,7 @@
 
 import { outsideValence, type Doc, type Atom, type BondDisplay } from '../model';
 import { Vec, add, sub, mul, norm, dist, angleOf, fromAngle, DEG } from '../geom';
+import { atomPickable } from '../editor/frames';
 import { sproutDir, sproutPair, sprout, bondTo, bondLength, ringOnAtom, ringDir, placeRing } from './chemgeom';
 import { templateById, fusePlacements, crowdingOf, placeTemplate } from './templates';
 import { fusions3d } from './fuse3d';
@@ -65,7 +66,7 @@ export function ringModeDir(doc: Doc, id: number): Vec {
  */
 export function sproutGroup(doc: Doc, id: number, kind: SproutKind): number | null {
   const a = doc.atoms.get(id);
-  if (!a) return null;
+  if (!a || !atomPickable(doc, id)) return null;
   const deg = doc.degree(id);
   const aromatic = isAromaticAtom(doc, id);
   const busy = deg >= 3 || aromatic;
@@ -172,7 +173,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind): number | nu
 export function fuseChair(doc: Doc, bondId: number, second: boolean): number[] | null {
   const t = templateById('chair');
   const b = doc.bonds.get(bondId);
-  if (!t?.fuse || !b) return null;
+  if (!t?.fuse || !b || !atomPickable(doc, b.a1) || !atomPickable(doc, b.a2)) return null;
   // on a ring drawn as a chair (or other conformer): the best fusion in 3-D (trans), or the next (cis)
   const in3d = fusions3d(doc, t, bondId);
   if (in3d?.length) {

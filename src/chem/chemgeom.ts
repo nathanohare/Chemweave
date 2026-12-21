@@ -406,7 +406,8 @@ export function ringAtomsAt(doc: Doc, pts: Vec[], existing?: (number | undefined
   const tol = dist(pts[0], pts[1]) * MERGE_FRACTION;
   const used = new Set<number>();
   return pts.map((p, i) => {
-    const id = existing?.[i] ?? atomAt(doc, p, tol, used)?.id;
+    const ex = existing?.[i];
+    const id = (ex !== undefined && atomPickable(doc, ex) ? ex : undefined) ?? atomAt(doc, p, tol, used)?.id;
     if (id !== undefined) used.add(id);
     return id;
   });
@@ -425,7 +426,8 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
   const scaled = opts.scale && opts.scale !== 1 ? { s: opts.scale } : {};
   const look = opts.like ? lookFrom(doc, opts.like) : { atom: scaled, bond: scaled };
   for (let i = 0; i < n; i++) {
-    let id = opts.existing?.[i];
+    const ex = opts.existing?.[i];
+    let id = ex !== undefined && atomPickable(doc, ex) ? ex : undefined;
     if (id === undefined) {
       const hit = atomAt(doc, pts[i], tol, used);
       id = hit ? hit.id : doc.addAtom(pts[i].x, pts[i].y, 6, look.atom).id;
