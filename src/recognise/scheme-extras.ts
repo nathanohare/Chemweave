@@ -246,25 +246,49 @@ const SURE_WORD = 50;
  * Captions from the lines read: words far apart on a line are captions of their own (compound
  * numbers under two structures); lines just under one another, overlapping, are one caption
  * (conditions in two lines). Sizes are in pixels (the height of a capital, over CAP_HEIGHT).
+ * A sign on its own (a dash, a colon) is kept between two words. A word the reader is unsure of
+ * ends the caption there, and its marks, like any the reader gave no word for, are not the
+ * caption's: they stay in the picture.
  */
 export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): FoundText[] {
-  interface Piece { x1: number; y1: number; x2: number; y2: number; base: number; words: string[]; h: number }
+  type WordBox = [number, number, number, number];
+  interface Piece { x1: number; y1: number; x2: number; y2: number; base: number; words: string[]; h: number; boxes: WordBox[] }
   const pieces: Piece[] = [];
+  const unread: WordBox[] = [];
+  /** Whether a mark's middle is in a word's box, or within `by` of it. */
+  const holds = (b: WordBox, m: Mark, by = 0) => {
+    const x = (m.x1 + m.x2) / 2, y = (m.y1 + m.y2) / 2;
+    return x >= b[0] - by && x <= b[2] + by && y >= b[1] - by && y <= b[3] + by;
+  };
   for (const l of lines) {
     // a word the reader is less sure of is taken beside one it is sure of (a formula in a line of
     // conditions); an A on its own after a comma is heat (Δ), which it has no letter for
     const sureLine = l.words.some((w) => w.c >= 80 && /[A-Za-z0-9]{2}/.test(w.t));
-    const words = l.words.filter((w) => (w.c >= SURE_WORD || (sureLine && w.c >= 30)) && /[A-Za-z0-9]/.test(w.t)).map((w, i, all) => ({ ...w, t: /^A[,;]?$/.test(w.t) && /[,;]$/.test(all[i - 1]?.t ?? '') ? 'Δ' + w.t.slice(1) : chemWord(w.t) }));
+    const sure = (w: { c: number }) => w.c >= SURE_WORD || (sureLine && w.c >= 30);
+    // (a word given for bare paper is nothing)
+    const words = l.words.filter((w) => w.t.trim() && (sure(w) || marks.some((m) => holds(w.box, m))));
     let cur: Piece | null = null;
-    for (const w of words) {
+    // signs read since the last word: the caption's once another word follows them
+    let signs: typeof words = [];
+    words.forEach((w, i) => {
+      if (!sure(w)) { unread.push(w.box); cur = null; signs = []; return; }
+      if (!/[A-Za-z0-9]/.test(w.t)) { if (cur) signs.push(w); return; }
+      const t = /^A[,;]?$/.test(w.t) && /[,;]$/.test(words[i - 1]?.t ?? '') ? 'Δ' + w.t.slice(1) : chemWord(w.t);
       const [x1, y1, x2, y2] = w.box, h = y2 - y1 + 1;
-      if (cur && x1 - cur.x2 <= 1.6 * Math.max(cur.h, h)) {
-        cur.x2 = Math.max(cur.x2, x2); cur.y1 = Math.min(cur.y1, y1); cur.y2 = Math.max(cur.y2, y2); cur.h = Math.max(cur.h, h); cur.words.push(w.t);
+      const room = 1.6 * Math.max(cur?.h ?? 0, h);
+      // (each gap on the way over the signs)
+      let from = cur?.x2 ?? 0, near = !!cur;
+      for (const s of [...signs, w]) { if (s.box[0] - from > room) near = false; from = Math.max(from, s.box[2]); }
+      if (cur && near) {
+        cur.x2 = Math.max(cur.x2, x2); cur.y1 = Math.min(cur.y1, y1); cur.y2 = Math.max(cur.y2, y2); cur.h = Math.max(cur.h, h);
+        cur.words.push(...signs.map((s) => s.t), t);
+        cur.boxes.push(...signs.map((s) => s.box), w.box);
       } else {
-        cur = { x1, y1, x2, y2, base: l.base, words: [w.t], h };
+        cur = { x1, y1, x2, y2, base: l.base, words: [t], h, boxes: [w.box] };
         pieces.push(cur);
       }
-    }
+      signs = [];
+    });
   }
   // lines of one caption: under one another, close, overlapping across
   pieces.sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
@@ -279,7 +303,9 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
   const W = p.width;
   return groups.map((g) => {
     const x1 = Math.min(...g.map((q) => q.x1)), x2 = Math.max(...g.map((q) => q.x2)), y1 = Math.min(...g.map((q) => q.y1)), y2 = Math.max(...g.map((q) => q.y2));
-    const inside = marks.filter((m) => m.x1 >= x1 - 2 && m.x2 <= x2 + 2 && m.y1 >= y1 - 2 && m.y2 <= y2 + 2);
+    const boxes = g.flatMap((q) => q.boxes);
+    const inside = marks.filter((m) => m.x1 >= x1 - 2 && m.x2 <= x2 + 2 && m.y1 >= y1 - 2 && m.y2 <= y2 + 2
+      && (boxes.some((b) => holds(b, m)) || (boxes.some((b) => holds(b, m, 2)) && !unread.some((b) => holds(b, m)))));
     // how big: from the capitals and digits (the line from the top of the tallest to the baseline)
     const first = g[0];
     const cap = Math.max(1, first.base - first.y1 + 1);

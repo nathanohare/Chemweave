@@ -35,7 +35,7 @@ export function schemeParts(p: Pixels, gap: number): Box[] | null {
   let total = 0;
   for (let i = 0; i < n; i++) if (dark(p, i) > INK) { ink[i] = 1; total++; }
   if (!total) return null;
-  const found = findDrawings(ink, p.width, p.height, [], gap);
+  const found = findDrawings(ink, p.width, p.height, [], gap, [], true);
   if (!found.length) return null;
   // (a box may go past the picture's edge: its margin is always white)
   const boxes = found.map((b) => ({ x: b.x - PART_PAD, y: b.y - PART_PAD, w: b.w + 2 * PART_PAD, h: b.h + 2 * PART_PAD }));

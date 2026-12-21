@@ -1,8 +1,8 @@
 // Finding the structures on a page (File > Import > Import Structures from PDF): the page is drawn, the
 // lines of prose are rubbed out (the PDF says where its text is), and what ink is left is grouped
 // into blobs, each drawing on its own. Atom labels (O, N, OMe, CO2Et) are short and aren't prose,
-// so they stay with their structure. Blobs too small, too thin (arrows, rules) or too big (a
-// whole-page picture) are passed over; the reader then judges the rest, and pictures that turn
+// so they stay with their structure. Blobs too small, too thin (arrows, rules) or, on a page, too
+// big (a whole-page picture) are passed over; the reader then judges the rest, and pictures that turn
 // out not to be structures are put aside on the review screen.
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -16,8 +16,9 @@ export function isProse(s: string): boolean {
 /**
  * The drawings on a page: `ink` is 1 where the page is dark (w × h), `prose` the boxes of its
  * prose. `gap` is how far apart two strokes can be and still be one drawing (pixels).
+ * `picture`: it is one picture, not a page, so a drawing may fill most of it.
  */
-export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[], gap: number, labels: Box[] = []): Box[] {
+export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[], gap: number, labels: Box[] = [], picture = false): Box[] {
   const m = ink.slice();
   // ink that is the PDF's own short text (atom labels, reagents written over an arrow)
   const lettered = new Uint8Array(w * h);
@@ -39,7 +40,7 @@ export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[]
     for (let x = 0; x < w; x++) if (m[row + x]) { const k = grow + Math.floor(x / c); grid[k] = 1; count[k]++; if (lettered[row + x]) text[k]++; }
   }
   const label = new Int32Array(gw * gh).fill(-1);
-  const boxes: (Box & { ink: number; text: number })[] = [];
+  const boxes: (Box & { ink: number; text: number; id: number })[] = [];
   const reach = 2;
   for (let s = 0; s < gw * gh; s++) {
     if (!grid[s] || label[s] >= 0) continue;
@@ -67,18 +68,33 @@ export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[]
         }
       }
     }
-    boxes.push({ x: x1 * c, y: y1 * c, w: Math.min(w, (x2 + 1) * c) - x1 * c, h: Math.min(h, (y2 + 1) * c) - y1 * c, ink: inked, text: texted });
+    boxes.push({ x: x1 * c, y: y1 * c, w: Math.min(w, (x2 + 1) * c) - x1 * c, h: Math.min(h, (y2 + 1) * c) - y1 * c, ink: inked, text: texted, id });
   }
   const small = gap * 4;
   const big = (b: Box) => b.w >= small && b.h >= small * 0.6;
-  const kept = boxes
+  const fills = (b: Box) => b.w * b.h >= w * h * 0.5;
+  let found = boxes
     .filter(big)
     .filter((b) => Math.max(b.w / b.h, b.h / b.w) < 6)
-    .filter((b) => b.w * b.h < w * h * 0.5)
+    .filter((b) => picture || !fills(b))
     // a drawing is mostly paper: solid blocks (photos, filled panels) are not structures
     .filter((b) => b.ink / (b.w * b.h) < 0.35)
     // mostly letters (conditions, a table, a heading): a structure is mostly bonds
-    .filter((b) => b.text < b.ink * 0.55)
+    .filter((b) => b.text < b.ink * 0.55);
+  // one that fills most of a picture with others inside its box: a line drawn round them (a border,
+  // a catalytic cycle's ring), with nothing of its own in the middle, is passed over; a structure is
+  // read with what lies in its box
+  for (const b of found.filter(fills)) {
+    const inside = found.filter((o) => o !== b && o.x >= b.x && o.y >= b.y && o.x + o.w <= b.x + b.w && o.y + o.h <= b.y + b.h);
+    if (!inside.length) continue;
+    let middle = 0;
+    for (let gy = Math.floor((b.y + b.h * 0.25) / c); gy < (b.y + b.h * 0.75) / c; gy++) {
+      for (let gx = Math.floor((b.x + b.w * 0.25) / c); gx < (b.x + b.w * 0.75) / c; gx++) if (label[gy * gw + gx] === b.id) middle += count[gy * gw + gx];
+    }
+    const out = new Set<Box>(middle < b.ink * 0.05 ? [b] : inside);
+    found = found.filter((o) => !out.has(o));
+  }
+  const kept = found
     .map(({ x, y, w: bw, h: bh }) => ({ x, y, w: bw, h: bh }));
   // labels a little apart from their bonds (Me, H, OH, a charge) belong to the drawing beside them
   const bits = boxes.filter((b) => !big(b));
