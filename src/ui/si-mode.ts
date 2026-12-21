@@ -4311,9 +4311,10 @@ export class SiMode {
     calc.append(` ${adductDisplay(adduct)}: `, el('b', '', mono.mz.toFixed(4)));
     if (r.found !== null && r.ppm !== null) {
       const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${r.matched.formula})` : '';
-      const ppm = `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm`;
+      // (an error that couldn't be calculated is shown as a problem, never with a check mark)
+      const ppm = Number.isFinite(r.ppm) ? `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm` : '';
       const bad = outOfTolerance(r);
-      calc.append(`; found ${r.found.toFixed(4)}${peak} · Δ `, el('span', bad ? 'si-bad' : 'si-good', bad ? `${ppm} (outside ±${r.tolerance} ppm)` : `${ppm} ✓`));
+      calc.append(`; found ${r.found.toFixed(4)}${peak} · Δ `, el('span', bad ? 'si-bad' : 'si-good', !ppm ? 'not calculated' : bad ? `${ppm} (outside ±${r.tolerance} ppm)` : `${ppm} ✓`));
     }
     const label = printedIonLabel(p.settings, facts, value);
     if (label.trim() !== adduct.trim()) calc.append(`; printed as ${adductDisplay(label)}`);

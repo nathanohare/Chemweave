@@ -1178,6 +1178,15 @@ export class SheetMode {
    * was closed or the sheet deleted meanwhile. Typing in a cell goes on (keepTyping) for results
    * that arrive by themselves.
    */
+  /**
+   * Put in what is being typed in the sheet, before a command reads the cells and then waits (a window, the
+   * chemistry): false when the typing stays, its cell's rule having refused it until its alert is answered.
+   */
+  private finishTyping(): boolean {
+    this.view.commitEdit();
+    return !this.view.editing;
+  }
+
   private editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range, keepTyping = false, after?: () => Range): boolean {
     const wb = s.wb;
     if (!this.host.isOpen(wb) || !wb.sheets.includes(s)) return false;
@@ -1628,6 +1637,8 @@ export class SheetMode {
   private async sort(descending: boolean): Promise<void> {
     const v = this.view;
     const s = v.sheet!;
+    // (a row still being typed in the table is sorted with it: the table is read after the typing goes in)
+    if (!this.finishTyping()) return;
     const t = this.tableAt();
     if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
@@ -1925,6 +1936,8 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet!;
     const wb = this.book!;
+    // (a name still being typed in a cell is read as one: it goes in first, as Enter would put it; typing its rule refused stays)
+    if (!this.finishTyping()) return;
     const style = wb.drawingStyle;
     const R = s.clip(v.sel.range) ?? v.sel.range;
     const texts: { r: number; c: number; text: string }[] = [];
@@ -2116,6 +2129,8 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet;
     if (!s) return;
+    // (a formula or SMILES still being typed in the active cell is the compound offered)
+    if (!this.finishTyping()) return;
     const { r, c } = v.sel.active;
     const here = s.cell(r, c)?.structure || (typeof s.value(r, c) === 'string' && s.value(r, c) !== '') ? cellName(r, c) : '';
     const got = await ask('Isotope Pattern', [
@@ -2150,7 +2165,7 @@ export class SheetMode {
         compound = `=FORMULA(${ref})`;
         // the structure's formula, to know how many peaks to list
         const cell = s.cell(rr, cc);
-        const ask1 = () => (cell?.structure ? this.chem.structure(cell.structure) : typeof val === 'string' && val ? this.chem.smiles(val) : null);
+        const ask1 = () => (cell?.structure ? this.chem.structure(cell.structure, s.wb.drawingStyle) : typeof val === 'string' && val ? this.chem.smiles(val) : null);
         const m = await this.readByEngine(ask1);
         if (m === undefined) return;
         if (!m || isError(m)) { this.host.flash(`${text} has no structure, SMILES or formula the isotope pattern can read.`, 6000); return; }
@@ -2222,6 +2237,8 @@ export class SheetMode {
   private async propertyColumns(choice?: PropertyAnswer): Promise<void> {
     const v = this.view;
     const s = v.sheet!;
+    // (typing still open goes in first: the columns offered are read from the cells as they will be)
+    if (!this.finishTyping()) return;
     const { r, c } = v.sel.active;
     const region = s.currentRegion(r, c);
     if (!choice) {
@@ -2783,7 +2800,7 @@ export class SheetMode {
       // (only what is shown, as Copy As Molfile and Copy As CDXML: hidden text boxes, shapes and ChemDraw objects stay out)
       const st = shownStructure(whole, this.book?.drawingStyle ?? ACS_1996);
       if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
-      const p = this.chem.structure(st);
+      const p = this.chem.structure(st, s.wb.drawingStyle);
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;
         else if (p instanceof ChemistryEngineError) failure ??= p;
@@ -3341,7 +3358,8 @@ export class SheetMode {
   /** A structure's properties, each with a button to add it as a column. */
   private structureTable(st: Structure, col: number): HTMLElement {
     const box = document.createElement('div');
-    const got = this.chem.structure(st);
+    // (the drawing style of the workbook showing, which the structure is in, given rather than left to the engine's guess)
+    const got = this.chem.structure(st, this.book?.drawingStyle);
     if (isError(got)) {
       box.append(Object.assign(document.createElement('p'), { textContent: (got as CellError).code === '#BUSY!' ? 'Calculating its properties…' : (got as CellError).detail, className: 'muted' }));
       return box;

@@ -480,6 +480,18 @@ export function percentAxis(a: ChartAxis): ChartAxis {
 }
 
 /**
+ * A log axis's range with room at its ends: a share of the decades the data spans, divided off and multiplied on, so
+ * the bounds stay above zero (taken off linearly, a lower bound at or below zero sends the axis back to 1 and hides
+ * points under 1). Bounds a log axis can't have (zero or less, not finite) are given back as they are, never as
+ * infinite or not-a-number ones.
+ */
+export function padLog(lo: number, hi: number, share: number): [number, number] {
+  if (!(lo > 0) || !(hi > 0) || !Number.isFinite(lo) || !Number.isFinite(hi)) return [lo, hi];
+  const f = Math.pow(10, (Math.log10(hi) - Math.log10(lo) || 1) * share);
+  return Number.isFinite(f) && f > 0 ? [lo / f, hi * f] : [lo, hi];
+}
+
+/**
  * Draw a chart, and say where its parts went. On a dashboard, `shown` is the same chart's data
  * with its own pick applied: the bars, slices, nodes and bands the pick leaves out are faded, the
  * rest drawn as usual, so the pick stands out as it does in PowerBI.
@@ -641,12 +653,6 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
-  // (on a log axis the padding is a share of the decades the data spans, divided off and multiplied on, so the bounds
-  // stay above zero: taken off linearly, a lower bound at or below zero sends the axis back to 1 and hides points under 1)
-  const padLog = (lo: number, hi: number, share: number): [number, number] => {
-    const f = Math.pow(10, (Math.log10(hi) - Math.log10(lo) || 1) * share);
-    return [lo / f, hi * f];
-  };
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
     growY(0);

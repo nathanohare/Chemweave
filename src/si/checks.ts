@@ -96,7 +96,8 @@ export interface HrmsResult {
   tolerance: number;
 }
 export const monoisotopic = (r: HrmsResult): chem.Peak => r.peaks.find((p) => p.mono) ?? r.peaks[0];
-export const outOfTolerance = (r: HrmsResult): boolean => r.ppm !== null && Math.abs(r.ppm) > r.tolerance;
+/** Whether a found mass is outside the tolerance: one whose error couldn't be calculated (not a number) is a problem too, never a check mark. */
+export const outOfTolerance = (r: HrmsResult): boolean => r.ppm !== null && !(Math.abs(r.ppm) <= r.tolerance);
 
 /** A number typed in a box ("145,0625" and "−3" too); null when it isn't one. */
 export function parseNumber(text: unknown): number | null {
@@ -398,7 +399,7 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
   }
   let r: HrmsResult;
   try { r = hrmsCalc(sp.info, adduct, partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (e instanceof ChemError) return [null, e.message]; throw e; }
-  if (outOfTolerance(r)) return [r, `HRMS error ${pySigned1(r.ppm!)} ppm is outside the ±${pyG(r.tolerance)} ppm tolerance.`];
+  if (outOfTolerance(r)) return [r, Number.isFinite(r.ppm) ? `HRMS error ${pySigned1(r.ppm!)} ppm is outside the ±${pyG(r.tolerance)} ppm tolerance.` : 'The HRMS error could not be calculated from the found mass; check the found m/z.'];
   return [r, ''];
 }
 

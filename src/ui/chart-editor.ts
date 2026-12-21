@@ -101,6 +101,10 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   };
 }
 
+/** Whether all the sheet's data can be charted as a chart of this kind (not when it is too large, rechart). */
+const chartsAll = (s: Sheet, kind: ChartKind): boolean => !!boundedChartFromRange(s, usedBlock(s), kind);
+const TOO_LARGE = 'The data is too large to chart all of it, so the chart was kept as it was.';
+
 /** Does the chart chart the whole block (so rows and columns typed beside it should join it)? */
 function chartsWhole(c: Chart, s: Sheet): boolean {
   // (a fitted line is a setting of the series, not which cells it charts: a chart with one still
@@ -264,6 +268,9 @@ class ChartPane {
     q('[data-act=close]').addEventListener('click', () => this.close(true));
     q('[data-act=whole]').addEventListener('click', () => {
       if (!this.sheet || !this.chart) return;
+      // (a block still too large to chart once its empty columns are left out keeps the chart as it was, and says so:
+      // nor does the chart follow the data from then on, as one of all of it would)
+      if (!chartsAll(this.sheet, this.chart.kind)) { this.flash(TOO_LARGE, 6000); return; }
       this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet));
       this.whole = true;
       this.lastBlock = usedBlock(this.sheet);
@@ -560,6 +567,8 @@ class ChartPane {
     const was = this.whole;
     apply();
     // a chart of all the data takes it as the new kind takes a table (a bubble chart's columns in pairs, a histogram's one column)
+    // (one the new kind can't take whole, a Sankey chart's levels over a block too large, keeps its data, and says so)
+    if (was && this.chart && !chartsAll(this.sheet, this.chart.kind)) this.flash(TOO_LARGE, 6000);
     if (was && this.chart) { this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet)); this.whole = chartsWhole(this.chart, this.sheet); this.changed(); }
   }
 

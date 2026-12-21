@@ -6,7 +6,7 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, distinctValues, columnOf, slicerText, GALLERY_CARDS, sourceName, tileChartData,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, distinctValues, columnOf, slicerText, GALLERY_CARDS, TABLE_ROWS, sourceName, tileChartData,
 } from '../sheet/dashboard';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
@@ -294,7 +294,8 @@ export class DashboardView {
       });
       rows = keyed.map((x) => x.r);
     }
-    const max = t.maxRows ?? 200;
+    // (a limit read from a file that is no whole number of 1 or more isn't used, as a gallery's card limit)
+    const max = Number.isFinite(t.maxRows) && t.maxRows! >= 1 ? Math.floor(t.maxRows!) : TABLE_ROWS;
     const table = document.createElement('table');
     table.className = 'dash-table';
     const thead = table.createTHead().insertRow();
@@ -320,7 +321,7 @@ export class DashboardView {
       }
     }
     body.append(table);
-    if (rows.length > max) this.missing(body, `${rows.length - max} more rows not shown (the tile's settings set how many).`);
+    if (rows.length > max) this.missing(body, `${rows.length - max} more row${rows.length - max === 1 ? '' : 's'} not shown (the tile's settings set how many).`);
   }
 
   private slicerTile(t: SlicerTile, head: HTMLElement, body: HTMLElement, wb: Workbook): void {

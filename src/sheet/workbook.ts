@@ -2673,6 +2673,8 @@ const VOLATILE = new RegExp(`\\b(?:${VOLATILE_FUNCTIONS.join('|')})\\s*\\(`, 'i'
 const DYNAMIC_REF = /\b(?:INDIRECT|OFFSET)\s*\(/i;
 /** How many times formulas using INDIRECT or OFFSET are worked out again, to catch up with the cells they turned out to read. */
 const VOLATILE_PASSES = 4;
+/** A formula with a random number in it: a name standing for one gives a new number each time it is used. */
+const RANDOM = /\bRAND(?:ARRAY|BETWEEN)?\s*\(/i;
 /**
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
@@ -4323,6 +4325,9 @@ export class Workbook {
     this.chemistryRead = null;
     const wasWatching = this.watching;
     this.watching = !!this.tableWatch?.nodes.has(n);
+    // (each formula works out the names it uses afresh: the cells they read may have changed since the last one)
+    const outerMemo = this.nameMemo;
+    this.nameMemo = new Map();
     try {
       if (tree instanceof CellError) v = tree;
       else if (n.def) v = evaluate(tree, host);
@@ -4335,6 +4340,8 @@ export class Workbook {
     } catch (e) {
       // one formula that fails outright shows an error in its cell rather than stopping every other
       v = ERR.value(`This formula could not be calculated (${(e as Error).message})`);
+    } finally {
+      this.nameMemo = outerMemo;
     }
     this.watching = wasWatching;
     const failure = this.chemistryRead;
@@ -4428,6 +4435,10 @@ export class Workbook {
   private hosts = new WeakMap<Sheet, EvalHost>();
   /** Names being worked out (a name that uses itself is an error, not a hang). */
   private namesBusy = new Set<DefinedName>();
+  /** How many times a name was found using itself (a name's answer found inside such a loop isn't kept). */
+  private nameLoops = 0;
+  /** The names' answers for the formula being worked out now (evaluateNode); null outside one. */
+  private nameMemo: Map<DefinedName, ReturnType<typeof evaluateArg>> | null = null;
   /** Which molecule each cell of a block holds, kept while the sheets are worked out (DUPLICATE asks once per row). */
   private identityCache = new Map<string, { s: Sheet; R: Range; rows: (string | CellError | null)[][]; failure?: ChemistryEngineError }>();
   /** The keys of identityCache by sheet and column, to forget only the blocks holding cells that changed. */
@@ -4558,12 +4569,21 @@ export class Workbook {
       name: (nm) => {
         const d = resolveName(this.liveNames(), nm, home);
         if (!d) return undefined;
-        if (this.namesBusy.has(d)) return ERR.ref(`The name ${d.name} refers to itself`);
+        if (this.namesBusy.has(d)) { this.nameLoops++; return ERR.ref(`The name ${d.name} refers to itself`); }
+        // (a name used many times in one formula, or by names it uses, is worked out once for it: names that use the
+        // next 40 times over four levels would otherwise be worked out 40⁴ times; not one with a random number in it,
+        // which gives a new one each time, nor one worked out inside a name loop, whose answer depends on where it began)
+        const memo = this.nameMemo && !RANDOM.test(d.formula) ? this.nameMemo : null;
+        const kept = memo?.get(d);
+        if (kept !== undefined) return kept;
         const tree = this.parse(d.formula.startsWith('=') ? d.formula : '=' + d.formula);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
+        const loops = this.nameLoops;
         try {
-          return evaluateArg(tree, h!);
+          const v = evaluateArg(tree, h!);
+          if (memo && this.nameLoops === loops) memo.set(d, v);
+          return v;
         } finally {
           this.namesBusy.delete(d);
         }
