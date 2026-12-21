@@ -126,7 +126,7 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -406,7 +406,7 @@ import { Brush, paintObjects, pickObjectLook, type ObjectLook, type TextLook } f
 import { popupMenu } from './ui/popup-menu';
 import { DEFAULT_FOCAL_PREFS, focalAtoms, focalLostText, focalReference, parseFocalPrefs, setFocal, setFocalDefault, validFocalSpot, type FocalPrefs, type AlignBy } from './chem/focal';
 import { FOCAL_LOOKS, drawFocalMark } from './editor/focal-marks';
-import { favoriteName, favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
+import { favoriteName, favoritesFull, favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
 import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
@@ -12876,7 +12876,7 @@ const siWebDirty = (): boolean => ws.tabs.some((t) => !!t.si && siWebStates.has(
 async function siWebTabOf(handle: FileHandle, but?: Tab): Promise<Tab | undefined> {
   for (const t of ws.tabs) {
     const had = t !== but && t.si ? siWebStates.get(t.si)?.ref : undefined;
-    if (had?.kind === 'handle' && await (had.handle as FileHandle & { isSameEntry?(o: FileHandle): Promise<boolean> }).isSameEntry?.(handle).catch(() => false)) return t;
+    if (had?.kind === 'handle' && await sameFile(had.handle, handle)) return t;
   }
   return undefined;
 }
@@ -16690,7 +16690,7 @@ async function openEmbedded(e: EmbeddedEdit): Promise<void> {
 /**
  * Windows: drawings in Word, PowerPoint and Excel that open here when double-clicked. The first
  * time the app starts it registers them (a portable copy leaves the computer alone); after that it
- * keeps the registration pointing at this copy of the app. Settings ▸ Apps and System turns it off.
+ * keeps the registration pointing at this copy of the app (a portable copy only one that is its own). Settings ▸ Apps and System turns it off.
  */
 async function startWordObjects(): Promise<void> {
   if (platform !== 'windows') return;
@@ -16718,7 +16718,7 @@ async function startWordObjects(): Promise<void> {
   // the name this computer's ChemDraw answers to, for the ChemDraw objects saved into Office files
   setInstalledChemdrawProg(await invoke<string | null>('chemdraw_prog_id').catch(() => null));
   let on = await invoke<boolean>('ole_registered').catch(() => false);
-  if (on) await invoke('ole_register', { on: true }).catch(() => {});
+  if (on) await invoke('ole_refresh').catch(() => {});
   else if (!wordObjectsOffered && !(await portableInfo())) {
     on = await invoke('ole_register', { on: true }).then(() => true, () => false);
   }
@@ -20302,6 +20302,9 @@ async function saveFavorite(replacing?: FormatFavorite): Promise<void> {
     name = favoriteName(got?.name ?? '');
     if (!name) return;
   }
+  // (none is dropped to make room: there is no undo for favorites)
+  const full = favoritesFull(favorites, name);
+  if (full) { flash(full, 8000); return; }
   favorites = withFavorite(favorites, { name, look });
   favoritesChanged();
   flash(replacing ? `“${name}” now has the selection's formatting.` : `Saved the style as “${name}”.`, 3000);

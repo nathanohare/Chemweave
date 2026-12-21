@@ -81,6 +81,13 @@ pub fn default_icon_written(ext: &str, exe: &std::path::Path, folder: Option<&st
 #[derive(Default)]
 pub struct Waiting(Mutex<(bool, Vec<String>)>);
 
+/// A command line's arguments as text. One that isn't valid Unicode is left out: the page can only be
+/// given names as text, and `std::env::args` would stop the app at one (a file name stored in
+/// Latin-1, from an old zip, on Linux). The program itself, the first, always keeps its place.
+pub fn readable_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<String> {
+    args.into_iter().enumerate().filter_map(|(i, a)| if i == 0 { Some(a.to_string_lossy().into_owned()) } else { a.into_string().ok() }).collect()
+}
+
 /// The files named on a command line (the first item is the program itself; options are skipped).
 pub fn files_in(args: impl IntoIterator<Item = String>, cwd: Option<&std::path::Path>) -> Vec<String> {
     args.into_iter()
@@ -89,7 +96,8 @@ pub fn files_in(args: impl IntoIterator<Item = String>, cwd: Option<&std::path::
         .map(|a| {
             let p = PathBuf::from(&a);
             match cwd {
-                Some(c) if p.is_relative() => c.join(p).to_string_lossy().into_owned(),
+                // ("./a.cdxml" is a.cdxml there, so it matches the tab it is open in)
+                Some(c) if p.is_relative() => c.join(p).components().collect::<PathBuf>().to_string_lossy().into_owned(),
                 _ => a,
             }
         })
@@ -97,16 +105,21 @@ pub fn files_in(args: impl IntoIterator<Item = String>, cwd: Option<&std::path::
         .collect()
 }
 
-/// Files to open: to the page now if it is listening, or kept for it while it is still loading.
-pub fn open_files(app: &tauri::AppHandle, files: Vec<String>) {
-    if files.is_empty() {
-        return;
-    }
+/// Bring the main window to the front, out of the taskbar if it is minimized.
+pub fn show_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+}
+
+/// Files to open: to the page now if it is listening, or kept for it while it is still loading.
+pub fn open_files(app: &tauri::AppHandle, files: Vec<String>) {
+    if files.is_empty() {
+        return;
+    }
+    show_window(app);
     let Some(waiting) = app.try_state::<Waiting>() else { return };
     let mut w = waiting.0.lock().unwrap();
     if w.0 {
@@ -383,6 +396,7 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::{default_icon, default_icon_written, files_in, open_command, refresh_plan, OWN_ICONS};
+    use std::path::PathBuf;
 
     fn v(types: &[&str]) -> Vec<String> {
         types.iter().map(|t| t.to_string()).collect()
@@ -461,6 +475,17 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_argument_that_is_not_unicode_is_left_out() {
+        use super::readable_args;
+        use std::os::unix::ffi::OsStringExt;
+        let os = |b: &[u8]| std::ffi::OsString::from_vec(b.to_vec());
+        assert_eq!(readable_args([os(b"app"), os(b"n\xfc.cdxml"), os(b"b.cdxml")]), vec!["app", "b.cdxml"]);
+        // the program's own path keeps its place, so the first file isn't taken for it
+        assert_eq!(readable_args([os(b"/opt/\xfc/app"), os(b"b.cdxml")]).len(), 2);
+    }
+
     #[test]
     fn takes_files_from_the_command_line() {
         let dir = std::env::temp_dir().join("ci-file-types-test");
@@ -469,5 +494,7 @@ mod tests {
         std::fs::write(&f, "<CDXML/>").unwrap();
         let args = vec!["app".to_string(), "--flag".to_string(), "a b.cdxml".to_string(), "missing.mol".to_string()];
         assert_eq!(files_in(args, Some(&dir)), vec![f.to_string_lossy().into_owned()]);
+        let dotted = PathBuf::from(".").join("a b.cdxml").to_string_lossy().into_owned();
+        assert_eq!(files_in(vec!["app".to_string(), dotted], Some(&dir)), vec![f.to_string_lossy().into_owned()]);
     }
 }

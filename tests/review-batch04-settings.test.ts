@@ -34,6 +34,7 @@ describe('F524: a damaged settings file that couldn\'t be moved aside', () => {
       read: async () => '{"hotk',
       readBackup: async () => null,
       writeBackup: async () => {},
+      write: async () => { throw new Error('written over the damaged file'); },
       setAside: async () => { throw new Error('read-only folder'); },
     };
     const notes: string[] = [];

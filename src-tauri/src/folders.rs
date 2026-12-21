@@ -193,6 +193,41 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Where a save of `path` writes. A save puts a new file in the old one's place, so for a symbolic
+/// link it goes to the file the link leads to: put in the link's place, the link would become a file
+/// of its own and the one it led to would keep the old drawing. Three links are treated otherwise:
+/// - one inside an SI project's folder is replaced by the file, never followed: what a link there
+///   leads to is not the project's own (`through_link`), and may lie outside it;
+/// - one that leads nowhere is replaced too;
+/// - one to anything but an ordinary file, or to a file the app keeps from the page (the AI keys),
+///   is an error.
+pub(crate) fn save_target(path: &Path) -> Result<PathBuf, String> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Ok(path.to_path_buf());
+    }
+    // (looked for from where the link really is too: its folder may itself be reached through a link)
+    let in_project = |p: &Path| p.ancestors().skip(1).any(|d| d.join("project.json").is_file());
+    let folder = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let really = std::fs::canonicalize(folder).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    if in_project(path) || in_project(&really.join("link")) {
+        return Ok(path.to_path_buf());
+    }
+    let to = match std::fs::canonicalize(path) {
+        Ok(to) => to,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(path.to_path_buf()),
+        Err(e) => return Err(format!("Could not save {}: it is a link that can't be followed ({e}).", path.display())),
+    };
+    let text = to.to_string_lossy();
+    if !std::fs::metadata(&to).is_ok_and(|m| m.is_file()) || (cfg!(windows) && crate::windows_device_path(&text)) {
+        return Err(format!("Could not save {}: it is a link to {}, which is not an ordinary file.", path.display(), to.display()));
+    }
+    if crate::ai::is_key_file_name(&text) {
+        return Err("That file holds the AI keys and is kept by the app itself.".into());
+    }
+    not_through_project_link(&to)?;
+    Ok(to)
+}
+
 /// Another program (OneDrive, an antivirus, an indexer) may hold a file for a moment; on Windows
 /// that makes a rename fail (access denied, or a sharing or lock violation). Such a failure is
 /// tried again for about a second, as Chem SI Assistant does; any other failure is given at once.
@@ -631,6 +666,50 @@ mod tests {
         assert!(move_in_project(s(from.clone()), s(root.join("trash").join("AI-Keys.json")), Some(s(root.clone()))).is_err());
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_follows_a_link_to_its_file_but_not_out_of_a_project() {
+        use std::os::unix::fs::symlink;
+        // (canonical, as the answers are: the temporary folder is a link on a Mac)
+        let base = std::env::temp_dir().join(format!("ci-save-target-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real")).unwrap();
+        let base = std::fs::canonicalize(&base).unwrap();
+        let file = base.join("real").join("a.cdxml");
+        std::fs::write(&file, "old").unwrap();
+        // a plain file, and one not there yet: themselves
+        assert_eq!(save_target(&file).unwrap(), file);
+        assert_eq!(save_target(&base.join("new.cdxml")).unwrap(), base.join("new.cdxml"));
+        // a link, a relative one, and a link to a link: the file at the end
+        symlink(&file, base.join("abs.cdxml")).unwrap();
+        symlink("real/a.cdxml", base.join("rel.cdxml")).unwrap();
+        symlink("rel.cdxml", base.join("twice.cdxml")).unwrap();
+        for l in ["abs.cdxml", "rel.cdxml", "twice.cdxml"] {
+            assert_eq!(save_target(&base.join(l)).unwrap(), file, "{l}");
+        }
+        // one that leads nowhere is replaced; one that goes round in circles, or to a folder, a device or the AI keys, is refused
+        symlink("gone.cdxml", base.join("dangling.cdxml")).unwrap();
+        assert_eq!(save_target(&base.join("dangling.cdxml")).unwrap(), base.join("dangling.cdxml"));
+        symlink("loop.cdxml", base.join("loop.cdxml")).unwrap();
+        assert!(save_target(&base.join("loop.cdxml")).is_err());
+        symlink("real", base.join("folder.cdxml")).unwrap();
+        assert!(save_target(&base.join("folder.cdxml")).is_err());
+        symlink("/dev/null", base.join("null.cdxml")).unwrap();
+        assert!(save_target(&base.join("null.cdxml")).is_err());
+        std::fs::write(base.join("real").join("ai-keys.json"), "{}").unwrap();
+        symlink("real/ai-keys.json", base.join("keys.cdxml")).unwrap();
+        assert!(save_target(&base.join("keys.cdxml")).is_err());
+        // inside an SI project no link is followed, by its own path or by a linked folder's
+        let editor = base.join("project").join("editor");
+        std::fs::create_dir_all(&editor).unwrap();
+        std::fs::write(base.join("project").join("project.json"), "{}").unwrap();
+        symlink(&file, editor.join("leaf.cdxml")).unwrap();
+        assert_eq!(save_target(&editor.join("leaf.cdxml")).unwrap(), editor.join("leaf.cdxml"));
+        symlink(&editor, base.join("way-in")).unwrap();
+        assert_eq!(save_target(&base.join("way-in").join("leaf.cdxml")).unwrap(), base.join("way-in").join("leaf.cdxml"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[cfg(unix)]

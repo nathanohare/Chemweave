@@ -76,6 +76,13 @@ export interface FileHandle {
   name: string;
   getFile(): Promise<File>;
   createWritable(): Promise<{ write(data: string | Uint8Array): Promise<void>; close(): Promise<void> }>;
+  isSameEntry?(other: FileHandle): Promise<boolean>;
+}
+
+/** Whether two of the browser's file handles are for one file (false where it can't tell). */
+export async function sameFile(a: FileHandle, b: FileHandle): Promise<boolean> {
+  if (a === b) return true;
+  try { return (await a.isSameEntry?.(b)) === true; } catch { return false; }
 }
 interface PickerOptions {
   multiple?: boolean;
