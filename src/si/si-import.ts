@@ -22,6 +22,7 @@ import { outline } from './si-import-text';
 import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub } from './py';
 import { charBefore } from '../regex-behind';
 import { oneSpace } from '../text/space-runs';
+import { drPattern } from './dr';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Values = Record<string, any>;
@@ -297,6 +298,34 @@ export function adductText(raw: string): string {
   return '[' + inner.replaceAll('-', '−') + t.slice(close);
 }
 
+/** The charge an adduct in the text ends with: its number and space, its first sign with a radical's dot, and whatever dashes follow. */
+const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s*)?([+⁺]+|[-−–⁻])\s*([•·]?)([-−–⁻]?)/;
+
+/**
+ * An adduct as ADDUCT found it in a sentence, without a dash that is the sentence's own: a charge
+ * has one kind of sign ("[M+H]+– found" is [M+H]+; "−−" is a charge of two only when two H, or two
+ * cations, are lost, or of M itself), and a dash standing apart from the bracket, with a word or a number after it (`rest`, the
+ * text that follows), is the ion's sign only for an ion that is negative by what it gained or lost
+ * ("[M−H] − found", not "[M+H] − found", which is read as "[M+H] found" is).
+ */
+export function adductIn(raw: string, rest: string): string {
+  const close = Math.max(raw.lastIndexOf(']'), raw.lastIndexOf(')'));
+  const m = /^[[(]/.test(raw) && close > 0 ? CHARGE_TAIL.exec(raw.slice(close + 1)) : null;
+  if (!m) return adductText(raw);
+  const body = raw.slice(0, close + 1);
+  const [, count, before = '', , after, more] = m;
+  let sign = m[3];
+  if (/^[-−–⁻]$/.test(sign)) {
+    if (more && !after && /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body)) sign += more;
+    if (sign !== '⁻' && !before && !after && /\s$/.test(count) && /^\s*[A-Za-z\d]/.test(rest)) {
+      let z = -1;
+      try { z = hrmsAdduct(superToPlain(body.slice(1, -1)).replace(/\s+/g, '').replace(/[−–]/g, '-')).z; } catch { /* (as written) */ }
+      if (z > 0) return adductText(`${body}+`);
+    }
+  }
+  return adductText(body + count + before + sign + after);
+}
+
 const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /**
  * Superscript mass numbers directly before an element symbol in a formula the reader is already
@@ -332,16 +361,20 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (inline) value.ionization = inline.group(1);
   }
   const a = search(ADDUCT, text);
-  if (a) value.adduct = adductText(a[0]);
+  if (a) value.adduct = adductIn(a[0], text.slice(a.end));
   const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s*(?:m/z)?\\s*[:=]?\\s*(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
-  // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off)
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[•·]?[+\\-−⁺⁻]?[•·]?)?', 'i'), text);
+  // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off);
+  // a dash that stands apart from the formula with a word after it is the sentence's own ("C10H12NO2 − found")
+  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?(?:\\s*[•·]?[+⁺⁻]|\\s*[•·][\\-−]|[\\-−]|\\s+[\\-−](?!\\s*[A-Za-z])|\\s*[•·])?[•·]?)?', 'i'), text);
   if (c) {
     // (a charge written as a superscript, C6F6⁻, is read as one written on the line)
-    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    let printed = c.group('f') ?? '';
+    // (a dash apart from the formula, right before the m/z: the sentence's own when the ion read is a cation)
+    if (/\+[•·]?$/.test(value.adduct ?? '') && /^\s*\d/.test(text.slice(c.end))) printed = printed.replace(/\s+[-−]$/, '');
+    let f = printed.replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
     const bracketed = /\[\d+[A-Z]/.test(f);
@@ -629,10 +662,13 @@ export function parseEa(textIn: string): Values {
   return 'calcd' in value || 'found' in value ? value : {};
 }
 
+/** A dr with its label before it, all its parts ("dr 90:5:5"). */
+const DR_LABELLED = rx(`(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*${drPattern('\\d+(?:\\.\\d+)?')})`);
+
 export function parseDr(textIn: string): Values {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   const text = oneSpace(textIn);
-  const m = search(rx('(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)'), text);
+  const m = search(DR_LABELLED, text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
   const [inside] = paren(lstrip(text.slice(m.end), ' ,'), 0);
@@ -807,8 +843,8 @@ function setState(values: Values, state: string, inside: string): void {
   }
   const ee = search(rx('(\\d+(?:\\.\\d+)?)\\s*%\\s*ee'), inside);
   if (ee && !('ee' in values)) values.ee = { value: `${ee.group(1)}% ee` };
-  const dr = search(rx('(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*([>≥]?\\s*\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)'), inside);
-  if (dr && !('dr' in values)) values.dr = { value: dr.group(1)!.replace(/\s+/g, '') };
+  const dr = search(DR_LABELLED, inside);
+  if (dr && !('dr' in values)) values.dr = { value: dr.group('v')!.replace(/\s+/g, '') };
 }
 
 const PARSERS: Record<string, (t: string) => Values> = { ir: parseIr, rf: parseRf, mp: parseMp, rotation: parseRotation, ea: parseEa, ee: parseEe, dr: parseDr, xray: parseCcdc };

@@ -8,7 +8,7 @@
 
 import type { Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
-import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, type Align, type Span } from '../si/tables';
+import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, type Align, type Span } from '../si/tables';
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
@@ -100,7 +100,7 @@ export class SiTableEditor {
   /** Read the table and show it. */
   async load(): Promise<void> {
     const t = await this.host.project.readTable(this.host.section, this.id);
-    if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (tables/${this.id}.json) is missing or could not be read.`)); return; }
+    if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) is missing or could not be read.`)); return; }
     this.t = t;
     squareUp(t);
     this.base = cloneJson(t);

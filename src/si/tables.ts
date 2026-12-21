@@ -6,6 +6,9 @@
 // top-left cell. Whatever else a cell or table holds is kept as it is. Nothing here is user
 // interface, so it is tested directly (tests/si-tables.test.ts).
 
+import type { SiFolder } from './folder';
+import { safeFilename } from './ids';
+import { parsePyJson } from './pyjson';
 import type { Json } from './project';
 import type { Paragraph, Run } from './markup';
 import { writeMarkup } from './markup';
@@ -32,7 +35,56 @@ export interface Span { r: number; c: number; rows: number; cols: number }
 /** Is a value read from a file an object (not a list)? */
 export const isJsonObject = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const dict = (v: unknown): Json => (isJsonObject(v) ? v : {});
+/** What `o` itself holds under an id from a text (undefined for "__proto__" or "constructor", which every object has). */
+export const ownValue = (o: Json, id: string): unknown => (Object.hasOwn(o, id) ? o[id] : undefined);
 const num = (v: unknown, d: number): number => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 ? n : d; };
+
+/** Where a new table's file goes, from the project folder (an owner's tables/<id>.json, its name one every system can make). */
+const tablePath = (ownerFolder: string, id: string): string => [ownerFolder, 'tables', `${safeFilename(id)}.json`].filter(Boolean).join('/');
+
+/** The most files looked at for one table's, among those whose IDs give one name. */
+const MOST_ALIKE = 50;
+
+/**
+ * Where a table's file is: every reader and writer of one asks here. An ID typed by hand that is
+ * no file name (CON, "t.") is kept under a changed one (con_.json), which can be another table's
+ * too ("con_"): a file that says it is another's, by an ID kept under that same name, is passed
+ * over for the next name (con_~2.json), so no table is read as another or written over it. One made
+ * elsewhere, or by an earlier version, may be under the ID itself: that file is the table's own.
+ */
+export async function tableFile(folder: Pick<SiFolder, 'exists' | 'readText'>, ownerFolder: string, id: string): Promise<string> {
+  const path = tablePath(ownerFolder, id);
+  const raw = [ownerFolder, 'tables', `${id}.json`].filter(Boolean).join('/');
+  /** Whose a file there is: this table's, another's, or no table's yet (it isn't there). */
+  const whose = async (at: string): Promise<'own' | 'other' | 'free'> => {
+    let of: unknown;
+    try {
+      const text = await folder.readText(at);
+      if (text === null) return 'free';
+      of = dict(parsePyJson(text)).id;
+    } catch { return 'own'; /* (locked or damaged: whose it is can't be told, so its reader says it can't be read and nothing is made beside it) */ }
+    if (of === id) return 'own';
+    // (under its own ID a table is this one whatever ID the file says, as in one copied by hand,
+    // unless that ID is the one that is kept under this name)
+    return raw === path && !(typeof of === 'string' && tablePath(ownerFolder, of) === path) ? 'own' : 'other';
+  };
+  const first = await whose(path);
+  if (first === 'own') return path;
+  if (raw !== path && (await folder.exists(raw).catch(() => false))) return raw;
+  if (first === 'free') return path;
+  const stem = path.slice(0, -'.json'.length);
+  for (let n = 2; n < MOST_ALIKE; n++) {
+    const at = `${stem}~${n}.json`;
+    if ((await whose(at)) !== 'other') return at;
+  }
+  throw new Error(`The table “${id.slice(0, 40)}” could not be given a file of its own: too many tables have IDs alike. Give it another ID.`);
+}
+
+/** The same, from the owner's folder, as a message names it ("tables/con_.json"). */
+export async function tableFileName(folder: Pick<SiFolder, 'exists' | 'readText'>, ownerFolder: string, id: string): Promise<string> {
+  const path = await tableFile(folder, ownerFolder, id);
+  return ownerFolder ? path.slice(ownerFolder.length + 1) : path;
+}
 
 /** A new table: `rows` × `cols` empty cells, the first row its header, every column centred. */
 export function newTable(id: string, rows = 3, cols = 3): Json {

@@ -42,7 +42,7 @@ export const KNOWN: Record<string, number> = {
   'src/si/chem.ts': 1,
   'src/si/chemtext.ts': 1,
   'src/si/manuscript.ts': 3,
-  'src/si/ms-parse.ts': 2,
+  'src/si/ms-parse.ts': 1,
   'src/si/ms-reports.ts': 1,
   'src/si/picture-edit.ts': 1,
   'src/si/si-import-spectra.ts': 1,
