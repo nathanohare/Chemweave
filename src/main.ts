@@ -298,7 +298,7 @@ import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColours
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
-import { pageSizeFields } from './ui/page-size-fields';
+import { followTypedSize, pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { BuildHint } from './ui/build-hint';
 import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
@@ -22058,7 +22058,7 @@ async function pageSetup(): Promise<void> {
   const count = p ? pageCount(pageExtent(p, doc.bounds())) : { across: 1, down: 1 };
   const got = await ask('Page Setup', [
     { name: 'paper', label: 'Paper', value: !p ? 'none' : paper?.name ?? 'custom', options: [...PAPER.map((x) => ({ value: x.name, label: x.label })), { value: 'custom', label: 'Custom Size' }, { value: 'none', label: 'No page (infinite canvas)' }] },
-    { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
+    { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }], follow: followTypedSize },
     ...pageSizeFields(p?.w ?? 540, p?.h ?? 720, !p ? 'none' : paper?.name ?? 'custom'),
     { name: 'grow', label: 'Pages', value: !p || p.grow ? 'grow' : 'keep', options: [{ value: 'grow', label: 'Add pages as the drawing grows' }, { value: 'keep', label: 'Fixed number of pages (as in ChemDraw)' }] },
     { name: 'across', label: 'Pages across', value: String(count.across), type: 'number' },
@@ -22069,12 +22069,9 @@ async function pageSetup(): Promise<void> {
   if (!got) return;
   let next: PageSetup | null = null;
   if (got.paper !== 'none') {
-    const pp = PAPER.find((x) => x.name === got.paper);
-    let w = pp ? pp.w : Math.max(1, Number(got.w) || 8.5) * 72 - 72, h = pp ? pp.h : Math.max(1, Number(got.h) || 11) * 72 - 72;
-    if ((got.way === 'landscape') !== (w > h)) [w, h] = [h, w];
     const grow = got.grow !== 'keep';
     const pages = (v: string) => Math.max(1, Math.min(200, Math.round(Number(v) || 1)));
-    next = { w: Math.max(72, w), h: Math.max(72, h), grow, ...(pp ? { name: pp.name } : {}) };
+    next = { ...pageSizeOf(got), grow };
     if (!grow) {
       next.across = pages(got.across);
       next.down = pages(got.down);
