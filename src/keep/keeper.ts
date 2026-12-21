@@ -6,6 +6,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
 import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
+import { isModal } from '../ui/popup-host';
 import { browserVersionKey } from './version-handles';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
@@ -68,9 +69,7 @@ async function versionKey(ref: FileRef, name: string, look = false): Promise<str
 function modalOpen(): boolean {
   if (saveQuestionOpen()) return true;
   for (const d of document.querySelectorAll('dialog[open]')) {
-    // (src/ui/modal-guard.ts marks every modal window; :modal where the browser knows it)
-    if (d.classList.contains('is-modal')) return true;
-    try { if (d.matches(':modal')) return true; } catch { /* an older browser */ }
+    if (isModal(d)) return true;
   }
   return false;
 }

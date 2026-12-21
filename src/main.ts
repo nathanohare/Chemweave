@@ -6887,7 +6887,7 @@ const keyframeCommands = {
     if (TEXTURES.some((t) => t.id === got.texture)) next.texture = got.texture as Texture;
     const p = Number(got.parallax) / 100;
     if (Number.isFinite(p) && p > 0) next.parallax = Math.min(PARALLAX_MAX, p);
-    k.d.setCanvas({ keys: k.c.keys, look: Object.keys(next).length ? next : undefined }, 'Canvas background');
+    k.d.setCanvas({ keys: k.c.keys, look: Object.keys(next).length ? next : undefined }, 'Canvas Background');
     renderer.repaintAll();
     editor.requestScene();
   },
@@ -6941,7 +6941,7 @@ const keyframeCommands = {
     if (got.dim === 'true') next.dim = true;
     if (got.minimap === 'show' || got.minimap === 'presenter') next.minimap = got.minimap;
     if (got.links !== 'true') next.noLinks = true;
-    k.d.setCanvas({ keys: k.c.keys, show: Object.keys(next).length ? next : undefined }, 'Canvas show options');
+    k.d.setCanvas({ keys: k.c.keys, show: Object.keys(next).length ? next : undefined }, 'Canvas Show Options');
   },
   /** A Canvas Heading: a large, faint label marking a part of the route ("Fragment A", "Endgame"), in the middle of the window. */
   heading(): void {
@@ -10463,7 +10463,7 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
     const ink = bySlideNow(shown, inked);
     const indices = [...ink.keys()].filter((i) => i >= 0 && i < d.slides.length);
     if (!indices.length) return;
-    d.editSlides('Keep ink', indices, (sd, i) => {
+    d.editSlides('Keep Ink', indices, (sd, i) => {
       for (const st of ink.get(i) ?? []) { const sh = inkShape(st); if (sh) sd.addShape(sh); }
     });
     ws.noteChange(ws.tabs.find((t) => t.deck === d));

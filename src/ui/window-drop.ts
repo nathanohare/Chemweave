@@ -1,6 +1,8 @@
 // Files dropped and clipboards pasted on the window: what the window's own listeners do with them,
 // once the parts of the page that take drops and pastes themselves have had theirs.
 
+import { isModal } from './popup-host';
+
 /** Drops whose files a part of the page took (the SI Project's report boxes, manuscript and attachments). */
 const taken = new WeakSet<Event>();
 
@@ -167,16 +169,6 @@ export function sayInWindow(d: Element, text: string, ms = 5000): void {
   const n = note;
   noteTimers.set(n, setTimeout(() => n.remove(), ms));
 }
-/**
- * A window opened with showModal(): modal-guard marks every one (is-modal), and :modal says so where
- * the browser knows it. A tool window opened with show() is not one, even in a browser that doesn't
- * know :modal (as the keeper's modalOpen reads it).
- */
-const isModal = (d: Element): boolean => {
-  if (d.classList.contains('is-modal')) return true;
-  try { return d.matches(':modal'); } catch { return false; }
-};
-
 /**
  * Where a point of the window is in `el`, measured now (a file dropped before may have opened a tab
  * and moved it), or null when the point is outside it.
