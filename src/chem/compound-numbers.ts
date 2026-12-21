@@ -11,6 +11,7 @@ import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile } from './molfile';
 import { flagOwners } from './chiral-flag';
+import { groupedIonFragments } from './species';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -110,23 +111,77 @@ function idStart(t: string, style: IdStyle): number | null {
 }
 
 export interface NumberPlan {
-  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre). */
-  labels: { item: Item; text: string; caption?: number; at: Vec }[];
+  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), below any other text under it (`clear`: that text's lower edge). */
+  labels: { item: Item; text: string; caption?: number; at: Vec; clear?: number }[];
   /** The last number counted to (start, plus one for each new ID after the first). */
   last: number;
+}
+
+/** What a chemist puts before a number for the compound's form: (±)-1, (R)-2, rac-3, ent-4. */
+const ID_FORM = /^(?:\([^()\s]{1,3}\)|rac|ent|epi)[-‐‑–]/;
+/** Single letters before a number that make a formula, not an ID: H2, N2, O2, F2, I2, P4, S8, C60. */
+const FORMULA_LETTER = new Set(['H2', 'D2', 'N2', 'N3', 'O2', 'O3', 'F2', 'I2', 'I3', 'P4', 'S8', 'C60', 'C70']);
+
+/**
+ * Does a short text read as a compound's ID: 1, 2a, 3a', S1, (±)-4, a, B, iv, or one with this
+ * numbering's own text before and after it? A yield or a condition (95%, rt, 2 h, H2) does not.
+ */
+export function readsAsId(text: string, prefix = '', suffix = ''): boolean {
+  let t = text.trim();
+  if (prefix && t.startsWith(prefix) && t.length > prefix.length) t = t.slice(prefix.length);
+  if (suffix && t.endsWith(suffix) && t.length > suffix.length) t = t.slice(0, -suffix.length);
+  t = t.replace(ID_FORM, '');
+  if (/^\d+(?:[a-z]{0,2}|[A-Z])['′″]*$/.test(t)) return true;
+  if (/^(?:[A-Z]|SI|SM|IM|TS|INT|Int)[-‐‑–]?\d+[a-z]?['′″]*$/.test(t)) return !FORMULA_LETTER.has(t);
+  if (/^[A-Za-z]['′″]*$/.test(t)) return true;
+  // (roman numerals to 49, those made of i, v and x: cm and mm are lengths)
+  return /^(?:[ivx]+|[IVX]+)$/.test(t) && fromRoman(t) !== null;
+}
+
+/** The caption under a structure that is its number: one tied to it as its label first, else one that reads as an ID. */
+function numberOf(doc: Doc, captions: Item[], opts: NumberOptions): Item | undefined {
+  const cap = (l: Item) => doc.captions.get(l.caption!)!;
+  return captions.find((l) => cap(l).attach?.role === 'label')
+    ?? captions.find((l) => readsAsId(plainText(cap(l).runs), opts.prefix, opts.suffix));
+}
+
+/** Drawn ions grouped as one salt (groupedIonFragments) get one number: each ion's item by the item the number goes under (the largest). */
+function saltLeaders(doc: Doc, structures: Item[]): Map<Item, Item[]> {
+  const byAtom = new Map<number, Item>();
+  for (const it of structures) for (const a of it.atoms) byAtom.set(a, it);
+  const out = new Map<Item, Item[]>();
+  const seen = new Set<Item>();
+  for (const it of structures) {
+    if (seen.has(it)) continue;
+    seen.add(it);
+    if (!it.atoms.some((a) => doc.atoms.get(a)?.grp !== undefined)) { out.set(it, [it]); continue; }
+    const salt = [it];
+    for (const f of groupedIonFragments(doc, new Set(it.atoms))) {
+      const o = byAtom.get([...f][0]);
+      if (o && !seen.has(o)) { seen.add(o); salt.push(o); }
+    }
+    salt.sort((p, q) => q.atoms.length - p.atoms.length);
+    out.set(salt[0], salt);
+  }
+  return out;
 }
 
 /** The numbers to give the structures among `atoms` (all of them when empty). */
 export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: NumberOptions): NumberPlan {
   const bond = doc.style.bondLength;
   const items = schemeItems(doc, m);
-  const find = itemFinder(items);
   const steps = reactionSteps(doc, items);
+  // (the ions of a grouped salt are one structure here, whichever of them a step or the selection names)
+  const salts = saltLeaders(doc, items.filter((it) => it.atoms.length));
+  const leader = new Map<Item, Item>();
+  for (const [lead, all] of salts) for (const it of all) leader.set(it, lead);
+  const item = itemFinder(items);
+  const find = (ref: string) => { const it = item(ref); return it && (leader.get(it) ?? it); };
   // reagents drawn as structures over arrows
   const reagents = new Set<Item>();
   if (!opts.reagents) for (const { roles } of steps) for (const ref of [...roles.above, ...roles.below]) { const it = find(ref); if (it?.atoms.length) reagents.add(it); }
-  let structures = items.filter((it) => it.atoms.length && !reagents.has(it));
-  if (atoms.size) structures = structures.filter((it) => it.atoms.some((a) => atoms.has(a)));
+  let structures = [...salts.keys()].filter((it) => !reagents.has(it));
+  if (atoms.size) structures = structures.filter((it) => salts.get(it)!.some((x) => x.atoms.some((a) => atoms.has(a))));
 
   // order: reading order, but a product never before its starting materials
   const reading = readingOrder(structures, bond);
@@ -147,22 +202,29 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     done.add(next);
   }
 
-  const labels = compoundLabels(items, doc, bond);
+  const under = compoundLabels(items, doc, bond);
+  const textsOf = (it: Item) => salts.get(it)!.flatMap((x) => under.get(x) ?? []);
+  const numbers = new Map<Item, Item>();
+  for (const it of salts.keys()) { const n = numberOf(doc, textsOf(it), opts); if (n) numbers.set(it, n); }
   const out: NumberPlan['labels'] = [];
   const style: IdStyle = opts.style ?? (opts.letters ? 'letters' : 'numbers');
-  const key = (it: Item) => opts.keyOf?.(it.atoms);
-  // the same structure, the same ID: kept labels come first, so a copy elsewhere takes its ID
+  // (a salt's key is all its ions': the chloride and the bromide of one cation are two compounds)
+  const key = (it: Item) => {
+    const ks = salts.get(it)!.map((x) => opts.keyOf?.(x.atoms));
+    return ks.every((k) => k) ? ks.sort().join('.') : undefined;
+  };
+  // the same structure, the same ID: labels that stay come first (those kept, and those of the
+  // structures not numbered now), so a copy elsewhere takes its ID and no new one is given twice
   const given = new Map<string, string>();
   const taken = new Set<string>();
-  if (opts.keep) {
-    for (const it of order) {
-      const had = labels.get(it)?.[0];
-      if (!had) continue;
-      const text = plainText(doc.captions.get(had.caption!)!.runs).trim();
-      taken.add(text);
-      const k = key(it);
-      if (k && !given.has(k)) given.set(k, text);
-    }
+  const now = new Set(order);
+  for (const it of [...(opts.keep ? order : []), ...[...salts.keys()].filter((x) => !now.has(x))]) {
+    const had = numbers.get(it);
+    if (!had) continue;
+    const text = plainText(doc.captions.get(had.caption!)!.runs).trim();
+    taken.add(text);
+    const k = key(it);
+    if (k && !given.has(k)) given.set(k, text);
   }
   let next = 0;
   const fresh = () => {
@@ -171,12 +233,14 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     return t;
   };
   for (const it of order) {
-    const had = labels.get(it)?.[0];
+    const had = numbers.get(it);
     if (opts.keep && had) continue;
     const k = key(it);
     let text = k ? given.get(k) : undefined;
     if (text === undefined) { text = fresh(); if (k) given.set(k, text); }
-    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: it.box.y2 + 0.3 * bond } });
+    // (a yield or other text just under the structure stays, and a new number goes below it)
+    const clear = had ? undefined : textsOf(it).reduce<number | undefined>((y, l) => Math.max(y ?? -Infinity, l.box.y2), undefined);
+    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: (clear ?? it.box.y2) + 0.3 * bond }, ...(clear !== undefined ? { clear } : {}) });
   }
   return { labels: out, last: opts.start + Math.max(0, next - 1) };
 }
