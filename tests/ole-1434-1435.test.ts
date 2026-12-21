@@ -42,7 +42,8 @@ vi.mock('../src/render/picture', async (orig) => ({
   canvasDib: () => new Uint8Array(44),
 }));
 
-import { clipboardTextOf, copyDrawing, nativeClipboard, readClipboardText, readNativeClipboard, setSmilesMaker, setWordObjects, unpackFormats } from '../src/io/clipboard';
+import { clipboardTextOf, copyDrawing, nativeClipboard, pasteLacksText, readClipboardText, readNativeClipboard, setSmilesMaker, setWordObjects, unpackFormats } from '../src/io/clipboard';
+import { RichInput } from '../src/ui/rich-input';
 import { fieldPasteNeedsText } from '../src/ui/window-drop';
 import { Doc } from '../src/model';
 
@@ -93,9 +94,13 @@ describe('a drawing copied as an object for Word and PowerPoint (coordinators #1
   });
 
   it('says so when the object for Word could not be made and was left out', async () => {
-    answer.note = 'The drawing could not be copied as an object: Not enough memory.';
+    // (the app answers with the reason alone, as Windows words it)
+    answer.note = 'Not enough memory resources are available to complete this operation.\r\n';
     await copiedFormats(true);
-    expect(said).toContain('the object for Word and PowerPoint was left out: The drawing could not be copied as an object: Not enough memory');
+    expect(said).toContain('(the object for Word and PowerPoint was left out: not enough memory resources are available to complete this operation)');
+    // (said once: not "could not be copied as an object" again inside "left out")
+    expect(said).not.toMatch(/could not be copied as an object/i);
+    expect(rustFn(rust('ole.rs'), 'embed_source')).not.toMatch(/format!\("The drawing could not be copied as an object/);
     // (no double-click to edit an object that isn't there)
     expect(said).not.toMatch(/double-click/);
     expect(said).toMatch(/Paste into Word or PowerPoint for a picture\.$/);
@@ -134,6 +139,78 @@ describe('a drawing copied as an object for Word and PowerPoint (coordinators #1
     // (one reader for the clipboard's text: nothing reads plain text alone)
     expect(main).not.toMatch(/nativeFirst\(\['CF_UNICODETEXT'\]\)/);
     expect(main.match(/await nativeText\(\)/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+/** A paste event as the WebView sends it, with the clipboard types and text it gives. */
+function pasteEvent(data: Record<string, string>, types = Object.keys(data)): Event {
+  const e = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(e, 'clipboardData', { value: { types, getData: (t: string) => data[t] ?? '', files: [] } });
+  return e;
+}
+
+describe('a drawing copied as an object for Word, pasted into the app\'s own text editors (coordinators #1434)', () => {
+  beforeEach(() => { board.clear(); });
+  const src = (f: string): string => readFileSync(join(__dirname, '..', f), 'utf8');
+
+  it('a paste with no plain text reads the clipboard\'s own in the Windows app', () => {
+    expect(pasteLacksText(pasteEvent({}, ['Files']).clipboardData as DataTransfer)).toBe(true);
+    expect(pasteLacksText(null)).toBe(true);
+    // (benzene, PubChem CID 241)
+    expect(pasteLacksText(pasteEvent({ 'text/plain': 'c1ccccc1' }).clipboardData as DataTransfer)).toBe(false);
+  });
+
+  it('a rich cell or note box (RichInput) types the SMILES in', async () => {
+    // (ethanol, CCO, PubChem CID 702)
+    board.set('SMILES', new TextEncoder().encode('CCO\0'));
+    const box = new RichInput();
+    document.body.append(box.el);
+    // (jsdom gives a contenteditable box no focus of its own)
+    box.el.tabIndex = 0;
+    box.el.focus();
+    expect(document.activeElement).toBe(box.el);
+    const e = pasteEvent({}, ['Files']);
+    box.el.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(box.value).toBe('CCO'));
+    box.el.remove();
+  });
+
+  it('a caption, an atom label, the SI Project\'s boxes and its Live Preview read it too', () => {
+    // (each reads the paste event's text itself and stops the window's paste, so each falls back on its own)
+    for (const f of ['src/ui/caption-editor.ts', 'src/editor/editor.ts', 'src/ui/si-rich.ts', 'src/ui/si-preview.ts']) {
+      expect(src(f), f).toMatch(/pasteLacksText\((data|e\.clipboardData)\)[^\n]*\n?[^]{0,200}nativeText\(\)/);
+    }
+    // SI ▸ Paste ▸ Keep Text Only and the ribbon's Paste read the Windows clipboard themselves too
+    const si = src('src/ui/si-mode.ts');
+    expect(si).toMatch(/private async clipboardText\(\)[^]*?await readClipboardText\(\)/);
+    expect(si).toMatch(/private async clipboardRich\(\)[^]*?if \(!plain && nativeClipboard\) plain = await nativeText\(\)/);
+  });
+
+  it('a document\'s Keep Text Only and its text boxes get the SMILES of a copied drawing', () => {
+    const main = src('src/main.ts');
+    const read = main.slice(main.indexOf('async function readDocPaste('), main.indexOf('function pickedFigureDoc('));
+    // (the drawing is read with its text, for Keep Text Only, which leaves the drawing out)
+    expect(read).toMatch(/if \(got\) \{ const t = await nativeText\(\)[^\n]*\{ \.\.\.drawn\(got\), \.\.\.\(t \? \{ text: t \}/);
+    // (a text box's paste with an event but no plain text reads the clipboard too)
+    expect(src('src/ui/doc-mode.ts')).toMatch(/const read = e && !pasteLacksText\(e\.clipboardData\) \? null : await this\.host\.readPaste\(null/);
+  });
+
+  it('a rich field, which pastes text only, gets the SMILES though a picture is beside it', () => {
+    expect(src('src/ui/rich-field.ts')).toMatch(/el\.dataset\.pasteTextOnly = ''/);
+    expect(src('src/main.ts')).toMatch(/plainBox: [^\n]*field\.closest\?\.\('\[data-paste-text-only\]'\)/);
+  });
+
+  it('the SMILES typed in after the clipboard is read goes where the caret was, and only into the box that still has the focus', () => {
+    const main = src('src/main.ts');
+    const fn = main.slice(main.indexOf('async function typeClipboardText('), main.indexOf('function caretOf('));
+    // (the caret is taken before the clipboard is read, and put back after)
+    expect(fn.indexOf('caretOf(')).toBeGreaterThan(-1);
+    expect(fn.indexOf('caretOf(')).toBeLessThan(fn.indexOf('await nativeText()'));
+    expect(fn).toMatch(/putCaret\(box, caret\);\s*\/\/[^\n]*\n\s*document\.execCommand\('insertText'/);
+    // (the focus fallen to the page, which holds every box, is not the box)
+    expect(fn).toMatch(/at !== box/);
+    expect(fn).toMatch(/!isTyping\(at\)/);
   });
 });
 
@@ -191,6 +268,22 @@ describe('the object copied for Word and PowerPoint carries its picture (coordin
     expect(load).toContain('read_picture(stg)');
     expect(load).toContain('read_size(stg)');
     expect(rustFn(src, 'GetExtent')).toContain('extent(&s.emf).or(s.size)');
+  });
+});
+
+describe('a drawing put back in Word (coordinators #1435)', () => {
+  it('an emptied drawing is saved with a blank picture, not the one from before', () => {
+    // (the rule, saved_picture, has the Rust test an_emptied_drawing_is_saved_with_a_blank_picture)
+    const save = rustFn(rust('ole.rs'), 'save');
+    expect(save).toContain('s.emf = ole_pres::saved_picture(emf, blank_picture)');
+    expect(save).not.toMatch(/if !emf\.is_empty\(\) \{\s*s\.emf = emf;/);
+  });
+  it('nothing is written that could not be read back, and the size stream is read only as far as its size', () => {
+    const src = rust('ole.rs');
+    expect(rustFn(src, 'write_all')).toContain('ole_pres::fits_in_stream(bytes.len())');
+    expect(rustFn(src, 'save')).toContain('ole_pres::fits_in_stream(cdxml.len())');
+    expect(rustFn(src, 'read_size')).toContain('read_at_most(&stream, 8)');
+    expect(rustFn(src, 'read_size')).not.toContain('read_all(');
   });
 });
 

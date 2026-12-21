@@ -1582,7 +1582,8 @@ window.addEventListener('paste', (e) => {
   if (to === 'none') {
     // (a text box here, and a drawing copied as an object for Word, which has no plain text: its SMILES typed in)
     const field = e.target as HTMLElement | null;
-    if (field && fieldPasteNeedsText({ native: nativeClipboard, typing: isTyping(field), taken: e.defaultPrevented, plainBox: field.tagName === 'INPUT' || field.tagName === 'TEXTAREA', types: [...(e.clipboardData?.types ?? [])] })) {
+    // (a box that pastes only text says so, data-paste-text-only, as a rich field does: a picture there is no reason to leave it empty)
+    if (field && fieldPasteNeedsText({ native: nativeClipboard, typing: isTyping(field), taken: e.defaultPrevented, plainBox: field.tagName === 'INPUT' || field.tagName === 'TEXTAREA' || !!field.closest?.('[data-paste-text-only]'), types: [...(e.clipboardData?.types ?? [])] })) {
       e.preventDefault();
       void typeClipboardText(field);
     }
@@ -1595,13 +1596,39 @@ window.addEventListener('paste', (e) => {
   else void pasteFrom(() => readPasteEvent(e));
 });
 
-/** Type the Windows clipboard's text (or a drawing's "SMILES") into a text box, if it still has the focus. */
+/**
+ * Type the Windows clipboard's text (or a drawing's "SMILES") into a text box, where the caret was
+ * when Ctrl+V was pressed, if that box still has the focus (reading the clipboard takes a moment).
+ */
 async function typeClipboardText(field: HTMLElement): Promise<void> {
+  const box = document.activeElement as HTMLElement | null;
+  const caret = caretOf(box);
   const text = await nativeText().catch(() => '');
   const at = document.activeElement;
-  if (!text || !at || !(at === field || at.contains(field) || field.contains(at))) return;
+  if (!text || !box || at !== box || !(at === field || at.contains(field) || field.contains(at)) || !isTyping(at)) return;
+  putCaret(box, caret);
   // (as typed, so the box's own Undo takes it back)
   document.execCommand('insertText', false, text);
+}
+
+/** Where the caret (or selection) is in a text box: an input's or text area's offsets, else the page's selection. */
+function caretOf(box: HTMLElement | null): [number, number, string] | Range | null {
+  if (box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) return box.selectionStart === null ? null : [box.selectionStart, box.selectionEnd ?? box.selectionStart, box.value];
+  const sel = document.getSelection();
+  return sel && sel.rangeCount && box?.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
+}
+
+/** The caret put back where caretOf found it, if it moved (unless the box's text changed meanwhile: then where it is now). */
+function putCaret(box: HTMLElement, caret: [number, number, string] | Range | null): void {
+  if (!caret) return;
+  if (Array.isArray(caret)) {
+    if ((box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) && box.value === caret[2]) { try { box.setSelectionRange(caret[0], caret[1]); } catch { /* (a box kind with no caret) */ } }
+    return;
+  }
+  if (!caret.startContainer.isConnected || !box.contains(caret.startContainer)) return;
+  const sel = document.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(caret);
 }
 
 async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null): Promise<void> {
@@ -13368,7 +13395,8 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   if (refused) return drawn(refused);
   if (nativeClipboard) {
     const got = await nativeClipboardDrawing();
-    if (got) return drawn(got);
+    // (with its text, for Keep Text Only and a text box: a drawing copied here as an object for Word has its SMILES only as "SMILES")
+    if (got) { const t = await nativeText().catch(() => ''); return { ...drawn(got), ...(t ? { text: t } : {}) }; }
     const text = await nativeText();
     if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
     const h = await nativeFirst(['HTML Format']);

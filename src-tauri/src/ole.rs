@@ -614,10 +614,31 @@ pub(crate) mod win {
     fn read_size(stg: &IStorage) -> Option<SIZE> {
         let name = wide(ole_pres::SIZE_STREAM);
         let stream: IStream = unsafe { stg.OpenStream(PCWSTR(name.as_ptr()), None, STGM_READ | STGM_SHARE_EXCLUSIVE, 0) }.ok()?;
-        ole_pres::read_size(&read_all(&stream).ok()?).map(|(cx, cy)| SIZE { cx, cy })
+        // (eight bytes are all it holds: no more is read of it)
+        ole_pres::read_size(&read_at_most(&stream, 8).ok()?).map(|(cx, cy)| SIZE { cx, cy })
+    }
+
+    /// Up to `max` bytes from the start of a stream (fewer when it is shorter).
+    fn read_at_most(stream: &IStream, max: usize) -> windows::core::Result<Vec<u8>> {
+        let mut out = vec![0u8; max];
+        let mut have = 0usize;
+        while have < max {
+            let mut got = 0u32;
+            unsafe { stream.Read(out[have..].as_mut_ptr() as _, (max - have) as u32, Some(&mut got)).ok()? };
+            if got == 0 {
+                break;
+            }
+            have += got as usize;
+        }
+        out.truncate(have);
+        Ok(out)
     }
 
     fn write_all(stream: &IStream, bytes: &[u8]) -> windows::core::Result<()> {
+        // (no more than Load reads back: a drawing saved that could not be opened again is refused)
+        if !ole_pres::fits_in_stream(bytes.len()) {
+            return Err(E_OUTOFMEMORY.into());
+        }
         let mut put = 0u32;
         unsafe { stream.Write(bytes.as_ptr() as _, bytes.len() as u32, Some(&mut put)).ok()? };
         if put as usize != bytes.len() {
@@ -697,12 +718,15 @@ pub(crate) mod win {
     /// Put a saved drawing back in its document.
     pub fn save(id: u32, cdxml: String, emf: Vec<u8>) -> Result<(), String> {
         let obj = OPEN.with(|o| o.borrow().get(&id).cloned()).ok_or("This drawing is no longer open in the other program.")?;
+        // (one too large for the document to give back when it is opened again is not put in it)
+        if !ole_pres::fits_in_stream(cdxml.len()) {
+            return Err(ole_pres::TOO_LARGE.into());
+        }
         {
             let mut s = obj.s.borrow_mut();
             s.cdxml = cdxml;
-            if !emf.is_empty() {
-                s.emf = emf;
-            }
+            // (a drawing emptied before its save has no picture: a blank one, not the picture from before)
+            s.emf = ole_pres::saved_picture(emf, blank_picture);
             s.dirty = true;
         }
         let (site, data, advise) = {
@@ -1009,7 +1033,8 @@ pub(crate) mod win {
     /// memory, which Word pastes as one of our objects. Word and PowerPoint draw the pasted object
     /// from the picture without starting this app, and refuse one without it (coordinators #1434).
     pub fn embed_source(cdxml: &[u8], emf: &[u8]) -> Result<HGLOBAL, String> {
-        let fail = |e: windows::core::Error| format!("The drawing could not be copied as an object: {}", e.message());
+        // (the reason alone, as Windows words it: the page says what was left out around it)
+        let fail = |e: windows::core::Error| e.message().trim().to_string();
         unsafe {
             let bytes = CreateILockBytesOnHGlobal(None, false).map_err(fail)?;
             let made = (|| {

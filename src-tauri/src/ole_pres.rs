@@ -117,6 +117,26 @@ pub fn emf_size(emf: &[u8]) -> Option<(i32, i32)> {
 /// damaged or hostile file could make any length): 256 MiB, far above any drawing with photos.
 pub const MAX_STREAM: usize = 256 << 20;
 
+/// Whether a stream of `len` bytes is one Load reads back (MAX_STREAM): a larger one is not
+/// written, so no drawing is saved in a document that could not be opened from it again.
+pub fn fits_in_stream(len: usize) -> bool {
+    len <= MAX_STREAM
+}
+
+/// Said when a drawing is too large to put back in its document.
+pub const TOO_LARGE: &str = "This drawing is too large to put back in the other program (over 256 MB). Save it as a file here instead.";
+
+/// The picture a drawing saved here is shown by: the one saved with it, or, for a drawing emptied
+/// before its save (it has no picture: there is nothing to draw), a blank one made by `blank`, not
+/// the picture from before, which Word would go on showing.
+pub fn saved_picture(emf: Vec<u8>, blank: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
+    if emf.is_empty() {
+        blank()
+    } else {
+        emf
+    }
+}
+
 /// An enhanced metafile that draws nothing, `width` by `height` hundredths of a millimetre: the
 /// picture of a new, empty drawing (Insert > Object), so its size, its picture and the picture the
 /// document saves agree. Two records, as [MS-EMF] lays them out: the header (2.3.4.2 EMR_HEADER,
@@ -346,5 +366,21 @@ mod tests {
         for f in ["SMILES", "CF_ENHMETAFILE", "CF_DIB", "Embed Source"] {
             assert!(goes_beside_object(f, Some(true)) && goes_beside_object(f, Some(false)) && goes_beside_object(f, None), "{f}");
         }
+    }
+
+    #[test]
+    fn an_emptied_drawing_is_saved_with_a_blank_picture() {
+        let blank = || blank_emf(5000, 2500);
+        // the drawing emptied: no picture comes with it, so a blank one, not the one from before
+        assert_eq!(saved_picture(Vec::new(), blank), blank_emf(5000, 2500));
+        // a drawing with something in it keeps the picture it came with
+        let pic = blank_emf(1200, 800);
+        assert_eq!(saved_picture(pic.clone(), blank), pic);
+    }
+
+    #[test]
+    fn nothing_is_written_larger_than_load_reads_back() {
+        assert!(fits_in_stream(0) && fits_in_stream(MAX_STREAM));
+        assert!(!fits_in_stream(MAX_STREAM + 1));
     }
 }

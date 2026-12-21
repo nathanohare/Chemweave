@@ -770,10 +770,12 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // (the app says when the object for Word couldn't be made and was left out)
     const left = await invoke<string | null>('clipboard_write', block);
     taken(true);
-    if (left) cdxNotes.push(`the object for Word and PowerPoint was left out: ${left.replace(/\.$/, '')}`);
+    // (the app's answer is the reason alone, as Windows words it: a sentence of its own, so its first letter goes small here)
+    const why = left?.trim().replace(/\.$/, '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+    if (left != null) cdxNotes.push(`the object for Word and PowerPoint was left out${why ? `: ${why}` : ''}`);
     const said = cdxNotes.length ? ` (${cdxNotes.join('; ')})` : '';
     return table ? `${what}${said}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
-      : wordObjects && !left ? `${what}${said}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}${said}. Paste into Word or PowerPoint for a picture.`;
+      : wordObjects && left == null ? `${what}${said}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}${said}. Paste into Word or PowerPoint for a picture.`;
   }
   // The PNG goes in as a promise so the clipboard is asked straight away, while the key press
   // still counts (Safari insists on this).
@@ -1263,6 +1265,15 @@ export function clipboardTextOf(bytes: Uint8Array): string {
 export async function nativeText(): Promise<string> {
   const t = await nativeFirst(['CF_UNICODETEXT', 'SMILES']);
   return t ? clipboardTextOf(t[1]) : '';
+}
+
+/**
+ * In the Windows app, a paste whose event has no plain text, as after a drawing copied here as an
+ * object for Word and PowerPoint (its SMILES goes only as "SMILES"): a text box that reads the
+ * event's text itself reads `nativeText()` instead.
+ */
+export function pasteLacksText(data: DataTransfer | null | undefined): boolean {
+  return nativeClipboard && !data?.getData('text/plain');
 }
 
 /** The first of these formats on the Windows clipboard. */
