@@ -49,7 +49,8 @@ import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
-import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
+import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
+import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
 import { compareMessage, compareTitle } from '../document/compare-names';
 import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
@@ -272,7 +273,7 @@ const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|si-compound$|si-reference$|cross-reference$|insert-citation$|mark-entry$|mark-citation$)/;
 
 /** A new table's look: Word's grid, the ACS rules in the text, or the ACS table drawn as a figure. */
 export const TABLE_KINDS: [string, string][] = [
@@ -4477,10 +4478,18 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- commands
 
+  /** Why a command can't run now (its greyed button's and menu item's reason), null when it can, undefined when it has no check. */
+  cannotRun(cmd: string): string | null | undefined {
+    return whyNotInHeader(cmd, this.file);
+  }
+
   /** Run a command from the ribbon, the menus or a key. False when it doesn't apply here. */
   run(cmd: string): boolean {
     const f = this.file;
     if (!f) return false;
+    // (said before the header or footer is left: what is typed there goes on)
+    const why = this.cannotRun(cmd);
+    if (why) { this.host.flash(why, 7000); this.focus(); return true; }
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))) this.stopBox();
     if (/^table-/.test(cmd)) { this.tableCommand(cmd); return true; }
@@ -7053,6 +7062,7 @@ export class DocumentMode {
         box.disabled = !tg.t.style && k !== 'header';
       }
     }
+    paintCanRun(this.ribbon.querySelectorAll<HTMLButtonElement>('button[data-doc]'), 'doc', (c) => this.cannotRun(c));
     press('table-painter', this.tables.painting);
     press('table-gridlines', this.view.gridlines);
     press('show-marks', this.view.showMarks);
