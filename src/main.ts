@@ -9859,9 +9859,11 @@ async function removeWhite(ids: number[]): Promise<void> {
   if (!v) return;
   const tol = Math.max(0, Math.min(200, Number(v.tol) || 0));
   const done: { id: number; src: string }[] = [];
+  let looked = 0;
   for (const id of ids) {
     const s = doc.shapes.get(id);
     if (!s?.src) continue;
+    looked++;
     try {
       const img = await loadImage(s.src);
       const c = document.createElement('canvas');
@@ -9869,7 +9871,7 @@ async function removeWhite(ids: number[]): Promise<void> {
       const g = c.getContext('2d')!;
       g.drawImage(img, 0, 0);
       const data = g.getImageData(0, 0, c.width, c.height);
-      whiteToClear(data.data, c.width, c.height, tol, v.which !== 'all');
+      if (!whiteToClear(data.data, c.width, c.height, tol, v.which !== 'all')) continue;
       g.putImageData(data, 0, 0);
       done.push({ id, src: dataUrl(new Uint8Array(await (await canvasPng(c)).arrayBuffer()), 'image/png') });
     } catch (e) {
@@ -9877,7 +9879,8 @@ async function removeWhite(ids: number[]): Promise<void> {
       return;
     }
   }
-  if (!done.length || here.left()) return;
+  if (here.left()) return;
+  if (!done.length) { if (looked) flash('No white background was found to remove. A higher White tolerance takes light gray too.', 6000); return; }
   doc.edit('Remove White Background', () => { for (const d of done) doc.updateShape(d.id, { src: d.src }); });
   editor.changed();
 }
