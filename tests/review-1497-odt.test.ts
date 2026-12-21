@@ -364,7 +364,7 @@ describe('ODT header and footer space (V09-39)', () => {
     for (const [hf, tag] of [[{ firstPage: true, first: { header: ['Cover', '', ''], footer: ['', '', ''] } }, 'first'], [{ oddEven: true, even: { header: ['Even', '', ''], footer: ['', '', ''] } }, 'left']] as const) {
       const t = doc([{ ...N, text: 'x' }], [{}], {}, { page, hf: { ...newDocument().hf, ...structuredClone(hf) as Partial<DocText['hf']>, numbers: 'none' } });
       const { styles } = await parts(t);
-      expect(styles).toMatch(new RegExp(`<style:header><text:p/></style:header><style:header-${tag}>`));
+      expect(styles).toContain(`<style:header><text:p/></style:header><style:header-${tag}>`);
       // (with nothing in any footer there is none)
       expect(styles).not.toContain('<style:footer');
       const back = await again(t);
