@@ -15,3 +15,4 @@ Fixed: Canvas: clicking a crossed, dashed or bold double bond with the Double Bo
 Fixed: Canvas and Slides: redoing Hide no longer leaves the hidden objects selected, so Delete can't remove something that isn't shown.
 Fixed: Canvas: right-clicking inside a ring no longer offers an orbital diagram's commands (Add Level, Edit Title).
 Fixed: Canvas and Slides: resizing a text box or cropping a picture no longer shows hints for Shift and Ctrl, which do nothing there.
+Fixed: Text: Linking the formula of a common small molecule, such as CO2, N2 or NH3, to a structure makes it a caption, not a bold compound ID.
