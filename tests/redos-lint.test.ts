@@ -45,7 +45,6 @@ export const KNOWN: Record<string, number> = {
   'src/si/ms-parse.ts': 2,
   'src/si/ms-reports.ts': 1,
   'src/si/picture-edit.ts': 1,
-  'src/si/si-import-spectra.ts': 1,
   'src/si/si-import.ts': 1,
   'src/text/chemtext.ts': 1,
   'src/ui/para-rows.ts': 1,
