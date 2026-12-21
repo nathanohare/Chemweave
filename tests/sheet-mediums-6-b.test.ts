@@ -96,7 +96,7 @@ describe('what was changed in Excel wins over the saved copy (coordinators #562)
     const f = await saved(wb);
     expect((await reopen(f)).book.sheets[0].condFormats[0].rule).not.toMatchObject({ gradient: false });
     // Excel: Data Bars > Solid Fill says so in the rule's x14 copy (which the rule has already, for its Automatic limits)
-    edit(f, SHEET, (t) => t.replace('<x14:dataBar>', '<x14:dataBar minLength="0" maxLength="100" gradient="0">'));
+    edit(f, SHEET, (t) => t.replace('<x14:dataBar minLength="0" maxLength="100">', '<x14:dataBar minLength="0" maxLength="100" gradient="0">'));
     expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'bar', gradient: false });
   });
 
