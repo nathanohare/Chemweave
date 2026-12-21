@@ -29,6 +29,9 @@ function stepFrom(input: HTMLInputElement, min: number): number {
  */
 export function bindNumericStep(input: HTMLInputElement, step: number, min = -Infinity, max = Infinity): void {
   input.step = String(step);
+  // (the browser's own arrows go from the smallest number when the box is blank, so src/app.css hides them while it
+  // shows what blank stands for)
+  input.dataset.stepped = '';
   input.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();

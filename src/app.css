@@ -7470,6 +7470,9 @@ input.combo:hover:not(:disabled) { border-color: var(--accent); }
 /* (a number box with a list, such as Line spacing: the list's arrow stands in for the spin buttons, which sat on it; the arrow keys still step) */
 input.combo[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 input.combo[type='number']::-webkit-inner-spin-button, input.combo[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* (a stepped box showing its placeholder, Auto: the browser's own arrows would go from the smallest number, not from the size in use; the arrow keys and − + buttons do) */
+input[data-stepped]:placeholder-shown { -moz-appearance: textfield; appearance: textfield; }
+input[data-stepped]:placeholder-shown::-webkit-inner-spin-button, input[data-stepped]:placeholder-shown::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: none; appearance: none; padding: 2px 18px 2px 5px; background-color: var(--panel); background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
 .ribbon select:not(.rb-drop):not(.rb-mini):hover:not(:disabled) { border-color: var(--accent); }
 @media (forced-colors: active) {

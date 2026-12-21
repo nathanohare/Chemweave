@@ -11,6 +11,7 @@ import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
+import { soundEnergyZeros } from '../design/energy';
 import { soundShapeField } from './clip-check';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
@@ -2660,8 +2661,10 @@ const GEO_KINDS: Record<string, 'string' | 'number' | 'boolean'> = {
 function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<Shape> & Record<string, unknown>) | null {
   if (typeof saved !== 'object' || Array.isArray(saved)) return null;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(saved)) {
+  for (const [k, read] of Object.entries(saved)) {
     if (k === 'id') continue;
+    // (what an energy diagram's pathways are measured from is left out when it isn't sound, and the diagram kept)
+    const v = k === 'energy' ? soundEnergyZeros(read) : read;
     if (k === 'smart') {
       const smart = cleanSmart(v);
       if (smart) out.smart = smart;

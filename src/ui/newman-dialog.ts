@@ -14,7 +14,8 @@ import { FONT_GROUPS } from '../fonts';
 import { minusText } from './minus-text';
 import { radioGroup } from './radio-keys';
 import { dragPress } from './drag-press';
-import { bindNumericStep, setAutoNumber } from './num-range';
+import { keepInRange, setAutoNumber } from './num-range';
+import { markDialogChanged } from './outside-click';
 
 /** What the window settles on; the caller makes the projection from it. */
 export interface NewmanChoice {
@@ -106,6 +107,9 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     const d = el('dialog', { className: 'ask newman-dialog dlg-hero' });
     d.setAttribute('aria-label', 'Newman projection');
     const form = el('form', { method: 'dialog' });
+    // (a size between the box's steps, as an automatic one often is, or as a drawing already has, doesn't stop Insert:
+    // the box keeps itself in range)
+    form.noValidate = true;
     const fontOptions = FONT_GROUPS.map((g) => `<optgroup label="${esc(g.name)}">${g.fonts.map((f) => `<option>${esc(f)}</option>`).join('')}</optgroup>`).join('');
     const presetCtrls = host.presets;
     const presetHeadHtml = presetCtrls
@@ -199,6 +203,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       }
     };
     const pickKind = (kind: NewmanChoice['kind']) => {
+      // (chosen on a picture, which isn't a field or button an outside click knows of; so are the conformers)
+      if (kind !== choice.kind) markDialogChanged(d);
       choice.kind = kind;
       for (const v of views) v.setAttribute('aria-checked', String(v.dataset.kind === kind));
     };
@@ -216,7 +222,9 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       });
     };
     const pick = (i: number) => {
+      const was = choice.index;
       choice.index = Math.max(0, Math.min(confs.length - 1, i));
+      if (choice.index !== was) markDialogChanged(d);
       fillList();
       body.rows[choice.index]?.scrollIntoView({ block: 'nearest' });
       paint();
@@ -297,7 +305,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     if (choice.text.font && ![...fontSel.options].some((o) => o.value === choice.text.font)) fontSel.add(new Option(choice.text.font, choice.text.font));
     fontSel.value = choice.text.font ?? '';
     fontSel.addEventListener('change', () => { if (fontSel.value) choice.text.font = fontSel.value; else delete choice.text.font; paint(); });
-    bindNumericStep(sizeBox, 0.5, 4, 72);
+    keepInRange(sizeBox, 4, 72, 'pt', 0.5);
     setAutoNumber(sizeBox, host.autoTextSize);
     sizeBox.value = choice.text.size !== undefined ? String(choice.text.size) : '';
     sizeBox.addEventListener('input', () => { const v = Number(sizeBox.value); if (sizeBox.value !== '' && isFinite(v) && v >= 4 && v <= 72) choice.text.size = v; else delete choice.text.size; paint(); });

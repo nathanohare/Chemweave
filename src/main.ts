@@ -219,7 +219,7 @@ import { effectPatch, effectsMenu, showStyleGallery, styleColours, stylePatch } 
 import { CommandSearch, uniqueCommands, type CommandItem } from './ui/command-search';
 import { fillTemplate, templateSize } from './design/templates';
 import { applyDiagramStructures, putDiagram, readDiagramStructures, renderDiagramDoc, type DiagramData } from './design/diagrams';
-import type { EnergyData } from './design/energy';
+import { energyAutoLook, type EnergyData } from './design/energy';
 import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './design/plates';
 import { fitWidth, fromMolecule, moNameToEdit, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
@@ -2078,6 +2078,7 @@ function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.st
 
 /** The Energy Diagram window's Structure column: drawn in the drawing area, pasted, or from a name, in the drawing style `style` gives (the drawing's, or a Document's own). */
 const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
+  auto: () => energyAutoLook(style()),
   edit: (contents, title) => new Promise((resolve) => editCellStructure(contents, title, (c) => resolve(c), style())),
   async paste() {
     const win = topModalWindow();

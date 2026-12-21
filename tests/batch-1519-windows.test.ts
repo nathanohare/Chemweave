@@ -12,7 +12,13 @@ import { Doc } from '../src/model';
 import { arrowGaps, autoArrowGap } from '../src/chem/mechanism';
 import { plainMeasure } from '../src/chem/reaction';
 import type { QmAtom } from '../src/chem/qm-output';
-import { energyZero, geomBestRotation, geomSpec, putEnergy, type EnergyData, type EnergyPath } from '../src/design/energy';
+import { defaultMaster } from '../src/deck/deck';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { soundContents } from '../src/io/clip-check';
+import { readPptx } from '../src/io/pptx-read';
+import { writePptx, type DeckData } from '../src/io/pptx-write';
+import { energyAutoLook, energyZero, geomBestRotation, geomSpec, putEnergy, type EnergyData, type EnergyPath } from '../src/design/energy';
 import { DEFAULT_NEWMAN_PREFS } from '../src/design/newman-prefs';
 import { newPlate, type PlateData } from '../src/design/plates';
 import { moCounts, moSides, setSides } from '../src/design/mo';
@@ -29,6 +35,7 @@ import { askNewman, type NewmanChoice, type NewmanHost } from '../src/ui/newman-
 import { newmanSettings } from '../src/ui/newman-settings';
 import { dialogChanged, watchOutsideClick } from '../src/ui/outside-click';
 import { editDrawingStyle } from '../src/ui/style-dialog';
+import { StylePanel } from '../src/ui/style-panel';
 
 beforeAll(() => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
@@ -102,6 +109,30 @@ describe('Energy Diagram window: keyboard on the plot', () => {
     expect(document.activeElement).toBe(handle(d, 1));
     press(document.activeElement!, 'ArrowDown');
     expect(typedEnergy(d, 1)).toBe('10.5');
+  });
+
+  it('keeps the focus on the + at the end, which adds one species after another', async () => {
+    void askEnergy(three(), { w: 300, h: 180 }, () => {});
+    await tick();
+    const d = dialog('energy-dialog');
+    const end = () => d.querySelector<SVGGElement>('[data-gap-append="1"]')!;
+    end().focus();
+    press(document.activeElement!, 'Enter');
+    await tick(200);
+    expect(document.activeElement).toBe(end());
+    press(document.activeElement!, 'Enter');
+    expect(d.querySelectorAll('.energy-table tbody tr')).toHaveLength(5);
+  });
+
+  it('counts a span added between two levels as a change', async () => {
+    void askEnergy(three(), { w: 300, h: 180 });
+    await tick();
+    const d = dialog('energy-dialog');
+    d.querySelector<HTMLButtonElement>('[data-act=span-mode]')!.click();
+    press(handle(d, 0), 'Enter');
+    expect(dialogChanged(d)).toBe(false);
+    press(handle(d, 2), 'Enter');
+    expect(dialogChanged(d)).toBe(true);
   });
 
   it('keeps the focus on a level picked with Enter and on a span moved by its arrow keys', async () => {
@@ -217,6 +248,46 @@ describe('Energy Diagram window: what energies from files are measured from', ()
     expect(energies(shape().energy!)).toEqual([20, -5]);
     const out = await edit(shape().energy!, (d) => { pick(d, 'quantity', 'ΔH'); });
     expect(energies(out)).toEqual([25, -10]);
+  });
+});
+
+describe('what energies from files are measured from, in a file, on a slide and on the clipboard', () => {
+  /** A drawing with the diagram whose first species was deleted, and `zero` as given. */
+  const drawing = (zero: unknown) => {
+    const doc = new Doc(), data = energy(fromFiles().slice(1));
+    if (zero !== undefined) data.paths[0].zero = zero as EnergyPath['zero'];
+    doc.edit('Energy Diagram', () => { putEnergy(doc, plainMeasure(doc), data, { x: 100, y: 100 }); });
+    return doc;
+  };
+  const pathOf = (doc: Doc) => [...doc.shapes.values()].find((s) => s.energy)!.energy!.paths[0];
+  const viaFile = (doc: Doc) => { return pathOf(readCdxml(writeCdxml(doc)).doc); };
+  const viaSlide = async (doc: Doc) => {
+    const deck = { size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] } as DeckData;
+    const back = readPptx(await writePptx(deck, { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } }));
+    return back.slides[0].contents.shapes.find((s) => s.energy)!.energy!.paths[0];
+  };
+  const viaClipboard = (doc: Doc) => soundContents(JSON.parse(JSON.stringify(doc.contents())))!.shapes.find((s) => s.energy)!.energy!.paths[0];
+  const ways = [['a file', viaFile], ['a slide', viaSlide], ['the clipboard', viaClipboard]] as const;
+
+  it.each(ways)('comes back from %s', async (_name, via) => {
+    const zero = { G: -100, H: -99.9, E: -100.5 };
+    expect((await via(drawing(zero))).zero).toEqual(zero);
+    expect((await via(drawing(undefined)))).not.toHaveProperty('zero');
+  });
+
+  it.each(ways)('is read from %s only where it is energies, and the diagram is kept', async (_name, via) => {
+    for (const bad of [{ G: 1e306 }, { G: true }, { G: '5' }, { G: null }, { X: 3 }, [1, 2], 'x', 7, null, {}]) {
+      const p = await via(drawing(bad));
+      expect(p, JSON.stringify(bad)).not.toHaveProperty('zero');
+      expect(p.points.map((q) => q.g)).toEqual([20, -5]);
+    }
+    expect((await via(drawing({ G: -100, H: 'x', X: 3 }))).zero).toEqual({ G: -100 });
+  });
+
+  it('is worked out from the numbers when the one kept is none', async () => {
+    for (const bad of [{ G: 1e306 }, { G: true }, { G: '5' }, { X: 3 }, [1, 2]]) {
+      expect(energyZero({ points: fromFiles().slice(1), zero: bad as never }, 'ΔG', 'kcal/mol')!.G).toBeCloseTo(-100, 5);
+    }
   });
 });
 
@@ -374,6 +445,33 @@ describe('Newman Projection window', () => {
   });
 });
 
+describe('Newman Projection window: choices by keyboard', () => {
+  const conf = (dihedral: number, index: number) => ({ view: { dihedral }, energy: index, index });
+  const open = async () => {
+    void askNewman(newmanStart(), newmanHost({ list: async () => [conf(60, 0), conf(180, 1)] }), false);
+    for (let i = 0; i < 4; i++) await tick();
+    const d = dialog('newman-dialog');
+    expect(dialogChanged(d)).toBe(false);
+    return d;
+  };
+  const view = (d: Element, kind: string) => d.querySelector(`.np-view[data-kind=${kind}]`)!;
+
+  it('count as a change: Newman or Sawhorse', async () => {
+    const d = await open();
+    press(view(d, 'newman'), ' ');
+    expect(dialogChanged(d)).toBe(false);     // (the one already chosen)
+    press(view(d, 'sawhorse'), ' ');
+    expect(dialogChanged(d)).toBe(true);
+  });
+
+  it('count as a change: the conformer', async () => {
+    const d = await open();
+    press(view(d, 'newman'), 'ArrowDown');
+    expect(d.querySelectorAll('.np-list tbody tr')[1].className).toBe('on');
+    expect(dialogChanged(d)).toBe(true);
+  });
+});
+
 // ---- Automatic numbers and their steps --------------------------------------------------------
 
 const step = (input: HTMLInputElement, name: 'Increase' | 'Decrease') => input.parentElement!.querySelector<HTMLButtonElement>(`button[aria-label^="${name}"]`)!.click();
@@ -402,6 +500,77 @@ describe('stepping a box whose blank means Automatic', () => {
     const size = dialog('newman-dialog').querySelector<HTMLInputElement>('input[name=size]')!;
     press(size, 'ArrowUp');
     expect(size.value).toBe('8.5');
+  });
+
+  it('never leaves a size that stops Insert: the Newman Projection window', () => {
+    // (automatic sizes are given to 0.1 pt, so most are not on the box's 0.5 steps)
+    for (let auto = 5; auto <= 74; auto = Math.round((auto + 0.1) * 10) / 10) {
+      for (const [key, shiftKey] of [['ArrowUp', false], ['ArrowDown', false], ['ArrowUp', true], ['ArrowDown', true]] as const) {
+        void askNewman(newmanStart(), newmanHost({ autoTextSize: auto }), false);
+        const d = dialog('newman-dialog'), size = d.querySelector<HTMLInputElement>('input[name=size]')!;
+        press(size, key, { shiftKey });
+        const form = d.querySelector('form')!;
+        expect(form.noValidate || form.checkValidity(), `${auto} ${key}`).toBe(true);
+        expect(Number(size.value)).toBeGreaterThanOrEqual(4);
+        expect(Number(size.value)).toBeLessThanOrEqual(72);
+        d.remove();
+      }
+    }
+  }, 60000);
+
+  it('lets a projection whose size is between the box\'s steps be drawn again: the Newman Projection window', () => {
+    void askNewman({ ...newmanStart(), text: { auto: true, size: 5.3 } } as NewmanChoice, newmanHost(), true);
+    const form = dialog('newman-dialog').querySelector('form')!;
+    expect(form.querySelector<HTMLInputElement>('input[name=size]')!.value).toBe('5.3');
+    expect(form.noValidate || form.checkValidity()).toBe(true);
+    // (a size typed past the ends is brought to the nearest, not dropped without a word)
+    void askNewman(newmanStart(), newmanHost(), false);
+    const size = dialog('newman-dialog').querySelector<HTMLInputElement>('input[name=size]')!;
+    size.value = '100';
+    fire(size);
+    fire(size, 'change');
+    expect(size.value).toBe('72');
+  });
+
+  it('goes from the size in use: Text Size of a Newman projection in the pane', () => {
+    const doc = new Doc();
+    doc.style.captionSize = 10;
+    let id = 0;
+    doc.edit('x', () => { id = doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 50, y2: 50, frame: { atoms: [], captions: [], arrows: [], shapes: [], padX: 0, padY: 0, fit: true }, newman: { kind: 'newman', look: { text: { auto: true } } } } as never).id; });
+    const section = document.createElement('section'), body = document.createElement('div');
+    section.append(document.createElement('h2'));
+    document.body.append(section, body);
+    const p = new StylePanel(section, body, doc, () => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) }) as never, () => {});
+    const set: unknown[] = [];
+    p.newman = { look: (_id, patch) => set.push(patch), edit: () => {} };
+    p.refresh(true);
+    const size = body.querySelector<HTMLInputElement>('input[placeholder=Auto]')!;
+    press(size, 'ArrowUp');
+    // 2 pt under the captions' 10 pt, and a step of 0.5
+    expect(size.value).toBe('8.5');
+    expect(set).toEqual([{ text: { auto: true, size: 8.5 } }]);
+  });
+
+  it('goes from the size in use: text sizes and line widths of an energy diagram', async () => {
+    const style = { ...new Doc().style, captionSize: 10, lineWidth: 0.6 };
+    void askEnergy(three(), { w: 300, h: 180 }, undefined, undefined, { auto: () => energyAutoLook(style) } as never);
+    await tick();
+    const d = dialog('energy-dialog');
+    // (a level is a bold line, drawn 2.5 times as wide as the others)
+    for (const [name, up] of [['labelSize', '10.5'], ['valueSize', '10.5'], ['axisSize', '10.5'], ['levelWidth', '1.6'], ['joinWidth', '0.7'], ['axisWidth', '0.7'], ['borderWidth', '0.7']]) {
+      const box = d.querySelector<HTMLInputElement>(`input[name=f-${name}]`)!;
+      expect(box.value).toBe('');
+      press(box, 'ArrowUp');
+      expect(box.value, name).toBe(up);
+    }
+  });
+
+  it('is not left to the browser\'s own arrows, which go from the smallest size', () => {
+    void askNewman(newmanStart(), newmanHost({ autoTextSize: 8 }), false);
+    const size = dialog('newman-dialog').querySelector<HTMLInputElement>('input[name=size]')!;
+    expect(size.matches('input[data-stepped]')).toBe(true);
+    // (hidden while the box is blank: the style sheet's rule for a stepped box showing its placeholder)
+    expect(appCss).toMatch(/input\[data-stepped\]:placeholder-shown::-webkit-inner-spin-button[^{]*\{[^}]*-webkit-appearance: none/);
   });
 
   it('goes from the gap in use: the mechanism arrow gaps in Settings', () => {

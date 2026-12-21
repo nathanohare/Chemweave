@@ -119,6 +119,42 @@ export function energyKind(quantity: string): 'G' | 'H' | 'E' {
   return /^ΔG/.test(quantity) ? 'G' : /^ΔH/.test(quantity) ? 'H' : 'E';
 }
 
+/** Whether a value read from a file or the clipboard is an energy: a number, within 10^15 either way, so the difference of two still scales a diagram. */
+export const soundEnergyValue = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e15;
+
+/** A set of file energies (EnergyPoint.ehs, EnergyPath.zero) with only its sound ones, by the kinds there are; undefined when none is. */
+export function soundEnergies(v: unknown): EnergyPoint['ehs'] {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: NonNullable<EnergyPoint['ehs']> = {};
+  for (const k of ['G', 'H', 'E'] as const) if (Object.hasOwn(v, k)) { const x = (v as Record<string, unknown>)[k]; if (soundEnergyValue(x)) out[k] = x; }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * An energy diagram's data, as a file, a slide or the clipboard has it, with what its pathways are measured
+ * from (EnergyPath.zero) made sound, or left out when it isn't: the diagram is kept and the zero worked out
+ * from its numbers. Anything else in it is for the reader's own checks.
+ */
+export function soundEnergyZeros<T>(energy: T): T {
+  const paths = (energy as { paths?: unknown } | null | undefined)?.paths;
+  if (!Array.isArray(paths) || !paths.some((p) => p && typeof p === 'object' && 'zero' in p)) return energy;
+  return {
+    ...energy,
+    paths: paths.map((p: unknown) => {
+      if (!p || typeof p !== 'object' || !('zero' in p)) return p;
+      const { zero, ...rest } = p, sound = soundEnergies(zero);
+      return sound ? { ...rest, zero: sound } : rest;
+    }),
+  };
+}
+
+/** What a diagram's own sizes and line widths are in a drawing style while they aren't set (EnergyLook, as drawEnergy draws them), for the window's blank boxes to be stepped from. */
+export function energyAutoLook(style: { captionSize: number; lineWidth: number }): Required<Pick<EnergyLook, 'labelSize' | 'valueSize' | 'axisSize' | 'levelWidth' | 'joinWidth' | 'axisWidth' | 'borderWidth'>> {
+  const { captionSize: text, lineWidth: line } = style;
+  // (a level is a bold line, drawn 2.5 times as wide)
+  return { labelSize: text, valueSize: text, axisSize: text, levelWidth: 2.5 * line, joinWidth: line, axisWidth: line, borderWidth: line };
+}
+
 /**
  * The file energies a pathway's numbers are measured from (EnergyPath.zero): the ones kept with it, else
  * worked out from its numbers. That is the first species read from a file while the others sit where it puts
@@ -126,7 +162,8 @@ export function energyKind(quantity: string): 'G' | 'H' | 'E' {
  * none left there, the energy the numbers themselves give. Undefined: nothing in it was read from a file.
  */
 export function energyZero(p: Pick<EnergyPath, 'points' | 'zero'>, quantity: string, unit: string): EnergyPath['zero'] {
-  if (p.zero && Object.values(p.zero).some((v) => isFinite(v))) return { ...p.zero };
+  const kept = soundEnergies(p.zero);
+  if (kept) return kept;
   const k = HARTREE[unit] ?? HARTREE['kcal/mol'];
   const read = p.points.filter((q) => q?.eh !== undefined);
   if (!read.length) return undefined;

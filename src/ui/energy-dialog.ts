@@ -3,9 +3,11 @@
 // reaction coordinate, click-two-states ΔG span brackets, a selected-state inspector bar, and a
 // collapsible Bulk Table drawer with multi-row TSV/CSV paste.
 
+import { bindNumericStep, setAutoNumber } from './num-range';
 import { dialogChanged, markDialogChanged } from './outside-click';
 import { FONT_GROUPS } from '../fonts';
 import {
+  type energyAutoLook,
   bracketText,
   energyKind,
   energyLevelAt,
@@ -78,6 +80,8 @@ export interface EnergyStructureHooks {
   fromText(text: string): Promise<Contents | { error: string }>;
   /** Paint a small picture of it. */
   thumb(contents: Contents, canvas: HTMLCanvasElement): void;
+  /** The sizes and line widths of a diagram that sets none of its own. */
+  auto?(): ReturnType<typeof energyAutoLook>;
 }
 
 export { energyKind };
@@ -1357,6 +1361,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       for (const f of g.fonts) if (f !== 'Symbol') og.append(new Option(f, f));
       fontSel.append(og);
     }
+    // (a blank box is stepped from the drawing style's own size or width, not from 0)
+    const autoLook = structure?.auto?.();
+    for (const [k, step] of [['labelSize', 0.5], ['valueSize', 0.5], ['axisSize', 0.5], ['levelWidth', 0.1], ['joinWidth', 0.1], ['axisWidth', 0.1], ['borderWidth', 0.1]] as const) {
+      const box = $<HTMLInputElement>(`[name=f-${k}]`);
+      bindNumericStep(box, step, 0, 500);
+      setAutoNumber(box, autoLook?.[k]);
+    }
     const fillLook = (lk: EnergyLook) => {
       const f = (n: string) => $<HTMLInputElement>(`[name=f-${n}]`);
       if (lk.font && ![...fontSel.options].some((o) => o.value === lk.font)) fontSel.append(new Option(lk.font, lk.font));
@@ -1642,6 +1653,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const at = document.activeElement;
       if (!at || !svgOverlay.contains(at)) return null;
       const names = ['data-hit-path', 'data-hit-col', 'data-span-kind', 'data-gap-after', 'data-gap-append'];
+      // (the + at the end is the only one of its kind, and after another species once it is used)
+      if (at.getAttribute('data-gap-append') === '1') return '[data-gap-append="1"]';
       return names.filter((n) => at.hasAttribute(n)).map((n) => `[${n}="${at.getAttribute(n)}"]`).join('') || null;
     };
 
@@ -1861,6 +1874,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         } else {
           if (!brackets.some((b) => b.path === lastJ && b.from === spanFrom && b.to === hitCol)) {
             brackets.push({ path: lastJ, from: spanFrom, to: hitCol });
+            // (picked on the drawing, which an outside click knows nothing of)
+            markDialogChanged(d);
           }
           activeCol = hitCol;
           lastName = { i: hitCol, j: lastJ };
