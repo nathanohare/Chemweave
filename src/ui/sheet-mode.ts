@@ -2725,7 +2725,10 @@ export class SheetMode {
     }
     if (!block) { this.host.flash(got.picture ? 'Pictures can\'t go in a cell yet: paste structures, or text from Excel.' : 'There is nothing to paste.'); return; }
     // a block pasted on a larger selection that holds it a whole number of times is repeated (as in Excel)
-    const selRows = R.r2 - R.r1 + 1, selCols = R.c2 - R.c1 + 1;
+    // (one merged block selected is one cell: several copied cells go in once, from its top left cell; a single one below)
+    const merge = block.rows * block.cols > 1 ? s.mergeAt(R.r1, R.c1) : null;
+    const oneCell = !!merge && merge.r1 === R.r1 && merge.c1 === R.c1 && merge.r2 === R.r2 && merge.c2 === R.c2;
+    const selRows = oneCell ? 1 : R.r2 - R.r1 + 1, selCols = oneCell ? 1 : R.c2 - R.c1 + 1;
     const timesR = selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
     const timesC = selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
     // (as many cells as a copy takes at most, a block alone or repeated: more would keep the sheet busy for minutes)
@@ -2756,7 +2759,14 @@ export class SheetMode {
         cut.sheet.moveTo(cut.range, sh, { row: top, col: left });
         return;
       }
-      for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, what);
+      // (one cell pasted over merged blocks fills each block's top left cell: the hidden cells under it take
+      // only the look, for the block's edges, so no value sits there unseen)
+      const merges = b.rows === 1 && b.cols === 1 && timesR * timesC > 1 ? sh.merges.filter((x) => x.r1 <= target.r2 && x.r2 >= target.r1 && x.c1 <= target.c2 && x.c2 >= target.c1) : [];
+      const under = (r: number, c: number) => merges.some((x) => inRange(x, r, c) && (x.r1 !== r || x.c1 !== c));
+      for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) {
+        const hidden = merges.length > 0 && under(top + i, left + j);
+        if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what);
+      }
     }, R, false, () => target)) return;
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => sh.clear(cutClip.range, 'all'))) {

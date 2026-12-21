@@ -3466,7 +3466,8 @@ export class SheetView {
     if (this.editing) return;
     // a cell's link: Ctrl+click follows it (or a plain click, if Edit > Typing and Spelling says so)
     if (h.where === 'cell' && !e.shiftKey && !e.altKey) {
-      const link = this.linkOf(h.r, h.c);
+      const at = this.cellOf(h.r, h.c);
+      const link = this.linkOf(at.r, at.c);
       if (link && (e.ctrlKey || e.metaKey || !typingPrefs.linkCtrlClick)) {
         this.selectCell(h.r, h.c);
         void followLink(link);
@@ -3494,6 +3495,12 @@ export class SheetView {
       this.select(m ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c }, { r: m?.r1 ?? h.r, c: m?.c1 ?? h.c }, undefined, false, [...(sel.more ?? []), sel.range]);
     } else this.selectCell(h.r, h.c);
     this.drag = { kind: 'select', pointer: e.pointerId };
+  }
+
+  /** The cell that holds what shows at a place: a merged block's is its top left one. */
+  private cellOf(r: number, c: number): Cursor {
+    const m = this.sheet!.mergeAt(r, c);
+    return m ? { r: m.r1, c: m.c1 } : { r, c };
   }
 
   /** How many rows (columns) of the standard size fit in the window. */
@@ -3543,18 +3550,20 @@ export class SheetView {
       const border = this.borderAt(x, y);
       const h = this.hit(x, y);
       const bar = this.splitBarAt(x, y);
-      this.setHovered(h.where === 'cell' && this.sheet?.noteAt(h.r, h.c) ? { r: h.r, c: h.c } : null);
+      const at = this.cellOf(h.r, h.c);
+      const noted = h.where === 'cell' && !!this.sheet?.noteAt(at.r, at.c);
+      this.setHovered(noted ? at : null);
       this.scroller.style.cursor = bar ? (bar === 'row' ? 'row-resize' : 'col-resize') : border ? (border.kind === 'col' ? 'col-resize' : 'row-resize')
         : this.filterButtonAt(x, y) !== null ? 'pointer'
           : !this.editing && h.where === 'cell' && this.onFillHandle(x, y) ? 'crosshair'
             : h.where === 'col' ? 's-resize' : h.where === 'row' ? 'e-resize'
               // a structure: a hand, since a double-click opens it for drawing
               : h.where === 'cell' && this.painter ? BRUSH
-                : h.where === 'cell' && this.sheet?.cell(h.r, h.c)?.structure ? 'pointer' : 'cell';
+                : h.where === 'cell' && this.sheet?.cell(at.r, at.c)?.structure ? 'pointer' : 'cell';
       const overDrop = this.overDrop(x, y);
       if (overDrop) this.scroller.style.cursor = 'pointer';
       // a note's card says what a tip would (and the drop-down's button what it is)
-      const tip = overDrop ? 'Choose from the list (Alt+Down)' : h.where === 'cell' && !this.sheet?.noteAt(h.r, h.c) ? this.tipFor(h.r, h.c) : '';
+      const tip = overDrop ? 'Choose from the list (Alt+Down)' : h.where === 'cell' && !noted ? this.tipFor(at.r, at.c) : '';
       if (tip !== this.hoverTip) { this.hoverTip = tip; this.scroller.title = tip; }
       return;
     }
