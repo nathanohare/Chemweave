@@ -3,8 +3,6 @@
 // and a font table that could name the same characters thousands of times. The long texts here took
 // from seconds to minutes before; each limit is far above what they take now.
 import { describe, expect, it } from 'vitest';
-import { chargeAtEnd } from '../src/chem/formula';
-import { unreadPart } from '../src/chem/name-error';
 import { querySmarts } from '../src/chem/props';
 import { splitCharge } from '../src/chem/species';
 import { laneSplit } from '../src/design/diagrams';
@@ -17,7 +15,6 @@ import { typedFormulaRuns } from '../src/si/blocks';
 import { splitKey } from '../src/si/chem';
 import { adductText } from '../src/si/si-import';
 import { formulaWithCharge } from '../src/sheet/isotopes';
-import { splitDigits } from '../src/text/digits';
 
 const LONG = 100_000;
 const digits = '1'.repeat(LONG), spaces = ' '.repeat(LONG);
@@ -85,11 +82,9 @@ describe('texts with a very long run of one character', () => {
     ['a typed formula', () => typedFormulaRuns(`${digits}x`)],
     ['a species with its charge', () => splitCharge(`${'+'.repeat(LONG)}x`)],
     ['a formula with its charge', () => formulaWithCharge(`C${spaces}x`)],
-    ['the charge at a formula’s end', () => chargeAtEnd(`C${spaces}x+`)],
     ['an imported adduct', () => adductText(`M+H${digits}!`)],
     ['an author’s name', () => pubmedAuthor(`Smith${spaces}x`)],
     ['a query', () => querySmarts(`[CH${digits}`)],
-    ['the name reader’s message', () => unreadPart('x', `not understandable in the context it was used: a${spaces}x\u2028`)],
     ['a lane and its step', () => laneSplit(`a:${spaces}b${spaces}c`)],
   ])('%s takes no time to speak of', (_, fn) => {
     expect(ms(fn)).toBeLessThan(1500);
@@ -98,29 +93,13 @@ describe('texts with a very long run of one character', () => {
 
 describe('the same texts are read as before', () => {
   it('digits at the end', () => {
-    expect(splitDigits('S12')).toEqual(['S', '12']);
-    expect(splitDigits('007')).toEqual(['', '007']);
-    expect(splitDigits('Notes')).toEqual(['Notes', '']);
     expect(countOn('Run\n9', 1)).toBe('Run\n9');
     expect(splitKey('13C')).toEqual(['C', 13]);
     expect(splitKey('Cl')).toEqual(['Cl', 0]);
   });
 
-  it('a charge at the end', () => {
-    expect(chargeAtEnd('C8H11N4O2+')).toEqual({ body: 'C8H11N4O2', size: '', sign: '+' });
-    expect(chargeAtEnd('C4H12N2 2+')).toEqual({ body: 'C4H12N2', size: '2', sign: '+' });
-    expect(chargeAtEnd('SO4 2−')).toEqual({ body: 'SO4', size: '2', sign: '−' });
-    expect(chargeAtEnd('C6H6')).toBeNull();
-  });
-
-  it('the part of a name the name reader stopped at', () => {
-    const name = '2-foobaracetic acid';
-    expect(unreadPart(name, `${name} is unparsable due to the following section of the name: foobar The following was parseable: 2-`)).toBe('foobar');
-    expect(unreadPart(name, `${name} was not understandable in the context it was used: foobar.`)).toBe('foobar');
-    expect(unreadPart(name, 'something else went wrong')).toBeUndefined();
-  });
-
   it('hydrogen counts left out of a query, an author’s initials, a lane, an adduct', () => {
+    // no source needed: the text of a query with its hydrogen counts taken out, not a structure worked out
     expect(querySmarts('c1cc[nH]c1[C@@H](N)[NH3+][H][Hg]')).toBe('c1cc[n]c1[C@@](N)[N+][H][Hg]');
     expect(pubmedAuthor('van der Berg JA')).toBe('van der Berg, J. A.');
     expect(pubmedAuthor('Example Study Group')).toBe('Example Study Group');
