@@ -157,3 +157,27 @@ describe('1506 ▸ data labels of negative columns and bars', () => {
     expect(word(words, '-13').base).toBeLessThan(bars[1].y2);
   });
 });
+
+describe('1506 ▸ treemap totals', () => {
+  it('are written only in boxes they fit', () => {
+    // (one row of boxes the whole height: a wide one, then narrow ones)
+    const { words } = drawn('treemap', [{ ys: [900000, 123456.789, 111111.125] }], ['Water', 'THF', 'DMF'], { w: 200, h: 180 });
+    word(words, '900000');
+    word(words, 'THF');
+    expect(words.some((w) => w.t.startsWith('123456') || w.t.startsWith('111111'))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- Excel files
+
+const plain: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
+type Files = Record<string, Uint8Array>;
+const saved = async (wb: Workbook): Promise<Files> => ({ ...unzipSync(await writeXlsx(wb, plain)) });
+const reopen = (f: Files) => readXlsx(zipSync(f));
+/** Change a part of a file; the change must find something to change. */
+const edit = (f: Files, name: string, fn: (t: string) => string) => {
+  const was = strFromU8(f[name]), now = fn(was);
+  expect(now, `${name} was not changed`).not.toBe(was);
+  f[name] = strToU8(now);
+};
+const put = (s: Sheet, rows: string[][]) => rows.forEach((row, r) => row.forEach((x, c) => { if (x) s.setInput(r, c, x); }));
