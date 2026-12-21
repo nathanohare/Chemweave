@@ -1150,8 +1150,24 @@ export interface EnergyPreviewTransform {
 
 const previewBoxCache = new Map<string, Rect>();
 
+/** A short number for what a species' structure looks like (its atoms, labels, text and places), so two of the same size are told apart. */
+function structureMark(q: EnergyPoint): number {
+  let h = 7;
+  const say = (...xs: unknown[]) => { for (const c of JSON.stringify(xs)) h = (h * 31 + c.charCodeAt(0)) | 0; };
+  for (const a of q.geom ?? []) say(a.el, a.x, a.y, a.z);
+  if (q.view) say(q.view);
+  if (q.flat) say(q.flat);
+  if (q.drawn) {
+    for (const a of q.drawn.atoms) say(a.x, a.y, a.z, a.label, a.s, a.charge);
+    for (const c of q.drawn.captions) say(c.x, c.y, c.wrap, c.runs.map((r) => [r.text, r.size]));
+    for (const r of q.drawn.arrows) say(r.tail, r.head, r.sweep);
+    for (const s of q.drawn.shapes) say(s.x1, s.y1, s.x2, s.y2);
+  }
+  return h;
+}
+
 function previewBoxKey(d: EnergyData, L: number): string {
-  const pts = d.paths.map((p) => `${p.name}|${p.color}|${p.dash ?? ''}:${p.points.map((q) => `${q.label}=${q.g ?? ''}:${q.geom?.length ?? 0}:${q.drawn?.atoms.length ?? 0}`).join(',')}`).join(';');
+  const pts = d.paths.map((p) => `${p.name}|${p.color}|${p.dash ?? ''}:${p.points.map((q) => `${q.label}=${q.g ?? ''}:${structureMark(q)}`).join(',')}`).join(';');
   const br = (d.brackets ?? []).map((b) => `${b.path}:${b.from}-${b.to}`).join(',');
   const xs = (d.xs ?? []).join(',');
   const lk = d.look ? JSON.stringify(d.look) : '';

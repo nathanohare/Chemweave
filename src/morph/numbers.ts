@@ -131,7 +131,14 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
         return [u, v, w] as [number, number, number];
       });
     }
-    if (b.slides?.length) m.slides = b.slides.map(([x, t]) => [bond(x, 'slide'), bond(t, 'slide')]);
+    if (b.slides?.length) {
+      m.slides = b.slides.map(([x, t]) => {
+        const from = bond(x, 'slide'), to = bond(t, 'slide');
+        // (a bond slid onto itself, its atoms named either way round, moves nothing: the step would leave it out without a word)
+        if (from.every((id) => to.includes(id))) throw new MappingFileError(`${where} slides bond ${x} onto itself.`);
+        return [from, to];
+      });
+    }
     return m;
   });
 }

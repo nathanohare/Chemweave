@@ -11,6 +11,8 @@ import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
+import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { arrowMid, sweepThrough } from '../objects';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
@@ -116,7 +118,10 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const smartArrows = new Set<number>();
   for (const sh of doc.shapes.values()) if (sh.smart && sh.frame) for (const id of sh.frame.arrows) smartArrows.add(id);
   for (const r of doc.arrows.values()) if (r.step) for (const ref of [...r.step.reactants, ...r.step.products, ...r.step.above, ...r.step.below, ...(r.step.plusses ?? []), ...(r.step.inside ?? [])]) species.add(ref);
+  // (nor is one hidden in the Selection Pane or with its figure: it stays as it is, as Clean Up Reaction leaves it)
+  const unseen = figureHeld(doc).hidden.arrows;
   for (const r of doc.arrows.values()) {
+    if (isHidden(r) || unseen.has(r.id)) continue;
     // (an arrow of a chart drawn in a frame, an energy or MO diagram's axis, is not a step)
     if (!(all || scope.arrows.has(r.id)) || !isStepArrow(doc, r)) continue;
     // roles kept with the arrow (by hand, by an earlier arrangement or tidy, or from the file) stay,

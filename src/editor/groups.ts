@@ -140,12 +140,14 @@ export function freshGroups(doc: Doc, added: Selection): void {
   const usedOrbs: number[] = [];
   for (const s of doc.shapes.values()) if (!added.shapes.has(s.id) && s.orb?.id !== undefined) usedOrbs.push(s.orb.id);
   const nextOrb = orbitalIdSource(usedOrbs);
-  const orbs = new Map<number, number>();
+  // (by the group each is in too: two groups drawn apart can use the same number for different orbitals)
+  const orbs = new Map<string, number>();
   for (const id of added.shapes) {
-    const o = doc.shapes.get(id)?.orb;
-    if (o?.id === undefined) continue;
-    let n = orbs.get(o.id);
-    if (n === undefined) orbs.set(o.id, (n = nextOrb()));
+    const s = doc.shapes.get(id), o = s?.orb;
+    if (!s || o?.id === undefined) continue;
+    const key = `${s.grp ?? ''}|${o.id}`;
+    let n = orbs.get(key);
+    if (n === undefined) orbs.set(key, (n = nextOrb()));
     doc.updateShape(id, { orb: { ...o, id: n } });
   }
   // pasted bracket pairs too, so a copy's halves pair with each other and not with the original's
