@@ -301,7 +301,8 @@ describe('fields in a heading, in the table of contents', () => {
     const xml = strFromU8(unzipSync(bytes)['word/document.xml']).replace(/<[^>]*>/g, '');
     for (const n of NAMES) expect(xml).toContain(n);
     const rtf = await writeRtf(t, { async picture() { return { png: new Uint8Array(), w: 1, h: 1 }; } } as never);
-    expect(new TextDecoder().decode(rtf as never)).toContain(NAMES[1]);
+    // (an RTF file has the text with its changes accepted, so without the compound marked deleted)
+    expect(new TextDecoder().decode(rtf as never)).toContain('Reduction of 1a to 2, Table S1\\tab');
   });
 });
 
