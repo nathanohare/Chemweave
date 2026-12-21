@@ -26,7 +26,8 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
-import { PT_PER_CM, borderDragRange, borderInsideSpan } from '../si/table-format';
+import { PT_PER_CM, borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
+import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
 import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
@@ -193,7 +194,7 @@ export class SiPreview {
    * the columns' edges and where the border may go (document points), how far from the border it
    * was grabbed, where the press was, whether it has moved enough to be a drag, and its line on screen.
    */
-  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
+  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; centered: boolean; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
 
   /**
    * Called a little after the person stops scrolling the preview (the wheel, the scrollbar, keys,
@@ -1047,11 +1048,14 @@ export class SiPreview {
     const page = this.file!.layout().pages[b.page];
     const textW = page ? page.w - page.setup.left - page.setup.right : b.xs[n];
     // (an inside border between its two columns; the right edge no wider than the text, unless the table already is)
-    const { lo, hi } = borderDragRange(b.xs, b.k, b.left, textW, MIN);
+    // (centered on the page, as SI tables are unless their alignment was changed)
+    const line = this.file!.layout().text.lines.find((l) => l.pieces.some((g) => g.obj === b.obj));
+    const centered = !!line && paraStyleAt(this.file!.t, line.para).align === 'center';
+    const { lo, hi } = borderDragRange(b.xs, b.k, b.left, textW, MIN, centered);
     // (Escape, in the preview's keys, puts it back)
     this.ta.focus({ preventScroll: true });
     const at = b.left + b.xs[b.k];
-    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
+    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, centered, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
     this.view.scroller.setPointerCapture(e.pointerId);
   }
 
@@ -1080,7 +1084,7 @@ export class SiPreview {
     d.guide!.style.left = `${Math.round(x)}px`;
     d.guide!.style.top = `${sc.top - host.top}px`;
     d.guide!.style.height = `${sc.height}px`;
-    const w = d.x - d.left - d.xs[d.k - 1];
+    const w = d.xs[d.k] - d.xs[d.k - 1] + borderWidthChange(d.x - d.left - d.xs[d.k], d.k, d.xs.length - 1, d.centered);
     d.tip!.textContent = `${(w / PT_PER_CM).toFixed(2)} cm`;
     d.tip!.style.left = `${Math.round(x + 6)}px`;
     d.tip!.style.top = `${Math.round(e.clientY - host.top - 24)}px`;
@@ -1093,7 +1097,7 @@ export class SiPreview {
     this.colDrag = null;
     d.guide?.remove();
     d.tip?.remove();
-    const moved = d.x - (d.left + d.xs[d.k]);
+    const moved = borderWidthChange(d.x - (d.left + d.xs[d.k]), d.k, d.xs.length - 1, d.centered);
     if (!keep || !d.started || Math.abs(moved) < 0.01) return;
     const widths = d.xs.slice(1).map((x, i) => x - d.xs[i]);
     widths[d.k - 1] += moved;

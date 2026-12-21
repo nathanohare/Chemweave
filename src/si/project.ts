@@ -204,6 +204,8 @@ const storeSpare = (holder: Json, spare: FieldEntry[] | undefined): void => {
   if (spare.length) holder.spare_fields = cloneJson(spare); else delete holder.spare_fields;
 };
 /** Every compound of a Data section in order (those of its scheme pages too): IDs follow this order. */
+/** An X-ray structure printed right under its compound, so not in the tree of sections. */
+export const isAnchored = (s: SiSection): boolean => s.type === 'xray' && !!s.data.anchored;
 export const compoundsOf = (s: SiSection): SiCompound[] => s.items.flatMap((i) => (i.kind === 'scheme' ? i.children : [i]));
 
 const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
@@ -1048,14 +1050,21 @@ export class SiProject {
       const height = (x: SiSection): number => 1 + Math.max(0, ...x.children.map(height));
       if (this.depth(parent) + height(s) > MAX_SECTION_DEPTH) throw new SiProjectError(`Sections go at most ${MAX_SECTION_DEPTH} levels deep.`);
     }
-    const from = s.parentId ? this.section(s.parentId).children : this.top;
+    // (an X-ray structure printed under its compound becomes a section of its own in the tree)
+    const under = isAnchored(s) ? ([...this.anchored.keys()].find((id) => this.anchored.get(id)!.includes(s)) ?? '') : '';
+    const from = under ? (this.anchored.get(under) ?? []) : s.parentId ? this.section(s.parentId).children : this.top;
     const at = from.indexOf(s);
-    if (at < 0) throw new SiProjectError(`“${s.name}” can’t be moved from where it is (an X-ray structure under a compound is moved from its own page).`);
+    if (at < 0) throw new SiProjectError(`“${s.name}” can’t be moved from where it is.`);
+    if (under) {
+      s.data.anchored = false;
+      try { await this.saveSection(s); } catch (e) { s.data.anchored = true; throw e; }
+    }
     from.splice(at, 1);
     const to = parent ? parent.children : this.top;
     if (to === from && index > at) index--;
     to.splice(Math.max(0, Math.min(index, to.length)), 0, s);
     s.parentId = parent?.id ?? null;
+    if (under && !from.length) this.anchored.delete(under);
     await this.saveSettings();
   }
 

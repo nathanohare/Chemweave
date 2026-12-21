@@ -38,6 +38,8 @@ export interface SiTableHost extends SiPictureHost {
   /** The pen while Border Painter is on (a click on a cell's edge gives it the line), else null. */
   painter(): BorderLine | null;
   stopPainting(): void;
+  /** The table's label was typed and saved. */
+  labelChanged?(): void;
   /** A change to the table's file as one named step of Undo. */
   step(label: string, f: () => Promise<void>): Promise<void>;
   /** The caption the table keeps (object-captions.ts); without it, its caption is its line in the text (an older project's, not yet moved). */
@@ -286,7 +288,7 @@ export class SiTableEditor {
     const lab = el('label', 'si-part');
     this.labelBox.value = String(this.t!.label ?? '');
     this.labelBox.placeholder = this.autoLabel ? `${this.autoLabel} (automatic)` : 'Automatic';
-    this.labelBox.addEventListener('change', () => void this.change(() => { this.t!.label = this.labelBox.value.trim(); }, false));
+    this.labelBox.addEventListener('change', () => void this.change(() => { this.t!.label = this.labelBox.value.trim(); }, false).then(() => this.host.labelChanged?.()));
     lab.append('Label', this.labelBox);
     lab.title = 'The table’s label, typed over the automatic one (Table S1, S2…)';
     const row = el('div', 'si-objrow');

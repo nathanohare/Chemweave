@@ -66,7 +66,7 @@ import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
-import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
+import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
@@ -1434,6 +1434,8 @@ export class SiMode {
         if (follows) delete sec.data.orientation; else sec.data.orientation = on ? 'landscape' : 'portrait';
         try { await p.saveSection(sec); } catch (e) { if (before === undefined) delete sec.data.orientation; else sec.data.orientation = before; throw e; }
       }, false, undefined, undefined, on ? 'Landscape' : 'Portrait');
+      // (an open scheme page draws its scheme again at the new text width)
+      void this.schemePage?.drawPreview().catch(() => {});
     } else {
       const item = this.flowItem();
       const on = v === 'nextPage';
@@ -2304,7 +2306,8 @@ export class SiMode {
     const p = this.project!;
     const pick = this.pick;
     const there = pick.kind === 'compound' ? p.compounds.some((c) => c.id === pick.id)
-      : pick.kind === 'section' ? p.sections.some((s) => s.id === pick.id)
+      // (an X-ray structure printed under its compound has a page too, opened from the preview or a warning, though no row in the tree)
+      : pick.kind === 'section' ? p.sections.some((s) => s.id === pick.id) || [...p.anchored.values()].some((l) => l.some((s) => s.id === pick.id))
       : pick.kind === 'scheme' ? p.schemes.some((k) => k.id === pick.id)
       : pick.kind === 'spectra' ? p.compounds.some((c) => c.id === pick.id)
       : true;
@@ -2666,7 +2669,7 @@ export class SiMode {
 
   /** Every save on its way to a project's folder (the shown page's editors' own too) has landed. */
   pendingOf(p: SiProject): Promise<void> {
-    const mine: Promise<unknown>[] = p === this.project ? [...this.tables.map((t) => t.settled()), ...this.figures.map((f) => f.settled()), ...(this.front ? [this.front.settled()] : [])] : [];
+    const mine: Promise<unknown>[] = p === this.project ? [...this.tables.map((t) => t.settled()), ...this.figures.map((f) => f.settled()), ...(this.front ? [this.front.settled()] : []), ...(this.attachPage ? [this.attachPage.settled()] : [])] : [];
     return Promise.all([this.kept(p).queue, ...mine]).then(() => {}, () => {});
   }
 
@@ -2700,6 +2703,13 @@ export class SiMode {
       this.labelsRead = false;
       if (this.labelsAgain) { this.labelsAgain = false; void this.readLabels(); }
     }
+  }
+  /** A table's or figure's Label was saved: its heading, the numbers of the others, mentions of them and the project's warnings follow it. */
+  private labelTyped(p: SiProject): void {
+    this.kept(p).stale = true;
+    if (this.project !== p) return;
+    void this.readLabels();
+    this.projectChecksSoon(p);
   }
   /** The project the labels in objLabels are of, and the state of its files then ('' when it keeps no history to tell by). */
   private labelsFor: SiProject | null = null;
@@ -2976,6 +2986,8 @@ export class SiMode {
     this.headPaint = null;
     for (const t of this.tables) t.dispose();
     for (const f of this.figures) f.dispose();
+    // (their typing was saved by commitAll above)
+    for (const b of this.boxes) b.dispose();
     this.boxes = [];
     this.tables = [];
     this.figures = [];
@@ -3262,6 +3274,7 @@ export class SiMode {
     else if (s.type === 'file') {
       const page = new SiAttachmentPage({
         project: p, section: s, flash: (m, ms) => this.host.flash(m, ms), pickFiles: (l, x) => this.host.pickFiles(l, x),
+        change: (label, f) => this.change(p, label, f),
         pdfPages: (b) => import('../render/pdf-page').then((m) => m.pdfPages(b)),
         redraw: () => { this.shownKey = ''; this.refresh(); },
       });
@@ -3502,6 +3515,7 @@ export class SiMode {
       textWidth: () => this.tableTextWidth(s),
       painter: () => (this.tableUI.painting ? this.tableUI.pen : null),
       stopPainting: () => this.tableUI.setPainting(false),
+      labelChanged: () => this.labelTyped(p),
       step: (label, f) => this.change(p, label, f),
       pickCompound: async () => {
         const list = p.compounds.filter((c) => p.hasStructure(c));
@@ -3945,7 +3959,7 @@ export class SiMode {
     if (back.length) {
       const line = el('div', 'si-removed');
       const lab = el('span', 'si-removed-label', 'Removed:');
-      addInfo(lab, 'Fields taken off this compound’s page only: they aren’t printed, counted or warned about, and Apply Default Fields leaves them off. Click one to add it back with what was typed in it.');
+      addInfo(lab, 'Fields taken off this compound’s page only: they aren’t printed, counted or warned about, and Apply Section Fields leaves them off. Click one to add it back with what was typed in it.');
       line.append(lab);
       for (const d of back) {
         const b = el('button', 'si-chip si-chip-btn si-removed-btn');
@@ -5435,7 +5449,7 @@ export class SiMode {
         await p.addPrivateFile(c, f.name, bytes);
       }
     });
-    if (failed.length) this.host.flash(`Could not read ${failed.join(', ')}, so it was not added. Check that the file is on this computer (not online-only) and not open in another program, then add it again.`, 10000);
+    if (failed.length) this.host.flash(notAdded(failed), 10000);
   }
 
   /** Copy report files into the compound's hrms folder and list them; Found is filled from them when it is empty. */
@@ -5460,7 +5474,7 @@ export class SiMode {
         await p.addHrmsReport(c, f.name, bytes, async () => { await this.syncFound(c); });
       }
     });
-    if (failed.length) this.host.flash(`Could not read ${failed.join(', ')}, so it was not added. Check that the file is on this computer (not online-only) and not open in another program, then add it again.`, 10000);
+    if (failed.length) this.host.flash(notAdded(failed), 10000);
     const v = valuesOf(c).hrms as Json | undefined;
     if (v && foundIsFromReport(v)) this.host.flash(`Found m/z ${String(v.found)} filled from ${String((v[FOUND_FROM_KEY] as Json).file)}.`);
   }
@@ -6724,12 +6738,13 @@ export class SiMode {
     }
     if (pick.kind === 'section') {
       const sec = p.section(pick.id);
-      if (sec.type === 'xray' && sec.data.anchored) { this.host.flash('This X-ray structure is shown under its compound; move it from its page (Crystal Structure ▸ Under the Compound).'); return; }
+      // (an X-ray structure printed under its compound has no row in the tree: the top level is a move for it too)
+      const under = isAnchored(sec);
       const inside = new Set(p.subtree(sec).map((x) => x.id));
       const height = (x: SiSection): number => 1 + Math.max(0, ...x.children.map(height));
-      const options = [{ value: '', label: 'The top level' }, ...p.sections.filter((x) => x.type === 'text' && !inside.has(x.id) && x.id !== sec.parentId && p.depth(x) + height(sec) <= MAX_SECTION_DEPTH).map((x) => ({ value: x.id, label: `Inside “${x.name}”` }))].filter((o) => o.value || sec.parentId);
+      const options = [{ value: '', label: 'The top level' }, ...p.sections.filter((x) => x.type === 'text' && !inside.has(x.id) && x.id !== sec.parentId && p.depth(x) + height(sec) <= MAX_SECTION_DEPTH).map((x) => ({ value: x.id, label: `Inside “${x.name}”` }))].filter((o) => o.value || sec.parentId || under);
       if (!options.length) { this.host.flash('There is no Custom section this section can go into (sections go at most 3 levels deep).'); return; }
-      const got = await ask('Move To', [{ name: 'to', label: 'Where', value: options[0].value, options }], { ok: 'Move', note: 'It goes at the end, with its sub-sections.' });
+      const got = await ask('Move To', [{ name: 'to', label: 'Where', value: options[0].value, options }], { ok: 'Move', note: under ? 'It is printed under its compound now. It goes at the end there, as a section of its own in the tree.' : 'It goes at the end, with its sub-sections.' });
       if (!got) return;
       const list = got.to ? p.section(got.to).children : p.top;
       await this.act(() => p.moveSection(sec.id, list.length, got.to || null));
@@ -6822,7 +6837,7 @@ export class SiMode {
     if (JSON.stringify(drag) === JSON.stringify(target)) return null;
     if (drag.kind === 'section' && target.kind === 'section') {
       const s = p.section(drag.id), t = p.section(target.id);
-      if (s.type === 'xray' && s.data.anchored) return null;
+      if (isAnchored(s)) return null;
       if (p.subtree(s).includes(t)) return null;
       const height = (x: SiSection): number => 1 + Math.max(0, ...x.children.map(height));
       const canIn = t.type === 'text' && p.depth(t) + height(s) <= MAX_SECTION_DEPTH;
@@ -7215,7 +7230,7 @@ export class SiMode {
       case 'new-gp': {
         const d = needData();
         if (!d) return;
-        await this.act(async () => { await p.addGeneralProcedure(d.id); this.pick = { kind: 'section', id: d.id }; });
+        await this.act(async () => { await p.addGeneralProcedure(d.id); this.pick = { kind: 'section', id: d.id }; this.pageTab.set(d.id, 'gps'); });
         return;
       }
       case 'add-author':
@@ -7305,6 +7320,7 @@ export class SiMode {
         } else if (s && this.pick.kind === 'section') {
           const list = s.parentId ? p.section(s.parentId).children : p.top;
           const i = list.indexOf(s), j = i + step;
+          if (i < 0) { this.host.flash('This X-ray structure is printed under its compound. Project ▸ Move To makes it a section of its own.', 5000); return; }
           if (j < 0 || j >= list.length) return;
           await this.act(() => p.moveSection(s.id, step > 0 ? j + 1 : j, s.parentId));
         } else this.host.flash('Select a compound, a scheme page or a section to move; a compound’s spectra page moves with its compound.', 5000);
@@ -7659,6 +7675,7 @@ export class SiMode {
       }),
       chooseDrawingStyle: (current, note) => this.host.chooseDrawingStyle(current, note),
       dictionaryChanged: () => void this.loadDictionary(true),
+      say: (m) => this.host.flash(m, 8000),
     }, page), (e: unknown) => this.host.flash(`Could not open the settings: ${String(e)}`));
   }
 
@@ -8039,6 +8056,12 @@ function withColumn(shown: string[], k: string, all: string[]): string[] {
   const out = [...shown];
   out.splice(at < 0 ? out.length : at, 0, k);
   return out;
+}
+
+/** What is said of files that could not be read, so were not added. */
+function notAdded(failed: string[]): string {
+  const one = failed.length === 1;
+  return `Could not read ${failed.join(', ')}, so ${one ? 'it was' : 'they were'} not added. Check that ${one ? 'the file is' : 'the files are'} on this computer (not online-only) and not open in another program, then add ${one ? 'it' : 'them'} again.`;
 }
 
 function shortRef(r: Json): string {

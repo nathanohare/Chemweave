@@ -215,14 +215,22 @@ export function borderInsideSpan(td: TableData, row: number, k: number): boolean
  * between its two columns, each keeping `min`, the right edge no wider than the text unless the
  * table already is. `xs` are the columns' edges from the table's left (`left`). Two columns
  * already narrower than twice `min` leave the border where it is (never bounds that cross).
+ * A `centered` table grows and shrinks on both sides, so its right edge goes half as far.
  */
-export function borderDragRange(xs: readonly number[], k: number, left: number, textW: number, min = 18): { lo: number; hi: number } {
+export function borderDragRange(xs: readonly number[], k: number, left: number, textW: number, min = 18, centered = false): { lo: number; hi: number } {
   const n = xs.length - 1;
   const at = left + xs[k];
+  if (centered && k === n) {
+    const middle = left + xs[n] / 2;
+    return { lo: Math.min(middle + (xs[n - 1] + min) / 2, at), hi: Math.max(middle + Math.max(textW, xs[n]) / 2, at) };
+  }
   const lo = left + xs[k - 1] + min;
   const hi = k < n ? left + xs[k + 1] - min : Math.max(lo, left + Math.max(textW, xs[n]));
   return { lo: Math.min(lo, at), hi: Math.max(hi, at) };
 }
+
+/** How much wider the column left of border `k` (of `n`) gets when the border moves by `moved`: twice that at the right edge of a `centered` table, whose left edge moves out as far. */
+export const borderWidthChange = (moved: number, k: number, n: number, centered: boolean): number => (centered && k === n ? 2 * moved : moved);
 
 /**
  * A column's width typed (cm), or (null) back to fitting its text. On a table AutoFit to Window

@@ -161,7 +161,7 @@ function paint(td: HTMLElement, status: Status, colors: Record<Status, string>):
 export function dashboardGrid(o: GridOptions): HTMLElement {
   const filter = filterOf(o.scope);
   const rows = o.rows.filter((r) => filter === 'all' || (filter === 'incomplete' ? r.missing.length : filter === 'flagged' ? r.flags : r.warnings));
-  if (!o.rows.length) return el('p', 'muted si-note', o.showSection ? 'No compounds yet: Insert ▸ Compound adds one to a Data section.' : 'No compounds in this section yet: Insert ▸ Compound adds one.');
+  if (!o.rows.length) return el('p', 'muted si-note', o.showSection ? 'No compounds yet: Home ▸ New Compound adds one to a Data section.' : 'No compounds in this section yet: Home ▸ New Compound adds one.');
   if (!rows.length) return el('p', 'muted si-note', `No compounds to show with “${FILTERS[filter]}”: Show ▸ All Compounds on the Dashboard tab shows them all.`);
   const compact = isCompact(o.scope);
   const columns = shownColumns(o.scope);

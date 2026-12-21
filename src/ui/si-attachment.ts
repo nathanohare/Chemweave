@@ -6,8 +6,8 @@
 // its own size, shrunk to fit.
 
 import { dropFailureMessage, dropFailureReason, markFilesTaken } from './window-drop';
-import type { SiProject, SiSection } from '../si/project';
-import { fingerprint, type PdfPageReader } from '../render/pdf-page';
+import { SiProjectError, type SiProject, type SiSection } from '../si/project';
+import { fingerprint64, type PdfPageReader } from '../render/pdf-page';
 import { addInfo } from './info-tip';
 
 /**
@@ -29,20 +29,6 @@ function drawnPages(key: string, count: number): (string | undefined)[] {
   return got;
 }
 
-/**
- * What tells a PDF from another of the same name and length without reading all of it each time the
- * page is drawn: its ends (where a PDF keeps its dates, IDs and cross-reference table) and 4096 bytes
- * spread over the rest.
- */
-function sampleKey(b: Uint8Array): string {
-  const EDGE = 8192;
-  if (b.length <= 3 * EDGE) return fingerprint(b);
-  const mid = new Uint8Array(4096);
-  const step = (b.length - 2 * EDGE) / mid.length;
-  for (let i = 0; i < mid.length; i++) mid[i] = b[EDGE + Math.floor(i * step)];
-  return [fingerprint(b.subarray(0, EDGE)), fingerprint(mid), fingerprint(b.subarray(b.length - EDGE))].join('.');
-}
-
 /** The pages drawn of a file of a section are forgotten (it was replaced or removed). */
 function forgetDrawn(prefix: string): void {
   for (const [k, urls] of [...drawnPdfs]) {
@@ -60,6 +46,8 @@ export interface SiAttachmentHost {
   pdfPages(bytes: Uint8Array): Promise<{ src: string; w: number; h: number }[] | null>;
   /** A PDF opened to draw its pages one at a time (by default PDF.js, loaded when first needed). */
   openPdf?(bytes: Uint8Array): Promise<PdfPageReader | null>;
+  /** A change to the project as one named step of Undo, after the project's changes on their way. */
+  change?<T>(label: string, f: () => Promise<T>): Promise<T>;
   /** The page is drawn again (after a new file). */
   redraw(): void;
 }
@@ -83,6 +71,8 @@ export class SiAttachmentPage {
   /** Each heading and caption box's save of what it holds. */
   private flushers: (() => void)[] = [];
   private saving: Promise<void> = Promise.resolve();
+  /** The heading and caption whose saves are on their way (the same text isn't asked for twice). */
+  private asked = new Map<string, string>();
 
   constructor(private host: SiAttachmentHost) {
     void this.draw();
@@ -96,14 +86,23 @@ export class SiAttachmentPage {
     if (f) await this.use(f.name, f.bytes);
   }
 
-  /** `f` after this page's saves on their way (and before those that come after it): one save of section.json at a time. */
-  private queued(f: () => Promise<void>): Promise<void> {
-    this.saving = this.saving.then(f).catch(() => {});
+  /**
+   * `f` after this page's saves on their way (and before those that come after it): one save of
+   * section.json at a time, each one step of Undo called `label`.
+   */
+  private queued(label: string, f: () => Promise<void>): Promise<void> {
+    const change = this.host.change;
+    // (the project's queue is asked at once: waiting for this page's own saves first, a change asked for meanwhile would go before it)
+    const run = change ? Promise.all([this.saving, change(label, f)]) : this.saving.then(f);
+    this.saving = run.then(() => {}, (e: unknown) => this.host.flash(e instanceof SiProjectError ? e.message : `Could not save: ${e instanceof Error ? e.message : String(e)}`, 8000));
     return this.saving;
   }
 
+  /** Done when every save of this page so far has been written. */
+  settled(): Promise<void> { return this.saving; }
+
   /** Use a file: copied into the section's folder; the one it replaces goes to the Trash. */
-  use(name: string, bytes: Uint8Array): Promise<void> { return this.queued(() => this.useNow(name, bytes)); }
+  use(name: string, bytes: Uint8Array): Promise<void> { return this.queued('Choose File', () => this.useNow(name, bytes)); }
   private async useNow(name: string, bytes: Uint8Array): Promise<void> {
     const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase();
     if (!ATTACHMENT_EXTS.includes(ext)) { this.host.flash(`${name} is not a PDF or a picture, so it can't be printed as a section.`, 6000); return; }
@@ -118,7 +117,7 @@ export class SiAttachmentPage {
   }
 
   /** Attachment ▸ Remove File: the file goes to the Trash (Project ▸ Trash puts it back). */
-  remove(): Promise<void> { return this.queued(() => this.removeNow()); }
+  remove(): Promise<void> { return this.queued('Remove File', () => this.removeNow()); }
   private async removeNow(): Promise<void> {
     const p = this.host.project;
     const file = str(this.s.data.file);
@@ -153,7 +152,10 @@ export class SiAttachmentPage {
    */
   private save(key: 'heading' | 'caption', value: string): Promise<void> {
     if (this.host.project.readOnly || this.disposed) return this.saving;
-    return this.queued(async () => {
+    if ((this.asked.get(key) ?? str(this.s.data[key])) === value) return this.saving;
+    this.asked.set(key, value);
+    return this.queued('Edit', async () => {
+      if (this.asked.get(key) === value) this.asked.delete(key);
       if (str(this.s.data[key]) === value) return;
       const had = key in this.s.data, before = this.s.data[key];
       this.s.data[key] = value;
@@ -195,7 +197,8 @@ export class SiAttachmentPage {
     this.reader = reader;
     const first = await reader.size(1).catch(() => ({ w: 595, h: 842 }));
     if (this.disposed) return 0;
-    const key = `${this.s.folder}/${file}\0${bytes.length}\0${sampleKey(bytes)}`;
+    // (the whole file is in the key: a picture changed in the middle of a PDF of the same length draws it again)
+    const key = `${this.s.folder}/${file}\0${bytes.length}\0${fingerprint64(bytes)}`;
     const drawn = drawnPages(key, reader.count);
     const imgs: HTMLImageElement[] = [];
     for (let i = 0; i < reader.count; i++) {

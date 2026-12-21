@@ -534,6 +534,12 @@ export class SiRichBox {
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }
 
+  /** The box is gone for good: nothing of it waits to run. What was typed is saved first (commit()), never here. */
+  dispose(): void {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.spellTimer) { clearTimeout(this.spellTimer); this.spellTimer = null; }
+  }
+
   /** Save what was typed, if it changed. */
   commit(): void {
     // (text that couldn't be read isn't saved over)
