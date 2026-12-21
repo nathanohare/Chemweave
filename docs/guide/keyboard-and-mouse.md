@@ -319,7 +319,7 @@ Boxes, ovals, frames and pictures have square handles on their corners and sides
 - **Shift** on a corner handle keeps the proportions.
 - **Ctrl** on a handle resizes about the middle instead of the opposite side.
 - **Pictures** keep their proportions on their own. Hold **Alt** on a picture's handle to stretch it freely.
-- **Arrow and line ends** snap to 15° steps; hold Alt to place them anywhere. Dragging an arrow's middle bends it in 15° steps; hold Alt to bend it freely.
+- **Arrow and line ends** snap to 15° steps; hold Alt to place them anywhere. Dragging a straight arrow's middle bends it in 15° steps; hold Alt to bend it freely. A curved arrow's middle bends it smoothly; hold Shift for 15° steps.
 
 ### Scrolling and zooming
 
