@@ -254,7 +254,8 @@ export class DocPanel {
     const f = this.host.file();
     const cur = id !== null ? floatOf(f?.t.objects[id]) : undefined;
     if (!f || id === null || !cur) return;
-    const lay = f.layout();
+    // (the printed pages, whatever view shows: a view without pages has one long page of its own)
+    const lay = f.printLayout();
     const placed = lay.objects.find((o) => o.id === id);
     if (!placed) return;
     // the margins of the page the figure is on (its section's own), as the layout measures them

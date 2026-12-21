@@ -75,6 +75,11 @@ export class DocFile {
   private memo: { frame: TextFrame; view: ScreenView; lay: DocLayout } | null = null;
   /** Print Layout's pages while another view shows (for printing, PDFs and the contents' page numbers). */
   private printer: { layouter: DocLayouter; memo: { t: DocText; lay: DocLayout } | null } | null = null;
+  /**
+   * Each paragraph's page number and the number of pages, as last laid out on pages, and the text
+   * they are of: what the views without pages show in a contents, an index or a page field.
+   */
+  private numbers: { t: DocText; numbers: string[]; count: number } | null = null;
   /** Lays the pages out in another markup view than the screen's, for File > Print. */
   private markupPrinter: DocLayouter | null = null;
   /** How the document is shown (View > Views): Print Layout unless another view is chosen. */
@@ -113,6 +118,7 @@ export class DocFile {
   set review(v: ReviewView) {
     this.layouter.review = v;
     if (this.printer) { this.printer.layouter.review = v; this.printer.memo = null; }
+    this.numbers = null;
     this.memo = null;
     this.ed.relayout();
   }
@@ -393,6 +399,7 @@ export class DocFile {
     this.layouter.clear();
     this.printer?.layouter.clear();
     if (this.printer) this.printer.memo = null;
+    this.numbers = null;
     this.markupPrinter = null;
     this.memo = null;
     this.ed.relayout();
@@ -422,6 +429,8 @@ export class DocFile {
       return this.markupPrinter.layout(this.t);
     }
     if (!continuous(this.shown.kind)) return this.layout();
+    // (and what the screen shows is brought up to date with them)
+    this.freshNumbers();
     return this.printed(this.t);
   }
 
@@ -432,10 +441,47 @@ export class DocFile {
     if (this.printer.memo?.t !== t) {
       const lay = this.printer.layouter.layout(t);
       this.printer.memo = { t, lay };
-      paragraphPages.set(t, lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? ''));
-      pageTotals.set(t, lay.pages.length);
     }
+    if (this.numbers?.t !== t) this.keepNumbers(t, this.printer.memo.lay);
     return this.printer.memo.lay;
+  }
+
+  /** Keep the page numbers of text laid out on its pages. */
+  private keepNumbers(t: DocText, lay: DocLayout): void {
+    const numbers = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
+    paragraphPages.set(t, numbers);
+    pageTotals.set(t, lay.pages.length);
+    this.numbers = { t, numbers, count: lay.pages.length };
+  }
+
+  /**
+   * The printed page numbers a view without pages shows. The pages aren't laid out again for every
+   * key typed: until freshNumbers does it, the last ones are shown, each still at its own paragraph.
+   */
+  private shownNumbers(t: DocText): { numbers: string[]; count: number } {
+    if (!this.numbers) this.printed(t);
+    const { t: was, numbers, count } = this.numbers!;
+    const more = was === t ? 0 : t.paras.length - numbers.length;
+    if (!more) return { numbers, count };
+    // (paragraphs put in or taken out: the numbers after them move along)
+    const a = rt.plainText(was.runs), b = rt.plainText(t.runs);
+    let i = 0, p = 0;
+    for (; i < a.length && a[i] === b[i]; i++) if (a[i] === '\n') p++;
+    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count };
+  }
+
+  /** The view shows page numbers from before the last changes to the text (freshNumbers brings them up to date). */
+  get numbersOld(): boolean {
+    return continuous(this.shown.kind) && !!this.numbers && this.numbers.t !== this.t && showsPages(this.t);
+  }
+
+  /** Bring the page numbers a view without pages shows up to date, once typing has stopped. */
+  freshNumbers(): void {
+    if (!this.numbersOld) return;
+    this.printed(this.t);
+    this.memo = null;
+    this.ed.relayout();
+    this.box?.ed.relayout();
   }
 
   /** Other text laid out on pages as this document's prints (File > Print > Print Selection), its own pages left as they are. */
@@ -451,15 +497,10 @@ export class DocFile {
       const t = frame as DocText;
       let lay: DocLayout;
       // (a contents, an index or a page field shows the printed pages' numbers in the views without pages too)
-      const printed = () => {
-        if (!showsPages(t)) return {};
-        const pr = this.printed(t);
-        return { printed: { numbers: pr.paraTops.map((pt) => pr.pages[pt.page]?.number ?? ''), count: pr.pages.length } };
-      };
+      const printed = () => (showsPages(t) ? { printed: this.shownNumbers(t) } : {});
       if (!continuous(v.kind)) {
         lay = this.layouter.layout(t);
-        paragraphPages.set(t, lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? ''));
-        pageTotals.set(t, lay.pages.length);
+        this.keepNumbers(t, lay);
       } else if (v.kind === 'outline' && v.outline) {
         const hidden = hiddenParas(t, v.outline);
         let firstLine: Set<number> | undefined;

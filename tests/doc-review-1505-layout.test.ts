@@ -5,7 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { newDocument, paraFromStyle, runStyleOf, OBJECT_CHAR, type DocObject, type DocText } from '../src/document/document';
 import { DocLayouter, type DocLayout } from '../src/document/doc-layout';
-import { DocFile } from '../src/document/doc-file';
+import { DocFile, pageTotals, paragraphPages } from '../src/document/doc-file';
 import { newOutline, screenText, type ScreenView } from '../src/document/doc-views';
 import type { ParaStyle, TextRun } from '../src/model';
 
@@ -135,6 +135,20 @@ describe('a column break before a Continuous break', () => {
     expect(t.paras.slice(0, 10).map((_p, p) => colOf(lay, p))).toEqual([0, 0, 0, 0, 0, 1, 1, 1, 1, 1]);
   });
 
+  it('keeps a section that starts with one in the second column', () => {
+    const t = docOf([['above'], ['a', { colBreak: true }], ...many(4), ['below']]);
+    t.paras[1] = { ...t.paras[1], ...continuous(t, TWO) };
+    t.paras[6] = { ...t.paras[6], ...continuous(t, { cols: 1 }) };
+    const lay = layouter().layout(t);
+    expect([1, 2, 3, 4, 5].map((p) => colOf(lay, p))).toEqual([1, 1, 1, 1, 1]);
+    expect(colOf(lay, 6)).toBe(0);
+    expectClear(lay);
+    // (with three columns, its text is shared out over the second and third)
+    const three = { ...t, paras: t.paras.map((p, i) => (i === 1 ? { ...p, ...continuous(t, { cols: 3, colGap: 15 }) } : p)) };
+    const xs = [1, 2, 3, 4, 5].map((p) => layouter().layout(three).text.lines.find((l) => l.para === p)!.x);
+    expect(xs.map((x) => Math.round(x))).toEqual([135, 135, 135, 220, 220]);
+  });
+
   it('leaves two breaks in two columns where they are', () => {
     const t = docOf([['a'], ['b', { colBreak: true }], ['c', { colBreak: true }], ['below']], {}, TWO);
     t.paras[3] = { ...t.paras[3], ...continuous(t, { cols: 1 }) };
@@ -187,6 +201,17 @@ describe('footnotes in columns', () => {
     expect(pagesOf(lay, 5)).toEqual([1]);
     expect(lay.paraTops[5].page).toBe(1);
     expectClear(lay);
+  });
+
+  it('one nearly as tall as the page stays on the page of its line', () => {
+    // (lengths from one that fits under the line to one that doesn't)
+    for (let k = 190; k <= 260; k += 5) {
+      const ps = many(LINES * 2);
+      ps[5] = ['noted#1'];
+      const lay = layouter().layout(docOf(ps, { 1: note(words(k)) }, TWO));
+      expect([k, lay.notes.get(1)!.page, pagesOf(lay, 5)]).toEqual([k, 1, [1]]);
+      expect(pagesOf(lay, LINES * 2 - 1)).toEqual([2]);
+    }
   });
 
   it('are over nothing round Continuous breaks', () => {
@@ -276,14 +301,59 @@ describe('page numbers in the views without pages', () => {
     expect([lay.fields.get(2), lay.fields.get(3)]).toEqual(['3', '2']);
   });
 
-  it('follow a change to the text, and Print Layout has its own again', () => {
-    const f = new DocFile(doc());
-    f.view = { kind: 'draft' };
-    f.layout();
-    f.ed.update({ ...f.t, paras: f.t.paras.map((p, i) => (i === 5 ? { ...p, pageBreak: undefined } : p)) } as DocText, null, 0, 0);
+  const unbroken = (f: DocFile) => f.ed.update({ ...f.t, paras: f.t.paras.map((p, i) => (i === 5 ? { ...p, pageBreak: undefined } : p)) } as DocText, null, 0, 0);
+  const draft = () => { const f = new DocFile(doc()); f.view = { kind: 'draft' }; f.layout(); return f; };
+
+  it('follow a change to the text once brought up to date, and Print Layout has its own again', () => {
+    const f = draft();
+    expect(f.numbersOld).toBe(false);
+    unbroken(f);
+    expect(contents(f.layout())).toEqual(['1', '2', '3']);
+    expect(f.numbersOld).toBe(true);
+    f.freshNumbers();
     expect(contents(f.layout())).toEqual(['1', '2', '2']);
+    expect(f.numbersOld).toBe(false);
     f.view = { kind: 'print' };
     expect(contents(f.layout())).toEqual(['1', '2', '2']);
+  });
+
+  it('don\'t lay the pages out again for a letter typed', () => {
+    const f = draft();
+    const spy = vi.spyOn(DocLayouter.prototype, 'layout');
+    f.ed.setCaret(f.ed.text.length);
+    for (const ch of 'typed') { f.ed.replaceSelection([{ text: ch }], undefined, 'type'); f.layout(); }
+    const views = spy.mock.calls.map(([, only]) => !!only?.notesAtEnd);
+    spy.mockRestore();
+    expect(views).toEqual([true, true, true, true, true]);
+  });
+
+  it('are of the text as it is for saving and printing, and on the screen after that', () => {
+    const f = draft();
+    unbroken(f);
+    f.layout();
+    expect(contents(f.printLayout())).toEqual(['1', '2', '2']);
+    expect(paragraphPages.get(f.t)).toEqual(['1', '1', '1', '2', '2', '2']);
+    expect(pageTotals.get(f.t)).toBe(2);
+    expect(contents(f.layout())).toEqual(['1', '2', '2']);
+    expect(f.numbersOld).toBe(false);
+  });
+
+  it('stay with their headings when paragraphs are put in or taken out', () => {
+    const f = draft();
+    f.ed.setCaret(f.ed.text.indexOf('of '));
+    f.ed.replaceSelection([{ text: 'one\ntwo\n' }]);
+    expect(contents(f.layout())).toEqual(['1', '2', '3']);
+    f.freshNumbers();
+    f.ed.select(f.ed.text.indexOf('one'), f.ed.text.indexOf('of '));
+    f.ed.replaceSelection([]);
+    expect(contents(f.layout())).toEqual(['1', '2', '3']);
+    // (and Undo back to text laid out before)
+    f.view = { kind: 'print' };
+    f.layout();
+    f.view = { kind: 'draft' };
+    f.ed.undo();
+    f.freshNumbers();
+    expect(contents(f.layout())).toEqual(['1', '2', '3']);
   });
 });
 

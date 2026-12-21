@@ -250,6 +250,9 @@ const OWN_STAMP = 'data-chemweave-copy';
 
 /** Two clicks this close together are a double-click (Windows' own setting is 500 ms out of the box). */
 const DOUBLE_CLICK_MS = 500;
+
+/** How long after the last change the views without pages bring their printed page numbers up to date (it lays the pages out). */
+const NUMBERS_MS = 700;
 /** The rectangle two corners make. */
 const rectOf = (a: { x: number; y: number }, b: { x: number; y: number }): Rect => ({ x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) });
 const SELECTION_SQUIGGLE = '#e0302f';
@@ -1367,6 +1370,8 @@ export class DocumentMode {
     } satisfies DocPlace;
     this.stopReading();
     t.document.listener = () => {};
+    clearTimeout(this.numbersTimer);
+    this.numbersTimer = 0;
     this.closeMenu();
     this.notes.clear();
     this.finder.close(false);
@@ -1396,6 +1401,21 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- changes
 
+  /** Draft, Web Layout and Outline: the printed page numbers shown there, brought up to date once typing stops. */
+  private numbersTimer = 0;
+
+  private numbersSoon(kind: 'text' | 'selection'): void {
+    const f = this.file;
+    if (!f?.numbersOld || (kind === 'selection' && this.numbersTimer)) return;
+    clearTimeout(this.numbersTimer);
+    this.numbersTimer = window.setTimeout(() => {
+      this.numbersTimer = 0;
+      if (this.file !== f || typeof document === 'undefined') return;
+      f.freshNumbers();
+      this.redraw();
+    }, NUMBERS_MS);
+  }
+
   private changed(kind: 'text' | 'selection'): void {
     const f = this.file;
     if (!f) return;
@@ -1417,6 +1437,7 @@ export class DocumentMode {
     }
     this.caretOn = true;
     if (kind === 'text') this.keepFolds();
+    this.numbersSoon(kind);
     // Outline: off text folded out of sight (this comes back here once moved)
     if (this.snapShown()) {
       if (kind === 'text') { this.sizeSpaces(); this.host.changed(); }
@@ -3303,6 +3324,10 @@ export class DocumentMode {
       const d = this.dragging;
       this.dragging = null;
       try { s.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
+      if (d?.kind === 'move' && this.upDownFixed([d.float, ...d.others.map(([, fl]) => fl)])) {
+        const p = this.view.toDoc(e.clientX, e.clientY), down = Math.abs(p.y - d.from.y);
+        if (down * this.view.zoom >= 3 && down > Math.abs(p.x - d.from.x)) this.host.flash('This figure is placed on the printed page. Use Print Layout to move it up or down.');
+      }
       // (a group's other members too, to the same paragraph as the one dragged, so the group moves with the text as one)
       if (d?.kind === 'move' && d.moved) this.reanchor(d.id, d.others.map(([x]) => x));
       if (d?.kind === 'offer') this.figureOffer.up();
@@ -3736,7 +3761,7 @@ export class DocumentMode {
       if ((d.left || d.top) && o?.kind === 'drawing') {
         const k = w / d.w0;
         const next: DocObject = { ...o, scale: Math.abs(d.scale0 * k - 1) < 1e-6 ? undefined : Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * k)) };
-        if (d.float) next.float = { ...d.float, x: d.float.x + (d.left ? d.w0 - w : 0), y: d.float.y + (d.top ? (d.h0 ?? 0) * (1 - k) : 0) };
+        if (d.float) next.float = { ...d.float, x: d.float.x + (d.left ? d.w0 - w : 0), y: d.float.y + (d.top && !this.upDownFixed([d.float]) ? (d.h0 ?? 0) * (1 - k) : 0) };
         // the first change of the drag makes its undo step; the rest join it
         f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: next } } as DocText, d.recorded ? null : 'Resize');
         d.recorded = true;
@@ -3748,7 +3773,8 @@ export class DocumentMode {
       return;
     }
     if (d.kind === 'move') {
-      const dx = p.x - d.from.x, dy = p.y - d.from.y;
+      // (one placed down the page isn't moved up or down where no pages show: see upDownFixed)
+      const dx = p.x - d.from.x, dy = this.upDownFixed([d.float, ...d.others.map(([, fl]) => fl)]) ? 0 : p.y - d.from.y;
       if (!d.moved && Math.hypot(dx, dy) * this.view.zoom < 3) return;
       if (d.others.length) {
         const f2 = this.file!;
@@ -3791,6 +3817,15 @@ export class DocumentMode {
     if (e.clientY < r.top + 10) this.view.scroller.scrollTop -= 20;
     else if (e.clientY > r.bottom - 10) this.view.scroller.scrollTop += 20;
     f.ed.setCaret(placeAt(f.layout().text, p.x, p.y), true);
+  }
+
+  /**
+   * Figures dragged in a view without pages, one of them placed from the margin or the page: it
+   * shows at its paragraph there, so a drag up or down would move it only on the printed page,
+   * unseen. It moves sideways only (a group as a whole).
+   */
+  private upDownFixed(fls: Float[]): boolean {
+    return continuous(this.file!.view.kind) && fls.some((fl) => fl.yFrom === 'margin' || fl.yFrom === 'page');
   }
 
   /** Border Painter: the edge of the cell under a point nearest it gets the pen's line (each edge once a drag; the drag one step of Undo). */

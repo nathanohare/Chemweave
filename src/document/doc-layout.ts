@@ -904,9 +904,11 @@ export class DocLayouter {
         const carried = all.filter((f) => f.line < from);
         const feetOf = run.map((_l, i) => (all.length ? all.filter((f) => f.line === from + i) : []));
         const most = textH - bandsH() - regionTop;
+        // (a column break before the section's first line put it in a later column: it stays there)
+        const c0 = paras[run[0].para]?.colBreak ? Math.max(0, colX.findIndex((x) => Math.abs(ox + page.left + x - (run[0].band?.[0] ?? 0)) < 0.01)) : 0;
         const fill = (T: number, place?: (i: number, c: number, y: number) => void): number => {
-          let c = 0, y = 0;
-          let ids = carried.map((f) => f.id);
+          let c = c0, y = 0;
+          let ids = c0 ? [] : carried.map((f) => f.id);
           for (let i = 0; i < run.length; i++) {
             const own = feetOf[i].map((f) => f.id);
             const need = y > 0 ? y + gaps[i] + hs[i] : hs[i];
@@ -1137,13 +1139,16 @@ export class DocLayouter {
             while (canMove() && need <= textH && cursor + need > textH - footArea(ft) + 0.01) { nextColumn(); onPage = 0; }
           }
         }
-        const over = () => canMove() && cursor + hs[i] > textH - footArea(ft) + 0.01;
+        let stay = false;
+        const over = () => !stay && canMove() && cursor + hs[i] > textH - footArea(ft) + 0.01;
         // notes too tall for a column go under all of them, on a page that starts with their line
         if (cs.n > 1 && ft.length && hs[i] + noteArea(ft) > textH) {
           if (col > 0 || canMove()) newPage();
           bands.push({ cols: [ft.map((id) => ({ id, line: lines.length }))], x: [ox + page.left], w: fullW, h: noteArea(ft, fullW) });
           ft = [];
           onPage = 0;
+          // (its line stays with it, also when both together are taller than the page)
+          stay = true;
         }
         if (over()) {
           // its last line isn't left alone at the top of the next page either
