@@ -2,3 +2,4 @@ Fixed: Spreadsheet, Document and Slides: closing the template window over a new 
 Fixed: Spreadsheet: the bottoms of formula subscripts, of letters such as g and p, and of larger text are no longer cut off, and the typing box sits on the same line as the cell's text.
 Fixed: Spreadsheet: dates and times from an Excel file show as dates in the formula bar and the typing box instead of day numbers, and Find and Replace find them by date.
 Fixed: Spreadsheet: a chart, picture or shape that starts in a frozen row or column no longer stays over the cells while the sheet scrolls; only its part in the frozen rows or columns stays.
+Fixed: Spreadsheet: Page Layout view shows page 1's top and left margins and its header, as it does those of the other pages.

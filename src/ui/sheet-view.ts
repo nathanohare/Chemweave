@@ -706,13 +706,14 @@ export class SheetView {
     const paged = s.viewOpts?.layout === 'pageLayout';
     const fr = paged ? 0 : s.frozen.rows, fc = paged ? 0 : s.frozen.cols;
     const ft = fr ? Math.min(s.frozen.top ?? 0, fr - 1) : 0, fl = fc ? Math.min(s.frozen.left ?? 0, fc - 1) : 0;
-    const FY = this.rows.pos(ft), FX = this.cols.pos(fl);
+    // (with nothing frozen the sheet scrolls from its very top: in Page Layout view page 1's margins come before its first row)
+    const FY = fr ? this.rows.pos(ft) : 0, FX = fc ? this.cols.pos(fl) : 0;
     const sp = !fr && !fc && !paged ? s.split : null;
     const vw = this.scroller.clientWidth || 800, vh = this.scroller.clientHeight || 600;
     // a split pane takes the height of its rows, but leaves room for the pane below it
     const SH = sp?.rows ? Math.max(8, Math.min(this.rows.pos(sp.rows), vh - this.HH - 60)) : 0;
     const SW = sp?.cols ? Math.max(8, Math.min(this.cols.pos(sp.cols), vw - this.HW - 60)) : 0;
-    return { fr, fc, ft, fl, FH: this.rows.pos(fr) - FY, FW: this.cols.pos(fc) - FX, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
+    return { fr, fc, ft, fl, FH: fr ? this.rows.pos(fr) - FY : 0, FW: fc ? this.cols.pos(fc) - FX : 0, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
   }
 
   /** How far a split window's upper and left panes are scrolled. */
@@ -804,12 +805,13 @@ export class SheetView {
     const sc = this.scroller;
     const vw = sc.clientWidth - x0 - FW, vh = sc.clientHeight - y0 - FH;
     if (r >= fr) {
-      const top = this.rows.pos(r) - FH - FY, bottom = this.rows.pos(r + 1) - FH - FY;
+      // (the first row and column of Page Layout view: with the margins before them)
+      const top = r ? this.rows.pos(r) - FH - FY : 0, bottom = this.rows.pos(r + 1) - FH - FY;
       if (top < sc.scrollTop) sc.scrollTop = top;
       else if (bottom > sc.scrollTop + vh) sc.scrollTop = Math.min(top, bottom - vh);
     }
     if (c >= fc) {
-      const left = this.cols.pos(c) - FW - FX, right = this.cols.pos(c + 1) - FW - FX;
+      const left = c ? this.cols.pos(c) - FW - FX : 0, right = this.cols.pos(c + 1) - FW - FX;
       if (left < sc.scrollLeft) sc.scrollLeft = left;
       else if (right > sc.scrollLeft + vw) sc.scrollLeft = Math.min(left, right - vw);
     }

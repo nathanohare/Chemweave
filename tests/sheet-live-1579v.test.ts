@@ -245,3 +245,23 @@ describe('1579 ▸ a chart or a picture that starts in a frozen row', () => {
     }
   });
 });
+
+describe('1579 ▸ Page Layout view', () => {
+  it('scrolls up and left to page 1\'s own margins', () => {
+    const r = rig(), v = r.mode.view, s = r.wb.sheet;
+    const normal = v.cellRect(0, 0)!;
+    r.wb.edit('Page Layout', () => { s.viewOpts = { ...s.viewOpts, layout: 'pageLayout' }; });
+    v.refresh();
+    v.scroller.scrollTop = 0;
+    v.scroller.scrollLeft = 0;
+    // (Excel's Normal margins: 0.75 in at the top and 0.7 in at the left, at 96 px to the inch)
+    const at = v.cellRect(0, 0)!;
+    expect(at.y - normal.y).toBeGreaterThanOrEqual(0.75 * 96);
+    expect(at.x - normal.x).toBeGreaterThanOrEqual(0.7 * 96);
+    // going to A1 from further down shows them too
+    v.scroller.scrollTop = 900;
+    v.scroller.scrollLeft = 400;
+    v.reveal(0, 0);
+    expect([v.scroller.scrollTop, v.scroller.scrollLeft]).toEqual([0, 0]);
+  });
+});
