@@ -141,6 +141,8 @@ describe('Crystal data: a space group with underscores and no spaces', () => {
   it('and one with spaces, or two rotation axes and no underscore, is as printed', () => {
     expect(spaceGroupMarked('P 65 2 2')).toBe('*P*6_{5}22');
     expect(spaceGroupMarked('P 21/c')).toBe('*P*2_{1}/*c*');
+    // (no source needed: a space group's symbol, not a SMILES; F23 is No. 196 and R32 No. 155 in International Tables for
+    // Crystallography, Volume A, their digits rotation axes)
     expect(spaceGroupMarked('F23')).toBe('*F*23');
     expect(spaceGroupMarked('R32')).toBe('*R*32');
   });
