@@ -159,7 +159,9 @@ export function pivotChart(c: Chart, series: { name: string; x: string; y: strin
   return {
     ...c,
     series: series.map((sr, i) => {
-      const was = c.series.find((x) => x.name === sr.name) ?? c.series[i];
+      // (two series can have one name, the number 1's and the text "1"'s: the first of a name takes the first's look, and so on)
+      const nth = series.slice(0, i).filter((x) => x.name === sr.name).length;
+      const was = c.series.filter((x) => x.name === sr.name)[nth] ?? c.series[i];
       return { ...(was ?? {}), name: sr.name, x: sr.x, y: sr.y };
     }),
   };

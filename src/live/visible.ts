@@ -29,6 +29,7 @@ export function withoutHidden(d: Doc): Doc {
   out.loadFrom(d);
   out.textStyles = d.textStyles;
   out.restoreContents({
+    kept: c.kept,
     atoms,
     bonds: c.bonds.filter((b) => kept.has(b.a1) && kept.has(b.a2)),
     captions: c.captions.filter((x) => !isHidden(x) && !held.captions.has(x.id)),

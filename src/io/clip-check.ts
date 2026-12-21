@@ -12,7 +12,7 @@
 // lets through and still fails to paste is undone and the CDXML pasted instead (pasteFallback).
 
 import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
-import { fileOrderShown } from '../model';
+import { fileOrderShown, soundKept } from '../model';
 import { emptyTable } from '../table';
 import { MAX_OBJECT_ID } from './xml';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS } from '../design/energy';
@@ -346,7 +346,10 @@ export function soundContents(c: unknown): Contents | null {
   const have = new Set(got.atoms.map((a) => a.id));
   // (a bond to an atom that isn't there is left out)
   got.bonds = got.bonds.filter((b) => have.has(b.a1) && have.has(b.a2) && b.a1 !== b.a2);
-  return got as unknown as Contents;
+  const contents = got as unknown as Contents;
+  const kept = soundKept(c.kept);
+  if (kept.length) contents.kept = kept;
+  return contents;
 }
 
 /** The parts of a shape's effect fields that must be there to draw it (a glow without its colour would stop the drawing painting); the others may be left out, as the drawing code takes a missing size or opacity as none. */

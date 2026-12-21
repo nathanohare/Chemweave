@@ -3,6 +3,7 @@
 
 import type { Attachment, Doc, Frame, Glue, MorphStep, Pin, StepRoles } from '../model';
 import { structureKey } from '../design/newman';
+import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 
 export interface IdMaps {
   atoms: Map<number, number>;
@@ -57,6 +58,38 @@ export function remapFrames(doc: Doc, maps: IdMaps): void {
 export type RefKind = 'a' | 'b' | 'c' | 'r' | 's';
 /** What an old id became (undefined when it is not there). */
 export type IdOf = (kind: RefKind, id: number) => number | undefined;
+
+/**
+ * Kept ChemDraw objects (Doc.kept) with each name pointed at what the thing it named became (`ids`,
+ * by kind: old id → new id); names of things that have none are dropped, and an object left naming
+ * nothing is left out (one that never named anything stays, with the ChemDraw object it came in).
+ */
+export function remapKept(kept: Doc['kept'], ids: Record<RefKind, ReadonlyMap<number, number>>): Doc['kept'] {
+  const out: Doc['kept'] = [];
+  // (each structure reference worked out once, however many objects name it)
+  const fragTo = new Map<string, string | null>();
+  for (const k of kept) {
+    const refs: Record<string, string> = {};
+    for (const [tok, key] of Object.entries(k.refs)) {
+      // (a structure: by those of its atoms that have a new id)
+      const spans = fragSpans(key);
+      if (spans) {
+        let to = fragTo.get(key);
+        if (to === undefined) {
+          const now = fragAtomsIn(spans, ids.a).map((a) => ids.a.get(a)!);
+          fragTo.set(key, to = now.length ? fragRef(now) : null);
+        }
+        if (to) refs[tok] = to;
+        continue;
+      }
+      const to = ids[key[0] as RefKind]?.get(Number(key.slice(1)));
+      if (to !== undefined) refs[tok] = `${key[0]}${to}`;
+    }
+    if (Object.keys(k.refs).length && !Object.keys(refs).length) continue;
+    out.push({ ...k, refs });
+  }
+  return out;
+}
 
 /**
  * The fields of each kind of thing that name other things by id (besides a multicentre point's

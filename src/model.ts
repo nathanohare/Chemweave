@@ -1940,8 +1940,16 @@ const GUIDES_ENTRY = 2;
 type DocGuides = import('./editor/guides').CanvasGuides | null;
 /** The undo entry ('y' kind) that holds the ChemDraw objects kept with the drawing (Doc.kept). */
 const KEPT_ENTRY = 3;
-type KeptObject = { xml: string; refs: Record<string, string> };
-const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
+type KeptObject = { xml: string; refs: Record<string, string>; ole?: number };
+const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ ...x, refs: { ...x.refs } }));
+
+/** The kept ChemDraw objects in data from a file or the clipboard: text and names as text, anything else left out. */
+export function soundKept(raw: unknown): KeptObject[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((k): k is KeptObject => !!k && typeof k === 'object' && typeof k.xml === 'string'
+    && !!k.refs && typeof k.refs === 'object' && !Array.isArray(k.refs) && Object.values(k.refs as object).every((v) => typeof v === 'string'))
+    .map((k) => ({ xml: k.xml, refs: { ...k.refs }, ...(Number.isSafeInteger(k.ole) ? { ole: k.ole } : {}) }));
+}
 /** keptKey's text for each kept object, worked out once (a big object's XML is not copied again each time it is looked for). */
 const keptKeyCache = new WeakMap<KeptObject, string>();
 /** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept): its XML and references, whole (a hash could take two for one). */
@@ -2000,7 +2008,7 @@ export const keptElementId = (xml: string): string | null => /^\s*<[\w:]+[^>]*?\
 export interface AtomWatch { ids: Set<number>; all: boolean }
 
 /** Everything in a drawing, as plain lists (see Doc.contents). */
-export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[] }
+export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[]; kept?: KeptObject[] }
 
 /** What a torsional energy chart was called before it was a chart. */
 const OLD_TORSION_NAME = 'Torsional energy diagram';
@@ -2068,9 +2076,10 @@ export class Doc {
    * ChemDraw objects this program doesn't show but keeps for writing back (plain bracketed groups,
    * chemical properties): each one's XML, and which of the drawing's things ("a12", "s5") the
    * ids in it named, so a writer can point them at those things again. A structure (fragment) is
-   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts).
+   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts). One that names nothing, read in a
+   * ChemDraw object from PowerPoint, says which object it goes with (`ole`, that object's OleMark id).
    */
-  kept: { xml: string; refs: Record<string, string> }[] = [];
+  kept: KeptObject[] = [];
   /** Live R/S and E/Z labels from the chemistry engine (not saved, not undone). */
   stereo: StereoInfo | null = null;
   /** Formatting of placeholder text by kind (from a slide master); null outside slides. */
@@ -3089,12 +3098,14 @@ export class Doc {
     return {
       atoms: [...this.atoms.values()].map(clone), bonds: [...this.bonds.values()].map(clone), captions: [...this.captions.values()].map(clone),
       arrows: [...this.arrows.values()].map(clone), shapes: [...this.shapes.values()].map(clone),
+      ...(this.kept.length ? { kept: copyKept(this.kept) } : {}),
     };
   }
 
   /** Put back what `contents` copied, outside the undo history (the slide deck's own history does this). */
   restoreContents(c: Contents): void {
     this.bulk(() => {
+      this.kept = soundKept(c.kept);
       for (const id of [...this.bonds.keys()]) this.rawSet('b', id, null);
       for (const id of [...this.atoms.keys()]) this.rawSet('a', id, null);
       for (const k of ['c', 'r', 's'] as const) for (const id of [...this.mapOf(k).keys()]) this.rawSet(k, id, null);

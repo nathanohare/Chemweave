@@ -16,7 +16,7 @@
 
 import { copiedThumbs } from './picture-thumb';
 import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
-import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
+import { remapField, remapFrames, remapKept, remapStep, type IdMaps, type RefKind } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
@@ -45,7 +45,6 @@ import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
-import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 export { extractDrawing };
 import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
@@ -235,32 +234,12 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
  * of the thing it named; names of things not pasted are dropped, and an object naming nothing
  * pasted is left out.
  */
-export function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's', Map<number, number>>): void {
-  const add: Doc['kept'] = [];
-  // (each structure reference worked out once, however many objects name it)
-  const fragTo = new Map<string, string | null>();
-  for (const k of src.kept) {
-    const refs: Record<string, string> = {};
-    for (const [tok, key] of Object.entries(k.refs)) {
-      // (a structure: by those of its atoms that were pasted)
-      const spans = fragSpans(key);
-      if (spans) {
-        let to = fragTo.get(key);
-        if (to === undefined) {
-          const pasted = fragAtomsIn(spans, ids.a).map((a) => ids.a.get(a)!);
-          fragTo.set(key, to = pasted.length ? fragRef(pasted) : null);
-        }
-        if (to) refs[tok] = to;
-        continue;
-      }
-      const to = ids[key[0] as keyof typeof ids]?.get(Number(key.slice(1)));
-      if (to !== undefined) refs[tok] = `${key[0]}${to}`;
-    }
-    if (Object.keys(k.refs).length && !Object.keys(refs).length) continue;
-    add.push({ xml: k.xml, refs });
-  }
+export function keepPasted(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>>): void {
+  // (one that names nothing belongs to its whole ChemDraw object from PowerPoint: a copy of the object
+  // beside it shares it, so copying it again and again doesn't add one each time)
+  const have = (k: Doc['kept'][number]) => k.ole !== undefined && !Object.keys(k.refs).length && doc.kept.some((x) => x.ole === k.ole && x.xml === k.xml);
   // (one step of Undo takes them back with the paste)
-  doc.addKept(add);
+  doc.addKept(remapKept(src.kept, ids).filter((k) => !have(k)));
 }
 
 // ---------------------------------------------------------------- the block sent to the desktop app
@@ -417,7 +396,6 @@ export function ownDrawing(cdxml: string): Doc {
     d.style = { ...lastPart.style };
     d.background = lastPart.background;
     d.restoreContents(lastPart.contents());
-    d.kept = structuredClone(lastPart.kept);
     ownRead.set(d, copyStamp);
     return d;
   }
@@ -435,7 +413,8 @@ export function withoutBooks(c: Contents): Contents {
 
 /** A drawing as the NATIVE_FORMAT's text. */
 export function nativeDrawingText(part: Doc): string {
-  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents: withoutBooks(part.contents()), ...(part.kept.length ? { kept: part.kept } : {}) });
+  const { kept, ...contents } = withoutBooks(part.contents());
+  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents, ...(kept ? { kept } : {}) });
 }
 
 /**
@@ -452,7 +431,7 @@ export function nativeDrawing(text: string): Doc | null {
     const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown>; kept?: unknown };
     if (j?.app !== 'Chemweave' || !Number.isInteger(j.v) || (j.v as number) < 1 || (j.v as number) > NATIVE_VERSION) return null;
     if (!j.contents || typeof j.contents !== 'object') return null;
-    const sound = soundContents(j.contents);
+    const sound = soundContents({ ...j.contents, kept: j.kept });
     if (!sound) return null;
     const contents = withoutBooks(sound);
     type Obj = Record<string, unknown>;
@@ -461,9 +440,6 @@ export function nativeDrawing(text: string): Doc | null {
     if (j.style && typeof j.style === 'object' && !Array.isArray(j.style)) Object.assign(d.style, soundStyle(j.style as Obj, d.style as unknown as Obj));
     if (typeof j.background === 'string') d.background = j.background;
     d.restoreContents(contents);
-    // (the kept ChemDraw objects: text and names as text, anything else left out)
-    if (Array.isArray(j.kept)) d.kept = j.kept.filter((k): k is Doc['kept'][number] => !!k && typeof k === 'object' && typeof k.xml === 'string'
-      && !!k.refs && typeof k.refs === 'object' && !Array.isArray(k.refs) && Object.values(k.refs as object).every((v) => typeof v === 'string'));
     return markIfLastCopy(text, d);
   } catch {
     return null;

@@ -13,7 +13,7 @@ import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
 import type { Measure, Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
-import { followIds, READING_IDS, remapField, REF_FIELDS, wellFormedField, type RefKind } from './remap-refs';
+import { followIds, READING_IDS, remapField, remapKept, REF_FIELDS, wellFormedField, type RefKind } from './remap-refs';
 import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
@@ -1338,7 +1338,7 @@ class Reader {
       // (a slide saved here: its things given back the ids they were saved with, when that can be done)
       const ours = tags[TAG.layout] !== undefined;
       const back = ours ? tryRead(null, () => savedIdsBack(doc, this.savedIds)) ?? null : null;
-      const contents = (back && tryRead(null, () => followIds(doc.contents(), back))) || doc.contents();
+      const contents = (back && tryRead(null, () => contentsWithIds(doc, back))) || doc.contents();
       const animsOut = back && anims.length ? tryRead(null, () => followIds(anims, back)) ?? [] : anims;
       // (and its notes, when they can be read)
       const notes = tryRead('notes', () => this.notes(path)) ?? { notes: '' };
@@ -1501,7 +1501,7 @@ class Reader {
     const back = ours ? savedIdsBack(doc, this.savedIds) : null;
     const out: PptxSlide = {
       ...refs,
-      layout: lay, contents: back ? followIds(doc.contents(), back) : doc.contents(), ...this.notes(path),
+      layout: lay, contents: back ? contentsWithIds(doc, back) : doc.contents(), ...this.notes(path),
       ...(background ? { background } : {}), ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}), ...(hf ? { hf } : {}),
       ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
       ...(comments.length ? { comments } : {}), ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
@@ -2206,6 +2206,7 @@ class Reader {
     // (an object whose program name isn't ChemDraw's goes back under ChemDraw's, so it opens in ChemDraw)
     const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;
     const from = doc.idMark;
+    const keptFrom = doc.kept.length;
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
     const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
     // (its name and Show/Hide in the Selection Pane stay with it, so they are kept when the structure is changed here)
@@ -2242,6 +2243,10 @@ class Reader {
     }
     const mark: OleMark = { id: ++this.oleCount, prog, ...pane };
     markOle(doc, from, mark);
+    // (a kept ChemDraw record that names nothing says which object it goes with, as the slide keeps them all in one list)
+    for (let i = keptFrom; i < doc.kept.length; i++) {
+      if (!Object.keys(doc.kept[i].refs).length) doc.kept[i].ole = mark.id;
+    }
     // (a ChemDraw object in a flipped group comes in mirrored too: said so as for a picture, #321 on
     // #1148; a flip on the object's own frame is not applied to its drawing, so it says nothing)
     this.noteMirror(doc, from, UNFLIPPED);
@@ -4828,6 +4833,14 @@ function savedIdsBack(doc: Doc, saved: Record<RefKind, Map<number, number>>): Ma
   let next = top + 1;
   for (const id of rest.sort((p, q) => p - q)) back.set(id, next++);
   return back;
+}
+
+/** A slide's contents with its things' ids for good (savedIdsBack), in the names of its kept ChemDraw objects (Doc.kept) too. */
+function contentsWithIds(doc: Doc, back: Map<number, number>): Contents {
+  const { kept, ...contents } = doc.contents();
+  const now = followIds(contents, back);
+  // (a kept object's names are the ids of its own file's XML, never the slide's: only what they point at changes)
+  return kept ? { ...now, kept: remapKept(kept, { a: back, b: back, c: back, r: back, s: back }) } : now;
 }
 
 /**

@@ -16,7 +16,7 @@ import { readRef, newChartId, type Chart } from '../sheet/chart';
 import type { Value } from '../sheet/values';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource,
-  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
+  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, hiddenList, hidesItem, itemNames, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
 import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange } from '../sheet/pivot-sheet';
 
@@ -446,10 +446,12 @@ export class SheetPivots {
     const items = fieldItems(src, field);
     const hid = new Set(hiddenItems(c.pt, field));
     if (items.length > 200) { this.host.flash(`${field} has ${items.length} different items: too many to list. Filter the source instead.`); return; }
-    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.text, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
+    const names = itemNames(items);
+    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: names[k], value: String(!hidesItem(hid, it.key)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
     if (!got) return;
-    const hidden = items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.text);
-    if (hidden.length === items.length) { this.host.flash('Keep at least one item checked.'); return; }
+    const off = new Set(items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.key));
+    const hidden = hiddenList(items.map((it) => it.key), (k) => off.has(k));
+    if (off.size === items.length) { this.host.flash('Keep at least one item checked.'); return; }
     this.change(`Filter ${field}`, (p) => {
       const h: Record<string, string[]> = Object.assign(Object.create(null), p.hidden);
       if (hidden.length) h[field] = hidden;

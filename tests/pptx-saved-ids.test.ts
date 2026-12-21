@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Doc, type Contents } from '../src/model';
-import { defaultMaster } from '../src/deck/deck';
+import { Deck, defaultMaster } from '../src/deck/deck';
 import type { Anim } from '../src/deck/animation';
 import { writePptx, TAG, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
@@ -18,6 +18,8 @@ import { cdxmlToCdx } from '../src/io/cdx';
 import { chemdrawObject, OLE_REL, CHEMDRAW_PROG } from '../src/io/ole-object';
 import { oleIds, oleIdsBack, readOleIds, OLE_IDS_MOST, type MergedIds } from '../src/io/ole-kept';
 import { followIds, READING_IDS } from '../src/io/remap-refs';
+import { extractDrawing, holdsRef } from '../src/io/extract-drawing';
+import { insertDrawing, nativeDrawing, nativeDrawingText } from '../src/io/clipboard';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const opts: PptxOptions = {
@@ -361,5 +363,109 @@ describe('the ids given while reading, followed through', () => {
     const odd = followIds(JSON.parse('{"__proto__":{"id":1099511627776}}') as Record<string, unknown>, back);
     expect(Object.keys(odd)).toEqual(['__proto__']);
     expect(Object.getPrototypeOf(odd)).toBe(Object.prototype);
+  });
+});
+
+describe('what a ChemDraw object on a slide holds that is not shown here (Doc.kept)', () => {
+  /** Propane with two plain bracketed groups: one naming its first two atoms and the structure, one naming nothing. */
+  const WITH_KEPT = cdxmlToCdx('<?xml version="1.0"?><CDXML BoundingBox="0 0 30 10"><page><fragment id="9"><n id="1" p="100 100"/><n id="2" p="112.5 92.8"/><n id="3" p="125 100"/><b id="4" B="1" E="2"/><b id="5" B="2" E="3"/></fragment>'
+    + '<bracketedgroup id="40" BracketedObjectIDs="1 2 9"/><bracketedgroup id="41"/></page></CDXML>');
+  const deckWithKept = () => {
+    const files = unzipSync(powerPointDeck());
+    files['ppt/embeddings/oleObject1.bin'] = chemdrawObject(WITH_KEPT, CHEMDRAW_PROG);
+    return readPptx(zipSync(files));
+  };
+  const opened = (got: PptxRead): Deck => {
+    const deck = new Deck(new Doc());
+    deck.load(got.slides.map((s) => deck.makeSlide(s.layout, s.contents, s.notes)), got.size, got.master);
+    return deck;
+  };
+  const written = (deck: Deck, got: PptxRead) => writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((s, i) => ({ layout: s.layout, doc: deck.docOf(i), notes: s.notes })), oleKept: got.oleKept } as DeckData, opts);
+  /** Both groups are there, the first naming two atoms and the whole structure of this drawing. */
+  const whole = (d: Doc) => {
+    const named = d.kept.filter((k) => Object.keys(k.refs).length), bare = d.kept.filter((k) => !Object.keys(k.refs).length);
+    expect([named.length, bare.length]).toEqual([1, 1]);
+    const refs = Object.values(named[0].refs);
+    expect(refs.filter((r) => /^a\d+$/.test(r))).toHaveLength(2);
+    expect(refs.filter((r) => r.startsWith('frag:'))).toHaveLength(1);
+    for (const r of refs) expect(holdsRef(d, r), r).toBe(true);
+    // (the structure by all its atoms: with the first two gone the third still stands for it)
+    const frag = refs.find((r) => r.startsWith('frag:'))!;
+    const last = new Doc();
+    last.bulk(() => { const a = [...d.atoms.values()][2]; last.addAtom(a.x, a.y, a.z, { ...a }); });
+    expect(holdsRef(last, frag)).toBe(true);
+  };
+
+  it('is saved with the object once it is changed on the slide, after Undo and Redo, and by each save after', async () => {
+    let got = deckWithKept();
+    for (const dx of [8, 5]) {
+      const deck = opened(got), d = deck.docOf(0);
+      whole(d);
+      const a = [...d.atoms.values()][0], x = a.x + dx;
+      d.edit('Move', () => d.updateAtom(a.id, { x }));
+      expect(d.undo()).toBe(true);
+      expect(d.redo()).toBe(true);
+      whole(d);
+      const bytes = await written(deck, got);
+      // (in the object ChemDraw opens and in the drawing kept beside it)
+      const tag = Object.entries(tagsIn(bytes)).find(([k]) => k.endsWith(` ${TAG.cdxml}`))![1];
+      expect(tag.match(/bracketedgroup /g)).toHaveLength(2);
+      got = readPptx(bytes);
+      const back = docOf(got);
+      whole(back);
+      expect(back.atoms.get(a.id)!.x).toBeCloseTo(x, 1);
+    }
+  });
+
+  it('leaves an object that is not changed as the file had it', async () => {
+    const got = deckWithKept();
+    const bin = unzipSync(await written(opened(got), got))['ppt/embeddings/oleObject1.bin'];
+    expect(bin).toEqual(chemdrawObject(WITH_KEPT, CHEMDRAW_PROG));
+  });
+
+  it('goes with a duplicated slide, and one Undo of a slide edited as a whole brings it back', async () => {
+    const got = deckWithKept();
+    const deck = opened(got);
+    deck.duplicate([0]);
+    expect(deck.slides).toHaveLength(2);
+    whole(deck.docOf(0));
+    whole(deck.docOf(1));
+    const pasted = deck.copySlides([1]).slides[0].contents;
+    const d = new Doc();
+    d.restoreContents(pasted);
+    whole(d);
+    // (a state of the slide without them, then the one with them)
+    d.restoreContents(new Doc().contents());
+    expect(d.kept).toEqual([]);
+    d.restoreContents(pasted);
+    whole(d);
+  });
+
+  it('stays with its own object: not with another one, nor doubled by copies', async () => {
+    const d = docOf(deckWithKept());
+    d.edit('Draw', () => d.addAtom(900, 500, 8));
+    const lone = [...d.atoms.values()].at(-1)!.id;
+    const sel = (atoms: number[]) => ({ atoms: new Set(atoms), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
+    expect(extractDrawing(d, sel([lone])).kept).toEqual([]);
+    const own = [...d.atoms.keys()].filter((id) => id !== lone);
+    const part = extractDrawing(d, sel(own));
+    whole(part);
+    // (through the clipboard, as text)
+    const clip = nativeDrawing(nativeDrawingText(part))!;
+    whole(clip);
+    for (let i = 0; i < 3; i++) insertDrawing(d, clip, { x: 100 + 200 * i, y: 100 });
+    expect(d.kept.filter((k) => !Object.keys(k.refs).length)).toHaveLength(1);
+    expect(d.kept.filter((k) => Object.keys(k.refs).length)).toHaveLength(4);
+    for (let i = 0; i < 3; i++) expect(d.undo()).toBe(true);
+    whole(d);
+  });
+
+  it('is read from data with anything damaged in it left out', () => {
+    const d = new Doc();
+    const bad = [null, 3, 'x', { xml: 5, refs: {} }, { xml: '<a/>' }, { xml: '<a/>', refs: ['a1'] }, { xml: '<a/>', refs: { 1: 2 } }, { xml: '<ok/>', refs: { 1: 'a1' }, ole: 'x', more: 1 }];
+    d.restoreContents({ ...new Doc().contents(), kept: bad as unknown as Doc['kept'] });
+    expect(d.kept).toEqual([{ xml: '<ok/>', refs: { 1: 'a1' } }]);
+    d.restoreContents({ ...new Doc().contents(), kept: 'x' as unknown as Doc['kept'] });
+    expect(d.kept).toEqual([]);
   });
 });
