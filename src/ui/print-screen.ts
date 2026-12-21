@@ -582,6 +582,7 @@ export class PrintScreen {
     const g = this.gen;
     const at = this.at;
     const html = s.pages[at];
+    const turned = this.shown?.at !== at;
     if (this.shown?.sheets !== s || this.shown.at !== at) {
       const [made] = await picturesForPrint([html], s.w, s.h, this.o.pictureDpi, this.o.color);
       if (g !== this.gen || at !== this.at || s !== this.sheets || !this.el.open) return;
@@ -589,11 +590,12 @@ export class PrintScreen {
     }
     const shown = this.shown.html;
     // the page at the zoom asked for (1 pt = 4/3 CSS px)
-    const box = this.stage.getBoundingClientRect();
+    // (clientWidth and clientHeight: inside the scroll bar, whose room is always kept, so Fit Width never scrolls sideways)
+    const { clientWidth: width, clientHeight: height } = this.stage;
     const pw = s.w * 4 / 3, ph = s.h * 4 / 3, pad = 24;
     const z = this.zoom.value;
-    const k = z === 'page' ? Math.max(0.05, Math.min((box.width - pad * 2) / pw, (box.height - pad * 2) / ph))
-      : z === 'width' ? Math.max(0.05, (box.width - pad * 2) / pw) : Number(z);
+    const k = z === 'page' ? Math.max(0.05, Math.min((width - pad * 2) / pw, (height - pad * 2) / ph))
+      : z === 'width' ? Math.max(0.05, (width - pad * 2) / pw) : Number(z);
     const frame = document.createElement('div');
     frame.className = 'ps-frame';
     frame.style.width = `${pw * k}px`;
@@ -608,6 +610,8 @@ export class PrintScreen {
     const margins = s.layout?.margins ?? this.sheetMargins();
     if (this.showMargins.checked && margins) frame.append(...this.marginLines(margins, s.w, s.h, k));
     this.stage.replaceChildren(frame);
+    // (another page starts at its top; a changed setting keeps the place)
+    if (turned) this.stage.scrollTo?.(0, 0);
   }
 
   /** A sheet's own margins in points, where they can be shown: one page of the active sheet to a piece of paper. */

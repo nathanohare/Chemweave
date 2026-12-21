@@ -41,6 +41,29 @@ describe('the Print screen', () => {
     for (const decls of open) expect(decls).toMatch(/grid-template-rows: minmax\(0, 1fr\)/);
   });
 
+  it('fits the page inside the scroll bar, and starts each page at its top', async () => {
+    const s = openPrintScreen(source(), { print: vi.fn(), flash: vi.fn() });
+    const stage = s.el.querySelector<HTMLElement>('.ps-stage')!;
+    // (the preview is 1000 px wide, 17 of them the scroll bar)
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 600);
+    Object.defineProperties(stage, { clientWidth: { value: 983 }, clientHeight: { value: 600 } });
+    const top = vi.fn();
+    stage.scrollTo = top as typeof stage.scrollTo;
+    await wait();
+    const zoom = [...s.el.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'width'))!;
+    top.mockClear();
+    zoom.value = 'width';
+    zoom.dispatchEvent(new Event('change'));
+    await wait();
+    // (24 px of room on each side)
+    expect(parseFloat(s.el.querySelector<HTMLElement>('.ps-frame')!.style.width)).toBeCloseTo(983 - 48, 3);
+    expect(top).not.toHaveBeenCalled();
+    s.el.querySelector<HTMLElement>('[title="Next Page"], [aria-label="Next Page"]')!.click();
+    await wait();
+    expect(top).toHaveBeenCalledWith(0, 0);
+    s.close?.();
+  });
+
   it('opens on the current page and prints just what it previews', async () => {
     const print = vi.fn(), src = source();
     const s = openPrintScreen(src, { print, flash: vi.fn() });
