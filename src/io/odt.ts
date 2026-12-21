@@ -18,7 +18,7 @@ import { chartPictureNow } from '../render/chart-box-paint';
 import { turnOf } from '../document/arrange';
 import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { fieldText } from '../document/fields';
+import { fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -1538,7 +1538,9 @@ class OdtWriter {
       if (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages')) {
         const name = this.textStyle(r);
         // (in the document's page number format, when it isn't 1, 2, 3: style:num-format, as the cached number is shown)
-        const fmt = this.t.numFormat && this.t.numFormat !== 'decimal' ? this.t.numFormat : null;
+        // (one from Word with a format of its own, PAGE \* roman: in that)
+        const doc = this.t.numFormat && this.t.numFormat !== 'decimal' ? this.t.numFormat : null;
+        const fmt = (o.instr ? pageSwitchFormat(o.instr) : undefined) ?? doc;
         const numFmt = fmt ? ` style:num-format="${NUM_FORMAT_OF[fmt]}"` : '';
         const text = fmt && /^\d+$/.test(shown) ? formatNumber(Number(shown), fmt) : shown;
         const tag = o.code === 'page' ? 'page-number' : 'page-count';

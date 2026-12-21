@@ -35,7 +35,7 @@ import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, ta
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
-import { seqShowsOther, type FieldObj } from '../document/fields';
+import { pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
 
 const TWIP = 20;
@@ -52,15 +52,6 @@ const refMark = (id: number): string => `_Ref${100000000 + id}`;
 
 /** A PAGE field's format switch as Word's field reference gives them (\\* ROMAN, \\* roman, \\* ALPHABETIC, \\* alphabetic, \\* Arabic), its case telling capitals. */
 const PAGE_SWITCHES: Record<PageNumFormat, string> = { decimal: 'Arabic', upperRoman: 'ROMAN', lowerRoman: 'roman', upperLetter: 'ALPHABETIC', lowerLetter: 'alphabetic' };
-function pageSwitchFormat(inst: string): PageNumFormat | undefined {
-  for (const m of inst.matchAll(/\\\*\s*(\w+)/g)) {
-    const w = m[1];
-    if (/^roman$/i.test(w)) return w === w.toUpperCase() ? 'upperRoman' : 'lowerRoman';
-    if (/^alphabetic$/i.test(w)) return w === w.toUpperCase() ? 'upperLetter' : 'lowerLetter';
-    if (/^arabic$/i.test(w)) return 'decimal';
-  }
-  return undefined;
-}
 
 // ---------------------------------------------------------------- reading
 
@@ -2414,6 +2405,8 @@ class RtfWriter {
     // a page number, or the number of pages, as Word's PAGE and NUMPAGES fields (worked out by Word on each page), what it shows here as their result
     if (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages')) {
       // (the page number in the document's format, i, ii, iii and the like: shown so, as odt.ts shows it)
+      // (one from Word with a switch of its own, PAGE \\* roman: that instruction, and the number in its format)
+      if (o.instr) return this.field(o.instr, this.run({ ...r, obj: undefined, text: shown || pageNumberAs(o, o.code === 'numpages' ? String(this.pageTotal) : '1') }));
       const fmt = o.code === 'page' && this.pageFormat && this.pageFormat !== 'decimal' ? this.pageFormat : null;
       const raw = shown || (o.code === 'numpages' ? String(this.pageTotal) : '1');
       const text = fmt && /^\d+$/.test(raw) ? formatNumber(Number(raw), fmt) : raw;

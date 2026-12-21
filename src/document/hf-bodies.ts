@@ -8,7 +8,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { maxOf } from '../io/min-max';
-import { fieldText, type FieldObj } from './fields';
+import { fieldText, pageNumberAs, type FieldObj } from './fields';
 import { parseRev } from './revisions';
 import { styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from './document';
 
@@ -92,8 +92,8 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
 }
 
 export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects'>>, num: string, pages: number, pageOf?: (para: number) => string, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
-  if (o.code === 'page') return num;
-  if (o.code === 'numpages') return String(Number.isFinite(pages) ? Math.max(1, pages) : 1);
+  if (o.code === 'page') return pageNumberAs(o, num);
+  if (o.code === 'numpages') return pageNumberAs(o, String(Number.isFinite(pages) ? Math.max(1, pages) : 1));
   // (`para`: the first paragraph on the page, which the header stands above, for "above" or "below")
   return fieldText(o, { runs: t.runs, paras: t.paras, objects: t.objects, props: t.props, shown, gone }, para, pageOf ?? (() => num), pages, cache);
 }
@@ -193,7 +193,8 @@ export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>
   for (const r of body.runs) {
     if (r.obj !== undefined) {
       const o = t.objects[r.obj];
-      if (o?.kind !== 'field' || o.code !== 'page' || field >= 0) return null;
+      // (a page number with a format of its own, PAGE \* roman: a plain header's has the document's)
+      if (o?.kind !== 'field' || o.code !== 'page' || o.instr || field >= 0) return null;
       field = zone;
       continue;
     }

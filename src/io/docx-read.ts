@@ -4945,7 +4945,7 @@ class DocxReader {
             case 'ptab': { if (hiddenRun) break; const al = c.getAttributeNS(this.W, 'alignment') ?? c.getAttribute('w:alignment'); zone = al === 'center' ? 1 : al === 'right' ? 2 : 0; break; }
             case 'fldSimple': {
               const instr = this.a(c, 'instr') ?? '';
-              if (/^\s*PAGE\b/i.test(instr)) { if (!hiddenRun) pageHere(); }
+              if (/^\s*PAGE\b/i.test(instr)) { if (!hiddenRun) pageHere(); if (hfField(instr)) rich = true; }
               else {
                 // (written the short way, as other programs do: the same as below)
                 if (hfField(instr)) rich = true;
@@ -5415,7 +5415,8 @@ function keepUsedMarks(t: DocText): void {
  */
 function hfField(instr: string): boolean {
   const s = instr.trim();
-  return !!s && !/^PAGE\b/i.test(s);
+  // (a page number with a switch of its own, PAGE \* roman, too: a plain header's has the document's format)
+  return !!s && (!/^PAGE\b/i.test(s) || !!parseFieldInstr(instr)?.instr);
 }
 
 /** A Word colour ("FF0000", "auto") as ours (null for automatic or none). */
