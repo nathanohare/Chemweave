@@ -5,7 +5,7 @@
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, metalFormula } from './elements';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelDonates, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -14,13 +14,16 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
  * NH3 on Pt)? One rule for the molfile writer, CDXML files, the label's tooltip and Contract, so they
  * agree. Its other bonds count by bond order (the NH of C=NH on a metal is an imine's N giving its
  * pair). Not a label with a + charge of its own, NH3 with a + on Al−: its pair already makes the
- * bond, the charge-separated form of the adduct, an ordinary bond (outside review of PR #1232). In a
+ * bond, the charge-separated form of the adduct, an ordinary bond (outside review of PR #1232). Nor
+ * an N2 or O2 label with a − charge and no group, a superoxo M–O–O⁻: the O–O chain the charge goes
+ * on, joined by an ordinary bond, not dinitrogen or dioxygen giving a pair (outside review of PR #1318). In a
  * file (`files`), not a line drawn with a wedge, hash or wavy line either, which is written as drawn
  * (a coordination bond goes from its donor and has no stereo of its own), except a CO's: M–C≡O as an
  * ordinary bond is a file no reader takes. `look`: the bond as the file writes it (a chair drawn flat).
  */
 export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boolean; look?: Bond } = {}): boolean {
   if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
+  if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + o.order, 0);
