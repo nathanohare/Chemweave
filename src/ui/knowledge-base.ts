@@ -57,7 +57,7 @@ const button = (label: string, title: string, on: () => void, primary = false): 
 export function explained(text: string, nuclei = false): DocumentFragment {
   const f = document.createDocumentFragment();
   // formulas with real subscripts (CDCl₃), nuclei with superscripts (¹H): shown so (tooltips too), searched as typed
-  for (const p of explainPieces(text)) { const t = prettyChem(p.text, nuclei); f.append(p.tip ? el('abbr', { textContent: t, title: prettyChem(p.tip) }) : withSigma(t)); }
+  for (const p of explainPieces(text)) { const t = prettyChem(p.text, nuclei); f.append(p.tip ? el('abbr', { title: prettyChem(p.tip) }, withSigma(t)) : withSigma(t)); }
   return f;
 }
 

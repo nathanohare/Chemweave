@@ -44,21 +44,63 @@ export function vpMmHg(text: string): number | null {
  */
 // (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits and commas at most
 // 40, as a run of "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000)
-const VP_PATTERN = notAfter(/(\d[\d,]{0,39}(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i, /[\d,]/);
+const VP_PATTERN = notAfter(/(\d[\d,]{0,39}(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|mbar|bar|psi)\b/gi, /[\d,]/);
 
-/** vpMmHg's reading and where in the text (with any tolerance taken out) it was written. */
-function vpRead(text: string): { mmHg: number; at: number; text: string } | null {
+/** The unit written in square brackets, "118 [mm Hg] @20 °C", as many records have it. */
+const BRACKETED_UNIT = /\[ ?(mm ?Hg|torr|kPa|MPa|Pa|atm|mbar|bar|psi) ?\]/gi;
+/** A number and a dash or ^ right before a reading: a range's first number, or a power of ten that lost its raised digits. */
+const BEFORE_DASH = /(\d+(?:\.\d+)?)( ?)(\^? ?[-−–]|\^)( ?)$/;
+/** What a unit conversion or a saturated-air figure says before its own pressure ("1 mg/L = 137.2 ppm at 25 °C 760 mm Hg"). */
+const CONVERSION = /\bppm\b|\bmg\/(?:l|cu ?m)\b|saturated air/i;
+/** "VP:" or "Vapor pressure" with no other number between it and the reading. */
+const VP_LABEL = /\b(?:VP|vapou?r pressures?)\b[^\d;]*$/i;
+/** The same pressure again in another unit, straight after the first: "(24 mm Hg)", "/SRC: 4.89X10-14 mm Hg/", "(1 hectoPa)". */
+const SECOND_PRESSURE = /^ ?(?:\((?:SRC:)? ?[<>~]? ?\d[^();°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)+|\/(?:SRC:)? ?[<>~]? ?\d[^/;°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)?\/)/i;
+
+/** vpMmHg's reading, the < > ~ before it, and the temperature (°C) written with it. */
+function vpRead(text: string): { mmHg: number; q: string; atC: number | null } | null {
   // (runs of spaces read as one: TOLERANCE and VP_PATTERN would retry from each space of a long run)
-  const t = oneSpace(text).replace(TOLERANCE, '');
-  const m = VP_PATTERN.exec(t);
-  if (!m) return null;
-  const s = m[1].replace(/,/g, '').replace(/\s/g, '').replace('−', '-');
-  const sci = /^([\d.]+)[xX×]10\^?([-+−]?\d+)$/.exec(s);
-  // (as one number, 5e-324: worked out as 5 * 10 ** -324 the power of ten is too small to hold and gives 0)
-  const v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
+  const t = oneSpace(text).replace(TOLERANCE, '').replace(BRACKETED_UNIT, '$1').replace(/\batmospheres?\b/gi, 'atm');
+  let first: { m: RegExpExecArray; at: number; v: number } | null = null;
+  for (const m of t.matchAll(VP_PATTERN)) {
+    // (only the text just before is looked at, so a long text stays quick)
+    const before = t.slice(Math.max(0, m.index - 120), m.index);
+    const s = m[1].replace(/,/g, '').replace(/\s/g, '').replace('−', '-');
+    const sci = /^([\d.]+)[xX×]10\^?([-+−]?\d+)$/.exec(s);
+    // (as one number, 5e-324: worked out as 5 * 10 ** -324 the power of ten is too small to hold and gives 0)
+    let v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
+    let at = m.index;
+    const dash = BEFORE_DASH.exec(before);
+    if (dash) {
+      const [all, low, gap, sign, gap2] = dash;
+      const alone = !/[\d.,xX×] ?$/.test(before.slice(0, dash.index));
+      if (low === '10' && alone && /^\d{1,2}$/.test(s) && sign !== '^' && (sign.startsWith('^') || (!gap && !gap2 && Number(s) < 10))) {
+        // "10-7 mm Hg" is 10⁻⁷ whose raised digits were lost, not 7
+        v = Number(`1e-${s}`);
+        at -= all.length;
+      } else if (!alone || sign.startsWith('^') || Number(low) >= v || (low === '10' && !gap && v <= 15)) continue; // an exponent, or one that can't be told from a range ("3.0X01-2", "10-12")
+    }
+    if (!Number.isFinite(v)) continue;
+    // (the clause the reading is in, up to it)
+    if (CONVERSION.test(before.split(/;|\.\s/).pop()!)) continue;
+    const hit = { m, at, v };
+    if (VP_LABEL.test(before)) { first = hit; break; }
+    first ??= hit;
+  }
+  if (!first) return null;
+  const { m, at, v } = first;
   const u = m[2].toLowerCase().replace(/\s/g, '');
-  const f = u === 'mmhg' || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'mpa' ? (m[2] === 'mPa' ? 0.00000750062 : 7500.62) : u === 'atm' ? 760 : u === 'bar' ? 750.062 : 51.7149;
-  return Number.isFinite(v) ? { mmHg: v * f, at: m.index, text: t } : null;
+  const f = u === 'mmhg' || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'mpa' ? (m[2] === 'mPa' ? 0.00000750062 : 7500.62) : u === 'mbar' ? 0.750062 : u === 'atm' ? 760 : u === 'bar' ? 750.062 : 51.7149;
+  // The temperature is read from this reading's own clause (cut at ";"): a text with several, "20 Pa at
+  // 25 °C; 1.2e-3 Pa at 80 °C", never pairs one with another's. The same pressure in a second unit
+  // stands between the two in many records ("3.2 kPa (24 mm Hg) at 25 °C"), so it is taken out first,
+  // as is the bracket that closes when the reading is itself the second one.
+  const after = t.slice(m.index + m[0].length, m.index + m[0].length + 400).split(';')[0];
+  const rest = after.replace(SECOND_PRESSURE, '').replace(/^ ?[)/]+ ?(?=at\b|@)/i, ' ');
+  const lead = /(?:\bat|@) ?[−-]?\d+(?:\.\d+)? ?(?:°|deg[a-z]*\.?)? ?[CFK] ?: ?$/i.exec(t.slice(Math.max(0, at - 80), at).replace(/(?:[<>~≈≤≥]|less than|greater than|about|approximately) ?$/i, ''))?.[0] ?? '';
+  // (a stand-in for the reading, which is read already: only the temperature beside it is wanted)
+  const atC = readPressureAt([`${lead}1e0 mm Hg${rest}`])?.at ?? null;
+  return { mmHg: v * f, q: qualifier(t.slice(Math.max(0, at - 24), at)), atC };
 }
 
 /** A number with sensible significant figures: 0.0012, 0.68, 7.3, 162, 90,000; below 0.001 as 9.8 × 10⁻¹¹ (it was rounded to 0). */
@@ -128,6 +170,18 @@ function ownPart(text: string, unit: string, c: number): string {
     return text.slice(0, m.index);
   }
   return text;
+}
+/** A reading's value again in brackets, whatever its unit (sources misprint one: "404 °F (207 °F) (Closed cup)"). */
+const SAME_IN_BRACKETS = /^ ?\( ?(?:less than |greater than |below |above |under |over |about |[<>~≈] ?)?[-−]?\d{1,6}(?:\.\d{1,6})? ?(?:° ?[CF]|deg[a-z]{0,6}\.? ?[CF]|K) ?\)/i;
+/**
+ * Whether a flash point's own text says it was measured in a closed cup: the cup named first after it
+ * ("110 °C (open cup) ... 118 °C (closed cup)" is cut before the 118 by ownPart), or named just before
+ * it ("closed cup: 92 °F"). A Tag tester comes as an open cup too, so "tag" alone counts only when
+ * "open" doesn't follow.
+ */
+function closedCup(own: string, lead: string): boolean {
+  const cup = /(closed|\bc\.?c\.?\b|\btag\b(?![\s(,]*open))|\bopen\b|\bo\.?c\.?\b/i.exec(own.replace(/(?:closed|open)(?:[ -]cup)?\s*[:=]\s*$/i, '')); // (a label at its end is the next reading's)
+  return cup ? cup[1] !== undefined : /(?:closed(?:[ -]cup)?|\bc\.?c\.?)\s*[:=]\s*$/i.test(lead);
 }
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
@@ -218,6 +272,13 @@ const SOURCE_TAG = /\((?:NTP|USCG|EPA|NFPA|NIOSH|OSHA|NOAA|ILO|ICSC)[^()]{0,12}\
 const SINK_OR_FLOAT = /-?\s*(?:denser|less dense) than water;?\s*will (?:sink|float)\.?/gi;
 /** A density measured near room temperature (15 to 30 °C, 59 to 86 °F): "at 20 °C/4 °C", "@ 25/25 °C", "(20 °C)", "20 °C/4 °C". */
 const ROOM_TEMP = /(?:at|@)?\s*\(?\s*(-?\d+(?:\.\d+)?)\s*(?:°\s*([CF]))?(?:\s*\/\s*-?\d+(?:\.\d+)?)?\s*°\s*([CF])(?:\s*\/\s*-?\d+(?:\.\d+)?\s*°\s*[CF])?\s*\)?/gi;
+/** The density of a powder with the air between its grains, not the compound's: "0.28 (bulk)", "packed: 0.515 g/cu cm". */
+const BULK = /\b(?:bulk|packed|tapped|loose(?:ly)?)\b/i;
+/**
+ * A remark between slashes after a density ("1.77 /Sodium hypophosphite monohydrate/"), as HSDB writes
+ * them: a word or name ("1-Octene") that starts no unit of volume, closed by a slash that ends a word ("/cu cm at 20/4 °C" is none).
+ */
+const SLASH_REMARK = /\/\s*(?!(?:cu|cubic|c?m|c?m[23³]|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)(?:\d+(?:,\d+)*-)?[A-Za-z(][^/°]{0,200}\/(?=[\s.,;)]|$)/g;
 /** "Density:", "Specific gravity:", "Relative density =" before a density. */
 const DENSITY_LABEL = /^(?:density|specific gravity|sp\.? ?gr\.?|relative density)\s*[:=]?/i;
 
@@ -292,7 +353,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     const own = boiling ? ownPart(seg.split(/vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const since = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, p.lastIndexOf(';', at) + 1), at);
     const unread = boiling && pr === null && (PRESSURE_UNREAD.test(own) || VACUUM_BEFORE.test(since));
-    hits.push({ at, end: normal ? end + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: /closed|\bc\.?c\.?\b|\btag\b/i.test(seg), unread });
+    hits.push({ at, end: normal ? end + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
   // at normal pressure first, then one with no pressure given, then the one at the highest pressure
@@ -361,10 +422,15 @@ export function densityCell(text: string | undefined): ValueNote | null {
     // a number with no unit counts only at the start of a part, after a density's label, a colon or
     // an equals sign ("5,6-double bond" is not one)
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at))) continue;
-    if (/air\s*=|relative gas density|vapou?r density|bulk density|\(gas\b|\bgas:|\bgas\)/.test(seg) || GAS_TAG.test(seg)) continue;
+    if (/air\s*=|relative gas density|vapou?r density|\(gas\b|\bgas:|\bgas\)|\/\s*(?:gas|vapou?r)\b/.test(seg) || GAS_TAG.test(seg)) continue;
+    // (up to the end of its sentence: a bulk density in the next one is another value)
+    const about = t.slice(end, segEnd).split(/\.\s+(?=[A-Z])/)[0];
+    if (BULK.test(t.slice(start, at)) || BULK.test(about)) continue;
+    // (nor a solution's, "1.26 at 23 °C /TECHNICAL 47% WATER SOLUTION/")
+    if (!m[3] && /\/[^/]*\bsolution\b[^/]*\//i.test(about)) continue;
     // (a number with no unit read and a unit of mass per volume after it that this reading doesn't
     // take, "1.2 g/dL", "1.2 (g/L)": that is the number's unit, not g/mL; "1050 (kg/m3)" is kg/m³)
-    const after3 = m[3] ? null : unitAfterNumber(t.slice(end));
+    const after3 = m[3] ? null : unitAfterNumber(t.slice(end).replace(SLASH_REMARK, ' '));
     if (after3 === 'other') continue;
     const unit = (m[3] ?? '').toLowerCase().replace(/\s+/g, '');
     // g/L is a gas's unit, but sources also write it for a liquid's g/mL ("1.368 g/L at 242 °C"):
@@ -402,12 +468,10 @@ const rowLinks = (row: Record<string, Cell>): KbSource[] => {
 /** A Physical Constants row. */
 export function constantsRow(r: CompoundRecord): Record<string, Cell> {
   const vr = r.vp ? vpRead(r.vp.text) : null;
-  const vp = vr?.mmHg ?? null;
+  // a pressure over 1 atm, or given only as more than 1 atm (">1 atm"), is a gas's
+  const gas = vr !== null && vr.q !== '<' && (vr.mmHg > 760 || (vr.q === '>' && vr.mmHg >= 760));
   // the temperature its source measured it at (null when it doesn't say)
-  // (read from the clause, cut at ";", that gave the pressure: a text with several, "20 Pa at 25 °C;
-  // 1.2e-3 Pa at 80 °C", never pairs one with another's temperature)
-  const clause = vr ? vr.text.slice(vr.text.lastIndexOf(';', vr.at) + 1).split(';')[0] : '';
-  const vpAt = vp !== null && vp <= 760 ? readPressureAt([clause])?.at ?? null : null;
+  const vpAt = vr && !gas ? vr.atC : null;
   const mp = tempCell(r.mp?.text), bp = tempCell(r.bp?.text, 'bp'), density = densityCell(r.density?.text), flash = tempCell(r.flash?.text, 'flash');
   const src = [['mp', r.mp], ['bp', r.bp], ['density', r.density], ['flash point', r.flash], ['VP', r.vp]].filter(([, v]) => v).map(([k, v]) => `${k} ${(v as { source: string }).source}`).join('; ');
   return {
@@ -415,7 +479,7 @@ export function constantsRow(r: CompoundRecord): Record<string, Cell> {
     mp: mp?.value ?? null, bp: bp?.value ?? null, density: density?.value ?? null, flash: flash?.value ?? null,
     mpNote: mp?.note ?? null, bpNote: bp?.note ?? null, densityNote: density?.note ?? null, flashNote: flash?.note ?? null,
     bpEstimate: bp?.estimate ? 1 : null,
-    vp: vp === null ? null : vp > 760 ? 'gas' : sig(vp), vpAt: vpAt === null ? null : Math.round(vpAt), smiles: r.smiles, sources: src || null,
+    vp: vr === null ? null : gas ? 'gas' : vr.q + sig(vr.mmHg), vpAt: vpAt === null ? null : Math.round(vpAt), smiles: r.smiles, sources: src || null,
   };
 }
 
@@ -432,7 +496,7 @@ export const PHYSICAL_CONSTANTS: KbTable = {
     { key: 'bp', label: 'bp (°C)', numeric: true, note: 'bpNote', estimate: 'bpEstimate' },
     { key: 'density', label: 'Density (g/mL)', numeric: true, note: 'densityNote' },
     { key: 'flash', label: 'Flash point (°C)', numeric: true, note: 'flashNote' },
-    { key: 'vp', label: 'VP (mmHg)', numeric: true, info: 'Vapor pressure, at the temperature in the next column, as the source gives it (empty: the source doesn\'t say; most are near 25 °C).' },
+    { key: 'vp', label: 'VP (mmHg)', numeric: true, info: 'Vapor pressure, at the temperature in the next column, as the source gives it (empty: the source doesn\'t say; most are near 25 °C). A value given only as a limit keeps its < or >; gas: more than 760 mmHg.' },
     { key: 'vpAt', label: 'VP at (°C)', numeric: true, narrow: true },
     { key: 'sources', label: 'Sources' },
   ],
