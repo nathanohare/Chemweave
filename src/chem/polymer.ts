@@ -7,6 +7,7 @@ import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
 import { labelGraph } from './labels';
+import { ENGINE_SKIPPED } from './client';
 
 /**
  * A ligand's donor atom, an end of a chelate on a metal: N, O, P, S, As or Se, drawn as the
@@ -419,6 +420,26 @@ function farSideAlong(tmp: Doc, from: number, units: ReadonlySet<number>, by: Ve
   tmp.moveAtoms(seen, by.x, by.y);
 }
 
+/**
+ * Why a repeat group's unit wasn't weighed: no bond crosses its brackets (round the whole molecule), its brackets
+ * cross what holds a hapto complex together, the chemistry engine gave no answer (it stopped or failed: asking
+ * again may do), the engine answered that it couldn't cut the unit out (the same each time), or the engine's
+ * pieces held none with the group's first atom.
+ */
+export type UnitMiss = 'noCrossing' | 'hapto' | 'engine' | 'engineError' | 'noPiece';
+
+/** The sentence the Analysis panel and the command line give for a repeat group whose unit wasn't weighed (`numbered`: a count, not a polymer's n). */
+export function unitMissText(miss: UnitMiss, numbered: boolean): string {
+  const group = `a ${numbered ? 'numbered ' : ''}repeat group`;
+  const tail = 'so its formula, mass and SMILES aren\'t given.';
+  if (miss === 'noCrossing') return `This structure has ${group} with no bond crossing its brackets: its unit can't be cut out and weighed on its own, ${tail}`;
+  if (miss === 'hapto') return `This structure has ${group} whose brackets cross a hapto bond (a metal bonded to a ring or π bond): its unit can't be cut out and weighed on its own, ${tail}`;
+  if (miss === 'engine') return `The chemistry engine didn't weigh the unit of this structure's ${numbered ? 'numbered ' : ''}repeat group, ${tail} Try again.`;
+  // (an answer the engine gives again each time: asking again won't help)
+  if (miss === 'engineError') return `The chemistry engine couldn't cut out the unit of this structure's ${numbered ? 'numbered ' : ''}repeat group, ${tail}`;
+  return `This structure has ${group} whose unit can't be cut out at its brackets, ${tail}`;
+}
+
 /** A repeat group's unit as the chemistry engine weighed it (cut out at its crossing bonds). */
 export interface WeighedUnit { text: string; count: number | null; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }
 
@@ -430,7 +451,7 @@ export interface WeighedUnit { text: string; count: number | null; counts: Recor
  * drawn-out unit) and `ex.moved` the molfile atoms of a crossing bond the drawing-out moved. One
  * entry per group of `left`, in order: null for a group with no crossing bond or no piece found.
  * The Analysis panel and the command line both count with it. Null when `stale` says another run
- * came up while the engine worked.
+ * came up while the engine worked. `misses` gets, one per group, why its unit wasn't weighed (null where it was).
  */
 export async function weighLeftUnits(
   doc: Doc,
@@ -438,6 +459,7 @@ export async function weighLeftUnits(
   left: readonly RepeatGroup[],
   fragments: (molblock: string, cuts: [number, number][], joins: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }[] | { error: string } | null>,
   stale: () => boolean = () => false,
+  misses: (UnitMiss | null)[] = [],
 ): Promise<(WeighedUnit | null)[] | null> {
   const index = new Map<number, number>();
   ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
@@ -451,13 +473,17 @@ export async function weighLeftUnits(
     // Cp⁻, so it isn't weighed)
     const inside = new Set(g.inner.map((id) => index.get(id)).filter((k): k is number => k !== undefined));
     const joins = ex.joins ?? [];
-    if (joins.some(([p, q]) => inside.has(p) !== inside.has(q))) { units.push(null); continue; }
-    const pieces = cuts.length ? await fragments(ex.molblock, cuts, joins).catch(() => null) : null;
+    if (joins.some(([p, q]) => inside.has(p) !== inside.has(q))) { units.push(null); misses.push('hapto'); continue; }
+    // (a request the engine stopped on before is skipped each time it is asked again: an answer, not a miss to try again)
+    const pieces = cuts.length ? await fragments(ex.molblock, cuts, joins).catch((e: unknown) => (e instanceof Error && e.message === ENGINE_SKIPPED ? { error: e.message } : null)) : null;
     // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
     if (stale()) return null;
     const at = index.get(g.inner[0]);
     const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
     units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial, ...(unit.charge ? { charge: unit.charge } : {}) } : null);
+    // (a group whose crossing bonds were all lost from the molfile, as a bond with a variable attachment is, has bonds
+    // crossing its brackets: its unit can't be cut out at them)
+    misses.push(unit ? null : !g.crossing.length ? 'noCrossing' : !cuts.length ? 'noPiece' : !pieces ? 'engine' : 'error' in pieces ? 'engineError' : 'noPiece');
   }
   return units;
 }

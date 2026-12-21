@@ -21,7 +21,7 @@ import { typingPrefs } from '../text/typing';
 import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
 import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook } from '../chem/orbitals';
-import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15 } from '../chem/templates';
+import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
@@ -10985,10 +10985,13 @@ export class Editor {
       const place = tp && this.templatePlacement(tp, h, d.start, d.moved ? d.last : null, d.alt, d);
       if (tp && place) {
         const pts = templatePoints(tp, place.pl);
+        // (without the bond ends placing it leaves out, a chair's axial or equatorial bond at a full ring N)
+        const out = templateBondEndsLeftOut(doc, tp, place.pl, { existing: place.existing, bondFrom: place.bondFrom, noMerge: place.noMerge, ok: this.pickableAtom });
+        const shown = tp.bonds.filter(([a, b]) => !out.has(a) && !out.has(b));
         ctx.beginPath();
         // (its double and triple bonds too, each second line on the side of the bond's neighbors)
-        const nbrs = (i: number, skip: number) => tp.bonds.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
-        bonds(tp.bonds.map(([a, b, order, display]) => {
+        const nbrs = (i: number, skip: number) => shown.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
+        bonds(shown.map(([a, b, order, display]) => {
           const around = [...nbrs(a, b), ...nbrs(b, a)];
           const side = around.length ? around.reduce((s, q) => add(s, mul(q, 1 / around.length)), { x: 0, y: 0 }) : null;
           return { a: pts[a], b: pts[b], order: !display || display === 'solid' || display === 'bold' ? order : 1, side };
