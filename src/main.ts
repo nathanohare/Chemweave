@@ -6314,7 +6314,7 @@ const sheetFiles: SheetFileDeps = {
     const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText }), notes);
     return { cdx, emf: await pictureEmfWithPictures(pic).catch(() => pictureEmf(pic)), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1 };
   },
-  readChemdraw: (cdx, style) => docRead.chemdraw!(cdx, style),
+  readChemdraw: (cdx, style, notes) => docRead.chemdraw!(cdx, style, notes),
   get chemdrawObjects() { return officeStructures.xlsx === 'chemdraw'; },
 };
 
@@ -16848,8 +16848,7 @@ async function offerChemdrawToPictures(tab: Tab, name: string): Promise<void> {
     `Convert: each is redrawn from its ChemDraw data and saved as a picture that still opens here as a structure, but no longer opens in ChemDraw from ${app}. Keep: they stay unchanged. Edit ▸ Settings ▸ Documents, Sheets and Export ▸ Save structures in ${app} files as sets the default.`);
   if (got !== 'convert') return;
   if (word) {
-    const failed = docMode?.convertChemdrawObjects(tab.document!) ?? 0;
-    if (failed) flash(`${failed} ChemDraw object${failed === 1 ? '' : 's'} couldn't be read and stay${failed === 1 ? 's' : ''} unchanged.`, 8000);
+    docMode?.convertChemdrawObjects(tab.document!);
   } else convertDeckChemdraw(tab.deck!);
 }
 

@@ -653,8 +653,15 @@ export class StylePanel {
     if (shapes.some((x) => x.kind !== 'ring')) this.color(f?.filled && f.fillColor ? 'Line color' : 'Color', s.color, (v) => set('Color', (x) => x.kind !== 'ring', () => ({ color: v })));
     if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
     if (l) {
-      this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
-      if (l.kind === 'line' || l.kind === 'geo') this.check('Dotted', !!l.dotted, (v) => set('Dotted', (x) => x.kind === 'line' || x.kind === 'geo', () => ({ dotted: v, dashed: v })));
+      const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
+      if (l.kind === 'line' || l.kind === 'geo') {
+        const dotted = this.check('Dotted', !!l.dotted, (v) => set('Dotted', (x) => x.kind === 'line' || x.kind === 'geo', () => ({ dotted: v, dashed: v })));
+        // (side by side: no row more than Dashed alone)
+        const row = document.createElement('div');
+        row.className = 'style-checks';
+        row.append(dashed, dotted);
+        this.body.append(row);
+      }
       if (!geo) this.check('Bold', !!l.bold, (v) => set('Bold', lined, () => ({ bold: v, lineWidth: undefined })));
     }
     if (box) {
@@ -2252,7 +2259,7 @@ export class StylePanel {
     this.row(label, sel);
   }
 
-  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string, html = false): void {
+  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string, html = false): HTMLElement {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = value;
@@ -2264,7 +2271,7 @@ export class StylePanel {
     else span.textContent = label;
     l.append(box, span);
     if (help) l.title = help;
-    this.body.appendChild(l);
+    return this.body.appendChild(l);
   }
 
   private number(label: string, value: number, step: number, min: number, max: number, on: (v: number) => void, help?: string): void {

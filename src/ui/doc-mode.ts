@@ -5674,9 +5674,9 @@ export class DocumentMode {
     return true;
   }
 
-  /** What reading ChemDraw objects made drawings here had to say (an abbreviation's stereochemistry not kept...), once. */
-  private sayObjectNotes(notes: ObjectNotes): void {
-    const told = notes.texts();
+  /** What reading ChemDraw objects made drawings here had to say (an abbreviation's stereochemistry not kept...) and how many couldn't be read, in one message: a second would take the first one's place. */
+  private sayObjectNotes(notes: ObjectNotes, failed = 0): void {
+    const told = [...(failed ? [`${failed} ChemDraw object${failed === 1 ? '' : 's'} couldn't be read and stay${failed === 1 ? 's' : ''} unchanged.`] : []), ...notes.texts()];
     if (told.length) this.host.flash(told.join(' '), 9000);
   }
 
@@ -5706,10 +5706,10 @@ export class DocumentMode {
 
   /**
    * Save As with structures saved as pictures (asked first): every ChemDraw object from ChemDraw
-   * made a structure here that is saved as a picture, in one step to undo. Returns how many
-   * couldn't be read, which stay as they are.
+   * made a structure here that is saved as a picture, in one step to undo. Those that couldn't be
+   * read stay as they are, which is said with what the others had to say.
    */
-  convertChemdrawObjects(f: DocFile): number {
+  convertChemdrawObjects(f: DocFile): void {
     const objects: Record<number, DocObject> = { ...f.t.objects };
     let failed = 0, changed = false;
     const notes = new ObjectNotes();
@@ -5726,8 +5726,7 @@ export class DocumentMode {
       }
     }
     if (changed) f.ed.update({ ...f.t, objects } as DocText, 'Convert ChemDraw Objects to Pictures');
-    this.sayObjectNotes(notes);
-    return failed;
+    this.sayObjectNotes(notes, failed);
   }
 
   /** An embedded object's file was saved in its program: take it back, with a new picture. */

@@ -8,7 +8,7 @@
 // The drawings are read with Chemweave's own CDX and CDXML readers; the formulas need RDKit
 // (`facts`), so this runs after analyse(), before the review window.
 
-import { cdxToCdxml } from '../io/cdx';
+import { ObjectNotes, readChemdrawObject } from '../io/chemdraw-object';
 import { bracketsFor } from './cdxml-brackets';
 import { parseNoDoctype } from '../io/xml';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
@@ -175,14 +175,17 @@ const countsOf = (f: MolFacts | null): Counts | null => {
   return f.pieces.length > 1 ? f.pieces[mainSpecies(f.pieces)].info.counts : f.info.counts;
 };
 
-/** Every structure in the ChemDraw drawings, with its label (a salt's counter-ion, drawn near its cation and not labeled itself, is joined to it). */
-async function drawnStructures(objects: DocObject[], tools: StructureTools): Promise<Drawn[]> {
+/** Every structure in the ChemDraw drawings, with its label (a salt's counter-ion, drawn near its cation and not labeled itself, is joined to it), with what reading them has to say added to `notes`. */
+async function drawnStructures(objects: DocObject[], tools: StructureTools, notes: ObjectNotes): Promise<Drawn[]> {
   const out: Omit<Drawn, 'facts' | 'key'>[] = [];
   objects.forEach((obj, index) => {
     if (obj.kind !== 'chemdraw' || !obj.cdx) return;
-    let cdxml: string;
-    try { cdxml = cdxToCdxml(obj.cdx); } catch { return; }
+    let read: ReturnType<typeof readChemdrawObject>;
+    try { read = readChemdrawObject(obj.cdx); } catch { return; }
+    const cdxml = read.text;
     const structures = drawingStructures(cdxml, tools);
+    // (its element lists are said with the compound; what isn't shown yet is no part of a structure)
+    if (structures.length) notes.add({ told: { ...read.stats.told, elementLists: 0, unlabelledLists: 0 }, otherNotes: read.stats.otherNotes, skipped: {} });
     // (a charged structure without a label is a counter-ion, or a reagent salt's ion ("AgOTf" drawn beside
     // the compound), when the drawing has a labeled or neutral structure; in a drawing of only unlabeled
     // ions it is a counter-ion when a larger ion of the opposite charge takes it: that one is the compound)
@@ -233,7 +236,9 @@ function hrmsCounts(c: ImportedCompound): Counts | null {
 /** Give each compound its structure from the SI's ChemDraw drawings (see above). */
 export async function assignStructures(plan: ImportPlan, tools: StructureTools): Promise<void> {
   const objects = plan.objects;
-  const drawn = await drawnStructures(objects, tools);
+  const notes = new ObjectNotes();
+  const drawn = await drawnStructures(objects, tools, notes);
+  plan.warnings.push(...notes.texts());
   if (!drawn.length) return;
   const byLabel = new Map<string, Drawn[]>();
   for (const d of drawn) if (d.label) { const k = d.label.trim(); byLabel.set(k, [...(byLabel.get(k) ?? []), d]); }

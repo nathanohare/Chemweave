@@ -140,10 +140,10 @@ const clearOf = (clr: Element | null): number => +(1 - opacityOf(clr)).toFixed(3
 /** How see-through a shape's plain fill is (its color's alpha, as Format Shape's Transparency sets it): 0 when solid. */
 const fillClear = (spPr: Element | null): number => clearOf(clrOf(kid(spPr, 'solidFill')));
 
-/** How see-through a shape's gradient fill is, where all its stops are alike (a fill here has one amount: a gradient that fades out would otherwise go whole): 0 when solid. */
+/** How see-through a shape's gradient fill is, by its least see-through stop (a fill here has one amount: by another stop, a gradient that fades out would go whole): 0 when solid. */
 const gradClear = (spPr: Element | null): number => {
-  const all = new Set(kids(kid(spPr, 'gradFill', 'gsLst'), 'gs').map((g) => clearOf(clrOf(g))));
-  return all.size === 1 ? [...all][0] : 0;
+  const stops = kids(kid(spPr, 'gradFill', 'gsLst'), 'gs');
+  return stops.length ? stops.reduce((least, g) => Math.min(least, clearOf(clrOf(g))), 1) : 0;
 };
 
 /** A part's extension, in lower case: what follows the last dot of its file name, "" for a name with none (not the whole path, "media/image1"). */
@@ -234,6 +234,7 @@ function deepGroupShapes(group: Element): DeepShape[] {
   return out;
 }
 const ACTION_WARNING = 'Some items\' actions on a click or on mouse over (Action Settings in PowerPoint) were left out.';
+const PROGRAM_WARNING = 'Links that run programs or macros were left out.';
 const HIDDEN_ARROW_WARNING = 'Some hidden lines with arrowheads came in shown, as arrows can\'t be hidden here.';
 const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
 const PH_PIC_FILL_WARNING = 'Picture fills in placeholders were left out.';
@@ -1789,18 +1790,25 @@ class Reader {
 
   /**
    * An action set on an item itself (Action Settings), said when it is left out: one on a click that
-   * nothing the item became carries (a text box, a line, a group), and any on mouse over.
+   * nothing the item became carries (a text box, a line, a group, or one there is none of here: a
+   * custom show, a macro), any on mouse over, and a sound on either.
    */
   private noteActions(el: Element, doc: Doc, mark: number): void {
     if (this.warnings.has(ACTION_WARNING)) return;
     const c = kid(kids(el).find((k) => /^nv/.test(k.localName)) ?? null, 'cNvPr');
     if (!c) return;
-    let lost = !!this.hlinkOf(kid(c, 'hlinkHover'));
-    if (!lost && this.hlinkOf(kid(c, 'hlinkClick'))) {
-      lost = true;
-      if (el.localName !== 'grpSp') for (let id = mark; id < doc.idMark && lost; id++) lost = !doc.shapes.get(id)?.link;
+    const kept = () => {
+      if (el.localName !== 'grpSp') for (let id = mark; id < doc.idMark; id++) if (doc.shapes.get(id)?.link) return true;
+      return false;
+    };
+    for (const [h, has] of [[kid(c, 'hlinkClick'), kept], [kid(c, 'hlinkHover'), () => false]] as const) {
+      if (!h) continue;
+      // (None, a video's or sound's own click to play it, and an element that names nothing are no action to lose)
+      const action = h.getAttribute('action') ?? '';
+      const does = action ? !/^ppaction:\/\/(noaction|media)\b/.test(action) : !!rAttr(h, 'id');
+      if (does && !has()) this.warnings.add(/^ppaction:\/\/(program|macro)\b/.test(action) ? PROGRAM_WARNING : ACTION_WARNING);
+      if (kid(h, 'snd')) this.warnings.add(ACTION_WARNING);
     }
-    if (lost) this.warnings.add(ACTION_WARNING);
   }
 
   /** Whether the groups being read mirror what is in them (an odd number of them flipped one way). */
@@ -3642,7 +3650,7 @@ class Reader {
       return i < 0 ? null : `#slide-n=${i}`;
     }
     if (action && !action.startsWith('ppaction://hlinkfile')) {
-      this.warnings.add('Links that run programs or macros were left out.');
+      this.warnings.add(PROGRAM_WARNING);
       return null;
     }
     return rel.external ? linkFromTarget(rel.target) : null;

@@ -4,7 +4,7 @@
 // hidden lines that can't be kept, true/false attributes, the room beside a very wide equation.
 // The files are built in code (simulated, not made by PowerPoint) after ECMA-376 Part 1.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Shape, type TableData } from '../src/model';
 import { Deck, defaultMaster } from '../src/deck/deck';
@@ -20,9 +20,13 @@ import { StylePanel } from '../src/ui/style-panel';
 import { REL } from '../src/io/ooxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { itemsToEmf, withDrawing } from '../src/render/emf';
+import { recordPicture } from '../src/render/picture';
+import { VectorContext } from '../src/render/vector';
+import { dataUrl } from '../src/render/images';
 import { powerPointDeck, PNG, xfrm } from './powerpoint-deck';
 
 const HYPER = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink';
+const PIXEL = dataUrl(PNG, 'image/png');
 const opts: PptxOptions = {
   async picture(d) { const box = d.bounds(); return box ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box } : null; },
   async svgToPng() { return PNG; },
@@ -74,6 +78,13 @@ describe('a see-through gradient on a PowerPoint shape', () => {
     // (one amount can't say a fade: the whole shape must not vanish)
     expect(contents(shape('hexagon', grad('', '<a:alpha val="0"/>'))).shapes[0].transparency).toBeUndefined();
   });
+  it('is as see-through as its least see-through stop where the stops are close', () => {
+    // (80 % and 85 % see-through: 20 % and 15 % opaque, in either order)
+    const a = '<a:alpha val="20000"/>', b = '<a:alpha val="15000"/>';
+    expect(contents(shape('hexagon', grad(a, b))).shapes[0].transparency).toBeCloseTo(0.8, 3);
+    expect(contents(shape('hexagon', grad(b, a))).shapes[0].transparency).toBeCloseTo(0.8, 3);
+    expect(contents(shape('hexagon', '<a:gradFill><a:gsLst/></a:gradFill>')).shapes[0].transparency).toBeUndefined();
+  });
 });
 
 describe('a design shape\'s dotted outline', () => {
@@ -116,6 +127,9 @@ describe('a design shape\'s dotted outline', () => {
     const sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([s.id]) } as unknown as Selection;
     const p = new StylePanel(section, body, doc, () => sel, () => p.refresh());
     p.refresh(true);
+    // (Dashed and Dotted share a row, so the shape's settings are no taller than before)
+    const checks = [...body.querySelectorAll('.style-checks label')].map((l) => l.textContent);
+    expect(checks).toEqual(['Dashed', 'Dotted']);
     const tick = () => { const box = [...body.querySelectorAll('label')].find((l) => l.textContent === 'Dotted')!.querySelector('input')!; box.checked = !box.checked; box.dispatchEvent(new Event('change')); p.refresh(true); };
     tick();
     expect(doc.shapes.get(s.id)).toMatchObject({ dotted: true, dashed: true });
@@ -125,6 +139,42 @@ describe('a design shape\'s dotted outline', () => {
     expect(doc.shapes.get(s.id)!.dotted).toBe(true);
     doc.undo();
     expect(doc.shapes.get(s.id)!.dotted).toBeFalsy();
+  });
+});
+
+describe('a dashed or dotted outline, as drawn', () => {
+  /** Each stroke's dashes and width, in widths of the line. */
+  const strokes = (o: Partial<Shape>) => {
+    const doc = new Doc();
+    doc.edit('Draw', () => { doc.addShape({ kind: 'geo', geo: 'hexagon', x1: 0, y1: 0, x2: 80, y2: 40, color: '#000000', ...o } as Omit<Shape, 'id'>); });
+    const out: { on: number; off: number; width: number }[] = [];
+    let dash: number[] = [];
+    const set = vi.spyOn(VectorContext.prototype, 'setLineDash').mockImplementation((d) => { dash = [...d]; });
+    const stroke = vi.spyOn(VectorContext.prototype, 'stroke').mockImplementation(function (this: VectorContext) { out.push({ on: dash[0], off: dash[1], width: this.lineWidth }); });
+    try { recordPicture(doc); } finally { set.mockRestore(); stroke.mockRestore(); }
+    expect(out.length).toBeGreaterThan(0);
+    return out;
+  };
+
+  it('has gaps between the dots of a design shape\'s outline, thin, thick or bold', () => {
+    for (const o of [{ lineWidth: 0.25 }, { lineWidth: 3 }, { lineWidth: 50 }, { bold: true }, {}]) {
+      for (const s of strokes({ ...o, dashed: true, dotted: true })) {
+        if (o.lineWidth) expect(s.width).toBe(o.lineWidth);
+        // (a dot is a round end, as wide as the line: the next one starts clear of it)
+        expect(s.on).toBeLessThan(0.02);
+        expect(s.off / s.width).toBeCloseTo(2.6, 6);
+      }
+    }
+  });
+
+  it('has dashes as long for the width of a design shape\'s outline, thin, thick or bold', () => {
+    for (const o of [{ lineWidth: 0.25 }, { lineWidth: 6 }, { bold: true }, {}]) {
+      for (const s of strokes({ ...o, dashed: true })) expect([s.on / s.width, s.off / s.width]).toEqual([expect.closeTo(3, 6), expect.closeTo(3, 6)]);
+    }
+  });
+
+  it('has gaps between the dots of a bold line', () => {
+    for (const s of strokes({ kind: 'line', geo: undefined, bold: true, dashed: true, dotted: true })) expect(s.off / s.width).toBeCloseTo(2.6, 6);
   });
 });
 
@@ -145,6 +195,39 @@ describe('actions PowerPoint has on items that have none here', () => {
     expect(warnings(line('')).some((w) => LOST.test(w))).toBe(false);
     // (an action set to None, as PowerPoint writes it)
     expect(warnings(line('<a:hlinkClick r:id="" action="ppaction://noaction"/>')).some((w) => LOST.test(w))).toBe(false);
+    expect(warnings(line('<a:hlinkClick r:id=""/>')).some((w) => LOST.test(w))).toBe(false);
+  });
+
+  it('are said to be left out when they name nothing in the file: a custom show, a macro, a sound alone', () => {
+    // (ECMA-376 Part 1, 21.1.2.3.5 hlinkClick: its action, and the a:snd played with it)
+    const show = '<a:hlinkClick r:id="" action="ppaction://customshow?id=0"/>';
+    const macro = '<a:hlinkClick r:id="" action="ppaction://macro?name=Go"/>';
+    const sound = (action: string, id = '') => `<a:hlinkClick r:id="${id}"${action}><a:snd r:embed="" name="Chime"/></a:hlinkClick>`;
+    expect(warnings(shape('hexagon', fill, { nv: show })).filter((w) => LOST.test(w))).toHaveLength(1);
+    expect(warnings(shape('hexagon', fill, { nv: show.replace('hlinkClick', 'hlinkHover') })).some((w) => LOST.test(w))).toBe(true);
+    const run = warnings(shape('hexagon', fill, { nv: macro }));
+    expect(run.filter((w) => /run programs or macros were left out/.test(w))).toHaveLength(1);
+    expect(run.some((w) => LOST.test(w))).toBe(false);
+    expect(warnings(shape('hexagon', fill, { nv: sound(' action="ppaction://noaction"') })).some((w) => LOST.test(w))).toBe(true);
+    // (the link is kept, its sound is not)
+    expect(warnings(shape('hexagon', fill, { nv: sound('', 'WEB') })).some((w) => LOST.test(w))).toBe(true);
+  });
+
+  it('are not said of a deck saved here, with links, a sound and a table on its slide', async () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const geo = { kind: 'geo' as const, geo: 'hexagon', y1: 100, y2: 160, color: '#000000' };
+      ['https://example.org/', '#next', '#end', '#return'].forEach((link, k) => doc.addShape({ ...geo, x1: 100 * k, x2: 100 * k + 60, link }));
+      doc.addShape({ kind: 'picture', src: PIXEL, x1: 80, y1: 300, x2: 120, y2: 340, video: { src: `data:audio/wav;base64,${btoa('RIFF\u0024\u0000\u0000\u0000WAVEfmt ')}`, audio: true } } as never);
+      doc.addShape({ kind: 'picture', src: PIXEL, x1: 180, y1: 300, x2: 220, y2: 340, link: '#first' });
+      doc.addShape({ kind: 'rect', x1: 300, y1: 300, x2: 340, y2: 340, color: '#000000' });
+      doc.addCaption({ x: 400, y: 400, runs: [{ text: 'the page', link: 'https://example.org/a' }], justify: 'left' });
+    });
+    const bytes = await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] }, opts);
+    const xml = strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml']);
+    expect(xml).toContain('ppaction://media');
+    expect(xml).toContain('jump=endshow');
+    expect(readPptx(bytes).warnings.filter((w) => LOST.test(w) || /programs or macros/.test(w))).toEqual([]);
   });
 });
 
