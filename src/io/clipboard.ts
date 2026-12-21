@@ -45,6 +45,7 @@ import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
+import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 export { extractDrawing };
 import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
@@ -236,13 +237,24 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
  */
 export function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's', Map<number, number>>): void {
   const add: Doc['kept'] = [];
+  // (each structure reference worked out once, however many objects name it)
+  const fragTo = new Map<string, string | null>();
   for (const k of src.kept) {
     const refs: Record<string, string> = {};
     for (const [tok, key] of Object.entries(k.refs)) {
-      const frag = key.startsWith('frag:');
-      const bare = frag ? key.slice(5) : key;
-      const to = ids[bare[0] as keyof typeof ids]?.get(Number(bare.slice(1)));
-      if (to !== undefined) refs[tok] = `${frag ? 'frag:' : ''}${bare[0]}${to}`;
+      // (a structure: by those of its atoms that were pasted)
+      const spans = fragSpans(key);
+      if (spans) {
+        let to = fragTo.get(key);
+        if (to === undefined) {
+          const pasted = fragAtomsIn(spans, ids.a).map((a) => ids.a.get(a)!);
+          fragTo.set(key, to = pasted.length ? fragRef(pasted) : null);
+        }
+        if (to) refs[tok] = to;
+        continue;
+      }
+      const to = ids[key[0] as keyof typeof ids]?.get(Number(key.slice(1)));
+      if (to !== undefined) refs[tok] = `${key[0]}${to}`;
     }
     if (Object.keys(k.refs).length && !Object.keys(refs).length) continue;
     add.push({ xml: k.xml, refs });

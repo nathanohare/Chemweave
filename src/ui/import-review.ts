@@ -8,6 +8,7 @@ import type { ReadResult } from '../recognise/reader';
 import type { Checked } from '../recognise/check';
 import type { Pixels } from '../recognise/picture';
 import { recordPicture, pictureSvg } from '../render/picture';
+import { svgDataUrl } from '../io/xml';
 
 export interface FoundPicture {
   /** Where it was found: "Page 3", or the file's name. */
@@ -221,7 +222,7 @@ export function openReview(o: ReviewOptions): void {
     row.checked = checked;
     row.out.textContent = '';
     const pic = checked.doc.atoms.size ? recordPicture(checked.doc, 4) : null;
-    if (pic) row.out.append(el('img', { className: 'import-structure', alt: checked.smiles ?? 'Structure read', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(pictureSvg(pic)) }));
+    if (pic) row.out.append(el('img', { className: 'import-structure', alt: checked.smiles ?? 'Structure read', src: svgDataUrl(pictureSvg(pic)) }));
     else row.out.textContent = 'Nothing read';
     // (and a reading of nothing leaves the box as it is: a correction that couldn't be read stays, to correct)
     if (row.smiles.value === boxThen && checked.smiles !== null) row.smiles.value = checked.smiles;

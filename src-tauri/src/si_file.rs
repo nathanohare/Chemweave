@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
-use crate::folders::rename_retrying;
+use crate::folders::{rename_retrying, rename_retrying_unless};
 
 /// The project's own file, by which a project folder is known.
 const PROJECT_FILE: &str = "project.json";
@@ -967,7 +967,8 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
     })();
     match result {
         // (stopped while it was written or checked: never put in place of the file)
-        Ok(size) => match unless_pack_cancelled(|| rename_retrying(&temp, file)) {
+        // (asked again before each try: one waiting for another program to let go of the file isn't made after a stop)
+        Ok(size) => match rename_retrying_unless(&temp, file, pack_cancelled) {
             Some(Ok(())) => Ok(size),
             Some(Err(e)) => {
                 let _ = std::fs::remove_file(&temp);
@@ -1202,16 +1203,6 @@ fn packs() -> std::sync::MutexGuard<'static, Packs> {
 /// Whether the save this thread is making was stopped (`si_pack_cancel`).
 fn pack_cancelled() -> bool {
     PACK_TOKEN.with(|t| t.borrow().as_ref().is_some_and(|t| packs().cancelled.contains_key(t)))
-}
-
-/// `then` unless the save this thread is making was stopped. (A stop that comes once the file is
-/// being put in place is too late: the save is done by then. The lock isn't held meanwhile, as
-/// putting it in place may wait a moment for another program to let go of the file.)
-fn unless_pack_cancelled<T>(then: impl FnOnce() -> T) -> Option<T> {
-    if pack_cancelled() {
-        return None;
-    }
-    Some(then())
 }
 
 /// The message of a save stopped by `si_pack_cancel` (the app knows it by this start).

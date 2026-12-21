@@ -32,7 +32,7 @@ import { COMMON_ADDUCTS } from '../chem/hrms';
 import { hasWildcard } from '../chem/formula';
 import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
-import { isBlankDrawing, structurePrint } from '../sheet/structure-doc';
+import { isBlankDrawing, shownStructure, structurePrint } from '../sheet/structure-doc';
 import { StructurePictures } from './structure-pictures';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
@@ -71,7 +71,7 @@ import { TILE_NAMES } from '../sheet/dashboard';
 import type { TableDef } from '../sheet/table-styles';
 import type { Contents, TextRun } from '../model';
 import { addQueryCounts, queryNoteText, type QueryCounts } from '../io/chem-formats';
-import type { DocStyle } from '../style';
+import { ACS_1996, type DocStyle } from '../style';
 import type { Tab } from '../workspace';
 import { paintCells, type RunLook } from '../format-painter';
 import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favorites';
@@ -87,6 +87,7 @@ import { SHEET_PAPERS, type PaperName } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
 import { paintCanRun } from './can-run';
 import { SheetCanRun, SHEET_REASONS, structureColumns, CAN_RUN_CHECKS } from '../sheet/can-run';
+import { NOTHING_TO_COPY } from '../editor/can-run';
 import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
@@ -2762,12 +2763,17 @@ export class SheetMode {
     // (the first structure that couldn't be read for another reason, a structure the engine refuses)
     let other: CellError | undefined;
     let refused = 0;
+    /** Whether a structure was left out for being hidden whole (then there is nothing to copy, not nothing selected). */
+    let allHidden = false;
     /** Each reason a structure was refused, once. */
     const why = new Set<string>();
     for (const k of s.keysIn(R).sort((a, b) => a - b)) {
       if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
-      const st = s.cells.get(k)?.structure;
-      if (!st) continue;
+      const whole = s.cells.get(k)?.structure;
+      if (!whole) continue;
+      // (only what is shown, as Copy As Molfile and Copy As CDXML: hidden text boxes, shapes and ChemDraw objects stay out)
+      const st = shownStructure(whole, this.book?.drawingStyle ?? ACS_1996);
+      if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
       const p = this.chem.structure(st);
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;
@@ -2785,7 +2791,7 @@ export class SheetMode {
     if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }
     if (!out.length) {
       // (said here, so the reason a structure was refused is not followed by a second, generic message)
-      this.host.flash(other ? `No SMILES were copied: ${other.detail || other.code}` : 'Select cells with structures in them to copy their SMILES.', other ? 10000 : undefined);
+      this.host.flash(other ? `No SMILES were copied: ${other.detail || other.code}` : allHidden ? NOTHING_TO_COPY : 'Select cells with structures in them to copy their SMILES.', other ? 10000 : undefined);
       return null;
     }
     if (other) leftOut?.(`${refused} structure${refused === 1 ? ' was' : 's were'} left out (${[...why].join('; ')}).`);

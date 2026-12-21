@@ -5,6 +5,8 @@ import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { drawnOutMolfile } from '../chem/molfile';
 import { drawingSpecies } from '../io/chem-formats';
+import { isHidden, withoutHidden } from '../live/visible';
+import type { Structure } from './workbook';
 
 /** A document holding a cell's drawing (new things drawn in it get ids of their own). */
 export function structureDoc(contents: Contents, style: DocStyle): Doc {
@@ -55,4 +57,25 @@ export function structureMolfile(contents: Contents, style: DocStyle, opts: { at
   if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}` };
   if (m.repeatLeft) return { molblock: null, problem: 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it)', repeatLeft: true };
   return { molblock: m.molblock };
+}
+
+/** Each structure's shown part (a structure is never changed in place), with an id of its own, kept apart from the structures' own ids. */
+const shownParts = new WeakMap<Structure, Structure>();
+let nextShownId = -1;
+
+/**
+ * A cell's structure as it is shown, for copying it (Copy As SMILES, as Copy As Molfile and CDXML
+ * copy only what is shown): the structure itself when nothing in it is hidden, else one without its
+ * hidden text boxes, shapes and ChemDraw objects (withoutHidden), always the same one for the same
+ * structure, with a negative id so the chemistry kept for it is not the whole structure's.
+ */
+export function shownStructure(st: Structure, style: DocStyle): Structure {
+  const c = st.contents;
+  if (!c.captions.some(isHidden) && !c.shapes.some(isHidden) && !c.atoms.some(isHidden) && !c.arrows.some(isHidden)) return st;
+  let got = shownParts.get(st);
+  if (!got) {
+    got = { id: nextShownId--, contents: withoutHidden(structureDoc(c, style)).contents() };
+    shownParts.set(st, got);
+  }
+  return got;
 }

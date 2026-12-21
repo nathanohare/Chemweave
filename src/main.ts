@@ -55,6 +55,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
+import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
 import { openRoundTripWindow, type RoundTripResult } from './ui/round-trip-window';
@@ -107,7 +108,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
-import { captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -1632,7 +1633,12 @@ function putCaret(box: HTMLElement, caret: [number, number, string] | Range | nu
   sel?.addRange(caret);
 }
 
-async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null): Promise<void> {
+/**
+ * Paste what `read` gives. 'cancelled' when the person cancelled it (a compound label or stereo group
+ * question) or another tab came to the front, 'handled' when a Smart Scheme species box was filled with it, so a
+ * caller with a fallback (placeDrawingInside) doesn't place the picture as well.
+ */
+async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null): Promise<'cancelled' | 'handled' | void> {
   const here = sameDrawing('The paste');
   let got: Pasted;
   try {
@@ -1641,11 +1647,15 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     flash('Could not paste: ' + String(err));
     return;
   }
-  if (here.left()) return;
+  if (here.left()) return 'cancelled';
   // a Smart Scheme's dashed species box selected: what is pasted becomes that species (not what is
   // dropped somewhere: a drop goes where it was dropped)
   const holder = at ? null : editor.selectedHolder();
-  if (holder !== null) { await pasteIntoSpeciesBox(holder, got); return; }
+  if (holder !== null) {
+    // (a box that couldn't take it, a drawing with no atoms, leaves a picture's caller to place the picture)
+    const how = await pasteIntoSpeciesBox(holder, got);
+    return how === 'filled' ? 'handled' : how === 'cancelled' ? 'cancelled' : undefined;
+  }
   if (got.kind === 'drawing') {
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
     // on slides, structures can take the slide master's bond length; elsewhere they keep their size
@@ -1661,9 +1671,9 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     // where the paste goes is taken first, as the window moves the pointer off the page)
     const point = at ?? pastePoint();
     // (and a compound label a different compound here already has: said, and the paste can be cancelled)
-    if (!(await labelsAllowPaste(got.doc)) || here.left()) return;
+    if (!(await labelsAllowPaste(got.doc)) || here.left()) return 'cancelled';
     const pick = await askStereoGroups(doc, got.doc).catch(() => 'renumber' as const);
-    if (pick === 'cancel' || here.left()) return;
+    if (pick === 'cancel' || here.left()) return 'cancelled';
     const keep = pick === 'keep';
     const before = historyMark();
     // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file says them)
@@ -1678,6 +1688,8 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     await keepPasteInside();
     // (a picture with its drawing inside: the message offers the picture itself, where the drawing went; not when another tab has come to the front meanwhile)
     if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);
+    // (the drawing is in: a picture's caller places no picture, also when another tab came to the front meanwhile)
+    return 'handled';
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
   else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
   else if (got.kind === 'table') pasteTable(got.rows);
@@ -1685,7 +1697,8 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
 }
 
 /** A structure pasted into a Smart Scheme's dashed species box: a drawing, a SMILES string or a molfile. */
-async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
+/** 'filled' when the box took the structure, 'cancelled' when the person cancelled it (or another tab came to the front), 'refused' when there was nothing it could take. */
+async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled' | 'cancelled' | 'refused'> {
   let drawing: Doc | null = null, leftOutNote = '';
   // (a ChemDraw copy's element lists are said, as a paste elsewhere on the page says them)
   if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { leftOutNote = pastedElementListNote(got.doc); fitPasted(got.doc, doc.style); drawing = got.doc; }
@@ -1698,18 +1711,20 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
       if (/chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
       return null;
     })).catch(() => null) : null;
-    if (here.left() || told) return;
+    if (here.left()) return 'cancelled';
+    if (told) return 'refused';
     const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb)) : null;
     if (c) drawing = structureDoc(c, doc.style);
     if (c) leftOutNote = cxLeftOutNote(got.text);
   }
-  if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
+  if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
-  if (!(await labelsAllowPaste(drawing)) || here.left()) return;
+  if (!(await labelsAllowPaste(drawing)) || here.left()) return 'cancelled';
   const pick = await askStereoGroups(doc, drawing).catch(() => 'renumber' as const);
-  if (pick === 'cancel' || here.left()) return;
+  if (pick === 'cancel' || here.left()) return 'cancelled';
   editor.fillSpeciesBox(holder, drawing, pick === 'keep');
   if (leftOutNote) flash(leftOutNote, 9000);
+  return 'filled';
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
@@ -8927,7 +8942,7 @@ function compoundPicture(c: LibCompound): string | null {
   try {
     const d = compoundDrawing(c, ACS_1996, false);
     const pic = recordPicture(d, 2);
-    return pic ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(pictureSvg(pic)) : null;
+    return pic ? svgDataUrl(pictureSvg(pic)) : null;
   } catch {
     return null;
   }
@@ -9532,9 +9547,10 @@ async function placeDrawingInside(bytes: Uint8Array, mime: string, at: { x: numb
   try { d = readCdxml(cdxml).doc; } catch { return false; }
   if (isEmpty(d)) return false;
   const before = historyMark();
-  // (the paste offers Insert as Picture itself: pasteFrom)
-  await pasteFrom(() => ({ kind: 'drawing', doc: d, picture: { mime, bytes } }), at);
-  return stepsSinceMark(before) > 0;
+  // (the paste offers Insert as Picture itself: pasteFrom; a paste the person cancelled, or one
+  // left for another tab or a species box, places no picture either)
+  const how = await pasteFrom(() => ({ kind: 'drawing', doc: d, picture: { mime, bytes } }), at);
+  return how !== undefined || stepsSinceMark(before) > 0;
 }
 
 /** Where the undo history of the tab in front stands (a presentation has one for all its slides), to count the steps made after it. */
@@ -9559,7 +9575,10 @@ function stepsSinceMark(mark: { top: object | undefined; len: number | undefined
 function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: { x: number; y: number } | null, mark: { top: object | undefined; len: number | undefined; key: object }, note?: string): void {
   const n = stepsSinceMark(mark);
   if (n <= 0) return;
-  const still = () => !siActive() && !sheetActive() && !docActive() && stepsSinceMark(mark) === n;
+  // (and the newest step still the paste's own: with an empty history before the paste, an Undo
+  // and then another edit leaves as many steps as the paste made)
+  const top = doc.topStep;
+  const still = () => !siActive() && !sheetActive() && !docActive() && stepsSinceMark(mark) === n && doc.topStep === top;
   flash(`${note ? `${note} ` : ''}Pasted the drawing kept inside the picture, ready to edit.`, 8000, { label: 'Insert as Picture', run: () => {
     if (!still()) { flash('Not changed: something else has changed since the drawing was pasted. Use Undo until it is taken back.', 6000); return; }
     for (let k = 0; k < n; k++) undo();
@@ -9835,7 +9854,7 @@ async function removeWhite(ids: number[]): Promise<void> {
 /** A PNG of an SVG picture, for programs that can't show SVG (w × h pixels, kept to a sensible size). */
 async function svgToPng(svg: string, w: number, h: number): Promise<Uint8Array> {
   const k = Math.min(1, 8000 / w, 8000 / h, Math.sqrt(12e6 / (w * h)));
-  const img = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg));
+  const img = await loadImage(svgDataUrl(svg));
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w * k));
   c.height = Math.max(1, Math.round(h * k));
@@ -10596,7 +10615,7 @@ function fragmentPicture(frag: ReadonlySet<number>, molblock?: string): string |
       d.bulk(() => { addMolfile(d, molblock, 0, 0); });
     } else return undefined;
     const pic = recordPicture(d, 4);
-    return pic ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(pictureSvg(pic)) : undefined;
+    return pic ? svgDataUrl(pictureSvg(pic)) : undefined;
   } catch {
     return undefined;
   }
@@ -11630,8 +11649,11 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     await sheetMode.structureFromText(text);
   },
   'copy-mol': () => {
-    const d = activeStructureDoc();
-    if (!d) { flash('Select a cell with a structure in it.'); return; }
+    const at = activeStructureDoc();
+    if (!at) { flash('Select a cell with a structure in it.'); return; }
+    // (only what is shown, as Copy As CDXML below: a hidden figure's structures and hidden text boxes stay out)
+    const d = withoutHidden(at);
+    if (!d.atoms.size && !allSpecies(d).length) { flash(NOTHING_TO_COPY); return; }
     const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: drawingSpecies(d) });
     return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
   },
@@ -13527,9 +13549,12 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     shapeMenu.show(dropAnchor('insert-icons', '[data-doc="insert-icons"]'), 'Click an icon to put it in the text at the cursor. Double-click it there to change its size or color.', (id) => docMode.insertShape(id), 'icons', true);
   },
   'copy-smiles': async () => {
-    const d = pickedFigureDoc();
-    if (!d) { flash('Click a structure first (it gets a blue frame), then Copy as SMILES.'); return; }
+    const at = pickedFigureDoc();
+    if (!at) { flash('Click a structure first (it gets a blue frame), then Copy as SMILES.'); return; }
     if (!chem.ready) { flash(engineDownText('')); return; }
+    // (only what is shown, as Copy As CDXML: a hidden figure's structures and hidden text boxes stay out)
+    const d = withoutHidden(at);
+    if (!d.atoms.size && !allSpecies(d).length) { flash(NOTHING_TO_COPY); return; }
     const { molblock, repeatLeft } = smilesMolfile(d, d.atoms.keys(), drawingSpecies(d));
     if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
     // (the same tab and the same structure picked after every wait: not another one's SMILES)
@@ -13552,8 +13577,11 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     if (smiles !== null) await copyText(smiles, 'Copied SMILES: ' + smiles);
   },
   'copy-mol': () => {
-    const d = pickedFigureDoc();
-    if (!d) { flash('Click a structure first, then Copy as Molfile Text.'); return; }
+    const at = pickedFigureDoc();
+    if (!at) { flash('Click a structure first, then Copy as Molfile Text.'); return; }
+    // (only what is shown, as Copy As CDXML below: a hidden figure's structures and hidden text boxes stay out)
+    const d = withoutHidden(at);
+    if (!d.atoms.size && !allSpecies(d).length) { flash(NOTHING_TO_COPY); return; }
     const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: drawingSpecies(d) });
     return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
   },
