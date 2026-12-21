@@ -187,6 +187,16 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   return a.z === 6 && a.charge === 1 && doc.valenceSum(free[0]) <= 3;
 }
 
+/** A bare C on an aromatic ring has the same hydrogens as an unlabeled vertex.
+ * For a hapto ring, use the bonds assigned by the ligand solver as well. */
+export function bareRingCarbon(doc: Doc, id: number, written?: ReadonlyMap<number, number>): boolean {
+  const a = doc.atoms.get(id);
+  if (a?.z !== 6 || a.label !== 'C' || a.group || a.charge || a.radical || (a.fileLabel && !a.hByRule)) return false;
+  return (doc.adj.get(id) ?? []).some((bid) =>
+    ringsThroughBond(doc, bid, 7, (b) => !outsideValence(b)).some((ring) =>
+      kekuleAromatic(doc, ring) || (written && ring.length >= 5 && ringBonds(doc, ring).every((k) => written.has(k)))));
+}
+
 /** Rings that use these bonds (every ring in the drawing when `bonds` is empty), up to `maxSize` atoms. */
 export function ringsAmong(doc: Doc, bonds: Iterable<number>, maxSize = 8, accept?: (b: Bond) => boolean): number[][] {
   const seen = new Map<string, number[]>();

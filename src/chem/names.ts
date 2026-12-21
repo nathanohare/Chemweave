@@ -3,6 +3,7 @@
 // anything OPSIN or RDKit decided can be changed by hand afterwards.
 
 import type { NameRequest, NameResponse } from '../worker/opsin-worker';
+import { cxFields, cxRecord } from './cx-fields';
 
 export interface NameResult {
   ok: boolean;
@@ -63,13 +64,11 @@ export function captionName(text: string): string {
  * (`|$_AP1;;;$|`). RDKit keeps SMILES order, so these are also the molfile's atom positions.
  */
 export function attachmentAtoms(smiles: string): number[] {
-  const bar = smiles.indexOf('|');
-  if (bar < 0) return [];
-  // the label layer is the one starting "$" (atom values start "$_AV:")
-  const m = /(?:^\||,)\$(?!_AV:)([^$]*)\$/.exec(smiles.slice(bar));
-  if (!m) return [];
+  const record = cxRecord(smiles);
+  const labels = record && cxFields(record.extras).find((s) => s.startsWith('$') && !s.startsWith('$_AV:'));
+  if (!labels) return [];
   const out: number[] = [];
-  m[1].split(';').forEach((label, i) => { if (/^_AP\d*$/.test(label)) out.push(i); });
+  labels.slice(1, -1).split(';').forEach((label, i) => { if (/^_AP\d*$/.test(label)) out.push(i); });
   return out;
 }
 
@@ -79,10 +78,9 @@ export function attachmentAtoms(smiles: string): number[] {
  * enantiomer, and polymer brackets.
  */
 export function cxNotes(smiles: string): string[] {
-  const bar = smiles.indexOf('|');
-  if (bar < 0) return [];
-  // the layers, without the label layer (whose text could contain anything)
-  const layers = smiles.slice(bar + 1, smiles.lastIndexOf('|')).replace(/\$[^$]*\$/g, '').split(',');
+  const record = cxRecord(smiles);
+  if (!record) return [];
+  const layers = cxFields(record.extras);
   const notes: string[] = [];
   if (layers.some((l) => l === 'r' || /^&\d/.test(l))) notes.push('The name says racemic (rac): the wedges show one enantiomer, so add "rac" or (±) to the drawing if needed.');
   if (layers.some((l) => /^o\d/.test(l))) notes.push('The name gives relative stereochemistry (rel): the wedges show one enantiomer, so add "rel" to the drawing if needed.');

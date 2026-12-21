@@ -1,6 +1,7 @@
 // A SMILES (or a CXSMILES with its |…| extras) as a molfile, by the chemistry engine (RDKit).
 
 import { cxSmiles } from './reaction-io';
+import { cxFields } from './cx-fields';
 import { smilesGraph, hasMacrocycle } from './engine-guard';
 
 /** The parts of RDKit's JavaScript molecule this needs. */
@@ -13,13 +14,14 @@ interface EngineMol { is_valid(): boolean; set_new_coords(useCoordGen?: boolean)
  */
 export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, smiles: string): string | null {
   const cx = cxSmiles(smiles);
+  if (!cx && smiles.includes('|')) return null;
   const mol = rdkit.get_mol(smiles.trim());
   if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
   try {
     // (CoordGen takes minutes over a big ring, and the one engine here answers one request at a time: a
     // macrocycle gets the engine's classic layout instead, as the layouts for Clean Up do; when
     // CoordGen fails or throws, the classic layout is tried)
-    if (!cx || !/(^|,)\(/.test(cx.extras)) {
+    if (!cx || !cxFields(cx.extras).some((s) => s.startsWith('('))) {
       let laid = false;
       if (!hasMacrocycle(smilesGraph(smiles))) {
         try { laid = mol.set_new_coords(true) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }

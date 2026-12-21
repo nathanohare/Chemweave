@@ -12,7 +12,8 @@ import { embedDrawingOf, snapshotOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { isDeviceName } from '../si/ids';
-import { cxLeftOutNote } from '../chem/reaction-io';
+import { cxLeftOutNote, cxSmiles } from '../chem/reaction-io';
+import { cxRecord } from '../chem/cx-fields';
 import { addQueryCounts, chemFormatOf, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
@@ -82,7 +83,17 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
   return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
-    .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(.*))?$/.exec(l)!; return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
+    .map((l) => {
+      const m = /^(\S+)(?:\s+(.*))?$/.exec(l)!;
+      if (!m[2]?.startsWith('|')) return { smiles: m[1], name: (m[2] ?? '').trim() };
+      const record = cxRecord(l, true);
+      if (record) {
+        const smiles = `${record.smiles} |${record.extras}|`;
+        if (cxSmiles(smiles)) return { smiles, name: record.name };
+      }
+      // Leave an invalid line intact so it counts as a failed conversion.
+      return { smiles: l, name: '' };
+    })
     .filter((x) => !/^smiles$/i.test(x.smiles));
 }
 
@@ -190,7 +201,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
     let i = 0;
     for (const r of splitSmilesList(text())) {
       i++;
-      const mb = await deps.smilesToMol(r.smiles).catch(() => null);
+      const mb = r.smiles.includes('|') && !cxSmiles(r.smiles) ? null : await deps.smilesToMol(r.smiles).catch(() => null);
       const d = mb ? molDoc(mb, deps.style) : null;
       if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
       // (a CXSMILES whose S-groups or link nodes a drawing has no place for: counted, and said after)

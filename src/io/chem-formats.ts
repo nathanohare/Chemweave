@@ -29,6 +29,7 @@ import { C4W_NS } from './cml';
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
+import { inStereoRing } from '../chem/stereo-ring';
 import { statedHLabel } from '../chem/hydrogen-count';
 import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
@@ -216,28 +217,16 @@ const bondsByAtom = (bonds: readonly FBond[]): Map<number, number[]> => bondsByA
  */
 function inSmallRing(m: FMol, i: number, byAtom: Map<number, number[]>): boolean {
   const { a, b } = m.bonds[i];
-  const seen = new Set([b]);
-  let front = [b];
-  for (let depth = 1; depth < 7 && front.length; depth++) {
-    const next: number[] = [];
-    for (const x of front) {
-      for (const j of byAtom.get(x) ?? []) {
-        const e = m.bonds[j];
-        if (j === i || e.hbond || e.dative || e.order < 1) continue;
-        const o = e.a === x ? e.b : e.a;
-        // (not through a metal, as an η² alkene drawn with a bond from each carbon, nor a label for a group)
-        const at = m.atoms[o];
-        const z = at && !at.label ? elementNumber(at.sym) : undefined;
-        if (z === undefined || isMetal(z)) continue;
-        if (o === a) return true;
-        if (seen.has(o)) continue;
-        seen.add(o);
-        next.push(o);
-      }
-    }
-    front = next;
-  }
-  return false;
+  const place = (k: number) => {
+    const at = m.atoms[k], z = at && !at.label ? elementNumber(at.sym) : undefined;
+    return z !== undefined && !isMetal(z);
+  };
+  return place(a) && place(b) && inStereoRing(a, b, (x) => (byAtom.get(x) ?? []).flatMap((j) => {
+    const e = m.bonds[j];
+    if (j === i || e.hbond || e.dative || e.order < 1) return [];
+    const o = e.a === x ? e.b : e.a;
+    return place(o) ? [o] : [];
+  }));
 }
 
 /** The indices of the bonds touching any of these atoms, each once, in order (byAtom from bondsByAtom). */
@@ -1117,7 +1106,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         else if (f.order === 1 && sv === 'H') f.stereo = 'hash';
         else if (f.order === 1 && (sv === 'S' || st?.getAttribute('convention') === 'MDL' && st.getAttribute('conventionValue') === '4')) f.stereo = 'wavy';
         // (a crossed (either) double bond: MDL conventionValue 3, as Marvin writes it; coordinators #1078)
-        else if (f.order === 2 && st?.getAttribute('convention') === 'MDL' && st.getAttribute('conventionValue') === '3') f.stereo = 'wavy';
+        else if (f.order === 2 && (sv === 'S' || st?.getAttribute('convention') === 'MDL' && st.getAttribute('conventionValue') === '3')) f.stereo = 'wavy';
         bonds.push(f);
       }
     }
@@ -1210,7 +1199,11 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     for (const b of child.bonds) bonds.push({ ...b, a: indexOf(b.a), b: indexOf(b.b) });
   }
   // expanded superatom groups and other sub-groups keep their atoms in a molecule of their own
-  for (const s of kids(m, 'molecule')) {
+  // Plain CML can nest parts to any depth. Visit each once, including in reactions.
+  // Marvin has its own expansion and depth budget above.
+  const parts = kids(m, 'molecule');
+  for (const s of parts) {
+    if (!mrv) for (const child of kids(s, 'molecule')) parts.push(child);
     const id = s.getAttribute('id') ?? '';
     if (contracted.has(id)) continue;
     addAtoms(s);
@@ -1363,15 +1356,9 @@ export function readCmlFile(text: string): FScene | null {
     // a molecule inside another is one of its parts (read with it)
     if (m.parentElement?.localName === 'molecule') continue;
     const mol = cmlMolecule(m, false);
-    // a molecule made of molecules (Chem4Word's way): its parts
+    // cmlMolecule has already counted every part, even when none had a place.
     if (!mol.atoms.length) {
-      const parts = kids(m, 'molecule').map((part) => cmlMolecule(part, false));
-      // (atoms with no coordinates left out of a molecule that then holds none are still counted, for the whole file: the molecule's
-      // count holds its parts' too, and each part carries its own, so only the rest, the molecule's own atoms, is added here)
-      const own = (mol.leftOut ?? 0) - parts.reduce((t, p) => t + (p.leftOut ?? 0), 0);
-      if (own > 0) scene.leftOut = (scene.leftOut ?? 0) + own;
-      kids(m, 'molecule').forEach((part, i) => yDownOf.set(parts[i], c4wAt(part)));
-      scene.mols.push(...parts);
+      if (mol.leftOut) scene.leftOut = (scene.leftOut ?? 0) + mol.leftOut;
       continue;
     }
     yDownOf.set(mol, c4wAt(m));
@@ -2026,7 +2013,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
         // (an element with the hydrogens the file states, where the valence rule gives another number: OH, CH)
         const label = z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums);
         const atom = doc.addAtom(p.x, p.y, z ?? headZ ?? 6, {
-          charge: a.charge ?? 0, label, ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
+          charge: a.charge ?? 0, label, ...(z === 6 && label === 'C' ? { fileLabel: true } : {}), ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
           ...(a.map ? { mapNo: a.map, atomNumber: String(a.map), showNumber: true } : {}),
           ...(a.enh ? { enhStereo: a.enh.type === 'abs' ? { ...a.enh } : { ...a.enh, group: groups(a.enh.type, a.enh.group ?? 1) } } : {}),
         });
@@ -2135,8 +2122,9 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
     const z = a.label ? undefined : elementNumber(a.sym);
     const radical = RADICAL_OF(a.rad);
     // (pasted or inserted: a label with its own mass or radical on its first element, as when opened)
+    const label = z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums);
     const atom = doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, z ?? labelHeadZ(a) ?? 6, {
-      charge: a.charge ?? 0, label: z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums), ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
+      charge: a.charge ?? 0, label, ...(z === 6 && label === 'C' ? { fileLabel: true } : {}), ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
       // a mapped reaction's atom-atom numbers are shown beside the atoms
       ...(a.map ? { mapNo: a.map, atomNumber: String(a.map), showNumber: true } : {}),
       ...(a.enh ? { enhStereo: a.enh.type === 'abs' ? { ...a.enh } : { ...a.enh, group: groups(a.enh.type, a.enh.group ?? 1) } } : {}),
@@ -2252,7 +2240,7 @@ const ionicPartialNote = (got: { ionicLeft?: number; partialLeft?: number }) => 
   const what = kinds.join(' and ');
   return [`${what} bonds left out (the file has no ${kinds.join(' or ')} bond)`];
 };
-const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment bonds left out, a hapto complex written as ions (Cp⁻, Fe²⁺) instead (the format has no multicenter bond)'] : []);
+const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment bonds left out because the format has no multicenter bond. Neutral ligands are kept separate and charged ligands are written as ions'] : []);
 
 /**
  * The drawing's structures, straight arrows, + signs and text, in bond-length units with y upwards.

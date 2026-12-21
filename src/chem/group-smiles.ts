@@ -6,6 +6,7 @@ import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBo
 import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
+import { drawnSmallRing } from './stereo-ring';
 import { aromaticBondInRing } from './aromatic';
 import { laterJoinValence } from './later-joins';
 
@@ -384,8 +385,7 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
         const [e1, n1, e2, n2] = run.ends;
         if (noEZ(e1, n1) || noEZ(e2, n2)) continue;
         // (a ring of up to seven atoms has its double bond cis; from eight, E or Z: (E)-cyclooctene)
-        const ring = run.doubles === 1 ? ringSize(b) : 0;
-        if (ring && ring < 8) continue;
+        if (run.doubles === 1 && drawnSmallRing(doc, b)) continue;
         return 'The group has a double bond with E/Z geometry, which a label can\'t keep. Contracting it would lose it: keep the group drawn out.';
       }
     }

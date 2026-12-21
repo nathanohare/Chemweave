@@ -31,6 +31,8 @@ describe('the crystal note for a space group whose only other symmetry operation
     const note = crystalPartialNote({ noSymmetry: 'P 21/c', unreadOps: 1 })!;
     expect(note).not.toMatch(/lists no symmetry operations/);
     expect(note.match(/could not be read/g)).toHaveLength(1);
+    expect(note).toMatch(/One of the symmetry operations/);
+    expect(crystalPartialNote({ noSymmetry: 'P 21/c', unreadOps: 3 })).toMatch(/3 of the symmetry operations/);
     expect(note).toMatch(/P 21\/c/);
     // (each alone, as before)
     expect(crystalPartialNote({ noSymmetry: 'P 21/c' })).toMatch(/lists no symmetry operations/);

@@ -15,9 +15,9 @@ import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
-import { kids, descendants, wellFormed, withoutDoctype } from './xml';
+import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
-import { withoutCdxOnly } from './cdx';
+import { fitObjectIds, withoutCdxOnly } from './cdx';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
@@ -148,20 +148,11 @@ export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const out = opts.cdx || opts.own ? text : withoutCdxOnly(text);
   // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
   // was written, its atoms gone, is not in the file)
-  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !hasIdAttr(out, id) ? undefined : id)), kept: doc.kept });
-  return out;
-}
-
-/**
- * Does the CDXML text have an element with this id? In either quote style (an unchanged save in
- * place gives back the file's own text, which may write id='5'), after any white space.
- */
-function hasIdAttr(text: string, id: string): boolean {
-  for (const q of ['"', "'"]) {
-    const s = `id=${q}${id}${q}`;
-    for (let at = text.indexOf(s); at >= 0; at = text.indexOf(s, at + 1)) if (at > 0 && /\s/.test(text[at - 1])) return true;
+  if (!opts.own && !opts.cdx) {
+    const ids = w.keptEls.some(Boolean) ? w.writtenIds() : new Set<string>();
+    lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !ids.has(id) ? undefined : id)), kept: doc.kept });
   }
-  return false;
+  return out;
 }
 
 /**
@@ -220,6 +211,11 @@ class CdxmlWriter {
     this.measure = opts.measure ?? ((t, s, l) => arialWidth(t, s, !!l?.bold));
   }
 
+  /** Read the parsed attributes so whitespace and quotes in an unchanged file don't matter. */
+  writtenIds(): Set<string> {
+    return new Set(descendants(this.root).map((e) => e.getAttribute('id') ?? ''));
+  }
+
   write(): string {
     const doc = this.doc;
     const src = doc.source;
@@ -276,6 +272,13 @@ class CdxmlWriter {
     if (src && !this.changed) return src.text;
     if (b) this.root.setAttribute('BoundingBox', box(b));
     if (!src || doc.page) this.sizePage(b);
+    if (this.nextId > MAX_OBJECT_ID) {
+      const renamed = fitObjectIds(this.root);
+      if (renamed.size) {
+        this.renameRefs(renamed);
+        this.keptEls = this.keptEls.map((id) => id ? renamed.get(id) ?? id : id);
+      }
+    }
     // characters XML 1.0 can't hold (from text pasted out of Word or a PDF) would make the file
     // unreadable: Word's line break (U+000B) becomes a line break, half an emoji U+FFFD, and the rest are dropped
     // (our page and step tags on objects ChemDraw keeps them on)

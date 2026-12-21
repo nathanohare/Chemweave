@@ -94,6 +94,81 @@ describe('labelled carbons as the η-bonded anion', () => {
   });
 });
 
+describe('Kekulé rings and η-bonded ligands in files', () => {
+  it('keeps the hydrogen on each bare C of Kekulé benzene', () => {
+    const d = new Doc();
+    d.bulk(() => {
+      const r = Array.from({ length: 6 }, (_, i) => d.addAtom(15 * Math.cos(i * Math.PI / 3), 15 * Math.sin(i * Math.PI / 3), 6, { label: 'C' }).id);
+      r.forEach((a, i) => d.addBond(a, r[(i + 1) % 6], i % 2 ? 1 : 2));
+    });
+    // Benzene, C6H6 (PubChem CID 241).
+    expect(formulas(d)).toEqual(['C6H6', 'C6H6']);
+    expect(cml.writeCml(d.contents(), 'g').match(/hydrogenCount="1"/g)).toHaveLength(6);
+  });
+
+  it('keeps the hydrogens on both Kekulé Cp rings labeled C', () => {
+    const d = new Doc();
+    d.bulk(() => {
+      const fe = d.addAtom(0, 0, 26).id;
+      for (const dy of [-30, 30]) {
+        const r = cp(d, fe, dy);
+        r.forEach((a, i) => {
+          d.updateAtom(a, { label: 'C' });
+          d.updateBond(d.bondBetween(a, r[(i + 1) % 5])!.id, { order: i % 2 ? 2 : 1, circle: false });
+        });
+      }
+    });
+    // Ferrocene, C10H10Fe (PubChem CID 7611).
+    expect(formulas(d)).toEqual(['C10H10Fe', 'C10H10Fe']);
+  });
+
+  it('writes both terminal oxygens of carbonate without hydrogen', () => {
+    const d = new Doc();
+    d.bulk(() => {
+      const fe = d.addAtom(0, 0, 26).id;
+      cp(d, fe, 30);
+      const a = d.addAtom(-15, -25, 8).id, c = d.addAtom(0, -32).id, b = d.addAtom(15, -25, 8).id;
+      d.addBond(a, c);
+      d.addBond(c, b);
+      d.addBond(c, d.addAtom(0, -47, 8).id, 2);
+      bondHapto(d, fe, [a, c, b]);
+    });
+    // Carbonate CO3²⁻ (IUPAC Red Book 2005, IR-8), Cp C5H5⁻ (PubChem, cyclopentadienide).
+    expect(formulas(d)).toEqual(['C6H5FeO3', 'C6H5FeO3']);
+    expect(writeMolFile(d).text.match(/\bVAL=1\b/g)).toHaveLength(2);
+  });
+
+  it('attaches a one-bond abbreviation to its own Cp carbon', () => {
+    // Ferrocene C10H10Fe (PubChem CID 7611), replacing one H by the named group
+    // (IUPAC Blue Book 2013, P-29 and P-65, substituent groups and carboxylic acids).
+    for (const [label, want] of [['CO2Me', 'C12H12FeO2'], ['COMe', 'C12H12FeO'], ['CF3', 'C11H9F3Fe'], ['CN', 'C11H9FeN'], ['COOH', 'C11H10FeO2']]) {
+      const d = new Doc();
+      d.bulk(() => {
+        const fe = d.addAtom(0, 0, 26).id;
+        cp(d, fe, 30);
+        d.updateAtom(cp(d, fe, -30)[0], { label });
+      });
+      expect([label, ...formulas(d)]).toEqual([label, want, want]);
+    }
+  });
+
+  it('writes neutral η⁴ and η⁶ ligands with their double bonds', () => {
+    // 1,3-Butadiene C4H6 (PubChem CID 7845), benzene C6H6 (PubChem CID 241).
+    for (const [n, want] of [[4, 'C4H6Fe'], [6, 'C6H6Fe']] as const) {
+      const d = new Doc();
+      d.bulk(() => {
+        const r = Array.from({ length: n }, (_, i) => d.addAtom(15 * Math.cos(i * Math.PI / 3), 15 * Math.sin(i * Math.PI / 3)).id);
+        for (let i = 1; i < n; i++) d.addBond(r[i - 1], r[i], n === 4 ? 1.5 : 1);
+        if (n === 6) d.addBond(r[5], r[0]);
+        bondHapto(d, d.addAtom(20, 30, 26).id, r);
+      });
+      const separate = toMolfile(d, d.atoms.keys(), '', { files: true, multicentres: false }).molblock;
+      expect([...formulas(d), formulaOf(separate)]).toEqual([want, want, want]);
+      expect(separate).not.toMatch(/M  CHG|CHG=/);
+    }
+  });
+});
+
 describe('Chem4Word CML: a carbon labelled C', () => {
   it('gives every carbon of ferrocene labelled C its hydrogen, as the molfile does', () => {
     const d = new Doc();

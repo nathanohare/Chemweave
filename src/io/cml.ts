@@ -28,6 +28,8 @@
 import type { Atom, Bond, Contents } from '../model';
 import { Doc, isMetalAtom, outsideValence, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
+import { bareRingCarbon } from '../chem/aromatic';
+import { drawnSmallRing } from '../chem/stereo-ring';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
@@ -209,6 +211,7 @@ export function readCml(text: string): Contents | null {
     const { sum, drawn } = stats.get(id) ?? NO_BONDS;
     const label = statedHLabel(a.z, n - drawn, sum, a.charge, a.radical);
     if (label) a.label = label;
+    if (label === 'C') a.fileLabel = true;
   }
   return { atoms, bonds, captions: [], arrows: [], shapes: [] };
 }
@@ -296,7 +299,7 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   // the rule's: as this program's molfile says, shownValence)
   // (an aromatic carbon labelled C has its ring's count, as an unlabelled one has and as the molfile
   // writer gives it: the label shows no hydrogens of its own there)
-  const n = label && !(a.fileLabel && a.hByRule) && !(aromatic && a.z === 6 && label === 'C') ? labelHydrogens(label, a.z) : rule;
+  const n = label && !(a.fileLabel && a.hByRule) && !(aromatic && !a.fileLabel && a.z === 6 && label === 'C') ? labelHydrogens(label, a.z) : rule;
   return n === null ? null : n + drawn;
 }
 
@@ -663,6 +666,16 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   c = ionicHapto(c);
+  // Use the same atoms and bonds for the XML and the kept-name signatures.
+  if (c.atoms.some((a) => a.label === 'C') || c.bonds.some((b) => b.order === 2 && b.display === 'wavy')) {
+    const d = new Doc();
+    d.restoreContents(c);
+    c = {
+      ...c,
+      atoms: c.atoms.map((a) => bareRingCarbon(d, a.id) ? { ...a, label: null } : a),
+      bonds: c.bonds.map((b) => b.order === 2 && b.display === 'wavy' && drawnSmallRing(d, b) ? { ...b, display: 'solid' as const } : b),
+    };
+  }
   const names = keptNames(old);
   // (signatures are worked out only when some molecule of the old CML has names to give back)
   const anyNames = [...names.values()].some((l) => l.some((e) => e.names.length));
@@ -744,7 +757,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
  */
 function ionicHapto(c: Contents): Contents {
   const byId = new Map(c.atoms.map((a) => [a.id, a]));
-  const hapto = c.atoms.filter((a) => a.multi && !a.variable && a.multi.length % 2 === 1);
+  const hapto = c.atoms.filter((a) => a.multi && !a.variable && (a.multi.length % 2 === 1 || [4, 6].includes(a.multi.length)));
   if (!hapto.length) return c;
   const d = new Doc();
   d.restoreContents(c);
