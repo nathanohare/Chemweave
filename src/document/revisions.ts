@@ -203,6 +203,7 @@ export function trackedReplaceAll(runs: TextRun[], places: readonly { start: num
   let rest: TextRun | undefined;
   const upTo = (end: number): TextRun[] => {
     const got: TextRun[] = [];
+    // bounded: each pass finishes a run (the runs run out) or reaches `end`
     while (at < end) {
       const r = rest ?? runs[i];
       if (!r) break;
