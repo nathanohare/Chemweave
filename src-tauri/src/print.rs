@@ -16,11 +16,66 @@ pub fn printers() -> Printers {
     imp::printers()
 }
 
+/// The printer's own settings from the Print screen: collated or not, one or two sides
+/// ("one", "long", "short" edge, or "default": the printer's), and "color", "gray" or "default".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub collate: bool,
+    pub duplex: Duplex,
+    pub color: ColorMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Duplex {
+    Default,
+    One,
+    Long,
+    Short,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorMode {
+    Default,
+    Color,
+    Gray,
+}
+
+/// The settings as the page names them (anything else: the printer's own).
+pub fn device(collate: bool, duplex: &str, color: &str) -> Device {
+    Device {
+        collate,
+        duplex: match duplex {
+            "one" => Duplex::One,
+            "long" => Duplex::Long,
+            "short" => Duplex::Short,
+            _ => Duplex::Default,
+        },
+        color: match color {
+            "color" => ColorMode::Color,
+            "gray" => ColorMode::Gray,
+            _ => ColorMode::Default,
+        },
+    }
+}
+
 /// Print the page as it now is to `printer`, on w × h point pages (turned landscape when wider
-/// than tall), `copies` times; `pages` like "1-3, 5" (empty: all of them).
+/// than tall), `copies` times; `pages` like "1-3, 5" (empty: all of them); collated or not, on one
+/// or both sides and in color or gray as the Print screen chose (older callers: the printer's own).
 #[tauri::command]
-pub async fn print_page(window: tauri::WebviewWindow, printer: String, w: f64, h: f64, copies: i32, pages: String) -> Result<(), String> {
-    imp::print(window, printer, w, h, copies, pages).await
+#[allow(clippy::too_many_arguments)]
+pub async fn print_page(
+    window: tauri::WebviewWindow,
+    printer: String,
+    w: f64,
+    h: f64,
+    copies: i32,
+    pages: String,
+    collate: Option<bool>,
+    duplex: Option<String>,
+    color: Option<String>,
+) -> Result<(), String> {
+    let d = device(collate.unwrap_or(true), duplex.as_deref().unwrap_or("default"), color.as_deref().unwrap_or("default"));
+    imp::print(window, printer, w, h, copies, pages, d).await
 }
 
 /// HRESULTs that say the WebView2 runtime lacks an interface or a method (a runtime too old for
@@ -51,7 +106,7 @@ fn print_error(code: i32, message: &str) -> String {
 
 #[cfg(windows)]
 mod imp {
-    use super::Printers;
+    use super::{ColorMode, Device, Duplex, Printers};
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
     use webview2_com::PrintCompletedHandler;
     use windows::core::{Interface, HSTRING, PWSTR};
@@ -111,7 +166,7 @@ mod imp {
         });
     }
 
-    pub async fn print(window: tauri::WebviewWindow, printer: String, w: f64, h: f64, copies: i32, pages: String) -> Result<(), String> {
+    pub async fn print(window: tauri::WebviewWindow, printer: String, w: f64, h: f64, copies: i32, pages: String, device: Device) -> Result<(), String> {
         let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
         let done = tx.clone();
         window
@@ -146,6 +201,18 @@ mod imp {
                             if !pages.trim().is_empty() {
                                 s2.SetPageRanges(&HSTRING::from(pages.trim()))?;
                             }
+                            s2.SetCollation(if device.collate { COREWEBVIEW2_PRINT_COLLATION_COLLATED } else { COREWEBVIEW2_PRINT_COLLATION_UNCOLLATED })?;
+                            match device.duplex {
+                                Duplex::Default => {}
+                                Duplex::One => s2.SetDuplex(COREWEBVIEW2_PRINT_DUPLEX_ONE_SIDED)?,
+                                Duplex::Long => s2.SetDuplex(COREWEBVIEW2_PRINT_DUPLEX_TWO_SIDED_LONG_EDGE)?,
+                                Duplex::Short => s2.SetDuplex(COREWEBVIEW2_PRINT_DUPLEX_TWO_SIDED_SHORT_EDGE)?,
+                            }
+                            match device.color {
+                                ColorMode::Default => {}
+                                ColorMode::Color => s2.SetColorMode(COREWEBVIEW2_PRINT_COLOR_MODE_COLOR)?,
+                                ColorMode::Gray => s2.SetColorMode(COREWEBVIEW2_PRINT_COLOR_MODE_GRAYSCALE)?,
+                            }
                             let handler = PrintCompletedHandler::create(Box::new(move |hr, status| {
                                 let _ = done.send(match (hr, status) {
                                     (Err(e), _) => Err(super::print_error(e.code().0, &e.message())),
@@ -177,13 +244,13 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::Printers;
+    use super::{Device, Printers};
 
     pub fn printers() -> Printers {
         Printers { names: Vec::new(), default: None }
     }
 
-    pub async fn print(_window: tauri::WebviewWindow, _printer: String, _w: f64, _h: f64, _copies: i32, _pages: String) -> Result<(), String> {
+    pub async fn print(_window: tauri::WebviewWindow, _printer: String, _w: f64, _h: f64, _copies: i32, _pages: String, _device: Device) -> Result<(), String> {
         Err("unsupported: printing through the app's own Print window is on Windows only".into())
     }
 }
@@ -202,5 +269,13 @@ mod tests {
         // no words from Windows: its number, with a reason
         assert_eq!(print_error(0x8000_4005_u32 as i32, "  "), "Windows didn't say why printing failed (error 0x80004005).");
         assert_eq!(unsupported(""), "unsupported: this WebView2 is too old for print settings");
+    }
+
+    #[test]
+    fn the_print_screens_settings_are_read_and_anything_else_is_the_printers_own() {
+        assert_eq!(device(false, "long", "gray"), Device { collate: false, duplex: Duplex::Long, color: ColorMode::Gray });
+        assert_eq!(device(true, "short", "color"), Device { collate: true, duplex: Duplex::Short, color: ColorMode::Color });
+        assert_eq!(device(true, "one", "default"), Device { collate: true, duplex: Duplex::One, color: ColorMode::Default });
+        assert_eq!(device(true, "sideways", "sepia"), Device { collate: true, duplex: Duplex::Default, color: ColorMode::Default });
     }
 }
