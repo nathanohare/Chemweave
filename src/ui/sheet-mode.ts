@@ -61,7 +61,7 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
-import { printSheet, previewPages, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
+import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
@@ -935,7 +935,7 @@ export class SheetMode {
       case 'sheet-fit-columns': this.page.scaling('columns'); break;
       case 'sheet-fit-rows': this.page.scaling('rows'); break;
       case 'clear-print-area': this.page.set('Clear Print Area', { printArea: undefined }); break;
-      case 'print-preview': this.printPreview(); break;
+      case 'print-preview': this.host.print?.(); break;
       case 'data-analysis': this.analysis.dataAnalysis(); break;
       case 'indent-more': case 'indent-less': this.look.indent(name === 'indent-more' ? 1 : -1); break;
       case 'subtotal': this.outline.subtotal(); break;
@@ -2559,22 +2559,22 @@ export class SheetMode {
     return { attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${esc(css.join(';')).replace(/"/g, '&quot;')}"` : ''}`, body: picture() ?? rich ?? esc(text).replace(/\n/g, '<br>') };
   }
 
-  /** Page Layout > Print Preview: the pages as they will print. */
-  printPreview(): void {
-    const name = this.tab?.name ?? 'Sheet';
-    const got = this.printedSheet({ selection: false, ignoreArea: false, file: name });
-    if (!got) { this.host.flash('There is nothing in this sheet to print.'); return; }
-    previewPages(got, `${this.view.sheet!.name}`, () => this.host.print?.());
-  }
-
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
-  printedSheet(opts: { selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects }): PrintedSheet | null {
+  /** (`sheet`, by its place in the workbook: that one in place of the one showing, for the whole workbook) */
+  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects; numbers?: { from: number; total: number } }): PrintedSheet | null {
+    if (opts.sheet !== undefined) { this.view.commitEdit(); return this.view.asSheet(opts.sheet, () => this.printedSheet({ ...opts, sheet: undefined })); }
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
     const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
     if (opts.selection && !sel) return null;
-    return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.cut ? { cut: opts.cut } : {}) });
+    return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
+  }
+
+  /** How many pages a sheet of the workbook prints on (Print Entire Workbook's page numbers). */
+  printedCount(i: number): number {
+    const s = this.book?.sheets[i];
+    return s ? this.view.asSheet(i, () => pagesPrinted(s, this.printDeps(), { file: '' })) : 0;
   }
 
   /** The cells printed as the grid shows them. */
@@ -2596,12 +2596,13 @@ export class SheetMode {
    * them), with their cropped pictures cut down to the part shown (sheet-print.ts cropSheetPictures),
    * and the sheet they are of: printedSheet prints them only with that sheet.
    */
-  async printedObjects(opts: { selection: boolean; ignoreArea: boolean }, pixels: (src: string) => Promise<EmfPixels | null>, progress?: (done: number, total: number) => void): Promise<CutObjects> {
-    const v = this.view, s = v.sheet;
+  async printedObjects(opts: { sheet?: number; selection: boolean; ignoreArea: boolean }, pixels: (src: string) => Promise<EmfPixels | null>, progress?: (done: number, total: number) => void): Promise<CutObjects> {
+    const v = this.view, s = opts.sheet === undefined ? v.sheet : this.book?.sheets[opts.sheet];
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();
     const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
-    const on = opts.selection && !sel ? [] : objectsPrinted(s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' });
+    const pick = () => objectsPrinted(s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' });
+    const on = opts.selection && !sel ? [] : opts.sheet === undefined ? pick() : v.asSheet(opts.sheet, pick);
     return cropSheetPictures(on, pixels, s, progress);
   }
 
