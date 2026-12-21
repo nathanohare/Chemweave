@@ -9,6 +9,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { engineDownText } from '../src/chem/engine-down';
+import { plainMeasure } from '../src/chem/reaction';
+import { Doc } from '../src/model';
+import { emptyTable } from '../src/table';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 const cut = (head: string, end: string) => { const at = main.indexOf(head); expect(at, head).toBeGreaterThan(-1); return main.slice(at, main.indexOf(end, at) + end.length); };
@@ -17,6 +20,47 @@ function run<T>(src: string, value: string, deps: Record<string, unknown>): T {
   const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   return new Function(...Object.keys(deps), `${js}; return ${value};`)(...Object.values(deps)) as T;
 }
+
+/** What main.ts takes from src/live/painted.ts (nothing in a version without it). */
+const painted = async (): Promise<Record<string, unknown>> => { const at = '../src/live/painted'; return import(/* @vite-ignore */ at).catch(() => ({})); };
+
+describe('Expand Generic Structure', () => {
+  it('starts its copies right of a wide table under the structure', async () => {
+    const doc = new Doc();
+    doc.edit('make', () => {
+      doc.addAtom(0, 0);
+      doc.addShape({ kind: 'table', x1: -20, y1: 50, x2: 300, y2: 120, table: emptyTable(3, 3, 10) });
+    });
+    const right = run<number>(cut('  const right = Math.max(coreBox.x2', ';\n'), 'right', { ...(await painted()), doc, coreBox: { x2: 0 }, editor: { measure: () => plainMeasure(doc) } });
+    expect(right).toBeGreaterThanOrEqual(300);
+  });
+});
+
+describe('the arrows at the window\'s edge', () => {
+  it('point to what is shown, not to hidden text and shapes', async () => {
+    const doc = new Doc();
+    doc.edit('make', () => {
+      doc.addAtom(0, 0);
+      doc.addCaption({ x: 600, y: 0, runs: [{ text: 'hidden' }], justify: 'left', hidden: true });
+      doc.addShape({ kind: 'rect', x1: 700, y1: 0, x2: 720, y2: 20, hidden: true });
+      doc.addShape({ kind: 'rect', x1: 800, y1: 0, x2: 820, y2: 20 });
+    });
+    const targets = run<() => { what: string }[]>(cut('function arrowTargets(', '\n}\n'), 'arrowTargets', { ...(await painted()), doc, targetsCache: null, orientPrefs: { arrowsTo: 'everything' }, editor: { dragging: false } })();
+    expect(targets.map((t) => t.what)).toEqual(['structure', 'shape']);
+  });
+});
+
+describe('the Insert ▸ Diagrams cards', () => {
+  it('keep an outline when focused, which high contrast shows', () => {
+    // (every other focus style: tests/focus-outline.test.ts)
+    const css = readFileSync(join(__dirname, '..', 'src/app.css'), 'utf8');
+    const at = css.indexOf('.ribbon .cr-tpl-pane button.cr-tpl:focus-visible {');
+    expect(at).toBeGreaterThan(-1);
+    const rule = css.slice(at, css.indexOf('}', at));
+    expect(rule).toContain('outline: 2px solid transparent');
+    expect(rule).not.toContain('outline: none');
+  });
+});
 
 describe('the Newman projection\'s “Click a single bond” banner', () => {
   it('goes when another tool is taken, by a key too, and stays with the Newman tool', () => {
