@@ -179,25 +179,30 @@ export interface TableBox {
   depth: number;
   /** How far it is moved in from the left margin when it lines up at the left (Word's indent from left). */
   indent?: number;
-  /** For a row that starts a vertically merged cell: the row after the last one that must go on the same page with it (a merged cell is drawn whole at its first row). */
-  keepTo?: Record<number, number>;
-  /** When merged cells overlap (keepTo joins them): each row's own merge alone, for a page the joined rows don't fit on. */
-  keepOwn?: Record<number, number>;
+  /** The rows each vertically merged cell spans (the first, and the one after the last): kept on one page, as the cell is drawn whole at its first row. */
+  merges?: [number, number][];
 }
 
 /**
- * The row after the last one to keep on a page with row `r` of a table (undefined: none): all the
- * rows its overlapping merged cells span, or, where those are taller than a page (`room`), only the
- * ones the cell starting in this row spans. `high` gives the height of rows a to b (b left out).
+ * The rows of a table to keep on one page, as the row each group starts at and the one after its
+ * last: merged cells that overlap are kept together as far as they fit on a page (`room`) as one,
+ * the shortest joined first, so one taller than a page (which is cut wherever it breaks) doesn't
+ * take the others with it. `hs` gives the rows' heights.
  */
-export function keptEnd(tb: Pick<TableBox, 'keepTo' | 'keepOwn'> | undefined, r: number, room: number, high: (a: number, b: number) => number): number | undefined {
-  const all = tb?.keepTo?.[r];
-  if (all !== undefined && high(r, all) <= room) return all;
-  const own = tb?.keepOwn?.[r];
-  if (own === undefined || high(r, own) > room) return undefined;
-  // (inside a group that is kept whole, there is nothing more to keep)
-  for (const [k, to] of Object.entries(tb!.keepTo!)) if (Number(k) < r && to > r && high(Number(k), to) <= room) return undefined;
-  return own;
+export function keptGroups(merges: [number, number][], hs: number[], room: number): Map<number, number> {
+  const upTo = [0];
+  for (const h of hs) upTo.push(upTo[upTo.length - 1] + h);
+  const high = (a: number, b: number) => (upTo[b] ?? upTo[upTo.length - 1]) - (upTo[a] ?? 0);
+  const groups = new Map<number, number>();
+  for (const [from, to] of [...merges].sort((x, y) => high(...x) - high(...y))) {
+    const over: number[] = [];
+    let a = from, b = to;
+    for (const [g1, g2] of groups) if (g1 < to && from < g2) { over.push(g1); a = Math.min(a, g1); b = Math.max(b, g2); }
+    if (high(a, b) > room) continue;
+    for (const g of over) groups.delete(g);
+    groups.set(a, b);
+  }
+  return groups;
 }
 
 export { CELL_PAD, GRID_LINE, ACS_LINE } from './table-styles';
@@ -958,9 +963,9 @@ export class DocLayouter {
       // (the lines' heights worked out only for such a table)
       const keptRows = (ls: LaidLine[], h: (l: LaidLine, i: number) => number): number => {
         const tb = ls[0]?.block !== undefined ? tables.get(ls[0].block) : undefined;
-        const high = (a: number, b: number) => sum(ls.slice(a, b).map((l, i) => h(l, a + i)));
-        const to = keptEnd(tb, 0, textH, high);
-        return to === undefined ? 0 : high(0, to);
+        if (!tb?.merges) return 0;
+        const rowHs = ls.map(h);
+        return sum(rowHs.slice(0, keptGroups(tb.merges, rowHs, textH).get(0) ?? 0));
       };
       if (ps.keepNext && hasContent && p + 1 < n) {
         const next = laid[p + 1].lines;
@@ -1039,22 +1044,23 @@ export class DocLayouter {
       let onPage = 0;
       // (the row of its table each line is, counted once: for the merged cells' check below)
       let rowNo: number[] | null = null;
+      let kept: { of: TableBox; groups: Map<number, number> } | null = null;
       while (i < pl.length) {
         let ft = lineFeet(pl[i]);
         // a table row that starts a vertically merged cell goes to the next page with the rows the
         // cell spans when they don't all fit (the merged cell is drawn whole with its first row),
         // unless they wouldn't fit on a page of their own either
         const tbk = pl[i].block !== undefined ? tables.get(pl[i].block!) : undefined;
-        if (tbk?.keepTo && hasContent) {
+        if (tbk?.merges && hasContent) {
           if (!rowNo) { const r: number[] = []; for (let k = 0; k < pl.length; k++) r.push(k > 0 && pl[k - 1].block === pl[k].block ? r[k - 1] + 1 : 0); rowNo = r; }
           const row = rowNo[i];
-          const high = (a: number, b: number) => sum(hs.slice(i + a - row, i + b - row));
-          const to = keptEnd(tbk, row, textH, high);
-          if (to !== undefined && cursor + high(row, to) > textH - footArea(ft) + 0.01) { nextColumn(); onPage = 0; }
+          if (!kept || kept.of !== tbk) kept = { of: tbk, groups: keptGroups(tbk.merges, hs.slice(i - row, i - row + tbk.hs.length), textH) };
+          const to = kept.groups.get(row);
+          if (to !== undefined && cursor + sum(hs.slice(i, i + to - row)) > textH - footArea(ft) + 0.01) { nextColumn(); onPage = 0; }
         }
         if (hasContent && cursor + hs[i] > textH - footArea(ft) + 0.01) {
           // its last line isn't left alone at the top of the next page either
-          if (pl.length - i === 1 && onPage >= 3 && !tbk?.keepTo) {
+          if (pl.length - i === 1 && onPage >= 3 && !tbk?.merges) {
             i--;
             // (the line taken back to the next page brings its own footnotes)
             ft = lineFeet(pl[i]);
@@ -1427,16 +1433,7 @@ export class DocLayouter {
       const v = tb.rows[r]?.[c]?.valign;
       return v === 'center' ? room / 2 : v === 'bottom' ? room : 0;
     }));
-    // the rows a merged cell spans (and those of a merge that starts inside them) stay on one page
-    const keepTo: Record<number, number> = {};
-    for (const m of merged) keepTo[m.r] = Math.max(keepTo[m.r] ?? 0, m.r + m.down);
-    const keepOwn = { ...keepTo };
-    for (const r of Object.keys(keepTo).map(Number).sort((a, b) => a - b)) {
-      let end = keepTo[r];
-      for (let k = r + 1; k < end; k++) if (keepTo[k] !== undefined) { end = Math.max(end, keepTo[k]); delete keepTo[k]; }
-      keepTo[r] = end;
-    }
-    return { id, xs, hs, cells, drop, pads, rows: [], depth, ...(tb.indent ? { indent: tb.indent } : {}), ...(merged.length ? { keepTo, ...(Object.keys(keepOwn).some((r) => keepOwn[Number(r)] !== keepTo[Number(r)]) ? { keepOwn } : {}) } : {}) };
+    return { id, xs, hs, cells, drop, pads, rows: [], depth, ...(tb.indent ? { indent: tb.indent } : {}), ...(merged.length ? { merges: merged.map((m): [number, number] => [m.r, m.r + m.down]) } : {}) };
   }
 
   /** A table cell's text laid out in its width (`w`, the inner margins taken off). */

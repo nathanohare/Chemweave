@@ -8,10 +8,10 @@
 import type { Doc, Atom, Caption, Shape, Contents, ParaStyle, TextRun } from './model';
 
 const isEmptyText = (c: Pick<Caption, 'runs'>): boolean => !c.runs.some((r) => r.text.trim());
-import type { DocText, HfKey } from './document/document';
+import type { DocText, HeaderFooter, HfBody, HfKey } from './document/document';
 import { usedObjects, floatOf, noteStyle, styleOf } from './document/document';
 import { headingsOf } from './document/navigation';
-import { hfObjectIds, kindOf, plainLook, zonesFor } from './document/hf-bodies';
+import { HF_KEYS, kindOf, numberZone, plainLook, zonesFor } from './document/hf-bodies';
 import { sectionsOf } from './document/sections';
 import { resolveTable } from './document/table-styles';
 import { coveringCell } from './table';
@@ -310,11 +310,37 @@ export function repeatedTitles(titles: (string | null)[]): Issue[] {
   return out;
 }
 
+/** What stands for a page number among the text checked, and how an issue about it is named. */
+const PAGE_NUMBER = 'Page number';
+
+/**
+ * The headers and footers a document's pages can show, each once under the section it belongs to:
+ * a first page's or even pages' only where that section, or one linked to it, has them.
+ */
+function shownHf(t: DocText): { section: number; key: HfKey; hf: HeaderFooter; body?: HfBody }[] {
+  const out: { section: number; key: HfKey; hf: HeaderFooter; body?: HfBody }[] = [];
+  if (!t.hf) return out;
+  let section = 0, seen = new Set<HfKey>();
+  for (const sec of sectionsOf(t)) {
+    if (!sec.linked) { section = sec.index; seen = new Set(); }
+    const { hf } = sec;
+    for (const key of HF_KEYS) {
+      if (seen.has(key) || (key.startsWith('first') && !hf.firstPage) || (key.startsWith('even') && !hf.oddEven)) continue;
+      seen.add(key);
+      out.push({ section, key, hf, body: hf.bodies?.[key] });
+    }
+  }
+  return out;
+}
+
 /** What makes a document hard to use with a screen reader or to read. */
 export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff'): Issue[] {
   const out: Issue[] = [];
   let pics = 0, charts = 0, figs = 0, tables = 0;
-  for (const id of usedObjects(t)) {
+  const hfs = shownHf(t);
+  // (not what only a header or footer no page shows holds: a file keeps those, and there is nowhere to go to)
+  const used = usedObjects({ objects: t.objects, runs: [...t.runs, ...hfs.flatMap((h) => h.body?.runs ?? [])] });
+  for (const id of used) {
     const o = t.objects[id];
     if (!o) continue;
     if (o.kind === 'picture') {
@@ -354,6 +380,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff'): Issu
         if (i) para++;
         if (!line.trim() || flagged.has(para) || (once && flagged.size)) return;
         const st = look(para);
+        const what = line === PAGE_NUMBER ? line : `Text "${line.trim().slice(0, 28)}${line.trim().length > 28 ? '…' : ''}"`;
         const fg = hexOf(r.color === undefined ? st.color ?? '#000000' : r.color), behind = hexOf(r.highlight) ?? back(para);
         if (!fg || !behind) return;
         // (a subscript or superscript is drawn smaller than its size says)
@@ -361,30 +388,28 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff'): Issu
         const ratio = contrastRatio(fg, behind), need = neededContrast(size, !!(r.bold ?? st.bold));
         if (ratio >= need) return;
         flagged.add(para);
-        add(issue('contrast', `Text "${line.trim().slice(0, 28)}${line.trim().length > 28 ? '…' : ''}"${on}`, place(para), `${fg} on ${behind}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
+        add(issue('contrast', what + on, place(para), `${fg} on ${behind}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
       });
     }
   };
-  const shaded = (paras: ParaStyle[] | undefined) => (p: number) => hexOf(paras?.[p]?.shade) ?? bg;
+  const shaded = (paras: ParaStyle[] | undefined) => (p: number) => { const s = paras?.[p]?.shade; return s ? hexOf(s) : bg; };
   readable(t.runs, (p) => styleOf(t, t.paras[p]), shaded(t.paras), (para) => ({ kind: 'doc-para', para }));
   // the headers and footers (each section's own), and which of them holds an object
   const inHf = new Map<number, IssuePlace>();
   // (text in these takes only its size from its paragraph's style, and is black unless colored itself, as it is drawn)
   const sizeOf = (paras: ParaStyle[] | undefined) => (p: number): Look => ({ size: styleOf(t, paras?.[p]).size });
-  if (t.hf) for (const sec of sectionsOf(t)) {
-    if (sec.index > 0 && sec.linked) continue;
-    const { hf } = sec;
-    const keys: HfKey[] = ['header', 'footer', ...(hf.firstPage ? ['firstHeader', 'firstFooter'] as const : []), ...(hf.oddEven ? ['evenHeader', 'evenFooter'] as const : [])];
-    for (const key of keys) {
-      const place: IssuePlace = { kind: 'doc-hf', section: sec.index, key };
-      const body = hf.bodies?.[key];
-      const zones = zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text }));
-      readable(body?.runs ?? zones, body ? sizeOf(body.paras) : () => ({ size: plainLook(t).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
-      if (body) for (const id of hfObjectIds([{ ...hf, bodies: { [key]: body } }], t.objects)) if (!inHf.has(id)) inHf.set(id, place);
-    }
+  for (const { section, key, hf, body } of hfs) {
+    const place: IssuePlace = { kind: 'doc-hf', section, key };
+    const number = { text: PAGE_NUMBER };
+    // (a page number is drawn as the text beside it, so it is looked at too: on its own it is all there is)
+    const plain = [...zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text })), ...(numberZone(hf, key) >= 0 ? [number] : [])];
+    const isNumber = (r: TextRun) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'field' && o.code === 'page'; };
+    const runs = body?.runs.map((r) => (isNumber(r) ? { ...r, obj: undefined, ...number } : r));
+    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
+    if (body) for (const id of usedObjects({ objects: t.objects, runs: body.runs })) if (!inHf.has(id)) inHf.set(id, place);
   }
   // table cells (on their own shading or their table style's), text boxes and notes
-  for (const id of usedObjects(t)) {
+  for (const id of used) {
     const o = t.objects[id];
     const place = inHf.get(id) ?? { kind: 'doc-object' as const, id };
     if (o?.kind === 'table') {

@@ -8,17 +8,18 @@ import type { Justify } from '../model';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
-  A4, COL_GAP, LETTER, FLOAT_GAP, defaultStyles, floatOf, modifyStyle, setParaStyle, styleOf,
+  A4, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageFits, floatOf, modifyStyle, setParaStyle, styleOf,
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type HfZones, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
 import { paraAt } from '../text/paragraphs';
-import { ALIGNS, PanelFields, buildParaRows, fieldLength, parseLength, showLength } from './para-rows';
+import { ALIGNS, PanelFields, buildParaRows, fieldLength, indentsFit, parseLength, showLength } from './para-rows';
 
 export interface DocPanelHost {
   file(): DocFile | null;
   run(cmd: string): boolean;
   focus(): void;
+  flash?(message: string, ms?: number): void;
   /** Make a change while a header or footer may be typed in: it is finished first (so it doesn't put back what was there when typing began), then typing goes on there. */
   hfChange?(change: () => void): void;
   editFigure(id: number): void;
@@ -33,24 +34,6 @@ export interface DocPanelHost {
   setFill(id: number, fill: string | undefined): void;
 }
 
-
-/** The least width and height of a page, in points (0.1 in, Word's least paper size). */
-const MIN_PAPER = 7.2;
-/** The least width and height left for the text (each column's width), in points: what a page is laid out with at the least. */
-const MIN_ROOM = 36;
-/**
- * May a page's setup become `next`: room for its text both ways between the margins, and its header
- * and footer on the page? One already short of room (from a file) may change if it isn't made worse.
- */
-function hasRoom(was: PageSetup, next: PageSetup): boolean {
-  const rooms = (p: PageSetup) => {
-    const n = Math.max(1, p.cols ?? 1);
-    const across = p.w - p.left - p.right;
-    return [Math.min(across, n > 1 ? (across - (p.colGap ?? COL_GAP) * (n - 1)) / n : across) - MIN_ROOM, p.h - p.top - p.bottom - MIN_ROOM, p.h - p.header, p.h - p.footer];
-  };
-  const before = rooms(was);
-  return rooms(next).every((r, i) => r >= -0.01 || r >= before[i]);
-}
 const PLACES: [NumberPlace, string][] = [
   ['none', 'None'], ['footer-center', 'Bottom, center'], ['footer-right', 'Bottom, right'], ['footer-left', 'Bottom, left'],
   ['header-right', 'Top, right'], ['header-center', 'Top, center'], ['header-left', 'Top, left'],
@@ -189,7 +172,10 @@ export class DocPanel {
       try { on(v); } finally { this.kit.reshow(key, () => this.update()); }
     }, opts);
   }
-  private select(key: string, options: [string, string][], on: (v: string) => void): HTMLSelectElement { return this.kit.select(key, options, on); }
+  /** A list of choices; one the document didn't take goes back to what it has. */
+  private select(key: string, options: [string, string][], on: (v: string) => void): HTMLSelectElement {
+    return this.kit.select(key, options, (v) => { try { on(v); } finally { this.kit.reshow(key, () => this.update()); } });
+  }
   private buttons(sec: HTMLElement, list: [string, string, () => void][]): HTMLElement { return this.kit.buttons(sec, list); }
 
   /** Change the document as one undo step. */
@@ -321,6 +307,7 @@ export class DocPanel {
     this.updatePara = buildParaRows(s, this.kit, {
       para: () => this.host.file()?.textEd.currentPara() ?? null,
       apply: (patch, kind) => paras(patch, kind),
+      width: () => { const f = this.host.file(); return f ? this.columnRoom(f) : null; },
     }, { colBreak: true, linesId: 'dp-lines' });
   }
 
@@ -336,8 +323,19 @@ export class DocPanel {
       const cur = styleOf(f.t, f.ed.currentPara());
       this.change('Change Style', (t) => modifyStyle(t, { ...cur, ...patch }));
     };
+    const indent = (patch: Pick<Partial<NamedStyle>, 'indent' | 'firstLine'>) => {
+      const f = this.host.file();
+      if (!f) return;
+      const cur = styleOf(f.t, f.ed.currentPara());
+      if (indentsFit(this.columnRoom(f), cur, { ...cur, ...patch })) set(patch);
+    };
     this.row(s, 'Font', this.input('s-font', (v) => { if (v.trim()) set({ font: v.trim() }); }, { list: 'ci-fonts' }));
-    this.row(s, 'Size (pt)', this.input('s-size', (v) => { const n = parseLength(v, 'pt'); if (n !== null && n > 0 && n <= 1638) set({ size: n }); }));
+    this.row(s, 'Size (pt)', this.input('s-size', (v) => {
+      const pt = parseLength(v, 'pt');
+      // (to the half point, as Word's files keep sizes)
+      const n = pt === null ? 0 : Math.round(pt * 2) / 2;
+      if (n > 0 && n <= 1638) set({ size: n });
+    }));
     this.check(s, 's-bold', 'Bold', (v) => set({ bold: v }));
     this.check(s, 's-italic', 'Italic', (v) => set({ italic: v }));
     const colour = document.createElement('input');
@@ -349,8 +347,8 @@ export class DocPanel {
     this.row(s, 'Space before (pt)', this.input('s-before', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) set({ spaceBefore: Math.max(0, n) }); }));
     this.row(s, 'Space after (pt)', this.input('s-after', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) set({ spaceAfter: Math.max(0, n) }); }));
     this.row(s, 'Line spacing', this.input('s-line', (v) => { const n = Number(v); if (n > 0 && n <= 10) set({ line: n }); }, { list: 'dp-lines' }));
-    this.row(s, 'Indent (in)', this.input('s-indent', (v) => { const n = fieldLength(v, 'in'); if (n !== null) set({ indent: n }); }));
-    this.row(s, 'First line (in)', this.input('s-first', (v) => { const n = fieldLength(v, 'in'); if (n !== null) set({ firstLine: n }); }));
+    this.row(s, 'Indent (in)', this.input('s-indent', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ indent: n }); }));
+    this.row(s, 'First line (in)', this.input('s-first', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ firstLine: n }); }));
     this.check(s, 's-keep', 'Keep with next', (v) => set({ keepNext: v }));
     this.buttons(s, [
       ['Match This Paragraph', 'Update the style to match the current paragraph (and update all other paragraphs using this style)', () => this.matchParagraph()],
@@ -401,6 +399,15 @@ export class DocPanel {
     return sectionAt(secs, f ? paraAt(f.ed.text, f.ed.focus) : 0);
   }
 
+  /** How wide a column is on the page the caret is on (with `patch`, were its page set up so). */
+  columnRoom(f: DocFile, patch: Partial<PageSetup> = {}): number {
+    const p = { ...this.section(f.t).page, ...patch };
+    const w = p.w - p.left - p.right;
+    // (columnsOf never gives less than it lays text out in)
+    const { n, gap } = columnsOf(p, w);
+    return (w - gap * (n - 1)) / n;
+  }
+
   /** Change the section the caret is in (or, for the page setup, every section when Apply to says so). */
   private changeSec(kind: string, patch: (s: Section) => SectionPatch, all = false): void {
     // (the section worked out now: a header being typed in is finished before the change)
@@ -426,14 +433,15 @@ export class DocPanel {
     this.secNote(s);
     this.row(s, 'Apply to', this.select('pg-apply', [['section', 'This section'], ['all', 'Whole document']], () => {}), 'With section breaks, each section has its own paper, margins and columns');
     const all = () => (this.fields.get('pg-apply') as HTMLSelectElement | undefined)?.value === 'all';
-    const page = (patch: Partial<PageSetup>) => this.changeSec('Page Setup', (x) => ({ page: { ...x.page, ...patch } }), all());
-    // a typed length: not taken where it would leave no room for the text in a section it goes to
-    const typed = (key: keyof PageSetup, v: string, least: number, value: (n: number) => number | undefined = (n) => n) => {
-      const f = this.host.file(), n = fieldLength(v, 'in');
-      if (!f || n === null || n < least) return;
+    const page = (patch: Partial<PageSetup>) => {
+      const f = this.host.file();
+      if (!f) return;
       const secs = sectionsOf(f.t);
-      if ((all() ? secs : [this.section(f.t, secs)]).every((x) => hasRoom(x.page, { ...x.page, [key]: n }))) page({ [key]: value(n) });
+      if ((all() ? secs : [this.section(f.t, secs)]).some((x) => !pageFits(x.page, { ...x.page, ...patch }))) refuse(PAGE_NO_ROOM);
+      else this.changeSec('Page Setup', (x) => ({ page: { ...x.page, ...patch } }), all());
     };
+    // (the boxes go back to what the page has)
+    const refuse = (why: string) => { this.host.flash?.(why, 6000); this.update(); };
     this.row(s, 'Paper', this.select('pg-size', [['letter', 'Letter (8.5 × 11 in)'], ['a4', 'A4 (21 × 29.7 cm)'], ['custom', 'Other size']], (v) => {
       const f = this.host.file();
       if (!f) return;
@@ -446,13 +454,23 @@ export class DocPanel {
       const f = this.host.file();
       if (!f) return;
       // (each section turned its own way, when applied to them all)
-      if (all()) { this.changeSec('Page Setup', (x) => ((v === 'landscape') !== (x.page.w > x.page.h) ? { page: { ...x.page, w: x.page.h, h: x.page.w } } : {}), true); return; }
+      if (all()) {
+        const turned = (x: Section): PageSetup => ((v === 'landscape') !== (x.page.w > x.page.h) ? { ...x.page, w: x.page.h, h: x.page.w } : x.page);
+        if (sectionsOf(f.t).some((x) => !pageFits(x.page, turned(x)))) refuse(PAGE_NO_ROOM);
+        else this.changeSec('Page Setup', (x) => ({ page: turned(x) }), true);
+        return;
+      }
       const { w, h } = this.section(f.t).page;
       if ((v === 'landscape') !== (w > h)) page({ w: h, h: w });
     }));
     const len = (key: keyof PageSetup, label: string, title?: string) =>
-      // (a page at least 0.1 in wide and high, Word's own least paper size: at 0 nothing can be laid out on it)
-      this.row(s, label, this.input('pg-' + key, (v) => typed(key, v, key === 'w' || key === 'h' ? MIN_PAPER : 0)), title);
+      this.row(s, label, this.input('pg-' + key, (v) => {
+        const n = parseLength(v, 'in');
+        const paper = key === 'w' || key === 'h';
+        if (n === null || n < 0) return;
+        if (paper && (n < MIN_PAPER || n > MAX_PAPER)) refuse('A page can be 0.1 in to 22 in wide and high.');
+        else page({ [key]: n });
+      }), title);
     len('w', 'Width (in)');
     len('h', 'Height (in)');
     len('top', 'Top margin (in)');
@@ -463,7 +481,14 @@ export class DocPanel {
     len('footer', 'Footer from bottom (in)', 'How far the footer and page numbers sit from the bottom of the page');
     this.row(s, 'Columns', this.select('pg-cols', [['1', 'One'], ['2', 'Two'], ['3', 'Three'], ['4', 'Four']], (v) => page({ cols: Number(v) > 1 ? Number(v) : undefined })),
       'Text runs down one column, then the next (Layout ▸ Column Break starts the next one early)');
-    this.row(s, 'Column spacing (in)', this.input('pg-colGap', (v) => typed('colGap', v, 0, (n) => (Math.abs(n - COL_GAP) < 0.01 ? undefined : n))),
+    this.row(s, 'Column spacing (in)', this.input('pg-colGap', (v) => {
+      const n = fieldLength(v, 'in');
+      if (n === null || n < 0) return;
+      // (with one column it is kept for when more are chosen: no wider than two columns have room for)
+      const f = this.host.file();
+      if (f && n > (this.section(f.t).page.colGap ?? COL_GAP) && this.columnRoom(f, { cols: 2, colGap: n }) < MIN_TEXT) refuse(PAGE_NO_ROOM);
+      else page({ colGap: Math.abs(n - COL_GAP) < 0.01 ? undefined : n });
+    }),
       'Space between columns (Word\'s is 0.5 in)');
   }
 

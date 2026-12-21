@@ -53,6 +53,20 @@ describe('Reset Picture on a stretched picture that is not cropped', () => {
   });
 });
 
+/** The highlights of finds the page draws, on a window `h` pixels tall. */
+function drawn(dm: unknown, h = 2000, scroll = 0): { x: number; y1: number; y2: number }[] {
+  const view = (dm as { view: { canvas: HTMLCanvasElement; w: number; h: number; scroller: HTMLElement; paint(): void } }).view;
+  const boxes: { x: number; y1: number; y2: number }[] = [];
+  const own = { fillStyle: '', fillRect(x: number, y: number, _w: number, high: number) { if (own.fillStyle === 'rgba(255, 200, 0, 0.45)') boxes.push({ x, y1: y, y2: y + high }); } };
+  const none = document.createElement('canvas').getContext('2d') as unknown as Record<PropertyKey, unknown>;
+  view.canvas.getContext = (() => new Proxy(own, { get: (o, k) => (k in o ? o[k as keyof typeof o] : none[k]), set: (o, k, v) => { if (k === 'fillStyle') o.fillStyle = v; return true; } })) as never;
+  view.w = 2000;
+  view.h = h;
+  view.scroller.scrollTop = scroll;
+  view.paint();
+  return boxes;
+}
+
 describe('the Navigation Pane\'s finds in table cells', () => {
   it('are shown on the page, as those in the text are', async () => {
     const table = { cols: [100, 100], head: 0, rows: [[{ runs: [{ text: 'Yield' }] }, { runs: [{ text: 'the yield' }] }]] };
@@ -63,17 +77,32 @@ describe('the Navigation Pane\'s finds in table cells', () => {
     expect(ov.found).toEqual([[2, 7]]);
     expect(ov.foundCells).toEqual([{ id: 2, r: 0, c: 0, start: 0, end: 5 }, { id: 2, r: 0, c: 1, start: 4, end: 9 }]);
     // drawn on the page: the find in the text, and the one in each cell, in its own column
-    const view = (dm as never as { view: { canvas: HTMLCanvasElement; w: number; h: number; paint(): void } }).view;
-    const boxes: number[] = [];
-    const own = { fillStyle: '', fillRect(x: number) { if (own.fillStyle === 'rgba(255, 200, 0, 0.45)') boxes.push(Math.round(x)); } };
-    const none = document.createElement('canvas').getContext('2d') as unknown as Record<PropertyKey, unknown>;
-    view.canvas.getContext = (() => new Proxy(own, { get: (o, k) => (k in o ? o[k as keyof typeof o] : none[k]), set: (o, k, v) => { if (k === 'fillStyle') o.fillStyle = v; return true; } })) as never;
-    view.w = view.h = 2000;
-    view.paint();
+    const boxes = drawn(dm);
     expect(boxes).toHaveLength(3);
-    expect(boxes[2] - boxes[1]).toBeGreaterThan(90);
+    expect(boxes[2].x - boxes[1].x).toBeGreaterThan(90);
     p.navFound = null;
     expect(p.overlay().foundCells ?? []).toEqual([]);
+  }, 60000);
+});
+
+describe('finds in tall and cut-off table cells', () => {
+  const paint = async (table: unknown, web = false, scroll = 0) => {
+    const { dm, f } = await docMode({ runs: [objectRun(2, {})], paras: [{}], objects: { 2: { kind: 'table', table } } as never });
+    if (web) dm.run('view-web');
+    (dm as never as Private).navFound = { f, q: 'yield' };
+    return { boxes: drawn(dm, 300, scroll), tb: f.layout().tables.get(2)!, kind: f.view.kind };
+  };
+  it('stay highlighted in a merged cell whose first row is scrolled away', async () => {
+    const rows = Array.from({ length: 60 }, (_, r) => [r ? { runs: [] } : { runs: [{ text: 'a\n'.repeat(45) + 'yield' }], rowSpan: 60 }, { runs: [{ text: String(r) }] }]);
+    const { boxes, kind } = await paint({ cols: [100, 100], head: 0, rows }, true, 500);
+    expect(kind).toBe('web');
+    expect(boxes).toHaveLength(1);
+  }, 60000);
+  it('are cut off with the text in a row of an exact height', async () => {
+    const { boxes, tb } = await paint({ cols: [200], head: 0, rowH: [{ h: 20, exact: true }], rows: [[{ runs: [{ text: 'yield\nyield\nyield\nyield' }] }]] });
+    expect(boxes.length).toBeGreaterThan(0);
+    expect(boxes.length).toBeLessThan(4);
+    for (const { y2 } of boxes) expect(y2).toBeLessThanOrEqual(tb.rows[0].y + 20.01);
   }, 60000);
 });
 
@@ -125,15 +154,27 @@ describe('Paste from the ribbon into the document\'s text', () => {
     clip = { text: copy['text/plain'], html: copy['text/html'] };
     await dm.paste(null);
     expect(pictures(f.t)).toBe(1);
-    // (other text: the HTML isn't asked for a second time)
+    // (the HTML asked for with the text, the clipboard read once)
     asked.length = 0;
     clip = { text: 'Something else' };
     await dm.paste(null);
-    expect(asked).toEqual([undefined]);
+    expect(asked).toEqual([true]);
   }, 60000);
-  it('goes nowhere when another document is shown while the clipboard is read again', async () => {
+  it('pastes another copy of the same text as it does any other text, without the look of the HTML read only for its mark', async () => {
+    const got: { text?: string; mark?: string } = {};
+    const { dm, f, copy } = await setUp(async () => got);
+    Object.assign(got, { text: copy['text/plain'], mark: '<p><b>Logo  Lab</b></p>' });
+    await dm.paste(null);
+    expect(pictures(f.t)).toBe(0);
+    expect(f.t.runs.some((r) => r.bold)).toBe(false);
+    f.ed.select(0, f.ed.text.length);
+    got.mark = copy['text/html'];
+    await dm.paste(null);
+    expect(pictures(f.t)).toBe(1);
+  }, 60000);
+  it('goes nowhere when another document is shown while the clipboard is read', async () => {
     let shown: { tab: unknown } | null = null;
-    const { dm, f, copy } = await setUp(async (_e, html) => { if (html) (shown as { tab: unknown }).tab = null; return { text: copy['text/plain'], ...(html ? { html: copy['text/html'] } : {}) }; });
+    const { dm, f, copy } = await setUp(async (_e, html) => { (shown as { tab: unknown }).tab = null; return { text: copy['text/plain'], ...(html ? { html: copy['text/html'] } : {}) }; });
     shown = dm as never as { tab: unknown };
     const was = f.t;
     await dm.paste(null);
@@ -201,13 +242,81 @@ describe('Paste where it can not go', () => {
   }, 60000);
 });
 
+describe('Paste from another program into a protected document', () => {
+  const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+  const empty = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+  const two = '<table><tr><td>a</td><td>b</td></tr></table><table><tr><td>c</td><td>d</td></tr></table>';
+  const PASTES: [string, Record<string, unknown>][] = [
+    ['a picture', { picture: { bytes: PNG, mime: 'image/png' } }], ['a structure', { drawing: empty }],
+    ['cells', { text: 'a\tb\nc\td' }], ['two tables', { text: 'a b c d', html: two }],
+  ];
+  const table = { cols: [100], head: 0, rows: [[{ runs: [{ text: 'Cell' }] }]] };
+  const open = async (protect: DocText['protect'], more: Partial<DocText> = {}, calls: Record<string, unknown> = {}) => {
+    const clip: { now: Record<string, unknown> } = { now: {} };
+    const got = await docMode({ runs: [{ text: 'Text\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 2: { kind: 'table', table } } as never, ...more }, { readPaste: async () => clip.now, flash: () => {}, measure: (s: string, n: number) => s.length * n * 0.5, ...calls });
+    got.f.ed.setCaret(2, false);
+    got.f.ed.update({ ...got.f.t, protect } as DocText, 'Protect');
+    return { ...got, clip };
+  };
+  it('leaves no unseen object and no step of Undo, in the text or in a table cell', async () => {
+    const { dm, f, clip } = await open({ edit: 'readOnly' });
+    const was = f.t, step = f.ed.lastStep;
+    for (const cell of [false, true]) {
+      if (cell) expect((dm as never as { startCell(id: number, r: number, c: number): boolean }).startCell(2, 0, 0)).toBe(true);
+      for (const [name, now] of PASTES) {
+        clip.now = now;
+        await dm.paste(null);
+        expect([name, Object.keys(f.t.objects)]).toEqual([name, ['2']]);
+        expect([name, f.ed.lastStep === step]).toEqual([name, true]);
+      }
+    }
+    expect(rt.plainText(f.t.runs)).toBe(rt.plainText(was.runs));
+  }, 60000);
+  it('still goes in as a tracked change, one step of Undo, where those are allowed', async () => {
+    for (const [name, now] of PASTES) {
+      const { dm, f, clip } = await open({ edit: 'trackedChanges' }, { track: true });
+      clip.now = now;
+      const was = f.t;
+      await dm.paste(null);
+      expect([name, Object.keys(f.t.objects).length > 1]).toEqual([name, true]);
+      f.ed.undo();
+      expect([name, f.t.runs]).toEqual([name, was.runs]);
+    }
+  }, 60000);
+  it('nor does a structure to draw in place, which leaves the step before it alone', async () => {
+    const { dm, f } = await open({ edit: 'readOnly' }, {}, { editInPlace: () => { throw new Error('nothing to draw in'); } });
+    const step = f.ed.lastStep;
+    expect((dm as never as { drawNewInPlace(): boolean }).drawNewInPlace()).toBe(true);
+    expect(Object.keys(f.t.objects)).toEqual(['2']);
+    expect(f.ed.lastStep).toBe(step);
+  }, 60000);
+});
+
+describe('Layout ▸ Columns and Paragraph on the ribbon', () => {
+  it('take nothing that leaves no room for the text', async () => {
+    const flashes: string[] = [];
+    const { dm, f } = await docMode({ runs: [{ text: 'Body' }], paras: [{}], page: { ...newDocument().page, colGap: 300 } }, { flash: (m: string) => { flashes.push(m); } });
+    const was = f.t;
+    (dm as never as { layoutCommand(what: string, v: string): boolean }).layoutCommand('columns', '3');
+    expect(f.t).toBe(was);
+    expect(flashes.join()).toContain('no room for the text');
+    const box = document.querySelector<HTMLInputElement>('#doc-ind-left')!;
+    const type = (v: string) => { box.focus(); box.value = v; box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); };
+    type('20');
+    expect(f.t).toBe(was);
+    expect(box.value).toBe('0');
+    type('2');
+    expect(f.t.paras[0].indent).toBe(144);
+  }, 60000);
+});
+
 describe('Plain Text on a header with a title or author', () => {
   it('says that it no longer follows the document\'s properties', async () => {
     const flashes: string[] = [];
-    const run = async (runs: TextRun[]) => {
+    const run = async (runs: TextRun[], protect?: DocText['protect']) => {
       flashes.length = 0;
       const hf = { ...newDocument().hf, bodies: { header: { runs } } };
-      const { dm, f } = await docMode({ runs: [{ text: 'Body' }], paras: [{}], props: { title: 'Example Title' }, hf, objects: { 7: LOGO, 8: { kind: 'field', code: 'title' } } }, { flash: (m: string) => { flashes.push(m); } });
+      const { dm, f } = await docMode({ runs: [{ text: 'Body' }], paras: [{}], props: { title: 'Example Title' }, hf, objects: { 7: LOGO, 8: { kind: 'field', code: 'title' }, 9: { kind: 'field', code: 'createdate' } }, ...(protect ? { protect } : {}) }, { flash: (m: string) => { flashes.push(m); } });
       dm.run('hf-plain');
       return f.t.hf.header;
     };
@@ -215,6 +324,12 @@ describe('Plain Text on a header with a title or author', () => {
     expect(flashes.join()).toContain('no longer update');
     expect(await run([objectRun(7, {}), { text: 'Lab' }])).toEqual(['Lab', '', '']);
     expect(flashes).toEqual([]);
+    // (one already deleted with Track Changes on, or the day the document was made, which never changed)
+    await run([objectRun(7, {}), objectRun(8, { rev: 'del|Researcher|2026-01-01T00:00:00Z' }), objectRun(9, {})]);
+    expect(flashes).toEqual([]);
+    // turned away by a protected document: nothing became plain text
+    await run([objectRun(7, {}), objectRun(8, {})], { edit: 'readOnly' });
+    expect(flashes.join()).not.toContain('no longer update');
   }, 60000);
 });
 
@@ -227,5 +342,11 @@ describe('going to an accessibility issue in a header', () => {
     expect(flashes).toEqual(['No page shows this header or footer now.']);
     dm.revealHf(0, 'footer');
     expect(f.box?.hf).toMatchObject({ page: 0, kind: 'footer' });
+  }, 60000);
+  it('finds it on a linked section\'s page when its own section shows none', async () => {
+    const hf = { ...newDocument().hf, bodies: { firstHeader: { runs: [{ text: 'pale' }] } } };
+    const { dm, f } = await docMode({ runs: [{ text: 'One\nTwo' }], paras: [{}, { section: { kind: 'nextPage', titlePg: true } }], hf }, { flash: () => {} });
+    dm.revealHf(0, 'firstHeader');
+    expect(f.box?.hf).toMatchObject({ page: 1, kind: 'header', key: 'firstHeader' });
   }, 60000);
 });

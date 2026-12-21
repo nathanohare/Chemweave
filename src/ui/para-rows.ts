@@ -6,14 +6,14 @@
 // Every value can be typed in; lengths take inches, cm, mm or pt ("2.5 cm").
 
 import type { Justify, ParaStyle } from '../model';
-import { CM, INCH } from '../document/document';
+import { CM, INCH, MIN_TEXT } from '../document/document';
 
 /**
  * A length typed by the person, in points: "1", "1 in", '1"', "2.5 cm", "20 mm", "12 pt".
  * A bare number is in `unit`. Null when it isn't a length.
  */
 export function parseLength(text: string, unit: 'in' | 'pt' | 'cm'): number | null {
-  const m = /^\s*(-?\d*\.?\d+)\s*(in|inch|inches|"|”|cm|mm|pt|points?)?\s*$/i.exec(text);
+  const m = /^\s*(-?(?:\d+\.?\d*|\.\d+))\s*(in|inch|inches|"|”|cm|mm|pt|points?)?\s*$/i.exec(text);
   if (!m) return null;
   const v = Number(m[1]);
   if (!Number.isFinite(v)) return null;
@@ -32,6 +32,17 @@ export function fieldLength(text: string, unit: 'in' | 'pt' | 'cm'): number | nu
   const n = parseLength(text, unit);
   return n !== null && Math.abs(n) <= MAX_LENGTH + 0.01 ? n : null;
 }
+
+/**
+ * Do a paragraph's new indents leave room for its text in a column `width` wide? Ones that left
+ * less before (from a file) can still be changed, as long as it doesn't get worse.
+ */
+export function indentsFit(width: number, was: Indents, now: Indents): boolean {
+  const room = (p: Indents) => { const w = width - (p.indent ?? 0) - (p.indentRight ?? 0); return [w, w - (p.firstLine ?? 0)]; };
+  const a = room(was), b = room(now);
+  return b.every((x, i) => x >= Math.min(MIN_TEXT, a[i]) - 0.01);
+}
+type Indents = Pick<ParaStyle, 'indent' | 'indentRight' | 'firstLine'>;
 
 /** A length in points shown in a unit, without needless decimals. */
 export function showLength(pt: number, unit: 'in' | 'pt' | 'cm'): string {
@@ -141,6 +152,8 @@ export interface ParaRowsHooks {
   para(): ParaStyle | null;
   /** Change the selected paragraphs: a value left undefined takes that setting off (`kind`: what Undo calls it). */
   apply(patch: Partial<ParaStyle>, kind: string): void;
+  /** The width of the column the paragraph is in, for indents too large for it (left out: not checked). */
+  width?(): number | null;
 }
 
 export interface ParaRowsOptions {
@@ -164,6 +177,11 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
     on(v);
     if (!applied || clamped) kit.reshow(key, show);
   }, o);
+  // (an indent that leaves the text no room is not taken)
+  const indent = (patch: Partial<ParaStyle>) => {
+    const p = hooks.para(), w = hooks.width?.() ?? null;
+    if (!p || w === null || indentsFit(w, p, { ...p, ...patch })) paras(patch, 'indent');
+  };
   const heading = (text: string) => {
     const h = document.createElement('h4');
     h.className = 'para-subhead';
@@ -172,9 +190,9 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
   };
   kit.row(sec, 'Alignment', kit.select('p-align', ALIGNS, (v) => paras({ align: v === 'left' ? undefined : (v as Justify) }, 'align')));
   heading('Indentation');
-  kit.row(sec, 'Left indent (in)', field('p-indent', (v) => { const n = fieldLength(v, 'in'); if (n !== null) paras({ indent: n || undefined }, 'indent'); }), 'From the left margin; less than 0 goes into it');
-  kit.row(sec, 'First line (in)', field('p-first', (v) => { const n = fieldLength(v, 'in'); if (n !== null) paras({ firstLine: n || undefined }, 'indent'); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
-  kit.row(sec, 'Right indent (in)', field('p-right', (v) => { const n = fieldLength(v, 'in'); if (n !== null) paras({ indentRight: n || undefined }, 'indent'); }), 'From the right margin; less than 0 goes into it');
+  kit.row(sec, 'Left indent (in)', field('p-indent', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ indent: n || undefined }); }), 'From the left margin; less than 0 goes into it');
+  kit.row(sec, 'First line (in)', field('p-first', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ firstLine: n || undefined }); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
+  kit.row(sec, 'Right indent (in)', field('p-right', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ indentRight: n || undefined }); }), 'From the right margin; less than 0 goes into it');
   heading('Paragraph Spacing');
   kit.row(sec, 'Space before (pt)', field('p-before', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) paras({ spaceBefore: atLeast0(n) }, 'spacing'); }));
   kit.row(sec, 'Space after (pt)', field('p-after', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) paras({ spaceAfter: atLeast0(n) }, 'spacing'); }));

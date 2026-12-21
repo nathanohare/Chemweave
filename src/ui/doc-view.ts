@@ -13,6 +13,7 @@ import { turnOf } from '../document/arrange';
 import { boxTextTop, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
 import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocText } from '../document/document';
 import { BREAK_NAMES, sectionsOf } from '../document/sections';
+import { rowSpanOf } from '../table';
 import { drawLayout, drawMarks } from '../text/draw';
 import { drawMath } from '../document/math';
 import { selectionRects } from '../text/layout';
@@ -676,12 +677,21 @@ export class DocView {
       ctx.fillStyle = FOUND;
       for (const h of ov.foundCells ?? []) {
         const tb = lay.tables.get(h.id), row = tb?.rows[h.r];
-        if (!tb || !row || row.page !== p.index || !shows(row.y, row.y + tb.hs[h.r])) continue;
+        const table = t.objects[h.id];
+        if (!tb || !row || row.page !== p.index || table?.kind !== 'table') continue;
+        // (a merged cell is as tall as the rows it spans, and one that ends in a row of an exact height cuts off what doesn't fit)
+        const down = rowSpanOf(table.table, h.r, h.c);
+        const high = tb.hs.slice(h.r, h.r + down).reduce((a, b) => a + b, 0);
+        if (!shows(row.y, row.y + high)) continue;
+        const cut = !!table.table.rowH?.[h.r + down - 1]?.exact;
         const cell = tb.cells[h.r]?.[h.c], m = tb.pads[h.r]?.[h.c];
         if (!cell || !m) continue;
         // (where drawDocTable draws the cell's text)
         const x = row.x + tb.xs[h.c] + m.left, y = row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1;
-        for (const r of selectionRects(cell, h.start, h.end)) ctx.fillRect(x + r.x1, y + r.y1, r.x2 - r.x1, r.y2 - r.y1);
+        for (const r of selectionRects(cell, h.start, h.end)) {
+          const y1 = cut ? Math.max(y + r.y1, row.y) : y + r.y1, y2 = cut ? Math.min(y + r.y2, row.y + high) : y + r.y2;
+          if (y2 > y1) ctx.fillRect(x + r.x1, y1, r.x2 - r.x1, y2 - y1);
+        }
       }
       for (const o of lay.objects) if (o.page === p.index && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
       const px = 1 / k;

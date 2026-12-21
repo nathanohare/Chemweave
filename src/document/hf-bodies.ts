@@ -55,13 +55,13 @@ export function allHf(t: Pick<DocText, 'hf'> & Partial<Pick<DocText, 'paras'>>):
   return out;
 }
 
-/** The objects (pictures, tables, fields) the headers and footers hold. */
-export function hfObjectIds(hfs: (HeaderFooter | undefined)[], objects: Record<number, DocObject>): number[] {
+/** The objects (pictures, tables, fields) the headers and footers hold (`which`: in these runs only). */
+export function hfObjectIds(hfs: (HeaderFooter | undefined)[], objects: Record<number, DocObject>, which: (r: TextRun) => boolean = () => true): number[] {
   const out: number[] = [];
   const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
     for (const r of runs) {
-      if (r.obj === undefined) continue;
+      if (r.obj === undefined || !which(r)) continue;
       out.push(r.obj);
       if (seen.has(r.obj)) continue;
       seen.add(r.obj);

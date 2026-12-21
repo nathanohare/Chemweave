@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { checkDocument, checkDrawing, checkWorkbook, type Issue } from '../src/accessibility';
 import { AccessibilityPane } from '../src/ui/accessibility-pane';
 import { copyImage } from '../src/io/clipboard';
-import { DocLayouter, keptEnd } from '../src/document/doc-layout';
+import { DocLayouter, keptGroups } from '../src/document/doc-layout';
 import { DocFile } from '../src/document/doc-file';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText, type HeaderFooter } from '../src/document/document';
 import { numberZone, plainHf } from '../src/document/hf-bodies';
@@ -73,7 +73,49 @@ describe('Check Accessibility outside a document\'s own text', () => {
   });
 });
 
+describe('Check Accessibility and what no page shows', () => {
+  const cell = (text: string): DocObject => ({ kind: 'table', table: { cols: [100], head: 0, rows: [[{ runs: [{ text, color: PALE }] }], [{ runs: [] }]] } });
+  const where = (t: DocText) => checkDocument(t).filter((i) => i.rule === 'contrast' || i.rule === 'table-header').map((i) => [i.rule, i.where, i.place]);
+  const first = (hf: HeaderFooter): DocText => docOf([{ text: 'Body' }], { hf, objects: { 1: cell('kept'), 2: cell('shown') } });
+  it('leaves out a table only a header no page shows holds, and finds it once a page does', () => {
+    const hf: HeaderFooter = { ...newDocument().hf, bodies: { firstHeader: { runs: [objectRun(1, {})] }, evenFooter: { runs: [objectRun(1, {})] } } };
+    expect(where(first(hf))).toEqual([]);
+    expect(where(first({ ...hf, firstPage: true }))).toEqual([
+      ['table-header', 'Table 1', { kind: 'doc-object', id: 1 }],
+      ['contrast', 'Text "kept" in a table', { kind: 'doc-hf', section: 0, key: 'firstHeader' }],
+    ]);
+    // (also in the text: it is there whatever the headers show)
+    expect(where({ ...first(hf), runs: [objectRun(1, {})] }).map((x) => x[2])).toEqual([{ kind: 'doc-object', id: 1 }, { kind: 'doc-object', id: 1 }]);
+  });
+  it('checks the first page\'s header a linked section shows, though its owner does not', () => {
+    const hf: HeaderFooter = { ...newDocument().hf, bodies: { firstHeader: { runs: [{ text: 'pale', color: PALE }] } } };
+    const t = docOf([{ text: 'One\nTwo' }], { hf });
+    t.paras[1] = { ...t.paras[1], section: { kind: 'nextPage', titlePg: true } };
+    expect(where(t)).toEqual([['contrast', 'Text "pale" in the header', { kind: 'doc-hf', section: 0, key: 'firstHeader' }]]);
+  });
+});
+
+describe('Check Accessibility and a page number on its own', () => {
+  const at = (hf: Partial<HeaderFooter>, more: Partial<DocText> = {}) => contrast(checkDocument(docOf([{ text: 'Body', color: '#ffffff' }], { pageColor: '#000000', hf: { ...newDocument().hf, ...hf }, ...more }))).map((i) => i.where);
+  it('is checked in a plain header or footer and in one typed into', () => {
+    expect(at({ numbers: 'footer-center' })).toEqual(['Page number in the footer']);
+    expect(at({ numbers: 'none' })).toEqual([]);
+    expect(at({ numbers: 'none', bodies: { header: { runs: [objectRun(1, {})] } } }, { objects: { 1: { kind: 'field', code: 'page' } } })).toEqual(['Page number in the header']);
+  });
+});
+
 describe('Check Accessibility and a paragraph\'s shading', () => {
+  it('leaves text out where the shading is a color it can not read, rather than compare it with the page', () => {
+    const t = docOf([{ text: 'white', color: '#ffffff' }]);
+    t.paras = t.paras.map((p) => ({ ...p, shade: 'no-such-color' }));
+    expect(contrast(checkDocument(t))).toEqual([]);
+  });
+  it('is not looked at in a table cell, where shading is not drawn', () => {
+    const table: TableData = { cols: [100], head: 1, rows: [[{ runs: [{ text: 'white', color: '#ffffff' }], paras: [{ shade: '#000080' }] }]] };
+    const t = docOf([objectRun(1, {})], { objects: { 1: { kind: 'table', table } } });
+    expect(new DocLayouter({ measure: (s, n) => s.length * n * 0.5, drawingSize: () => ({ w: 10, h: 10 }) }).layout(t).frames).toEqual([]);
+    expect(contrast(checkDocument(t))).toHaveLength(1);
+  });
   it('compares the text with the shading behind it, not the page', () => {
     const t = docOf([{ text: 'white on navy', color: '#ffffff' }, { text: '\nblack on navy' }]);
     t.paras = t.paras.map((p) => ({ ...p, shade: '#000080' }));
@@ -95,7 +137,8 @@ describe('Check Accessibility and subscripts and superscripts', () => {
 function panelOn(t: DocText = newDocument()) {
   document.body.replaceChildren();
   const f = new DocFile(t);
-  const host = { file: () => f, picked: () => null, focus: () => {}, run: () => false } as unknown as DocPanelHost;
+  const flashes: string[] = [];
+  const host = { flash: (m: string) => { flashes.push(m); }, file: () => f, picked: () => null, focus: () => {}, run: () => false } as unknown as DocPanelHost;
   const body = document.createElement('div');
   document.body.append(body);
   new DocPanel(body, host).update();
@@ -106,7 +149,14 @@ function panelOn(t: DocText = newDocument()) {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     return el.value;
   };
-  return { f, set };
+  const pick = (label: string, value: string) => {
+    const el = [...document.querySelectorAll<HTMLLabelElement>('label')].find((l) => l.textContent!.startsWith(label))!.querySelector('select')!;
+    el.focus();
+    el.value = value;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return el.value;
+  };
+  return { f, set, pick, flashes };
 }
 
 describe('the side panel\'s lengths', () => {
@@ -124,6 +174,38 @@ describe('the side panel\'s lengths', () => {
     expect(set('Space before', '99999')).not.toBe('99999');
     expect(set('Left indent', '-900')).toBe('0');
   });
+  it('nor by a choice of columns, paper or orientation, which goes back to what the page has', () => {
+    const d = newDocument();
+    const { f, set, pick, flashes } = panelOn({ ...d, page: { ...d.page, w: 612, h: 792, top: 72, bottom: 72, left: 72, right: 72 } });
+    const step = f.ed.lastStep;
+    // (kept with one column until more are chosen, then wider than the page)
+    expect(set('Column spacing', '20')).toBe('0.5');
+    expect(f.ed.lastStep).toBe(step);
+    expect(set('Column spacing', '3')).toBe('3');
+    expect(pick('Columns', '3')).toBe('1');
+    expect(f.t.page.cols).toBeUndefined();
+    expect(pick('Columns', '2')).toBe('2');
+    // (each column, not only the text between the margins)
+    expect(set('Left margin', '4')).toBe('1');
+    expect(pick('Columns', '1')).toBe('1');
+    expect(set('Top margin', '8')).toBe('8');
+    expect(pick('Orientation', 'landscape')).toBe('portrait');
+    expect(pick('Paper', 'a4')).toBe('a4');
+    expect(flashes).toHaveLength(4);
+  });
+  it('nor by a paragraph\'s or a style\'s indents', () => {
+    const { f, set } = panelOn();
+    expect(set('Left indent', '20')).toBe('0');
+    expect(set('Left indent', '4')).toBe('4');
+    expect(set('Right indent', '2.4')).toBe('0');
+    expect(set('First line', '3')).toBe('0');
+    expect(set('First line', '-1')).toBe('-1');
+    expect(set('Indent (in)', '20')).toBe('0');
+    expect(f.t.styles.Normal.indent).toBe(0);
+    // (one a file made too large can be made smaller)
+    f.ed.setSelectedParas({ indent: 900, firstLine: undefined }, 'indent');
+    expect(set('Left indent', '10')).toBe('10');
+  });
   it('can still be put right on a page a file gave too little room', () => {
     const d = newDocument();
     const { f, set } = panelOn({ ...d, page: { ...d.page, left: 400, right: 400 } });
@@ -138,6 +220,12 @@ describe('the side panel\'s style Size', () => {
     expect(set('Size (pt)', '14 pt')).toBe('14');
     expect(f.t.styles.Normal.size).toBe(14);
     expect(set('Size (pt)', '0.25 in')).toBe('18');
+    // (to the half point: 1 cm is 28.35 pt; and as typed before, with a bare decimal point)
+    expect(set('Size (pt)', '1 cm')).toBe('28.5');
+    expect(f.t.styles.Normal.size).toBe(28.5);
+    expect(set('Size (pt)', '12.')).toBe('12');
+    expect(set('Size (pt)', '.')).toBe('12');
+    expect(set('Size (pt)', '18')).toBe('18');
     for (const v of ['0', '-3 pt', '', '99 in', 'abc']) expect(set('Size (pt)', v)).toBe('18');
   });
 });
@@ -204,7 +292,7 @@ describe('Raise Charge Digits\' message', () => {
 
 describe('overlapping merged cells taller together than a page', () => {
   const measure = (t: string, s: number) => t.length * s * 0.5;
-  it('still keep the rows of a merge that fits on a page together', () => {
+  it.each([['one', []], ['two that partly overlap', [[33, 8]]]] as [string, [number, number][]][])('still keep the rows of a merge that fits on a page together: %s inside it', (_n, more) => {
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
     const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
@@ -212,7 +300,7 @@ describe('overlapping merged cells taller together than a page', () => {
     const rows: TableData['rows'] = Array.from({ length: 60 }, (_, r) => [
       r === 0 ? { runs: [{ text: 'Tall' }], rowSpan: 60 } : { runs: [] },
       r === 30 ? { runs: [{ text: 'a\nb\nc\nd\ne\nf' }], rowSpan: 6 } : { runs: r > 30 && r < 36 ? [] : [{ text: String(r) }] },
-      { runs: [{ text: 'x' }] },
+      more[0]?.[0] === r ? { runs: [{ text: 'g\nh\ni' }], rowSpan: more[0][1] } : { runs: more[0] && r > more[0][0] && r < more[0][0] + more[0][1] ? [] : [{ text: 'x' }] },
     ]);
     const table: TableData = { cols: [100, 100, 60], head: 0, lines: 'grid', rows };
     let split = 0, pages = 0;
@@ -220,18 +308,23 @@ describe('overlapping merged cells taller together than a page', () => {
       const t: DocText = { ...d, runs: rt.normalizeRuns([{ ...n, text: 'Filler\n'.repeat(k) }, objectRun(1, n)]), paras: Array(k + 1).fill(N), objects: { 1: { kind: 'table', table } } };
       const tb = new DocLayouter({ measure, drawingSize: () => ({ w: 10, h: 10 }) }).layout(t).tables.get(1)!;
       pages = Math.max(pages, new Set(tb.rows.map((r) => r.page)).size);
-      if (new Set(tb.rows.slice(30, 36).map((r) => r.page)).size > 1) split++;
+      if ([[30, 6], ...more].some(([at, n]) => new Set(tb.rows.slice(at, at + n).map((r) => r.page)).size > 1)) split++;
     }
     expect(pages).toBeGreaterThan(1);
     expect(split).toBe(0);
   });
-  it('keep to the joined rows where those fit', () => {
-    const tb = { keepTo: { 0: 6 }, keepOwn: { 0: 4, 2: 6 } };
-    const high = (a: number, b: number) => (b - a) * 10;
-    expect([0, 2].map((r) => keptEnd(tb, r, 60, high))).toEqual([6, undefined]);
-    expect([0, 2].map((r) => keptEnd(tb, r, 50, high))).toEqual([4, 6]);
-    expect([0, 2].map((r) => keptEnd(tb, r, 30, high))).toEqual([undefined, undefined]);
-    expect(keptEnd(undefined, 0, 60, high)).toBeUndefined();
+  it('keep joined the ones that overlap and fit on a page together', () => {
+    const groups = (merges: [number, number][], room: number) => [...keptGroups(merges, Array(60).fill(10), room)];
+    expect(groups([[0, 4], [2, 6]], 60)).toEqual([[0, 6]]);
+    // (no room for both: one is kept whole, and the page doesn't break inside it for the other's sake)
+    expect(groups([[0, 4], [2, 6]], 50)).toEqual([[0, 4]]);
+    expect(groups([[0, 4], [2, 6]], 30)).toEqual([]);
+    // two that partly overlap, inside one taller than the page
+    expect(groups([[0, 60], [30, 36], [33, 41]], 400)).toEqual([[30, 41]]);
+    // (two that start in the same row, one of them too tall; and two joined by a third)
+    expect(groups([[0, 60], [0, 6]], 400)).toEqual([[0, 6]]);
+    expect(groups([[0, 3], [5, 8], [2, 6]], 400)).toEqual([[0, 8]]);
+    expect(groups([], 400)).toEqual([]);
   });
 });
 
