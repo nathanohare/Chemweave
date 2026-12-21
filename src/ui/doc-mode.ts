@@ -3827,7 +3827,7 @@ export class DocumentMode {
     // (a field, number, reference or citation goes into the text box or note typed into too, or, where
     // that can't hold it, is typed on with in the document's text, not half in one and half in the other)
     const inBox = this.boxKind(f);
-    const texty = o.kind === 'field' || o.kind === 'ref' || o.kind === 'seq' || o.kind === 'cite';
+    const texty = o.kind === 'si' || o.kind === 'field' || o.kind === 'ref' || o.kind === 'seq' || o.kind === 'cite';
     if (texty && inBox && inBox !== 'hf' && !BOX_TAKES[inBox](o.kind)) this.stopBox();
     const b = f.box?.cell || f.box?.hf || (texty && f.box) ? f.box : null;
     if (b && (o.kind === 'table' || o.kind === 'textbox' || o.kind === 'bib' || o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' || (b.hf && (o.kind === 'note' || o.kind === 'cite' || o.kind === 'math')))) this.stopBox();
@@ -5293,10 +5293,9 @@ export class DocumentMode {
     });
     if (!got || this.file !== f) return;
     this.backToCell(spot);
-    const was = f.t;
-    this.insertObject({ kind: 'drawing', contents: got.contents }, 'Insert Structure');
+    const id = this.insertObject({ kind: 'drawing', contents: got.contents }, 'Insert Structure');
     // (nothing said about a structure that did not go in: a protected document says so itself)
-    if (f.t !== was && got.notes.length) this.host.flash(got.notes.join(' '), 8000);
+    if (got.notes.length && usedObjects(f.t).has(id)) this.host.flash(got.notes.join(' '), 8000);
   }
 
   private async insertPicture(): Promise<void> {
