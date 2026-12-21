@@ -39,6 +39,10 @@ function textTest(op: (CfRule & { kind: 'text' })['op'], text: string, first: st
     : op === 'begins' ? `LEFT(${first},LEN(${t}))=${t}` : `RIGHT(${first},LEN(${t}))=${t}`;
 }
 
+/** The same test with the letters counted, as some programs write it: LEFT(A1,2)="be" (one of the forms read, never written). */
+const countedTest = (op: (CfRule & { kind: 'text' })['op'], text: string, first: string): string =>
+  textTest(op, text, first).replace(`LEN(${quoteText(text)})`, () => String(text.length));
+
 /** The worksheet extension holding Excel 2010's own copies of conditional formatting rules ([MS-XLSX], the x14 conditionalFormattings extension). */
 const CF_EXT = '{78C0D931-6437-407d-A8EE-F0AAD7539E65}';
 /** The rule extension naming a rule's Excel 2010 copy by its id ([MS-XLSX], the x14:id extension). */
@@ -91,7 +95,8 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
         // alone, which draw 90, 95 and 100 from the shortest bar to the longest, not from zero)
         const copy = solid || !r.min || r.min.type === 'auto' || !r.max || r.max.type === 'auto';
         if (copy) {
-          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar${solid ? ' gradient="0"' : ''}>${x14Cfvo(r.min, 'autoMin')}${x14Cfvo(r.max, 'autoMax')}` +
+          // (the bars run the cell's whole width, as here: 10 to 90 percent of it where not said)
+          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar minLength="0" maxLength="100"${solid ? ' gradient="0"' : ''}>${x14Cfvo(r.min, 'autoMin')}${x14Cfvo(r.max, 'autoMax')}` +
             `<x14:negativeFillColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule><xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`);
         }
         const ext = copy ? `<extLst><ext uri="${CF_ID_EXT}" xmlns:x14="${X14_NS}"><x14:id>${id}</x14:id></ext></extLst>` : '';
@@ -215,17 +220,17 @@ export function readDxfs(styles: Document | null, colour: (el: Element | null) =
 /**
  * A limit of a color scale, data bar or icon set (18.3.1.11 cfvo), or null for one that is a cell or a formula
  * (val="$D$1", or type="formula"; the Excel 2010 copy, x14:cfvo, has it in an xm:f instead of val), which this program can't hold: another limit in its place would shade the
- * cells differently and be saved over the author's.
+ * cells differently and be saved over the author's. Null too for a number that isn't there.
  */
 const readCfvo = (el: Element): CfValue | null => {
   const type = el.getAttribute('type') ?? 'min';
   if (type === 'min' || type === 'max') return { type };
   if (type === 'autoMin' || type === 'autoMax') return { type: 'auto' };
   const text = (el.getAttribute('val') ?? kid(el, 'f')?.textContent ?? '').trim(), val = Number(text);
-  if (!Number.isFinite(val)) return null;
+  if (!text || !Number.isFinite(val)) return null;
   if (type === 'num' || type === 'percent' || type === 'percentile') return { type, value: val };
   // (a formula that is only a number is that number)
-  return type === 'formula' && text ? { type: 'num', value: val } : null;
+  return type === 'formula' ? { type: 'num', value: val } : null;
 };
 
 const BACK_OPS: Record<string, CfOp> = Object.fromEntries(Object.entries(CF_OPS).map(([k, v]) => [v, k as CfOp]));
@@ -346,7 +351,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           // words would give (18.3.1.10; brackets apart, which some programs put round each part)
           const bare = (f: string) => sameFormula(f).replace(/[()]/g, '');
           const top = cellName(minOf(ranges.map((R) => R.r1)), minOf(ranges.map((R) => R.c1)));
-          if (formulas[0] && (text === null || ![cellName(ranges[0].r1, ranges[0].c1), top].some((at) => bare(textTest(op, text, at)) === bare(formulas[0])))) rule = { kind: 'formula', formula: '=' + formulas[0], look };
+          if (formulas[0] && (text === null || ![cellName(ranges[0].r1, ranges[0].c1), top].some((at) => [textTest, countedTest].some((test) => bare(test(op, text, at)) === bare(formulas[0]))))) rule = { kind: 'formula', formula: '=' + formulas[0], look };
           else if (text !== null) rule = { kind: 'text', op, text, look };
           break;
         }
