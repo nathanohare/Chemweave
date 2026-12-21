@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { Doc, type Atom, type BondDisplay, type Shape } from '../src/model';
+import { Doc, type Atom, type BondDisplay, type Shape, type ShapeMath } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { Editor } from '../src/editor/editor';
 import { POINTS } from '../src/editor/arrange';
@@ -23,20 +23,23 @@ import { readCdxml } from '../src/io/cdxml';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { Deck } from '../src/deck/deck';
+import { changedMathBox, shapeMathSize } from '../src/deck/equation';
 import { readCif } from '../src/chem/cif';
-import { crystalFromBlock } from '../src/ui/crystal-dialog';
+import { askCrystal, crystalFromBlock } from '../src/ui/crystal-dialog';
 import { askPlate } from '../src/ui/plate-dialog';
 import { fromDataUrl } from '../src/render/images';
 import { cropTo } from '../src/objects';
 import { fragmentKey, NEWMAN_LOOK, putMark, putNewman, refitNewman, structureKey, type NewmanData } from '../src/design/newman';
 import { newPlate, parseMarks, putPlate, refitPlates, spotRows, spotText, type PlateData, type SpotRow } from '../src/design/plates';
+import { addFigure } from '../src/cli/figures';
 import { putTorsion, type TorsionData } from '../src/design/torsion';
 import { applyAtomMap, BROKEN_COLOUR, MADE_COLOUR, mapAtoms } from '../src/morph/atom-map';
 
+(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} };
 (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
 // (no frames are painted: jsdom has no canvas context)
 window.requestAnimationFrame = () => 0;
-HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, { get: (t, k: string) => (k in t ? t[k] : () => ({ width: 0 })), set: (t, k: string, v) => { t[k] = v; return true; } })) as never;
+HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, { get: (t, k: string) => (k in t ? t[k] : () => ({ width: 0, addColorStop: () => {} })), set: (t, k: string, v) => { t[k] = v; return true; } })) as never;
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
 HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
 
@@ -250,6 +253,62 @@ describe('a linked projection and the handedness of its structure', () => {
     expect(fragmentKey(doc, ids[1])).not.toBe(doc.shapes.get(frame)!.newman!.link!.key);
   });
 
+  it('is worked out again when an atom becomes a point of attachment', () => {
+    const doc = new Doc();
+    const ids = draw(doc, 'CCCC'); // (no source needed: butane)
+    const frame = project(doc, ids[1], ids[2]);
+    expect(staleAfter(doc, () => doc.updateAtom(ids[0], { attach: 'wavy' }))).toEqual([frame]);
+  });
+
+  it('reads the hand RDKit reads, in every drawing whose reading IUPAC gives', () => {
+    // Drawn as J. Brecher, Pure Appl. Chem. 2006, 78, 1897 (IUPAC recommendations) calls preferred or
+    // acceptable: three bonds as ST-1.2.1 and ST-1.2.2; four as ST-1.1.1, ST-1.1.2 and ST-1.1.3. (T-shaped
+    // ones, ST-1.2.12, two plain bonds apart, ST-1.1.10, and the like have no certain reading.)
+    // The hands themselves are RDKit's: CIP label of a carbon with F, Cl, Br (and CH3), read from the same molfile.
+    const to = (p: number, q: number) => (((q - p) % 360) + 360) % 360;
+    const clear = (arms: { deg: number; mark: number }[]) => {
+      const s = [...arms].sort((p, q) => to(0, p.deg) - to(0, q.deg)), n = s.length;
+      const gaps = s.map((p, i) => ({ p: p.mark, q: s[(i + 1) % n].mark, g: to(p.deg, s[(i + 1) % n].deg) }));
+      if (gaps.some((x) => x.g < 20)) return false;
+      const wide = gaps.find((x) => x.g >= 178), marks = arms.filter((x) => x.mark);
+      const plain = gaps.find((x) => !x.p && !x.q);
+      if (n === 3 && marks.length === 1) return !wide;
+      if (n === 3) return !!wide && wide.g > 182 && (!wide.p || !wide.q);
+      if (marks.length === 1) return !wide;
+      if (marks.length === 2) return marks[0].mark !== marks[1].mark && !!plain && plain.g < 178 && gaps.find((x) => x.p && x.q)!.g < plain.g;
+      return gaps.every((x) => Math.abs(x.g - 90) < 1e-6 && x.p === -x.q);
+    };
+    const molfile = (arms: { deg: number; mark: number }[]) => ['', '  test', '', `${String(arms.length + 1).padStart(3)}${String(arms.length).padStart(3)}  0  0  1  0  0  0  0  0999 V2000`,
+      `${'0.0000'.padStart(10).repeat(3)} C   0  0`,
+      ...arms.map((x, i) => `${(1.5 * Math.cos((x.deg * Math.PI) / 180)).toFixed(4).padStart(10)}${(1.5 * Math.sin((x.deg * Math.PI) / 180)).toFixed(4).padStart(10)}    0.0000 ${['F', 'Cl', 'Br', 'C'][i].padEnd(3)} 0  0`),
+      ...arms.map((x, i) => `  1${String(i + 2).padStart(3)}  1${String(x.mark === 1 ? 1 : x.mark === -1 ? 6 : 0).padStart(3)}`), 'M  END', ''].join('\n');
+    let seed = 7;
+    const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const seen = new Map<string, Set<string>>();
+    const count = new Map<string, number>();
+    const marksOf = [[0, 0, 1], [0, -1, 0], [1, 0, -1], [0, 0, 1, 0], [-1, 0, 0, 0], [1, -1, 0, 0], [0, 1, 0, -1], [1, -1, 1, -1], [1, 1, -1, -1]];
+    for (const marks of marksOf) for (let k = 0; k < 400; k++) {
+      const square = marks.every(Boolean);
+      const order = [0, 90, 180, 270].map((d) => ({ d, r: rnd() })).sort((p, q) => p.r - q.r).map((x) => x.d + 11);
+      const arms = marks.map((mark, i) => ({ mark, deg: square ? order[i] : rnd() * 360 }));
+      if (!clear(arms)) continue;
+      const block = molfile(arms), m = RDKit.get_mol(block);
+      const cip = (JSON.parse(m.get_stereo_tags()).CIP_atoms as [number, string][]).find(([i]) => i === 0)?.[1];
+      m.delete();
+      const doc = new Doc();
+      let ids: number[] = [];
+      doc.edit('Draw', () => { ids = addMolfile(doc, block, 0, 0); });
+      const kind = String(marks.length), name = marks.map((x) => '-0+'[x + 1]).join('');
+      count.set(name, (count.get(name) ?? 0) + 1);
+      const pair = `${cip} ${hands(structureKey(doc, ids)).get(ids[0])}`;
+      seen.set(kind, (seen.get(kind) ?? new Set()).add(pair));
+    }
+    // each label goes with one hand, always the same one
+    for (const pairs of seen.values()) { expect(pairs.size, [...pairs].join('; ')).toBe(2); expect(new Set([...pairs].flatMap((p) => p.split(' '))).size).toBe(4); }
+    expect(seen.size).toBe(2);
+    for (const marks of marksOf) expect(count.get(marks.map((x) => '-0+'[x + 1]).join('')), String(marks)).toBeGreaterThan(20);
+  });
+
   it('is worked out again when part of its structure is deleted together with its eye mark', () => {
     const doc = new Doc();
     // (no source needed: pentane)
@@ -298,6 +357,15 @@ describe('a projection\'s look', () => {
     const f2 = [...back.shapes.values()].find((s) => s.newman)!;
     expect(f2.newman!.mark?.eye).toBe('pupil');
     doc.edit('Move', () => { for (const id of ids) doc.updateAtom(id, { x: doc.atoms.get(id)!.x + 30 }); });
+    expect(doc.shapes.get(frame)!.newman!.mark!.eye).toBe('lashes');
+    expect(ovals(doc, frame)).toBe(0);
+  });
+
+  it('draws the viewing mark again when one projection\'s eye is changed', () => {
+    const doc = new Doc();
+    const ids = draw(doc, 'CCCC'); // (no source needed: butane)
+    const frame = project(doc, ids[1], ids[2]);
+    editorOn(doc).relookNewman(frame, { eye: 'lashes' });
     expect(doc.shapes.get(frame)!.newman!.mark!.eye).toBe('lashes');
     expect(ovals(doc, frame)).toBe(0);
   });
@@ -381,6 +449,44 @@ describe('a crystal structure\'s picture cropped', () => {
     expect(pic().plate!.w).toBeCloseTo(300, 6);
   });
 
+  it('is an equation too: changing it keeps the crop and how much it was enlarged', () => {
+    const math = { tex: 'a+b', size: 20 } as ShapeMath, longer = { ...math, tex: 'a+b+c+d' };
+    const measure = (t: string, s: number) => arialWidth(t, s);
+    const a = shapeMathSize(math, measure), b = shapeMathSize(longer, measure);
+    // twice its own size, the right half cropped off
+    const s = { x1: 10, y1: 20, x2: 10 + a.w, y2: 20 + 2 * a.h, crop: { l: 0, t: 0, r: 0.5, b: 0 }, math };
+    const got = changedMathBox(s, longer, measure);
+    expect(got.x2 - got.x1).toBeCloseTo(b.w, 6);
+    expect(got.y2 - got.y1).toBeCloseTo(2 * b.h, 6);
+    // not cropped: twice its own size, as before
+    const all = changedMathBox({ ...s, x2: 10 + 2 * a.w, crop: undefined }, longer, measure);
+    expect(all.x2 - all.x1).toBeCloseTo(2 * b.w, 6);
+  });
+
+  it('keeps its size in the window when an earlier version cropped it and the size is not whole', async () => {
+    const { doc, id, pic } = placed();
+    doc.beforeCommit = null;
+    // as an earlier version left it: the whole squeezed into the box, which a drag had made 150.3 by 200.4
+    const old = (w: number, h: number) => doc.edit('Old file', () => doc.updateShape(id, { x1: 10, y1: 20, x2: 10 + w, y2: 20 + h, crop: { l: 0, t: 0, r: 0.5, b: 0 }, plate: { ...pic().plate!, w, h } }));
+    const apply = (plate: PlateData) => doc.edit('Edit', () => { putPlate(doc, POINTS, plate, { x: pic().x1, y: pic().y1 }, id); });
+    old(150.3, 200.4);
+    const got = askCrystal(pic().plate!, 14.4, {} as never);
+    document.querySelector('dialog.crystal-dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    apply((await got)!);
+    expect(box(pic()).w).toBeCloseTo(150.3, 6);
+    expect(box(pic()).h).toBeCloseTo(200.4, 6);
+    expect(pic().plate!.w).toBeCloseTo(300.6, 6);
+    // a size given back rounded is no change either; one of the two changed leaves the other
+    old(150.3, 200.4);
+    apply({ ...pic().plate!, w: 150, h: 100 });
+    expect(box(pic()).w).toBeCloseTo(150.3, 6);
+    expect(box(pic()).h).toBeCloseTo(100, 6);
+    // and a new size is the size of the whole
+    apply({ ...pic().plate!, w: 304 });
+    expect(box(pic()).w).toBeCloseTo(152, 6);
+    document.querySelector('dialog.crystal-dialog')?.remove();
+  });
+
   it('keeps its crop through a ChemDraw file and a PowerPoint slide', async () => {
     const { doc, id, pic } = placed();
     doc.edit('Crop', () => doc.updateShape(id, cropTo(pic(), { l: 0.25, t: 0, r: 0.25, b: 0.5 })));
@@ -429,6 +535,17 @@ describe('numbers typed for spots and bands', () => {
     expect(at('1,000', 'gel')).toEqual([1000]);
     expect(bands('1,000, 500')).toBe(2);
     expect(spotRows('1,000 faint, 500').map((r) => [r.rf, r.strength])).toEqual([['1000', 'faint'], ['500', '']]);
+    expect(at('1,000bp, 500bp', 'gel')).toEqual([1000, 500]);
+    // tight throughout: a group of digits starting with 0 can only belong to the number before it
+    expect(at('1,000,500', 'gel')).toEqual([1000, 500]);
+    expect(at('3,000,2,000,1,500,1,000,500', 'gel')).toEqual([3000, 2000, 1500, 1000, 500]);
+    // lists with commas both tight and spaced stay the sizes they were
+    expect(at('200,100, 50', 'gel')).toEqual([200, 100, 50]);
+    expect(at('250,150,100, 75, 50', 'gel')).toEqual([250, 150, 100, 75, 50]);
+    expect(at('500,400\n300', 'gel')).toEqual([500, 400, 300]);
+    expect(at('900,800,700; 600', 'gel')).toEqual([900, 800, 700, 600]);
+    expect(at('75,100, 250', 'gel')).toEqual([75, 100, 250]);
+    expect(at('1,000, 900,800', 'gel')).toEqual([1000, 900, 800]);
     // lists saved earlier with no spaces, or typed so by hand
     expect(at('900,800,700', 'gel')).toEqual([900, 800, 700]);
     expect(at('1000,900,800', 'gel')).toEqual([1000, 900, 800]);
@@ -440,7 +557,47 @@ describe('numbers typed for spots and bands', () => {
     expect(at('0,45, 0,3', 'tlc')).toEqual([0.45, 0.3]);
   });
 
+  // The published sizes of common markers: New England Biolabs 1 kb DNA Ladder (N3232), 100 bp DNA Ladder
+  // (N3231) and Lambda DNA-HindIII Digest (N3012); Invitrogen 1 Kb Plus DNA Ladder (10787018); Bio-Rad
+  // Precision Plus Protein Standards (161-0374), in kDa.
+  const MARKERS = {
+    kb1: [10000, 8000, 6000, 5000, 4000, 3000, 2000, 1500, 1000, 500],
+    bp100: [1517, 1200, 1000, 900, 800, 700, 600, 500, 400, 300, 200, 100],
+    lambda: [23130, 9416, 6557, 4361, 2322, 2027, 564, 125],
+    plus: [12000, 5000, 2000, 1650, 1000, 850, 650, 500, 400, 300, 200, 100],
+    kDa: [250, 150, 100, 75, 50, 37, 25, 20, 15, 10],
+  };
+  /** Every run of neighboring sizes of a marker, downward and upward. */
+  const runs = (sizes: number[]) => sizes.flatMap((_, i) => sizes.slice(i).map((__, n) => sizes.slice(i, i + n + 1))).flatMap((r) => [r, [...r].reverse()]);
+
+  it('reads every run of a marker\'s sizes, however it is separated, as the sizes typed', () => {
+    let mixed = 0;
+    for (const sizes of Object.values(MARKERS)) for (const run of runs(sizes)) {
+      // each gap a tight comma, a spaced one, a semicolon or a line break, in several mixtures
+      for (let k = 0; k < 24; k++) {
+        const text = run.map((s, i) => (i ? [',', ', ', ';', '\n'][(k * 7 + i * (k + 3) + ((i * i) >> 1)) % (k < 12 ? 2 : 4)] : '') + s).join('');
+        expect(at(text, 'gel'), JSON.stringify(text)).toEqual(run);
+        mixed++;
+      }
+    }
+    expect(mixed).toBeGreaterThan(5000);
+    // written with thousands commas and spaces between
+    const comma = (n: number) => String(n).replace(/(\d)(\d{3})$/, '$1,$2');
+    for (const sizes of [MARKERS.kb1, MARKERS.bp100, MARKERS.lambda, MARKERS.plus]) for (const run of runs(sizes)) {
+      // (one size alone, or none under 10,000 and none with a 0 after its comma, can be either: it stays as it was)
+      if (!run.some((s) => s >= 1000 && s % 1000 < 100) && !(run.length > 1 && run.some((s) => s >= 1000 && s < 10000))) continue;
+      expect(at(run.map(comma).join(', '), 'gel'), run.map(comma).join(', ')).toEqual(run);
+    }
+  });
+
   it('takes a comma in one spot\'s or band\'s box as a decimal comma', async () => {
+    // with a unit or an "about" sign beside the number, and a comma left at its end
+    expect(at(spotText([row('2,5kb'), row('~2,5'), row('~ 1,5 kb'), row('1,5,'), row('1,000bp')], 'gel'), 'gel')).toEqual([2.5, 2.5, 1.5, 1.5, 1000]);
+    expect(at(spotText([row('<0,1'), row('≈0,4')], 'tlc'), 'tlc')).toEqual([0.1, 0.4]);
+    // two sizes or more in one box stay sizes
+    expect(at(spotText([row('900,800,700')], 'gel'), 'gel')).toEqual([900, 800, 700]);
+    expect(at(spotText([row('200,100'), row('100,50')], 'gel'), 'gel')).toEqual([200, 100, 100, 50]);
+    expect(at(spotText([row('1,000,500'), row('200,000')], 'gel'), 'gel')).toEqual([1000, 500, 200000]);
     expect(at(spotText([row('0,1'), row('0,45', { strength: 'faint' })], 'tlc'), 'tlc')).toEqual([0.1, 0.45]);
     expect(at(spotText([row(',5'), row('1,000')], 'tlc'), 'tlc')).toEqual([0.5, 1]);
     expect(at(spotText([row('2,5'), row('0,75'), row('0,500')], 'gel'), 'gel')).toEqual([2.5, 0.75, 0.5]);
@@ -458,6 +615,12 @@ describe('numbers typed for spots and bands', () => {
       document.querySelector('dialog.plate-dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }));
       expect((await got)!.lanes[0].marks).toBe(want);
     }
+  });
+
+  it('says from the command line only that a spot really past the solvent front is past it', async () => {
+    const notes = async (marks: string) => (await addFigure(new Doc(), 'tlc', { lanes: [{ label: 'A', marks }] })).notes;
+    expect(await notes('0,45')).toEqual([]);
+    expect((await notes('0.45, 1.2')).join()).toMatch(/Rf 1\.2 is past the solvent front/);
   });
 });
 
@@ -538,7 +701,7 @@ describe('Map Atoms on a scheme of several steps', () => {
     }
     // one put on by hand stays, and is the only one counted
     doc.edit('Highlight', () => doc.updateBond(amide, { highlight: '#ffff00' }));
-    expect(map().kept.keptColours).toBeGreaterThan(0);
+    expect(map().kept.keptColours).toBe(1);
     expect(doc.bonds.get(amide)!.highlight).toBe('#ffff00');
   }));
 
@@ -570,10 +733,15 @@ describe('Map Atoms on a scheme of several steps', () => {
     const chloride = mols[1];
     map();
     expect(chloride.every((id) => doc.atoms.get(id)!.mapNo)).toBe(true);
+    // a structure never mapped, with highlights of the person's own in the colors Map Atoms uses
+    const other = draw(doc, 'CCO');
+    const [b1, b2] = [...doc.bonds.values()].filter((b) => other.includes(b.a1)).map((b) => b.id);
+    doc.edit('Highlight', () => { doc.moveAtoms(other, 0, 900); doc.updateBond(b1, { highlight: MADE_COLOUR }); doc.updateBond(b2, { highlight: BROKEN_COLOUR }); });
     // a number put on by hand on the structure that leaves
     doc.edit('Move', () => { doc.moveAtoms(chloride, 0, 500); doc.updateAtom(chloride[0], { atomNumber: '7a', showNumber: true }); for (const c of [...doc.captions.keys()]) doc.removeCaption(c); });
     const { res } = map();
     expect(chloride.some((id) => res.numbers.has(id))).toBe(false);
+    expect([b1, b2].map((id) => doc.bonds.get(id)!.highlight)).toEqual([MADE_COLOUR, BROKEN_COLOUR]);
     for (const id of chloride) { expect(doc.atoms.get(id)!.mapNo).toBeUndefined(); expect(doc.atoms.get(id)!.highlight).toBeUndefined(); }
     expect(doc.atoms.get(chloride[0])!.atomNumber).toBe('7a');
     expect([...doc.bonds.values()].filter((b) => chloride.includes(b.a1) && b.highlight)).toEqual([]);

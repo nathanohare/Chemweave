@@ -4544,7 +4544,7 @@ export class Editor {
     const c = s?.newman ? newmanCentre(doc, s) : null;
     if (!s?.newman || !c) return;
     const d = { ...s.newman, look: { ...structuredClone(s.newman.look), ...patch } };
-    doc.edit('Newman Projection Style', () => { putNewman(doc, this.fullMeasure(), d, c, id); });
+    doc.edit('Newman Projection Style', () => { putNewman(doc, this.fullMeasure(), remarked(doc, d), c, id); });
     this.changed();
   }
 

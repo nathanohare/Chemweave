@@ -21,7 +21,7 @@ import { shapeBox } from '../objects';
 import { VectorContext, itemBounds } from '../render/vector';
 import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
+import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, parseMarks, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
@@ -227,9 +227,8 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
   d.w = size(p.width, 'width', d.w);
   d.h = size(p.height, 'height', d.h);
   if (kind === 'tlc') {
-    for (const [i, l] of d.lanes.entries()) for (const part of l.marks.split(/[,;]/)) {
-      const rf = parseFloat(part);
-      if (Number.isFinite(rf) && rf > 1) notes.push(`lane ${i + 1}: Rf ${rf} is past the solvent front (Rf runs from 0 to 1)`);
+    for (const [i, l] of d.lanes.entries()) for (const { at: rf } of parseMarks(l.marks, 'tlc')) {
+      if (rf > 1) notes.push(`lane ${i + 1}: Rf ${rf} is past the solvent front (Rf runs from 0 to 1)`);
     }
   }
   return { data: d, notes };

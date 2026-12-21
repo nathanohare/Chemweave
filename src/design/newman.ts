@@ -665,6 +665,7 @@ function handOf(doc: Doc, id: number, at: AtomAt, deep: boolean): 1 | -1 | 0 {
   const vol = v.length === 3 ? det3(v[0], v[1], v[2]) : v.length === 4 ? det3(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0])) : 0;
   if (Math.abs(vol) >= 0.05) return vol > 0 ? 1 : -1;
   if (!marked) return 0;
+  // (no reading everyone agrees on: IUPAC 2006 recommendations, ST-1.2.12 and ST-1.1.10; it turns over in a mirror image, which is what counts here)
   // a T, a cross with a wedge opposite a hash, or a metal's five or six bonds: the order its neighbors come in round it
   const round = nbrs.map((_, i) => ({ i, a: Math.atan2(v[i][1], v[i][0]) })).sort((p, q) => p.a - q.a || p.i - q.i).map((x) => x.i);
   const first = round.indexOf(0), n = round.length;
@@ -677,7 +678,7 @@ const KEY_2 = '2;';
 
 /**
  * The structure as far as its projection cares: its atoms (ids, elements, labels, charges,
- * isotopes, radicals, ring-fusion hydrogens), bonds (orders and wedges, which way round) and which
+ * isotopes, radicals, ring-fusion hydrogens, points of attachment), bonds (orders and wedges, which way round) and which
  * way round each stereocenter is, not where they are drawn. `like`: a key to write it in the form of
  * (one saved by an earlier version has no radicals and no stereocenters). `at`: its atoms as they
  * were before an edit.
@@ -686,7 +687,7 @@ export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: 
   const full = like.startsWith(KEY_2);
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
   const inSet = new Set(set);
-  const atoms = set.map((id) => { const a = at(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}${full && a.radical ? `:${a.radical}` : ''}${full && a.hDot ? `:h${a.hDot}` : ''}`; });
+  const atoms = set.map((id) => { const a = at(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}${full && a.radical ? `:${a.radical}` : ''}${full && a.hDot ? `:h${a.hDot}` : ''}${full && a.attach ? `:*${a.attach}` : ''}`; });
   const bonds: string[] = [];
   for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);

@@ -16,7 +16,8 @@ import { newDSplit } from './dsplit';
 import { crystalSvg, type CrystalSpec } from './xray';
 import { dataUrl } from '../render/images';
 import { isInkId, ORBITAL_LOBE } from './geo';
-import { cropFraction } from '../render/crop';
+import { trimEndWhere } from '../text/space-runs';
+import { cropFraction, wholeSize } from '../render/crop';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
 
@@ -168,14 +169,18 @@ export function scaleBandSizes(rows: SpotRow[], scale: number): SpotRow[] {
 
 /**
  * One box's number with its comma as a point: a box is one spot or band, so "0,1" is 0.1 and "2,5"
- * is 2.5, never two. In a gel a comma before three digits is a thousands comma ("1,000" is 1000),
- * except after a 0 ("0,500"); an Rf has none. Anything else is left as typed (a list typed into one
- * box, "0.5, 0.3" or "10,8,6", still makes one of each).
+ * is 2.5, never two, with a unit or an "about" sign beside it too ("~2,5kb"). In a gel a comma before
+ * three digits is a thousands comma ("1,000" is 1000), except after a 0 ("0,500"); after three
+ * digits or more ("200,100", "100,50") it separates two sizes. An Rf has no thousands. Anything else is left as typed (a list typed into one box,
+ * "0.5, 0.3", "10,8,6" or "900,800,700", still makes one of each).
  */
 function boxNumber(typed: string, kind: PlateKind): string {
-  const [, num, rest] = /^(\S*)([^]*)$/.exec(typed.trim())!;
-  if (kind !== 'tlc' && THOUSANDS.test(num)) return num.replace(/,/g, '') + rest;
-  return /^\d*,\d+$/.test(num) ? num.replace(',', '.').replace(/^\./, '0.') + rest : typed.trim();
+  // (a sign before the number would hide it, and a comma left at its end says nothing)
+  const text = trimEndWhere(typed.trim().replace(/^[~≈<>≤≥]\s*(?=[\d.,])/, ''), (c) => /[\s,;]/.test(c));
+  const [, num, rest] = /^([\d.,]*)([^]*)$/.exec(text)!;
+  if (kind !== 'tlc' && (THOUSANDS.test(num) || /^[1-9]\d\d,0\d\d$/.test(num))) return num.replace(',', '') + rest;
+  if (kind !== 'tlc' && /^\d{3,},/.test(num)) return text;
+  return /^\d*,\d+$/.test(num) ? num.replace(',', '.').replace(/^\./, '0.') + rest : text;
 }
 
 /** Rows of spots as a lane's text ("0.55 faint streak, 0.30"); rows with no Rf are left out. */
@@ -202,22 +207,39 @@ function decimalPoints(text: string): string {
   return text.replace(/(^|[\s;,])0,(\d+)(?!\d)/g, (all, lead: string, digits: string) => (Number(digits) > 1 || digits.length > 1 ? `${lead}0.${digits}` : all));
 }
 
-/** A number written with thousands commas: 1,000 or 12,500 (never 0,500). */
-const THOUSANDS = /^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/;
+/** A size of thousands with its comma: 1,000 or 12,500 (never 0,500, and not 200,100, which is two sizes). */
+const THOUSANDS = /^[1-9]\d?,\d{3}(?:\.\d+)?(?![\d,.])/;
+/** A comma no list of sizes has: one before three digits that start with 0 (1,000 or 2,027). */
+const ZERO_GROUP = /(?:^|,)[1-9]\d{0,2},0\d\d(?!\d)/;
 
 /**
  * A gel lane's text without thousands commas: "1,000, 500" is two bands, 1000 and 500, not three.
- * Read so only where the list shows its commas aren't what separates it: it has a comma with a space
- * after it, a semicolon or a line break, and none that separates sizes without a space, or a group of
- * digits starts with 0 ("1,000"), which no size does. "900,800,700" stays three bands.
+ * A comma also separates sizes, and most sizes in base pairs have three digits, so only these are joined:
+ * - three digits that start with 0 to the number before them ("1,000", "200,000"): no size is written so;
+ * - with one of those in the text, or where a comma with a space (or a semicolon or line break) does the
+ *   separating and every other comma could be a thousands comma, one digit and three ("1,500");
+ * - in a text separated so, that has one of either, two digits and three ("12,500, 1,000").
+ * Everything else stays a list, as saved by earlier versions: "200,100, 50", "900,800,700; 600", "75,100, 250".
  */
 function thousandsJoined(text: string): string {
   const parts = text.split(/(;|\n|,(?=\s))/);
-  const number = (p: string) => p.trim().split(/\s/, 1)[0];
-  const spaced = parts.length > 1 && parts.every((p) => p === ',' || !number(p).includes(',') || THOUSANDS.test(number(p)));
+  const number = (p: string) => /^\s*([\d,.]*)/.exec(p)![1];
+  const zero = parts.some((p) => ZERO_GROUP.test(number(p)));
+  const spaced = parts.length > 1 && parts.every((p) => p === ',' || !number(p).includes(',') || THOUSANDS.test(number(p)) || /^[1-9]\d{0,2}(?:,0\d\d)+(?:\.\d+)?$/.test(number(p)));
+  const sure = zero || (spaced && parts.some((p) => /^[1-9],/.test(number(p))));
+  if (!sure) return text;
   return parts.map((p) => {
     const num = number(p);
-    return THOUSANDS.test(num) && (spaced || num.includes(',0')) ? p.replace(num, num.replace(/,/g, '')) : p;
+    if (!num.includes(',') || p === ',') return p;
+    if (spaced) return p.replace(num, num.replace(/,/g, ''));
+    let out = '', lead = '';
+    for (const g of num.split(',')) {
+      // (`lead`: the number a group could still belong to)
+      const join = /^[1-9]\d{0,2}(?:0\d\d)*$/.test(lead) && /^0\d\d(?:\.\d+)?$/.test(g) || /^[1-9]$/.test(lead) && /^\d{3}(?:\.\d+)?$/.test(g);
+      out += (out && !join ? ',' : '') + g;
+      lead = join ? (g.startsWith('0') ? lead + g : '') : g;
+    }
+    return p.replace(num, out);
   }).join('');
 }
 
@@ -579,11 +601,6 @@ export function putPlate(doc: Doc, m: Measure, d: PlateData, at: Vec, id?: numbe
   return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame, plate, name, madeLabels }).id;
 }
 
-/** How big a picture is with nothing cropped off, in points. */
-export function wholeSize(s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'crop'>): { w: number; h: number } {
-  return { w: Math.abs(s.x2 - s.x1) / cropFraction(s.crop?.l ?? 0, s.crop?.r ?? 0), h: Math.abs(s.y2 - s.y1) / cropFraction(s.crop?.t ?? 0, s.crop?.b ?? 0) };
-}
-
 /** A crystal structure as an SVG data URL, `w` × `h` points. */
 export function crystalSrc(c: CrystalSpec, w: number, h: number): string {
   return dataUrl(new TextEncoder().encode(crystalSvg(c, w, h)), 'image/svg+xml');
@@ -599,7 +616,10 @@ function putCrystal(doc: Doc, d: PlateData, at: Vec, old: Shape | undefined): nu
   // (cropped, the box shows part of it: the whole is drawn at its own size and the crop stays. Its size, not
   // changed in its window, is what the box shows it at: one cropped by an earlier version kept the box's)
   const crop = old?.kind === 'picture' ? old.crop : undefined;
-  const { w, h } = crop && old?.plate?.w === d.w && old.plate.h === d.h ? wholeSize(old) : d;
+  const whole = crop && old?.plate ? wholeSize(old) : d;
+  // (a size can come back from the window rounded: that is no change)
+  const same = (was: number | undefined, now: number) => was === now || (was !== undefined && Math.round(was) === now);
+  const w = same(old?.plate?.w, d.w) ? whole.w : d.w, h = same(old?.plate?.h, d.h) ? whole.h : d.h;
   const plate: PlateData = { ...d, w, h, margins: { l: 0, t: 0, r: 0, b: 0 } };
   const look = {
     x1: at.x, y1: at.y, x2: at.x + w * cropFraction(crop?.l ?? 0, crop?.r ?? 0), y2: at.y + h * cropFraction(crop?.t ?? 0, crop?.b ?? 0),

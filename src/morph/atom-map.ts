@@ -721,19 +721,19 @@ export function clearAtomMap(doc: Doc, atoms?: Iterable<number>, marks?: { from:
 /**
  * Put a map on the drawing, as one edit's worth of changes (call inside doc.edit). Returns how
  * many atom numbers and highlights put on by hand were left as they were. With every step mapped, the
- * numbers start from 1 again, so the old map goes from the whole drawing first (a structure no longer
- * in a step would keep numbers now given to other atoms). A bond one step makes and a later one
+ * numbers start from 1 again, so the old map goes from every structure that has one first (one no
+ * longer in a step would keep numbers now given to other atoms); a structure with no map is not touched. A bond one step makes and a later one
  * breaks is marked broken.
  */
 export function applyAtomMap(doc: Doc, map: AtomMap, look: MapLook): { keptNumbers: number; keptColours: number } {
-  if (map.step) {
-    const scope = new Set<number>();
-    // (each structure walked once, however many of its atoms are mapped)
-    for (const id of map.numbers.keys()) if (!scope.has(id)) for (const x of doc.fragmentOf(id)) scope.add(x);
-    for (const id of [...map.made, ...map.broken]) { const b = doc.bonds.get(id); if (b) { scope.add(b.a1); scope.add(b.a2); } }
-    // (its products can be the next step's starting materials, and the other way round: those marks are that step's)
-    clearAtomMap(doc, scope, { from: new Set(map.step.from), to: new Set(map.step.to) });
-  } else clearAtomMap(doc);
+  const scope = new Set<number>();
+  // (each structure walked once, however many of its atoms are mapped)
+  const add = (id: number) => { if (!scope.has(id)) for (const x of doc.fragmentOf(id)) scope.add(x); };
+  for (const id of map.numbers.keys()) add(id);
+  for (const id of [...map.made, ...map.broken]) { const b = doc.bonds.get(id); if (b) { scope.add(b.a1); scope.add(b.a2); } }
+  if (!map.step) for (const a of doc.atoms.values()) if (a.mapNo) add(a.id);
+  // (one step's products can be the next step's starting materials, and the other way round: those marks are that step's)
+  clearAtomMap(doc, scope, map.step && { from: new Set(map.step.from), to: new Set(map.step.to) });
   let keptNumbers = 0, keptColours = 0;
   for (const [id, n] of map.numbers) {
     const a = doc.atoms.get(id);
@@ -750,16 +750,19 @@ export function applyAtomMap(doc: Doc, map: AtomMap, look: MapLook): { keptNumbe
     doc.updateAtom(id, patch);
   }
   if (look.bonds) {
+    // (a bond made and later broken is in both lists: its highlight is one)
+    const own = new Set<number>();
     for (const [ids, colour] of [[map.made, MADE_COLOUR], [map.broken, BROKEN_COLOUR]] as const) {
       for (const id of ids) {
         const b = doc.bonds.get(id);
         if (!b) continue;
         // (a mark of another step on the same bond is no highlight of the person's; broken shows over made)
         const ours = b.highlight === MADE_COLOUR || b.highlight === BROKEN_COLOUR;
-        if (b.highlight && !ours) keptColours++;
+        if (b.highlight && !ours) own.add(id);
         else if (b.highlight !== BROKEN_COLOUR) doc.updateBond(id, { highlight: colour });
       }
     }
+    keptColours += own.size;
   }
   return { keptNumbers, keptColours };
 }
