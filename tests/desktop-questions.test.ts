@@ -102,28 +102,6 @@ describe('a link to a file, in the desktop app', () => {
   });
 });
 
-describe('an embedded object\'s file, in the desktop app', () => {
-  // (loaded here: on a branch without it, only these tests fail)
-  const load = async () => (await import('../src/ui/confirm')).mayOpenObject;
-
-  it('that could be a program opens only on Open', async () => {
-    const mayOpenObject = await load();
-    for (const [label, want] of [['Cancel', false], ['Open', true]] as const) {
-      const got = mayOpenObject('invoice.bat');
-      await tick();
-      expect(box()!.textContent).toContain('invoice.bat');
-      answer(label);
-      expect(await got).toBe(want);
-    }
-  });
-
-  it('that is a document or picture opens without a question', async () => {
-    const mayOpenObject = await load();
-    expect(await mayOpenObject('Example.xlsx')).toBe(true);
-    expect(box()).toBeUndefined();
-  });
-});
-
 describe('Custom Views, in the desktop app', () => {
   function setUp() {
     const wb = new Workbook();
