@@ -8,3 +8,4 @@ Fixed: Spreadsheet: dates left out of a PivotTable in Excel, by unticking them o
 Fixed: Spreadsheet: a picture or shape turned about 90 or 270 degrees keeps its shape and place when opened from an Excel file, and in Excel when saved from here.
 Fixed: Spreadsheet: a filter with (Blanks) unticked in Excel hides the empty rows when it is applied again, not the rows with 0, and is saved the same.
 Fixed: Spreadsheet: a property column whose formula reads a block of its own row (=SUM(B2:C2)) keeps the right row after rows are put in or taken out under its header in Excel.
+Fixed: Spreadsheet: a dashboard's tiles follow their data when rows or columns are put in or taken out, or the data's sheet is renamed, in Excel.

@@ -11,6 +11,8 @@ import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readOds } from '../src/io/ods';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
 import { isError } from '../src/sheet/values';
+import { chartFromRange } from '../src/sheet/chart';
+import { newDashboard, newTileId, type Dashboard, type Tile } from '../src/sheet/dashboard';
 import { newObjectId, type SheetObject } from '../src/sheet/sheet-objects';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { writePivot } from '../src/sheet/pivot-sheet';
@@ -528,5 +530,53 @@ describe('1494 ▸ a property column over a block of its own row, after rows cha
     const [cf] = (await reopen(f)).book.sheets[0].condFormats;
     expect(cf.rule).toMatchObject({ formula });
     expect(cf.ranges).toEqual([{ r1: 1, c1: 0, r2: 2, c2: 1 }]);
+  });
+});
+
+// ---------------------------------------------------------------- V11-31
+
+/** Data on one sheet: routes with a solvent and a yield, in A1:C6. */
+const RUNS = [['Catalyst', 'Solvent', 'Yield'], ['Pd', 'THF', '80'], ['Pd', 'DMF', '70'], ['Ni', 'THF', '62'], ['Cu', 'DMF', '50'], ['Ni', 'DMF', '40']];
+
+describe('1494 ▸ a dashboard\'s tiles after Excel moves or renames their data', () => {
+  const file = async () => {
+    const wb = new Workbook(['Data']);
+    put(wb.sheets[0], RUNS);
+    const chart = chartFromRange(wb.sheets[0], { r1: 0, c1: 1, r2: 5, c2: 2 }, 'column');
+    wb.edit('dash', () => wb.addSheet('Dash').setDashboard({ ...newDashboard(), tiles: ([
+      { kind: 'table', source: { range: '=Data!A1:C6' } }, { kind: 'slicer', source: { range: '=Data!$A$1:$C$6' }, column: 'Catalyst' },
+      { kind: 'kpi', agg: 'sum', formula: '=SUM(Data!C2:C6)' }, { kind: 'chart', chart }, { kind: 'text', text: 'Data!C2' },
+    ] as Partial<Tile>[]).map((t, i) => ({ id: newTileId(), x: 0, y: i * 4, w: 6, h: 4, ...t }) as Tile) }));
+    return saved(wb);
+  };
+  const refs = (d: Dashboard | null) => d!.tiles.map((t) => (t.kind === 'chart' ? t.chart.series[0].y : t.kind === 'kpi' ? t.formula : t.kind === 'text' ? t.text : t.source.range));
+
+  it('follow rows put in above and inside the data', async () => {
+    const above = await file();
+    excelRows(above, 1, 'Data', 1, 3);
+    expect(refs((await reopen(above)).book.sheets[1].dashboard)).toEqual(['=Data!A4:C9', '=Data!$A$4:$C$9', '=SUM(Data!C5:C9)', '=Data!$C$5:$C$9', 'Data!C2']);
+    const inside = await file();
+    excelRows(inside, 1, 'Data', 4, 2);
+    expect(refs((await reopen(inside)).book.sheets[1].dashboard)).toEqual(['=Data!A1:C8', '=Data!$A$1:$C$8', '=SUM(Data!C2:C8)', '=Data!$C$2:$C$8', 'Data!C2']);
+  });
+
+  it('shrink with rows taken out, at their end too', async () => {
+    const f = await file();
+    excelRows(f, 1, 'Data', 6, -1);
+    expect(refs((await reopen(f)).book.sheets[1].dashboard)).toEqual(['=Data!A1:C5', '=Data!$A$1:$C$5', '=SUM(Data!C2:C5)', '=Data!$C$2:$C$5', 'Data!C2']);
+  });
+
+  it('follow their sheet\'s new name, with rows put in as well', async () => {
+    const f = await file();
+    excelRename(f, 'Data', 'Runs');
+    excelRows(f, 1, 'Runs', 1, 1);
+    const { book } = await reopen(f);
+    expect(refs(book.sheets[1].dashboard)).toEqual(['=Runs!A2:C7', '=Runs!$A$2:$C$7', '=SUM(Runs!C3:C7)', '=Runs!$C$3:$C$7', 'Data!C2']);
+    // saved and opened again, nothing more moves
+    expect(refs((await reopen(await saved(book))).book.sheets[1].dashboard)).toEqual(refs(book.sheets[1].dashboard));
+  });
+
+  it('are as they were when Excel changed nothing', async () => {
+    expect(refs((await reopen(await file())).book.sheets[1].dashboard)).toEqual(['=Data!A1:C6', '=Data!$A$1:$C$6', '=SUM(Data!C2:C6)', '=Data!$C$2:$C$6', 'Data!C2']);
   });
 });

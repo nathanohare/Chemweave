@@ -16,6 +16,8 @@ import { Sheet, Filter, Condition, makeStructure, type CellStyle } from '../shee
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, mapRefs, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
+import { mapChartRefs } from '../sheet/chart';
+import { mapDashboardRefs } from '../sheet/dashboard';
 import { isCard } from '../sheet/compound';
 import { structurePrint } from '../sheet/structure-doc';
 import { xml } from './ooxml';
@@ -52,7 +54,17 @@ function innerOf(a: number, b: number | undefined): number[] {
  * The columns and rows other sheets' formulas point at on one sheet (crossRefs), and the places just inside their
  * blocks' ends (`innerCols`, `innerRows`: listed after the ends, in the room left, as a sheet's own are).
  */
-export interface CrossRefs { cols: Set<number>; rows: Set<number>; innerCols?: Set<number>; innerRows?: Set<number> }
+export interface CrossRefs {
+  cols: Set<number>;
+  rows: Set<number>;
+  innerCols?: Set<number>;
+  innerRows?: Set<number>;
+  /**
+   * The same for what charts and dashboards read, on this sheet or another (listed last, in the room left: Excel's own
+   * chart parts say where a chart's cells went too, but not a chemistry formula's).
+   */
+  shown?: { cols: Set<number>; rows: Set<number>; innerCols: Set<number>; innerRows: Set<number> };
+}
 
 /**
  * The columns and rows each sheet's part has formulas pointing at on another sheet, by that
@@ -79,7 +91,32 @@ export function crossRefs(parts: { ms: ModelSheet; name: string }[]): Map<string
         if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) got.innerRows!.add(i);
       }
     }
+    for (const formula of shownFormulas(ms)) {
+      for (const r of formulaRefs(formula)) {
+        if (r.broken) continue;
+        const key = (r.sheet ?? name).toLowerCase();
+        let got = out.get(key);
+        if (!got) out.set(key, (got = { cols: new Set(), rows: new Set() }));
+        const at = (got.shown ??= { cols: new Set(), rows: new Set(), innerCols: new Set(), innerRows: new Set() });
+        for (const c of [r.a, r.b]) {
+          if (!c) continue;
+          at.cols.add(c.col);
+          if (r.kind !== 'cols') at.rows.add(c.row);
+        }
+        for (const i of innerOf(r.a.col, r.b?.col)) at.innerCols.add(i);
+        if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) at.innerRows.add(i);
+      }
+    }
   }
+  return out;
+}
+
+/** The references a sheet's part keeps in its charts and its dashboard's tiles, each as a formula. */
+function shownFormulas(ms: ModelSheet): string[] {
+  const out: string[] = [];
+  const note = (f: string) => { out.push(f); return f; };
+  for (const c of ms.charts ?? []) mapChartRefs(c, note);
+  if (ms.dashboard) mapDashboardRefs(ms.dashboard, note);
   return out;
 }
 
@@ -202,6 +239,14 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     for (const i of add) { have.add(i); grid.rows.push(i); cross.push(i); }
   }
   grid.rows.sort((a, b) => a - b);
+  // (and last what charts and dashboards read)
+  const shown = elsewhere?.shown;
+  if (shown) {
+    more(grid.cols, shown.cols, true, true);
+    more(grid.rows, shown.rows, false, true);
+    more(grid.cols, shown.innerCols, true, true);
+    more(grid.rows, shown.innerRows, false, true);
+  }
   if (!grid.cols.length && !grid.rows.length) return null;
   return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
