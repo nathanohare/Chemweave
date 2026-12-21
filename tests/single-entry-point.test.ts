@@ -32,6 +32,16 @@ export interface EntryRule {
 
 export const RULES: EntryRule[] = [
   {
+    use: 'readChemdrawObject',
+    home: 'src/io/chemdraw-object.ts',
+    raw: 'cdxToCdxml',
+    scope: ['src/'],
+    // (the others open a .cdx file or ChemDraw's own clipboard copy, not an object in an Office file)
+    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts'],
+    known: { 'src/si/si-import-spectra.ts': 1, 'src/si/si-import-structures.ts': 1 },
+    why: 'what reading a ChemDraw object found (stereochemistry not kept, element lists) was said for PowerPoint files only: each reader took the drawing and dropped the notes (coordinators #1187)',
+  },
+  {
     use: 'isStepArrow',
     home: 'src/chem/reaction.ts',
     raw: 'isReactionArrow',

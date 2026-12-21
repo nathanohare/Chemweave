@@ -37,6 +37,7 @@ import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfK
 import { docCellAlign } from '../document/doc-layout';
 import { seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
+import { linePoints } from '../text/line-spacing';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -1196,7 +1197,7 @@ class RtfReader {
         const v = n ?? 0;
         if (v === 0) { this.ps.line = undefined; this.ps.linePt = undefined; this.ps.lineRule = undefined; return; }
         // a multiple of single (with \slmult1), or points, exact when negative
-        this.ps.linePt = Math.abs(v) / TWIP;
+        this.ps.linePt = linePoints(Math.abs(v) / TWIP);
         this.ps.lineRule = v < 0 ? 'exact' : 'atLeast';
         return;
       }

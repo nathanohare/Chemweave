@@ -87,6 +87,7 @@ import { PICTURE_SHAPES } from '../render/picture-fx';
 import { BRIGHTNESS_STEPS, CONTRAST_STEPS, CROP_ASPECTS, RECOLOR_PRESETS, SHARPEN_STEPS, TRANSPARENCY_STEPS, pct, withFx } from '../document/picture-presets';
 import type { PictureFx } from '../model';
 import { chemdrawCdx, embedFile, fileInside, isChemDraw, objectKind, withFile } from '../io/ole-object';
+import { ObjectNotes } from '../io/chemdraw-object';
 import { showsContents, type ObjectPicture } from '../render/object-picture';
 import { newChartBox, sizedBox, withoutBook } from '../sheet/chart-box';
 import { chartBoxPng, chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
@@ -192,7 +193,7 @@ export interface DocModeHost {
    */
   openObjectFile?(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null>;
   /** A ChemDraw drawing (CDX data) as a drawing in the document's style, with its own width in points; null when it can't be read. */
-  chemdrawDrawing?(cdx: Uint8Array, style: DocStyle): { contents: Contents; w: number } | null;
+  chemdrawDrawing?(cdx: Uint8Array, style: DocStyle): { contents: Contents; w: number; notes?: ObjectNotes } | null;
   /** Another program's object copied to the clipboard (Excel cells, for one), with its picture (the Windows app). */
   clipboardObject?(): Promise<{ embed: Embedded; picture: { bytes: Uint8Array; mime: string } | null } | null>;
   /** An empty ACS-style table as a drawing. */
@@ -5663,18 +5664,26 @@ export class DocumentMode {
     const f = this.file!;
     const o = f.t.objects[id];
     if (o?.kind !== 'picture' || !o.embed) return false;
-    const got = this.drawingOfChemdraw(f, o);
+    const notes = new ObjectNotes();
+    const got = this.drawingOfChemdraw(f, o, notes);
     if (!got) { this.host.flash('The ChemDraw drawing in this object cannot be read; it is preserved unchanged and opens in Word.', 8000); return false; }
     // (saved as a ChemDraw object again, so it still opens in ChemDraw from Word)
     const next: DocObject = { ...got, ole: o.embed.prog };
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit ChemDraw Object');
+    this.sayObjectNotes(notes);
     return true;
   }
 
-  /** A ChemDraw object's drawing, at the size the object was shown, with its look, place and alt text; null when it can't be read. */
-  private drawingOfChemdraw(f: DocFile, o: Extract<DocObject, { kind: 'picture' }>): Extract<DocObject, { kind: 'drawing' }> | null {
+  /** What reading ChemDraw objects made drawings here had to say (an abbreviation's stereochemistry not kept...), once. */
+  private sayObjectNotes(notes: ObjectNotes): void {
+    const told = notes.texts();
+    if (told.length) this.host.flash(told.join(' '), 9000);
+  }
+
+  /** A ChemDraw object's drawing, at the size the object was shown, with its look, place and alt text (and what there is to say about it added to `notes`); null when it can't be read. */
+  private drawingOfChemdraw(f: DocFile, o: Extract<DocObject, { kind: 'picture' }>, notes: ObjectNotes): Extract<DocObject, { kind: 'drawing' }> | null {
     if (!o.embed || !this.host.chemdrawDrawing) return null;
-    let got: { contents: Contents; w: number } | null = null;
+    let got: { contents: Contents; w: number; notes?: ObjectNotes } | null = null;
     try {
       const cdx = chemdrawCdx(fromDataUrl(o.embed.data).bytes);
       got = cdx ? this.host.chemdrawDrawing(cdx, f.t.drawingStyle) : null;
@@ -5682,6 +5691,7 @@ export class DocumentMode {
       got = null;
     }
     if (!got) return null;
+    if (got.notes) notes.join(got.notes);
     const textW = f.layout().textW;
     const shown = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, textW);
     const natural = shownSize({ w: got.w, h: 0 }, 1, textW);
@@ -5702,6 +5712,7 @@ export class DocumentMode {
   convertChemdrawObjects(f: DocFile): number {
     const objects: Record<number, DocObject> = { ...f.t.objects };
     let failed = 0, changed = false;
+    const notes = new ObjectNotes();
     for (const [k, o] of Object.entries(objects)) {
       const id = Number(k);
       if (o.kind === 'drawing' && o.ole) {
@@ -5710,11 +5721,12 @@ export class DocumentMode {
         objects[id] = next;
         changed = true;
       } else if (o.kind === 'picture' && o.embed && isChemDraw(o.embed)) {
-        const d = this.drawingOfChemdraw(f, o);
+        const d = this.drawingOfChemdraw(f, o, notes);
         if (d) { objects[id] = d; changed = true; } else failed++;
       }
     }
     if (changed) f.ed.update({ ...f.t, objects } as DocText, 'Convert ChemDraw Objects to Pictures');
+    this.sayObjectNotes(notes);
     return failed;
   }
 

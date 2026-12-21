@@ -209,7 +209,8 @@ export function readMasterHF(root: Element | null | undefined): NotesHF | null {
     const text = Array.from(sp.getElementsByTagNameNS('*', 't')).map((t) => t.textContent ?? '').join('');
     return { text, field };
   };
-  const on = (a: string) => hfEl?.getAttribute(a) !== '0';
+  // (xsd:boolean is written either way, 0 or false)
+  const on = (a: string) => !/^(0|false)$/.test(hfEl?.getAttribute(a) ?? '');
   const dt = textOf('dt');
   const header = textOf('hdr').text, footer = textOf('ftr').text;
   const fld = all('fld').find((f) => /^datetime\d+$/.test(f.getAttribute('type') ?? ''));

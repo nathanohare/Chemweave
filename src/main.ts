@@ -119,7 +119,8 @@ import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
-import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
+import { cdxmlToCdx } from './io/cdx';
+import { ObjectNotes, readChemdrawObject } from './io/chemdraw-object';
 import { writeCdxml } from './io/cdxml-write';
 import { WORKSPACE, folderOf, isWorkspaceFile } from './io/workspace-file';
 import { dirName, joinPath, trimEndSep } from './io/path-name';
@@ -6343,7 +6344,11 @@ const docRead: DocxReadDeps = {
   convertChemDraw: false,
   // fonts embedded in a Word file show it where they aren't installed
   embeddedFont: registerEmbeddedFonts,
-  chemdraw: (cdx, style) => docRead.cdxml!(cdxToCdxml(cdx), style),
+  chemdraw: (cdx, style, notes) => {
+    const d = readChemdrawObject(cdx, notes).doc;
+    fitPasted(d, style);
+    return d.contents();
+  },
   cdxml: (text, style) => {
     const d = readCdxml(text).doc;
     fitPasted(d, style);
@@ -11770,9 +11775,10 @@ function loadDocMode(): Promise<DocumentMode> {
       objectPicture: (name, bytes, icon) => objectPictureOf(name, bytes, icon),
       openObjectFile: (file, changed) => openObjectFile(file, changed),
       chemdrawDrawing: (cdx, style) => {
-        const contents = docRead.chemdraw!(cdx, style);
+        const notes = new ObjectNotes();
+        const contents = docRead.chemdraw!(cdx, style, notes);
         const size = contents && docRead.drawingSize!(contents, style);
-        return contents && size ? { contents, w: size.w } : null;
+        return contents && size ? { contents, w: size.w, notes } : null;
       },
       clipboardObject: nativeClipboard ? () => clipboardObject() : undefined,
       pickReferenceFile: () => pickReferenceFile(),

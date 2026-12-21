@@ -2,7 +2,7 @@
 // their formatting, arrows, and the common graphics (lines, boxes, circles, brackets,
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
-import { MOST_UNPACKED_IN_ALL, inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
+import { inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
@@ -57,6 +57,7 @@ import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, 
 import { maxOf, minOf, pushAll } from './min-max';
 import { cutTo } from '../text/space-runs';
 import { plainMeasure } from '../chem/reaction';
+import { factNotes, type ReadFacts } from './chemdraw-notes';
 
 export interface ReadStats {
   atoms: number;
@@ -67,6 +68,9 @@ export interface ReadStats {
   skipped: Record<string, number>;
   /** Things to tell the user on opening (a frame's drawing kept as plain objects, G1-13). */
   notes?: string[];
+  /** What the counted notes were made from, and the notes that aren't counted: for a file of several drawings (an Office file's ChemDraw objects), which adds them up (chemdraw-object.ts). */
+  told?: ReadFacts;
+  otherNotes?: string[];
   /** The file was damaged (cut off, say) and only what could be read is here: set when it was opened anyway (`readCdxml`'s `damaged: 'open'`). */
   damaged?: boolean;
   /** ChemDraw element lists read as a label or plain atom (a drawing has no list of elements for an atom): Find Structure in Files says so too. */
@@ -353,6 +357,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   let elementLists = 0, unlabelledLists = 0;
   // (counted as own keys: an element named like an object's own key, constructor, starts at 0 too)
   const skip = (what: string) => addCount(stats.skipped, what, 1);
+  const other = (note: string) => { (stats.notes ??= []).push(note); (stats.otherNotes ??= []).push(note); };
   /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
   let movedVariable = 0;
   /** What the file's compressed pictures may unpack to in all. */
@@ -1925,15 +1930,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         }
       }
     }
-    if (movedVariable) (stats.notes ??= []).push(`${movedVariable === 1 ? 'A variable attachment is' : `${movedVariable} variable attachments are`} shown at the middle of ${movedVariable === 1 ? 'its atoms' : 'their atoms'}, which is where this program keeps ${movedVariable === 1 ? 'it' : 'them'}; the file has ${movedVariable === 1 ? 'it' : 'them'} somewhere else.`);
-    if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
-    if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} Chemweave has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
-    if (elementLists) (stats.notes ??= []).push(`${elementLists === 1 ? 'An element list' : `${elementLists} element lists`} in this file ${elementLists === 1 ? 'is' : 'are'} kept as ${elementLists === 1 ? 'a plain label' : 'plain labels'} (a drawing has no list of elements for an atom).`);
-    if (unlabelledLists) (stats.notes ??= []).push(`${unlabelledLists === 1 ? 'An element list' : `${unlabelledLists} element lists`} in this file ${unlabelledLists === 1 ? 'has no label and is' : 'have no labels and are'} read as ${unlabelledLists === 1 ? 'a plain atom' : 'plain atoms'} (a drawing has no list of elements for an atom).`);
+    const told: ReadFacts = {
+      movedVariable, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists,
+      stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames],
+    };
+    const factTexts = factNotes(told);
+    if (factTexts.length) { stats.told = told; (stats.notes ??= []).push(...factTexts); }
     if (elementLists + unlabelledLists) stats.elementLists = elementLists + unlabelledLists;
-    for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`);
-    for (const k of lostStereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
-    for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
       const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id) - radicalElectrons(atom.radical), atom.charge, atom.radical);
@@ -2051,7 +2054,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         if (plain.size) disagrees = true;
         for (const [id, w] of wedges) if (!plain.has(id)) doc.updateBond(id, { display: w.display });
       }
-      if (disagrees) (stats.notes ??= []).push(CHAIR_WEDGE_NOTE);
+      if (disagrees) other(CHAIR_WEDGE_NOTE);
     }
     attachRingFills(doc);
     // a chiral flag goes with the structure whose fragment it was in (review F1b-R01)
@@ -2072,7 +2075,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const [id, was] of frameTexts) {
       const s = doc.shapes.get(id);
       if (!s || takeFrameTexts(doc, s, was)) continue;
-      (stats.notes ??= []).push(markEditedOutside(doc, s));
+      other(markEditedOutside(doc, s));
     }
     // Newman projections find their bonds and viewing marks again by where they are drawn
     relinkNewman(doc);

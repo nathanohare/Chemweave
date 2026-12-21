@@ -8,7 +8,7 @@
 import type { BackgroundRemoval, PictureFx } from '../model';
 import { SEPIA_LIGHT, WASHOUT, isAdjustGd, knownShape, tidyFx } from '../render/picture-fx';
 import { hex6, kid, kids, NS } from './ooxml';
-import { applyColorMods, dmlFraction } from './dml-color';
+import { applyColorMods, dmlFraction, opacityOf } from './dml-color';
 import { presetColorHex } from '../css-colors';
 
 /** Office 2010's drawing namespace, and the blip extension that holds a picture's layer and effects. */
@@ -150,8 +150,7 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
         // A color changed to another opaque one, as other programs may write, isn't that: not kept here
         const from = colourIn(kids(kid(el, 'clrFrom'))[0] ?? null);
         const to = kids(kid(el, 'clrTo'))[0] ?? null;
-        const alpha = to ? kids(to).find((k) => k.localName === 'alpha') : undefined;
-        if (from && alpha && num(alpha, 'val', 1) < 1) fx.clear = from;
+        if (from && opacityOf(to) < 1) fx.clear = from;
         else dropped = true;
         break;
       }
