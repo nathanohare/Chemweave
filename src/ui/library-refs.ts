@@ -300,7 +300,12 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
       // be taken for its own, should the app stop before the library is saved)
       if (saved || !had || had.library === library) await host.zotero.write({ ...link, version: saved ? r.version : link.version });
       ctx.refresh();
-      if (!saved) { ctx.flash(`${lib.problem.replace(/\.?$/, '.')} The references from Zotero are here, and the next sync brings them again.`, 9000); return; }
+      if (!saved) {
+        // (with another library linked before, that one stays the one Sync with Zotero shows: this one is typed again)
+        const again = had && had.library !== library ? `Sync with Zotero still has your previous library: type ${library.replace(/^users\//, '')} and its API key there again to bring them again.` : 'The next sync brings them again.';
+        ctx.flash(`${lib.problem.replace(/\.?$/, '.')} The references from Zotero are here for now. ${again}`, 12000);
+        return;
+      }
       ctx.flash(r.added || r.updated ? `From Zotero: ${r.added} new reference${r.added === 1 ? '' : 's'}, ${r.updated} brought up to date.` : 'Nothing new in Zotero since the last sync.', 6000);
     } catch (e) {
       ctx.flash(e instanceof Error ? e.message : String(e), 9000);

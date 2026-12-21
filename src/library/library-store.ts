@@ -241,6 +241,13 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ me
   return { merged, text: text2 };
 }
 
+/** Wait for `p` to settle, either way, but no longer than `ms`: false when it hasn't by then. */
+async function settles(p: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((r) => { timer = setTimeout(() => r(false), ms); });
+  try { return await Promise.race([p.then(() => true, () => true), late]); } finally { clearTimeout(timer); }
+}
+
 /**
  * The library while the app is open: loaded the first time it is needed, changed in memory
  * (each change tells the listeners), and saved a moment after the last change, merged with
@@ -253,16 +260,18 @@ export class Library {
   private saving: Promise<void> = Promise.resolve();
   /** The move under way, settled either way (null when none is): a PDF attached meanwhile waits for it. */
   private move: Promise<void> | null = null;
-  /** The PDFs being attached now: a move starts once they are kept. */
+  /** The PDFs being written now: a move starts once they are kept. */
   private attaching = new Set<Promise<unknown>>();
+  /** Every Attach PDF not over yet, those waiting for a move too. */
+  private attaches = new Set<Promise<unknown>>();
   private listeners = new Set<() => void>();
   /** Why the last read or save failed (said in the windows), or ''. */
   problem = '';
   /** A save failed: changes here are still to be written (tried again a while later, and on closing). */
   private unsaved = false;
 
-  /** `retryMs`: how long after a failed save it is tried again. */
-  constructor(public place: LibraryPlace, private delayMs = 800, private retryMs = 30_000) {}
+  /** `retryMs`: how long after a failed save it is tried again. `waitMs`: how long a move and a PDF being attached wait for each other. */
+  constructor(public place: LibraryPlace, private delayMs = 800, private retryMs = 30_000, private waitMs = 60_000) {}
 
   get loaded(): boolean { return this.loading !== null; }
 
@@ -303,15 +312,26 @@ export class Library {
    * and its PDF differs, this one is written beside it under a new name (r-1-2.pdf) and the moved
    * reference shows that; the one there stays for whoever refers to it. If a PDF
    * here can't be read, one there can't be read, or one can't be written, the library stays where
-   * it was and this rejects, saying which.
+   * it was and this rejects, saying which. `remember` keeps the choice of place: it is part of the
+   * move, so closing the app waits for it too.
    */
-  moveTo(place: LibraryPlace): Promise<void> {
-    // (one move at a time: a second waits for the first)
-    const run = (this.move ?? Promise.resolve()).then(async () => {
-      while (this.attaching.size) await Promise.all(this.attaching);
+  moveTo(place: LibraryPlace, remember: () => Promise<void> = async () => {}): Promise<void> {
+    // (one move at a time: a second waits for the first. Neither that wait nor the one for PDFs being
+    // written is for ever: a drive that stopped answering never ends one, and it is said then)
+    const before = this.move;
+    const run = (async () => {
+      const wait = async (p: Promise<unknown>, what: string) => {
+        if (!(await settles(p, this.waitMs))) throw new Error(`Your library was not moved, because ${what}. It is still kept where it was. Try again when that is done; if it never ends, start Chemweave again.`);
+      };
+      if (before) await wait(before, 'it is still being moved from before');
+      if (this.attaching.size) await wait(Promise.all(this.attaching), 'a PDF is still being written to it');
       await this.moveNow(place);
-    });
-    const settled: Promise<void> = run.catch(() => {}).then(() => { if (this.move === settled) this.move = null; });
+      try { await remember(); } catch (e) {
+        throw new Error(`Your library was moved, but its new place could not be noted on this computer (${e instanceof Error ? e.message : String(e)}). Choose the place again in Library Location, or Chemweave looks in the old one when it next starts.`);
+      }
+    })();
+    // (one that gave up waiting is over only when the move it waited for is)
+    const settled: Promise<void> = Promise.allSettled([before, run]).then(() => { if (this.move === settled) this.move = null; });
     this.move = settled;
     return run;
   }
@@ -322,19 +342,52 @@ export class Library {
   /**
    * Keep a PDF with a reference, in the place the library is kept. One attached while the library
    * is being moved waits for the move, so it goes where the library is afterwards, whether the move
-   * worked or not. False when the reference isn't in the library any more (nothing is written).
+   * worked or not; a move that takes longer than `waitMs` makes it reject, with nothing written. False
+   * when the reference isn't in the library any more (nothing is written, and a file written as the
+   * reference was deleted is taken away again, where the place takes files away).
    */
-  async attachPdf(id: string, bytes: Uint8Array): Promise<boolean> {
-    while (this.move) await this.move;
+  attachPdf(id: string, bytes: Uint8Array): Promise<boolean> {
+    const run = this.attachNow(id, bytes);
+    const settled = run.then(() => {}, () => {});
+    this.attaches.add(settled);
+    void settled.then(() => this.attaches.delete(settled));
+    return run;
+  }
+
+  /** Whether a move or a PDF being attached isn't over yet: closing the app now would lose it. */
+  get busy(): boolean { return this.move !== null || this.attaches.size > 0; }
+
+  /**
+   * Before the app closes: wait for a move and for PDFs being attached, then save anything waiting,
+   * for no longer than `ms` in all. False when something wasn't over by then. (Not part of flush,
+   * which a move calls itself.)
+   */
+  async finish(ms: number): Promise<boolean> {
+    const until = Date.now() + ms;
+    while (this.busy) {
+      if (!(await settles(Promise.all([this.move, ...this.attaches]), Math.max(0, until - Date.now())))) return false;
+    }
+    return settles(this.flush(), Math.max(0, until - Date.now()));
+  }
+
+  private async attachNow(id: string, bytes: Uint8Array): Promise<boolean> {
+    const until = Date.now() + this.waitMs;
+    while (this.move) {
+      if (!(await settles(this.move, Math.max(0, until - Date.now())))) throw new Error('your library is still being moved, so the PDF was not attached. Attach it again when the move is done; if it never ends, start Chemweave again.');
+    }
     const refs = this.data.references;
     if (!refs.some((r) => r.id === id)) return false;
     const work = (async () => {
       // (a plain file name made from the id: an id from a shared library file can hold ../ or a drive;
       // and not a file another reference's PDF is kept under)
       const name = pdfFileName(id, refs.filter((x) => x.id !== id && x.pdf).map((x) => x.pdf!));
+      const hadIt = refs.some((x) => x.pdf === name);
       await this.place.writeFile(name, bytes);
       this.change((l) => (l.references.some((x) => x.id === id) ? { ...l, references: l.references.map((x) => (x.id === id ? { ...x, pdf: name, modified: Date.now() } : x)) } : l));
-      return this.data.references.some((x) => x.id === id);
+      if (this.data.references.some((x) => x.id === id)) return true;
+      // (deleted meanwhile: the file goes too, unless it was the reference's before, which Undo brings back with it)
+      if (!hadIt) await this.place.removeFile(name).catch(() => {});
+      return false;
     })();
     const settled = work.then(() => {}, () => {});
     this.attaching.add(settled);

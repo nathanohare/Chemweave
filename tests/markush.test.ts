@@ -241,6 +241,15 @@ describe('Expand Generic Structure: review cases', () => {
     expect(mol(variant).formula).toBe('C4H5N');
   });
 
+  it('leaves out R = H bonded to nothing: beside a carbon it adds no hydrogen', () => {
+    // methane, CH4 (PubChem CID 297)
+    const doc = new Doc();
+    const r = doc.edit('Draw', () => { doc.addAtom(0, 0); return doc.addAtom(3 * L, 0, 0, { label: 'R1' }).id; });
+    const variant = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['H']);
+    expect(variant.atoms.has(r)).toBe(false);
+    expect(mol(variant).formula).toBe('CH4');
+  });
+
   it('keeps R = H on tin, whose hydrogens are written rather than worked out', () => {
     // trimethylstannane, (CH3)3SnH, C3H10Sn (PubChem CID 12623)
     const doc = new Doc();

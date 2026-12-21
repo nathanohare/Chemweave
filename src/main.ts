@@ -430,6 +430,7 @@ import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './kee
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
+import { LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
 import { libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
@@ -8802,15 +8803,13 @@ async function libraryLocation(): Promise<void> {
   if (!got) return;
   if (got.place === 'here') {
     if (!choice.folder) return;
-    try { await lib.moveTo(storePlace(keepStore())); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
-    await writePlaceChoice(keepStore(), { folder: null });
+    try { await lib.moveTo(storePlace(keepStore()), () => writePlaceChoice(keepStore(), { folder: null })); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
     flash('Your library is kept on this computer now (what was in the folder came with it).', 6000);
     return;
   }
   const folder = await pickFolder(choice.folder ?? '');
   if (!folder) return;
-  try { await lib.moveTo(folderPlace(folder)); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
-  await writePlaceChoice(keepStore(), { folder });
+  try { await lib.moveTo(folderPlace(folder), () => writePlaceChoice(keepStore(), { folder })); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
   flash(`Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.`, 8000);
   referencesWindow.fill();
   compoundWindow.now()?.fill();
@@ -16500,6 +16499,7 @@ const updates = new UpdateUI({
       finishTab();
       await siSavedAll();
       await ws.finishWrites();
+      if (!(await library.finish(LIBRARY_CLOSE_MS))) throw new Error('your library is still being moved, or a PDF is still being attached in it');
       // (an SI project's save under way finishes first: it decides whether its working copy stays)
       await Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false)));
       // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
@@ -17987,7 +17987,8 @@ if (isTauri()) {
       finishTab();
       // (an SI project saves as it is typed in: what was typed last is written before the window goes)
       await siSavedAll();
-      if (!(await ws.closeAll())) {
+      // (a PDF still being attached, or the library being moved, is waited for; one that isn't over is asked about)
+      if (!(await libraryMayClose(library, (title, message, buttons) => chooseButtons(title, message, buttons, 0), (m) => flash(m, LIBRARY_CLOSE_MS))) || !(await ws.closeAll())) {
         // (a project "Don't Save" was answered for before a later tab's Cancel is kept as it was: its changes still count)
         for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
         e.preventDefault();
@@ -18029,8 +18030,9 @@ if (isTauri()) {
     void flushSettings();
     // reloading for a new version: the unsaved tabs were just copied, and are offered when the page is back
     // (anything changed after the copy, and the question asks again)
-    if (webReloading && keeper.workKept() && !siWebDirty()) { void diagnostics.write(); return; }
-    if (ws.anyDirty || siWebDirty()) e.preventDefault();
+    if (webReloading && keeper.workKept() && !siWebDirty() && !library.busy) { void diagnostics.write(); return; }
+    // (a PDF still being attached in the library too)
+    if (ws.anyDirty || siWebDirty() || library.busy) e.preventDefault();
     // with nothing unsaved the copies can go; otherwise they stay, in case the page is left
     else void keeper.end();
     void diagnostics.write();

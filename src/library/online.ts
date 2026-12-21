@@ -103,8 +103,11 @@ export function zoteroLibrary(text: string): string | null {
 
 const ZOTERO_TYPES: Record<string, RefType> = { journalArticle: 'article', book: 'book', bookSection: 'chapter', thesis: 'thesis', webpage: 'web', blogPost: 'web' };
 
-/** A Zotero item as a library reference (`known`: the reference it was brought in as before, which keeps its id, PDF and own tags). */
-export function fromZotero(item: Json, collections: Map<string, string>, known?: LibReference): LibReference {
+/**
+ * A Zotero item as a library reference (`known`: the reference it was brought in as before, which keeps its id,
+ * PDF and own tags; `others`: collections brought in from another Zotero library, or from one that isn't known, which it stays in).
+ */
+export function fromZotero(item: Json, collections: Map<string, string>, known?: LibReference, others: ReadonlySet<string> = new Set()): LibReference {
   const d = (item.data ?? {}) as Json;
   const type = ZOTERO_TYPES[str(d.itemType)] ?? 'misc';
   const authors = (arr(d.creators) as Json[])
@@ -122,7 +125,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   const cols = arr(d.collections).map(str).map((k) => collections.get(k)).filter((x): x is string => !!x);
   // tags and collections added here stay; Zotero's are brought up to date (a tag taken off there
   // goes here too: the tags brought in last time are known, so the rest were added here)
-  const keptCols = (known?.collections ?? []).filter((c) => !c.startsWith('z-'));
+  const keptCols = (known?.collections ?? []).filter((c) => !c.startsWith('z-') || others.has(c));
   const wasZotero = known?.zotero?.tags;
   const keptTags = (known?.tags ?? []).filter((t) => !wasZotero || !wasZotero.includes(t) || zTags.includes(t));
   return cleanLibRef({
@@ -192,7 +195,8 @@ export const UNKNOWN_LIBRARY = 'unknown';
  * change, so edits made while Zotero was being read stay): items (not notes or the attachments
  * themselves) become references, Zotero's collections become collections. A reference brought in
  * before is updated in place (its PDF and the tags added here stay). `lastLibrary`: the Zotero
- * library synced last on this computer (null: none, or not known), when it is not the one linked now.
+ * library synced last on this computer (null: none, or not known): references that don't say their
+ * library are taken as its own. It never decides whose a collection is.
  */
 export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLink, now = Date.now(), lastLibrary: string | null = link.library): ZoteroSync {
   const cols = zoteroCollections(got.collections, now, link.library);
@@ -206,6 +210,19 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     const from = libraryOf(r);
     if (from === link.library || (!from && !byKey.has(r.zotero.key))) byKey.set(r.zotero.key, r);
   }
+  // (only this Zotero library's collections can be gone from it: one synced before from another library is not gone
+  // because this one hasn't it. For one brought in before the library was recorded, only references in it that say
+  // their library, all the same one, tell whose it is. With none that do it is never deleted on a guess: it is
+  // recorded as no known library's, so no later sync takes it for its own either, until one brings it in again.)
+  const legacyOwner = (c: LibCollection): string | null => {
+    if (c.zotero || !c.id.startsWith('z-')) return null;
+    const from = new Set(lib.references.filter((r) => r.zotero?.library && r.collections?.includes(c.id)).map((r) => r.zotero!.library));
+    return from.size === 1 ? [...from][0] : UNKNOWN_LIBRARY;
+  };
+  const mine = (c: LibCollection) => (c.zotero ?? legacyOwner(c)) === link.library;
+  const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !cols.some((x) => x.id === c.id));
+  /** The other libraries' collections, which stay: a reference of this one put in them stays in them. */
+  const others = new Set(lib.collections.filter((c) => c.id.startsWith('z-') && !mine(c) && !cols.some((x) => x.id === c.id)).map((c) => c.id));
   /** Zotero items already counted in this sync (paging can list an item twice when it changes between pages). */
   const counted = new Set<string>();
   let added = 0, updated = 0, version = link.version;
@@ -218,7 +235,7 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     const doi = known ? '' : fromZotero(item, colIds).doi.toLowerCase();
     const same = doi ? refs.find((x) => !x.zotero && x.doi.toLowerCase() === doi) : undefined;
     const was = known ?? same;
-    const r = fromZotero(item, colIds, was);
+    const r = fromZotero(item, colIds, was, others);
     r.zotero = { ...r.zotero!, key, version: Number(item.version) || 0, library: link.library };
     const at = was ? refs.indexOf(was) : -1;
     if (at >= 0) refs[at] = r;
@@ -230,20 +247,6 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     }
   }
   const known = new Map(lib.collections.map((c) => [c.id, c]));
-  // (only this Zotero library's: one synced before from another library is not gone because this one hasn't it.
-  // A collection brought in before the library was recorded is the library synced last's (none of its references
-  // another's): this one's when that is this one; else it is recorded as that library's now, so a later sync of
-  // this one never takes it for its own (an empty or parent-only collection can't be told apart otherwise).
-  // With no library known to have been synced last (Zotero disconnected, then another linked), one that
-  // none of its references names is recorded as no library's, so no sync ever takes it for its own.
-  const legacyOwner = (c: LibCollection): string | null => {
-    if (c.zotero || !c.id.startsWith('z-')) return null;
-    // (a reference that doesn't say its library tells nothing)
-    const ref = lib.references.find((r) => r.zotero?.library && r.collections?.includes(c.id));
-    return ref ? ref.zotero!.library : lastLibrary ?? UNKNOWN_LIBRARY;
-  };
-  const mine = (c: LibCollection) => (c.zotero ? c.zotero === link.library : legacyOwner(c) === link.library);
-  const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !cols.some((x) => x.id === c.id));
   const collections = lib.collections.filter((c) => !gone.includes(c)).map((c) => {
     const own = cols.find((x) => x.id === c.id);
     if (own) return own;

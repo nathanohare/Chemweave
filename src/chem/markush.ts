@@ -446,6 +446,9 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
             const pt = [...(tmp.centresOf.get(id) ?? [])];
             tmp.removeAtom(id);
             for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);
+          } else if (!bonds.length && !tmp.centresOf.get(id)?.length && tmp.atoms.size > 1) {
+            // (bonded to nothing, there is no hydrogen to show: left as an atom it would add an H to the formula)
+            tmp.removeAtom(id);
           } else tmp.updateAtom(id, { z: 1, isotope: 0, label: null, ...fresh });
         }
       } else if (tmp.atoms.has(s.atom)) {

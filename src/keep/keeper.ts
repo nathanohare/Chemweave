@@ -9,7 +9,7 @@ import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseN
 import { browserVersionKey } from './version-handles';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
-import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
+import { Recovery, BEAT_MS, toOffer, type Copyable, type Session } from './recovery';
 import { Versions, contentHash, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
 import { parseKeepPrefs, type KeepPrefs } from './prefs';
@@ -855,7 +855,9 @@ export class Keeper {
   }
 
   private async offer(left: Session[], atStart: boolean): Promise<void> {
-    const r = await recoverDialog(left, atStart);
+    // (at a start, only what wasn't asked about before; Recover Unsaved Work lists every copy)
+    const shown = atStart ? left.map(toOffer) : left;
+    const r = await recoverDialog(shown, atStart);
     if (!r || r.action === 'later') {
       if (atStart) for (const s of left) await this.recovery.markOffered(s).catch(() => {});
       return;
@@ -868,8 +870,8 @@ export class Keeper {
       }
     }
     let opened = 0, unread = 0;
-    for (const s of left) {
-      const mine = r.picked.filter((x) => x.session === s).map((x) => x.tab);
+    for (const [i, s] of left.entries()) {
+      const mine = r.picked.filter((x) => x.session === shown[i]).map((x) => x.tab);
       // only the copies that are open in a tab now go: one that couldn't be read or opened stays to be tried again
       let done = mine, held = 0;
       if (r.action === 'reopen') {
@@ -896,8 +898,10 @@ export class Keeper {
         }
         unread += mine.length - done.length - held;
       }
+      // (counted before: forget leaves only the copies that stay in its list)
+      const all = s.tabs.length;
       if (done.length) await this.recovery.forget(s, done.map((t) => t.file)).catch(() => {});
-      if (atStart && s.tabs.length && done.length < s.tabs.length) await this.recovery.markOffered(s).catch(() => {});
+      if (atStart && done.length < all) await this.recovery.markOffered(s).catch(() => {});
     }
     const kept = unread ? ` ${unread === 1 ? 'One copy' : `${unread} copies`} couldn’t be opened; ${unread === 1 ? 'it is' : 'they are'} kept, and File ▸ Versions and Recovery ▸ Recover Unsaved Work can try again.` : '';
     if (r.action === 'reopen') this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved are saved to their original location).` : 'The copies couldn’t be read.') + kept, 8000);

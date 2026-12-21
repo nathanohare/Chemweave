@@ -77,6 +77,16 @@ export interface Session {
    * time; that it was offered is kept beside it, in offered.json).
    */
   rebuilt?: 'none' | 'unreadable';
+  /**
+   * Its copies that were offered at a start already, by file, when a copy found since is offered on its
+   * own (toOffer). Never written in its list.
+   */
+  asked?: string[];
+}
+
+/** What a start asks about: of a session offered before, only the copies found since. */
+export function toOffer(s: Session): Session {
+  return s.asked ? { ...s, tabs: s.tabs.filter((t) => !s.asked!.includes(t.file)) } : s;
 }
 
 /** A recovery copy's file in a session's folder, as Recovery.copy names it: tab-<id>.<ext>. */
@@ -136,7 +146,7 @@ export function parseSession(text: string | null): Session | null {
 const flagsOf = (t: { v3000?: boolean; ketJson?: boolean }): { v3000?: true; ketJson?: true } => ({ ...(t.v3000 ? { v3000: true as const } : {}), ...(t.ketJson ? { ketJson: true as const } : {}) });
 
 /** A session as its list is written (a made-up one's list then holds the names it was given). */
-const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, ...rest } = s; return rest; };
+const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, asked: _asked, ...rest } = s; return rest; };
 
 export class Recovery {
   private tabs = new Map<number, CopiedTab>();
@@ -359,6 +369,8 @@ export class Recovery {
         const replaced = (f: { name: string; modified: number }) => (listed.get(Number(COPY_FILE.exec(f.name)?.[1] ?? NaN)) ?? -Infinity) > f.modified;
         const extra = rebuiltSession(e.name, inside.filter((f) => !named.has(f.name) && !replaced(f)), false, s.tabs.map((t) => t.name));
         if (extra) {
+          // (asked about once already: the start asks about the copies its list hasn't, not the declined ones again)
+          if (s.offered) s.asked = s.tabs.map((t) => t.file);
           s.tabs.push(...extra.tabs);
           s.beat = last = Math.max(last, extra.beat);
           s.offered = false;
@@ -396,12 +408,25 @@ export class Recovery {
     return this.store.get(`${FOLDER}/${keyPart(session)}/${keyPart(file)}`);
   }
 
-  /** Delete some of a left-over session's copies (all of them when `files` is left out). */
+  /**
+   * Delete some of a left-over session's copies (all of them when `files` is left out). An older copy of
+   * the same tab, which couldn't be deleted when the newer took its place and so isn't in the list
+   * (leftOver), goes with it; a newer one, or one of the same time, stays to be offered.
+   */
   async forget(s: Session, files?: string[]): Promise<void> {
     const folder = `${FOLDER}/${keyPart(s.session)}`;
     const keep = files ? s.tabs.filter((t) => !files.includes(t.file)) : [];
     if (!keep.length) { await this.store.remove(folder); return; }
-    for (const f of files ?? []) await this.store.remove(`${folder}/${keyPart(f)}`);
+    const inside = await this.store.list(folder).catch(() => []);
+    for (const f of files ?? []) {
+      const at = inside.find((x) => !x.folder && x.name === f)?.modified, id = COPY_FILE.exec(f)?.[1];
+      // (the older first: stopped half way, the newer one still hides it)
+      for (const x of inside) {
+        if (at === undefined || id === undefined || x.folder || COPY_FILE.exec(x.name)?.[1] !== id || !(x.modified < at) || s.tabs.some((t) => t.file === x.name)) continue;
+        await this.store.remove(`${folder}/${x.name}`).catch(() => {});
+      }
+      await this.store.remove(`${folder}/${keyPart(f)}`);
+    }
     s.tabs = keep;
     if (s.rebuilt !== 'unreadable') { await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(withoutRebuilt(s))); return; }
     // (a list that couldn't be read isn't written over: once no copy is left beside it, the folder goes)
