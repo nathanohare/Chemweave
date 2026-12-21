@@ -18,7 +18,8 @@ import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION
 import { isAppFile } from './folder';
 import { editorData, findStep, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
-import { CAPTION_KEY, storedCaption } from './object-captions';
+import { CAPTION_KEY, leadMarkerKept, storedCaption } from './object-captions';
+import { parseMarkup } from './markup';
 import { trimEndNewlines } from '../text/space-runs';
 
 export interface TrashEntry {
@@ -404,7 +405,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const text = await p.readSectionText(s);
   const lines = text.split('\n');
   const mark = (x: string): string => `!${kind}{${x}}`;
-  const inText = !!id && lines.some((l) => l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark(id)));
+  const inText = !!id && lines.some((l) => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; });
   const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(join(s.folder, 'tables', `${safeFilename(id)}.json`)));
   const refill = inText && !hasFile;
   if (!refill && (!id || used.has(id))) id = newId(kind === 'figure' ? 'f' : 't');
@@ -430,12 +431,12 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
         editRec = { ...e.info.edited, original: opath, copy: path };
       }
     } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
-    await p.setFigureEntry(s, id, { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: str(e.info.caption) } : {}) });
+    await p.setFigureEntry(s, id, { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: leadMarkerKept(str(e.info.caption)) } : {}) });
   } else {
     const table = await readTrashedJson(p, join(folder, item));
     table.id = id;
     // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
-    if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = str(e.info.caption);
+    if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = leadMarkerKept(str(e.info.caption));
     await p.writeTable(s, table);
   }
   await dropRestoredTrash(p, folder, restored);

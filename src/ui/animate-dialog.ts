@@ -8,7 +8,7 @@
 import type { Doc, MorphStep } from '../model';
 import type { Rect, Vec } from '../geom';
 import { planOf, buildSteps, keepsMorph, savedMorph, setTurnMorph, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
-import { frame, type FrameOptions } from '../morph/frame';
+import { frame, framesSavedText, type FrameOptions } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import type { MScene } from '../morph/scene';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
@@ -889,8 +889,10 @@ export class AnimateDialog {
       if (!blob) continue;
       files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
     }
+    const saved = Object.keys(files).length;
+    if (!saved) { this.say('None of the frames could be made, so nothing was saved.', true); return; }
     const bytes = zipSync(files);
-    if (await this.write(target, bytes, ZIP)) this.say(`Saved ${f.n} frames in ${target.name}.`);
+    if (await this.write(target, bytes, ZIP)) this.say(framesSavedText(saved, f.n, target.name), saved < f.n);
   }
 
   private say(text: string, bad = false): void {

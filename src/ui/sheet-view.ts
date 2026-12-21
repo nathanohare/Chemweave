@@ -18,7 +18,7 @@ import { RichInput } from './rich-input';
 
 /** Keys that format the selected text while typing in a cell. */
 const TYPING_KEYS: Record<string, ToggleLook> = { b: 'bold', i: 'italic', u: 'underline', 2: 'bold', 3: 'italic', 4: 'underline', 5: 'strike' };
-import { DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
+import { clearOfChartsOn, DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
 import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
 import { drawChart, hitPart, ChartHits, Box } from '../render/chart-draw';
@@ -50,6 +50,9 @@ const SPLIT_BAR = 5;
 /** Calibri, as Excel uses, with stand-ins that have the same widths elsewhere. */
 export const CELL_FONT = "Calibri, Carlito, 'Segoe UI', Arial, sans-serif";
 export const CELL_SIZE = 11;
+
+/** The most cells one copy takes, and one paste repeated over a larger selection fills (the sheet's and the Chart Pane's). */
+export const MAX_BLOCK_CELLS = 2e6;
 const PAD = STRUCTURE_PAD;
 
 export interface Cursor { r: number; c: number }
@@ -923,7 +926,10 @@ export class SheetView {
   }
 
   /** A new chart moved down below any chart it would cover. */
-  clearOfCharts(c: Chart, sheet = this.sheet!): Chart {
+  clearOfCharts(c: Chart, sheet = this.sheet!, widths?: Map<number, number>): Chart {
+    // (another sheet than the one showing: by its own columns and rows, not this one's; with the
+    // column widths the command is about to set, by those)
+    if (sheet !== this.sheet || widths?.size) return clearOfChartsOn(c, sheet, this.autoHeights(sheet), widths);
     let cur = c;
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (let k = 0; k < 50; k++) {

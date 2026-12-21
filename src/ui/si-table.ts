@@ -7,6 +7,7 @@
 // as cells. Every change is saved to the table's file at once.
 
 import type { Json } from '../si/project';
+import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, type Align, type Span } from '../si/tables';
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
@@ -68,6 +69,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
 export class SiTableEditor {
   readonly el: HTMLElement;
   private t: Json | null = null;
+  /** The table as this editor last read or saved it (what it didn't change since is taken from the file when it saves). */
+  private base: Json | null = null;
   private sel: Span = { r: 0, c: 0, rows: 1, cols: 1 };
   private anchor: { r: number; c: number } = { r: 0, c: 0 };
   private boxes: SiRichBox[] = [];
@@ -98,6 +101,7 @@ export class SiTableEditor {
     if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (tables/${this.id}.json) is missing or could not be read.`)); return; }
     this.t = t;
     squareUp(t);
+    this.base = cloneJson(t);
     this.cache = null;
     this.el.append(this.grid, this.bottom());
     this.grid.addEventListener('paste', (e) => this.pasteEvent(e), true);
@@ -502,7 +506,9 @@ export class SiTableEditor {
     let ok = true;
     this.pending = this.pending.then(async () => {
       try {
-        await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption);
+        // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
+        const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined);
+        this.base = saved;
       } catch (e) {
         ok = false;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
