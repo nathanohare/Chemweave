@@ -31,6 +31,8 @@ export interface AtomMap {
   unmatched: number;
   /** Steps that couldn't be paired, with why. */
   errors: string[];
+  /** When one step was mapped: the atoms of its starting materials and of its products. Not set: every step was. */
+  step?: { from: number[]; to: number[] };
 }
 
 /**
@@ -135,6 +137,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       inUse = new Set();
       for (const a of doc.atoms.values()) if (a.mapNo) next = Math.max(next, a.mapNo + 1);
       products = end;
+      out.step = { from: start, to: end };
     }
     for (const id of readingOrder(doc, start)) {
       if (out.numbers.has(id)) continue;
@@ -690,9 +693,11 @@ export interface MapLook {
 
 /**
  * Take the map off these atoms (all of them when not given): their map numbers, and the numbers,
- * colours and bond marks Map Atoms put on. Numbers and highlights put on by hand stay.
+ * colours and bond marks Map Atoms put on. Numbers and highlights put on by hand stay. With `marks`,
+ * bonds made lose their mark only among its `to` atoms and bonds broken only among its `from`
+ * atoms: the marks another step put on the same structures stay.
  */
-export function clearAtomMap(doc: Doc, atoms?: Iterable<number>): number {
+export function clearAtomMap(doc: Doc, atoms?: Iterable<number>, marks?: { from: ReadonlySet<number>; to: ReadonlySet<number> }): number {
   const ids = new Set(atoms ?? doc.atoms.keys());
   let n = 0;
   for (const id of ids) {
@@ -707,21 +712,28 @@ export function clearAtomMap(doc: Doc, atoms?: Iterable<number>): number {
     n++;
   }
   for (const b of doc.bonds.values()) {
-    if ((b.highlight === MADE_COLOUR || b.highlight === BROKEN_COLOUR) && ids.has(b.a1) && ids.has(b.a2)) doc.updateBond(b.id, { highlight: undefined, hl: undefined });
+    const of = b.highlight === MADE_COLOUR ? marks?.to ?? ids : b.highlight === BROKEN_COLOUR ? marks?.from ?? ids : null;
+    if (of?.has(b.a1) && of.has(b.a2)) doc.updateBond(b.id, { highlight: undefined, hl: undefined });
   }
   return n;
 }
 
 /**
  * Put a map on the drawing, as one edit's worth of changes (call inside doc.edit). Returns how
- * many atom numbers and highlights put on by hand were left as they were.
+ * many atom numbers and highlights put on by hand were left as they were. With every step mapped, the
+ * numbers start from 1 again, so the old map goes from the whole drawing first (a structure no longer
+ * in a step would keep numbers now given to other atoms). A bond one step makes and a later one
+ * breaks is marked broken.
  */
 export function applyAtomMap(doc: Doc, map: AtomMap, look: MapLook): { keptNumbers: number; keptColours: number } {
-  const scope = new Set<number>();
-  // (each structure walked once, however many of its atoms are mapped)
-  for (const id of map.numbers.keys()) if (!scope.has(id)) for (const x of doc.fragmentOf(id)) scope.add(x);
-  for (const id of [...map.made, ...map.broken]) { const b = doc.bonds.get(id); if (b) { scope.add(b.a1); scope.add(b.a2); } }
-  clearAtomMap(doc, scope);
+  if (map.step) {
+    const scope = new Set<number>();
+    // (each structure walked once, however many of its atoms are mapped)
+    for (const id of map.numbers.keys()) if (!scope.has(id)) for (const x of doc.fragmentOf(id)) scope.add(x);
+    for (const id of [...map.made, ...map.broken]) { const b = doc.bonds.get(id); if (b) { scope.add(b.a1); scope.add(b.a2); } }
+    // (its products can be the next step's starting materials, and the other way round: those marks are that step's)
+    clearAtomMap(doc, scope, { from: new Set(map.step.from), to: new Set(map.step.to) });
+  } else clearAtomMap(doc);
   let keptNumbers = 0, keptColours = 0;
   for (const [id, n] of map.numbers) {
     const a = doc.atoms.get(id);
@@ -742,8 +754,10 @@ export function applyAtomMap(doc: Doc, map: AtomMap, look: MapLook): { keptNumbe
       for (const id of ids) {
         const b = doc.bonds.get(id);
         if (!b) continue;
-        if (b.highlight) keptColours++;
-        else doc.updateBond(id, { highlight: colour });
+        // (a mark of another step on the same bond is no highlight of the person's; broken shows over made)
+        const ours = b.highlight === MADE_COLOUR || b.highlight === BROKEN_COLOUR;
+        if (b.highlight && !ours) keptColours++;
+        else if (b.highlight !== BROKEN_COLOUR) doc.updateBond(id, { highlight: colour });
       }
     }
   }
