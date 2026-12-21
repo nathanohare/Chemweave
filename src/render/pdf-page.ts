@@ -1,9 +1,9 @@
 // The first page of a PDF as a picture (an embedded PDF shows it, as Word shows one), drawn by
-// PDF.js, which loads only when a PDF is first put in. Its "legacy" build, which brings the
-// newest JavaScript it uses with it: the Mac and Linux app windows don't have all of it.
+// PDF.js, which loads only when a PDF is first put in (./pdfjs).
 
 import type { ObjectPicture } from './object-picture';
 import { shownPage } from '../io/pdf-shown-page';
+import { pdfTask, picturesLeftOut } from './pdfjs';
 
 /**
  * The first page at twice its size (sharp when printed), at most 2400 pixels on its longer side as
@@ -11,11 +11,7 @@ import { shownPage } from '../io/pdf-shown-page';
  * in points; null when the file can't be drawn.
  */
 export async function pdfFirstPage(bytes: Uint8Array): Promise<ObjectPicture | null> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
-  }
-  const task = pdfjs.getDocument({ data: bytes.slice() });
+  const { task } = await pdfTask(bytes);
   try {
     const doc = await task.promise;
     const page = await doc.getPage(1);
@@ -29,6 +25,8 @@ export async function pdfFirstPage(bytes: Uint8Array): Promise<ObjectPicture | n
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvas, canvasContext: ctx, viewport: view }).promise;
+    // (a scan whose picture can't be decoded is no page drawn, not a blank one)
+    if (await picturesLeftOut(page) && allWhite(ctx, canvas)) return null;
     const px = { w: canvas.width, h: canvas.height };
     const src = canvas.toDataURL('image/png');
     canvas.width = canvas.height = 0;   // (its memory freed now)
@@ -44,9 +42,16 @@ export async function pdfFirstPage(bytes: Uint8Array): Promise<ObjectPicture | n
 
 /**
  * A PDF page drawn as a picture, with how many pages the whole PDF has. `failed`: the page could
- * not be drawn, and the picture only says so (it keeps the page's place and size).
+ * not be drawn, and the picture only says so (it keeps the page's place and size). `incomplete`:
+ * the page is drawn, but a picture on it could not be decoded and is missing.
  */
-export interface PdfPagePicture extends ObjectPicture { of: number; failed?: true }
+export interface PdfPagePicture extends ObjectPicture { of: number; failed?: true; incomplete?: true }
+
+/** Whether nothing but white paper is on a canvas. */
+function allWhite(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): boolean {
+  const d = new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer);
+  return d.every((px) => px === 0xffffffff);
+}
 
 /** A stand-in for page `n` that could not be drawn: a pale box that says so, the page's size (A4 when that isn't known either). */
 export function failedPage(n: number, size: { w: number; h: number } | null, of: number): PdfPagePicture {
@@ -73,11 +78,7 @@ export async function pdfPages(bytes: Uint8Array, most?: number): Promise<PdfPag
  * not open the next time either.
  */
 async function drawPages(bytes: Uint8Array, most?: number): Promise<{ pages: PdfPagePicture[] | null; retry: boolean }> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
-  }
-  const task = pdfjs.getDocument({ data: bytes.slice() });
+  const { task } = await pdfTask(bytes);
   try {
     const doc = await task.promise;
     const out: PdfPagePicture[] = [];
@@ -101,9 +102,12 @@ async function drawPages(bytes: Uint8Array, most?: number): Promise<{ pages: Pdf
         ctx.fillStyle = '#fff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport: view }).promise;
+        const incomplete = await picturesLeftOut(page);
+        // (a scan whose picture can't be decoded: marked as a page not drawn, not a blank one)
+        if (incomplete && allWhite(ctx, canvas)) continue;
         const src = canvas.toDataURL('image/png');
         // (a canvas the browser refused to make a picture of gives "data:,": marked as a page not drawn, and not kept)
-        if (src.startsWith('data:image/png')) { out.push({ src, w: own.width, h: own.height, px, of: doc.numPages }); drawn = true; }
+        if (src.startsWith('data:image/png')) { out.push({ src, w: own.width, h: own.height, px, of: doc.numPages, ...(incomplete ? { incomplete } : {}) }); drawn = true; }
       } catch {
         // (this page only)
       } finally {
@@ -153,9 +157,9 @@ export function pdfPagesKept(bytes: Uint8Array, most = 1, draw?: (bytes: Uint8Ar
   drawnLately.push(entry);
   const forget = () => { const i = drawnLately.indexOf(entry); if (i >= 0) drawnLately.splice(i, 1); };
   // (a failure, the PDF reader not loading for one, is tried again next time; so is a PDF with a page that could not be
-  // drawn, and one that opened but gave no page at all, a canvas that failed this once. A PDF that can't be opened at all,
+  // drawn (or a picture on it), and one that opened but gave no page at all, a canvas that failed this once. A PDF that can't be opened at all,
   // damaged or password-protected, is kept as null: the live preview asks again at every compile and it would never open)
-  drawn.then(({ pages: got, retry }) => { if (retry || got?.some((p) => p.failed)) { forget(); return; } entry.cost += (got ?? []).reduce((n, p) => n + p.src.length, 0); trim(); }, forget);
+  drawn.then(({ pages: got, retry }) => { if (retry || got?.some((p) => p.failed || p.incomplete)) { forget(); return; } entry.cost += (got ?? []).reduce((n, p) => n + p.src.length, 0); trim(); }, forget);
   trim();
   return pages;
 }
@@ -202,11 +206,7 @@ export function fileFingerprint(b: Uint8Array): string {
  * instrument's report. Throws when the file can't be opened.
  */
 export async function pdfText(bytes: Uint8Array): Promise<string> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
-  }
-  const task = pdfjs.getDocument({ data: bytes.slice() });
+  const { task } = await pdfTask(bytes);
   try {
     const doc = await task.promise;
     const pages: string[] = [];
@@ -288,13 +288,31 @@ function pixelsOnce(src: string, read: typeof picturePixels = picturePixels): Pr
 }
 /** For tests: pixelsOnce with its own reader. */
 export const pixelsOnceFor = (src: string, read: (src: string) => Promise<{ data: Uint8ClampedArray; w: number; h: number } | null>) => pixelsOnce(src, read);
-const KEPT_ANSWERS = 64;
+/**
+ * A picture's key: its length and a fingerprint, so its data isn't kept a second time here. A PNG
+ * (every drawn PDF page) ends in the checksums of all its pixels, so its end and 4,096 characters
+ * spread over it tell it apart without reading megabytes at each relayout; others are read whole.
+ */
+function pictureKey(src: string): string {
+  const png = src.startsWith('data:image/png;base64,');
+  const step = png ? Math.max(1, Math.floor(src.length / 4096)) : 1;
+  let h1 = 0x811c9dc5, h2 = 0x050c5d1f;
+  for (let i = 0; i < src.length; i += step) { // bounded: step is at least 1 (above)
+    const c = src.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c ^ (i & 0xff), 0x01000193) ^ (h2 >>> 15);
+  }
+  return `${src.length}:${h1 >>> 0}:${h2 >>> 0}:${png ? src.slice(-64) : ''}`;
+}
+/** As many as the PDFs kept above: with fewer, a preview of more spectra than that would drop each answer just before it asks again. */
+const KEPT_ANSWERS = LATELY_MOST;
 function kept<T>(memo: Map<string, Promise<T>>, src: string, work: () => Promise<T>): Promise<T> {
-  const hit = memo.get(src);
-  if (hit) { memo.delete(src); memo.set(src, hit); return hit; }   // (the most lately used last)
+  const key = pictureKey(src);
+  const hit = memo.get(key);
+  if (hit) { memo.delete(key); memo.set(key, hit); return hit; }   // (the most lately used last)
   const got = work();
-  memo.set(src, got);
-  got.catch(() => memo.delete(src));   // (a failure is tried again next time)
+  memo.set(key, got);
+  got.catch(() => memo.delete(key));   // (a failure is tried again next time)
   while (memo.size > KEPT_ANSWERS) memo.delete(memo.keys().next().value as string);
   return got;
 }
@@ -369,11 +387,7 @@ export async function pdfPageStandIns(bytes: Uint8Array, most?: number, open: (b
 
 /** The PDF opened for drawing its pages one at a time; null when the file can't be read. */
 export async function openPdf(bytes: Uint8Array): Promise<PdfPageReader | null> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
-  }
-  const task = pdfjs.getDocument({ data: bytes.slice() });
+  const { task } = await pdfTask(bytes);
   let doc: Awaited<typeof task.promise>;
   try { doc = await task.promise; } catch { void task.destroy(); return null; }
   return {
@@ -393,6 +407,7 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfPageReader | null> 
         ctx.fillStyle = '#fff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport: view }).promise;
+        if (await picturesLeftOut(page) && allWhite(ctx, canvas)) return null;
         return await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/png'));
       } catch {
         return null;

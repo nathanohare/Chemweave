@@ -137,7 +137,7 @@ export function ionFormulaRuns(formula: string, adduct: { charge: number; radica
  * is not ([2M+Na]⁺, [M+2H]²⁺, [M−2Br]²⁺), as SI Assistant's charge_runs.
  */
 export function chargeRuns(display: string): Run[] {
-  const m = /^(\[.*\])(\d*[+\-−][•·.]?)$/.exec(display.trim());
+  const m = /^(\[.*\])(\d*[•·.]?[+\-−][•·.]?)$/.exec(display.trim());
   if (!m) return [R(display)];
   const charge = m[2].replace(/-/g, '−').replace(/\./g, '•').replace(/·/g, '•');
   const body = m[1].replace(/-/g, '−').split(after(/(\d+)/, /[A-Za-z)]/)).flatMap((part, i) => (part ? [i % 2 ? R(part, { valign: 'sub' }) : R(part)] : []));
