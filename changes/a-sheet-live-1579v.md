@@ -1,1 +1,2 @@
 Fixed: Spreadsheet, Document and Slides: closing the template window over a new file gives the file the keyboard, so the first character typed is no longer lost. 
+Fixed: Spreadsheet: the bottoms of formula subscripts, of letters such as g and p, and of larger text are no longer cut off, and the typing box sits on the same line as the cell's text.

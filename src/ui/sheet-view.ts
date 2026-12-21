@@ -221,6 +221,8 @@ export function tintPieces(outer: TintBox, hole: TintBox): TintBox[] {
 type Floating = { at: Chart['at']; w: number; h: number };
 
 const HANDLE = 7;
+/** Letters and signs that reach under the baseline (in a lowered part of a cell's text). */
+const DESCENDS = /[gjpqyQ,;()[\]{}|_/@]/;
 
 /** How far down and across a selection reaches, for how much of the sheet is laid out: a whole column or row counts by its active cell. */
 function selReach(sel: { range: Range; active: Cursor }): { r: number; c: number } {
@@ -505,7 +507,7 @@ export class SheetView {
   private autoDrag: { sheet: Sheet; edits: number; col: number; base: Map<number, number>; keys: number[] } | null = null;
 
   /** The height one cell needs (0 when the standard height does). */
-  private cellAutoHeight(s: Sheet, row: number, col: number, c: { structure?: Structure; input?: string }): number {
+  private cellAutoHeight(s: Sheet, row: number, col: number, c: { structure?: Structure; input?: string; runs?: { size?: number }[] }): number {
     const style = s.styleAt(row, col);
     let h = 0;
     if (c.structure) {
@@ -527,8 +529,11 @@ export class SheetView {
         const a = (style.rotate * Math.PI) / 180;
         h = Math.abs(this.textWidth(text, this.font(style, 1)) * Math.sin(a)) + Math.abs(lh * Math.cos(a)) + 6;
       }
-    } else if (style?.size && style.size > CELL_SIZE) {
-      h = this.lineHeight(style) + 6;
+    } else {
+      // (part of the text can be larger than the rest of its cell)
+      let size = style?.size ?? CELL_SIZE;
+      if (c.runs) for (const r of c.runs) if (r.size && r.size > size) size = r.size;
+      if (size > CELL_SIZE) h = this.lineHeight({ size }) + 6;
     }
     return h;
   }
@@ -1520,6 +1525,58 @@ export class SheetView {
     return `${style?.italic || italic ? 'italic ' : ''}${style?.bold ? 'bold ' : ''}${size.toFixed(2)}px ${family ? `"${family}", ` : ''}${CELL_FONT}`;
   }
 
+  /**
+   * How far a font reaches under its baseline (letters such as g and p). At least as far as the
+   * numbers of a formula hang, so CH2Cl2 and plain text beside it share a baseline.
+   */
+  private fontDepth(font: string, size: number): number {
+    let d = this.depths.get(font);
+    if (d === undefined) {
+      this.measureCtx.font = font;
+      const got = this.measureCtx.measureText('g').fontBoundingBoxDescent;
+      d = Math.min(0.35, Math.max(0.26, (got || 0) / size)) * size;
+      if (this.depths.size > 500) this.depths.clear();
+      this.depths.set(font, d);
+    }
+    return d;
+  }
+
+  private depths = new Map<string, number>();
+
+  /** The room under a cell's baseline for its text: the font's descent, what is lowered, an underline, and the grid line. */
+  private roomUnder(text: string, style: CellStyle | undefined, looks?: RunLook[]): number {
+    const px = 96 / 72 * this.zoom;
+    const size = (style?.size ?? CELL_SIZE) * px;
+    let d = this.fontDepth(this.font(style), size);
+    if (looks && looks.length === text.length) {
+      for (const p of lookPieces(text, style, looks)) {
+        const l = p.look, sz = (l.size ?? CELL_SIZE) * px;
+        const down = l.pos === 'sub' ? sz * 0.25 : l.pos === 'sup' ? -sz * 0.38 : 0;
+        if (!l.pos || DESCENDS.test(p.text)) d = Math.max(d, down + this.fontDepth(this.font(l, this.zoom, l.pos ?? 'base'), sz * (l.pos ? 0.7 : 1)));
+        else if (l.pos === 'sub') d = Math.max(d, down + sz * 0.01);
+        if (l.underline) d = Math.max(d, down + 2 + this.zoom);
+      }
+    } else if (style?.chem) {
+      for (const p of this.pieces(text)) if (p.pos === 'sub' && DESCENDS.test(p.text)) d = Math.max(d, size * 0.25 + this.fontDepth(this.font(style, this.zoom, 'sub', p.italic), size * 0.7));
+    }
+    return Math.ceil(d + 0.95);
+  }
+
+  /** A cell's text cut into its formulas' pieces (kept for the last text: measuring and drawing a cell ask one after another). */
+  private pieces(text: string): ReturnType<typeof chemPieces> {
+    if (this.piecesOf.text !== text) this.piecesOf = { text, pieces: chemPieces(text) };
+    return this.piecesOf.pieces;
+  }
+
+  private piecesOf: { text: string; pieces: ReturnType<typeof chemPieces> } = { text: '', pieces: [] };
+
+  /** Where one line of text sits in a cell this tall: its baseline, down from the cell's top. */
+  private baselineIn(h: number, style: CellStyle | undefined, under: number): number {
+    const lineH = this.lineHeight(style) * this.zoom;
+    if (style?.valign === 'top') return lineH * 0.8 + 1;
+    return style?.valign === 'middle' ? Math.min(h / 2 + lineH * 0.3, h - under) : h - under;
+  }
+
   private textWidth(text: string, font: string): number {
     const m = this.measureCtx;
     m.font = font;
@@ -2076,7 +2133,7 @@ export class SheetView {
     if (style?.wrap) {
       const lines = this.wrapLines(text, font, w - 2 * pad);
       const total = lines.length * lineH;
-      let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - 2;
+      let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - Math.max(2, this.roomUnder(text, style, looks) - lineH * 0.22);
       ctx.save();
       ctx.beginPath();
       ctx.rect(x, y, w - 1, h - 1);
@@ -2125,7 +2182,7 @@ export class SheetView {
         ctx.fillStyle = shown.color ?? style?.color ?? '#000000';
       }
     }
-    const baseline = valign === 'top' ? y + lineH * 0.8 + 1 : valign === 'middle' ? y + h / 2 + lineH * 0.3 : y + h - 4 * this.zoom;
+    const baseline = y + this.baselineIn(h, style, this.roomUnder(text, style, looks));
     ctx.save();
     ctx.beginPath();
     ctx.rect(x, y, clipW - 1, h - 1);
@@ -2189,7 +2246,7 @@ export class SheetView {
 
   private piecesWidth(text: string, style: CellStyle | undefined): number {
     let w = 0;
-    for (const p of chemPieces(text)) w += this.textWidth(p.text, this.font(style, this.zoom, p.pos, p.italic));
+    for (const p of this.pieces(text)) w += this.textWidth(p.text, this.font(style, this.zoom, p.pos, p.italic));
     return w;
   }
 
@@ -2228,7 +2285,7 @@ export class SheetView {
       ctx.fillText(text, tx, baseline);
       return;
     }
-    const pieces = chemPieces(text);
+    const pieces = this.pieces(text);
     const tw = this.piecesWidth(text, style);
     let tx = align === 'right' ? x + w - pad - tw : align === 'center' ? x + (w - tw) / 2 : x + pad;
     const size = ((style.size ?? CELL_SIZE) * 96) / 72 * this.zoom;
@@ -2901,6 +2958,14 @@ export class SheetView {
     inp.style.minWidth = `${rect.w + 1}px`;
     inp.style.minHeight = `${rect.h + 1}px`;
     inp.style.textAlign = style?.align ?? 'left';
+    // one line of text sits on the line the cell draws it on (under the box's own 2 px border); more start at the cell's top
+    let top = 2;
+    if (!style?.wrap && !inp.value.includes('\n')) {
+      this.measureCtx.font = this.font(style);
+      const up = this.measureCtx.measureText('g').fontBoundingBoxAscent || ((style?.size ?? CELL_SIZE) * 96) / 72 * this.zoom * 0.95;
+      top = Math.max(0, this.baselineIn(rect.h, style, this.roomUnder('', style)) - up - 2);
+    }
+    inp.style.paddingTop = `${top}px`;
     this.fitInput();
   }
 

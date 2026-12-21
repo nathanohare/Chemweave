@@ -1866,6 +1866,8 @@ button.primary:hover { filter: brightness(1.08); }
 .sh-object-text { position: fixed; z-index: 50; box-sizing: border-box; padding: 4px 7px; border: 1.5px solid var(--accent, #1e8a50); resize: none; outline: none; line-height: 1.2; }
 .sp-table { font: 11pt Calibri, Carlito, Arial, sans-serif; color: #000; }
 .sp-table td { padding: 0 3px; vertical-align: bottom; overflow: hidden; box-sizing: border-box; }
+/* lowered and raised numbers don't make their row taller than the sheet has it (charts are placed by its heights) */
+.sp-table sub, .sp-table sup { line-height: 0; }
 .sp-table.sp-grid td { border: 0.75px solid #bfbfbf; }
 .sp-table td.sp-head { background: #f0f0f0; border: 0.75px solid #bfbfbf; text-align: center; vertical-align: middle; color: #444; font-size: 9pt; }
 .colour-grid { display: grid; grid-template-columns: repeat(12, 18px); gap: 3px; }
