@@ -7,7 +7,7 @@
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
-import { fitName, isDeviceName, windowsSafeName } from './ids';
+import { bumpedName, fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 export { windowsSafeName };
 
@@ -178,7 +178,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
           let bump = bumps.get(startKey) ?? 0;
           let found: [string, string] | null = null;
           while (bump <= 1000) {
-            const cand = bump > 0 ? fitName('_'.repeat(bump) + base) : base;
+            const cand = bumpedName(base, bump);
             const candKey = joinKey(p.mappedKey, cand);
             if (!reserved.has(candKey)) { found = [cand, candKey]; break; }
             bump += 1;
@@ -214,14 +214,14 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
       let n = bumps.get(relKey) ?? 0;
       if (!fileChanged && n === 0) n = 1;
       for (;;) {
-        chosenLast = n > 0 ? fitName('_'.repeat(n) + safeLast) : safeLast;
+        chosenLast = bumpedName(safeLast, n);
         chosenKey = joinKey(p.mappedKey, chosenLast);
         if (!reserved.has(chosenKey) && !written.has(chosenKey) && !mappedDirs.has(chosenKey)) break;
         n += 1;
         // (the count is kept, so the next copy of the same name gives up at once, and a name cut to
         // 255 that no longer changes with more "_" gives up too)
         // (refused rather than left out, so a later save never loses the file)
-        if (n > 1000 || fitName('_'.repeat(n) + safeLast) === chosenLast) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${p.parts.join('/')}".`);
+        if (n > 1000 || bumpedName(safeLast, n) === chosenLast) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${p.parts.join('/')}".`);
       }
       bumps.set(relKey, n);
     }

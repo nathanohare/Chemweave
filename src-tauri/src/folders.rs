@@ -35,7 +35,7 @@ struct Walk<'a> {
     max_depth: usize,
     seen: usize,
     out: Vec<serde_json::Value>,
-    /// False once something was left out (too many files or entries, folders below the depth limit, or a folder or entry that could not be read).
+    /// False once something was left out (too many files or entries, folders below the depth limit, a folder or entry that could not be read, or one with a Windows device's name).
     complete: bool,
     skip_devices: bool,
 }
@@ -65,7 +65,14 @@ impl<'a> Walk<'a> {
                 return false;
             }
             let name = e.file_name().to_string_lossy().into_owned();
-            if skipped(&name) || (self.skip_devices && crate::windows_device_path(&name)) {
+            if skipped(&name) {
+                continue;
+            }
+            // (Windows opens the device, not the file or folder: left out, and the list is not the whole story)
+            if self.skip_devices && crate::windows_device_path(&name) {
+                if wanted(&e.path(), self.extensions) || e.file_type().is_ok_and(|t| t.is_dir()) {
+                    self.complete = false;
+                }
                 continue;
             }
             // (a link to a folder is not followed, so a folder that holds itself can't loop)
@@ -791,6 +798,14 @@ mod tests {
         w.run(&root, 0);
         let walked: Vec<String> = w.out.iter().map(|f| Path::new(f["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(walked, vec!["a.txt"]);
+        // (what was left out is said; a device name of a kind not looked for is no gap)
+        assert!(!w.complete);
+        let mut w = Walk::new(&exts, false);
+        w.skip_devices = true;
+        std::fs::remove_file(root.join("aux.txt")).unwrap();
+        std::fs::remove_dir_all(root.join("NUL")).unwrap();
+        w.run(&root, 0);
+        assert!(w.complete);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

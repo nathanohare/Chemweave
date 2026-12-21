@@ -41,7 +41,7 @@ import { zipEntryBytes } from '../io/ooxml';
 import { wellFormed } from '../links';
 import { compileSi, type CompileHost, type PagePicture } from './compile-doc';
 import { journalOf } from './journal';
-import { safeFilename } from './ids';
+import { fitStem, safeFilename } from './ids';
 import { baseName } from '../io/path-name';
 import { saveQuestionOpen } from '../io/save-question';
 import type { SiFolder } from './folder';
@@ -65,7 +65,7 @@ export function snapshotDocxName(title: string): string {
   // (a long title is cut at a word: Word can't open a file whose whole path is over 259 characters)
   if (t.length > TITLE_MOST) { t = t.slice(0, TITLE_MOST + 1); t = t.slice(0, t.lastIndexOf(' ') > TITLE_MOST / 2 ? t.lastIndexOf(' ') : TITLE_MOST).trim(); }
   const clean = t ? safeFilename(t) : '';
-  return clean && clean !== 'file' ? clean + SNAPSHOT_TAIL : SNAPSHOT_FALLBACK;
+  return clean && clean !== 'file' ? fitStem(clean, SNAPSHOT_TAIL) + SNAPSHOT_TAIL : SNAPSHOT_FALLBACK;
 }
 
 /** Whether a path in a project folder is a Word snapshot (one at the folder's top). */

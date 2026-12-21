@@ -46,6 +46,15 @@ export interface FindInFilesHost {
 
 const fileOf = (p: string) => splitPath(p).name;
 
+/** The most files one listing gives (src-tauri/src/folders.rs MAX_FILES). */
+const MAX_LISTED = 20_000;
+/** What to say after a search of a folder's files that `listed` holds, when some were left out ('' when none were). */
+export function partialNote(listed: { files: readonly unknown[]; complete: boolean }): string {
+  if (listed.complete) return '';
+  return listed.files.length >= MAX_LISTED ? ' (Only the first 20,000 files were searched: choose a smaller folder.)'
+    : ' (Some files were left out: the folder is too large to search whole, or some of it can’t be read. Choose a smaller folder.)';
+}
+
 export class FindInFilesWindow {
   private d: HTMLDialogElement | null = null;
   private folder!: HTMLInputElement;
@@ -260,7 +269,7 @@ export class FindInFilesWindow {
       const narrowed = r.query ? queryNotes(r.query).map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}.`).join('') : '';
       this.status.textContent = `${r.stopped ? 'Stopped. ' : ''}Found ${r.hits.length ? `${r.hits.length} structure${r.hits.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}` : 'nothing'} (${listed.files.length} file${listed.files.length === 1 ? '' : 's'} searched, ${r.read} read, in ${secs} s).`
         + (r.failed.length ? ` ${r.failed.length} couldn't be read: ${failedList(r.failed, fileOf)}.` : '')
-        + (listed.complete ? '' : ' (Only the first 20,000 files were searched: choose a smaller folder.)')
+        + partialNote(listed)
         + narrowed;
       if (r.hits.length) this.picked = 0;
     } catch (e) {

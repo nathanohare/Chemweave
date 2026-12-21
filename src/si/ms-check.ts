@@ -18,7 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
-import { avoidDeviceName, newId } from './ids';
+import { avoidDeviceName, newFilename, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
 import { eeWithUnit, partText } from './fields';
@@ -152,9 +152,8 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
   if (p.readOnly) throw new Error('This SI project is open read-only.');
   let base = safeName(name);
   if (damagedCopy(base)) base = base.replace(/^dismissed\./i, 'dismissed_');
-  const dot = base.lastIndexOf('.');
-  const stem = dot > 0 ? base.slice(0, dot) : base, ext = dot > 0 ? base.slice(dot) : '';
-  let pick = base;
+  const named = (n: number): string => { const { stem, ext } = newFilename(base, n); return stem + ext; };
+  let pick = named(1);
   let trashed: string | null = null;
   if (replace && !OWN_FILES.includes(pick) && (await p.folder.exists(join(MANUSCRIPT_DIR, pick)))) {
     // (the new one is written first, under a hidden name the check never reads: when it can't be,
@@ -175,12 +174,12 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
       await p.setAside(passing).catch(() => {});
     }
   }
-  for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = `${stem} (${n})${ext}`;
+  for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = named(n);
   try {
     await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
   } catch (e) {
     // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
-    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, base)).catch(() => false);
+    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, named(1))).catch(() => false);
     throw e;
   }
   return pick;

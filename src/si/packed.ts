@@ -106,26 +106,45 @@ export function counterOf(folder: SiFolder): ChangeCounter | null {
   return null;
 }
 
-/** Where an open project file's copy is: `working` is deleted when it closes; `root` is the project's folder in it. */
+/** What was renamed, a renamed folder said once ("NUL/ → _NUL/ (12 files)") and not again for each file in it whose own name was kept. */
+function byFolder(renamed: readonly string[]): string[] {
+  const files = new Map<string, number>();
+  for (const r of renamed) {
+    const cut = r.indexOf(' → ');
+    const from = r.slice(0, cut).split('/'), to = r.slice(cut + 3).split('/');
+    let same = 0;
+    if (cut >= 0 && from.length === to.length) while (same < from.length - 1 && from[from.length - 1 - same] === to[to.length - 1 - same]) same++;
+    const key = same ? `${from.slice(0, -same).join('/')}/ → ${to.slice(0, -same).join('/')}/` : r;
+    // (an empty folder's own note, "AUX/ → _AUX/", counts no file)
+    files.set(key, (files.get(key) ?? 0) + (same && !r.endsWith('/') ? 1 : 0));
+  }
+  return [...files].map(([k, n]) => (n > 1 ? `${k} (${n} files)` : k));
+}
+
 /** The note for files renamed as an SI project was opened (Windows-unsafe names, or names shared with another file or folder). */
 export function renamedNote(renamed: readonly string[]): string {
   const one = renamed.length === 1;
-  const shown = renamed.slice(0, 3).join(', ') + (renamed.length > 3 ? ` and ${renamed.length - 3} more` : '');
-  let unsafe = 0;
+  const list = byFolder(renamed);
+  const shown = list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
+  let unsafe = 0, long = 0;
   for (const r of renamed) {
     const cut = r.indexOf(' → ');
     const oldPath = cut >= 0 ? r.slice(0, cut) : r;
     // (a name too long for Windows, cut to fit, is one Windows can't use too)
     if (oldPath.split('/').some((part) => part !== '' && fitName(windowsSafeName(part)) !== part)) unsafe++;
+    // (one Windows can use, in letters of several bytes each: Linux holds 255 bytes, si_file.rs fit_disk)
+    else if (oldPath.split('/').some((part) => new TextEncoder().encode(part).length > 255)) long++;
   }
   const reason = unsafe === renamed.length
     ? `${one ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} Windows can't use`
-    : unsafe === 0
+    : long === renamed.length ? `${one ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} too long for this computer`
+    : unsafe + long === 0
       ? `${one ? 'A file in this project shares a name with another file or folder' : `${renamed.length} files in this project share names with other files or folders`} in the project file`
-      : `${renamed.length} files in this project have names that could not be kept as they were (names Windows can't use, or names shared with another file or folder)`;
+      : `${renamed.length} files in this project have names that could not be kept as they were (names Windows can't use${long ? ', names too long for this computer,' : ','} or names shared with another file or folder)`;
   return `${reason}, so ${one ? 'it was' : 'they were'} renamed: ${shown}. Anything in the project that names ${one ? 'it' : 'them'} by the old name won't find ${one ? 'it' : 'them'}, and saving keeps the new ${one ? 'name' : 'names'}.`;
 }
 
+/** Where an open project file's copy is: `working` is deleted when it closes; `root` is the project's folder in it. */
 export interface SiWorking {
   working: string;
   root: string;

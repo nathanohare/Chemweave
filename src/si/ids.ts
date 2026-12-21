@@ -51,6 +51,14 @@ export function fitName(s: string): string {
   return stem.slice(0, cut) + ext;
 }
 
+/** `base` told apart from a name already there, the `n`th try: `n` "_" in front, cut to fit again; or, for a name of 255 "_"
+ *  (which more of them don't change), the count in front, "_1___…" (as src-tauri/src/si_file.rs bumped_name). */
+export function bumpedName(base: string, n: number): string {
+  if (!n) return base;
+  const more = fitName('_'.repeat(n) + base);
+  return more === base ? fitName(`_${n}${base}`) : more;
+}
+
 /** A short folder-safe name from a display name: "1-(4-Methoxyphenyl)ethan-1-ol" → "1-4-methoxyphenyl-ethan-1-ol". */
 export function slugify(name: string, maxLen = 40): string {
   // accents are dropped (é → e); any other character outside A–Z and 0–9 (β, –) separates
@@ -63,4 +71,40 @@ export function safeFilename(name: string): string {
   // eslint-disable-next-line no-control-regex
   const cleaned = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/^[ .]+|[ .]+$/g, '');
   return avoidDeviceName(cleaned || 'file');
+}
+
+/** The longest name a new file is given, in UTF-8 bytes: what Linux can hold. Windows and macOS count 255 UTF-16 units, never more than the bytes. */
+const MOST_BYTES = 255;
+const byteLength = (s: string): number => new TextEncoder().encode(s).length;
+
+/** The start of `stem` that still fits in a file's name with `tail` after it (an extension, " (2)"); all of it when it does. */
+export function fitStem(stem: string, tail: string): string {
+  let room = MOST_BYTES - byteLength(tail);
+  if (byteLength(stem) <= room) return stem;
+  let cut = '';
+  // (whole characters, never half of one)
+  for (const ch of stem) {
+    room -= byteLength(ch);
+    if (room < 0) break;
+    cut += ch;
+  }
+  // (a cut can end in a space or dot, or leave a device name, "aux    …": made safe again, one longer at most)
+  cut = cut.replace(/[ .]+$/, '') || 'file';
+  return avoidDeviceName(cut);
+}
+
+/**
+ * The name a new file is written under, from its name made safe (`clean`), as what is before its
+ * extension and the extension: the `n`th try has " (n)" after the stem. Cut to a length every
+ * system can make, " (n)" and extension kept (`others`: the extensions, ".cdxml", of files written
+ * beside it under the same stem). A name that fits is not changed.
+ */
+export function newFilename(clean: string, n = 1, others: readonly string[] = []): { stem: string; ext: string } {
+  const dot = clean.lastIndexOf('.');
+  // (an "extension" too long to keep whole is part of the name)
+  const has = dot > 0 && (clean.length - dot <= 16 || byteLength(clean) <= MOST_BYTES - 16);
+  const stem = has ? clean.slice(0, dot) : clean, ext = has ? clean.slice(dot) : '';
+  const after = n > 1 ? ` (${n})` : '';
+  const longest = [ext, ...others].reduce((a, b) => (byteLength(b) > byteLength(a) ? b : a));
+  return { stem: fitStem(stem, after + longest) + after, ext };
 }
