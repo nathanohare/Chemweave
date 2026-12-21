@@ -139,11 +139,10 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   if (a.group || a.charge) return null;
   const lg = labelGraph(a.label, own);
   if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
-  return joinedSmiles(lg, a.label, own, k);
+  return joinedSmiles(complexForDrawing(lg, a.label, own, k), k);
 }
 
-function joinedSmiles(g: MiniGraph, label: string, ext: number, k: number): string {
-  const lg = complexForDrawing(g, label, ext, k);
+function joinedSmiles(lg: MiniGraph, k: number): string {
   if (!k) return miniSmiles(lg);
   // (the label's graph with atom k first, so its SMILES starts there)
   const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
@@ -716,10 +715,9 @@ const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3,
 export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
-  const smi = labelSmiles(a, deg);
   // (a contracted label is read by the group it keeps, as labelSmiles reads it, not by its text)
-  const g = smi ? atomLabelGraph(a, deg) : null;
-  if (!smi || !g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;
+  const g = atomLabelGraph(a, deg);
+  if (!g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;
   let join: number | undefined;
   // (nor one whose bonds meet other atoms of it, by the label characters they meet: ChemDraw's
   // BeginAttach and EndAttach, which the molfile writer follows; F–CH2CH2–Cl has F and Cl on
@@ -741,7 +739,10 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const sym = SYMBOLS[head.z];
   if (!sym || (k && (a.group || a.charge || !isMetal(head.z)))) return null;
   if (!k && !a.group && (!a.label.startsWith(sym) || (!isMetal(head.z) && a.label[sym.length] === 'H'))) return null;
-  const drawn = k ? joinedSmiles(g, a.label, own, k) : smi;
+  // Count bonds on the same graph we draw. The text reader gives a ligand's bond order 1 until complexForDrawing identifies it.
+  const saved = a.group || NICKNAMES[a.label];
+  const shown = saved ? g : complexForDrawing(g, a.label, own, k);
+  const drawn = saved || joinedSmiles(shown, k);
   if (drawn.includes('.')) return null;
   if (isMetal(head.z) && VALENCE[head.z] === undefined) return drawn;
   // a bond to a metal is a dative one, not counted against the atom's valence, nor is a dative,
@@ -750,7 +751,7 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
     const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
     return !outsideValence(b) && !(o && isMetalAtom(o));
   }).map((b) => b.order);
-  const inside = g.bonds.filter((b) => b.order !== 9 && (b.a === k || b.b === k)).map((b) => b.order);
+  const inside = shown.bonds.filter((b) => b.order !== 9 && (b.a === k || b.b === k)).map((b) => b.order);
   return VALENCE[head.z] !== undefined && valenceOfBonds([...inside, ...outside], head.z) <= VALENCE[head.z] ? drawn : null;
 }
 

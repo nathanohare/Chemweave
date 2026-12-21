@@ -8534,7 +8534,18 @@ const libraryRefs = libraryHolder(library, {
   openFile: (name, bytes, path) => openLibraryFile(name, bytes, path),
   get: webText,
   zotero: {
-    read: async () => JSON.parse((await getTextChecked(keepStore(), ZOTERO_KEY)) ?? 'null') as ZoteroLink | null,
+    read: async () => {
+      // A failed read must still stop sync. Damaged settings can be replaced in the dialog.
+      const text = await getTextChecked(keepStore(), ZOTERO_KEY);
+      if (text === null) return null;
+      let link: ZoteroLink | null;
+      try { link = JSON.parse(text) as ZoteroLink | null; } catch (e) {
+        if (e instanceof SyntaxError) return null;
+        throw e;
+      }
+      if (!link || typeof link.library !== 'string' || typeof link.key !== 'string') return null;
+      return Number.isSafeInteger(link.version) && link.version >= 0 ? link : null;
+    },
     write: (link) => (link ? putText(keepStore(), ZOTERO_KEY, JSON.stringify(link)) : keepStore().remove(ZOTERO_KEY)),
   },
   styleChanged: () => storeSettings(),

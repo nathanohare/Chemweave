@@ -1298,6 +1298,8 @@ export function kekulize(g: MiniGraph): MiniBond[] {
   const degree = g.atoms.map(() => 0);
   const used = g.atoms.map(() => 0);
   for (const b of g.bonds) {
+    // A coordination bond stays in the result but takes no valence from either atom.
+    if (b.order === 9) continue;
     degree[b.a]++; degree[b.b]++;
     const order = b.order === 1.5 ? 1 : b.order;
     used[b.a] += order;
