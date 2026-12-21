@@ -154,7 +154,7 @@ describe('Restrict Editing to filling in forms', () => {
     win.reply = { edit: 'forms', pw: '', pw2: '' };
     await (dm as never as { indexes: { restrictEditing(): Promise<void> } }).indexes.restrictEditing();
     win.reply = {};
-    return { f, said };
+    return { dm, f, said };
   };
   it('does not count a field deleted with Track Changes as one to fill in', async () => {
     const gone = await protect([{ text: 'Name: ' }, { ...objectRun(3, {}), rev: del }]);
@@ -162,6 +162,9 @@ describe('Restrict Editing to filling in forms', () => {
     expect(gone.said.join(' ')).toContain('no form fields');
     const there = await protect([{ text: 'Name: ' }, objectRun(3, {})]);
     expect(there.f.t.protect?.edit).toBe('forms');
+    // (nor does Tab go to a deleted one)
+    const next = (x: typeof gone) => (x.dm as never as { indexes: { nextField(back: boolean): boolean } }).indexes.nextField(false);
+    expect([next(gone), next(there)]).toEqual([false, true]);
   }, 60000);
 });
 
