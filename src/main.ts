@@ -1716,11 +1716,16 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
       if (/chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
       return null;
     })).catch(() => null) : null;
+    // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+    const own = ownMolfile(got.text, mb);
+    // (a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
+    let flatNote = '';
+    if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) flatNote = flattenNote(1); }
     if (here.left()) return 'cancelled';
     if (told) return 'refused';
-    const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb)) : null;
+    const c = mb ? molContents(mb, [], doc.style, own) : null;
     if (c) drawing = structureDoc(c, doc.style);
-    if (c) leftOutNote = cxLeftOutNote(got.text);
+    if (c) leftOutNote = [flatNote, cxLeftOutNote(got.text)].filter(Boolean).join(' ');
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
@@ -5722,9 +5727,13 @@ async function clearAtomMapCommand(): Promise<void> {
 const nameDialog = new NameDialog(async (name, closed) => {
   // a SMILES string (or molfile) is drawn as it is; anything else is read as a name
   const here = sameDrawing('The structure');
-  const mb = chem.ready ? await molfileOrSmiles(name, (s) => chem.smilesToMol(s)).catch(() => null) : null;
+  let mb = chem.ready ? await molfileOrSmiles(name, (s) => chem.smilesToMol(s)).catch(() => null) : null;
   const note = mb ? cxLeftOutNote(name) : '';
-  const got = mb ? { mb, attach: [], warnings: note ? [note] : [], fromFile: ownMolfile(name, mb) } : await nameToMolfile(name);
+  // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+  const own = ownMolfile(name, mb);
+  const notes = note ? [note] : [];
+  if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
+  const got = mb ? { mb, attach: [], warnings: notes, fromFile: own } : await nameToMolfile(name);
   // (and not when the window was cancelled while the name was being read)
   if (here.left() || closed()) return null;
   if ('error' in got) return got;
