@@ -4,7 +4,7 @@
 // two routes can be drawn on one diagram. Everything is drawn as ordinary lines, curves and
 // text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
 
-import { Doc, copyCrossing, enhancedGroupsFor, type Arrow, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
+import { Doc, copyCrossing, enhancedGroupsFor, enhancedText, type Arrow, type Atom, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import type { Rect, Vec } from '../geom';
 import { sweepThrough } from '../objects';
@@ -1418,10 +1418,16 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       let nextAtom = 1 + maxOf([0, ...c.atoms.map((a) => a.id)]);
       if (byAtoms) for (const [x, id] of byAtoms) toDrawn.set(x, id ?? nextAtom++);
       if (!byAtoms) found.forEach((g, i) => {
-        const keyAt = new Map(parts[i].map((a) => [drawnKey(a, cornerOf(parts[i])), a.id] as const));
-        for (const x of g.atoms) {
-          const id = keyAt.get(drawnKey(doc.atoms.get(x)!, g.corner));
-          if (id !== undefined) toDrawn.set(x, id);
+        // (atoms on one spot, two variable attachments of a ring: in the order placeContents drew them)
+        const keyAt = new Map<string, number[]>();
+        const corner = cornerOf(parts[i]);
+        for (const a of [...parts[i].filter((x) => !x.multi), ...parts[i].filter((x) => x.multi)]) {
+          const key = drawnKey(a, corner), list = keyAt.get(key);
+          if (list) list.push(a.id); else keyAt.set(key, [a.id]);
+        }
+        for (const x of [...g.atoms].sort((p, q) => p - q)) {
+          const list = keyAt.get(drawnKey(doc.atoms.get(x)!, g.corner));
+          if (list?.length) toDrawn.set(x, list.shift()!);
         }
       });
       const fromDrawn = new Map([...toDrawn].map(([x, id]) => [id, x] as const));
@@ -1448,6 +1454,11 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         });
         changed = true;
       }
+      // (what placing renumbered goes back to the stored structure's own numbers)
+      const mine = ownNumbers(doc, c, atoms, bonds, toDrawn);
+      if (mine.changed) changed = true;
+      atoms.splice(0, atoms.length, ...mine.atoms);
+      bonds = mine.bonds;
       // (the stored signs: each matched to its copy on the diagram and moved to where that is now; one whose atoms
       // were found but whose copy is gone was deleted by hand)
       const placedAt = new Set(toDrawn.values());
@@ -2151,7 +2162,6 @@ function byMostAtoms<F extends { atoms: number[]; first: number; sig: string; co
 function atomsAsEdited(doc: Doc, c: Contents, toDrawn: Map<number, number>, off: Vec, grps: Map<number, number>): Contents['atoms'] {
   const was = new Map(c.atoms.map((a) => [a.id, a] as const));
   const near = (p: number, q: number) => Math.abs(p - q) < 0.01;
-  const ids = (list: number[] | undefined) => list?.map((y) => toDrawn.get(y)).filter((y): y is number => y !== undefined);
   // (`grps`, filled here: each group number the canvas gave the atoms to the stored structure's own, by the stored
   // atom each is, or a new one beside them; so an edited atom stays in its group with those kept as stored, not in
   // a group of its own; outside review of #1287)
@@ -2169,9 +2179,78 @@ function atomsAsEdited(doc: Doc, c: Contents, toDrawn: Map<number, number>, off:
     if (a && a.z === live.z && near(a.x + off.x, live.x) && near(a.y + off.y, live.y) && (a.label ?? '') === (live.label ?? '') && (a.charge ?? 0) === (live.charge ?? 0)
       && !!a.hideCharge === !!live.hideCharge && (a.radical ?? '') === (live.radical ?? '') && (a.isotope ?? 0) === (live.isotope ?? 0)) return [a];
     const { id: _id, turnMorph: _t, grp, ...rest } = structuredClone(live);
-    const multi = ids(rest.multi), ringOf = ids(rest.ringOf);
-    return [{ ...rest, id, x: live.x - off.x, y: live.y - off.y, ...(multi ? { multi } : {}), ...(ringOf ? { ringOf } : {}), ...(grp !== undefined ? { grp: grpOf(grp) } : {}), ...(a?.turnMorph ? { turnMorph: a.turnMorph } : {}) } as Contents['atoms'][number]];
+    // (its stereo group, and the atoms a multicentre point names: ownNumbers)
+    return [{ ...rest, id, x: live.x - off.x, y: live.y - off.y, ...(grp !== undefined ? { grp: grpOf(grp) } : {}), ...(a?.turnMorph ? { turnMorph: a.turnMorph } : {}) } as Contents['atoms'][number]];
   });
+}
+
+/**
+ * The way back of placeContents' renumbering, for the atoms and bonds a species is to be stored with: the AND and OR
+ * groups, the atoms a multicentre point stands for and its ring, and the bonds a bond crosses, all as they are on the
+ * diagram now, in the stored structure `c`'s own numbers (`toDrawn`: each atom there to its stored atom's number).
+ */
+function ownNumbers(doc: Doc, c: Contents, atoms: Contents['atoms'], bonds: Contents['bonds'], toDrawn: ReadonlyMap<number, number>): { atoms: Contents['atoms']; bonds: Contents['bonds']; changed: boolean } {
+  const was = new Map(c.atoms.map((a) => [a.id, a] as const));
+  const live = new Map<number, Atom>();
+  for (const [x, id] of toDrawn) { const a = doc.atoms.get(x); if (a) live.set(id, a); }
+  // each group there to the stored one most of its atoms were in (of as many, the one of the same number), and one
+  // that is new, or split off by hand, to its own number, or the next one free
+  const groups = { and: new Map<number, number>(), or: new Map<number, number>() };
+  for (const type of ['and', 'or'] as const) {
+    const used = new Set<number>(), pairs = new Map<string, { from: number; to: number; n: number }>();
+    for (const a of c.atoms) {
+      if (a.enhStereo?.type !== type) continue;
+      const to = a.enhStereo.group ?? 1, e = live.get(a.id)?.enhStereo;
+      used.add(to);
+      if (e?.type !== type) continue;
+      const from = e.group ?? 1, key = `${from},${to}`, had = pairs.get(key);
+      if (had) had.n++; else pairs.set(key, { from, to, n: 1 });
+    }
+    const map = groups[type], taken = new Set<number>();
+    for (const { from, to } of [...pairs.values()].sort((p, q) => q.n - p.n || Number(q.from === q.to) - Number(p.from === p.to))) {
+      if (!map.has(from) && !taken.has(to)) { map.set(from, to); taken.add(to); }
+    }
+    for (const a of live.values()) {
+      if (a.enhStereo?.type !== type || map.has(a.enhStereo.group ?? 1)) continue;
+      const from = a.enhStereo.group ?? 1;
+      let to = from;
+      if (used.has(to)) for (to = 1; used.has(to); to++);
+      used.add(to);
+      map.set(from, to);
+    }
+  }
+  // (a diagram drawn before its copies named their own atoms and bonds still has the stored numbers there: then the
+  // stored ones are right, less any gone since)
+  const back = (list: number[], stored: number[] | undefined, map: ReadonlyMap<number, number>, kept: ReadonlySet<number>): number[] =>
+    (stored && (list.join() === stored.join() || !list.every((x) => map.has(x))) ? stored : list.map((x) => map.get(x))).filter((x): x is number => x !== undefined && kept.has(x));
+  let changed = false;
+  const kept = new Set(atoms.map((a) => a.id));
+  const outAtoms = atoms.map((a) => {
+    const now = live.get(a.id);
+    if (!now) return a;
+    const e = now.enhStereo;
+    const enhStereo = e && e.type !== 'abs' ? { ...e, group: groups[e.type].get(e.group ?? 1)! } : e;
+    const multi = now.multi && back(now.multi, undefined, toDrawn, kept);
+    const ring = now.ringOf && back(now.ringOf, was.get(a.id)?.ringOf, toDrawn, kept), ringOf = ring && ring.length > 2 ? ring : undefined;
+    if ((enhStereo ? enhancedText(enhStereo) : '') === (a.enhStereo ? enhancedText(a.enhStereo) : '') && multi?.join() === a.multi?.join() && ringOf?.join() === a.ringOf?.join()) return a;
+    changed = true;
+    const { enhStereo: _e, multi: _m, ringOf: _r, ...rest } = a;
+    return { ...rest, ...(enhStereo ? { enhStereo } : {}), ...(multi ? { multi } : {}), ...(ringOf ? { ringOf } : {}) };
+  });
+  if (bonds === c.bonds) return { atoms: outAtoms, bonds, changed };
+  const at = new Map<string, Bond>(bonds.flatMap((b) => [[`${b.a1},${b.a2}`, b], [`${b.a2},${b.a1}`, b]] as const));
+  const ids = new Map<number, number>(), liveBond = new Map<number, Bond>();
+  for (const x of toDrawn.keys()) for (const id of doc.adj.get(x) ?? []) {
+    const bd = doc.bonds.get(id), b = bd && at.get(`${toDrawn.get(bd.a1)},${toDrawn.get(bd.a2)}`);
+    if (b) { ids.set(id, b.id); liveBond.set(b.id, bd!); }
+  }
+  const wasBond = new Map(c.bonds.map((b) => [b.id, b] as const)), keptBonds = new Set(bonds.map((b) => b.id));
+  return { atoms: outAtoms, changed, bonds: bonds.map((b) => {
+    const list = liveBond.get(b.id)?.crossing;
+    const crossing = list ? back(list, wasBond.get(b.id)?.crossing, ids, keptBonds) : [];
+    const { crossing: _c, ...rest } = b;
+    return crossing.length ? { ...rest, crossing } : rest;
+  }) };
 }
 
 /**
