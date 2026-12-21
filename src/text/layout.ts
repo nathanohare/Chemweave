@@ -15,7 +15,7 @@ import { fitParas, laidParas, listMarkers, paraCount } from './paragraphs';
 import { fallbackFonts, lineFactor } from './font-standins';
 import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
 import { wordLook, type WordLook } from './word-look';
-import { charCount, charStarts } from './clusters';
+import { charCount, charsBefore, charStarts } from './clusters';
 
 export const FONT_STACK = "Arial, 'Liberation Sans', Helvetica, sans-serif";
 
@@ -1044,7 +1044,7 @@ export function pieceX(lay: TextLayout, g: Glyphs, k: number): number {
   const t = g.text.slice(0, k);
   // (soft hyphens have no width, as in the piece's own: segWidth)
   let w = lay.measure(unshy(t), g.size, g.family, g.style);
-  if (g.spacing) w += g.spacing * charCount(t);
+  if (g.spacing) w += g.spacing * charsBefore(g.text, k);
   if (g.spread) for (const ch of t) if (ch === ' ') w += g.spread;
   return w;
 }

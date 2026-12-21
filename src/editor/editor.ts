@@ -11,6 +11,7 @@ import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow,
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
+import { fixedText } from '../ui/minus-text';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
 
@@ -5366,9 +5367,8 @@ export class Editor {
       if (cur === g) return;
       const next = withEnergyPoint({ ...s.energy, w: pl.w, h: pl.h }, sp.energy.path, sp.energy.col, g);
       putEnergy(this.doc, this.fullMeasure(), next, pl.at, sp.frame);
-      const sign = g < 0 ? '−' : '';
       const who = sp.energy.label ? `${sp.energy.label}: ` : '';
-      this.onHint(`${who}${s.energy.quantity} = ${sign}${Math.abs(g).toFixed(fine ? 1 : Math.max(1, s.energy.digits))} ${s.energy.unit}`);
+      this.onHint(`${who}${s.energy.quantity} = ${fixedText(g, fine ? 1 : Math.max(1, s.energy.digits))} ${s.energy.unit}`);
       return;
     }
     const d = s?.plate;

@@ -16,6 +16,7 @@ import { norm180, norm360, spreadGroups, uprightAngle, type NewmanGroup } from '
 import { drawEyeMark, drawNewman, newmanTextSize, type NewmanCentre, type NewmanLook } from './newman';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
+import { fixedText } from '../ui/minus-text';
 
 export type ConformerNames = 'textbook' | 'klyne' | 'none';
 
@@ -174,7 +175,7 @@ export function drawTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec): Tors
   // own peak) and the minima's in a row below the axis.
   const ext = shownExtrema(d).sort((p, q) => p.phi - q.phi);
   const bar = 0.9 * L;
-  const fmt = (e: number) => (e * k).toFixed(d.digits).replace(/^-/, '−');
+  const fmt = (e: number) => fixedText(e * k, d.digits);
   const rows = (d.layout ?? 'rows') === 'rows';
   const wanted = (e: Extremum) => d.insets === 'all' || (d.insets === 'minima' && e.kind === 'min');
   // every projection with its labels the same size: the smallest any of them needs

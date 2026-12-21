@@ -116,6 +116,14 @@ describe('a structure changed by hand on an energy diagram', () => {
     expect(g.words()).toEqual(shown);
   });
 
+  it('keeps two variable attachments of one ring apart when a bond is changed', () => {
+    const g = two();
+    const b = [...g.doc.bonds.values()].find((x) => g.atoms(0).some((a) => a.id === x.a1) && x.order === 2)!;
+    g.edit((doc) => doc.updateBond(b.id, { order: 1 }));
+    g.redraw();
+    expect(g.stored(0).atoms.filter((a) => a.multi).map((p) => g.stored(0).bonds.filter((x) => x.a1 === p.id || x.a2 === p.id).length)).toEqual([1, 1]);
+  });
+
   it('keeps a stereo group set, changed or cleared by hand', () => {
     for (const enhStereo of [{ type: 'abs' as const }, or(1), and(9), undefined]) {
       const g = two();

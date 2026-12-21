@@ -4,7 +4,7 @@
 // on the code before its fix. Every drawing is built here. No chemistry values: energies are made up,
 // and the rings are regular hexagons (pure geometry), not a molecule's data.
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Caption, type Contents, type Shape, type TextRun } from '../src/model';
 import type { Rect, Vec } from '../src/geom';
 import { turnAbout } from '../src/geom';
@@ -13,6 +13,10 @@ import { plainText } from '../src/richtext';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS, drawEnergy, drawSkeleton, placeContents, putEnergy, type EnergyData, type EnergyPath } from '../src/design/energy';
 import { freeformAnchors, freeformShape, reshapeFreeform, straightThrough } from '../src/design/freeform';
 import { freeformPoints } from '../src/design/geo';
+import { drawTorsion, type TorsionData } from '../src/design/torsion';
+import { NEWMAN_LOOK } from '../src/design/newman';
+import { copyVariant } from '../src/chem/markush';
+import { mergeDrawing } from '../src/io/ole-kept';
 import { formatWhole } from '../src/text/format';
 import { drawLayout } from '../src/text/draw';
 import { caretPos, layoutText, offsetAt } from '../src/text/layout';
@@ -89,6 +93,15 @@ describe('a structure placed in an energy diagram or a diagram item', () => {
     expect(doc.atoms.get(pt.id)!.y).toBeCloseTo(y, 6);
   });
 
+  it('and so does a copy of a generic structure\'s variant, and a drawing merged in', () => {
+    const from = new Doc();
+    from.restoreContents(variableRing());
+    for (const copy of [(doc: Doc) => copyVariant(doc, from, 50, 60), (doc: Doc) => [...mergeDrawing(doc, from, (p) => ({ x: p.x + 50, y: p.y + 60 })).a.values()]]) {
+      const doc = busy();
+      copiedWhole(doc, ed(doc, () => copy(doc)));
+    }
+  });
+
   it('drops a ring of which fewer than three atoms were kept', () => {
     const c = variableRing();
     const pt = c.atoms.find((a) => a.multi)!;
@@ -138,6 +151,34 @@ describe('the overall change of two pathways', () => {
     const lines = parts.shapes.map((id) => doc.shapes.get(id)!).filter((s) => s.kind === 'line' && s.y1 === s.y2 && s.color === '#0000c0' && s.dashed);
     expect(lines.length).toBeGreaterThan(0);
     for (const l of lines) expect(over(first, { x1: Math.min(l.x1, l.x2), x2: Math.max(l.x1, l.x2), y1: l.y1 - 0.1, y2: l.y1 + 0.1 })).toBe(false);
+  });
+  it('goes on to the left, clear of the levels, where the arrows were put left of the first species', () => {
+    for (const overallX of [-0.3, -0.1, 0.02]) {
+      const { doubles, parts, doc } = drawn(data([path('a', '#c00000', [0, 20, -10]), path('b', '#0000c0', [0, 12, -12]), path('c', '#008000', [2, 9, -14])], { overall: true, overallX }));
+      const left = Math.min(...parts.shapes.map((id) => doc.shapes.get(id)!).filter((l) => l.bold).map((l) => Math.min(l.x1, l.x2)));
+      expect(doubles).toHaveLength(3);
+      for (const r of doubles) expect(r.tail.x).toBeLessThan(left);
+    }
+  });
+  it('has no label struck by a dashed line, another label or an arrow, whatever the energies', () => {
+    let seed = 7;
+    const rnd = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    for (let run = 0; run < 400; run++) {
+      const n = 1 + rnd(5), overallX = [undefined, undefined, -0.3, -0.05, 0.4, 0.75, 1.2][rnd(7)];
+      const paths = Array.from({ length: n }, (_, i) => path(`p${i}`, ['#000000', '#c00000', '#0000c0', '#008000', '#777777'][i], [rnd(4) ? rnd(30) / 10 : null, rnd(300) / 10, rnd(200) / 10 - 10, rnd(4) ? -rnd(200) / 10 : null]));
+      const d = data(paths, { overall: true, style: rnd(2) ? 'levels' : 'curve', ...(overallX !== undefined ? { overallX } : {}) });
+      const { doc, parts, label, box, doubles } = drawn(d);
+      const labels = label('ΔG = ').map(box), said = JSON.stringify({ run, overallX, style: d.style, g: paths.map((p) => p.points.map((q) => q.g)) });
+      // (the dashed lines to the arrows end 0.3 bond lengths past one)
+      const L = doc.style.bondLength;
+      const leaders = parts.shapes.map((id) => doc.shapes.get(id)!).filter((s) => s.dashed && s.y1 === s.y2 && doubles.some((r) => Math.abs(Math.abs(s.x2 - r.tail.x) - 0.3 * L) < 1e-6 && (Math.abs(s.y1 - r.tail.y) < 1e-6 || Math.abs(s.y1 - r.head.y) < 1e-6)));
+      labels.forEach((p, i) => labels.slice(i + 1).forEach((q) => expect(over(p, q), said).toBe(false)));
+      for (const p of labels) {
+        for (const r of doubles) expect(over(p, { x1: r.tail.x - 0.1, x2: r.tail.x + 0.1, y1: Math.min(r.tail.y, r.head.y), y2: Math.max(r.tail.y, r.head.y) }), said).toBe(false);
+        // (a small change's own lines reach 0.05 bond lengths into its label's edge)
+        for (const s of leaders) expect(over({ ...p, x1: p.x1 + 0.06 * L, x2: p.x2 - 0.06 * L }, { x1: Math.min(s.x1, s.x2), x2: Math.max(s.x1, s.x2), y1: s.y1 - 0.1, y2: s.y1 + 0.1 }), said).toBe(false);
+      }
+    }
   });
   it('is one black arrow when both have the same ends', () => {
     const preset = ENERGY_PRESETS.find((p) => p.id === 'catalysed')!;
@@ -217,7 +258,33 @@ describe('a double bond in a ring whose two atoms each have a substituent', () =
   });
 });
 
+describe('the double bonds of a long chain', () => {
+  it('are drawn without going through every bond for each atom', () => {
+    // (every double bond of an all-trans chain has as many neighbors on each side, so each is looked for in a ring)
+    const n = 200, atoms = Array.from({ length: n }, (_, i) => ({ el: 'C', x: i * 1.2, y: (i % 2) * 0.7, z: 0 }));
+    let read = 0;
+    const chain = atoms.slice(1).map((_, i) => ({ j: i + 1, order: i % 2 ? 1 : 2, d: 1.4, partial: false, get i() { read++; return i; } }));
+    const doc = new Doc();
+    ed(doc, () => drawSkeleton(doc, plainMeasure(doc), atoms, chain as never, atoms.map((p) => [p.x, p.y]), { x1: 0, y1: 0, x2: 900, y2: 200 }, 14.4, false));
+    expect(read).toBeLessThan(1_000_000);
+  });
+});
+
 describe('an energy that rounds to zero', () => {
+  it('has no minus sign on a torsion chart either', () => {
+    const group = (label: string, angle: number) => ({ label, angle, size: 1, atom: angle });
+    const doc = new Doc();
+    const d = {
+      profile: { a0: 2, a: [1.5, 0, 1.5], b: [0, 0, 0], shift: 0, min: 0 }, extrema: [{ phi: 0, energy: 5, kind: 'max' }, { phi: 180, energy: -0.04, kind: 'min' }, { phi: 270, energy: -0.06, kind: 'min' }],
+      front: [group('CH3', 0), group('H', 120), group('H', 240)], back: [group('CH3', 180), group('H', 300), group('H', 60)],
+      phi0: 180, unit: 'kcal/mol', insets: 'all', names: 'none', barriers: true, barrierColor: '#1a56db', digits: 1, w: 374, h: 115, method: '', look: structuredClone(NEWMAN_LOOK), sawhorse: false, layout: 'rows',
+    } as unknown as TorsionData;
+    const parts = ed(doc, () => drawTorsion(doc, plainMeasure(doc), d, { x: 100, y: 200 }));
+    const said = parts.captions.map((id) => plainText(doc.captions.get(id)!.runs)).join('|');
+    expect(said).toContain('0.0');
+    expect(said).not.toMatch(/[−-]0\.0/);
+    expect(said).toContain('−0.1');
+  });
   it('is written without a minus sign', () => {
     const { caps } = drawn(data([path('', '#000000', [0, 5, -0.04])], { overall: true, brackets: [{ path: 0, from: 0, to: 2 }] }));
     const texts = caps.map((c) => plainText(c.runs));
@@ -288,6 +355,17 @@ describe('text with character spacing', () => {
     const ctx = new Proxy<Record<string, unknown>>({ arc: (x: number) => arcs.push(x) }, { get: (o, k: string) => o[k] ?? (() => {}), set: (o, k: string, v) => { o[k] = v; return true; } });
     drawLayout(ctx as never, lay, 0, 0);
     expect(arcs).toHaveLength(WHOLE.length);
+  });
+  it('is split into whole characters once for a draw and once for a click, however long it is', () => {
+    const spy = vi.spyOn(Intl.Segmenter.prototype, 'segment');
+    try {
+      const { lay } = put([{ text: '\u0394G\u2021 = \u22121 '.repeat(100), spacing: 2 }]);
+      const n = spy.mock.calls.length;
+      offsetAt(lay, 400, lay.lines[0].y);
+      caretPos(lay, 200);
+      expect(n).toBeLessThan(700);
+      expect(spy.mock.calls.length - n).toBeLessThan(5);
+    } finally { spy.mockRestore(); }
   });
   it('is the same in an exported picture', () => {
     const doc = new Doc();

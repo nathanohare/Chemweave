@@ -3,7 +3,7 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
+import { Doc, copyCrossing, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
@@ -469,14 +469,17 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<n
     for (const f of OWN_FIELDS) delete extra[f];
     if (a.multi) extra.multi = a.multi.map((m) => map.get(m)!).filter((m) => m !== undefined);
     if (a.ringOf) extra.ringOf = a.ringOf.map((m) => map.get(m)!).filter((m) => m !== undefined);
+    if (extra.ringOf && extra.ringOf.length < 3) delete extra.ringOf;
     map.set(id, doc.addAtom(x + dx, y + dy, z, extra).id);
   }
+  const bonds = new Map<number, number>();
   for (const b of v.bonds.values()) {
-    const { id: _id, a1, a2, order, display, ...rest } = b as Bond;
+    const { id, a1, a2, order, display, ...rest } = b as Bond;
     const extra: Partial<Bond> = { ...rest };
     for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'alt'] as const) delete (extra as Record<string, unknown>)[f];
-    if (map.has(a1) && map.has(a2)) doc.addBond(map.get(a1)!, map.get(a2)!, order, display, extra);
+    if (map.has(a1) && map.has(a2)) bonds.set(id, doc.addBond(map.get(a1)!, map.get(a2)!, order, display, extra).id);
   }
+  copyCrossing(doc, v.bonds.values(), bonds);
   return [...map.values()];
 }
 

@@ -421,39 +421,46 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
     const list = [...changes.values()];
     const custom = d.overallX !== undefined && isFinite(d.overallX);
     // the arrows (as wide as their leader lines reach past them) and labels drawn so far, to keep the next clear of
-    const put: Rect[] = [];
+    const put: Rect[] = [], outAt: number[] = [];
     list.forEach(({ a, b, color }, i) => {
       const tint = color !== '#000000' ? { color } : {};
       const text = `${d.quantity.replace(/‡$/, '')} = ${fmt(b.g - a.g)}`;
       const ya = y(a.g), yb = y(b.g);
-      const start = custom ? at.x + clampSpanFrac(d.overallX!) * d.w + 1.1 * i * L : x(b.k) + bar / 2 + (0.6 + 1.1 * i) * L;
-      const sideAt = (v: number): 1 | -1 => (custom && v < x(a.k) ? -1 : 1);
-      let xx = start, t = 0.5;
-      if (list.length > 1) {
+      // (arrows put left of the first species by hand go on to the left, with their labels there)
+      const anchor = custom ? at.x + clampSpanFrac(d.overallX!) * d.w : 0;
+      const side: 1 | -1 = custom && anchor < x(a.k) ? -1 : 1;
+      const start = custom ? anchor + side * 1.1 * i * L : x(b.k) + bar / 2 + (0.6 + 1.1 * i) * L;
+      let xx = start, mid = (ya + yb) / 2;
+      // (inside the plot the dashed lines go on past the label to the last species)
+      const inside = custom && side > 0 && start < x(b.k);
+      if (list.length > 1 || inside) {
         const c = caption(text, { x: 0, y: 0 }, 'right', color);
         const r = m.captionBox(c), w = r.x2 - r.x1, h = r.y2 - r.y1;
         doc.removeCaption(c.id);
         out.captions.pop();
-        // the label as near halfway up as keeps it off the other pathways' dashed lines
-        const ends = list.flatMap((o, j) => (j > i || (custom && j !== i) ? [y(o.a.g), y(o.b.g)] : []));
-        const crossed = (f: number) => ends.filter((e) => Math.abs(e - (ya + (yb - ya) * f)) < h / 2 + lw).length;
-        for (const f of [0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) if (crossed(f) < crossed(t)) t = f;
-        const boxes = (v: number): Rect[] => {
-          const s = sideAt(v), mid = ya + (yb - ya) * t;
-          return [
-            { x1: v - 0.3 * L, x2: v + 0.3 * L, y1: Math.min(ya, yb), y2: Math.max(ya, yb) },
-            { x1: s > 0 ? v + gap : v - gap - w, x2: s > 0 ? v + gap + w : v - gap, y1: mid - h / 2, y2: mid + h / 2 },
-          ];
-        };
-        // moved right, past each arrow or label in its way
+        // the label as near halfway up as keeps it off every dashed line that passes there; with no such place
+        // along the arrow, above or below one of the lines
+        // (an earlier pathway's only where its arrow is farther out)
+        const own = [ya, yb], others = list.flatMap((o, k) => (k !== i && (k > i || (custom && side > 0) || side * (outAt[k] - start) > 0) ? [y(o.a.g), y(o.b.g)] : []));
+        const clear = (v: number, ends: number[]) => ends.every((e) => Math.abs(e - v) >= h / 2 + lw);
+        const along = [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9].map((f) => ya + (yb - ya) * f).find((v) => clear(v, inside ? [...own, ...others] : others));
+        const all = [...own, ...others];
+        mid = along ?? all.flatMap((e) => [e - h / 2 - 1.5 * lw, e + h / 2 + 1.5 * lw]).filter((v) => clear(v, all))
+          .reduce((best, v) => (Math.abs(v - mid) < Math.abs(best - mid) ? v : best), Infinity);
+        const boxes = (v: number): Rect[] => [
+          { x1: v - 0.3 * L, x2: v + 0.3 * L, y1: Math.min(ya, yb), y2: Math.max(ya, yb) },
+          { x1: side > 0 ? v + gap : v - gap - w, x2: side > 0 ? v + gap + w : v - gap, y1: mid - h / 2, y2: mid + h / 2 },
+        ];
+        // moved on outward, past each arrow or label in its way
         for (let n = 0; n <= 4 * put.length; n++) {
           const mine = boxes(xx);
-          const hit = put.flatMap((o) => mine.flatMap((r1) => (o.x1 < r1.x2 && r1.x1 < o.x2 && o.y1 < r1.y2 && r1.y1 < o.y2 ? [o.x2 - r1.x1] : [])));
+          const hit = put.flatMap((o) => mine.flatMap((r1) => (o.x1 < r1.x2 && r1.x1 < o.x2 && o.y1 < r1.y2 && r1.y1 < o.y2 ? [side > 0 ? o.x2 - r1.x1 : r1.x2 - o.x1] : [])));
           if (!hit.length) break;
-          xx += Math.max(...hit) + gap;
+          xx += side * (Math.max(...hit) + gap);
         }
         put.push(...boxes(xx));
       }
+      outAt.push(xx);
       const leaderTo = (k: number, gk: number) => {
         const from = d.style === 'curve' ? 0 : bar / 2;
         if (Math.abs(xx - x(k)) <= from + (from ? 0 : 1e-6)) return;
@@ -467,8 +474,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       if (custom || d.style === 'curve' || xx > start) leaderTo(b.k, b.g);
       trace({ x: xx, y: ya }, { x: xx, y: yb });
       arrow({ x: xx, y: ya }, { x: xx, y: yb }, { headStyle: 'full', tailStyle: 'full', ...tint });
-      const side = sideAt(xx);
-      caption(text, { x: xx + side * gap, y: ya + (yb - ya) * t }, side > 0 ? 'right' : 'left', color);
+      caption(text, { x: xx + side * gap, y: mid }, side > 0 ? 'right' : 'left', color);
     });
   }
 
@@ -1785,6 +1791,7 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
     out.captions.push(c.id);
     labelOf.set(i, c.id);
   }
+  const sideInRing = ringSides(drawn, at);
   const line = (a: Vec, b: Vec, more: Partial<Shape> = {}) => out.shapes.push(doc.addShape({ kind: 'line', x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: '#000000', ...more }).id);
   const centre = { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 };
   const labelBoxes: Rect[] = out.captions.map((id) => m.captionBox(doc.captions.get(id)!));
@@ -1826,7 +1833,7 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
       .map((o) => at.get([o.i, o.j].find((k) => k !== b.i && k !== b.j)!)!);
     const count = others.reduce((s, o) => s + Math.sign((o.x - p.x) * n.x + (o.y - p.y) * n.y), 0);
     // (as many on each side, as where both atoms of a ring bond have a substituent: towards the ring's middle)
-    const side = count || ringSide(drawn, b, at, p, n);
+    const side = count || sideInRing(b, p, n);
     if (side === 0 && (labelled.has(b.i) || labelled.has(b.j) || others.length === 0)) {
       for (const s of [0.5, -0.5]) line({ x: p.x + n.x * off * s, y: p.y + n.y * off * s }, { x: q.x + n.x * off * s, y: q.y + n.y * off * s });
       continue;
@@ -1840,21 +1847,28 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
 }
 
 /** Which side of a bond (along its normal `n` from its end `p`) the middle of the smallest ring it is in lies: 1, −1, or 0 for a bond in no ring. */
-function ringSide(bonds: QmBond[], b: QmBond, at: Map<number, Vec>, p: Vec, n: Vec): number {
-  // the shortest way from one end to the other without the bond itself
-  const from = new Map<number, number>([[b.i, b.i]]);
-  const queue = [b.i];
-  for (let q = 0; q < queue.length && !from.has(b.j); q++) {
-    for (const o of bonds) {
-      if (o === b || o.partial) continue;
-      const to = o.i === queue[q] ? o.j : o.j === queue[q] ? o.i : -1;
-      if (to >= 0 && !from.has(to)) { from.set(to, queue[q]); queue.push(to); }
+function ringSides(bonds: QmBond[], at: Map<number, Vec>): (b: QmBond, p: Vec, n: Vec) => number {
+  let next: Map<number, number[]> | null = null;
+  return (b, p, n) => {
+    if (!next) {
+      next = new Map();
+      for (const o of bonds) if (!o.partial) for (const [i, j] of [[o.i, o.j], [o.j, o.i]]) { const list = next.get(i); if (list) list.push(j); else next.set(i, [j]); }
     }
-  }
-  if (!from.has(b.j)) return 0;
-  let off = 0;
-  for (let k = b.j; k !== b.i; k = from.get(k)!) { const a = at.get(k)!; off += (a.x - p.x) * n.x + (a.y - p.y) * n.y; }
-  return Math.sign(off);
+    // the shortest way from one end to the other without the bond itself
+    const from = new Map<number, number>([[b.i, b.i]]);
+    const queue = [b.i];
+    for (let q = 0; q < queue.length && !from.has(b.j); q++) {
+      for (const to of next.get(queue[q]) ?? []) {
+        if (from.has(to) || (queue[q] === b.i && to === b.j)) continue;
+        from.set(to, queue[q]);
+        queue.push(to);
+      }
+    }
+    if (!from.has(b.j)) return 0;
+    let off = 0;
+    for (let k = b.j; k !== b.i; k = from.get(k)!) { const a = at.get(k)!; off += (a.x - p.x) * n.x + (a.y - p.y) * n.y; }
+    return Math.sign(off);
+  };
 }
 
 /** The box a drawn structure takes (its atoms, with room for their labels, and any text with it). */
