@@ -133,19 +133,30 @@ function regionOf(a: [Vec, Vec], b: [Vec, Vec]): Vec[] {
   return sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
 }
 
-/** Every pair of facing brackets in the drawing, labeled or not, with the region between them. */
+/**
+ * Every pair of facing brackets in the drawing, labeled or not, with the region between them. A labeled
+ * bracket's pair is always the one repeatGroups counts by; two with no label are a pair only when each is
+ * the other's partner, so a lone brace elsewhere doesn't take a bracket of another pair.
+ */
 export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[] }[] {
   const brackets = [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
   const out: { shapes: Shape[]; poly: Vec[] }[] = [];
   const done = new Set<number>();
-  for (const s of brackets) {
-    if (done.has(s.id)) continue;
-    // (drawn as a pair with the bracket tool: its own other half, whatever else faces it)
-    const half = s.pair || s.bracketPair === undefined ? undefined : brackets.find((o) => o !== s && o.bracketPair === s.bracketPair);
-    const pr = half ? { other: half, spine: spineOf(half) } : partner(doc, s);
-    if (!pr || (pr.other !== s && done.has(pr.other.id))) continue;
+  const take = (s: Shape, pr: { other: Shape; spine: [Vec, Vec] }) => {
     for (const x of [s, pr.other]) done.add(x.id);
     out.push({ shapes: [...new Set([s, pr.other])], poly: regionOf(spineOf(s), pr.spine) });
+  };
+  for (const s of brackets) if (s.repeat) { const pr = partner(doc, s); if (pr) take(s, pr); }
+  // (drawn as a pair with the bracket tool: its own other half, whatever else faces it)
+  const facing = (s: Shape) => {
+    const half = s.pair || s.bracketPair === undefined ? undefined : brackets.find((o) => o !== s && o.bracketPair === s.bracketPair);
+    return half ? { other: half, spine: spineOf(half) } : partner(doc, s);
+  };
+  for (const s of brackets) {
+    if (done.has(s.id)) continue;
+    const pr = facing(s);
+    if (!pr || (pr.other !== s && (done.has(pr.other.id) || facing(pr.other)?.other !== s))) continue;
+    take(s, pr);
   }
   return out;
 }

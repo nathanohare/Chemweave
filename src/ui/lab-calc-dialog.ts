@@ -934,9 +934,15 @@ export class LabCalculatorPane {
       }
     };
 
+    /** Whether a box holds a value typed by the person, not a solved one. */
+    const typedDilution = (k: DilutionKey) => read(dBoxes[k]) !== undefined && !dBoxes[k].row.classList.contains('calc-answer');
+
     const solveDilution = (typed?: DilutionKey) => {
+      // (a value typed over the solved one is typed, no longer the answer)
+      if (typed) dBoxes[typed].row.classList.remove('calc-answer');
       if (this.look === 'guided') {
-        blank = dlTarget;
+        // (four typed values and none changed here: all stay, with no answer, until one is typed again or the box to find is picked)
+        blank = !typed && (Object.keys(dBoxes) as DilutionKey[]).every(typedDilution) ? null : dlTarget;
       } else if (typed && blank === typed) {
         blank = null;
       }
@@ -1066,9 +1072,8 @@ export class LabCalculatorPane {
 
     this.updateView = () => {
       if (this.look === 'guided') {
-        const hasUserValue = (k: DilutionKey) => read(dBoxes[k]) !== undefined && !dBoxes[k].row.classList.contains('calc-answer');
-        if (hasUserValue(dlTarget)) {
-          const free = (['v1', 'v2', 'c2', 'c1'] as DilutionKey[]).find((k) => !hasUserValue(k));
+        if (typedDilution(dlTarget)) {
+          const free = (['v1', 'v2', 'c2', 'c1'] as DilutionKey[]).find((k) => !typedDilution(k));
           if (free) dlTarget = free;
         }
       }

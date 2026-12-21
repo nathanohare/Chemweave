@@ -1933,8 +1933,9 @@ export class DocumentMode {
     const linkHere = under?.link;
     if (under) {
       if (word || issue) line();
-      ed.goIntoLink(under, { offset, upstream: false });
-      for (const l of linkMenuLines(under.link, () => void this.editLink(), () => ed.removeLink())) item(l.label, l.run, l.title);
+      const place = { offset, upstream: false }, into = () => ed.goIntoLink(under, place);
+      ed.linkClicked(under, place);
+      for (const l of linkMenuLines(under.link, () => { into(); void this.editLink(); }, () => { into(); ed.removeLink(); })) item(l.label, l.run, l.title);
     }
     // the usual commands, as on the ribbon
     if (word || issue || linkHere) line();

@@ -122,6 +122,40 @@ describe('Lab Calculator preserves typed dilution values across layout changes',
   });
 });
 
+describe('Lab Calculator layouts and four typed dilution values', () => {
+  // (no source needed: which boxes keep what was typed)
+  const open = (look: 'standard' | 'compact' | 'guided') => {
+    const pane = new LabCalculatorPane({ look });
+    const root = pane.box.el;
+    document.body.append(root);
+    root.querySelectorAll<HTMLButtonElement>('[role=tab]')[2].click();
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('.calc-dl-grid label.calc-row input')];
+    const type = (i: number, v: string) => { boxes[i].value = v; boxes[i].dispatchEvent(new Event('input', { bubbles: true })); };
+    return { pane, boxes, type };
+  };
+  it('Guided view leaves all four as typed, and works one out again once another is typed', () => {
+    const { pane, boxes, type } = open('standard');
+    expect(boxes).toHaveLength(4);
+    ['1', '10', '0.1'].forEach((v, i) => type(i, v));
+    const solved = boxes.findIndex((b) => b.closest('.calc-answer'));
+    expect(solved).toBe(3);
+    type(3, '50');
+    pane.setLook('guided');
+    expect(boxes.map((b) => Number(b.value))).toEqual([1, 10, 0.1, 50]);
+    const free = boxes.findIndex((b) => !b.readOnly);
+    type(free, boxes[free].value);
+    expect(boxes.filter((b) => b.closest('.calc-answer'))).toHaveLength(1);
+  });
+  it('keeps the values typed from Compact to Guided and back', () => {
+    const { pane, boxes, type } = open('compact');
+    type(0, '1'); type(1, '10');
+    pane.setLook('guided');
+    expect(boxes.slice(0, 2).map((b) => b.value)).toEqual(['1', '10']);
+    pane.setLook('compact');
+    expect(boxes.slice(0, 2).map((b) => b.value)).toEqual(['1', '10']);
+  });
+});
+
 // Lab Calculator clears calculated equivalents when limiting reagent becomes zero
 describe('Lab Calculator clears calculated equivalents when limiting reagent becomes zero', () => {
   it('clears the calculated equivalents readout and history detail when limiting reagent is set to 0', () => {
@@ -259,6 +293,56 @@ describe('Right-clicking a link targets the clicked link when another link is se
     removeBtn.click();
     expect(ce.ed.t.runs.some((r) => r.link === 'https://a.example.org')).toBe(true);
     expect(ce.ed.t.runs.some((r) => r.link === 'https://b.example.org')).toBe(false);
+  });
+});
+
+describe('Right-clicking a link inside a selection of several links', () => {
+  const editor = () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const h: EditorHost = { host, view: { scale: 1 }, toScreen: (p) => p, measure: (t, s) => t.length * s * 0.5, defaultSize: 10, redraw: noop };
+    return new CaptionEditor(h, { x: 0, y: 0 }, {
+      runs: [{ text: 'Alpha', link: 'https://a.example.org' }, { text: ' and ' }, { text: 'Beta', link: 'https://b.example.org' }],
+    }, {}, noop);
+  };
+  const remove = () => [...document.querySelectorAll<HTMLButtonElement>('.text-menu button')].find((b) => b.textContent === 'Remove Link')!.click();
+  it('takes off the link clicked alone, the first or the last', () => {
+    const last = editor();
+    last.ed.select(0, 14);
+    last.contextMenu({ x: 60, y: -3 }, 0, 0);
+    expect([last.ed.start, last.ed.end]).toEqual([0, 14]);
+    remove();
+    expect(last.ed.t.runs.map((r) => r.link).filter(Boolean)).toEqual(['https://a.example.org']);
+    const first = editor();
+    first.ed.select(3, 14);
+    first.contextMenu({ x: 21, y: -3 }, 0, 0);
+    remove();
+    expect(first.ed.t.runs.map((r) => r.link).filter(Boolean)).toEqual(['https://b.example.org']);
+  });
+});
+
+describe('Esc given a styling under Typing text', () => {
+  it('does that in a Canvas text box, and finishes the text when it has none', () => {
+    const before = keymap.overrides();
+    try {
+      let done = 0;
+      const host = document.createElement('div');
+      document.body.append(host);
+      const h: EditorHost = { host, view: { scale: 1 }, toScreen: (p) => p, measure: (t, s) => t.length * s * 0.5, defaultSize: 10, redraw: noop };
+      const ce = new CaptionEditor(h, { x: 0, y: 0 }, { runs: [{ text: 'Alpha' }] }, {}, () => { done++; });
+      const ta = host.querySelector('textarea')!;
+      const esc = () => ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      keymap.bind('text', 'Escape', Object.values(DEFAULT_KEYS.text).find((a) => a.includes('bold'))!);
+      ce.ed.select(0, 5);
+      esc();
+      expect(done).toBe(0);
+      expect(ce.ed.t.runs[0].bold).toBe(true);
+      keymap.bind('text', 'Escape', null);
+      esc();
+      expect(done).toBe(1);
+    } finally {
+      keymap.setOverrides(before);
+    }
   });
 });
 
@@ -556,5 +640,73 @@ describe('Clean Up Reaction moves repeat, polymer and unlabeled brackets and enc
     expect(doc.shapes.get(held)!.x1).toBe(118);
     // (the oval that is not locked goes with the product)
     expect(Math.abs(doc.shapes.get(open)!.x1 - 116)).toBeGreaterThan(1);
+  });
+});
+
+// What counts as drawn round a structure (ethane, PubChem CID 6324, twice in a step; no other chemistry)
+describe('Clean Up Reaction leaves shapes that are not drawn round one structure', () => {
+  /** A step with the product's shapes from `add`; how far each went, and the product. */
+  function cleaned(add: (doc: Doc, product: number[]) => number[]): { moved: number[]; product: number } {
+    const doc = new Doc();
+    let ids: number[] = [], p: number[] = [];
+    doc.edit('Reaction', () => {
+      doc.addBond(doc.addAtom(0, 0, 6).id, doc.addAtom(14.4, 0, 6).id, 1);
+      doc.addArrow({
+        tail: { x: 30, y: 0 }, head: { x: 95, y: 0 },
+        headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
+        noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5,
+      });
+      p = [doc.addAtom(130, 0, 6).id, doc.addAtom(144.4, 0, 6).id];
+      doc.addBond(p[0], p[1], 1);
+      ids = add(doc, p);
+    });
+    const at = ids.map((id) => doc.shapes.get(id)!.x1), x = doc.atoms.get(p[0])!.x;
+    const m = plainMeasure(doc);
+    applySchemePlan(doc, m, planCleanUp(doc, m)!);
+    const product = doc.atoms.get(p[0])!.x - x;
+    expect(Math.abs(product)).toBeGreaterThan(1);
+    return { moved: ids.map((id, i) => doc.shapes.get(id)!.x1 - at[i]), product };
+  }
+  const rect = { kind: 'rect' as const, x1: 118, y1: -16, x2: 156, y2: 16 };
+
+  it('a panel behind the product, a hidden box and a box grouped with something else stay; a mark on one atom goes', () => {
+    const { moved, product } = cleaned((doc) => [
+      doc.addShape({ kind: 'rect', x1: 110, y1: -300, x2: 600, y2: 300 }).id,
+      doc.addShape({ ...rect, hidden: true }).id,
+      doc.addShape({ ...rect, grp: 7 }).id,
+      doc.addShape({ kind: 'rect', x1: 400, y1: 0, x2: 420, y2: 10, grp: 7 }).id,
+      doc.addShape({ kind: 'oval', x1: 125, y1: -5, x2: 135, y2: 5 }).id,
+    ]);
+    expect(moved.slice(0, 4)).toEqual([0, 0, 0, 0]);
+    expect(moved[4]).toBeCloseTo(product, 6);
+  });
+
+  it('a box grouped with its own structure goes with it', () => {
+    const { moved, product } = cleaned((doc, p) => {
+      for (const id of p) doc.updateAtom(id, { grp: 3 });
+      return [doc.addShape({ ...rect, grp: 3 }).id];
+    });
+    expect(moved[0]).toBeCloseTo(product, 6);
+  });
+
+  it('a box round the product and a compound written as text stays', () => {
+    const { moved } = cleaned((doc) => {
+      doc.addCaption({ x: 137, y: 30, runs: [{ text: 'NaCl' }], justify: 'center' });
+      return [doc.addShape({ ...rect, y2: 40 }).id];
+    });
+    expect(moved).toEqual([0]);
+  });
+
+  it('a lone brace drawn earlier does not take a bracket of a pair, labeled or not', () => {
+    for (const repeat of ['n', undefined]) {
+      const { moved, product } = cleaned((doc) => [
+        doc.addShape({ kind: 'bracket', bracket: 'curly', x1: 40, y1: 110, x2: 40, y2: 90 }).id,
+        doc.addShape({ kind: 'bracket', bracket: 'square', x1: 125, y1: 10, x2: 125, y2: -10 }).id,
+        doc.addShape({ kind: 'bracket', bracket: 'square', x1: 150, y1: -10, x2: 150, y2: 10, ...(repeat ? { repeat } : {}) }).id,
+      ]);
+      expect(moved[0]).toBe(0);
+      expect(moved[1]).toBeCloseTo(product, 6);
+      expect(moved[2]).toBeCloseTo(product, 6);
+    }
   });
 });

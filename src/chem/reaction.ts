@@ -270,8 +270,9 @@ export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.rea
  * opened from a file, then a reagent typed in) is counted too.
  */
 export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRoles {
-  const roles = rolesAsStored(r, items, bond, doc);
-  return r.step ? eachOnce(roles, itemFinder(items)) : roles;
+  if (!r.step) return interpretArrow(r, items, bond);
+  const find = itemFinder(items);
+  return eachOnce(rolesAsStored(r, r.step, items, find, bond, doc), find);
 }
 
 /**
@@ -290,9 +291,7 @@ function eachOnce(st: StepRoles, find: (ref: string) => Item | undefined): StepR
 }
 
 /** rolesOf, before things two references name are made one. */
-function rolesAsStored(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRoles {
-  const st = r.step;
-  if (!st) return interpretArrow(r, items, bond);
+function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: string) => Item | undefined, bond: number, doc?: Doc): StepRoles {
   if (st.manual) return st;
   const straight = !r.sweep && !r.bez?.length;
   const hasText = items.some((it) => it.caption !== undefined);
@@ -300,7 +299,6 @@ function rolesAsStored(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRo
   const now = interpretArrow(r, items, bond);
   let out = st;
   if (straight) {
-    const find = itemFinder(items);
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)
     const real = (refs: string[]) => refs.filter((ref) => ref[0] !== 'r');
     const keep = (refs0: string[], before: boolean) => {

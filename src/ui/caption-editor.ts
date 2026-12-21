@@ -531,9 +531,10 @@ export class CaptionEditor {
     if (link) {
       if (word || issue) menu.appendChild(d.createElement('hr'));
       // the caret goes into the link, so the commands below act on all of it
-      if (under) this.ed.goIntoLink(under, hit);
+      if (under) this.ed.linkClicked(under, hit);
       else if (this.ed.collapsed || !this.ed.linkHere()) this.ed.setCaret(hit);
-      for (const l of linkMenuLines(link, () => void this.editLink(), () => this.ed.removeLink())) item(l.label, l.run, l.title);
+      const into = () => { if (under) this.ed.goIntoLink(under, hit); };
+      for (const l of linkMenuLines(link, () => { into(); void this.editLink(); }, () => { into(); this.ed.removeLink(); })) item(l.label, l.run, l.title);
     }
     this.menuDone = placeTextMenu(menu, clientX, clientY, d, () => { this.closeMenu(); this.ta.focus({ preventScroll: true }); });
     this.menu = menu;
@@ -663,12 +664,13 @@ export class CaptionEditor {
     const ed = this.ed;
     const ctrl = isMac ? e.metaKey : e.ctrlKey;
     const run = (f: () => void) => { e.preventDefault(); f(); };
-    if (e.key === 'Escape' || (e.key === 'Enter' && ctrl)) return run(() => this.finish());
-    // Settings ▸ Preferences: Enter finishes, Alt+Enter starts a new paragraph (Shift+Enter still breaks the line)
-    if (e.key === 'Enter' && !e.altKey && !e.shiftKey && this.h.enterFinishes?.()) return run(() => this.finish());
     // styling keys come from the key map (Edit > Hotkeys), so they can be changed
     const chord = chordOf(e);
     const action = chord ? keymap.lookup('text', chord) : undefined;
+    // (Esc given a styling of its own does that, as it does in a document)
+    if ((e.key === 'Escape' && !action) || (e.key === 'Enter' && ctrl)) return run(() => this.finish());
+    // Settings ▸ Preferences: Enter finishes, Alt+Enter starts a new paragraph (Shift+Enter still breaks the line)
+    if (e.key === 'Enter' && !e.altKey && !e.shiftKey && this.h.enterFinishes?.()) return run(() => this.finish());
     if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
     if (action) return run(() => ed.toggle(parseAction(action).arg as rt.Toggle));
     const shift = e.shiftKey;
