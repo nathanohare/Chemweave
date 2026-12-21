@@ -261,6 +261,9 @@ function statedHydrogens(a: ReadAtom, bondOrderSum: number): { radical?: 'double
   return label ? { label } : {};
 }
 
+/** Each atom of a SMILES as written ([C@H], Cl, c), in the order parseSmiles reads them (a bracket never closed runs to the end). */
+const smilesAtomText = (smi: string): string[] => smi.match(/\[[^\]]*(?:\]|$)|Cl|Br|[BCNOPSFIbcnops*]/g) ?? [];
+
 /** What was read as it is placed: its atoms, bonds (aromatic rings given double bonds), each atom's stated hydrogens, and the problems found. */
 export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; bonds: ReadBond[]; stated: { radical?: 'doublet' | 'triplet'; label?: string }[]; problems: string[]; flat: number } {
   const atoms = g.symbols.map(parseSymbol);
@@ -314,7 +317,10 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
     // neighbours taken as flat, which a second one is not), a neighbour with no place, bonds that
     // don't join the neighbours the SMILES gives (a centre with three neighbours and no H, a
     // sulfoxide's S, among them), or neighbours on one line. A centre with no wedge is reported
-    // above; one whose atom the matched SMILES writes with no @ or @@ has no configuration to check)
+    // above; one whose atom the matched SMILES writes with no @ or @@ has no configuration to check,
+    // but one written with a mark the SMILES reader could not keep, by a ring number never closed or
+    // too few or too many neighbours, can't be checked)
+    const written = smilesAtomText(g.smiles);
     let reversed = false, unchecked = false;
     atoms.forEach((a, i) => {
       if (!a.centre) return;
@@ -322,7 +328,7 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
       if (!wedges.length) return;
       if (!matches) { unchecked = true; return; }
       const chiral = parsed.atoms[ofSymbol[i]].chiral;
-      if (!chiral) return;
+      if (!chiral) { if (written.length !== parsed.atoms.length || written[ofSymbol[i]].includes('@')) unchecked = true; return; }
       if (wedges.length !== 1) { unchecked = true; return; }
       // OpenSMILES 3.9.1: the incoming neighbor comes first, then H and the neighbors
       // in SMILES order (including ring closures). A whole molecule has no external atom.
@@ -370,7 +376,7 @@ export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Plac
 
 /**
  * Has the atom an abbreviation on it that possibleStereocentres tells by its text (one with an R
- * group in it, or joined at a later character: labelReadAsGroup), the same group as another of its
+ * group in it, stereo marks of its own, very many atoms, or joined at a later atom: labelReadAsGroup), the same group as another of its
  * branches drawn out? Told here by the groups' formulas (a branch in a ring, which reaches the atom
  * again, is no group), so two groups of one formula are taken as alike too. An abbreviation it reads
  * as its atoms (Et, Ph, iPr) is left to it: Et and a drawn ethyl are alike there, iPr and a drawn

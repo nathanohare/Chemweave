@@ -2,8 +2,8 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
-import { labelCharge } from '../label-charge';
+import { SYMBOLS, implicitHydrogens, maxValence, valenceOfBonds } from './elements';
+import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
@@ -81,20 +81,18 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), the mass number on its
       // first atom
       // (not when the label writes its charge too, NMe3+: the label's own atoms carry it already)
-      if (a.charge && !labelCharge(a.label)) {
-        const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
-        for (const b of lg.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
-        const hs = (i: number) => lg.atoms[i].hCount ?? implicitHydrogens(lg.atoms[i].z, Math.ceil(used[i] - 1e-6), lg.atoms[i].charge);
-        const at = negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
-        const m = g.atoms[base + at];
-        // (a charge given to another of its atoms takes the place of one of that atom's hydrogens)
-        if (at !== 0 && m.hCount) m.hCount -= 1;
-        m.charge += a.charge;
+      const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
+      for (const b of lg.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
+      const own = g.atoms.slice(base);
+      const at = placeLabelCharge(a.label, own, used, a.charge);
+      if (at >= 0) {
         // (a charge no atom of the label can take, CO2Me with a −, can't be written: refused)
-        const max = maxValence(m.z, m.charge);
-        if (max !== undefined && Math.ceil(used[at] - 1e-6) + (m.hCount ?? 0) > max) return null;
+        const max = maxValence(own[at].z, own[at].charge);
+        if (max !== undefined && Math.ceil(used[at] - 1e-6) + (own[at].hCount ?? 0) > max) return null;
       }
-      if (a.isotope) g.atoms[base].iso = a.isotope;
+      // (the mass number only when that atom is the drawn atom's element with none of its own, as
+      // the molfile writer and Expand Label put it: not a deuterium's on the O of an OMe typed on it)
+      if (a.isotope && !own[0].iso && labelMarksGoTo(a.z, own[0].z)) own[0].iso = a.isotope;
     } else {
       // Keep the H of an aromatic carbon ion when the small graph assigns double bonds.
       const hCount = a.z === 6 && Math.abs(a.charge) === 1 && doc.inOddAromaticRing(id)

@@ -1,9 +1,10 @@
 // Structure chemistry fixes: abbreviations told apart from drawn groups by what they stand for,
 // a contracted group always one piece, the picture reader's wedge check run when its atoms and
 // its SMILES are written in different orders, and the template choices' drawing signature.
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
-import { possibleStereocentres } from '../src/chem/stereo';
+import { labelReadAsGroup, possibleStereocentres } from '../src/chem/stereo';
+import { addNicknames, removeNickname } from '../src/chem/labels';
 import { selectedGroup } from '../src/chem/group-smiles';
 import { addReadAt, readPlaced } from '../src/recognise/to-drawing';
 import { parseSequence, type ReadGraph, type Vocab } from '../src/recognise/molscribe';
@@ -256,5 +257,154 @@ describe('Structure from Picture: a possible stereocenter with an abbreviation o
   it('gives no warning for Et against a drawn ethyl', () => {
     // pentan-3-ol has no stereocenter (as above)
     expect(read('Et', 2).join(' ')).not.toMatch(/possible stereocenter/);
+  });
+});
+
+/** What a branch atom has beside its element. */
+type AtomOver = Parameters<Doc['addAtom']>[3];
+/** A branch: its atoms (element, and what else each has), the first joined to the center, and its bonds by their places. */
+interface Branch { atoms: [number, AtomOver?][]; bonds?: [number, number, number][]; endAttach?: number }
+
+/** Whether a CH(OH) carbon carrying the two branches is a possible stereocenter. */
+function centreOf(...branches: Branch[]): boolean {
+  const doc = new Doc();
+  const centre = doc.edit('d', () => {
+    const c = doc.addAtom(0, 0), o = doc.addAtom(0, -14, 8);
+    doc.addBond(c.id, o.id, 1);
+    branches.forEach((br, side) => {
+      const at = br.atoms.map(([z, over], k) => doc.addAtom((side ? 1 : -1) * (14 + 14 * k), 8 + (k % 2) * 8, z, over).id);
+      const join = doc.addBond(c.id, at[0], 1);
+      if (br.endAttach !== undefined) doc.updateBond(join.id, { endAttach: br.endAttach });
+      for (const [x, y, order] of br.bonds ?? []) doc.addBond(at[x], at[y], order);
+    });
+    return c.id;
+  });
+  return possibleStereocentres(doc, doc.atoms.keys()).has(centre);
+}
+const text = (label: string, over: AtomOver = {}, z = 6): Branch => ({ atoms: [[z, { label, ...over }]] });
+
+// A CH(OH) with two identical groups has no stereocenter, one with two different groups has one
+// (IUPAC Gold Book, "chirality centre"); the groups' structures are those of Clayden, Organic
+// Chemistry, 2nd ed., ch. 2 (organic structures), ch. 8 (acidity, basicity) and ch. 37 (radicals).
+describe('possible stereocenters: an abbreviation read with all its marks', () => {
+  const nicks = { Xba: '[C@H](F)Cl', Xbb: '[C@@H](F)Cl', Xbe: '/C=C/C', Xbz: '/C=C\\C' };
+  beforeAll(() => { addNicknames(nicks); });
+  afterAll(() => { for (const k of Object.keys(nicks)) removeNickname(k); });
+
+  it('tells abbreviations that differ only in R/S or E/Z apart', () => {
+    // (a carbon with an R and an S group alike otherwise is a pseudoasymmetric stereocenter, one
+    // with an E and a Z group a stereocenter: IUPAC 2013 recommendations, P-91.2.1.1 and P-93.5)
+    expect(centreOf(text('Xba'), text('Xbb'))).toBe(true);
+    expect(centreOf(text('Xbe'), text('Xbz'))).toBe(true);
+    expect(centreOf(text('Xba'), text('Xba'))).toBe(false);
+  });
+
+  it('leaves a contracted group of thousands of atoms to its text', () => {
+    const doc = new Doc();
+    const [small, big] = doc.edit('d', () => ['CC', 'C'.repeat(5000)].map((group, k) => {
+      const c = doc.addAtom(0, 40 * k), l = doc.addAtom(14, 40 * k, 6, { label: 'Grp', group });
+      doc.addBond(c.id, l.id, 1);
+      return l.id;
+    }));
+    expect(labelReadAsGroup(doc, small, () => true)?.atoms.length).toBe(2);
+    expect(labelReadAsGroup(doc, big, () => true)).toBe(null);
+  });
+
+  it('tells a cyclopentenyl from a cyclopentyl diradical', () => {
+    const ring = (order: number, over?: AtomOver): Branch => ({
+      atoms: [[6], [6], [6, over], [6, over], [6]], bonds: [[0, 1, 1], [1, 2, 1], [2, 3, order], [3, 4, 1], [4, 0, 1]],
+    });
+    expect(centreOf(ring(2), ring(1, { radical: 'doublet' }))).toBe(true);
+    expect(centreOf(ring(2), ring(2))).toBe(false);
+  });
+
+  it('takes a radical chain end and its CH2 label as alike', () => {
+    const arm = (over?: AtomOver): Branch => ({ atoms: [[6], [6, over]], bonds: [[0, 1, 1]] });
+    expect(centreOf(arm({ radical: 'doublet' }), arm({ label: 'CH2' }))).toBe(false);
+    expect(centreOf(arm({ radical: 'doublet' }), arm())).toBe(true);
+  });
+
+  it('counts a hydrogen drawn out as one of its atom\'s hydrogens', () => {
+    const ethyl: Branch = { atoms: [[6], [6], [1], [1], [1]], bonds: [[0, 1, 1], [0, 2, 1], [1, 3, 1], [1, 4, 1]] };
+    expect(centreOf(text('Et'), ethyl)).toBe(false);
+    expect(centreOf({ atoms: [[6], [6]], bonds: [[0, 1, 1]] }, ethyl)).toBe(false);
+    const methoxy = (d: AtomOver): Branch => ({ atoms: [[8], [6], [1, d], [1, d], [1, d]], bonds: [[0, 1, 1], [1, 2, 1], [1, 3, 1], [1, 4, 1]] });
+    expect(centreOf(text('OCD3', {}, 8), methoxy({ isotope: 2 }))).toBe(false);
+    expect(centreOf(text('OMe', {}, 8), methoxy({ isotope: 2 }))).toBe(true);
+  });
+
+  it('reads an abbreviation whose bond meets a later character of it, which tells no atom', () => {
+    const chain: Branch = { atoms: [[6], [6]], bonds: [[0, 1, 1]] };
+    expect(centreOf({ ...text('Et'), endAttach: 1 }, chain)).toBe(false);
+    // (the N of CH3NH is an atom of its own: joined there, the label is told by its text)
+    const doc = new Doc();
+    const [atN, atC] = doc.edit('d', () => [3, 0].map((endAttach) => {
+      const c = doc.addAtom(0, 40 * endAttach), l = doc.addAtom(14, 40 * endAttach, 6, { label: 'CH3NH' });
+      doc.updateBond(doc.addBond(c.id, l.id, 1).id, { endAttach });
+      return l.id;
+    }));
+    expect(labelReadAsGroup(doc, atN, () => true)).toBe(null);
+    expect(labelReadAsGroup(doc, atC, () => true)).not.toBe(null);
+  });
+
+  it('counts a charged abbreviation\'s hydrogens with its charge', () => {
+    // dimethylammonium, NH+(CH3)2, and methylammonium, NH2+(CH3)
+    expect(centreOf(text('NMe2', { charge: 1 }, 7), { atoms: [[7, { charge: 1 }], [6], [6]], bonds: [[0, 1, 1], [0, 2, 1]] })).toBe(false);
+    expect(centreOf(text('NHMe', { charge: 1 }, 7), { atoms: [[7, { charge: 1 }], [6]], bonds: [[0, 1, 1]] })).toBe(false);
+  });
+
+  it('puts a label\'s own charge on the atom that takes it, once', () => {
+    // a carboxylate, C(=O)O−, and trimethylammonium, N+(CH3)3
+    expect(centreOf(text('CO2', { charge: -1 }), { atoms: [[6], [8], [8, { charge: -1 }]], bonds: [[0, 1, 2], [0, 2, 1]] })).toBe(false);
+    expect(centreOf(text('NMe3+', { charge: 1 }, 7), { atoms: [[7, { charge: 1 }], [6], [6], [6]], bonds: [[0, 1, 1], [0, 2, 1], [0, 3, 1]] })).toBe(false);
+    expect(centreOf(text('NH3+', { charge: 1 }, 7), { atoms: [[7, { charge: 1 }]] })).toBe(false);
+  });
+
+  it('gives a label\'s mass number only to an atom of its element', () => {
+    const methoxy = (over?: AtomOver): Branch => ({ atoms: [[8, over], [6]], bonds: [[0, 1, 1]] });
+    expect(centreOf(text('OMe', { isotope: 2 }, 1), methoxy())).toBe(false);
+    expect(centreOf(text('NH2', { isotope: 2 }, 1), { atoms: [[7]] })).toBe(false);
+    expect(centreOf(text('OMe', { isotope: 18 }, 8), methoxy({ isotope: 18 }))).toBe(false);
+    expect(centreOf(text('OMe', { isotope: 18 }, 8), methoxy())).toBe(true);
+  });
+
+  it('reads a label by the order of the bond it is on', () => {
+    // CH=CH–NH–CH3, an enamine (Clayden, ch. 11): MeNC on a double bond is no isocyanide, whose C
+    // takes a single bond
+    const vinyl = (end: Branch['atoms'], bonds: [number, number, number][] = []): Branch => ({ atoms: [[6], ...end], bonds: [[0, 1, 2], ...bonds] });
+    expect(centreOf(vinyl([[6, { label: 'MeNC' }]]), vinyl([[6], [7], [6]], [[1, 2, 1], [2, 3, 1]]))).toBe(false);
+  });
+});
+
+describe('Contract Label: a label\'s own mass number', () => {
+  it('stays with an atom of its element', () => {
+    // an OMe typed on a deuterium atom is a methoxy group, on an oxygen-18 atom an 18O one
+    const group = (z: number, isotope: number) => {
+      const doc = new Doc();
+      const id = doc.edit('d', () => {
+        const c = doc.addAtom(0, 0), l = doc.addAtom(14, 0, z, { label: 'OMe', isotope });
+        doc.addBond(c.id, l.id, 1);
+        return l.id;
+      });
+      return JSON.stringify(selectedGroup(doc, [id]));
+    };
+    expect(group(1, 2)).toMatch(/OC/);
+    expect(group(1, 2)).not.toContain('[2');
+    expect(group(8, 18)).toContain('[18O');
+  });
+});
+
+describe('Structure from Picture: a stereo mark the SMILES reader could not keep', () => {
+  it('is reported as a wedge that could not be checked', () => {
+    // a ring number opened at the centre and never closed (OpenSMILES 3.4: ring numbers come in pairs)
+    const g: ReadGraph = {
+      smiles: 'C[C@H]1(Cl)Br', symbols: ['C', '[C@H]', 'Cl', 'Br'],
+      coords: [[0, -1], [0, 0], [-1, 1], [1, 1]],
+      edges: [[0, 6, 0, 0], [5, 0, 1, 1], [0, 1, 0, 0], [0, 1, 0, 0]],
+      atomScores: [1, 1, 1, 1], confidence: 1,
+    };
+    expect(readPlaced(g).problems.join(' ')).toMatch(/could not be checked/);
+    // (no mark written there: nothing to check against)
+    expect(readPlaced({ ...g, smiles: 'C[CH]1(Cl)Br' }).problems.join(' ')).not.toMatch(/could not be checked/);
   });
 });
