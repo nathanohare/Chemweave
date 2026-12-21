@@ -562,6 +562,14 @@ export class NmrPanel {
     return this.net;
   }
 
+  /** Predicts again for each section whose prediction is on screen: the open ones, and the Spectrum window's, its section open or not. */
+  private fillShown(panel: HTMLElement): void {
+    for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open || this.inWindow(Number(el.dataset.item))) void this.fill(Number(el.dataset.item), el, this.seq);
+  }
+
+  /** Whether structure i is the one the Spectrum window, now open, shows. */
+  private inWindow(i: number): boolean { return !!this.win?.visible && this.winItem === i; }
+
   /** Adds an NMR section to each structure's block in the panel (after the panel is rebuilt). */
   attach(panel: HTMLElement, items: (Item | null)[]): void {
     this.items = items;
@@ -572,6 +580,11 @@ export class NmrPanel {
     this.hot = [];
     this.hovered = { i: -1, row: null, from: 'list' };
     const seq = ++this.seq;
+    // (fewer structures than before: the window shows the first of them)
+    if (this.win?.visible && !items[this.winItem]) {
+      const first = items.findIndex((x) => x);
+      if (first >= 0) { this.stopCheckWait(); this.win.forget(); this.winItem = first; }
+    }
     const frags = [...panel.querySelectorAll<HTMLElement>(':scope > .frag')];
     if (this.host.unavailable) {
       const note = this.host.unavailable;
@@ -613,7 +626,7 @@ export class NmrPanel {
       d.querySelector('select')!.addEventListener('change', (e) => {
         this.solvent = (e.target as HTMLSelectElement).value;
         for (const s of panel.querySelectorAll<HTMLSelectElement>('.nmr-solvent')) s.value = this.solvent;
-        for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open) void this.fill(Number(el.dataset.item), el, this.seq);
+        this.fillShown(panel);
       });
       for (const b of d.querySelectorAll<HTMLButtonElement>('.nmr-nuc button')) b.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
@@ -686,7 +699,9 @@ export class NmrPanel {
         if (!t.closest('.nmr-popout')) return;
         this.popOut(i, document.querySelector('#analysis-section')?.getBoundingClientRect() ?? null);
       });
-      if (d.open) void this.fill(i, d, seq);
+      // (a structure shown in the Spectrum window is predicted again even with its section closed, as every edit makes the
+      // sections again, closed by default: the window goes on showing it; with the window closed nothing is worked out)
+      if (d.open || this.inWindow(i)) void this.fill(i, d, seq);
     });
     if (this.marks) this.host.redraw();
   }
@@ -1061,7 +1076,7 @@ export class NmrPanel {
   settingsChanged(panel: HTMLElement | null): void {
     if (panel) {
       for (const sel of panel.querySelectorAll<HTMLSelectElement>('.nmr-solvent')) sel.value = this.solvent;
-      for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open) void this.fill(Number(el.dataset.item), el, this.seq);
+      this.fillShown(panel);
     }
     this.win?.refresh();
   }
