@@ -350,15 +350,16 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       idBox.classList.add('si-imp-id');
       row(f, 'ID', idBox);
       row(f, 'Name', lineBox(c.name, (v) => { c.name = v.trim(); title(); }, 'Name'));
-      if (c.structure || c.picture_pdf) {
+      if (c.structure || c.picture_pdf || c.structure_picture) {
         const pic = el('div', 'si-imp-thumb', '…');
         const note = el('span', 'muted', c.structure_note || 'found');
         if (c.structure) {
           const svg = host.pictureOf(c.structure);
           if (svg) pic.innerHTML = svg; else pic.textContent = '(can’t be drawn)';
           void host.analyze(c.structure).then((a) => { if (a?.formula) note.textContent = `${a.formula}, ${note.textContent}`; });
-        } else void drawPicture(pic, c.picture_pdf!, c.picture_ext || '.pdf', urls);
-        if (c.structure_picture) note.textContent += ' (with ChemDraw’s picture)';
+        } else if (c.picture_pdf) void drawPicture(pic, c.picture_pdf, c.picture_ext || '.pdf', urls);
+        else { void drawPicture(pic, c.structure_picture!, '.emf', urls); note.textContent = 'only its picture'; }
+        if (c.structure && c.structure_picture) note.textContent += ' (with ChemDraw’s picture)';
         const side = el('span', 'si-imp-side');
         side.append(note, check('Import this structure', c.use_structure, (on) => { c.use_structure = on; }));
         row(f, 'Structure', pair(pic, side));

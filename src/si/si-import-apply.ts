@@ -175,8 +175,8 @@ async function write(project: SiProject, plan: ImportPlan, sourceName: string, o
     const placed = new Set<unknown>(dataSections.flatMap(([, imp]) => [...imp.compounds, ...imp.gps]));
     const looseC = compounds.filter((c) => !placed.has(c));
     const looseG = gps.filter((g) => !placed.has(g));
-    if (looseC.length || looseG.length || !dataSections.length) {
-      // (no outline, or compounds outside it: one Data section, as before)
+    if (looseC.length || looseG.length) {
+      // (no outline, or compounds outside it: one Data section, as before; none for an import with no compound or procedure ticked)
       const section = await project.addSection('data', opts.sectionName || plan.section_name || 'Synthesis and Characterization', beforeSpectra(project));
       result.sections.push(section.id);
       dataSections.push([section, { compounds: looseC, gps: looseG }]);
@@ -494,6 +494,9 @@ function procedureText(c: ImportedCompound, linked: boolean): string {
   return (c.gp_sentence.trim() + (c.procedure ? ' ' + c.procedure : '')).trim();
 }
 
+/** A general procedure's placeholders for this compound, their citation numbers linked as in its sentence. */
+const citedValues = (c: ImportedCompound, citer: Citer): Json => Object.fromEntries(Object.entries(c.gp_values).map(([k, v]) => [k, citer.cite(v)]));
+
 function valuesFor(c: ImportedCompound, citer: Citer): Json {
   const values: Json = structuredClone(c.values) as Json;
   for (const k of Object.keys(values)) if (!ALL_FIELDS.has(k)) delete values[k];
@@ -517,6 +520,12 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
     // From a PDF: only the drawing, as the structure's picture (its formula, for the HRMS, is the typed one).
     await setStructureImage(project, comp, c.picture_pdf, c.picture_ext || '.pdf', null, '', 'user');
     return true;
+  }
+  if (c.structure_picture && c.use_structure && !c.structure) {
+    // (a drawing with an element list: only its picture, the import's warnings say why)
+    const picture = opts.pictureFor ? await opts.pictureFor(c.structure_picture).catch(() => null) : null;
+    if (picture) await setStructureImage(project, comp, picture[0], picture[1], picture[2], picture[3], 'chemdraw');
+    return !!picture;
   }
   if (!(c.structure && c.use_structure)) return false;
   if (pastedMolfileQueries(c.structure).refused) {
@@ -578,7 +587,7 @@ async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCom
   const v = valuesOf(comp);
   Object.assign(v, values);
   if (c.name) v.name = { text: c.name };
-  if (linked) v.procedure = { gp: gpIds.get(c.gp_key)!, values: { ...c.gp_values } };
+  if (linked) v.procedure = { gp: gpIds.get(c.gp_key)!, values: citedValues(c, citer) };
   const keys: string[] = FIELD_ORDER.filter((k) => k in values || k === 'procedure');
   if (mode === PRINT_AS_IMPORTED) keys.push('si_text');
   await project.addFields(comp, keys.map((k) => ({ key: k })));
@@ -629,7 +638,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     if (c.procedure || c.gp_sentence) kept.push(proc.label);
   } else {
     const linked = !!(c.gp_key && gpIds.has(c.gp_key));
-    if (linked) v.procedure = { gp: gpIds.get(c.gp_key)!, values: { ...c.gp_values } };
+    if (linked) v.procedure = { gp: gpIds.get(c.gp_key)!, values: citedValues(c, citer) };
     await project.writeCompoundText(comp, 'procedure', citer.cite(procedureText(c, linked)));
     added.push('procedure');
   }
@@ -638,7 +647,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     added.push('si_text');
   }
   await project.addFields(comp, FIELD_ORDER.filter((k) => added.includes(k)).map((k): FieldEntry => ({ key: k })));
-  if ((c.structure || c.picture_pdf) && c.use_structure) {
+  if ((c.structure || c.picture_pdf || c.structure_picture) && c.use_structure) {
     const image = isObj(v.structure) && String(v.structure.image_override ?? '');
     if (project.hasStructure(comp) || image) kept.push(ALL_FIELDS.get('structure')!.label);
     else await setStructure(project, comp, c, opts, notes);

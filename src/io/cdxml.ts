@@ -190,16 +190,19 @@ export const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && 
  * CDXML element was begun, or nothing reads.
  */
 export function readableStart(text: string, reads?: (candidate: string) => boolean): string | null {
-  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/iy;
   // what XML can't hold (a stretch of NULs from a bad copy), or a "<" that begins no tag
   const bad = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   const open: string[] = [];
   /** Where each whole tag ends, and what is open there. */
   const steps: { end: number; open: string[] }[] = [];
   let from = 0;
-  for (let m = tokens.exec(text); m; m = tokens.exec(text)) {
-    const gap = text.slice(from, m.index);
-    if (bad.test(gap) || gap.includes('<') || bad.test(m[0])) break;
+  // (each token looked for only at the next "<", which must begin one: looked for further on, every
+  // unclosed "<!--" went over the rest of the text, and a crafted file froze the app)
+  for (let lt = text.indexOf('<'); lt >= 0; lt = text.indexOf('<', from)) {
+    tokens.lastIndex = lt;
+    const m = tokens.exec(text);
+    if (!m || bad.test(text.slice(from, lt)) || bad.test(m[0])) break;
     from = tokens.lastIndex;
     const [, closing, name, rest] = m;
     if (name) {
@@ -211,7 +214,8 @@ export function readableStart(text: string, reads?: (candidate: string) => boole
   }
   const at = (i: number): string => text.slice(0, steps[i].end) + [...steps[i].open].reverse().map((n) => `</${n}>`).join('');
   // the first CDXML tag
-  const lo0 = steps.findIndex((x) => text.slice(0, x.end).includes('<CDXML'));
+  const first = text.indexOf('<CDXML');
+  const lo0 = first < 0 ? -1 : steps.findIndex((x) => x.end >= first + 6);
   if (lo0 < 0) return null;
   if (!reads) return at(steps.length - 1);
   // what reads is a start of what reads (a shorter start of a start that reads still reads): look for the longest by halving
