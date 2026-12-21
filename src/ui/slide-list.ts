@@ -581,7 +581,7 @@ export class SlideList {
     const page = deck.page(i);
     const doc = deck.docOf(i);
     const { size: _size, master, ...rest } = page;
-    return [identity(doc), doc.version, identity(master), deck.size.w, deck.size.h, this.wOf(i), this.keyW(), window.devicePixelRatio || 1, JSON.stringify(rest, shortLong), deck.slides[i].layout].join('|');
+    return [identity(doc), doc.version, doc.stereo?.version ?? 0, identity(master), deck.size.w, deck.size.h, this.wOf(i), this.keyW(), window.devicePixelRatio || 1, JSON.stringify(rest, shortLong), deck.slides[i].layout].join('|');
   }
 
   private paint(i: number, force = false): void {

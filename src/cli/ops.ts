@@ -31,7 +31,7 @@ import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
-import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
+import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
@@ -710,6 +710,7 @@ function withoutFigureAtoms(d: Drawing): Drawing {
 async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o: WriteOptions): Promise<Written> {
   installDom();
   const doc = d.doc;
+  if (!CHEMISTRY_ONLY.has(format)) await labelsReady(doc);
   const v3000 = !!o.v3000;
   const chem = (w: { text: string; unknown: string[]; notes?: string[] }): Written => ({ data: w.text, notes: [...unknownNote(w.unknown), ...(w.notes ?? [])] });
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)

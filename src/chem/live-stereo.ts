@@ -11,6 +11,15 @@ export interface StereoJob { molblock: string; skip: number[]; generic: [number,
 /** Works out labels for some molfiles (the chemistry worker, or RDKit directly in tests). */
 export type StereoRunner = (jobs: StereoJob[]) => Promise<StereoTags[]>;
 
+/** What the engine is asked for one structure of `doc`, or null when it can have no R/S or E/Z; `map` gives the atom behind each atom of the molfile, `key` is the same for the same question. */
+export function stereoJobOf(doc: Doc, frag: Set<number>): { map: number[]; key: string; job: StereoJob } | null {
+  // (a ring drawn as a chair or boat shows its stereo by its shape, with no wedge)
+  if (!mayHaveStereo(doc, frag) && !flatStandIn(doc, frag)) return null;
+  const ex = toMolfile(doc, frag, '', { stereo: true });
+  const key = ex.molblock + '|' + ex.inLabel.join(',') + '|' + ex.generic.map(([i, l]) => i + ':' + l).join(',');
+  return { map: ex.map, key, job: { molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic } };
+}
+
 /** Structures sent to the chemistry engine at a time, so edits in between are picked up quickly. */
 const BATCH = 150;
 const CACHE_MAX = 20000;
@@ -69,6 +78,9 @@ export class LiveStereo implements StereoInfo {
   /** All atoms with an R/S label, and all bonds with an E/Z label. */
   atomEntries(): IterableIterator<[number, string]> { return this.atomLabels.entries(); }
   bondEntries(): [number, string][] { return [...this.bondLabels].map(([id, l]) => [id, l.label]); }
+
+  /** Whether something changed since the labels were worked out. */
+  get behind(): boolean { return !!this.running || this.watch.all || this.watch.ids.size > 0; }
 
   /** Bring the labels up to date with the drawing; resolves when they are. */
   update(): Promise<void> {
@@ -132,13 +144,11 @@ export class LiveStereo implements StereoInfo {
 
     const pending: { frag: Set<number>; map: number[]; key: string; job: StereoJob }[] = [];
     for (const frag of frags) {
-      // (a ring drawn as a chair or boat shows its stereo by its shape, with no wedge)
-      if (!mayHaveStereo(doc, frag) && !flatStandIn(doc, frag)) { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }, changedAtoms, changedBonds); continue; }
-      const ex = toMolfile(doc, frag, '', { stereo: true });
-      const key = ex.molblock + '|' + ex.inLabel.join(',') + '|' + ex.generic.map(([i, l]) => i + ':' + l).join(',');
-      const hit = this.cache.get(key);
-      if (hit) this.apply(frag, ex.map, hit, changedAtoms, changedBonds);
-      else pending.push({ frag, map: ex.map, key, job: { molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic } });
+      const ask = stereoJobOf(doc, frag);
+      if (!ask) { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }, changedAtoms, changedBonds); continue; }
+      const hit = this.cache.get(ask.key);
+      if (hit) this.apply(frag, ask.map, hit, changedAtoms, changedBonds);
+      else pending.push({ frag, ...ask });
     }
     this.report(changedAtoms, changedBonds);
 

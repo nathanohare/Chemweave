@@ -7,6 +7,7 @@ import { OUT_FORMATS, formatOfName, isOutFormat, readDrawings, unreadNote, type 
 import { picturePng, checkColor, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
+import { labelsReady } from './engine';
 
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 
@@ -57,6 +58,7 @@ export function previewBackground(p: Picture): string {
  */
 export async function view(d: Drawing, strict = false): Promise<Content[]> {
   try {
+    await labelsReady(d.doc);
     const p = recordPicture(d.doc, 4, undefined, cliMeasure);
     if (!p) return [];
     const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1, 1);

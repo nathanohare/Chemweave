@@ -463,15 +463,19 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** Changes whenever a label does. */
   readonly version?: number;
+  /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
+  readonly settled?: boolean;
 }
 
 /**
  * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
  * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
- * live, and are swapped for another tab's when one comes to the front). Null for null.
+ * live, and are swapped for another tab's when one comes to the front). Null for null, and while
+ * the labels are still being worked out: the copy then has its own worked out.
  */
 export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
-  if (!info) return null;
+  // (nothing asked of the engine for it: nothing to keep)
+  if (!info || info.settled === false || (info.settled && !info.version)) return null;
   type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
   const keep = (kind: 'a' | 'b', id: number): Kept => ({
     label: kind === 'a' ? info.atom(id) : info.bond(id),
@@ -2071,8 +2075,15 @@ export class Doc {
    * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts).
    */
   kept: { xml: string; refs: Record<string, string> }[] = [];
-  /** Live R/S and E/Z labels from the chemistry engine (not saved, not undone). */
-  stereo: StereoInfo | null = null;
+  /**
+   * R/S and E/Z labels from the chemistry engine (not saved, not undone): the window's drawing has
+   * live ones, a copy the ones it was made with, and any other drawing (a slide not showing, a
+   * document's figure, a cell's structure) those `offScreenStereo` gives, set where there is an engine.
+   */
+  get stereo(): StereoInfo | null { return this.ownStereo ?? Doc.offScreenStereo?.(this) ?? null; }
+  set stereo(info: StereoInfo | null) { this.ownStereo = info; }
+  private ownStereo: StereoInfo | null = null;
+  static offScreenStereo: ((doc: Doc) => StereoInfo) | null = null;
   /** Formatting of placeholder text by kind (from a slide master); null outside slides. */
   textStyles: Partial<Record<Placeholder, TextBase>> | null = null;
   /** Called each time an undoable change is recorded (a slide deck keeps one history across its slides). */

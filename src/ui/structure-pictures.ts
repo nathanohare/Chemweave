@@ -20,7 +20,7 @@ const RECENT = 400;
 const STEP = 1.25;
 
 export class StructurePictures {
-  private recorded = new Map<number, { doc: Doc; pic: Picture | null }>();
+  private recorded = new Map<number, { doc: Doc; pic: Picture | null; labels: number }>();
   private bitmaps = new Map<string, { canvas: HTMLCanvasElement; used: number }>();
 
   constructor(private style: () => DocStyle) {}
@@ -37,9 +37,11 @@ export class StructurePictures {
   private record(s: Structure): { doc: Doc; pic: Picture | null } {
     this.fresh();
     let r = this.recorded.get(s.id);
-    if (!r) {
+    // (made again once more of its R/S and E/Z labels are known: chem/off-screen-stereo.ts)
+    if (!r || r.labels !== (r.doc.stereo?.version ?? 0)) {
       const doc = structureDoc(s.contents, this.style());
-      r = { doc, pic: recordPicture(doc, 1.5) };
+      const labels = doc.stereo?.version ?? 0;
+      r = { doc, pic: recordPicture(doc, 1.5), labels };
       this.recorded.set(s.id, r);
       if (this.recorded.size > KEEP * 4) this.recorded.delete(this.recorded.keys().next().value as number);
     }
@@ -61,7 +63,7 @@ export class StructurePictures {
   bitmap(s: Structure, scale: number, make: boolean): HTMLCanvasElement | null {
     this.fresh();
     const step = Math.pow(STEP, Math.ceil(Math.log(Math.max(0.05, scale)) / Math.log(STEP)));
-    const key = `${s.id}@${step.toFixed(3)}`;
+    const key = `${s.id}@${step.toFixed(3)}@${this.recorded.get(s.id)?.doc.stereo?.version ?? 0}`;
     const got = this.bitmaps.get(key);
     if (got) {
       // used again: to the end of the queue

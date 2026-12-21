@@ -43,6 +43,7 @@ import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
+import { stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
@@ -654,6 +655,7 @@ export async function embeddedPicture(doc: Doc, cdxml: string): Promise<Uint8Arr
   // (a picture with effects, a mask or a removed background among them, is drawn from a decoded copy, and is the whole
   // original until its image has decoded: wait for it, as drawingSvgToShare does, so the picture Word shows is the one on screen)
   await fxDrawingReady(doc);
+  await stereoReady([doc]);
   const pic = recordPicture(doc);
   if (!pic) return new Uint8Array();
   const emf = await pictureEmfWithPictures(pic);
@@ -725,7 +727,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const part = extractDrawing(doc, sel);
   // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
   // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
-  if (nativeClipboard) await fxDrawingReady(part);
+  if (nativeClipboard) { await fxDrawingReady(part); await stereoReady([part]); }
   const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic) { taken(false, true); return NOTHING_TO_COPY; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
@@ -930,6 +932,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   // shows them too; only pictures with effects are drawn from a decoded copy, a plain crop is cut from the data itself)
   const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
   if (withFx.length) await fxPicturesReady(withFx);
+  await stereoReady([part]);
   // (all from the drawing as it was taken out, not as it is after the wait: what was checked is what goes)
   if (!holdsCroppedPicture(part)) { const svg = partSvg(part, margin); return svg ? { svg, cropped: false, missed: 0 } : null; }
   // (one whose effects picture still isn't there, its image not decoded in time or not decodable,

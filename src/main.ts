@@ -286,6 +286,7 @@ import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
+import { STEREO_LEFT_OUT, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, isTypingField } from './editor/field-keys';
@@ -532,6 +533,8 @@ renderer.checks = checks;
 // R/S and E/Z for every structure, worked out in the background after each change
 const live = new LiveStereo(doc, (jobs) => chem.stereo(jobs));
 doc.stereo = live;
+// and, when they are drawn, for the slides not showing, figures in documents and structures in sheets
+setStereoEngine((jobs) => chem.stereo(jobs));
 live.onChange = (atoms, bonds) => {
   checks.recheck(atoms);
   checks.recheck(bonds.flatMap((id) => { const b = doc.bonds.get(id); return b ? [b.a1] : []; }));
@@ -9909,6 +9912,19 @@ onImageReady(() => {
   }, 60);
 });
 
+// and what was painted before its R/S and E/Z labels were known
+let labelsTimer = 0;
+onStereoWorkedOut(() => {
+  // (at once: a document being saved or printed is laid out next, with its figures at their size)
+  if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
+  if (labelsTimer) return;
+  labelsTimer = window.setTimeout(() => {
+    labelsTimer = 0;
+    slideList.refreshAll();
+    if (ws.active.mode === 'sheet') sheetMode?.view.refresh();
+  }, 60);
+});
+
 // ---------------------------------------------------------------- slide master and the slide show
 
 // ---------------------------------------------------------------- File > Drawing Style
@@ -10394,7 +10410,8 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   refreshZooms(d);
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
-  void loadShows().then((s) => (notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts)), (err: unknown) => {
+  // (briefly for the R/S and E/Z labels too: a slide's pictures are kept as they were first drawn)
+  void Promise.all([loadShows(), drawnLabelsReady(ws.active, undefined, 1500)]).then(([s]) => (notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts)), (err: unknown) => {
     editor.paused = editorPausedAfterShow({ view: slideViewNow(), mode: ws.active.mode, drawing: !!cellEdit || splitDrawing });
     void showError(`The slide show could not be loaded: ${String(err)}`);
   });
@@ -10748,6 +10765,10 @@ function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
   return out;
 }
 
+/** Wait for the R/S and E/Z labels of what is about to be exported, printed or shown (`slides`: these only, a canvas slide's as its pages have them). */
+const drawnLabelsReady = (tab: Tab, slides?: number[], ms?: number): Promise<boolean> =>
+  (tab.deck ? stereoReady((slides ?? tab.deck.slides.map((_s, i) => i)).flatMap((i) => slidePages(tab.deck!, i).map((p) => p.doc)), ms) : ws.labelsReady(tab));
+
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
@@ -10757,6 +10778,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
+  const labels = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : undefined);
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (focusTab() !== tab) return;
   let pages: PdfPage[];
@@ -10808,7 +10830,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out` : ''}`, missed ? 8000 : undefined);
+  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out` : ''}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, missed || !labels ? 8000 : undefined);
 }
 
 // ---------------------------------------------------------------- printing
@@ -10831,10 +10853,9 @@ async function printNow(): Promise<void> {
   if (ws.active.mode === 'sheet') await loadSheetMode();
   // (a canvas live beside another tab in split screen, once clicked, is the one printed: focusTab)
   const tab = focusTab();
-  if (!sheetActive()) {
-    await fxPicturesReady(tabPictures(tab));
-    if (focusTab() !== tab) return;
-  }
+  if (!sheetActive()) await fxPicturesReady(tabPictures(tab));
+  await drawnLabelsReady(tab);
+  if (focusTab() !== tab) return;
   const src = printSource(tab);
   if (!src) return;
   openPrintScreen(src, {
@@ -11075,6 +11096,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
+  const labels = await drawnLabelsReady(tab, deck ? [deck.index] : undefined);
   if (focusTab() !== tab) return;
   // (what the Save As window below may let change: another tab can come to the front while it is open, and the
   // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the
@@ -11188,7 +11210,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${note}`);
+  flash(`Saved ${target.name}${note}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, labels ? undefined : 8000);
 }
 
 /** A picture's pixels for a PDF: JPEGs go in as they are; others are read through the browser. */
@@ -12007,6 +12029,7 @@ function loadSiMode(): Promise<SiMode> {
           if (got?.missed) flash(missedPicturesNote(got.missed), 8000);
           return files(got?.svg ?? null);
         });
+        if (drawing.stereo?.settled === false) return stereoReady([drawing]).then(() => files(drawingSvg(drawing, null)));
         return files(drawingSvg(drawing, null));
       },
       drawingSvgNow: (d, style) => drawingSvg(d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow()), null),
@@ -22444,6 +22467,7 @@ chem.onReady = () => {
   updatePanels();
   // (R/S and E/Z labels the engine failed on before it restarted are worked out again)
   void live.retry();
+  retryStereo();
   updateStereo();
   scheduleAnalysis(true);
   void refreshDescriptors();
