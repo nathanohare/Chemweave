@@ -99,6 +99,8 @@ export const ODT_CAPTION_NOTE = 'Pictures, notes and other objects in table titl
 
 /** The page number formats a field can have (style:num-format), as the document holds them. */
 const PAGE_FORMATS = new Map<string, PageNumFormat>([['1', 'decimal'], ['i', 'lowerRoman'], ['I', 'upperRoman'], ['a', 'lowerLetter'], ['A', 'upperLetter']]);
+/** After z: aa, bb, as numbers are shown here (without it OpenDocument counts on aa, ab). */
+const LETTER_SYNC = ' style:num-letter-sync="true"';
 const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman: 'i', upperRoman: 'I', lowerLetter: 'a', upperLetter: 'A' };
 
 /** The paragraph styles this program saves a table's title and notes in; paragraphs in them next to a table are its title and notes. */
@@ -1539,7 +1541,7 @@ class OdtWriter {
         const name = this.textStyle(r);
         // (in the document's page number format, when it isn't 1, 2, 3: style:num-format, as the cached number is shown)
         const fmt = this.t.numFormat && this.t.numFormat !== 'decimal' ? this.t.numFormat : null;
-        const numFmt = fmt ? ` style:num-format="${NUM_FORMAT_OF[fmt]}"` : '';
+        const numFmt = fmt ? ` style:num-format="${NUM_FORMAT_OF[fmt]}"${/a/i.test(NUM_FORMAT_OF[fmt]) ? LETTER_SYNC : ''}` : '';
         const text = fmt && /^\d+$/.test(shown) ? formatNumber(Number(shown), fmt) : shown;
         const tag = o.code === 'page' ? 'page-number' : 'page-count';
         const field = `<text:${tag}${o.code === 'page' ? ' text:select-page="current"' : ''}${numFmt}>${esc(text)}</text:${tag}>`;
@@ -1900,7 +1902,7 @@ class OdtWriter {
     st += '<style:style style:name="Footnote" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"><style:text-properties fo:font-size="10pt"/></style:style>';
     st += '<style:style style:name="Endnote" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"><style:text-properties fo:font-size="10pt"/></style:style>';
     const bullets = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${['•', '◦', '▪'][i % 3]}"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${pt(18 * (i + 1))}" fo:text-indent="-18pt" fo:margin-left="${pt(18 * (i + 1))}"/></style:list-level-properties></text:list-level-style-bullet>`).join('');
-    const numbers = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-number text:level="${i + 1}" style:num-suffix="." style:num-format="${['1', 'a', 'i'][i % 3]}"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${pt(18 * (i + 1))}" fo:text-indent="-18pt" fo:margin-left="${pt(18 * (i + 1))}"/></style:list-level-properties></text:list-level-style-number>`).join('');
+    const numbers = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-number text:level="${i + 1}" style:num-suffix="." style:num-format="${['1', 'a', 'i'][i % 3]}"${i % 3 === 1 ? LETTER_SYNC : ''}><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${pt(18 * (i + 1))}" fo:text-indent="-18pt" fo:margin-left="${pt(18 * (i + 1))}"/></style:list-level-properties></text:list-level-style-number>`).join('');
     st += `<text:list-style style:name="Bullets">${bullets}</text:list-style><text:list-style style:name="Numbering">${numbers}</text:list-style>`;
     const pg = t.page;
     const layout = `<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(pg.w)}" fo:page-height="${pt(pg.h)}" style:print-orientation="${pg.w > pg.h ? 'landscape' : 'portrait'}" fo:margin-top="${pt(pg.top)}" fo:margin-bottom="${pt(pg.bottom)}" fo:margin-left="${pt(pg.left)}" fo:margin-right="${pt(pg.right)}"/></style:page-layout>`;

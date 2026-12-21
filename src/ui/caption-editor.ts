@@ -13,7 +13,7 @@ import { drawLayout } from '../text/draw';
 import { layoutText, selectionRects, type Measure } from '../text/layout';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
 import { fitParas, numberedAsShown, paraCount } from '../text/paragraphs';
-import { afterTyping, finishWord, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
+import { afterTyping, finishTyped, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
 import { findIssues, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { linkAtPoint } from '../links';
@@ -607,7 +607,7 @@ export class CaptionEditor {
   finish(): void {
     if (this.closed) return;
     // the last word gets its chemistry formatting (CH2Cl2 typed in a table cell, then Tab)
-    finishWord(this.ed);
+    finishTyped(this.ed);
     this.closed = true;
     if (CaptionEditor.typingHere === this) { CaptionEditor.typingHere = null; CaptionEditor.onHint?.(null); }
     this.closeMenu();

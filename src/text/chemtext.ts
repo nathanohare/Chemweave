@@ -362,6 +362,8 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     const digits = formulaDigits(upto, end, leave);
     const before = new Set(formulaMatches(upto.slice(0, wordStart), leave).map((m) => m.start));
     for (const m of formulaMatches(upto, leave)) {
+      // (a core and its shell are one word, Fe3O4@SiO2: the core goes with it, but not the name in an e-mail address)
+      if (m.start >= wordStart && upto[m.end] === '@' && !/^\S*\.\p{L}/u.test(text.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
       if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
     }
     for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });

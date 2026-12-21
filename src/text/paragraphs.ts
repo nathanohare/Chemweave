@@ -140,18 +140,39 @@ export function parasBetween(text: string, start: number, end: number): [number,
 }
 
 /**
+ * The style of the paragraph left when the ones before it, from the start of `first`, are deleted
+ * whole: its own. Only where the text is stays from the first (a section, page or column break
+ * before it, starting below the figures beside it, the number its list starts at), and it carries
+ * on the paragraph or list item above only if the first did too.
+ */
+export function paraAfterDeleted(first: ParaStyle, left: ParaStyle): ParaStyle {
+  const p: ParaStyle = { ...left, section: left.section ?? first.section, pageBreak: left.pageBreak || first.pageBreak, colBreak: left.colBreak || first.colBreak, clear: left.clear || first.clear, soft: left.soft && first.soft, cont: left.cont && first.cont };
+  if (first.list === 'number' && left.list === 'number' && (first.level ?? 0) === (left.level ?? 0)) {
+    p.startAt = left.startAt ?? first.startAt;
+    p.restart = left.restart || first.restart;
+  }
+  return cleanPara(p);
+}
+
+/**
  * The paragraph styles after the text between `start` and `end` is replaced by `inserted`.
- * Paragraphs joined by the change keep the style of the first one; new paragraphs (each line
- * break typed or pasted) carry on the style of the one they were split from, as Enter does in
- * a list, unless `insertedParas` gives styles of their own (text pasted with its formatting).
+ * Paragraphs joined by the change keep the style of the first one (one left whole, when those
+ * before it are deleted, keeps its own); new paragraphs (each line break typed or pasted) carry
+ * on the style of the one they were split from, as Enter does in a list, unless `insertedParas`
+ * gives styles of their own (text pasted with its formatting).
  */
 export function editParas(paras: ParaStyle[], text: string, start: number, end: number, inserted: string, insertedParas?: ParaStyle[]): ParaStyle[] {
   const all = fitParas(paras, paraCount(text));
   const a = paraAt(text, start), b = paraAt(text, end);
   const breaks = paraCount(inserted) - 1;
+  // (the change starts at a paragraph's start; it ends at a later one's, whose text is all left)
+  const atStart = start === 0 || text[start - 1] === '\n', restWhole = b > a && text[end - 1] === '\n';
+  if (atStart && restWhole && !inserted) return [...all.slice(0, a), paraAfterDeleted(all[a], all[b]), ...all.slice(b + 1)];
+  // text put in that ends in a line break: what comes after it starts a paragraph of its own
+  const endsLine = inserted.endsWith('\n'), apart = endsLine && restWhole;
   let base = all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
-  if (b > a && (all[b]?.marks || all[b]?.xe || all[b]?.ta)) base = cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(all[b].marks ?? [])])], xe: [...(base.xe ?? []), ...(all[b].xe ?? [])], ta: [...(base.ta ?? []), ...(all[b].ta ?? [])] });
+  if (b > a && !apart && (all[b]?.marks || all[b]?.xe || all[b]?.ta)) base = cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(all[b].marks ?? [])])], xe: [...(base.xe ?? []), ...(all[b].xe ?? [])], ta: [...(base.ta ?? []), ...(all[b].ta ?? [])] });
   const carry = (): ParaStyle => {
     const p = { ...base };
     delete p.cont;
@@ -172,12 +193,22 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   };
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
+  if (apart) mid[breaks] = all[b];
+  else if (endsLine && insertedParas) {
+    // (copied text that ends in a line break brings the style of what followed it there, which is
+    // not pasted: the paragraph pasted into keeps its own, and the number its list starts at when
+    // the paragraphs went in front of it and are no items of that list)
+    const own = carry();
+    delete own.soft;
+    if (atStart && insertedParas[breaks - 1]?.list !== 'number') { own.startAt = base.startAt; own.restart = base.restart; }
+    mid[breaks] = cleanPara(own);
+  }
   // pasted paragraphs replace the style of the one pasted into when they start it
   // (but what carry() leaves with the first part of a split paragraph is where the paragraph is,
   // not how it looks: a section break, a page or column break before it, starting below the
   // figures beside it, its bookmarks, index entries and marked citations; they stay, so pasting at
   // a section's first paragraph keeps the section, and the pasted paragraph's own are added)
-  if (insertedParas?.[0] && breaks > 0 && start === paraRange(text, a).start) {
+  if (insertedParas?.[0] && breaks > 0 && atStart) {
     const got = insertedParas[0];
     const keep: Partial<ParaStyle> = {};
     if (base.section) keep.section = base.section;
@@ -278,7 +309,10 @@ const roman = (n: number): string => {
   for (const [v, r] of parts) while (n >= v) { s += r; n -= v; } // bounded: formatNumber passes n ≤ 3,999
   return s;
 };
-const letters = (n: number): string => {
+/** a to z, then aa, bb, cc (Word's way, as noteLabel numbers notes and pages); in digits where the letter would repeat more than 100 times. */
+const letters = (n: number): string => (n > 26 * 100 ? String(n) : n < 1 ? '' : String.fromCharCode(97 + ((n - 1) % 26)).repeat(Math.floor((n - 1) / 26) + 1));
+/** a to z, then aa, ab, ac: counting in letters. */
+const countedLetters = (n: number): string => {
   let s = '';
   while (n > 0) { n--; s = String.fromCharCode(97 + (n % 26)) + s; n = Math.floor(n / 26); }
   return s;
@@ -325,7 +359,9 @@ export function autoNumLabel(type: string, n: number): string | null {
   const m = /^(arabic|alphaLc|alphaUc|romanLc|romanUc)(Period|ParenR|ParenBoth|Plain)$/.exec(type);
   if (!m) return null;
   const fmt: Record<string, NumFormat> = { arabic: 'decimal', alphaLc: 'lowerLetter', alphaUc: 'upperLetter', romanLc: 'lowerRoman', romanUc: 'upperRoman' };
-  const v = formatNumber(Math.max(1, n), fmt[m[1]]);
+  // (letters counted on after z, aa then ab, as before: not checked in PowerPoint)
+  const k = Math.max(1, n), counted = m[1].startsWith('alpha') && k > 26 && k <= 1e9 ? countedLetters(k) : null;
+  const v = counted === null ? formatNumber(k, fmt[m[1]]) : m[1] === 'alphaUc' ? counted.toUpperCase() : counted;
   return m[2] === 'Period' ? `${v}.` : m[2] === 'ParenR' ? `${v})` : m[2] === 'ParenBoth' ? `(${v})` : v;
 }
 
@@ -436,13 +472,22 @@ export function splitParagraphs(runs: TextRun[]): TextRun[][] {
 /** The deepest list level (0 is the outermost). */
 export const MAX_LIST_LEVEL = 8;
 
+/** A line made with Shift+Enter that goes on in the item (or paragraph) above it. */
+const goesOn = (p: ParaStyle): boolean => !!p.cont || (!!p.soft && !p.list);
+
 /**
  * Bullets or Numbering pressed on these paragraphs (Word's): they all become items of that kind,
- * or, when they all are already, stop being list items.
+ * or, when they all are already (lines that go on in an item apart), stop being list items.
  */
 export function listPatch(selected: readonly ParaStyle[], kind: 'bullet' | 'number'): Partial<ParaStyle> {
-  const all = selected.length > 0 && selected.every((p) => p.list === kind && !p.cont);
+  const items = selected.filter((p) => !goesOn(p));
+  const all = items.length > 0 && items.every((p) => p.list === kind);
   return all ? { list: undefined, level: undefined, cont: undefined } : { list: kind, cont: undefined };
+}
+
+/** `patch` (one that makes list items) for each of these paragraphs: a line that goes on in an item among them stays a line of it. */
+export function itemPatches(selected: readonly ParaStyle[], patch: Partial<ParaStyle>): Partial<ParaStyle>[] {
+  return selected.map((p, i) => (patch.list && i > 0 && goesOn(p) ? { ...patch, cont: true } : patch));
 }
 
 /** Increase or Decrease Indent (Tab, Shift+Tab) on a paragraph: a list item a level deeper or back out, any other paragraph indented by `step` points (never pushed back into the margin past where it is). */

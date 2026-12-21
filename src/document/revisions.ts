@@ -9,7 +9,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { cleanPara, editParas, fitParas, paraCount } from '../text/paragraphs';
+import { cleanPara, editParas, fitParas, paraAfterDeleted, paraCount } from '../text/paragraphs';
 
 export type RevKind = 'ins' | 'del';
 
@@ -174,8 +174,13 @@ function pieces(runs: TextRun[], start: number, end: number): { start: number; e
 export function trackedReplace<T extends Revisable>(t: T, start: number, end: number, runs: TextRun[], paras: ParaStyle[] | undefined, who: { author: string; date: string }): { t: T; caret: number; kept: number } {
   t = { ...t, paras: fitParas(t.paras, paraCount(rt.plainText(t.runs))) };
   const ps = pieces(t.runs, start, end);
-  // inserted text goes for real (from the end back, so earlier places stay put)
-  for (const p of [...ps].reverse()) if (p.rev?.kind === 'ins') t = cut(t, p.start, p.end);
+  // inserted text goes for real (from the end back, so earlier places stay put; runs side by side as one)
+  for (let i = ps.length - 1; i >= 0; i--) {
+    if (ps[i].rev?.kind !== 'ins') continue;
+    const to = ps[i].end;
+    while (i > 0 && ps[i - 1].rev?.kind === 'ins') i--;
+    t = cut(t, ps[i].start, to);
+  }
   const kept = ps.filter((p) => p.rev?.kind !== 'ins').reduce((a, p) => a + p.end - p.start, 0);
   // the rest is marked deleted, keeping the marks of text deleted before
   if (kept) {
@@ -225,10 +230,17 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
  * The paragraphs' styles once the text in each of `gone` (in order, not overlapping) is taken
  * away, as cutting each from the end back does (text/paragraphs.ts editParas): paragraphs that a
  * cut joins take the style of the first, which also takes the index entries and marked citations
- * of the last.
+ * of the last; one left whole after paragraphs cut whole keeps its own.
  */
 function joinCutParas(paras: ParaStyle[], text: string, gone: [number, number][]): ParaStyle[] {
   if (!gone.length) return paras;
+  // (runs side by side, a line and its line break in another look, are one cut)
+  gone = gone.reduce<[number, number][]>((out, [a, b]) => {
+    const last = out[out.length - 1];
+    if (last && last[1] === a) last[1] = b;
+    else out.push([a, b]);
+    return out;
+  }, []);
   // each cut's first and last paragraph, in one walk over the line breaks
   const ends: [number, number][] = [];
   let para = 0, nl = text.indexOf('\n');
@@ -239,7 +251,8 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: [number, number][]
     const [a, b] = ends[i];
     if (b <= a) continue;
     const base = ps[a]!, last = ps[b];
-    ps[a] = last && (last.marks || last.xe || last.ta) ? cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(last.marks ?? [])])], xe: [...(base.xe ?? []), ...(last.xe ?? [])], ta: [...(base.ta ?? []), ...(last.ta ?? [])] }) : base;
+    const whole = last && (gone[i][0] === 0 || text[gone[i][0] - 1] === '\n') && text[gone[i][1] - 1] === '\n';
+    ps[a] = whole ? paraAfterDeleted(base, last) : last && (last.marks || last.xe || last.ta) ? cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(last.marks ?? [])])], xe: [...(base.xe ?? []), ...(last.xe ?? [])], ta: [...(base.ta ?? []), ...(last.ta ?? [])] }) : base;
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
   return ps.filter((p): p is ParaStyle => p !== null);

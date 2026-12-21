@@ -16,7 +16,10 @@ export interface GrammarIssue {
 
 /** Words "an" goes before though they start with a consonant letter, and "a" before though they start with a vowel. */
 const AN_WORDS = /^(?:hour|honou?r|honest|heir|herb|NMR|HPLC|HRMS|MS\b|FTIR|ESI|LC|X-ray|SN[12]|SEM|STM|HMBC|HSQC|NOE|NOESY|IR|MRI|R[- ]?group|F\b|H\b|L\b|M\b|N\b|S\b|X\b)/;
-const A_WORDS = /^(?:uni|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
+// (uni- said "you": not un- before a stem that starts with i, as in unidentified, unintended or unimportant)
+const A_WORDS = /^(?:uni(?!d(?:ent|eal|iom)|gn|llu|m(?:ag|m|p)|n(?!uc|om)|od|ron|rr|s(?:ol|su)|t(?:al|em|er))|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
+/** Abbreviations read as a word ("a MOF") or letter by letter ("an MOF"), so either article is left; and unionized, which is union-ized or un-ionized. */
+const EITHER = /^(?:(?:MOF|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA|MOPS|MES|MALDI|NOESY|ROESY|RAFT|ROMP|FRET|FISH|SAM|SAR|SIM|SIMS|SMILES|SMARTS|SQUID|LASER|LASSO|RAM|ROM|REACH|SHELX[A-Z]*|SADABS|SALEN)s?(?![\p{L}])|unioni[sz])/u;
 /** Vowel sounds at the start of a word (ASCII, accented Latin including Å, Angstrom sign, and Greek vowel letters). */
 const VOWEL_START = /^[aeiouàáâãäåæèéêëìíîïòóôõöøùúûüαεηιουω\u212b]/iu;
 /** Words after a full stop that don't start a sentence. */
@@ -48,6 +51,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
     const art = m[1], next = m[2];
     // a capital A inside a sentence is a label ("Compound A is", "Ring A of"), not the article
     if (art === 'A' && !/(?:^|[.!?]["'”’)]*\s+|\n)$/.test(text.slice(0, m.index!))) continue;
+    if (EITHER.test(next)) continue;
     if (/^[A-Z]{2,}/.test(next) && !AN_WORDS.test(next)) {
       // an abbreviation said letter by letter: "an FTIR", "a DFT study" go by the letter's sound
       const vowelSound = /^[AEFHILMNORSX]/.test(next);

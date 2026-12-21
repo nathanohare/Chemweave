@@ -65,13 +65,19 @@ function measureCell(lay: DocLayouter, t: DocText, runs: TextRun[], paras: Table
     off += r.text.length;
   }
   let min = 0, from = 0;
+  // (Chinese and Japanese break at nearly every character, all as wide as each other: one of each length and run is measured)
+  const wideSeen = new Set<string>();
+  let run = 0, runEnd = runs[0]?.text.length ?? 0;
   for (const line of text.split('\n')) {
     const around = new Set<number>();
     for (let i = 0; i < line.length; i++) if (line[i] === OBJECT_CHAR && !shown.has(from + i)) around.add(i);
     let at = 0;
     for (const end of breakPoints(line, around, true)) {
       const piece = line.slice(at, end).trimEnd();
-      if (piece) min = Math.max(min, own(rt.sliceRuns(runs, from + at, from + at + piece.length), undefined) + margins);
+      while (run + 1 < runs.length && runEnd <= from + at) runEnd += runs[++run].text.length;
+      const same = /^[\u3040-\u30ff\u4e00-\u9fff\uff01-\uff60]+$/.test(piece) ? `${run}:${piece.length}` : null;
+      if (piece && !(same && wideSeen.has(same))) min = Math.max(min, own(rt.sliceRuns(runs, from + at, from + at + piece.length), undefined) + margins);
+      if (same) wideSeen.add(same);
       at = end;
     }
     from += line.length + 1;
