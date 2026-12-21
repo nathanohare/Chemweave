@@ -3,12 +3,13 @@
 // (notes-look.ts): their color, size, font, highlight and links, and their lines' alignment, level
 // and spacing. Review > Compare goes by it, since Accept brings that copy over with the slide.
 
+import { SKIP_ATTRS } from '../io/native-print';
 import { parseNoDoctype } from '../io/xml';
 import type { NotesKept } from './deck';
 import { notesLookKey, type NotesLook } from './notes-look';
 
 /** What a run says that is no formatting (its language and spelling marks), or is kept beside the notes. */
-const RUN_LEFT_OUT = new Set(['lang', 'altLang', 'dirty', 'err', 'smtClean', 'smtId', 'noProof', 'bmk', 'kumimoji', 'b', 'i', 'u', 'strike']);
+const RUN_LEFT_OUT = new Set([...SKIP_ATTRS, 'kumimoji', 'b', 'i', 'u', 'strike']);
 /** What a paragraph says for its bullet, which the notes' text has. */
 const BULLET_ONLY = new Set(['marL', 'indent']);
 
