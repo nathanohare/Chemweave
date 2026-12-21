@@ -124,6 +124,14 @@ describe('a first page without its number, whose footer has it in a text box', (
     expect(part('footer-first')).toContain('Page');
     expect(part('footer-first')).not.toContain('<text:page-number');
   });
+  it('has none in the RTF file', async () => {
+    const t = boxed();
+    (t.objects[5] as { runs: unknown[] }).runs.pop();
+    const s = new TextDecoder().decode(await writeRtf(t) as never);
+    const first = s.slice(s.indexOf('{\\footerf'));
+    expect(first).toContain('Kept');
+    expect(first).not.toContain(' PAGE ');
+  });
 });
 
 describe('a table copied with lists in its cells', () => {
