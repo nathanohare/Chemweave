@@ -68,6 +68,16 @@ export interface CiteLive {
 }
 
 /**
+ * A citation's details from its manager after the references it cites were changed here: its id, and
+ * the page, prefix and suffix of each reference still cited. What the manager showed for the old
+ * ones (its code and text) goes, as it is worked out again.
+ */
+export function liveFor(live: CiteLive, refs: string[]): CiteLive {
+  const items = Object.fromEntries(Object.entries(live.items ?? {}).filter(([id]) => refs.includes(id)));
+  return { app: live.app, ...(live.id ? { id: live.id } : {}), ...(Object.keys(items).length ? { items } : {}) };
+}
+
+/**
  * A bibliography Zotero keeps (citing live through it): its field's code, and its entries while
  * they are up to date (`for`: the references cited, in order). A reference manager's bibliography
  * kept as Word had it (chosen on open) has entries and `for` only.

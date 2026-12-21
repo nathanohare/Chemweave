@@ -182,7 +182,7 @@ export class DocPanel {
     const file = this.host.file();
     if (!file) return;
     const run = () => file.ed.update(f(file.t), kind);
-    if (file.box?.hf && this.host.hfChange) this.host.hfChange(run);
+    if (file.box && this.host.hfChange) this.host.hfChange(run);
     else run();
   }
 
@@ -466,7 +466,7 @@ export class DocPanel {
     this.check(s, 'hf-first', 'Number the first page', (v) => hf((h) => ({ ...h, onFirst: v })), 'Leave off for a title page');
     // a first page and even pages of their own (Word's Different First Page and Different Odd & Even Pages)
     const blank = (): HfZones => ({ header: ['', '', ''], footer: ['', '', ''] });
-    this.check(s, 'hf-diffFirst', 'Different first page', (v) => hf((h) => ({ ...h, firstPage: v || undefined, first: h.first ?? blank() })),
+    this.check(s, 'hf-diffFirst', 'Different first page', (v) => this.changeSec('Header and Footer', (x) => (x.linked ? { titlePg: v } : { hf: { ...x.hf, firstPage: v || undefined, first: x.hf.first ?? blank() } })),
       'The first page of the section has its own header and footer (a title page\'s); "Number the first page" puts the number on it');
     this.check(s, 'hf-oddEven', 'Different odd and even pages', (v) => hf((h) => ({ ...h, oddEven: v || undefined, even: h.even ?? blank() })),
       'Even pages have their own header and footer, and the page number on the other side (the outside edge of a bound thesis)');

@@ -20,6 +20,8 @@ export interface DocArrangeHost {
   pick(id: number): void;
   /** Take a figure out of its line (Wrap Text), keeping where it shows. */
   float(id: number): void;
+  /** A figure was changed, as a step of Undo (the table cell holding it may be typed into). */
+  changed?(): void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -35,6 +37,7 @@ export class DocArrangeUI {
 
   private update(t: DocText, kind: string): void {
     this.host.file()?.ed.update(t, kind);
+    this.host.changed?.();
     this.refresh();
   }
 
