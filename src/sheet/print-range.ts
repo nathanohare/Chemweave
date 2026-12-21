@@ -3,6 +3,7 @@
 
 import type { Sheet } from './workbook';
 import type { Range } from './refs';
+import { lastTexts, textRun, type TextWidth } from './text-run';
 import { paginate, Pagination, PaperName, SheetSizes } from './page-setup';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 
@@ -21,8 +22,12 @@ function indexAt(px: number, size: (i: number) => number): number {
   return i;
 }
 
-/** Everything in use: the cells, stretched to take in the charts and objects. Null for an empty sheet. */
-export function printedRange(s: Sheet, sizes: SheetSizes): Range | null {
+/**
+ * Everything in use: the cells, stretched to take in the charts and objects and, with `textWidth`,
+ * the empty columns that text too long for the last filled column runs over (Excel prints those
+ * too). Null for an empty sheet.
+ */
+export function printedRange(s: Sheet, sizes: SheetSizes, textWidth?: TextWidth): Range | null {
   let R: Range | null = s.usedRange();
   const floats = [...s.charts, ...s.objects];
   for (const f of floats) {
@@ -32,10 +37,16 @@ export function printedRange(s: Sheet, sizes: SheetSizes): Range | null {
     const c2 = indexAt(x + f.w - 1, sizes.colW), r2 = indexAt(y + f.h - 1, sizes.rowH);
     R = R ? { r1: 0, c1: 0, r2: Math.max(R.r2, r2), c2: Math.max(R.c2, c2) } : { r1: 0, c1: 0, r2, c2 };
   }
+  if (R && textWidth) {
+    let c2 = R.c2;
+    // (only a row's last filled cell can run on past the others)
+    for (const [r, c] of lastTexts(s)) if (sizes.rowH(r) > 0 && sizes.colW(c) > 0) c2 = Math.max(c2, textRun(s, r, c, sizes.colW, textWidth));
+    if (c2 > R.c2) R = { ...R, c2 };
+  }
   return R;
 }
 
 /** The sheet's pages as it would print. */
-export function sheetPages(s: Sheet, sizes: SheetSizes, paper: PaperName = 'letter'): Pagination {
-  return paginate(s.pageSetup, sizes, printedRange(s, sizes), paper);
+export function sheetPages(s: Sheet, sizes: SheetSizes, paper: PaperName = 'letter', textWidth?: TextWidth): Pagination {
+  return paginate(s.pageSetup, sizes, printedRange(s, sizes, textWidth), paper);
 }
