@@ -16,6 +16,7 @@ import { newDSplit } from './dsplit';
 import { crystalSvg, type CrystalSpec } from './xray';
 import { dataUrl } from '../render/images';
 import { isInkId, ORBITAL_LOBE } from './geo';
+import { cropFraction } from '../render/crop';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
 
@@ -136,9 +137,9 @@ export interface SpotRow {
 }
 
 /** A lane's text as rows of spots (the words after each number read as parseMarks reads them). */
-export function spotRows(text: string): SpotRow[] {
+export function spotRows(text: string, kind: PlateKind = 'gel'): SpotRow[] {
   const out: SpotRow[] = [];
-  for (const part of decimalPoints(text).split(/[,;\n]+/)) {
+  for (const part of markParts(text, kind)) {
     const words = part.trim().split(/\s+/).filter(Boolean);
     if (!words.length) continue;
     const r: SpotRow = { rf: words[0], strength: '', size: '', streak: false, color: '' };
@@ -165,9 +166,21 @@ export function scaleBandSizes(rows: SpotRow[], scale: number): SpotRow[] {
   });
 }
 
+/**
+ * One box's number with its comma as a point: a box is one spot or band, so "0,1" is 0.1 and "2,5"
+ * is 2.5, never two. In a gel a comma before three digits is a thousands comma ("1,000" is 1000),
+ * except after a 0 ("0,500"); an Rf has none. Anything else is left as typed (a list typed into one
+ * box, "0.5, 0.3" or "10,8,6", still makes one of each).
+ */
+function boxNumber(typed: string, kind: PlateKind): string {
+  const [, num, rest] = /^(\S*)([^]*)$/.exec(typed.trim())!;
+  if (kind !== 'tlc' && THOUSANDS.test(num)) return num.replace(/,/g, '') + rest;
+  return /^\d*,\d+$/.test(num) ? num.replace(',', '.').replace(/^\./, '0.') + rest : typed.trim();
+}
+
 /** Rows of spots as a lane's text ("0.55 faint streak, 0.30"); rows with no Rf are left out. */
-export function spotText(rows: SpotRow[]): string {
-  return rows.filter((r) => r.rf.trim()).map((r) => [r.rf.trim(), r.strength, r.size, r.streak ? 'streak' : '', r.color].filter(Boolean).join(' ')).join(', ');
+export function spotText(rows: SpotRow[], kind: PlateKind = 'gel'): string {
+  return rows.filter((r) => r.rf.trim()).map((r) => [boxNumber(r.rf, kind), r.strength, r.size, r.streak ? 'streak' : '', r.color].filter(Boolean).join(' ')).join(', ');
 }
 
 /** How a spot looks, in words for its Description menu: "Normal", or "Faint, large, streak, blue". */
@@ -189,10 +202,34 @@ function decimalPoints(text: string): string {
   return text.replace(/(^|[\s;,])0,(\d+)(?!\d)/g, (all, lead: string, digits: string) => (Number(digits) > 1 || digits.length > 1 ? `${lead}0.${digits}` : all));
 }
 
+/** A number written with thousands commas: 1,000 or 12,500 (never 0,500). */
+const THOUSANDS = /^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/;
+
+/**
+ * A gel lane's text without thousands commas: "1,000, 500" is two bands, 1000 and 500, not three.
+ * Read so only where the list shows its commas aren't what separates it: it has a comma with a space
+ * after it, a semicolon or a line break, and none that separates sizes without a space, or a group of
+ * digits starts with 0 ("1,000"), which no size does. "900,800,700" stays three bands.
+ */
+function thousandsJoined(text: string): string {
+  const parts = text.split(/(;|\n|,(?=\s))/);
+  const number = (p: string) => p.trim().split(/\s/, 1)[0];
+  const spaced = parts.length > 1 && parts.every((p) => p === ',' || !number(p).includes(',') || THOUSANDS.test(number(p)));
+  return parts.map((p) => {
+    const num = number(p);
+    return THOUSANDS.test(num) && (spaced || num.includes(',0')) ? p.replace(num, num.replace(/,/g, '')) : p;
+  }).join('');
+}
+
+/** A lane's text cut into its spots or bands, each a number with the words after it. */
+function markParts(text: string, kind: PlateKind): string[] {
+  return decimalPoints(kind === 'tlc' ? text : thousandsJoined(text)).split(/[,;\n]+/);
+}
+
 /** The spots or bands in a lane's text: numbers, each with words after it (faint, strong, big, small, streak, a colour). */
-export function parseMarks(text: string): PlateMark[] {
+export function parseMarks(text: string, kind: PlateKind = 'gel'): PlateMark[] {
   const out: PlateMark[] = [];
-  for (const part of decimalPoints(text).split(/[,;\n]+/)) {
+  for (const part of markParts(text, kind)) {
     const words = part.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) continue;
     const at = parseFloat(words[0].replace(',', '.'));
@@ -314,7 +351,7 @@ export function drawPlate(doc: Doc, m: Measure, d: PlateData, at: Vec): PlatePar
     // every spot's box, so a value is not put on another spot (of its own lane or the next one)
     const laneMarks = d.lanes.map((lane, k) => {
       const cx = x(k);
-      const marks = parseMarks(lane.marks);
+      const marks = parseMarks(lane.marks, 'tlc');
       const boxes: Rect[] = marks.map((s) => {
         const rx = r0 * s.size, ry = rx * 0.72;
         return { x1: cx - rx, y1: yOf(s.at) - ry, x2: cx + rx, y2: yOf(Math.max(0, s.at - s.tail)) + ry };
@@ -399,8 +436,9 @@ export function drawPlate(doc: Doc, m: Measure, d: PlateData, at: Vec): PlatePar
   // a gel: wells along the top, bands run down by size (log scale), marker sizes on the left
   const look = GEL_LOOKS.find((g) => g.id === d.look) ?? GEL_LOOKS[0];
   shape({ kind: 'rect', x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h, filled: true, fillColor: look.gel, color: look.gel === '#ffffff' ? '#000000' : look.gel, lineWidth: look.gel === '#ffffff' ? lw : 0 });
-  const lanes = d.lanes.map((l) => ({ lane: l, marks: parseMarks(l.marks) }));
-  const all = lanes.flatMap((l) => l.marks.map((q) => q.at)).filter((v) => v > 0);
+  // (nothing has a size of 0, and a log scale has no place for it: such a band is not drawn)
+  const lanes = d.lanes.map((l) => ({ lane: l, marks: parseMarks(l.marks).filter((q) => q.at > 0) }));
+  const all = lanes.flatMap((l) => l.marks.map((q) => q.at));
   const biggest = all.length ? Math.max(...all) : 1, smallest = all.length ? Math.min(...all) : 1;
   const runTop = at.y + d.h * 0.11, runBottom = at.y + d.h * 0.95;
   const yOf = (size: number) => runTop + bandPosition(size, biggest, smallest) * (runBottom - runTop);
@@ -465,7 +503,7 @@ export function tlcSpotAt(d: PlateData, at: Vec, L: number, p: Vec): { lane: num
   if (lane < 0 || lane >= d.lanes.length) return null;
   const cx = at.x + (lane + 0.5) * laneW;
   let best: { lane: number; index: number } | null = null, bestD = Infinity;
-  parseMarks(d.lanes[lane].marks).forEach((s, index) => {
+  parseMarks(d.lanes[lane].marks, 'tlc').forEach((s, index) => {
     const rx = r0 * s.size, ry = rx * 0.72;
     const top = yOf(s.at) - ry, bottom = yOf(Math.max(0, s.at - s.tail)) + ry;
     // (a little slack round small spots, so they are easy to catch)
@@ -541,6 +579,11 @@ export function putPlate(doc: Doc, m: Measure, d: PlateData, at: Vec, id?: numbe
   return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame, plate, name, madeLabels }).id;
 }
 
+/** How big a picture is with nothing cropped off, in points. */
+export function wholeSize(s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'crop'>): { w: number; h: number } {
+  return { w: Math.abs(s.x2 - s.x1) / cropFraction(s.crop?.l ?? 0, s.crop?.r ?? 0), h: Math.abs(s.y2 - s.y1) / cropFraction(s.crop?.t ?? 0, s.crop?.b ?? 0) };
+}
+
 /** A crystal structure as an SVG data URL, `w` × `h` points. */
 export function crystalSrc(c: CrystalSpec, w: number, h: number): string {
   return dataUrl(new TextEncoder().encode(crystalSvg(c, w, h)), 'image/svg+xml');
@@ -553,8 +596,15 @@ export function crystalSrc(c: CrystalSpec, w: number, h: number): string {
  * structures and pictures put on it stay.
  */
 function putCrystal(doc: Doc, d: PlateData, at: Vec, old: Shape | undefined): number {
-  const plate: PlateData = { ...d, margins: { l: 0, t: 0, r: 0, b: 0 } };
-  const look = { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h, src: d.crystal ? crystalSrc(d.crystal, d.w, d.h) : '', px: { w: Math.round(d.w), h: Math.round(d.h) }, plate };
+  // (cropped, the box shows part of it: the whole is drawn at its own size and the crop stays. Its size, not
+  // changed in its window, is what the box shows it at: one cropped by an earlier version kept the box's)
+  const crop = old?.kind === 'picture' ? old.crop : undefined;
+  const { w, h } = crop && old?.plate?.w === d.w && old.plate.h === d.h ? wholeSize(old) : d;
+  const plate: PlateData = { ...d, w, h, margins: { l: 0, t: 0, r: 0, b: 0 } };
+  const look = {
+    x1: at.x, y1: at.y, x2: at.x + w * cropFraction(crop?.l ?? 0, crop?.r ?? 0), y2: at.y + h * cropFraction(crop?.t ?? 0, crop?.b ?? 0),
+    src: d.crystal ? crystalSrc(d.crystal, w, h) : '', px: { w: Math.round(w), h: Math.round(h) }, plate,
+  };
   if (old?.kind === 'picture') { doc.updateShape(old.id, { ...look, editedOutside: undefined }); return old.id; }
   if (old?.frame) {
     const f = old.frame;
@@ -596,8 +646,10 @@ export function refitPlates(doc: Doc, before: ReadonlyMap<string, Entity | null>
     if (Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1) + Math.abs(a.x2 - b.x2) + Math.abs(a.y2 - b.y2) < 1e-6) continue;
     if (!s.frame) {
       // a crystal structure's picture resized: drawn again at its new size (its labels keep their size in points)
-      const w = b.x2 - b.x1, h = b.y2 - b.y1;
-      if (s.plate.crystal && Math.abs(w - (a.x2 - a.x1)) + Math.abs(h - (a.y2 - a.y1)) > 1e-6 && w > 1 && h > 1) {
+      // (the size of the whole of it: cropped, the picture is as big as it was and is not drawn again)
+      const { w, h } = wholeSize(s);
+      const sized = Math.abs(b.x2 - b.x1 - (a.x2 - a.x1)) + Math.abs(b.y2 - b.y1 - (a.y2 - a.y1)) > 1e-6;
+      if (s.plate.crystal && sized && Math.abs(w - s.plate.w) + Math.abs(h - s.plate.h) > 1e-3 && w > 1 && h > 1) {
         doc.updateShape(s.id, { src: crystalSrc(s.plate.crystal, w, h), px: { w: Math.round(w), h: Math.round(h) }, plate: { ...s.plate, w, h } });
       }
       continue;
