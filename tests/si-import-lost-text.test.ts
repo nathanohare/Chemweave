@@ -371,6 +371,7 @@ describe('Import SI: headings and values', () => {
     expect(parseHrms(`HRMS (ESI-TOF) m/z${rest}`)[0].ionization).toBe('ESI-TOF');
     for (const t of ['HRMS (M/Z)', 'HRMS (m / z)', 'HRMS (m/z, [M+H]+)', 'HRMS (m/z 121.0648)']) expect(parseHrms(t + rest)[0].ionization, t).toBeUndefined();
     expect(parseHrms(`HRMS (m/z) (ESI)${rest}`)[0].ionization).toBe('ESI');
+    // (no source needed: again only read as they stand)
     expect(parseHrms('HRMS (ESI) calcd for C8H9O 121.0648, found: m/z 121.0650')[0].found).toBe('121.0650');
     expect(parseHrms('HRMS (ESI) calcd for C8H9O 121.0648, found [M+H]+ 121.0650')[0].found).toBe('121.0650');
     expect(parseHrms('HRMS (ESI) calcd for C8H9O 121.0648, found, 121.0650')[0].found).toBe('121.0650');
