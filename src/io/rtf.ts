@@ -26,7 +26,7 @@ import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
-import { linkFromTarget, officeTarget } from '../links';
+import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
@@ -254,8 +254,7 @@ const FORMAT_NFC: Record<NumFormat, number> = { decimal: 0, upperRoman: 1, lower
 export function hyperlinkOf(inst: string): string | undefined {
   const got = hyperlinkParts(inst, true);
   if (!got) return undefined;
-  const address = got.file ? linkFromTarget(got.file) : '';
-  return got.mark ? `${address}#${got.mark}` : address;
+  return got.file ? linkFromTarget(got.file, got.mark) : `#${got.mark}`;
 }
 
 /** A section as read (see RtfReader.first): where it starts (its first paragraph), how, and its own settings. */
@@ -2338,7 +2337,8 @@ class RtfWriter {
     const quoted = (v: string) => rtfText(v.split('\\').join('\\\\').split('"').join('%22'));
     const head = headingLinkPara(link);
     if (head >= 0) link = `#${tocMark(head)}`;
-    const inst = link.startsWith('#') ? `HYPERLINK \\\\l "${quoted(link.slice(1))}"` : `HYPERLINK "${quoted(officeTarget(link))}"`;
+    const { target, place } = link.startsWith('#') ? { target: '', place: link.slice(1) } : officeLink(link);
+    const inst = `HYPERLINK${target ? ` "${quoted(target)}"` : ''}${place ? ` \\\\l "${quoted(place)}"` : ''}`;
     return `{\\field{\\*\\fldinst{${inst}}}{\\fldrslt{${result}}}}`;
   }
 

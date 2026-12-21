@@ -47,7 +47,7 @@ import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../d
 import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev } from '../document/revisions';
-import { officeTarget } from '../links';
+import { officeLink } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { MATH_STRUCTURES, toOmml } from '../document/math';
 import { documentMeasure } from '../text/font-measure';
@@ -1267,11 +1267,12 @@ class DocxWriter {
     return `<w:sdt><w:sdtPr>${c.head}<w:id w:val="${this.sdtId++}"/>${c.rest}</w:sdtPr>${c.end ? `<w:sdtEndPr>${c.end}</w:sdtEndPr>` : ''}<w:sdtContent>`;
   }
 
-  /** The start of a Word link: to a bookmark here (w:anchor), or through a relationship of the part it is in. */
+  /** The start of a Word link: to a bookmark here (w:anchor), or through a relationship of the part it is in, with the place in that file as its w:anchor. */
   private hyperlinkStart(part: string, link: string): string {
     if (link.startsWith('#')) return `<w:hyperlink w:anchor="${xml(link.slice(1))}" w:history="1">`;
-    const id = this.pkg.relate(part, REL.hyperlink, officeTarget(link), true);
-    return `<w:hyperlink r:id="${id}" w:history="1">`;
+    const { target, place } = officeLink(link);
+    const id = this.pkg.relate(part, REL.hyperlink, target, true);
+    return `<w:hyperlink r:id="${id}"${place ? ` w:anchor="${xml(place)}"` : ''} w:history="1">`;
   }
 
   /** Runs written one by one, with Word links round the ones that link somewhere. */

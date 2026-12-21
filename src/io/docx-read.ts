@@ -58,7 +58,7 @@ import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zo
 import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
-import { linkFromTarget, officeTarget } from '../links';
+import { linkFromTarget, linkOnceSaved, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
@@ -276,16 +276,23 @@ function sameLinks(a: TextRun[], b: TextRun[]): boolean {
 function relinked(model: TextRun[], theirs: TextRun[]): TextRun[] | null {
   // (the saved links as the file gives them back: a character a relationship target can't hold is not an edit)
   // (each run's link once, not once per character; a link that is not text, from a damaged model, is no link)
-  const done = new Map<string, string>();
+  const done = new Map<string, string>(), before = new Map<string, string>();
   const back = (l: unknown): string | undefined => {
     if (typeof l !== 'string') return undefined;
     if (l.startsWith('#')) return l;
     let t = done.get(l);
-    if (t === undefined) done.set(l, t = linkFromTarget(officeTarget(l)));
+    if (t === undefined) {
+      done.set(l, t = linkFromTarget(officeTarget(l)));
+      const once = linkOnceSaved(l);
+      if (once !== undefined && once !== t) before.set(once, t);
+    }
     return t;
   };
   const want = linkChars(theirs);
-  if (sameLinks(model.map((r) => ({ ...r, link: back(r.link) })), theirs)) return null;
+  if (sameLinks(mine, theirs)) return null;
+  const mine = model.map((r) => ({ ...r, link: back(r.link) }));
+  // (a place in another file as earlier versions saved it, as part of the file's name, is not an edit either)
+  if (before.size) theirs = theirs.map((r) => (r.link && before.has(r.link) ? { ...r, link: before.get(r.link)! } : r));
   const out: TextRun[] = [];
   let at = 0;
   for (const r of model) {
@@ -2347,7 +2354,7 @@ class DocxReader {
     const anchor = this.a(el, 'anchor');
     const id = rAttr(el, 'id');
     const rel = id ? this.pkg.rels(this.part).get(id) : undefined;
-    if (rel) return linkFromTarget(rel.target) + (anchor ? `#${anchor}` : '');
+    if (rel) return linkFromTarget(rel.target, anchor ?? '');
     return anchor ? `#${anchor}` : undefined;
   }
 
@@ -3236,7 +3243,7 @@ class DocxReader {
     // an older Word's link: HYPERLINK "address" (or \l "bookmark"); the text it shows is the link's
     const hl = hyperlinkParts(ins);
     if (/^HYPERLINK\b/i.test(ins)) {
-      const link = hl ? (hl.file ? linkFromTarget(hl.file) : '') + (hl.mark ? `#${hl.mark}` : '') : undefined;
+      const link = hl ? (hl.file ? linkFromTarget(hl.file, hl.mark) : hl.mark ? `#${hl.mark}` : '') : undefined;
       if (link) { f.before = { link: this.link }; this.link = link; }
       return;
     }

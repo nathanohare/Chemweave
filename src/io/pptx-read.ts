@@ -29,7 +29,7 @@ import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEm
 import { PartRefused } from './xml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
-import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
+import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { addCount, readCdxml, skippedText, soundOrbitalTag } from './cdxml';
 import { orbitalIdSource } from '../chem/orbitals';
 import { cdxToCdxml, isCdx } from './cdx';
@@ -3186,8 +3186,8 @@ class Reader {
         }
         // its link taken away or changed in PowerPoint (or to a slide deleted there), unless PowerPoint has no place for it
         const was = this.asSaved(sh.link);
-        if (was === GONE || (pr && was !== null && (was ?? null) !== this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick')))) {
-          const link = this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
+        const link = was === GONE || (pr && was !== null) ? this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick')) : null;
+        if (was === GONE || (pr && was !== null && (was ?? null) !== link && !(link && sh.link && linkOnceSaved(sh.link) === link))) {
           if (link) sh.link = link; else delete sh.link;
         }
       }
@@ -3717,7 +3717,9 @@ class Reader {
       for (let i = from; i < to; i++) {
         if (r.text[i - from] === '\n') continue;
         const l = at(i)?.link;
-        if (was === null ? l !== undefined : l !== was) return false;
+      // (or as an earlier version saved a place in another file)
+      const once = r.link ? linkOnceSaved(r.link) : undefined;
+        if (was === null ? l !== undefined : l !== was && (l === undefined || l !== once)) return false;
       }
       return true;
     };
