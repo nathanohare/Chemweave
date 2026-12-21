@@ -17,7 +17,7 @@ import { ch2Splits, type Ch2SplitTrees } from '../chem/nmr/proton3d';
 import { withPopulations } from '../chem/conformer-rank';
 import type { Model3d } from '../chem/model3d-build';
 import { checkData, measuredLines, parsePeakLists, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
-import { knownPeaks } from '../chem/nmr/known-peaks';
+import { importedForCheck, knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
@@ -464,7 +464,7 @@ export interface NmrHost {
   placePicture?(png: Uint8Array): void;
   /** Keeps peak reports with the structure in the Compound Library; optional. */
   saveSpectra?(molblock: string, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[], notes?: string[]): Promise<void>;
-  /** The measured peak reports kept with the structure in the Compound Library, newest first; optional. */
+  /** The measured peak reports kept with the structure in the Compound Library, newest first (rejects, saying why, when the library couldn't be read); optional. */
   savedReports?(molblock: string): Promise<string[]>;
   /** Opens Settings ▸ NMR Prediction (the Spectrum window's gear); optional. */
   openSettings?(): void;
@@ -830,7 +830,8 @@ export class NmrPanel {
   private async fromLibrary(i: number, d: HTMLElement): Promise<void> {
     const item = this.items[i];
     if (!item || !this.host.savedReports) return;
-    const [text] = await this.host.savedReports(item.molblock);
+    let text: string | undefined;
+    try { [text] = await this.host.savedReports(item.molblock); } catch (e) { this.host.flash(e instanceof Error ? e.message : String(e), 9000); return; }
     if (!text) { this.host.flash('No measured peak report is saved with this compound. Paste one, then use Save to Library.'); return; }
     const st = this.checkState(i, true)!;
     st.text = text;
@@ -853,12 +854,14 @@ export class NmrPanel {
     const lists = parsePeakLists(st.text);
     if (!lists.length) { if (!again) this.host.flash('No peaks found. Paste a list such as ¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H).'); return; }
     const made = new Map<CheckNucleus, CheckEntry>();
+    const imported = await importedForCheck(this.host.importedTables?.bind(this.host));
     for (const list of lists) {
       if (made.has(list.nuc)) continue;
       const { rowIdx, rows } = checkRows(s, list.nuc);
       const solvent = list.solvent ?? this.solvent;
-      const known = await knownPeaks(solvent, list.nuc, await this.host.importedTables?.().catch(() => null) ?? null);
+      const known = await knownPeaks(solvent, list.nuc, imported.json);
       const res = checkData(list, rows, known);
+      if (imported.note) res.findings.push({ severity: 'info', text: imported.note });
       const note = solventNote(list.solvent, this.solvent);
       made.set(list.nuc, { list, res, pred: rows, rowIdx, basis: s.rows, note });
     }

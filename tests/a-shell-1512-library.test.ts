@@ -2,8 +2,8 @@
 //
 // A library file that is there but can't be read as a library (cut short, another program's file,
 // from a newer version) is never taken for an empty library: the window says why, nothing is saved
-// over it, and Library Location doesn't move an empty library in its stead. A blank file is a new
-// library. The same for the Knowledge Base's imported tables. And the guide names the library's
+// over it, and Library Location doesn't move an empty library in its stead. A missing file is a
+// new library, a blank one is not. The same for the Knowledge Base's imported tables. And the guide names the library's
 // files as the app does.
 
 import { readFileSync } from 'node:fs';
@@ -89,13 +89,13 @@ describe('a library file that can\'t be read as a library', () => {
   it('a damaged library in the new place is not written over by a move there', async () => {
     const here = place(whole), there = place(whole.slice(0, 200));
     const lib = new Library(here, 1e6, 1e9);
-    await expect(lib.moveTo(there)).rejects.toThrow(/could not be saved in the new place \(.*damaged/);
+    await expect(lib.moveTo(there)).rejects.toThrow(/the library already in the new place could not be read \(.*damaged/);
     expect(there.text).toBe(whole.slice(0, 200));
     expect(lib.place).toBe(here);
   });
 
-  it('no file, or a blank one, is a new library with nothing to say', async () => {
-    for (const text of [null, '', ' \r\n']) {
+  it('no file is a new library with nothing to say', async () => {
+    for (const text of [null]) {
       const here = place(text);
       const lib = new Library(here, 1e6, 1e9);
       await lib.load();

@@ -399,6 +399,7 @@ import { rowsLeftOutNote, copyMarkIn, type PastedRows } from './io/table-clip';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
+import { sayWhenClear } from './ui/message-wait';
 import { runZoteroOn, type ZoteroCommand } from './document/zotero-live';
 import { DeckStore, type DeckZoteroHost } from './deck/zotero-deck';
 import { DEFAULT_KEEP, type KeepPrefs } from './keep/prefs';
@@ -428,8 +429,9 @@ import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntr
 import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
+import { finishForUpdate, libraryMayClose, LIBRARY_CLOSE_MS } from './library/closing';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
-import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
+import { compoundBySmiles, newId, noteMentions, notSavedYet, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
 import { libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
@@ -3865,12 +3867,15 @@ const nmrPanel = new NmrPanel({
   flash: (text) => flash(text),
   copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })]),
   placePicture: (png) => placePicture(png, 'image/png', null),
-  importedTables: () => getText(keepStore(), KB_IMPORTED_KEY).catch(() => null),
+  importedTables: () => knowledgeBaseHost.readImported(),
   saveSpectra: (molblock, entries, notes) => saveSpectraToLibrary(molblock, entries, notes),
   savedReports: async (molblock) => {
     const [w] = await weighMolfiles([molblock]);
     if (!w) return [];
-    const c = compoundBySmiles((await useLibrary()).now, w.smiles);
+    const lib = await useLibrary();
+    const c = compoundBySmiles(lib.now, w.smiles);
+    // (a library that couldn't be read may hold it: said, not taken for none saved)
+    if (!c && lib.problem) throw new Error(lib.problem);
     return (c?.spectra ?? []).filter((x) => x.kind === 'measured').sort((a, b) => b.saved - a.saved).map((x) => x.text);
   },
   openSettings: () => command('nmr-settings'),
@@ -3906,8 +3911,9 @@ async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum,
   if (!id) { flash('This structure could not be added to the Compound Library.'); return; }
   const what = entries.length > 1 ? 'predicted and measured spectra' : 'predicted spectrum';
   const told = added && notes.length ? notes : [];
-  const extra = told.length ? ` ${told.join(' ')}` : '';
-  flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, told.length ? 9000 : 5000,
+  const unsaved = notSavedYet(lib.unsavedWhy);
+  const extra = (told.length ? ` ${told.join(' ')}` : '') + unsaved;
+  flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, told.length || unsaved ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([id]) });
 }
 let namesReady = false;
@@ -8745,12 +8751,13 @@ function useLibrary(): Promise<Library> {
     else if (choice.folder) library.place = folderPlace(choice.folder);
     await library.load();
     // (said here too: the places that only offer its references or compounds have no line for it, and would seem to say it is empty)
-    if (library.problem) flash(library.problem, 9000);
+    if (library.problem) sayWhenClear($('#flash'), library.problem, () => { if (library.problem) flash(library.problem, 9000); });
     return library;
   })());
 }
 library.onChange(() => { referencesWindow.fill(); });
-window.addEventListener('beforeunload', () => { void library.flush(); });
+// (in a browser, changes to it that couldn't be saved are asked about, as unsaved tabs are; the desktop app asks as its window closes)
+window.addEventListener('beforeunload', (e) => { if (!isTauri() && library.unsavedWhy) e.preventDefault(); void library.flush(); });
 
 /** A web address's text: the desktop app reads it itself, a browser where the site allows it (PubMed and Zotero do). */
 async function webText(url: string, headers?: Record<string, string>): Promise<string> {
@@ -8788,6 +8795,15 @@ async function pickFolder(start = ''): Promise<string | null> {
 /** Chemistry > Compound Library > Library Location: on this computer, or in a folder (to use it on other computers, or share it). */
 async function libraryLocation(): Promise<void> {
   const lib = await useLibrary();
+  if (await lib.isBlank()) {
+    // (an emptied file is never written over unasked: this is the way to go on without it)
+    const refs = lib.now.references.length, cpds = lib.now.compounds.length;
+    const text = `The file your library is kept in is empty: ${await lib.place.where().catch(() => '')}. If your library was in it, put back an earlier copy of the file (from a backup or your cloud folder's version history). A new library starts with what is open here now: ${refs} reference${refs === 1 ? '' : 's'} and ${cpds} compound${cpds === 1 ? '' : 's'}.`;
+    if ((await chooseButtons('Library File Is Empty', text, ['Cancel', 'Start New Library'], 0)) !== 1) return;
+    try { await lib.startNew(); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
+    flash('Started a new library.');
+    return;
+  }
   if (!isTauri()) {
     const pending = ask('Library Location', [], { ok: 'Close', noCancel: true, note: 'Your library is stored in this browser. In the desktop app, you can store it in a shared folder, such as OneDrive.' });
     [...document.querySelectorAll('dialog.ask')].pop()?.classList.add('library-location');
@@ -9125,8 +9141,9 @@ async function addToCompoundLibrary(): Promise<void> {
   if (!r) return;
   const names = [...r.added, ...r.known].map((c) => c.label || c.name || c.formula).filter(Boolean).slice(0, 4).join(', ');
   const molNotes = molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
-  const extra = molNotes.length ? ` ${molNotes.join(' ')}` : '';
-  flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length ? 9000 : 5000,
+  const unsaved = notSavedYet(lib.unsavedWhy);
+  const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved;
+  flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
 }
 
@@ -9381,6 +9398,7 @@ const refsBox = new RefsBox({
     return { list: d?.references ?? [], ticked: d?.current?.refs ?? [], cited: d?.current ? d.citedOn() : new Set<string>(), style: d?.settings.refs?.style ?? preferredCiteStyle().style, format: deckFormat(d?.settings.refs) };
   },
   library: () => libraryRefs.refs(),
+  libraryProblem: () => library.problem,
   tick: (ref, on) => { const d = deckNow(); if (d?.current) d.tickRef(d.index, ref, on); },
   cite: (ref) => citeHere(ref),
   setStyle: (style) => { const d = deckNow(); if (d) { const cur = d.settings.refs ?? { list: [] }; const { options: _o, ...rest } = cur; void _o; d.setRefs({ ...rest, style }, 'Citation Style'); } },
@@ -9536,7 +9554,7 @@ async function referencesSlideOptions(): Promise<void> {
 async function insertReference(): Promise<void> {
   if (docActive() || sheetActive()) { void openReferences(); return; }
   finishTyping();
-  const groups = (): RefGroup[] => refHolders().map((h) => ({ key: h.key, name: h.name, refs: h.refs(), style: h.citeStyle() }));
+  const groups = (): RefGroup[] => refHolders().map((h) => ({ key: h.key, name: h.name, refs: h.refs(), style: h.citeStyle(), ...(h === libraryRefs ? { problem: library.problem } : {}) }));
   const here = sameDrawing('The reference');
   // (the saved library is read the first time it is needed: its references are listed from the start, as the References window lists them)
   if (!(await continueAfter(useLibrary(), () => here.left()))) return;
@@ -12033,7 +12051,7 @@ function loadSiMode(): Promise<SiMode> {
       copyRefused: copyWasRefused,
       library: async () => {
         const lib = await useLibrary();
-        return { now: lib.now, change: (f) => lib.change(f) };
+        return { now: lib.now, change: (f) => lib.change(f), problem: lib.problem, unsavedWhy: () => lib.unsavedWhy };
       },
       pickFiles: (label, exts) => openManyBytesDialog(label, exts).catch(async (e) => { await showError(String(e)); return []; }),
       newSiProject: () => openSiProject(true),
@@ -16499,6 +16517,7 @@ const updates = new UpdateUI({
       finishTab();
       await siSavedAll();
       await ws.finishWrites();
+      await finishForUpdate(library);
       // (an SI project's save under way finishes first: it decides whether its working copy stays)
       await Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false)));
       // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
@@ -17986,7 +18005,8 @@ if (isTauri()) {
       finishTab();
       // (an SI project saves as it is typed in: what was typed last is written before the window goes)
       await siSavedAll();
-      if (!(await ws.closeAll())) {
+      // (changes to the library that can't be saved are asked about too)
+      if (!(await libraryMayClose(library, (title, message, buttons) => chooseButtons(title, message, buttons, 0), (m) => flash(m, LIBRARY_CLOSE_MS))) || !(await ws.closeAll())) {
         // (a project "Don't Save" was answered for before a later tab's Cancel is kept as it was: its changes still count)
         for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
         e.preventDefault();

@@ -101,25 +101,25 @@ const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
  *  ChemAxon's "ChemAxon Extended SMILES and SMARTS - CXSMILES and CXSMARTS"); no <, >, quotes or `. */
 const CX_EXTRAS = /^[A-Za-z0-9_$^:,.;()&*+\-/ [\]{}=#@%~]*$/;
 
-/** The types of action the Assistant can propose (AssistantAction). */
-const ACTION_TYPES: ReadonlySet<unknown> = new Set<AssistantAction['type']>(['structure', 'check', 'text']);
-
 /**
  * The actions in a parsed block, when it is a proposal: {"actions": [ … ]}, or a bare list in which
- * every item is an object with a "type"; either way at least one item's type is one the app knows
- * (an empty "actions" list proposes nothing, and is no answer either). Any other JSON (a table, a
- * count, a list of reagents with a type each) is an answer, not a proposal, and stays in the words.
+ * every item is an object with a "type"; either way at least one item is a whole action (actionsIn),
+ * or the "actions" list is empty (it proposes nothing, and is no answer either). Any other JSON (a
+ * table, a count, a list of reagents or of samples with a type each) is an answer, not a proposal,
+ * and stays in the words.
  */
-function proposalList(v: unknown): unknown[] | null {
-  const typeOf = (x: unknown): unknown => (x && typeof x === 'object' ? (x as { type?: unknown }).type : undefined);
-  const known = (list: unknown[]): boolean => list.some((x) => ACTION_TYPES.has(typeOf(x)));
-  if (Array.isArray(v)) return known(v) && v.every((x) => typeof typeOf(x) === 'string') ? v : null;
-  const list = v && typeof v === 'object' ? (v as { actions?: unknown }).actions : undefined;
-  return Array.isArray(list) && (!list.length || known(list)) ? list : null;
+function proposalIn(v: unknown): AssistantAction[] | null {
+  const bare = Array.isArray(v);
+  const list: unknown = bare ? v : v && typeof v === 'object' ? (v as { actions?: unknown }).actions : undefined;
+  if (!Array.isArray(list)) return null;
+  if (!list.length) return bare ? null : [];
+  if (bare && !list.every((x) => x && typeof x === 'object' && typeof (x as { type?: unknown }).type === 'string')) return null;
+  const actions = actionsIn(list);
+  return actions.length ? actions : null;
 }
 
 /** The last fenced block that holds a proposal, where it is in the text, and its actions. */
-function findProposal(text: string): { start: number; end: number; list: unknown[] } | null {
+function findProposal(text: string): { start: number; end: number; actions: AssistantAction[] } | null {
   // Every ``` in the answer (the last 80). A block opens with ``` and a tag (none, json, json5 or
   // jsonc, any case) up to a line end; it closes at the nearest later ``` after which what it holds
   // reads as a proposal. A ``` inside a JSON string (a code block in a text action) is therefore
@@ -135,8 +135,8 @@ function findProposal(text: string): { start: number; end: number; list: unknown
       if (marks[j] < from) continue;
       let v: unknown;
       try { v = JSON.parse(text.slice(from, marks[j])); } catch { continue; }
-      const list = proposalList(v);
-      if (list) return { start: marks[i], end: marks[j] + 3, list };
+      const actions = proposalIn(v);
+      if (actions) return { start: marks[i], end: marks[j] + 3, actions };
     }
   }
   return null;
@@ -149,7 +149,11 @@ export function parseAnswer(text: string): { prose: string; actions: AssistantAc
   const found = findProposal(text);
   if (!found) return { prose: text.trim(), actions: [] };
   const prose = (text.slice(0, found.start) + text.slice(found.end)).trim();
-  const list = found.list;
+  return { prose, actions: found.actions };
+}
+
+/** The whole actions in a list, in order (anything that isn't a well-formed action is left out). */
+function actionsIn(list: unknown[]): AssistantAction[] {
   const actions: AssistantAction[] = [];
   for (const a of list.slice(0, 10)) {
     const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
@@ -176,7 +180,7 @@ export function parseAnswer(text: string): { prose: string; actions: AssistantAc
       actions.push({ type: 'text', text: cutAt(r.text.trim(), 20000), replace: r.replace === true });
     }
   }
-  return { prose, actions };
+  return actions;
 }
 
 // --- the request log ---------------------------------------------------------------------------

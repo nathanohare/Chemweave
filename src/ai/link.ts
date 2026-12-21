@@ -211,11 +211,15 @@ export function modelsRequest(p: AiPrefs, after = ''): AiRequest {
   return { method: 'GET', path: '/models' };
 }
 
-/** What names the next page of the list of models, or '' when this was the last (the same pages as modelsRequest). */
-export function nextModels(p: AiPrefs, reply: unknown): string {
+/**
+ * What names the next page of the list of models, '' when this was the last, or null when the reply
+ * says there is another but doesn't name it (the same pages as modelsRequest).
+ */
+export function nextModels(p: AiPrefs, reply: unknown): string | null {
   const r = reply as any;
-  const next = p.provider === 'gemini' ? r?.nextPageToken : p.provider === 'anthropic' && r?.has_more === true ? r?.last_id : '';
-  return typeof next === 'string' ? next : '';
+  if (p.provider === 'gemini') return typeof (r?.nextPageToken ?? '') === 'string' ? r?.nextPageToken ?? '' : null;
+  if (p.provider !== 'anthropic' || r?.has_more !== true) return '';
+  return (typeof r.last_id === 'string' && r.last_id) || null;
 }
 
 export function modelNames(p: AiPrefs, reply: unknown): string[] {
@@ -473,13 +477,16 @@ const MODEL_PAGES = 20;
  */
 export async function aiModels(p: AiPrefs): Promise<string[]> {
   const names = new Set<string>();
+  const asked = new Set<string>();
   let after = '';
   for (let i = 0; i < MODEL_PAGES; i++) {
     const reply = await send(p, modelsRequest(p, after));
     for (const n of modelNames(p, reply)) names.add(n);
     const next = nextModels(p, reply);
-    if (!next) return [...names];
-    if (next === after) break;
+    if (next === '') return [...names];
+    // (no name for the page after, or one asked for already: a list going around in circles)
+    if (next === null || asked.has(next)) break;
+    asked.add(next);
     after = next;
   }
   throw new Error('The AI service’s list of models could not be read to its end.');

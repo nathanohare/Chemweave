@@ -4,6 +4,7 @@
 // the same folder (OneDrive, a lab drive) can both change it: each save merges what is on disk
 // with what changed here, item by item, the newer change winning (see mergeLibraries).
 
+import { withoutBom } from '../text/bom';
 import { cleanRef, findDuplicate, newRefId, type Reference } from '../document/references';
 import type { Contents } from '../model';
 
@@ -235,7 +236,7 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   if (!text) return emptyLibrary();
   let raw: Record<string, unknown>;
   try {
-    raw = JSON.parse(text) as Record<string, unknown>;
+    raw = JSON.parse(withoutBom(text)) as Record<string, unknown>;
   } catch {
     return emptyLibrary();
   }
@@ -268,7 +269,7 @@ const LIBRARY_VERSION = 1;
  */
 export function libraryTextProblem(text: string): string | null {
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { return 'the file there is damaged, so it was left as it is'; }
+  try { raw = JSON.parse(withoutBom(text)); } catch { return 'the file there is damaged, so it was left as it is'; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'the file there is damaged, so it was left as it is';
   const o = raw as Record<string, unknown>;
   // (a version that isn't a number, "1" or null, is a damaged file, not a newer one)
@@ -288,6 +289,11 @@ export function libraryTextProblem(text: string): string | null {
 /** Whether a library file's text can be read and saved over without losing what it holds (libraryTextProblem). */
 export function isLibraryText(text: string): boolean {
   return libraryTextProblem(text) === null;
+}
+
+/** What a message that something was added to the library adds while it can't be saved (Library.unsavedWhy), or ''. */
+export function notSavedYet(why: string): string {
+  return why ? ` This is not saved yet. ${why.replace(/\.?$/, '.')}` : '';
 }
 
 export function libraryText(lib: LibraryData): string {

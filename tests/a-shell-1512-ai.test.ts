@@ -21,6 +21,18 @@ describe('Assistant: a JSON list in the answer', () => {
     }
   });
 
+  it('whose items have an action\'s type but aren\'t one stays in the words, and doesn\'t hide a proposal before it', () => {
+    const lists = [
+      [{ type: 'structure', name: 'ethanol' }], [{ type: 'check', name: 'melting point' }, { type: 'text', name: 'title' }], [{ type: 'structure', smiles: '<b>CCO</b>' }],
+    ];
+    for (const list of lists) for (const v of [list, { actions: list }]) {
+      expect(parseAnswer(block(v))).toEqual({ prose: block(v), actions: [] });
+      const both = parseAnswer(`${block({ actions: [{ type: 'structure', smiles: 'CCO' }] })}\n\n${block(v)}`);
+      expect(both.actions).toEqual([{ type: 'structure', smiles: 'CCO', replace: false }]);
+      expect(both.prose).toContain(JSON.stringify(v));
+    }
+  });
+
   it('is still a proposal when an item is an action, and is taken out of the words', () => {
     const text = { type: 'text', text: 'To a solution' };
     for (const v of [[text], [{ type: 'other' }, text], { actions: [text, { type: 'other' }] }]) {
@@ -74,6 +86,16 @@ describe('the list of models a service offers', () => {
     const same = service({ models: [{ name: 'models/one' }], nextPageToken: 'again' });
     await expect(aiModels(prefs('gemini'))).rejects.toThrow(/could not be read to its end/);
     expect(same.length).toBeLessThan(5);
+    // (A, B, A, B: stopped the first time a page comes around again)
+    const page = (token: string) => ({ models: [{ name: 'models/one' }], nextPageToken: token });
+    const round = service(page('a'), page('b'), page('a'), page('b'), page('a'));
+    await expect(aiModels(prefs('gemini'))).rejects.toThrow(/could not be read to its end/);
+    expect(round).toHaveLength(3);
+    // (more pages, but nothing that names the next)
+    for (const last_id of [undefined, null, '']) {
+      service({ data: [{ id: 'one' }], has_more: true, last_id });
+      await expect(aiModels(prefs('anthropic'))).rejects.toThrow(/could not be read to its end/);
+    }
     let n = 0;
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ models: [], nextPageToken: `t${n++}` }))));
     await expect(aiModels(prefs('gemini'))).rejects.toThrow(/could not be read to its end/);
