@@ -291,11 +291,6 @@ export function isLibraryText(text: string): boolean {
   return libraryTextProblem(text) === null;
 }
 
-/** What a message that something was added to the library adds while it can't be saved (Library.unsavedWhy), or ''. */
-export function notSavedYet(why: string): string {
-  return why ? ` This is not saved yet. ${why.replace(/\.?$/, '.')}` : '';
-}
-
 export function libraryText(lib: LibraryData): string {
   // (the parts this version doesn't know go back at the top level, after its own)
   const { extra, ...known } = lib;

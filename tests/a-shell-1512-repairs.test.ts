@@ -18,7 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
-import { emptyLibrary, libraryText, libraryTextProblem, notSavedYet, parseLibrary, type LibReference } from '../src/library/library';
+import { emptyLibrary, libraryText, libraryTextProblem, parseLibrary, type LibReference } from '../src/library/library';
 import { Library, LIBRARY_FILE, folderPlace, storePlace, type LibraryPlace } from '../src/library/library-store';
 import { finishForUpdate, libraryMayClose } from '../src/library/closing';
 import { getText, memoryStore, putText } from '../src/keep/store';
@@ -26,7 +26,7 @@ import { blankRef } from '../src/document/references';
 import { CITE_PRESETS } from '../src/document/cite-styles';
 import { RefsBox } from '../src/ui/refs-box';
 import { chooseRefsToInsert } from '../src/ui/insert-ref-dialog';
-import { sayWhenClear } from '../src/ui/message-wait';
+import { notSavedYet, sayWhenClear } from '../src/ui/message-wait';
 import { importedForCheck } from '../src/chem/nmr/known-peaks';
 import { NmrPanel } from '../src/ui/nmr-panel';
 import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../src/ui/knowledge-base';

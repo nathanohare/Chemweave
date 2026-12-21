@@ -7959,7 +7959,7 @@ export class SiMode {
     if (!ins.length) { this.host.flash('None of these compounds has a structure yet.'); return; }
     const lib = await this.host.library();
     const { addStructures } = await import('./compound-library');
-    const { noteMentions, notSavedYet } = await import('../library/library');
+    const { noteMentions } = await import('../library/library');
     let added = 0, known = 0;
     lib.change((d) => {
       const got = addStructures(d, ins, p.key);
@@ -7967,6 +7967,7 @@ export class SiMode {
       known = got.known.length;
       return noteMentions(got.lib, p.key, ins.map((x) => ({ smiles: x.smiles, ...(x.label ? { label: x.label } : {}) })));
     });
+    const { notSavedYet } = await import('./message-wait');
     const unsaved = notSavedYet(lib.unsavedWhy?.() ?? '');
     this.host.flash(`Compound Library: ${added} added${known ? `, ${known} already there` : ''}. Each lists this SI project as where it appears.${unsaved}`, unsaved ? 9000 : 6000);
   }

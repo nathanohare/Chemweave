@@ -1,5 +1,10 @@
-// A message about something nobody asked for just now (the library read in the background after a
-// file is opened or saved) never takes the place of the one showing.
+// Messages about the library's troubles. One about something nobody asked for just now (the library
+// read in the background after a file is opened or saved) never takes the place of the one showing.
+
+/** What a message that something was added to the library adds while it can't be saved (Library.unsavedWhy), or ''. */
+export function notSavedYet(why: string): string {
+  return why ? ` This is not saved yet. ${why.replace(/\.?$/, '.')}` : '';
+}
 
 /**
  * Say `text` with `say` once the message in `box` (shown while it has the class "show") has gone: at
