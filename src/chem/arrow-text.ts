@@ -202,6 +202,18 @@ export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
 }
 
 /**
+ * A caption's runs with their text changed to `text`, typed in a plain field: the start and end
+ * that stayed keep their formatting (the italic n of n-BuLi), and only what changed between them is
+ * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts.
+ */
+function retypedRuns(runs: TextRun[], text: string): TextRun[] {
+  const { start, end, tail } = rt.changedRange(plainText(runs), text);
+  const like = rt.lookOnly(rt.typingStyle(runs, start, end, {}));
+  const typed = rt.sliceRuns(textRuns(text, [like]), start, text.length - tail);
+  return rt.replaceRange(runs, start, end, typed);
+}
+
+/**
  * Line the text up on both sides of an arrow as the settings say: stacked out from it, along it
  * from the lead-in (fitting) or centred on its shaft. Call inside an edit.
  */
@@ -320,7 +332,7 @@ export function setSideText(doc: Doc, m: Measure, r: Arrow, side: ArrowSide, tex
   if (cur) {
     if (plainText(cur.runs) === t) return;
     if (!t.trim()) doc.removeCaption(cur.id);
-    else doc.updateCaption(cur.id, { runs: textRuns(t, cur.runs) });
+    else doc.updateCaption(cur.id, { runs: retypedRuns(cur.runs, t) });
     fitArrowToText(doc, m, r);
     return;
   }
