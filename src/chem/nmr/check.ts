@@ -114,10 +114,13 @@ function tooLong(body: string, m: RegExpExecArray): boolean {
   if (digit(m.index - 1) || digit(m.index + m[1].length)) return true;
   return m[2] !== undefined && digit(m.index + m[0].lastIndexOf(m[2]) + m[2].length);
 }
-/** Where the run of digits, points and dashes from `at` ends (a range's dash of any kind, so a too-long number's range is skipped whole). */
+const RANGE_END = /\s*[-‒–—−]\s*-?\d[\d.\-‒–—−]*/y;
+/** Where the run of digits, points and dashes from `at` ends (a range's dash of any kind, spaced too, so a too-long number's range is skipped whole). */
 function digitsEnd(body: string, at: number): number {
   let i = at;
   while (i < body.length && /[\d.\-‒–—−]/.test(body[i])) i++;
+  RANGE_END.lastIndex = i;
+  if (RANGE_END.test(body)) i = RANGE_END.lastIndex;
   return Math.max(i, at + 1);
 }
 const num = (s: string): number => Number(s.replace('−', '-'));

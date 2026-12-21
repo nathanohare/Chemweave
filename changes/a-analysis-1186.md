@@ -5,4 +5,6 @@ Fixed: SI Project: a coupling constant written without an equals sign, such as "
 Fixed: Analysis: xTB Refine checks a multiplicity it is given against the molecule's electron count wherever it comes from, so one of the wrong parity is never sent to xtb.
 Fixed: Analysis: Check NMR Data reads a pasted text with a very long run of digits at once rather than taking seconds, and no part of a number longer than any shift is read as one.
 Fixed: Knowledge Base: Import Table names a column with no heading by its place, made unique ("Column 1 (2)") when another column already has that heading, so a column with no heading is never named the same as a headed one.
-Fixed: SI Project: in a peak's couplings, the number of a next J ("2J = 12 Hz, 3J = 7 Hz") or a spectrometer frequency after a coupling ("J = 8.1 Hz, 400 MHz") is no longer read as a further coupling constant.
+Fixed: SI Project: in a peak's couplings, the number of a next J ("2J = 12 Hz, 3J = 7 Hz") or a spectrometer frequency after a coupling ("J = 8.1 Hz, 400 MHz", also written 400 mhz or 400-MHz, or on the next line) is no longer read as a further coupling constant.
+Fixed: Canvas: Mass Fragmentation breaks a bond that meets a later atom of a label (a ring on the second carbon of a CH2CH2 label), instead of leaving the molecule in one piece.
+Fixed: Analysis: Check NMR Data reads both couplings when the first is written with no space before its Hz ("2J 47Hz, 3J 7Hz"), instead of only the second.

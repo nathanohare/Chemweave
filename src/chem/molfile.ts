@@ -28,6 +28,11 @@ export interface MolExport {
   molblock: string;
   /** Molfile atom index (0-based) → drawn atom id, or −1 for atoms expanded from a label. */
   map: number[];
+  /**
+   * Each drawn bond written, by its id, as its pair of molfile atoms: the atom of a label it meets (BeginAttach,
+   * EndAttach), which `map` can't tell. Bonds left out (dative, to a multicentre point) are not in it.
+   */
+  bondAtoms: Map<number, [number, number]>;
   /** Labels that could not be interpreted (shown as warnings). */
   unknownLabels: string[];
   /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them). */
@@ -167,6 +172,8 @@ export interface MAtom {
  */
 export interface MBond {
   a: number; b: number; order: number; stereo: number;
+  /** The drawn bond it is, when it is one (not one inside a label). */
+  drawn?: number;
   /**
    * A multicentre bond (V3000 only): `a` is a "*" atom standing for these atoms (counted from 0)
    * together, ENDPTS=; with `attach` 'ALL' a hapto bond to all of them (η⁵-Cp), with 'ANY' a
@@ -1456,7 +1463,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (dative.has(b.id)) {
         // from the atom giving the bond to the metal (V2000 bond type 9, a coordination bond)
         const donor = isMetalAtom(doc.atoms.get(b.a1)) ? b.a2 : b.a1;
-        bonds.push({ a: endOf(donor, b), b: endOf(donor === b.a1 ? b.a2 : b.a1, b), order: 9, stereo: 0 });
+        bonds.push({ a: endOf(donor, b), b: endOf(donor === b.a1 ? b.a2 : b.a1, b), order: 9, stereo: 0, drawn: b.id });
         continue;
       }
       const order = kekule.get(b.id) ?? (b.order === 1.5 ? 4 : b.order === 2 ? 2 : b.order === 3 ? 3 : 1);
@@ -1480,7 +1487,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
           && !doc.ringThroughBond(b.id, 7, (e) => !outsideValence(e) && ringPlace(e.a1) && ringPlace(e.a2)) ? 3 : 0;
       const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
       // (each end on the label atom it meets: b's own ends, BeginAttach on its a1)
-      bonds.push({ a: endOf(from, b), b: endOf(to, b), order, stereo });
+      bonds.push({ a: endOf(from, b), b: endOf(to, b), order, stereo, drawn: b.id });
     }
   }
 
@@ -1678,7 +1685,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
-  const out = { map, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
+  // (read here, after the atoms were put in their final order)
+  const bondAtoms = new Map<number, [number, number]>();
+  for (const b of bonds) if (b.drawn !== undefined) bondAtoms.set(b.drawn, [b.a, b.b]);
+  const out = { map, bondAtoms, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }

@@ -3,9 +3,9 @@
 // The masses come from the chemistry engine (massFragments in props.ts); this file works out
 // which bonds the line crosses and where the captions go.
 
-import type { Doc, TextRun } from '../model';
-import { toMolfile, type MolExport } from './molfile';
-import { buildVariant, genericSites, type GenericPick } from './markush';
+import { outsideValence, type Doc, type TextRun } from '../model';
+import { haptoJoins, toMolfile, type MolExport } from './molfile';
+import { buildVariant, genericSites, placeGroups } from './markush';
 import type { Vec, Rect } from '../geom';
 
 /** Whether segments ab and cd cross (touching at an end doesn't count). */
@@ -111,14 +111,17 @@ function withoutPlaces(molblock: string): string {
  * the same atoms in one piece with the atom `root`, written out as the same molfile (`molblock`)
  * but for the atoms' places. An element, charge or bond changed meanwhile keeps the atoms' ids but
  * not the molfile, so the pieces' formulas would be another structure's; an atom only moved keeps
- * the formulas, so the pieces are still labeled (where the atoms are now).
+ * the formulas, so the pieces are still labeled (where the atoms are now). `molblock` is
+ * fragmentSource's, with the groups on variable attachments in place (the drawing's own leaves out
+ * the bonds to their points, so a change to one wouldn't show), and `bondIds` the broken bonds.
  */
-export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<number>, molblock: string): boolean {
+export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<number>, molblock: string, bondIds: readonly number[] = []): boolean {
   if (!doc.atoms.has(root)) return false;
   for (const id of frag) if (!doc.atoms.has(id)) return false;
   const now = doc.fragmentOf(root);
   if (now.size !== frag.size || [...now].some((id) => !frag.has(id))) return false;
-  return withoutPlaces(toMolfile(doc, frag).molblock) === withoutPlaces(molblock);
+  const src = fragmentSource(doc, frag, bondIds);
+  return !src.refused && withoutPlaces(src.ex.molblock) === withoutPlaces(molblock);
 }
 
 /**
@@ -134,54 +137,60 @@ export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<numb
 export function fragmentSource(doc: Doc, frag: ReadonlySet<number>, bondIds: readonly number[]): { ex: MolExport; cuts: [number, number][]; refused?: undefined } | { refused: 'ring' | 'hydrogen' } {
   const sites = genericSites(doc, frag);
   const broken = new Set(bondIds);
-  const pick: GenericPick = sites.map(() => '');
-  // (the ring atom each group goes on, by the group's bond to its point: one point can carry two groups)
-  const ringAtom = new Map<number, { ring: number; sub: number }>();
+  /** Each group's bond to its point, as its bond in the variant. */
+  const placed = new Map<number, number>();
+  let src = doc;
   if (sites.some((s) => s.kind === 'position')) {
-    // the pieces of the drawing with the broken bonds and the bonds to multicentre points left out
+    const atoms = [...frag].filter((id) => !doc.atoms.get(id)?.multi);
+    // (what holds pieces together with no bond in the engine's molfile: a hapto ring and its metal)
+    const held = new Map<number, number[]>();
+    for (const [i, j] of haptoJoins(doc, { map: atoms })) {
+      for (const [p, q] of [[atoms[i], atoms[j]], [atoms[j], atoms[i]]]) { const l = held.get(p); if (l) l.push(q); else held.set(p, [q]); }
+    }
+    // the pieces of the drawing with the broken bonds, the bonds to multicentre points and those
+    // the engine isn't given (dative, hydrogen, ionic, partial) left out
     const piece = new Map<number, number>();
-    for (const start of frag) {
-      if (piece.has(start) || doc.atoms.get(start)?.multi) continue;
+    for (const start of atoms) {
+      if (piece.has(start)) continue;
       piece.set(start, start);
       const stack = [start];
       while (stack.length) {
         const at = stack.pop()!;
+        const near = [...(held.get(at) ?? [])];
         for (const bid of doc.adj.get(at) ?? []) {
-          if (broken.has(bid)) continue;
           const b = doc.bonds.get(bid)!;
-          const o = b.a1 === at ? b.a2 : b.a1;
+          if (!broken.has(bid) && !outsideValence(b)) near.push(b.a1 === at ? b.a2 : b.a1);
+        }
+        for (const o of near) {
           if (piece.has(o) || !frag.has(o) || doc.atoms.get(o)?.multi) continue;
           piece.set(o, start);
           stack.push(o);
         }
       }
     }
-    // (each group on a ring atom with a hydrogen left for it, two groups on one ring on two atoms where they can be)
-    const left = new Map<number, number>();
+    for (const s of sites) if (s.kind === 'position' && new Set(s.ring.map((m) => piece.get(m))).size > 1) return { refused: 'ring' };
+    // (a group with no ring hydrogen left to take the place of would be in no piece: said, not left out)
+    const pick = placeGroups(sites);
+    if (!pick) return { refused: 'hydrogen' };
+    src = buildVariant(doc, frag, sites, pick);
+    // (a group's bond to its point is, in the variant, its bond to its ring atom: one point can carry two groups)
     for (const [i, s] of sites.entries()) {
-      if (s.kind !== 'position') continue;
-      if (new Set(s.ring.map((m) => piece.get(m))).size > 1) return { refused: 'ring' };
-      const k = s.ring.findIndex((m, j) => (left.get(m) ?? s.hydrogens[j]) >= s.order);
-      // (a group with no ring hydrogen left to take the place of would be in no piece: said, not left out)
-      if (k < 0) return { refused: 'hydrogen' };
-      const m = s.ring[k];
-      left.set(m, (left.get(m) ?? s.hydrogens[k]) - s.order);
-      pick[i] = m;
-      ringAtom.set(s.bond, { ring: m, sub: s.sub });
+      const b = s.kind === 'position' ? src.bondBetween(Number(pick[i]), s.sub) : null;
+      if (b && s.kind === 'position') placed.set(s.bond, b.id);
     }
   }
-  const src = ringAtom.size ? buildVariant(doc, frag, sites, pick) : doc;
-  const ids = ringAtom.size ? new Set([...frag].filter((id) => src.atoms.has(id))) : frag;
-  const ex = toMolfile(src, ids);
+  const ex = toMolfile(src, src === doc ? frag : [...frag].filter((id) => src.atoms.has(id)));
   const index = new Map<number, number>();
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const cuts: [number, number][] = [];
   for (const bid of bondIds) {
     const b = doc.bonds.get(bid);
     if (!b) continue;
-    // (a group's bond to its point is its bond to its ring atom; any other bond, a hapto one, as drawn)
-    const site = ringAtom.get(bid);
-    const p = index.get(site ? site.ring : b.a1), q = index.get(site ? site.sub : b.a2);
+    // (the molfile atoms the bond joins, a later atom of a label too, the O of CH2CH2OH)
+    const at = ex.bondAtoms.get(placed.get(bid) ?? bid);
+    if (at) { cuts.push(at); continue; }
+    // (a hydrogen, ionic or partial bond isn't in the molfile: the pieces are the ones at its two ends)
+    const p = index.get(b.a1), q = index.get(b.a2);
     if (p !== undefined && q !== undefined && p !== q) cuts.push([p, q]);
   }
   return { ex, cuts };

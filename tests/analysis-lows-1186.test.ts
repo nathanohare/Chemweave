@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { fragmentSource } from '../src/chem/fragments';
+import { fragmentSource, fragmentUnchanged } from '../src/chem/fragments';
 import { massFragments } from '../src/chem/props';
 import { couplings } from '../src/si/nmr';
 import { parsePeakLists } from '../src/chem/nmr/check';
@@ -95,6 +95,87 @@ describe('Mass Fragmentation with a variable attachment', () => {
     expect(pieces(doc, [methyl])).toBe('hydrogen');
     expect(pieces(doc, [toO])).toBe('hydrogen');
   });
+
+  /** A ring of `n` carbons, single bonds but for the `doubles` (its bonds by place), and what `more` draws on it. */
+  function ringWith(n: number, doubles: number[], more: (doc: Doc, ring: number[]) => number[]) {
+    const doc = new Doc();
+    const bonds = doc.edit('m', () => {
+      const ring = Array.from({ length: n }, (_, k) => doc.addAtom(20 * Math.cos((2 * k * Math.PI) / n), 20 * Math.sin((2 * k * Math.PI) / n)).id);
+      ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % n], doubles.includes(k) ? 2 : 1));
+      return more(doc, ring);
+    });
+    return { doc, bonds };
+  }
+  const onPoint = (doc: Doc, at: number[], x: number, z: number, order = 1) => {
+    const p = doc.addAtom(x, 0, 0, { multi: at, variable: true, ringOf: at });
+    return doc.addBond(p.id, doc.addAtom(x, 40, z).id, order).id;
+  };
+
+  // (2-chloroethyl)benzene, C8H9Cl (PubChem), its CH2CH2 one label: the Cl on its first C, the ring on its second,
+  // the 4th character (EndAttach counts them from 1). The ring's bond broken: C6H5 and C2H4Cl
+  const phenethyl = (variable: boolean) => ringWith(6, [0, 2, 4], (d, ring) => {
+    const l = d.addAtom(60, 0, 6, { label: 'CH2CH2' }).id;
+    d.addBond(l, d.addAtom(80, 10, 17).id, 1, 'solid', { beginAttach: 1 });
+    const from = variable ? d.addAtom(0, 0, 0, { multi: ring.slice(), variable: true, ringOf: ring.slice() }).id : ring[0];
+    return [d.addBond(from, l, 1, 'solid', { endAttach: 4 }).id];
+  });
+  it('cuts a variable bond that meets a later atom of a label', () => {
+    const { doc, bonds } = phenethyl(true);
+    expect(pieces(doc, bonds)).toEqual(['C2H4Cl', 'C6H5']);
+  });
+
+  it('cuts an ordinary bond that meets a later atom of a label', () => {
+    const { doc, bonds } = phenethyl(false);
+    expect(pieces(doc, bonds)).toEqual(['C2H4Cl', 'C6H5']);
+  });
+
+  it('bonds one group joined through two attachments to two ring atoms', () => {
+    // (an O bonded twice to one cyclohexane ring, an epoxide or a bridge: cyclohexene oxide, C6H10O: PubChem;
+    // both bonds broken leaves C6H10 and O)
+    const { doc, bonds } = ringWith(6, [], (d, ring) => {
+      const o = d.addAtom(0, 60, 8).id;
+      return [-10, 10].map((x) => d.addBond(d.addAtom(x, 0, 0, { multi: ring.slice(), variable: true, ringOf: ring.slice() }).id, o).id);
+    });
+    expect(pieces(doc, bonds)).toEqual(['C6H10', 'O']);
+    // (with one bond broken it is one piece still, held by the other)
+    expect(pieces(doc, [bonds[0]])).toEqual(['C6H10O']);
+  });
+
+  it('finds the placement there is, whichever group was drawn first', () => {
+    // cyclopentadiene (C5H6: one CH2, four CH) with Cl anywhere on it and =O, which only the CH2 has room
+    // for: a chlorocyclopentadienone, C5H3ClO (counted from C5H6: H to Cl, CH2 to C=O)
+    const { doc, bonds } = ringWith(5, [1, 3], (d, ring) => [onPoint(d, ring.slice(), -10, 17), onPoint(d, ring.slice(), 10, 8, 2)]);
+    expect(pieces(doc, [bonds[0]])).toEqual(['C5H3O', 'Cl']);
+    // benzene with F on any carbon, and Cl and Br on one carbon each: C6H3BrClF
+    const three = ringWith(6, [0, 2, 4], (d, ring) => [onPoint(d, ring.slice(), -10, 9), onPoint(d, [ring[0], ring[1]], 0, 17), onPoint(d, [ring[0], ring[1]], 10, 35)]);
+    expect(pieces(three.doc, [three.bonds[0]])).toEqual(['C6H3BrCl', 'F']);
+  });
+
+  it('does not take ring halves held only by a dative bond for one piece', () => {
+    // (no source needed: which pieces, not a formula)
+    const { doc, bonds } = ringWith(6, [], (d, ring) => {
+      onPoint(d, ring.slice(), 0, 17);
+      const n = d.addAtom(40, 10, 7).id, b = d.addAtom(-40, 10, 5).id;
+      d.addBond(ring[0], n); d.addBond(ring[3], b); d.addBond(n, b, 1, 'dative');
+      return [d.bondBetween(ring[1], ring[2])!.id, d.bondBetween(ring[4], ring[5])!.id];
+    });
+    expect(pieces(doc, bonds)).toBe('ambiguous');
+  });
+
+  it('sees a variable bond changed while the engine worked', () => {
+    // (no source needed: same drawing or not)
+    const { doc, bonds } = ringWith(6, [], (d, ring) => [d.addBond(ring[0], d.addAtom(60, 0).id).id, onPoint(d, ring.slice(), 0, 8)]);
+    const [cut, toO] = bonds;
+    const root = doc.bonds.get(cut)!.a1, frag = doc.fragmentOf(root);
+    const src = fragmentSource(doc, frag, [cut]);
+    if (src.refused) throw new Error(src.refused);
+    expect(fragmentUnchanged(doc, root, frag, src.ex.molblock, [cut])).toBe(true);
+    doc.edit('move', () => doc.updateAtom(root, { x: 25 }));
+    expect(fragmentUnchanged(doc, root, frag, src.ex.molblock, [cut])).toBe(true);
+    // (OH made =O)
+    doc.edit('order', () => doc.updateBond(toO, { order: 2 }));
+    expect(fragmentUnchanged(doc, root, frag, src.ex.molblock, [cut])).toBe(false);
+  });
 });
 
 describe('SI couplings written without "="', () => {
@@ -119,8 +200,24 @@ describe('SI couplings written without "="', () => {
     expect(couplings('2J = 12 Hz, 3J = 7 Hz').map((c) => c.value)).toEqual([12, 7]);
     expect(couplings('J 8.1 Hz, 400 MHz').map((c) => c.value)).toEqual([8.1]);
     expect(couplings('J = 8.1 Hz, 400 MHz').map((c) => c.value)).toEqual([8.1]);
+    // (however the unit is written, and on the next line)
+    for (const f of ['400 mhz', '400 Mhz', '400-MHz', '400 - MHz', '400\nMHz', '400 khz', '7\nJ = 3 Hz']) {
+      for (const j of ['J 8.1 Hz', 'J = 8.1 Hz']) expect(couplings(`${j}, ${f}`).map((c) => c.value), f).toEqual(f.includes('J') ? [8.1, 3] : [8.1]);
+    }
     // (a list of values still reads whole)
     expect(couplings('J = 8.0, 2.0 Hz').map((c) => c.value)).toEqual([8, 2]);
+  });
+});
+
+describe('a coupling with no space before its Hz, before a next J', () => {
+  // (no source needed: report text read back)
+  it('is read in the SI Project and in Check NMR Data', () => {
+    for (const t of ['2J 47Hz, 3J 7Hz', '2J = 47Hz, 3J = 7Hz', 'J 47Hz, J 7Hz']) {
+      expect(couplings(t).map((c) => c.value), t).toEqual([47, 7]);
+      expect(parsePeakLists(`1H NMR (400 MHz, CDCl3) δ 4.50 (dt, ${t}, 1H)`)[0].peaks[0].j, t).toEqual([47, 7]);
+    }
+    // (nuclei with their mass numbers are still a label)
+    expect(couplings('J 13C-19F 245 Hz').map((c) => c.value)).toEqual([245]);
   });
 });
 
@@ -164,6 +261,10 @@ describe('Check NMR Data: a very long run of digits', () => {
     for (const dash of ['-', '–', '—']) {
       const c = parsePeakLists(`13C NMR (101 MHz, CDCl3) δ 128.4, 1234567${dash}77.2, 14.1`)[0];
       expect(c.peaks.map((p) => p.value), dash).toEqual([128.4, 14.1]);
+      const spaced = parsePeakLists(`13C NMR (101 MHz, CDCl3) δ 128.4, 1234567 ${dash} 77.2, 14.1`)[0];
+      expect(spaced.peaks.map((p) => p.value), `spaced ${dash}`).toEqual([128.4, 14.1]);
+      const h = parsePeakLists(`1H NMR (400 MHz, CDCl3) δ 1234567 ${dash} 7.26 (s, 1H), 2.10 (s, 3H)`)[0];
+      expect(h.peaks.map((p) => p.value), `1H ${dash}`).toEqual([2.1]);
     }
   });
 });
