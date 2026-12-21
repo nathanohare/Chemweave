@@ -16,6 +16,7 @@ import { readRef, newChartId, type Chart } from '../sheet/chart';
 import type { Value } from '../sheet/values';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource,
+  filePivot,
   PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
 import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange } from '../sheet/pivot-sheet';
@@ -118,6 +119,7 @@ export class SheetPivots {
     this.wb.edit(label, () => writePivot(s, pt), this.view.place());
     this.view.refresh();
     if (this.fieldsWin && ToolWindow.open === this.fieldsWin && this.fieldsOf?.id === pt.id) this.renderFields();
+    if (pt.file?.grouped) this.host.flash(`${pt.name} no longer has its grouped or calculated fields from Excel. Undo brings them back.`, 8000);
     return true;
   }
 
@@ -219,6 +221,9 @@ export class SheetPivots {
   }
 
   private insertChart(s: Sheet, pt: PivotTable): void {
+    // (with no report to chart, why)
+    const rep = reportOf(this.wb, s, pt);
+    if (typeof rep === 'string') { this.host.flash(rep, 6000); return; }
     this.view.commitEdit();
     this.wb.edit('Insert PivotChart', () => this.addChart(s, pt), this.view.place());
     this.view.refresh();
@@ -366,6 +371,14 @@ export class SheetPivots {
       const v = name.value.trim();
       if (!v) { name.value = pt.name; return; }
       if (this.wb.sheets.some((x) => x.pivots.some((p) => p.id !== pt.id && p.name.toLowerCase() === v.toLowerCase()))) { this.host.flash('A PivotTable with this name already exists.'); name.value = pt.name; return; }
+      const c = this.current();
+      // (one kept as Excel's file has it takes a name without being laid out again)
+      if (c && filePivot(c.pt)) {
+        this.view.commitEdit();
+        this.wb.edit('PivotTable Name', () => c.sheet.setPivots(c.sheet.pivots.map((p) => (p.id === c.pt.id ? { ...p, name: v } : p))), this.view.place());
+        this.view.refresh();
+        return;
+      }
       this.change('PivotTable Name', (p) => ({ ...p, name: v }));
     });
   }

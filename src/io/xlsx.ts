@@ -57,13 +57,14 @@ import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/ta
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
+import { keepPivot, needsFile, writeKeptPivot, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
 import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
-import { type PivotTable, seenPivotId, newPivotId } from '../sheet/pivot';
+import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, pivotPrint, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
 import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme, themeSlotHex } from './xlsx-view';
-import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs } from './xlsx-view';
+import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs, mainXml } from './xlsx-view';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders } from '../sheet/cell-styles';
 import type { WorkbookTheme } from '../sheet/themes';
 import { themeOf } from '../sheet/themes';
@@ -716,6 +717,11 @@ class Styles {
     return id;
   }
 
+  /** The number of a number format's code. */
+  numberFormat(code: string): number {
+    return this.numFmt(code);
+  }
+
   /** The style index for a cell's formatting. */
   xf(st: CellStyle | undefined): number {
     const s = st ?? {};
@@ -993,6 +999,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const chemdrawFor = new Map<string, { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null>();
   const printOf = new Map<number, string>();
   const pivotCaches: string[] = [];
+  /** Kept pivot caches written so far, with their numbers: PivotTables that shared one still do. */
+  const keptCaches = new Map<KeptPivotCache, number>();
   let anyDynamic = false;
   // (whether any cell still points at a rich value: none, and the rich values' parts aren't written)
   let anyRich = false;
@@ -1054,7 +1062,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const standWrote: [number, Wrote][] | null = standIn ? [] : null;
     if (standWrote) ms.standIn = standWrote;
     if (s.dataTables.length) ms.dataTables = s.dataTables;
-    if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots;
+    // (and a PivotTable's own parts)
+    if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots.map(({ file: _file, ...p }) => p);
     // a data table's TABLE() formula sits on its first result cell
     const dataTableAt = new Map(s.dataTables.map((t) => [keyOf(t.ref.r1, t.ref.c1), t]));
     // a table's header cells hold its column names, as Excel needs them (filled in and all different)
@@ -1482,7 +1491,14 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // PivotTables: a cache (the records) and a pivot table part for each, refreshed when Excel opens them
     for (const pt of standIn ? [] : s.pivots) {
       const parts = pivotParts(book, s, pt, pivotNo + 1);
-      if (!parts) continue;
+      if (!parts) {
+        // one that can't be laid out here: its parts as Excel's file had them, or a word that it is gone
+        const file = filePivot(pt);
+        const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }) : null;
+        if (written) { pivotNo++; if (written.cache) pivotCaches.push(written.cache); }
+        else if (pt.last && opts.notes) opts.notes.push(pivotLostNote(pt));
+        continue;
+      }
       pivotNo++;
       // (by name in an object of its own: a PivotTable may be named __proto__)
       if (parts.sourceEnd !== undefined) (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[pt.name] = parts.sourceEnd;
@@ -2140,6 +2156,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const colourOf = (el: Element | null) => readColour(el, theme);
   const dxfs = readDxfs(stylesDoc, colourOf);
   const dxfEls = stylesDoc ? kids(kid(stylesDoc.documentElement, 'dxfs'), 'dxf') : [];
+  // (what a kept PivotTable's parts point at by number)
+  const pivotFormats: PivotFormats = {
+    numFmts: new Map(stylesDoc ? kids(kid(stylesDoc.documentElement, 'numFmts'), 'numFmt').map((f) => [Number(f.getAttribute('numFmtId')), f.getAttribute('formatCode') ?? 'General']) : []),
+    dxfs: dxfEls.map(mainXml),
+  };
   const personsPath = relTarget(NOTES_REL.persons);
   const personsDoc = personsPath ? pkg.xml(personsPath) : null;
   const ssPath = relTarget(RELS.sharedStrings);
@@ -2265,6 +2286,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const foreignPivots: PivotTable[] = [];
   // (each such PivotTable's sheet, and the id our copy gave it, which its PivotCharts point at)
   const pivotWas = new Map<PivotTable, { s: Sheet; id: number }>();
+  // each PivotTable's parts in this file, for the ones that turn out not to be laid out here
+  const pivotFiles = new Map<PivotTable, KeptPivot>();
+  const keptPivotCaches = new Map<string, KeptPivotCache>();
   const foreignDataTables: DataTable[] = [];
   // (and, as for tables, a PivotTable or data table id our copy gives once only: a second saved
   // with an id already taken, on another sheet say, keeps what our copy says of it with a new id)
@@ -2753,8 +2777,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const td = pkg.xml(r.target);
         const cacheTarget = [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target;
         const cacheDoc = cacheTarget ? pkg.xml(cacheTarget) : null;
-        const got = td ? readPivot(td, cacheDoc, s.name) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name, cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
+        const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);
         if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name))) {
           // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
@@ -2767,8 +2792,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (ourPivotIds.has(mine.id)) { foreignPivots.push(kept); pivotWas.set(kept, { s, id: mine.id }); }
           else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
           pivots.push(kept);
+          pivotFiles.set(kept, file);
         } else {
           pivots.push(got); foreignPivots.push(got);
+          pivotFiles.set(got, file);
           // (its old id, which its PivotCharts point at, is not given to another PivotTable read here)
           if (mine) { pivotWas.set(got, { s, id: mine.id }); seenPivotId(mine.id); }
         }
@@ -3130,6 +3157,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     book.excel = { ...book.excel, calculated: true };
   }
   if (richValues) keepPointers(book, pointers);
+
+  // (once every sheet, table and name a PivotTable's source can be in is read)
+  for (const s of book.sheets) for (const pt of s.pivots) {
+    const file = pivotFiles.get(pt);
+    if (file && needsFile(book, s, pt, file)) pt.file = { ...file, print: pivotPrint(pt) };
+  }
 
   // (only pictures, unless some are data types or the like)
   const what = (many: boolean) => (richOther ? (many ? 'pictures or other values' : 'a picture or other value') : many ? 'pictures' : 'a picture');
