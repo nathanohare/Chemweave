@@ -3,7 +3,7 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 // @ts-expect-error a plain JavaScript script
-import { withoutComments, parseChangeFile, renderEntries, needsEntry, changeFiles, prOf, sortTags, renderChangelog, issuesIn, isRollUp, TYPES, fitNotes, NOTES_LIMIT } from '../scripts/changelog.mjs';
+import { withoutComments, parseChangeFile, renderEntries, needsEntry, changeFiles, prOf, sortTags, renderChangelog, issuesIn, isRollUp, TYPES, fitNotes, NOTES_LIMIT, wordingProblems } from '../scripts/changelog.mjs';
 
 describe('change files', () => {
   it('reads one change per line, with its type', () => {
@@ -277,5 +277,28 @@ describe('release notes that fit on GitHub', () => {
   it('counts bytes, so text with many accented letters and dashes fits however GitHub counts', () => {
     const dashes = Array.from({ length: 1000 }, (_, i) => ({ type: 'Fixed', text: `${i} `.padEnd(400, '—'), pr: 1000 + i }));
     expect(Buffer.byteLength(fitNotes(dashes), 'utf8')).toBeLessThanOrEqual(NOTES_LIMIT);
+  });
+});
+
+describe('wording of an entry', () => {
+  it('finds a hyphen for a minus, a small letter after a full stop, a speed-up filed as a fix, a word from the code and a name the app does not use', () => {
+    expect(wordingProblems('Document: a margin of -2 is replaced by the page\'s own.', 'Fixed')).toEqual(['write a minus sign as "−" (U+2212), not a hyphen']);
+    expect(wordingProblems('Slides: the pen keeps its color. the eraser too.', 'Fixed')).toEqual(['start each sentence with a capital letter ("the")']);
+    expect(wordingProblems('Slides: opening a slide with many shapes is much faster.', 'Fixed')).toEqual(['a speed-up on its own is "Changed:", not "Fixed:"']);
+    expect(wordingProblems('Files: a null reference list opens.', 'Fixed')).toEqual(['"null" is a word from the code; say what people see']);
+    expect(wordingProblems('Canvas: the energy arrow keeps its label.', 'Fixed')).toEqual(['call it "Energy Axis", as the app does']);
+    expect(wordingProblems('Settings: the sidebar keeps its accent.', 'Changed')).toEqual(['call it "Side Panel", as the app does']);
+  });
+
+  it('leaves quoted text, ranges, dates, abbreviations, chemistry and a fix that is also faster alone', () => {
+    for (const ok of [
+      'Knowledge Base: a range written "5 -10" keeps its hyphen.',
+      'Spreadsheet: dates such as 2024-03-02 keep their time, and pages 3-5 print.',
+      'Files: a sign such as `-120deg` is kept.',
+      'SI Project: int. std. C₆D₆ is read as a standard, e.g. in a header.',
+      'Canvas: a stereocenter with an undefined group gets no R/S label.',
+      'Files: very large Chem4Word structures no longer fail, and open much faster.',
+      'Slides: the slide show is now much faster.',
+    ]) expect(wordingProblems(ok, ok.endsWith('faster.') && !ok.includes('no longer') ? 'Changed' : 'Fixed'), ok).toEqual([]);
   });
 });

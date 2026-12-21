@@ -2,9 +2,10 @@
 // follows RFC 4180 as Excel writes it: a field with a separator, a quote or a line break in it
 // is put in double quotes, with its quotes doubled.
 
+import { withoutBom } from '../text/bom';
 /** Split text into rows of fields. `sep` 'auto' looks at the first lines to choose tab, comma or semicolon. */
 export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'auto'): string[][] {
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  text = withoutBom(text);
   const s = sep === 'auto' ? detectSeparator(text) : sep;
   const rows: string[][] = [];
   let row: string[] = [];

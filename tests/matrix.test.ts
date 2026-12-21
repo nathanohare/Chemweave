@@ -3,7 +3,7 @@
 // The shared case matrix and budget helpers (tests/matrix.ts), and one matrix put to work: atom
 // label layout across labels, attach sides, partner bonds, turns and flips.
 import { describe, expect, it } from 'vitest';
-import { ATTACH, BOND_DISPLAYS, FLIPS, LABELS, PARTNERS, RING_MIXES, ROTATIONS, UI_SIZES, caseName, cases, countCalls, manySmall, overBudget, resultSize, scalesLinearly, turn } from './matrix';
+import { ATTACH, BOND_DISPLAYS, CaseFoldingFolder, HETEROATOMS, LETTER_CASES, MULTIPLE_BONDS, FLIPS, LABELS, PARTNERS, RING_MIXES, ROTATIONS, UI_SIZES, caseName, cases, countCalls, manySmall, overBudget, resultSize, scalesLinearly, turn } from './matrix';
 import { labelSpec, layoutLabel, type LabelBond } from '../src/chem/labels';
 import { Doc } from '../src/model';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -34,6 +34,30 @@ describe('case matrix', () => {
     near(turn({ x: 1, y: 0 }, 180), -1, 0);
     near(turn({ x: 1, y: 0 }, 0, 'horizontal'), -1, 0);
     near(turn({ x: 0, y: 1 }, 0, 'vertical'), 0, -1);
+  });
+});
+
+describe('heteroatoms, multiple bonds and letter case', () => {
+  it('has the heteroatoms and multiple bonds to them, each named once', () => {
+    expect(new Set(HETEROATOMS).size).toBe(HETEROATOMS.length);
+    expect(new Set(MULTIPLE_BONDS.map((b) => b.name)).size).toBe(MULTIPLE_BONDS.length);
+    expect(MULTIPLE_BONDS.every((b) => b.order === 2 || b.order === 3)).toBe(true);
+    expect(cases({ atom: HETEROATOMS, bond: MULTIPLE_BONDS }).length).toBe(HETEROATOMS.length * MULTIPLE_BONDS.length);
+    expect(LETTER_CASES.map((c) => c.spell('build/undo.json'))).toEqual(['build/undo.json', 'build/undo.json', 'BUILD/UNDO.JSON', 'Build/Undo.json']);
+  });
+
+  it('a case-folding folder finds a name in any letter case and keeps the first spelling', async () => {
+    const f = new CaseFoldingFolder('P');
+    await f.writeText('Build/undo.json', '{}');
+    for (const c of LETTER_CASES) expect(await f.readText(c.spell('build/undo.json')), c.name).toBe('{}');
+    await f.writeText('build/new.json', '1');
+    await f.writeText('BUILD/UNDO.JSON', '2');
+    expect([...f.files.keys()].sort()).toEqual(['Build/new.json', 'Build/undo.json']);
+    expect(f.text('Build/undo.json')).toBe('2');
+    expect(await f.exists('build')).toBe(true);
+    expect((await f.entries('BUILD')).map((e) => e.name)).toEqual(['new.json', 'undo.json']);
+    await f.move('Build/new.json', 'Build/New.json');
+    expect([...f.files.keys()].sort()).toEqual(['Build/New.json', 'Build/undo.json']);
   });
 });
 

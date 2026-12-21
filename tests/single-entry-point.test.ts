@@ -168,6 +168,49 @@ export const RAW_FORMS: RawForm[] = [
     known: { 'src/main.ts': 1 },
     why: 'what Word export leaves out (notes, comments it cannot write) must reach the person: a call without a warn sink drops it silently (#1158)',
   },
+  {
+    use: 'withoutBom (src/text/bom.ts)',
+    what: "a byte order mark stripped by hand (text.charCodeAt(0) === 0xfeff, or .replace(/^\\uFEFF/, ''))",
+    scope: ['src/'],
+    isRaw: (n, sf) => {
+      if (sf.fileName === 'src/text/bom.ts') return false;
+      if (ts.isCallExpression(n) && /\.replace$/.test(calleeText(n, sf))) {
+        const a = n.arguments[0];
+        return !!a && ts.isRegularExpressionLiteral(a) && /^\/\^\\u(feff|FEFF)\//.test(a.text);
+      }
+      return ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(n.operatorToken.kind)
+        && /\.charCodeAt\(0\)$/.test(n.left.getText(sf).replace(/\s+/g, '')) && /^0x(feff|FEFF)$|^65279$/.test(n.right.getText(sf).trim());
+    },
+    known: {},
+    why: 'a text file from a Windows program can start with a byte order mark: readers each stripped it their own way, or not at all, and the mark ended up in a first cell or header (de49b1 round, 2026-12-20)',
+  },
+  {
+    use: 'onOff (src/io/ooxml.ts)',
+    what: "an on/off setting compared by hand (v === '1' || v === 'true', or with '0' and 'false')",
+    scope: ['src/'],
+    isRaw: (n, sf) => {
+      if (sf.fileName === 'src/io/ooxml.ts' || !ts.isBinaryExpression(n) || n.operatorToken.kind !== ts.SyntaxKind.BarBarToken) return false;
+      // (the top of an a || b || c chain only, so one comparison counts once)
+      if (ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.BarBarToken) return false;
+      const said = new Set<string>();
+      const leaves = (e: ts.Expression): void => {
+        while (ts.isParenthesizedExpression(e)) e = e.expression;
+        if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.BarBarToken) { leaves(e.left); leaves(e.right); return; }
+        if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) {
+          for (const side of [e.left, e.right]) if (ts.isStringLiteral(side)) said.add(side.text);
+        }
+      };
+      leaves(n);
+      return (said.has('1') && said.has('true')) || (said.has('0') && said.has('false'));
+    },
+    // (when the check began: the Excel readers use xsd:boolean, which has no "on", but each still wrote its own test)
+    known: {
+      'src/deck/canvas-export.ts': 2, 'src/document/math.ts': 1, 'src/io/pptx-background.ts': 2, 'src/io/pptx-comments.ts': 2, 'src/io/pptx-read.ts': 6,
+      'src/io/word-shape-path.ts': 2, 'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 2, 'src/io/xlsx-notes.ts': 2, 'src/io/xlsx-pivot.ts': 3,
+      'src/io/xlsx-print.ts': 1, 'src/io/xlsx-view.ts': 3, 'src/io/xlsx.ts': 2, 'src/sheet/query.ts': 2, 'src/si/ms-reports.ts': 1,
+    },
+    why: 'Office writes an on/off setting as 1, true or on (ECMA-376 22.9.2.7): readers each compared it their own way and several missed "on" (de49b1 round, 2026-12-20)',
+  },
 ];
 
 /** Raw forms per file, read with the TypeScript parser so comments and strings never count. */
@@ -299,6 +342,13 @@ describe('one way in (single entry points)', () => {
     expect(rawFormCounts(docx, [{ path: 'src/a.ts', code: "writeDocx(t, deps); (await import('./x')).writeDocx(t, { ...d, warn }); writeDocx(t, { ...d, warn: (n) => n }); writeDocx(t, { warn: undefined });" }])).toEqual({ 'src/a.ts': 2 });
     const sums = RAW_FORMS.find((f) => f.use.startsWith('ionCharge'))!;
     expect(rawFormCounts(sums, [{ path: 'src/a.ts', code: 'const q = atoms.reduce((t, a) => t + (a.charge ?? 0), 0); let n = 0; for (const a of atoms) n += a.charge ?? 0; const w2 = xs.reduce((t, x) => t + (x?.charge ?? 0) + x.atom.charge, 0); const w = xs.reduce((t, x) => t + x.width, 0); const f = ps.reduce((t, p) => t + p.info.charge, 0);' }, { path: 'src/chem/species.ts', code: 'atoms.reduce((t, a) => t + a.charge, 0);' }])).toEqual({ 'src/a.ts': 3 });
+  });
+
+  it('counts a hand-stripped byte order mark and a hand-read on/off setting, once per comparison', () => {
+    const bom = RAW_FORMS.find((f) => f.use.startsWith('withoutBom'))!;
+    expect(rawFormCounts(bom, [{ path: 'src/a.ts', code: "let t = s.replace(/^\\uFEFF/, ''); if (t.charCodeAt(0) === 0xfeff) t = t.slice(1); t.replace(/\\uFEFF/g, ''); t.charCodeAt(1) === 0xfeff; // t.charCodeAt(0) === 0xfeff" }, { path: 'src/text/bom.ts', code: 'text.charCodeAt(0) === 0xfeff' }])).toEqual({ 'src/a.ts': 2 });
+    const on = RAW_FORMS.find((f) => f.use.startsWith('onOff'))!;
+    expect(rawFormCounts(on, [{ path: 'src/a.ts', code: "const a = v === '1' || v === 'true'; const b = v === null || v === '1' || v === 'true'; const c = w === '0' || w === 'false'; const d = v === '1' || v === 'yes'; const e = \"v === '1' || v === 'true'\";" }])).toEqual({ 'src/a.ts': 3 });
   });
 
   it('counts a function passed on or imported under another name, and not its own declaration', () => {

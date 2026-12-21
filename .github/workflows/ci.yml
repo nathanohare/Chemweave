@@ -103,7 +103,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # (the pull request merged into its base, and the base, HEAD^1, for the duplicate check)
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -118,6 +121,10 @@ jobs:
       # `npm run build` does as well; the build step below is then only Vite's
       - run: npm run typecheck:strict
       - run: npm run typecheck:tests
+      # no function or word list the pull request adds under src/ copies one already there
+      # (scripts/duplicate-check.mjs; `// duplicate-ok: <why>` where the copy is meant)
+      - if: github.event_name == 'pull_request'
+        run: node scripts/duplicate-check.mjs HEAD^1
       - run: npx vite build
       # the built scripts must be readable by the oldest engine the app runs on (docs/developers.md)
       - run: node scripts/check-old-webkit.mjs
@@ -154,6 +161,9 @@ jobs:
         with:
           fetch-depth: 2
       - run: node scripts/smiles-citation-check.mjs HEAD^1
+      # the frozen prints (tests/frozen-prints.test.ts) are only ever added to: they are what
+      # people's saved files hold (scripts/frozen-check.mjs)
+      - run: node scripts/frozen-check.mjs HEAD^1
 
   # every commit the pull request brings in names a real address for its author, committer and each
   # Co-authored-by line (scripts/commit-identity-check.mjs): GitHub credits a commit to whichever

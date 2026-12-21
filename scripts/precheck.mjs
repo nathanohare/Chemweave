@@ -5,8 +5,10 @@
 // a file that can't load on the base (#1000, then four times on 2026-12-04), the regular-expressions-
 // from-data lint (#981, #913), change-file lines too long and fixes renumbered (#1043, #1045). This
 // runs, in order, stopping at nothing so every problem shows at once:
+//   0. that the base here is the remote's (a stale base after a rebase lets fix tests pass that fail on the new one);
 //   1. the lint-like tests (regex from data, one way in, decisions, wording, popups, privacy, CSS order,
-//      old WebKit, the I/O and parity lists, undo for every command), the hostile-input check that
+//      old WebKit, the I/O and parity lists, undo for every command, backtracking regular
+//      expressions, readers' budgets, frozen prints), the hostile-input check that
 //      every reader is registered, and the test files this branch adds or changes (committed or not,
 //      and the tests of a changed helper);
 //   2. npm run typecheck:strict and npm run typecheck:tests;
@@ -14,7 +16,8 @@
 //   4. the change-file check (scripts/changelog.mjs check <base> <labels>), the R8 check that an
 //      expected SMILES or mass the tests gain names its source (scripts/smiles-citation-check.mjs),
 //      and the check that the branch's commits name no placeholder address
-//      (scripts/commit-identity-check.mjs);
+//      (scripts/commit-identity-check.mjs), the duplicate-code check (scripts/duplicate-check.mjs)
+//      and the check that no frozen print was edited or deleted (scripts/frozen-check.mjs);
 //   5. the fix-tests plan and check against the base (scripts/fix-tests.mjs), with the pull
 //      request's description from --body (its "## Fix tests" section), when the branch has "Fixed:" lines.
 // <base> is origin/staging unless --base says otherwise; fetch it first (git fetch origin staging).
@@ -43,6 +46,9 @@ export const LINT_TESTS = [
   'tests/font-group-parity.test.ts',
   'tests/undo-every-command.test.ts',
   'tests/undo-one-step.test.ts',
+  'tests/redos-lint.test.ts',
+  'tests/reader-budget-lint.test.ts',
+  'tests/frozen-prints.test.ts',
 ];
 
 /** The hostile-input test whose first check (every reader registered) runs on every precheck. */
@@ -82,6 +88,25 @@ export function addsFixed(diff) {
   return diff.split('\n').some((l) => /^\+\s*fixed\s*:/i.test(l));
 }
 
+/**
+ * Whether the base here is behind the remote's: after a rebase onto a staging that has moved on,
+ * the fix-tests check run against the old base can pass a test that fails on the new one.
+ * `remote` is the hash `git ls-remote` gives, or null when the remote couldn't be asked.
+ */
+export function staleBase(local, remote) {
+  return !!remote && !!local && remote !== local;
+}
+
+/** The base's hash at its remote (origin/staging: refs/heads/staging at origin), or null when it isn't a remote branch or the remote can't be reached. */
+function remoteHash(base) {
+  const m = /^([^/]+)\/(.+)$/.exec(base);
+  if (!m) return null;
+  try {
+    const out = execFileSync('git', ['ls-remote', m[1], `refs/heads/${m[2]}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000 });
+    return out.split(/\s/)[0] || null;
+  } catch { return null; }
+}
+
 function step(name, cmd, args, env = {}) {
   console.log(`\n== ${name}\n$ ${cmd} ${args.join(' ')}`);
   const r = spawnSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env }, shell: process.platform === 'win32' });
@@ -98,12 +123,17 @@ export function main(argv = process.argv.slice(2)) {
   try { execFileSync('git', ['rev-parse', '--verify', '-q', base], { stdio: 'pipe' }); }
   catch { console.error(`No ${base} here: run git fetch origin staging (or pass --base <ref>).`); return 2; }
   const git = (...a) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 64 << 20 });
+  const remote = remoteHash(base), local = git('rev-parse', base).trim();
+  const fresh = staleBase(local, remote) ? 'fresh base' : null;
+  if (fresh) console.error(`\n${base} here (${local.slice(0, 9)}) is not the remote's (${remote.slice(0, 9)}): run git fetch, rebase or merge, and run precheck again, so the checks and fix tests run against the base the pull request will merge into.`);
+  else if (!remote && base.includes('/')) console.log(`\n(Couldn't ask the remote for ${base}; the checks run against the one here.)`);
   const committed = git('diff', '--name-only', '--no-renames', `${base}...HEAD`).split('\n');
   const uncommitted = git('status', '--porcelain', '--untracked-files=all').split('\n').map((l) => l.slice(3).replace(/^.* -> /, ''));
   const changed = [...committed, ...uncommitted].filter(Boolean);
   const tests = [...new Set([...LINT_TESTS, ...changedTests(changed)])];
   const hostileChanged = tests.includes(HOSTILE[0]);
   const failed = [
+    fresh,
     step('lint tests and the tests this branch changes', 'npx', ['vitest', 'run', ...tests]),
     hostileChanged ? null : step('every reader registered for hostile input', 'npx', ['vitest', 'run', HOSTILE[0], '-t', HOSTILE[1]]),
     step('strict type check', 'npm', ['run', '-s', 'typecheck:strict']),
@@ -112,6 +142,8 @@ export function main(argv = process.argv.slice(2)) {
     step('change files', 'node', ['scripts/changelog.mjs', 'check', base, labels]),
     step('R8: a source for each expected SMILES and mass the tests gain', 'node', ['scripts/smiles-citation-check.mjs', base]),
     step('commit identities: no placeholder author, committer or co-author address', 'node', ['scripts/commit-identity-check.mjs', base]),
+    step('duplicates: no new function or word list copies one already in src/', 'node', ['scripts/duplicate-check.mjs', base]),
+    step('frozen prints: none edited or deleted', 'node', ['scripts/frozen-check.mjs', base]),
   ];
   const changeDiff = git('diff', `${base}...HEAD`, '--', 'changes/');
   if (addsFixed(changeDiff)) {

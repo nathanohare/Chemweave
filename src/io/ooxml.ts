@@ -90,6 +90,18 @@ export function runTextXml(s: string): string {
   return xml(s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_'));
 }
 
+/**
+ * An on/off setting as Office writes it: ST_OnOff (ECMA-376 Part 1, 22.9.2.7: "1", "true", "on", and
+ * "0", "false", "off") or xsd:boolean ("1", "true", "0", "false"). A missing or unreadable value
+ * gives `dflt`. Readers each compared with "1" and "true" their own way, and several missed "on"
+ * (tests/single-entry-point.test.ts counts the raw comparisons, which may only go down).
+ */
+export function onOff(v: string | null | undefined, dflt = false): boolean {
+  if (v === '1' || v === 'true' || v === 'on') return true;
+  if (v === '0' || v === 'false' || v === 'off') return false;
+  return dflt;
+}
+
 /** Escape text for an XML attribute: as xml(), with tabs and line breaks kept (a parser turns bare ones into spaces). */
 export function xmlAttr(s: string): string {
   return xml(s).replace(/\t/g, '&#9;').replace(/\n/g, '&#10;').replace(/\r/g, '&#13;');
