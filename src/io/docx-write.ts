@@ -44,10 +44,10 @@ import { bibliography, piecesText, type Reference } from '../document/references
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev } from '../document/revisions';
-import { officeTarget } from '../links';
+import { bookmarkName, officeTarget } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { MATH_STRUCTURES, toOmml } from '../document/math';
 import { documentMeasure } from '../text/font-measure';
@@ -67,7 +67,7 @@ import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
@@ -124,6 +124,8 @@ const MIME_EXT: Record<string, string> = noProto({
 });
 /** Picture types Word can't show, saved as PNG instead (ECMA-376 lists no WebP; never the bytes relabelled). */
 const AS_PNG = new Set(['image/webp']);
+/** A bookmark name Word takes: a letter or an underscore first and no spaces (and 40 characters at most: ECMA-376 Part 1, 17.13.6.2, w:name). */
+const WORD_MARK = /^[\p{L}_]\S*$/u;
 const EXT_TYPE: Record<string, string> = {
   png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', emf: 'image/x-emf', wmf: 'image/x-wmf', svg: 'image/svg+xml', tiff: 'image/tiff',
 };
@@ -315,6 +317,9 @@ class DocxWriter {
   private tocTargets = new Set<number>();
   /** Bookmark names of the captions that references point to, by the caption's number field. */
   private bookmarks = new Map<number, string>();
+  /** The names written for bookmarks Word would not take as they are (in lower case), from OpenDocument and other files. */
+  private wordNames = new Map<string, string>();
+  private wordMark(name: string): string { return this.wordNames.get(name.toLowerCase()) ?? name; }
   private model: DocxModel;
   private textW: number;
   private fullW: number;
@@ -558,7 +563,21 @@ class DocxWriter {
     // (a name a paragraph keeps as its own bookmark, one a link goes to, is not given to a caption's as well: a count before the number then, as rtf.ts has it)
     // (those on paragraphs in table cells and text boxes too: they are written as bookmarks as well)
     const kept = new Set<string>();
-    for (const b of bookmarksOf(t)) kept.add(b.name.toLowerCase());
+    const names = bookmarksOf(t).map((b) => b.name);
+    for (const n of names) kept.add(n.toLowerCase());
+    // (a name Word doesn't take is written as one it does, the same for the bookmark and all that go to it, and never one another bookmark has)
+    // (a letter cut in half at the 40th character is left out whole; `lastNo`: each start's last number, so very many like names are not counted through again)
+    const cut = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
+    const lastNo = new Map<string, number>();
+    for (const n of names) {
+      if ((n.length <= 40 && WORD_MARK.test(n)) || this.wordNames.has(n.toLowerCase())) continue;
+      const base = cut(bookmarkName(n), 40), stem = cut(base, 32);
+      let name = base, k = lastNo.get(stem.toLowerCase()) ?? 1;
+      while (kept.has(name.toLowerCase())) name = `${stem}_${++k}`;
+      lastNo.set(stem.toLowerCase(), k);
+      kept.add(name.toLowerCase());
+      this.wordNames.set(n.toLowerCase(), name);
+    }
     for (const o of Object.values(t.objects)) {
       // (a target already named is not searched for again: a file with many references to one caption costs one search)
       if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, captionRefName(o.target, kept));
@@ -773,7 +792,7 @@ class DocxWriter {
         // Word joins two tables with nothing between them into one: an empty paragraph keeps them
         // apart. Two floating tables are placed apart and stay two tables, as Word writes them (a label sheet's).
         if (lastWasTable && !(lastFloats && only.table.float)) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.tableMarkXml(ps, only.table) + this.cmtCarried(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align))));
+        out.push(this.tableMarkXml(ps, only.table) + this.cmtCarried(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align, ps))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = !!only.table.float;
@@ -784,7 +803,7 @@ class DocxWriter {
       const table = only?.kind === 'drawing' ? soleTable(only.contents) : null;
       if (table) {
         if (lastWasTable) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.tableMarkXml(ps) + this.cmtCarried(this.cmtRound(runs[0], this.table(main, runs[0].obj!, table, ps.align ?? styleOf(t, ps).align))));
+        out.push(this.tableMarkXml(ps) + this.cmtCarried(this.cmtRound(runs[0], this.table(main, runs[0].obj!, table, ps.align ?? styleOf(t, ps).align, ps))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = false;
@@ -1170,7 +1189,7 @@ class DocxWriter {
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
     const formMarks = new Set(runs.flatMap((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined; return o?.kind === 'form' ? [formName(o)] : []; }).filter((n) => n && !this.formNames.has(n)));
     const marks = (ps.marks ?? []).filter((name) => !formMarks.has(name)).map((name) => ({ name, id: this.bookmarkId++ }));
-    for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(m.name)}"/>`);
+    for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
     for (const m of ps.xe ?? []) out.push(markField(xeInstr(m)));
     for (const m of ps.ta ?? []) out.push(markField(taInstr(m)));
@@ -1269,7 +1288,7 @@ class DocxWriter {
 
   /** The start of a Word link: to a bookmark here (w:anchor), or through a relationship of the part it is in. */
   private hyperlinkStart(part: string, link: string): string {
-    if (link.startsWith('#')) return `<w:hyperlink w:anchor="${xml(link.slice(1))}" w:history="1">`;
+    if (link.startsWith('#')) return `<w:hyperlink w:anchor="${xml(this.wordMark(link.slice(1)))}" w:history="1">`;
     const id = this.pkg.relate(part, REL.hyperlink, officeTarget(link), true);
     return `<w:hyperlink r:id="${id}" w:history="1">`;
   }
@@ -1469,7 +1488,9 @@ class DocxWriter {
             const c = cite(r);
             return c ? this.tracked(r.rev, this.citeXml(c, this.runProps(r, st, { cs: this.charStyleOf(r) }), this.shown.get(r.obj!) ?? ''), r) : this.tracked(r.rev, this.textRuns(r, st, runsOf[i]));
           }, p.cc);
-          return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${body}</w:p>`, body };
+          // (its bookmarks, where links to them go, as a body paragraph's)
+          const marks = this.tableMarkXml(p);
+          return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${marks}${body}</w:p>`, body: marks + body };
         });
         // a line after a line break (Shift+Enter) goes in the paragraph before it, and content
         // controls round whole paragraphs round theirs (#758)
@@ -1547,7 +1568,7 @@ class DocxWriter {
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
     if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
-    if (o.kind === 'field') return field(rPr, xml(fieldInstr(o)), shown);
+    if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.wordMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {
       const bm = this.bookmarks.get(o.target);
       return bm ? field(rPr, ` REF ${bm} \\h \\* CHARFORMAT `, shown) : run(rPr, shown);
@@ -2042,7 +2063,7 @@ class DocxWriter {
       // what Word can't show live goes in worked in, with the original as the picture's layer
       let baked: Uint8Array | null = null;
       // (a picture that can't be worked in is saved as it is: a converter that throws at once, not only one that rejects, is no aborted save)
-      if (bakedPart(o.fx) && this.deps.bakePicture) { try { baked = await this.deps.bakePicture(o); } catch { baked = null; } }
+      if (bakedPart(o.fx) && this.deps.bakePicture) { try { baked = await this.deps.bakePicture(o); } catch { baked = null; } if (!baked) this.deps.warn?.(PICTURE_EFFECTS_NOTE); }
       if (ext === 'svg') {
         // Word shows the SVG; older versions the PNG beside it
         if (!this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
@@ -2100,7 +2121,7 @@ class DocxWriter {
   // ---------------------------------------------------------------- tables
 
   /** A table as Word's own: its columns, heading rows, ACS rules (or a grid), text and alignment. */
-  private table(main: string, id: number, tab: TableData, align: Justify): string {
+  private table(main: string, id: number, tab: TableData, align: Justify, of?: ParaStyle): string {
     const style = this.t.drawingStyle;
     const size = tab.size ?? style.captionSize;
     const font = style.captionFont || 'Arial';
@@ -2119,6 +2140,8 @@ class DocxWriter {
     // which of ours it is: a hidden bookmark at the start of its first cell
     const markId = this.bookmarkId++;
     let mark = `<w:bookmarkStart w:id="${markId}" w:name="${TABLE_MARK}${id}"/><w:bookmarkEnd w:id="${markId}"/>`;
+    // (and the index entries and marked citations of its paragraph, which a table lacks in Word, so no line is added for them)
+    mark += [...(of?.xe ?? []).map((m) => markField(xeInstr(m))), ...(of?.ta ?? []).map((m) => markField(taInstr(m)))].join('');
     const tblPr = `<w:tblPr><w:tblW w:w="${twips(width)}" w:type="dxa"/><w:jc w:val="${align === 'right' ? 'right' : align === 'left' ? 'left' : 'center'}"/>` +
       `<w:tblBorders>${borders}</w:tblBorders><w:tblLayout w:type="fixed"/>` +
       `<w:tblCellMar><w:top w:w="${padY}" w:type="dxa"/><w:left w:w="${padX}" w:type="dxa"/><w:bottom w:w="${padY}" w:type="dxa"/><w:right w:w="${padX}" w:type="dxa"/></w:tblCellMar>` +
@@ -2159,7 +2182,7 @@ class DocxWriter {
           continue;
         }
         const cell = row[c] ?? { runs: [] };
-        const text = cellPara(cell.runs, cell.paras, cellAlign(tab, r, c)).replace('</w:pPr>', `</w:pPr>${mark}`);
+        const text = cellPara(cell.runs, cell.paras, cellAlign(tab, r, c)).replace('</w:pPr>', () => `</w:pPr>${mark}`);
         mark = '';
         // (its shading as Word's, so Word shows it and taking it off there takes it off here)
         const shd = cell.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${hex6(cell.fill)}"/>` : '';
@@ -2181,7 +2204,7 @@ class DocxWriter {
     return `${titlePara}${tbl}${notesPara}`;
   }
 
-  /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it. */
+  /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
   private tableMarkXml(ps: ParaStyle | undefined, table?: TableData): string {
     let out = '';
     // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own; and each name once)
@@ -2203,7 +2226,7 @@ class DocxWriter {
       if (!name || forms.has(name) || seen.has(name)) continue;
       seen.add(name);
       const id = this.bookmarkId++;
-      out += `<w:bookmarkStart w:id="${id}" w:name="${xml(name)}"/><w:bookmarkEnd w:id="${id}"/>`;
+      out += `<w:bookmarkStart w:id="${id}" w:name="${xml(this.wordMark(name))}"/><w:bookmarkEnd w:id="${id}"/>`;
     }
     return out;
   }
@@ -2212,7 +2235,7 @@ class DocxWriter {
    * A table typed into in the text, as a Word table: its cells' paragraphs written as the
    * text's are (structures and pictures in them too), its lines, shading and cell alignment.
    */
-  private async docTable(main: string, tab: TableData, align: Justify): Promise<string> {
+  private async docTable(main: string, tab: TableData, align: Justify, of?: ParaStyle): Promise<string> {
     const grid = `w:val="single" w:sz="${Math.round(GRID_LINE * 8)}" w:space="0" w:color="000000"`;
     const rule = `w:val="single" w:sz="${Math.round(ACS_LINE * 8)}" w:space="0" w:color="000000"`;
     const none = 'w:val="nil"';
@@ -2259,7 +2282,8 @@ class DocxWriter {
         if (under) { cells.push(`<w:tc><w:tcPr>${tcPr.join('')}</w:tcPr><w:p/></w:tc>`); continue; }
         // the cell's paragraphs, set as the text is, lined up as the cell is; a table in the cell as Word's table in it
         const n = paraCount(rt.plainText(cell.runs));
-        const ps = fitParas(cell.paras, n);
+        // (the index entries and marked citations of the table's own paragraph, `of`, in its first cell: a table has no paragraph in Word)
+        const ps = withTableMarks(fitParas(cell.paras, n), r || cells.length ? undefined : of);
         const ca = docCellAlign(tab, r, c);
         const parts = this.splitParas(cell.runs);
         const paras: string[] = [];
@@ -2281,7 +2305,7 @@ class DocxWriter {
           blockTo(ps[i]?.cc, pr.map((x) => x.obj));
           if (inner?.kind === 'table') {
             if (lastTable) paras.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-            paras.push(this.tableMarkXml(ps[i], inner.table) + await this.docTable(main, inner.table, ps[i]?.align ?? ca));
+            paras.push(this.tableMarkXml(ps[i], inner.table) + await this.docTable(main, inner.table, ps[i]?.align ?? ca, ps[i]));
             lastTable = true;
             continue;
           }
@@ -2496,7 +2520,7 @@ class DocxWriter {
       if (tbo?.kind === 'table') {
         // (the fields in a table's cells too)
         for (const row of tbo.table.rows) for (const cell of row) showFields(cell.runs);
-        out.push(this.tableMarkXml(ps[p], tbo.table) + await this.docTable(part, tbo.table, ps[p].align ?? 'left'));
+        out.push(this.tableMarkXml(ps[p], tbo.table) + await this.docTable(part, tbo.table, ps[p].align ?? 'left', ps[p]));
         // Word ends a header with a paragraph
         if (p === runsOf.length - 1) { blockTo(undefined); out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>'); }
         continue;

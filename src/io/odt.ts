@@ -20,12 +20,12 @@ import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, Tex
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
+import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
-import { DocBuilder, headingId, styleIdOf } from './doc-build';
+import { CaptionRefs, DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf, pushAll } from './min-max';
 
@@ -234,7 +234,9 @@ class OdtReader {
     try { meta = parse('meta.xml'); } catch { meta = null; }
     if (!meta && this.part('meta.xml')) this.warnings.add(DAMAGED_META);
     const title = meta?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
-    return { doc: this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
+    const doc = this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) });
+    this.captions.settle(doc);
+    return { doc, warnings: [...this.warnings] };
   }
 
   /**
@@ -782,6 +784,9 @@ class OdtReader {
     this.b.endPara(cur);
   }
 
+  /** The references to caption numbers (text:sequence-ref) and the numbers they name. */
+  private captions = new CaptionRefs();
+
   /** The bookmarks met in the paragraph being read. */
   private marks: string[] = [];
   /** The same names, to tell a name met before in the paragraph without walking the list (a paragraph can hold very many). */
@@ -866,6 +871,24 @@ class OdtReader {
           if (!kept && this.pageFormat === undefined) this.pageFormat = format;
           if (kept || this.pageFormat !== format) { this.inline(c, look, out, link, cell); break; }
           this.holdObject({ kind: 'field', code: c.localName === 'page-number' ? 'page' : 'numpages' }, out, look, cell, link);
+          break;
+        }
+        // a caption's number (text:sequence, ODF 1.3 Part 3, 7.4) that counts by one from the start, written 1, 2, 3, is a live
+        // one; any other (a formula of its own, a chapter's number before it, one in a table's title) is the text it shows
+        case 'sequence': {
+          const name = attr(c, 'text', 'name'), formula = attr(c, 'text', 'formula'), fmt = attr(c, 'style', 'num-format');
+          if (!name || this.inCaption || (formula !== null && formula !== `ooow:${name}+1`) || (fmt !== null && fmt !== '1') || !/^\d+$/.test(c.textContent ?? '')) { this.inline(c, look, out, link, cell); break; }
+          const seq: DocObject = { kind: 'seq', name };
+          const to = attr(c, 'text', 'ref-name');
+          if (to) this.captions.number(to, seq);
+          this.holdObject(seq, out, look, cell, link);
+          break;
+        }
+        // and a reference to one (text:sequence-ref): live where it shows the caption's label and number, or a compound's number
+        case 'sequence-ref': {
+          const to = attr(c, 'text', 'ref-name'), as = attr(c, 'text', 'reference-format');
+          if (!to || this.inCaption || (as !== 'category-and-value' && as !== 'value')) { this.inline(c, look, out, link, cell); break; }
+          this.holdObject(this.captions.add(to, c.textContent ?? '').obj, out, look, cell, link);
           break;
         }
         // a bookmark (text:bookmark, or where one starts: ODF 1.3 Part 3, 6.2.1) is a bookmark of its paragraph, where links to it (#name) go
@@ -1524,6 +1547,40 @@ class OdtWriter {
     return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
   }
 
+  /**
+   * The caption labels whose numbers are written live (text:sequence): every number of the label counts by one here (none kept as
+   * Word had it, none hidden: the program that opens the file counts those written, and would show other numbers), and the label
+   * can be a variable's name in its formula.
+   */
+  private liveLabels(): Set<string> {
+    if (this.labels) return this.labels;
+    const live = new Set<string>(), other = new Set<string>();
+    for (const o of Object.values(this.t.objects)) if (o.kind === 'seq') (o.switches || o.hidden || !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(o.name) ? other : live).add(o.name);
+    for (const n of other) live.delete(n);
+    return (this.labels = live);
+  }
+  private labels: Set<string> | null = null;
+  /** The labels of the live numbers written, which are declared at the start of the text. */
+  private declared = new Set<string>();
+
+  /** A caption's number (text:sequence, ODF 1.3 Part 3, 7.4) or a reference to one (text:sequence-ref) as a live field with the text it shows; null when it is written as its text. */
+  private captionField(id: number, shown: string): string | null {
+    const o = this.t.objects[id];
+    if (o?.kind === 'seq' && this.liveLabels().has(o.name) && /^\d+$/.test(shown)) {
+      this.declared.add(o.name);
+      return `<text:sequence text:name="${esc(o.name)}" text:ref-name="seq${id}" text:formula="ooow:${esc(o.name)}+1" style:num-format="1">${shown}</text:sequence>`;
+    }
+    const to = o?.kind === 'ref' ? this.t.objects[o.target] : undefined;
+    if (o?.kind !== 'ref' || to?.kind !== 'seq' || !this.liveLabels().has(to.name) || !shown.trim()) return null;
+    // (a compound's number is shown alone, a figure's or table's with its label)
+    return `<text:sequence-ref text:ref-name="seq${o.target}" text:reference-format="${to.name === COMPOUND ? 'value' : 'category-and-value'}">${esc(shown)}</text:sequence-ref>`;
+  }
+
+  /** The declarations of the live caption numbers' labels (text:sequence-decls, ODF 1.3 Part 3, 7.4), which go before the text. */
+  sequenceDecls(): string {
+    return this.declared.size ? `<text:sequence-decls>${[...this.declared].map((n) => `<text:sequence-decl text:display-outline-level="0" text:name="${esc(n)}"/>`).join('')}</text:sequence-decls>` : '';
+  }
+
   private async object(r: TextRun): Promise<string> {
     const o = this.t.objects[r.obj!];
     if (!o) return '';
@@ -1544,6 +1601,12 @@ class OdtWriter {
         const tag = o.code === 'page' ? 'page-number' : 'page-count';
         const field = `<text:${tag}${o.code === 'page' ? ' text:select-page="current"' : ''}${numFmt}>${esc(text)}</text:${tag}>`;
         const inner = name ? `<text:span text:style-name="${name}">${field}</text:span>` : field;
+        return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
+      }
+      const caption = this.captionField(r.obj!, shown);
+      if (caption) {
+        const name = this.textStyle(r);
+        const inner = name ? `<text:span text:style-name="${name}">${caption}</text:span>` : caption;
         return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
       }
       return this.span({ ...r, obj: undefined, text: shown });
@@ -1928,7 +1991,7 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   const master = await w.masterParts();
   if (t.paras.some((p, i) => i > 0 && p.section?.hf && hasHeaderFooter(p.section.hf))) deps.warn?.(ODT_HF_NOTE);
   const styles = w.stylesXml(master);
-  const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${nsDecl()} office:version="1.3"><office:font-face-decls>${w.fontFaces()}</office:font-face-decls><office:automatic-styles>${w.autoStyles()}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
+  const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${nsDecl()} xmlns:ooow="http://openoffice.org/2004/writer" office:version="1.3"><office:font-face-decls>${w.fontFaces()}</office:font-face-decls><office:automatic-styles>${w.autoStyles()}</office:automatic-styles><office:body><office:text>${w.sequenceDecls()}${body}</office:text></office:body></office:document-content>`;
   const pics = w.files;
   const manifest = `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="${NS.manifest}" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${MIME}"/>` +
     ['content.xml', 'styles.xml', 'meta.xml'].map((p) => `<manifest:file-entry manifest:full-path="${p}" manifest:media-type="text/xml"/>`).join('') +

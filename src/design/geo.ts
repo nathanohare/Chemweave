@@ -711,7 +711,8 @@ export function inkDef(id: string): GeoDef {
 /**
  * A closed curve from ChemDraw (a perspective ring's ellipse, a hand-drawn outline): a design
  * shape whose id holds its Bézier path, `path:<x,y,x,y…>` as ten-thousandths of its box: the start
- * point, then two handles and a point for each segment, the last ending back at the start.
+ * point, then two handles and a point for each segment, the last ending back at the start. A
+ * shape of several closed curves (a ring: its outer edge and its hole) has them all, `;` between.
  */
 export const isPathId = (id: string | undefined): id is string => !!id && id.startsWith('path:');
 
@@ -722,22 +723,64 @@ export function pathId(pts: Vec[], box: Rect): string {
   return `path:${pts.map((p) => `${q((p.x - box.x1) / w)},${q((p.y - box.y1) / h)}`).join(',')}`;
 }
 
+/** Whether an id is of a shape of several closed curves (compoundPathId). */
+export const isCompoundPathId = (id: string | undefined): id is string => isPathId(id) && id.includes(';');
+
+/** The most closed curves in one shape whose holes are worked out (past it, each keeps the direction it came with): each is compared with the others. */
+const MAX_HOLE_PARTS = 1000;
+
+/** A closed Bézier path (3n + 1 points) run the other way round. */
+const backwards = (pts: Vec[]): Vec[] => [...pts].reverse();
+
+/** Twice the area inside a polygon, negative for one that runs the other way round. */
+const areaOf = (poly: Vec[]): number => poly.reduce((sum, p, i) => { const q = poly[(i + 1) % poly.length]; return sum + p.x * q.y - q.x * p.y; }, 0);
+
+/**
+ * The id for several closed Bézier paths that are one shape, filled together, within its box: a path inside another is a
+ * hole in it, one inside that is filled again. A hole runs the other way round from what it is in, so it is one by either
+ * fill rule (this program's canvas fills by the winding rule).
+ */
+export function compoundPathId(paths: Vec[][], box: Rect): string {
+  let set = paths;
+  if (paths.length > 1 && paths.length <= MAX_HOLE_PARTS) {
+    const parts = paths.map((pts) => {
+      const steps: GeoStep[] = [['M', pts[0].x, pts[0].y]];
+      for (let i = 1; i + 2 < pts.length; i += 3) steps.push(['C', pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, pts[i + 2].x, pts[i + 2].y]);
+      return { poly: flatten(steps, 6)[0], at: stepsBox(steps) };
+    });
+    set = paths.map((pts, i) => {
+      const p = parts[i].poly[0];
+      const inside = (at: Rect) => p.x >= at.x1 && p.x <= at.x2 && p.y >= at.y1 && p.y <= at.y2;
+      const depth = parts.filter((o, j) => j !== i && inside(o.at) && insideOutline([o.poly], p)).length;
+      return areaOf(parts[i].poly) < 0 === (depth % 2 === 1) ? pts : backwards(pts);
+    });
+  }
+  return `path:${set.map((pts) => pathId(pts, box).slice(5)).join(';')}`;
+}
+
 const pathDefs = new Map<string, GeoDef>();
 
 /** The library shape for a closed curve. */
 export function pathDef(id: string): GeoDef {
   let d = pathDefs.get(id);
   if (d) return d;
-  const n = id.slice(5).split(',').map(Number);
-  const rel: Vec[] = [];
-  for (let i = 0; i + 1 < n.length; i += 2) if (Number.isFinite(n[i]) && Number.isFinite(n[i + 1])) rel.push({ x: n[i] / 10000, y: n[i + 1] / 10000 });
+  const curves = id.slice(5).split(';').map((one) => {
+    const n = one.split(',').map(Number);
+    const rel: Vec[] = [];
+    for (let i = 0; i + 1 < n.length; i += 2) if (Number.isFinite(n[i]) && Number.isFinite(n[i + 1])) rel.push({ x: n[i] / 10000, y: n[i + 1] / 10000 });
+    return rel;
+  });
   d = {
     id, name: 'Freeform', group: 'Ink', size: [72, 72], outline: true,
     draw: (w, h) => {
       const at = (p: Vec) => [p.x * w, p.y * h] as const;
-      const body: GeoStep[] = rel.length ? [['M', ...at(rel[0])]] : [];
-      for (let i = 1; i + 2 < rel.length; i += 3) body.push(['C', ...at(rel[i]), ...at(rel[i + 1]), ...at(rel[i + 2])]);
-      if (body.length) body.push(['Z']);
+      const body: GeoStep[] = [];
+      for (const rel of curves) {
+        if (!rel.length) continue;
+        body.push(['M', ...at(rel[0])]);
+        for (let i = 1; i + 2 < rel.length; i += 3) body.push(['C', ...at(rel[i]), ...at(rel[i + 1]), ...at(rel[i + 2])]);
+        body.push(['Z']);
+      }
       return { body };
     },
   };
@@ -757,10 +800,10 @@ export function freeformId(pts: Vec[], box: Rect, closed: boolean): string {
   return closed ? pathId(pts, box) : `pen:${pathId(pts, box).slice(5)}`;
 }
 
-/** A freeform's Bézier points on the page (start, then two handles and a point for each segment) and whether it is closed; null for other shapes. */
+/** A freeform's Bézier points on the page (start, then two handles and a point for each segment) and whether it is closed; null for other shapes, and for one of several curves, which is no one line of points. */
 export function freeformPoints(s: { geo?: string; x1: number; y1: number; x2: number; y2: number }): { pts: Vec[]; closed: boolean } | null {
   const closed = isPathId(s.geo);
-  if (!closed && !isPenId(s.geo)) return null;
+  if ((!closed && !isPenId(s.geo)) || isCompoundPathId(s.geo)) return null;
   const n = s.geo!.slice(closed ? 5 : 4).split(',').map(Number);
   const x1 = Math.min(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
   const pts: Vec[] = [];

@@ -7,7 +7,7 @@ import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
-import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
+import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
 import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
@@ -328,7 +328,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   // the list items being read, innermost last: a block after an item's first paragraph carries that item on
   const openItems: ParaStyle[] = [];
   // the number of a Word list's last item at each level (Word's HTML: paragraphs with the number in front)
-  const wordNums: (number | undefined)[] = [];
+  const wordNums: ({ n: number; of: (SchemeLevel | undefined)[] } | undefined)[] = [];
+  // how each Word list numbers the levels met in it (by its mso-list ids), and the list each item is in
+  const wordLists = new Map<string, (SchemeLevel | undefined)[]>();
+  const wordListOf = new Map<ParaStyle, (SchemeLevel | undefined)[]>();
   // the Start At each <ol>'s last item had (undefined: none)
   const itemAt = new WeakMap<Element, number | undefined>();
   // how deep the walk is in the page's tags (past the limit a tag's text is read as plain text)
@@ -457,19 +460,25 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
-      // (a number other than the one after the item before, "3." first: the list starts or starts again there)
-      const num = p.list === 'number' ? /^\(?(\d{1,5})[.)]/.exec(marker ?? '') : null;
-      if (num) {
-        const n = Number(num[1]);
-        const before = wordNums[Math.max(0, level)];
-        if (n !== (before ?? 0) + 1) {
-          p.startAt = n;
+      const at = Math.max(0, level);
+      const before = wordNums[at];
+      const key = (styleDecl(el, 'mso-list') ?? '').toLowerCase().replace(/\blevel\d+/, '').replace(/\s+/g, ' ');
+      const got = p.list === 'number' ? wordNumber(marker ?? '', at, wordLists.get(key)?.[at]) : null;
+      if (got) {
+        // (its look, A. or c) say, is its list's at that level; a list is one until a level of it is numbered another way)
+        let of = wordLists.get(key);
+        if (!of || (of[at] && got.look && !sameLook(of[at]!, got.look))) wordLists.set(key, of = []);
+        if (got.look) of[at] = got.look;
+        wordListOf.set(p, of);
+        // (a number other than the one after the item before, "3." first: the list starts or starts again there)
+        if (got.n !== (before ? before.n + 1 : 1) || (before && before.of !== of)) {
+          p.startAt = got.n;
           // (the same number again, "3." after "3.": the list begins again there)
           if (before !== undefined) p.restart = true;
         }
-        wordNums[Math.max(0, level)] = n;
-        wordNums.length = Math.max(0, level) + 1;
-      } else wordNums.length = Math.max(0, level);
+        wordNums[at] = { n: got.n, of };
+        wordNums.length = at + 1;
+      } else wordNums.length = at;
     } else if (tag === 'LI') p.list = 'bullet';
     return p;
   };
@@ -605,6 +614,13 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     }
   };
   walk(dom.body ?? dom.documentElement, {});
+  // (once every level of a list is met: its items get the scheme that numbers them so)
+  let scheme: string | undefined;
+  for (const p of paras) {
+    const of = wordListOf.get(p);
+    if (of) scheme = wordScheme(of);
+    if (scheme && p.list === 'number' && (of || p.cont)) p.scheme = scheme;
+  }
   const clean = trimParagraphEnds(runs);
   if (!rt.plainText(clean).replace(/\n/g, '')) return null;
   return { runs: clean, paras: fitParas(paras, paraCount(rt.plainText(clean))) };
@@ -615,6 +631,49 @@ const cleanList = (p: ParaStyle): ParaStyle => {
   for (const k of Object.keys(o) as (keyof ParaStyle)[]) if (o[k] === undefined) delete o[k];
   return o;
 };
+
+const sameLook = (a: SchemeLevel, b: SchemeLevel): boolean => a.fmt === b.fmt && a.text === b.text;
+
+/**
+ * The number in front of a Word list item (3., c), (iv)) and how its level (0 to 8) is numbered; null when it is none. A letter that is a roman number too
+ * (i, v, c) is what the list has at that level; else what the usual 1. a. i. has at that level; else a letter,
+ * but for i and those of two letters or more. `look` is null for a number with more after it (1.1.), which is counted by its first number only.
+ */
+function wordNumber(marker: string, level: number, was: SchemeLevel | undefined): { n: number; look: SchemeLevel | null } | null {
+  const m = /^(\(?)(\d{1,5}|[a-z]{1,6}|[A-Z]{1,6})([.)])(.*)$/s.exec(marker);
+  if (!m) return null;
+  const [, open, s, close, rest] = m;
+  const look = (fmt: NumFormat): SchemeLevel | null => (rest.trim() || (open && close !== ')') ? null : { fmt, text: `${open}%${level + 1}${close}` });
+  if (/^\d/.test(s)) return { n: Number(s), look: look('decimal') };
+  const low = s.toLowerCase(), upper = s !== low;
+  const kinds: { n: number; fmt: NumFormat }[] = [];
+  // (a, b … z, then aa, bb … as Word goes on)
+  if ([...low].every((c) => c === low[0])) kinds.push({ n: 26 * (low.length - 1) + low.charCodeAt(0) - 96, fmt: upper ? 'upperLetter' : 'lowerLetter' });
+  const r = romanValue(low);
+  if (r) kinds.push({ n: r, fmt: upper ? 'upperRoman' : 'lowerRoman' });
+  if (!kinds.length) return null;
+  const usual = LIST_SCHEMES[0].levels[level].fmt;
+  const pick = kinds.find((k) => k.fmt === was?.fmt) ?? kinds.find((k) => k.fmt === usual) ?? (low === 'i' || low.length > 1 ? kinds[kinds.length - 1] : kinds[0]);
+  return { n: pick.n, look: look(pick.fmt) };
+}
+
+/** A roman number in small letters, as numbered lists write them; 0 for anything else. */
+function romanValue(s: string): number {
+  const of: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const v = of[s[i]];
+    if (!v) return 0;
+    n += v < (of[s[i + 1]] ?? 0) ? -v : v;
+  }
+  return n > 0 && formatNumber(n, 'lowerRoman') === s ? n : 0;
+}
+
+/** The numbering scheme of a Word list with these levels: the usual 1. a. i. (undefined), one of the library's, or its own. */
+function wordScheme(levels: (SchemeLevel | undefined)[]): string | undefined {
+  const fits = LIST_SCHEMES.find((s) => levels.every((l, i) => !l || sameLook(l, s.levels[i])));
+  return (fits ? fits.id : ownSchemeId(LIST_SCHEMES[0].levels.map((l, i) => levels[i] ?? l))) || undefined;
+}
 
 /** The bullet or number Word writes in front of a list item (null if it has none). */
 /** A list's number as HTML reads one (an optional sign and digits; anything else is no number), within what Word can keep. */
