@@ -509,6 +509,9 @@ function valuesFor(c: ImportedCompound, citer: Citer): Json {
   return values;
 }
 
+/** The note for a compound whose only structure, the drawing's picture, could not be read. */
+export const pictureUnread = (c: ImportedCompound): string => `${c.cid || c.name || 'A compound'}: the picture of its structure could not be read, so it was not imported. Draw the structure on the compound's page.`;
+
 /**
  * The imported structure (with its ChemDraw picture when `pictureFor` makes one). A typed HRMS
  * formula that the structure now gives is dropped (the structure gives it). Gives whether it was set.
@@ -525,6 +528,7 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
     // (a drawing with an element list: only its picture, the import's warnings say why)
     const picture = opts.pictureFor ? await opts.pictureFor(c.structure_picture).catch(() => null) : null;
     if (picture) await setStructureImage(project, comp, picture[0], picture[1], picture[2], picture[3], 'chemdraw');
+    else notes.push(pictureUnread(c));
     return !!picture;
   }
   if (!(c.structure && c.use_structure)) return false;

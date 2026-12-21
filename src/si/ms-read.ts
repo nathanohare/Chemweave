@@ -327,32 +327,60 @@ const find = (el: Element | null, ns: string, local: string): Element | null => 
 const wAttr = (el: Element, local: string): string | null => el.getAttributeNS(W, local);
 const on = (el: Element | null): boolean => !!el && [null, '1', 'true', 'on'].includes(wAttr(el, 'val'));
 
+/** What Track Changes keeps of content deleted, or moved from here (Import SI's reader leaves the same out). */
+const removed = (e: Element): boolean => is(e, W, 'del') || is(e, W, 'moveFrom');
+/** A word of a run's text. */
+const isText = (e: Element): boolean => is(e, W, 't') && !!e.textContent?.trim();
+/** The relationship ID of a picture's file, or ''. */
+const pictureId = (e: Element): string => (is(e, A, 'blip') ? e.getAttributeNS(R, 'embed') : is(e, V, 'imagedata') ? e.getAttributeNS(R, 'id') : '') || '';
+
+/** What each mc:AlternateContent holds in its mc:Choice, once found: words, a picture. */
+const choices = new WeakMap<Element, { text: boolean; picture: boolean }>();
+function choiceHolds(alternate: Element, what: 'text' | 'picture'): boolean {
+  let got = choices.get(alternate);
+  if (!got) {
+    got = { text: false, picture: false };
+    const stack = kids(alternate).filter((e) => is(e, MC, 'Choice'));
+    while (stack.length && !(got.text && got.picture)) {
+      const e = stack.pop()!;
+      if (removed(e)) continue;
+      if (isText(e)) got.text = true; else if (pictureId(e)) got.picture = true;
+      for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
+    }
+    choices.set(alternate, got);
+  }
+  return got[what];
+}
+
 /**
- * el and its descendants in document order, as Word shows them: without the second copy of a text
- * box kept for older programs (mc:Fallback), or text moved elsewhere with Track Changes on
- * (w:moveFrom). Nothing below one that `stop` names is read.
+ * el and its descendants in document order, as Word shows them, to read their words or pictures:
+ * without what Track Changes keeps of deleted or moved content, and without the second copy kept
+ * for older programs (mc:Fallback) of what the first (mc:Choice) holds; one that is the only copy
+ * is read. Nothing below one that `stop` names is read.
  */
-function shown(el: Element, stop: (e: Element) => boolean = () => false): Element[] {
+function shown(el: Element, what: 'text' | 'picture', stop: (e: Element) => boolean = () => false): Element[] {
   const out: Element[] = [];
   // (without calling itself: a hostile file nests thousands of elements)
   const stack = [el];
   while (stack.length) {
     const e = stack.pop()!;
-    if (e !== el && (is(e, MC, 'Fallback') || is(e, W, 'moveFrom'))) continue;
+    if (e !== el && (removed(e) || (is(e, MC, 'Fallback') && !!e.parentElement && choiceHolds(e.parentElement, what)))) continue;
     out.push(e);
     if (!stop(e)) for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
   }
   return out;
 }
 
-/** (text with "^a for superscript footnote letters, bold texts, image relationship IDs) of one w:p. */
+/** (text with "^a" for superscript footnote letters, bold texts, image relationship IDs) of one w:p. */
 function paragraph(p: Element): [string, string[], string[]] {
-  const parts: string[] = [], bold: string[] = [], images: string[] = [];
-  for (const el of iter(p)) {
-    if (is(el, A, 'blip') && el.getAttributeNS(R, 'embed')) images.push(el.getAttributeNS(R, 'embed')!);
-    else if (is(el, V, 'imagedata') && el.getAttributeNS(R, 'id')) images.push(el.getAttributeNS(R, 'id')!);
-  }
-  for (const r of shown(p).filter((e) => is(e, W, 'r'))) {
+  const bold: string[] = [], images = shown(p, 'picture').map(pictureId).filter(Boolean);
+  // (its own words, then each paragraph of a text box anchored in it: the box's never run into, or part, a word of its own)
+  const own: string[] = [], boxes = new Map<Element, string[]>();
+  for (const r of shown(p, 'text').filter((e) => is(e, W, 'r'))) {
+    let of = r.parentElement;
+    while (of && of !== p && !is(of, W, 'p')) of = of.parentElement;
+    let parts = own;
+    if (of && of !== p) { parts = boxes.get(of) ?? []; boxes.set(of, parts); }
     const rpr = find(r, W, 'rPr');
     const va = find(rpr, W, 'vertAlign');
     const sup = !!va && wAttr(va, 'val') === 'superscript';
@@ -368,11 +396,11 @@ function paragraph(p: Element): [string, string[], string[]] {
     parts.push(letters.length ? letters.map((x) => `^${x}`).join('') : text);
     if (isBold && text.trim()) bold.push(text.trim());
   }
-  return [parts.join('').replace(/[ \t]+/g, ' ').trim(), bold, images];
+  return [[own, ...boxes.values()].map((x) => x.join('')).join(' ').replace(/[ \t]+/g, ' ').trim(), bold, images];
 }
 
 /** A cell's paragraphs (those of a table in it too), not a text box's inside one of them: its text comes with that paragraph's. */
-const cellParas = (tc: Element): Element[] => shown(tc, (e) => is(e, W, 'p')).filter((e) => is(e, W, 'p'));
+const cellParas = (tc: Element): Element[] => shown(tc, 'text', (e) => is(e, W, 'p')).filter((e) => is(e, W, 'p'));
 
 const cellText = (tc: Element): string => cellParas(tc).map((p) => paragraph(p)[0]).filter(Boolean).join(' ').trim();
 

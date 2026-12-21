@@ -302,9 +302,12 @@ class DocxReader {
   objects(p: Element): DocObject[] {
     const out: DocObject[] = [];
     for (const obj of Array.from(p.getElementsByTagNameNS(W, 'object'))) {
-      // (deleted, or moved elsewhere, with Track Changes on: not in the document any more)
+      // (deleted, or moved elsewhere, with Track Changes on: not in the document any more; or the
+      // second copy, for older programs, of one in a text box)
       let gone = false;
-      for (let a = obj.parentElement; a && a !== p && !gone; a = a.parentElement) gone = removed(a);
+      for (let a = obj.parentElement; a && a !== p && !gone; a = a.parentElement) {
+        gone = removed(a) || (is(a, MC_NS, 'Fallback') && kids(a.parentElement!).some((x) => is(x, MC_NS, 'Choice') && x.getElementsByTagNameNS(W, 'object').length > 0));
+      }
       if (gone) continue;
       // One object can be a group of several (a spectrum with its structure…): each
       // OLEObject names its shape, which holds its picture.
