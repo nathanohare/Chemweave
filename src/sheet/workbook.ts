@@ -19,6 +19,7 @@ import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
+import { BlockCache, anyBetween } from './block-cache';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
@@ -3391,6 +3392,7 @@ export class Workbook {
   private recalcOnce(): void {
     this.forgetAllIdentities();
     this.forgetRunningSums();
+    this.blocks.clear();
     this.graph = null;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
     // where arrays spilled last time
@@ -3463,6 +3465,7 @@ export class Workbook {
       list.push(rowOf(n.key));
     }
     for (const m of formulaRowsByCol.values()) for (const list of m.values()) list.sort((a, b) => a - b);
+    this.formulaRows = formulaRowsByCol;
     const dependents: number[][] = nodes.map(() => []);
     const indeg = new Array<number>(nodes.length).fill(0);
     // which formulas read each column: [first row, last row, formula] for each reference
@@ -3721,6 +3724,7 @@ export class Workbook {
     if (todo.size > g.nodes.length / 2) return false;
     this.forgetAllIdentities();
     this.forgetRunningSums();
+    this.blocks.clear();
     for (const t of typed) {
       if (t.cell?.input) t.s.values.set(t.key, this.literal(t.cell));
       else t.s.values.delete(t.key);
@@ -3777,6 +3781,7 @@ export class Workbook {
     const movesBefore = this.spillMoves;
     this.forgetAllIdentities();
     this.forgetRunningSums();
+    undo.push(this.blocks.trial(inputs.map((i) => ({ s: i.s, row: rowOf(i.key), col: colOf(i.key) }))));
     try {
       for (const i of inputs) {
         i.s.chemistryFailures.delete(i.key);
@@ -4414,6 +4419,7 @@ export class Workbook {
       s.spillOwner.set(k, key);
     }
     s.spills.set(key, R);
+    this.blocks.forget(s, R);
     s.lastRow = Math.max(s.lastRow, R.r2);
     s.lastCol = Math.max(s.lastCol, R.c2);
     return cell(rows[0][0]);
@@ -4483,6 +4489,18 @@ export class Workbook {
     return m.has(col);
   }
 
+  /** Blocks of typed cells, kept while the sheets are worked out (see BlockCache). */
+  private blocks = new BlockCache<Sheet>();
+  /** The rows of each column that hold formulas, in order, as of the last full recalculation. */
+  private formulaRows = new Map<Sheet, Map<number, number[]>>();
+  /** Do the cells of a block keep their values while formulas are worked out: no formula, spilled array or data table result among them? */
+  private onlyTyped(s: Sheet, R: Range): boolean {
+    const cols = this.formulaRows.get(s);
+    if (cols) for (let c = R.c1; c <= R.c2; c++) if (anyBetween(cols.get(c), R.r1, R.r2)) return false;
+    for (const sp of s.spills.values()) if (rangesOverlap(sp, R)) return false;
+    return !s.dataTables.some((t) => rangesOverlap(t.ref, R));
+  }
+
   private observeChemistry<T>(value: T): T {
     if (this.chemistryRead === null && value instanceof ChemistryEngineError) this.chemistryRead = value;
     return value;
@@ -4504,12 +4522,16 @@ export class Workbook {
         const s = sheetOf(sheet);
         if (!s) return [[ERR.ref()]];
         const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
+        const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
+        const kept = this.blocks.get(s, R);
+        if (kept) { this.observeChemistry(kept.failure); return kept.rows; }
         const out: Value[][] = [];
         for (let row = r.r1; row <= r2; row++) {
           const line: Value[] = [];
           for (let col = r.c1; col <= c2; col++) line.push(this.formulaValue(s, keyOf(row, col)));
           out.push(line);
         }
+        if (this.blocks.worthKeeping(s, R) && this.onlyTyped(s, R)) this.blocks.keep(s, R, out);
         return out.length ? out : [[null]];
       },
       hasSheet: (name) => !!this.sheetNamed(name),

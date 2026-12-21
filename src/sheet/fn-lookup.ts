@@ -2,7 +2,8 @@
 // Excel does (text ignoring case, wildcards in exact matches, sorted data searched by halving).
 // CHOOSE, OFFSET and INDIRECT need the formula itself, so they live with the formula engine.
 
-import { Block, FnDef, Vec, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, scalar, vector } from './args';
+import { Block, FnDef, Vec, asBlock, at, isBlock, lineOf, numArg, omitted, optBool, optNumber, scalar, vector } from './args';
+import { placeInLine } from './block-index';
 import { hasWildcards, wildcardRegex } from './fn-criteria';
 import { CellError, ERR, Value, compareValues, isError, toNumber } from './values';
 
@@ -21,6 +22,10 @@ function exactTest(x: Value, wild: boolean): (v: Value) => boolean {
 
 /** The first (or, from the end, the last) position holding x; −1 when none. */
 function exactIndex(v: Vec, x: Value, wild: boolean, fromEnd = false): number {
+  if (!(typeof x === 'string' && wild && hasWildcards(x))) {
+    const i = placeInLine(v.from, v.held, x, fromEnd);
+    if (i !== undefined) return i;
+  }
   const test = exactTest(x, wild);
   if (fromEnd) { for (let i = v.held - 1; i >= 0; i--) if (test(v.get(i))) return i; }
   else for (let i = 0; i < v.held; i++) if (test(v.get(i))) return i;
@@ -99,8 +104,11 @@ const whole = (x: number): number => Math.trunc(x);
 /** Row (or column) i of a block, as an array. */
 function line(b: Block, i: number, byRow: boolean): Block {
   if (byRow) return { block: [b.block[i] ? [...b.block[i]] : []], h: 1, w: b.w, array: b.array };
-  return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array };
+  return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array, ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}) };
 }
+
+/** An empty cell looked up by VLOOKUP, HLOOKUP, LOOKUP or MATCH: found nowhere, not in a blank cell of the table either (XLOOKUP and XMATCH do find one). */
+const EMPTY_LOOKUP = () => ERR.na('The value to look up is empty');
 
 /** VLOOKUP and HLOOKUP. */
 const tableLookup = (byRow: boolean): FnDef => ({
@@ -108,6 +116,7 @@ const tableLookup = (byRow: boolean): FnDef => ({
   fn: (args) => {
     const x = scalar(args[0]);
     if (isError(x)) return x;
+    if (x === null) return EMPTY_LOOKUP();
     const t = asBlock(args[1]);
     const k = numArg(args, 2);
     if (isError(k)) return k;
@@ -116,9 +125,7 @@ const tableLookup = (byRow: boolean): FnDef => ({
     const n = whole(k);
     if (n < 1) return ERR.value(`The ${byRow ? 'row' : 'column'} number must be 1 or more`);
     if (n > (byRow ? t.h : t.w)) return ERR.ref(`The table has only ${byRow ? t.h : t.w} ${byRow ? 'rows' : 'columns'}`);
-    const first: Vec = byRow
-      ? { n: t.w, held: Math.min(t.w, t.block[0]?.length ?? 0), get: (j) => at(t, 0, j) }
-      : { n: t.h, held: Math.min(t.h, t.block.length), get: (i) => at(t, i, 0) };
+    const first = lineOf(t, 0, byRow);
     const i = approx ? sortedIndex(first, x, false) : exactIndex(first, x, true);
     if (i < 0) return ERR.na(`${typeof x === 'string' ? `"${x}"` : String(x)} was not found`);
     return byRow ? at(t, n - 1, i) : at(t, i, n - 1);
@@ -136,11 +143,10 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       const x = scalar(args[0]);
       if (isError(x)) return x;
+      if (x === null) return EMPTY_LOOKUP();
       const b = asBlock(args[1]);
       const byRow = b.w > b.h;
-      const look: Vec | null = args.length > 2 ? vector(args[1]) : byRow
-        ? { n: b.w, held: Math.min(b.w, b.block[0]?.length ?? 0), get: (j) => at(b, 0, j) }
-        : { n: b.h, held: Math.min(b.h, b.block.length), get: (i) => at(b, i, 0) };
+      const look: Vec | null = args.length > 2 ? vector(args[1]) : lineOf(b, 0, byRow);
       if (!look) return ERR.na('LOOKUP looks in one row or one column');
       const i = sortedIndex(look, x, false);
       if (i < 0) return ERR.na(`${typeof x === 'string' ? `"${x}"` : String(x)} was not found`);
@@ -156,6 +162,7 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       const x = scalar(args[0]);
       if (isError(x)) return x;
+      if (x === null) return EMPTY_LOOKUP();
       const v = vector(args[1]);
       if (!v) return ERR.na('MATCH looks in one row or one column');
       const t = optNumber(args, 2, 1);
