@@ -24,6 +24,7 @@ import type { ImportedCover, ImportedFigure, ImportedSection } from './si-import
 import { hrmsSpecies } from './checks';
 import { pastedMolfileQueries } from './live-si';
 import { sameFormula, type MolFacts } from './chem';
+import { trimEndNewlines } from '../text/space-runs';
 
 export const PRINT_FROM_FIELDS = 'fields';        // the program writes the text from the fields
 export const PRINT_AS_IMPORTED = 'as_imported';   // each compound's imported text, in its SI text field
@@ -277,7 +278,7 @@ async function writeSections(project: SiProject, plan: ImportPlan, result: Apply
     if (s.kind === 'general') {
       let text = await resolve(project, 'general', s, result, figureFor, citer);
       const old = await project.readFrontText('general');
-      if (old.trim()) text = old.replace(/\n+$/, '') + '\n\n' + text;
+      if (old.trim()) text = trimEndNewlines(old) + '\n\n' + text;
       else if (s.name && s.name.trim().toLowerCase() !== 'general information') {
         storeGeneralHeading(project.settings, s.name);
         await project.saveSettings();
@@ -373,7 +374,8 @@ async function resolve(project: SiProject, owner: SiSection | 'general', s: Impo
       out.push(fig.label ? `**${fig.label}.** ${caption}`.trim() : caption);
     }
   }
-  return out.join('\n').replace(/^\n+|\n+$/g, '');
+  // (line breaks at its ends taken off: a pattern ending in \n+$ is tried again from each break of a long run)
+  return trimEndNewlines(out.join('\n')).replace(/^\n+/, '');
 }
 
 /** The picture to store for a figure, or null. */
@@ -639,7 +641,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
 
 async function writeNotes(project: SiProject, comp: SiCompound, c: ImportedCompound, sourceName: string): Promise<void> {
   if (!c.unrecognised.length) return;
-  const old = project.compoundText(comp, 'notes').replace(/\s+$/, '');
+  const old = project.compoundText(comp, 'notes').trimEnd();
   const text = notesHeading(sourceName) + '\n' + c.unrecognised.join('\n');
   await project.writeCompoundText(comp, 'notes', old ? old + '\n\n' + text : text);
 }

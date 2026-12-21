@@ -9,7 +9,7 @@
 // rings such as norbornane) keep their drawn shape, resized.
 
 import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { Doc, PARTIAL, isWedge, outsideValence, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, isWedge, outsideValence, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
 import { hasAttachDiamond } from '../render/atom-marks';
 import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
@@ -17,7 +17,7 @@ import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
-import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
+import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, notCovalent, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength, lonePairBent } from './chemgeom';
 import { SYMBOLS } from './elements';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
@@ -234,16 +234,6 @@ function haptoHold(doc: Doc, ids: number[], index: Map<number, number>, bonds: C
     }
     if (variableGroups.size) for (const [c, ring] of centres) out[c] = midOf(ring);
   };
-}
-
-/**
- * A test for whether a bond is in a ring (its two atoms joined some other way too), the ring bonds
- * found once for the whole drawing on first use (ringBondIds) rather than by a search through the
- * drawing for each bond asked about.
- */
-export function ringBondTest(doc: Doc): (b: Bond) => boolean {
-  let rings: Set<number> | null = null;
-  return (b) => (rings ??= ringBondIds(doc)).has(b.id);
 }
 
 /**
@@ -509,7 +499,7 @@ function neighbourIndexes(doc: Doc, ids: number[], index: Map<number, number>): 
 function covalentIndexes(doc: Doc, ids: number[], index: Map<number, number>): number[][] {
   return ids.map((id) => (doc.adj.get(id) ?? []).flatMap((bid) => {
     const b = doc.bonds.get(bid)!;
-    if (b.display === 'hydrogen' || b.display === 'ionic' || b.order === PARTIAL) return [];
+    if (notCovalent(b)) return [];
     const j = index.get(b.a1 === id ? b.a2 : b.a1);
     return j === undefined ? [] : [j];
   }));

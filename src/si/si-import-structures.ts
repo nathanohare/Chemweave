@@ -10,7 +10,7 @@
 
 import { cdxToCdxml } from '../io/cdx';
 import { bracketsFor } from './cdxml-brackets';
-import { withoutDoctype } from '../io/xml';
+import { parseNoDoctype } from '../io/xml';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
 import { bareId, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
 import type { DocObject } from './si-import-read';
@@ -77,12 +77,12 @@ function topLevel(root: Element): Element[] {
   return out;
 }
 
-// (its DOCTYPE cut out; one declaring entities, which could swell into a huge text, is read as an
-// empty drawing: withoutDoctype, as the app's own CDXML reader does)
+// (its DOCTYPE cut out; one declaring entities, which could swell into a huge text, or nested deeper
+// than the parts of an Office file may be, is read as an empty drawing: parseNoDoctype, as the app's
+// own CDXML reader does)
 const parseCdxml = (cdxml: string): Element => {
-  let text: string;
-  try { text = withoutDoctype(cdxml); } catch { text = '<CDXML/>'; }
-  return new DOMParser().parseFromString(text, 'application/xml').documentElement;
+  const root = parseNoDoctype(cdxml).documentElement;
+  return root.nodeName === 'parsererror' ? new DOMParser().parseFromString('<CDXML/>', 'application/xml').documentElement : root;
 };
 
 /**

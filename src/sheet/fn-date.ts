@@ -218,7 +218,7 @@ function weekday(args: Arg[]): Value {
 function readText(args: Arg[], what: 'date' | 'time'): Value {
   const v = scalar(args[0]);
   if (isError(v)) return v;
-  if (typeof v !== 'string') return ERR.value(`${what === 'date' ? 'DATEVALUE' : 'TIMEVALUE'} needs a date written as text`);
+  if (typeof v !== 'string') return ERR.value(`${what === 'date' ? 'DATEVALUE' : 'TIMEVALUE'} needs a ${what} written as text`);
   const d = readDateTime(v);
   if (!d) return ERR.value(`"${v}" doesn't read as a ${what}`);
   return what === 'date' ? Math.floor(d.value) : d.value - Math.floor(d.value);

@@ -44,6 +44,7 @@ import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
 import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
+import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
@@ -133,6 +134,7 @@ import {
   type CharStyle, type PageBorder, type Watermark,
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
+import { trimEndNewlines } from '../text/space-runs';
 
 export interface DocModeHost {
   flash(msg: string, ms?: number): void;
@@ -269,7 +271,7 @@ const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$)/;
 
 /** A new table's look: Word's grid, the ACS rules in the text, or the ACS table drawn as a figure. */
 export const TABLE_KINDS: [string, string][] = [
@@ -2543,7 +2545,8 @@ export class DocumentMode {
       // and it has no text, so the older text still on the clipboard is not pasted into the text box)
       if (refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
       const box = f.box;
-      const read = e ? null : await this.host.readPaste(null, !!this.clip?.stamp);
+      // (a paste with no plain text in the Windows app, as a drawing copied here as an object for Word has: read too, for its SMILES)
+      const read = e && !pasteLacksText(e.clipboardData) ? null : await this.host.readPaste(null, !!this.clip?.stamp);
       // (another document shown, or another box typed in, while the clipboard was read: nowhere)
       if (this.file !== f || f.box !== box) return;
       // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V
@@ -7111,7 +7114,8 @@ export function onlyTable(html: string): boolean {
 export function tsvTable(text: string): ReturnType<typeof pastedTable> {
   // (a molfile or CXSMILES with a tab in it is a structure's text, pasted as text, not cells)
   if (isStructureText(text)) return null;
-  const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+  // (the end's line breaks taken off in one pass: an end-anchored pattern retries from each one of a long run)
+  const lines = trimEndNewlines(text.replace(/\r\n?/g, '\n')).split('\n');
   const tabs = (l: string) => l.split('\t').length - 1;
   if (!tabs(lines[0]) || lines.some((l) => tabs(l) !== tabs(lines[0]))) return null;
   return pastedTable(null, text);

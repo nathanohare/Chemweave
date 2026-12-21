@@ -480,13 +480,14 @@ const accessions = (text: string): Set<string> => new Set([...text.matchAll(/acc
 const MZML = { f32: 'MS:1000521', f64: 'MS:1000523', zlib: 'MS:1000574', mz: 'MS:1000514', inten: 'MS:1000515', level: 'MS:1000511', centroid: 'MS:1000127', profile: 'MS:1000128' };
 const NUMPRESS = ['MS:1002312', 'MS:1002313', 'MS:1002314', 'MS:1002746', 'MS:1002747', 'MS:1002748'];
 
-export function readMzml(text: string): ReportData {
+/** An mzML file's MS1 spectra; `most` is what all its packed arrays may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
+export function readMzml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], levels: (number | null)[] = [];
   // (parameters kept once in a group at the top and named by the spectra and arrays that have them: MSConvert and others write the usual ones so)
   const groups = new Map<string, string>();
   for (const g of elements(text, 'referenceableParamGroup')) { const id = attr(g.attrs, 'id'); if (id) groups.set(id, g.inner); }
   // (every array of the file unpacks out of one budget: a file of many arrays can't each take the most)
-  const budget: UnpackBudget = { left: MAX_UNPACKED_BYTES };
+  const budget: UnpackBudget = { left: most };
   const withGroups = (part: string): string => part + [...part.matchAll(/<(?:[\w.-]+:)?referenceableParamGroupRef\s[^>]*?\bref\s*=\s*["']([^"']+)["']/g)].map((m) => groups.get(m[1]) ?? '').join('');
   for (const sp of elements(text, 'spectrum')) {
     const listAt = sp.inner.search(/<(?:[\w.-]+:)?binaryDataArrayList/);
@@ -522,7 +523,8 @@ export function readMzml(text: string): ReportData {
 
 // ---------------------------------------------------------------- mzXML
 
-export function readMzxml(text: string): ReportData {
+/** An mzXML file's MS1 spectra; `most` is what all its packed peak lists may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
+export function readMzxml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [];
   let levels = 0;
   // each <scan …> start and the <peaks> that follows it (a nested MS/MS scan has its own); an empty
@@ -530,7 +532,7 @@ export function readMzxml(text: string): ReportData {
   const re = /<(?:[\w.-]+:)?scan(\s[^>]*)?>|<(?:[\w.-]+:)?peaks(?:\s[^>]*?)?\/>|<(?:[\w.-]+:)?peaks(\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?peaks>/g;
   let scan = '';
   let m: RegExpExecArray | null;
-  const budget: UnpackBudget = { left: MAX_UNPACKED_BYTES };
+  const budget: UnpackBudget = { left: most };
   while ((m = re.exec(text))) {
     if (m[3] === undefined && /^<(?:[\w.-]+:)?peaks/.test(m[0])) { levels++; continue; }   // (a scan with no peaks)
     if (m[3] === undefined) { scan = m[1] ?? ''; continue; }

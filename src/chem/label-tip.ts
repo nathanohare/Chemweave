@@ -3,9 +3,9 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { givenPairs } from './given-pairs';
+import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
-import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 
 import { ligandByAbbr } from './ligands';
@@ -82,9 +82,11 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
     const j = joins?.[i];
     const on = j !== undefined && j >= 0 && j < shown.atoms.length ? j : 0;
     withStar.atoms.push({ z: 0, charge: 0, aromatic: false, dummy: true });
-    // (a lone pair given, drawn as a dative bond from the atom that gives it when that is a later atom
-    // or a charged one, the Cl of CH2Cl or the O⁻ of CH3CO2⁻, which an ordinary bond would leave over-full)
-    const dative = o === 0 && (on !== 0 || !!shown.atoms[on].charge);
+    // (a lone pair given, drawn as a dative bond from the atom that gives it, the first atom or a later
+    // one, the Cl of CH2Cl, the O⁻ of CH3CO2⁻, the N of en or the P of PPh3, which an ordinary bond
+    // would leave over-full: an NH–Pt or a P with four bonds; not from an atom with no lone pair to
+    // give, the B of BF3 or the Al of AlCl3, which takes a pair: an ordinary line, as before)
+    const dative = o === 0 && (on !== 0 || !!shown.atoms[on].charge || LONE_PAIR.has(shown.atoms[on].z));
     withStar.bonds.push(dative ? { a: on, b: withStar.atoms.length - 1, order: 9 } : { a: on, b: withStar.atoms.length - 1, order: o === 1.5 || o === 0 ? 1 : o });
   });
   // (the first atom joined by none of them, the CH2 of CH2Cl given by its Cl, takes the hydrogen its
@@ -138,16 +140,16 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
  */
 export function labelTipBonds(doc: Doc, a: Atom): number[] {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
-  const toMetal = (b: Bond) => { const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1); return !!o && isMetalAtom(o); };
-  const others = bonds.filter((b) => !toMetal(b)).length;
-  const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+  // (the lines along which the label gives a metal its lone pair, by the molfile writer's rule: a
+  // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't)
+  const donor = (b: Bond) => labelGivesPair(doc, a, b);
   // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2: none of its valence, as the writer and the electron count read it)
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
   const gives = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; return !!a.label && !a.group && !!at && otherIsMetal(doc, b, a.id) && labelJoinAt(a.label, all, at, joinValence(b), true).gives; };
   // (and a metal's line to a later atom joined as that atom's own bond, the O of CH2CH(Me)O with a Cl
   // on its CH2, is that atom's bond, whatever the label's first atom gives, as the writer saves it)
   const later = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return false; const j = labelJoinAt(a.label, all, at, joinValence(b), true); return !j.gives && !!j.k; };
-  const ext = bonds.map((b) => ((donor && toMetal(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
+  const ext = bonds.map((b) => ((donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
   if (ext.length) return ext;
   // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)

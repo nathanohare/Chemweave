@@ -758,6 +758,7 @@ export class SheetData {
     v.commitEdit();
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
+    if (t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
     const w = windowOf('Sort', 'sd-sort', 'Sort');
     const header = check('My data has headers', t.header !== null);

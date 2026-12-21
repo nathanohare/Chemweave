@@ -750,6 +750,11 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
     let folders: std::collections::HashSet<&str> = hidden.into_iter().flatten().flat_map(|p| p.match_indices('/').map(move |(i, _)| &p[..i])).collect();
     let under = |dir: &str| hidden.is_some() && (every || folders.contains(dir));
     let mut out = Vec::new();
+    // (whether a folder by build's name in other letter case is the one Chemweave writes build/
+    // into: there is no build/ by that very name (read from the names, as a disk that doesn't tell
+    // case apart finds root/build for a folder stored as Build too), and root/build is found all
+    // the same, which only a disk that doesn't tell case apart does; as src/si/folder.ts topFolderName)
+    let other_case_is_build = !std::fs::read_dir(root).is_ok_and(|d| d.flatten().any(|e| e.file_name() == "build")) && root.join("build").is_dir();
     let mut stack = vec![(root.to_path_buf(), String::new(), false)];
     while let Some((dir, rel, in_hidden)) = stack.pop() {
         // (a hidden folder kept only because every hidden file is, by a working copy with no list,
@@ -772,7 +777,11 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
             if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) || (cfg!(windows) && crate::windows_device_path(&name)) {
                 continue;
             }
-            if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
+            // (build/, or a folder by that name in other letter case on a disk that doesn't tell case
+            // apart, where it is the one Chemweave writes build/ into (and the only one: no other can
+            // be beside it); on a disk that does, it is the person's own)
+            let other_case_build = rel.is_empty() && other_case_is_build && name != "build" && name.eq_ignore_ascii_case("build") && e.file_type().is_ok_and(|t| t.is_dir());
+            if rel.is_empty() && (name == "build" || other_case_build || skip.iter().any(|s| s == &name)) {
                 continue;
             }
             let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
@@ -1664,6 +1673,73 @@ mod tests {
             assert_eq!(std::fs::read(unix_root.join("a/_note.txt")).unwrap(), b"lower");
             assert_eq!(unix_renamed.len(), 2);
         }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn leaves_out_a_build_folder_in_other_letter_case_only_where_the_disk_reads_it_as_build() {
+        // (on a disk that doesn't tell case apart, Build is the folder Chemweave writes build/ into;
+        // on one that does, it is the person's own folder and is kept)
+        let base = tmp("pack-build-case");
+        let p = base.join("P");
+        std::fs::create_dir_all(p.join("Build")).unwrap();
+        std::fs::write(p.join("project.json"), br#"{"title":"P"}"#).unwrap();
+        std::fs::write(p.join("Build/undo.json"), "{}").unwrap();
+        let file = base.join("P.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        let wanted: Vec<&str> = if p.join("build").is_dir() { vec!["project.json"] } else { vec!["Build/undo.json", "project.json"] };
+        assert_eq!(names, wanted);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_build_folders_in_other_letter_case_with_no_build_on_a_disk_that_tells_case_apart() {
+        let base = tmp("pack-build-two");
+        let p = base.join("P");
+        std::fs::create_dir_all(p.join("BUILD")).unwrap();
+        // (a disk that tells case apart only, asked of the disk itself: on one that doesn't, the
+        // second folder is the first)
+        if p.join("Build").exists() {
+            std::fs::remove_dir_all(&base).unwrap();
+            return;
+        }
+        std::fs::create_dir_all(p.join("Build")).unwrap();
+        std::fs::write(p.join("project.json"), br#"{"title":"P"}"#).unwrap();
+        std::fs::write(p.join("BUILD/a.txt"), "own").unwrap();
+        std::fs::write(p.join("Build/b.txt"), "own").unwrap();
+        let file = base.join("P.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["BUILD/a.txt", "Build/b.txt", "project.json"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_a_build_folder_in_other_letter_case_beside_build() {
+        // (a disk that tells case apart only, asked of the disk itself: on one that doesn't, Build
+        // and build are one folder)
+        let base = tmp("pack-build-beside");
+        let p = base.join("P");
+        std::fs::create_dir_all(p.join("build")).unwrap();
+        if p.join("BUILD").exists() {
+            std::fs::remove_dir_all(&base).unwrap();
+            return;
+        }
+        std::fs::create_dir_all(p.join("Build")).unwrap();
+        std::fs::write(p.join("project.json"), br#"{"title":"P"}"#).unwrap();
+        std::fs::write(p.join("build/undo.json"), "{}").unwrap();
+        std::fs::write(p.join("Build/notes.txt"), "own").unwrap();
+        let file = base.join("P.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Build/notes.txt", "project.json"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
