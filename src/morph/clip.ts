@@ -349,6 +349,9 @@ export function configOf(m: MorphStep | undefined, A: MScene, B: MScene): StepCo
   return cfg;
 }
 
+/** How many left-out pairs, shifts and slides leftOut names, each in its own sentence. */
+const NAMED_STRAYS = 3;
+
 /**
  * What configOf leaves out of a saved pairing because it names an atom of the drawing in the wrong
  * structure (a shift or slide naming an atom of the product, as a mapping file can), in words;
@@ -358,22 +361,26 @@ export function leftOut(m: MorphStep | undefined, A: MScene, B: MScene, inDrawin
   if (!m) return undefined;
   const n = (sc: MScene, id: number) => sc.nameOf(String(id));
   const stray = (ids: number[], sc: MScene) => ids.find((id) => !sc.nodes.has(String(id)) && inDrawing(id));
+  const notes: string[] = [];
   for (const [a, b] of m.pairs ?? []) {
     if (!inDrawing(a) || !inDrawing(b)) continue;
     const x = stray([a], A);
-    if (x !== undefined) return `Pair ${n(A, a)}–${n(B, b)}: atom ${n(A, x)} is not in the starting structure, so the pair is left out.`;
+    if (x !== undefined) { notes.push(`Pair ${n(A, a)}–${n(B, b)}: atom ${n(A, x)} is not in the starting structure, so the pair is left out.`); continue; }
     const y = stray([b], B);
-    if (y !== undefined) return `Pair ${n(A, a)}–${n(B, b)}: atom ${n(B, y)} is not in the product, so the pair is left out.`;
+    if (y !== undefined) notes.push(`Pair ${n(A, a)}–${n(B, b)}: atom ${n(B, y)} is not in the product, so the pair is left out.`);
   }
   for (const s of m.shifts ?? []) {
     const x = stray(s, A);
-    if (x !== undefined) return `Shift ${n(A, s[0])}–${n(A, s[1])} → ${n(A, s[2])}: atom ${n(A, x)} is not in the starting structure, so the shift is left out.`;
+    if (x !== undefined) notes.push(`Shift ${n(A, s[0])}–${n(A, s[1])} → ${n(A, s[2])}: atom ${n(A, x)} is not in the starting structure, so the shift is left out.`);
   }
   for (const [s, t] of m.slides ?? []) {
     const x = stray([...s, ...t], A);
-    if (x !== undefined) return `Slide ${n(A, s[0])}–${n(A, s[1])} → ${n(A, t[0])}–${n(A, t[1])}: atom ${n(A, x)} is not in the starting structure, so the slide is left out.`;
+    if (x !== undefined) notes.push(`Slide ${n(A, s[0])}–${n(A, s[1])} → ${n(A, t[0])}–${n(A, t[1])}: atom ${n(A, x)} is not in the starting structure, so the slide is left out.`);
   }
-  return undefined;
+  // (a mapping file can hold hundreds: the first few are named, the rest counted)
+  const more = notes.length - NAMED_STRAYS;
+  if (more > 0) notes.splice(NAMED_STRAYS, more, `${more} more ${more === 1 ? 'is' : 'are'} left out the same way.`);
+  return notes.length ? notes.join(' ') : undefined;
 }
 
 export interface Timing {

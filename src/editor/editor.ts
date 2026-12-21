@@ -92,7 +92,7 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
-import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
+import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
@@ -1773,18 +1773,14 @@ export class Editor {
         }
         // Ctrl+drag: a copy goes with the pointer and the original stays where it was
         if (d.ctrl) {
-          // (a table copied with the structures in its cells, which go with it as it moves; the originals
+          // (a table is copied with the structures in its cells, which go with it as it moves; the originals
           // stay in the table left behind, not pulled into the copy lying over them as it starts to move)
-          const doc = this.doc, what: Selection = { ...this.sel, atoms: new Set(this.sel.atoms) };
-          for (const id of this.sel.shapes) {
-            const sh = doc.shapes.get(id);
-            if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) what.atoms.add(a);
-          }
+          const doc = this.doc;
           d.stay = new Set(doc.atoms.keys());
           // (with everything the copy takes, a frame's members too, and what is stuck to those atoms:
           // a circled charge sign, lone pair or pinned arrow, and the text tied to those structures,
           // a label or caption, as Cut takes it)
-          const ids = copiedIds(doc, what), pinned = pinnedTo(doc, ids.atoms);
+          const ids = copiedIds(doc, this.withCellStructures(this.sel)), pinned = pinnedTo(doc, ids.atoms);
           for (const id of pinned.shapes) ids.shapes.add(id);
           for (const id of pinned.arrows) ids.arrows.add(id);
           const part = extractDrawing(this.doc, withTiedText(doc, ids));
@@ -4011,9 +4007,9 @@ export class Editor {
         const b = doc.bonds.get(id)!;
         const p1 = doc.atoms.get(b.a1)!, p2 = doc.atoms.get(b.a2)!;
         const u = norm(sub(p2, p1)), mid = mul(add(p1, p2), 0.5);
-        // both fishhooks on the open side of the bond (away from the rest of the structure), curling out to each atom
+        // both fishhooks on the open side of the bond (away from the rest of what is drawn), curling out to each atom
         let n = perp(u);
-        const others = [...doc.atomsNear(mid, 1.8 * doc.style.bondLength)].filter((a) => a.id !== b.a1 && a.id !== b.a2);
+        const others = [...doc.atomsNear(mid, 1.8 * doc.style.bondLength)].filter((a) => a.id !== b.a1 && a.id !== b.a2 && atomDrawn(doc, a.id));
         const pull = others.reduce((t, a) => t + dot(sub(a, mid), n), 0);
         if (others.length ? pull > 0 : n.y > 0) n = mul(n, -1);
         for (const atom of [b.a1, b.a2]) {
@@ -5933,10 +5929,14 @@ export class Editor {
   }
 
   private selectFragment(atomId: number, add: boolean): void {
+    const doc = this.doc;
     if (!add) this.sel = emptySel();
-    for (const id of this.doc.fragmentOf(atomId)) {
+    // (what of the structure can't be picked, atoms of a hidden ChemDraw object bonded to shown ones,
+    // isn't picked through the rest, so Delete and a move never reach what isn't drawn)
+    for (const id of doc.fragmentOf(atomId)) {
+      if (!atomPickable(doc, id)) continue;
       this.sel.atoms.add(id);
-      for (const bid of this.doc.adj.get(id) ?? []) this.sel.bonds.add(bid);
+      for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (atomPickable(doc, b.a1) && atomPickable(doc, b.a2)) this.sel.bonds.add(bid); }
     }
     this.requestOverlay();
     this.onChange();
@@ -6333,6 +6333,24 @@ export class Editor {
       else kept = now.slots.length <= 2 ? 'A Smart Scheme keeps at least two species. To remove it all, select the whole scheme and press Delete.' : 'Other steps join at that species. Remove its branches first, or use Ungroup to edit it freely.';
     }
     return { done, kept };
+  }
+
+  /** `sel` with the structures in the cells of its tables, which go with a table when it is moved or copied. */
+  private withCellStructures(sel: Selection): Selection {
+    const doc = this.doc, out: Selection = { ...sel, atoms: new Set(sel.atoms) };
+    for (const id of sel.shapes) {
+      const sh = doc.shapes.get(id);
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) out.atoms.add(a);
+    }
+    return out;
+  }
+
+  /**
+   * What the Copy commands take of `sel`: with a table, the structures in its cells; with a whole
+   * structure, the text and chiral flag tied to it, as Cut takes them (withTiedText).
+   */
+  copyTargets(sel: Selection): Selection {
+    return withTiedText(this.doc, { ...sel, ...copiedIds(this.doc, this.withCellStructures(sel)) });
   }
 
   /**

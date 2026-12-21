@@ -10,6 +10,7 @@
 import type { Vec } from '../geom';
 import type { Doc } from '../model';
 import { ringsAmong } from './aromatic';
+import { PICK_MAX_RING } from './hapto';
 
 export type FocalKind = 'atom' | 'bond' | 'ring';
 
@@ -170,7 +171,7 @@ export function focalTarget(doc: Doc, sel: { atoms: Set<number>; bonds: Set<numb
   }
   // a ring: exactly the atoms of one ring among them
   const bonds = [...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id);
-  const ring = ringsAmong(doc, bonds).find((r) => r.length === atoms.size && r.every((a) => atoms.has(a)));
+  const ring = ringsAmong(doc, bonds, PICK_MAX_RING).find((r) => r.length === atoms.size && r.every((a) => atoms.has(a)));
   return ring ?? null;
 }
 
@@ -337,5 +338,5 @@ function soundSpot(doc: Doc, ids: number[]): boolean {
   if (ids.length <= 2) return true;
   const set = new Set(ids);
   const bonds = [...doc.bonds.values()].filter((b) => set.has(b.a1) && set.has(b.a2)).map((b) => b.id);
-  return ringsAmong(doc, bonds).some((r) => r.length === ids.length && r.every((a) => set.has(a)));
+  return ringsAmong(doc, bonds, PICK_MAX_RING).some((r) => r.length === ids.length && r.every((a) => set.has(a)));
 }

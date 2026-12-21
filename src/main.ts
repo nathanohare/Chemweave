@@ -1523,7 +1523,8 @@ function textSelected(): boolean {
 /** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
-  return copyDrawing(doc, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  // (with the text and chiral flag tied to a whole structure, and a table's cell structures, as Ctrl+drag copies them)
+  return copyDrawing(doc, editor.copyTargets(editor.sel)).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
 async function cut(): Promise<void> {
@@ -1718,9 +1719,10 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
     })).catch(() => null) : null;
     if (here.left()) return 'cancelled';
     if (told) return 'refused';
-    const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb)) : null;
+    const notes: string[] = [];
+    const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb), notes) : null;
     if (c) drawing = structureDoc(c, doc.style);
-    if (c) leftOutNote = cxLeftOutNote(got.text);
+    if (c) leftOutNote = [cxLeftOutNote(got.text), ...notes].filter(Boolean).join(' ');
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
@@ -2066,12 +2068,16 @@ async function energyDiagram(id: number | null): Promise<void> {
   if (at && !here.left()) editor.putEnergyDiagram(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 
-/** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
-function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style, fromFile = false): Contents | null {
+/** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read); what it says about its atom lists and query bonds, as a paste on the page says it, added to `notes`. */
+function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style, fromFile = false, notes?: string[]): Contents | null {
   const tmp = new Doc();
   tmp.style = { ...style };
-  try { tmp.bulk(() => { addNamed({ mb, attach, fromFile }, 0, 0, tmp); }); } catch { return null; }
-  return tmp.atoms.size ? tmp.contents() : null;
+  const query: QueryCounts = {};
+  try { tmp.bulk(() => { addNamed({ mb, attach, fromFile }, 0, 0, tmp, query); }); } catch { return null; }
+  if (!tmp.atoms.size) return null;
+  const note = queryNoteText(query);
+  if (note) notes?.push(note);
+  return tmp.contents();
 }
 
 /** The Energy Diagram window's Structure column: drawn in the drawing area, pasted, or from a name, in the drawing style `style` gives (the drawing's, or a Document's own). */
@@ -2089,7 +2095,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
       // (as From Name or SMILES: a 3-D molfile laid out flat, and the note said above the window)
       const notes = [];
       if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
-      const c = mb ? molContents(mb, [], style(), own) : null;
+      const c = mb ? molContents(mb, [], style(), own, notes) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
       if (note) notes.push(note);
       if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
@@ -2116,7 +2122,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     const notes = [];
     if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
     if (mb) {
-      const c = molContents(mb, [], style(), own);
+      const c = molContents(mb, [], style(), own, notes);
       const note = cxLeftOutNote(text);
       if (note) notes.push(note);
       // (said above the Energy Diagram or Diagram window, never under its backdrop)
@@ -5923,7 +5929,7 @@ function copyCdxmlText(): Promise<void> | void {
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
   // (with something selected, never null)
-  const sel = chemistrySelection(doc, editor.sel, true)!;
+  const sel = editor.copyTargets(chemistrySelection(doc, editor.sel, true)!);
   const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(NOTHING_TO_COPY); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
@@ -5932,7 +5938,7 @@ function copyCdxmlText(): Promise<void> | void {
 /** Copy the selection as an SVG picture: structures, shapes, diagrams and pictures alike (nothing when nothing is selected). */
 async function copySvgOfSelection(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
-  const sel = editor.sel;
+  const sel = editor.copyTargets(editor.sel);
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
@@ -15914,7 +15920,7 @@ splitInsert.addEventListener('click', async () => {
   if (!pair || cellEdit) return;
   editor.closeCaption();
   const live = ws.pane === pair.drawing || ws.active === pair.drawing;
-  const part = extractDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.sel : null);
+  const part = extractDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copyTargets(editor.sel) : null);
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {

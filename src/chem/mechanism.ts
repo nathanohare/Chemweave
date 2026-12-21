@@ -14,7 +14,7 @@ import { add, angleOf, arcCenter, DEG, dist, distToSegment, dot, fromAngle, mul,
 import type { Measure } from '../editor/arrange';
 import { bezPathAt, bezPoints, chordLocal, chordPoint } from '../objects';
 import { makePin, shapeAxis } from './pins';
-import { atomDrawn, atomPickable } from '../editor/frames';
+import { atomDrawn, atomPickable, figureHeld } from '../editor/frames';
 import { throughPoints } from '../arrow-path';
 
 /**
@@ -289,11 +289,11 @@ export function lonePairDir(doc: Doc, id: number, toward: Vec): Vec {
   return best;
 }
 
-/** The middle of the atoms near a point (the structure an arrow should bend away from). */
+/** The middle of the drawn atoms near a point (the structure an arrow should bend away from). */
 function localCentre(doc: Doc, around: Vec, reach: number, skip: Set<number>): Vec | null {
   let x = 0, y = 0, n = 0;
   for (const a of doc.atoms.values()) {
-    if (skip.has(a.id) || dist(a, around) > reach) continue;
+    if (skip.has(a.id) || dist(a, around) > reach || !atomDrawn(doc, a.id)) continue;
     x += a.x; y += a.y; n++;
   }
   return n ? { x: x / n, y: y / n } : null;
@@ -663,7 +663,9 @@ const arrowLines = new WeakMap<Doc, { version: number; lines: { id: number; pts:
 function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: boolean }[] {
   const got = arrowLines.get(doc);
   if (got && got.version === doc.version) return got.lines;
-  const lines = [...doc.arrows.values()].filter((r) => !r.elbow).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
+  // (not a hidden arrow, nor a hidden figure's)
+  const held = figureHeld(doc).hidden.arrows;
+  const lines = [...doc.arrows.values()].filter((r) => !r.elbow && !r.ole?.hidden && !held.has(r.id)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
   arrowLines.set(doc, { version: doc.version, lines });
   return lines;
 }
@@ -672,16 +674,17 @@ function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: bool
  * How badly a line through `pts` (from tail to head) runs into things, as arcClash counts it:
  * also other arrows (except `self`, the arrow being redrawn), whose lines it shouldn't run
  * along and whose heads its own head shouldn't sit on, and labels its head shouldn't hide under.
+ * Only what is drawn: a hidden figure or hidden ChemDraw object is nothing to run into.
  */
 export function pathClash(doc: Doc, m: Measure, pts: Vec[], tail: Vec, head: Vec, own: Set<number> = new Set(), self?: number): number {
   const L = doc.style.bondLength;
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
   for (const p of [tail, head, ...pts]) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
   const near = (p: Vec) => p.x > x1 - 1.5 * L && p.x < x2 + 1.5 * L && p.y > y1 - 1.5 * L && p.y < y2 + 1.5 * L;
-  const atoms = [...doc.atoms.values()].filter(near);
+  const atoms = [...doc.atoms.values()].filter((a) => near(a) && atomDrawn(doc, a.id));
   const labelled = new Map(atoms.map((a) => [a.id, m.atomBoxes(a)]));
-  const bonds = [...doc.bonds.values()].map((b) => [doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, b] as const).filter(([p, q]) => near(p) || near(q));
-  const symbols = [...doc.shapes.values()].filter((s) => s.kind === 'symbol').map(shapeCentre).filter(near);
+  const bonds = [...doc.bonds.values()].map((b) => [doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, b] as const).filter(([p, q]) => (near(p) || near(q)) && atomDrawn(doc, p.id) && atomDrawn(doc, q.id));
+  const symbols = [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && !s.hidden && !s.ole?.hidden).map(shapeCentre).filter(near);
   let bad = 0;
   for (const p of pts) {
     // right by its ends, an arrow is meant to touch what it starts and ends on

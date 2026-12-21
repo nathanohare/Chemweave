@@ -13,7 +13,7 @@ import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
 import { defaultDescriptors } from '../chem/analysis-prefs';
-import { flagsByAtom } from '../chem/chiral-flag';
+import { flagsByAtom, isChiralFlag } from '../chem/chiral-flag';
 
 /** The name of the tag that saves a caption's tie in a CDXML file. */
 export const ATTACH_TAG = 'Chem Illustrator attached';
@@ -946,20 +946,26 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
 }
 
 /**
- * `sel` with the text tied to a structure that goes whole with it: Delete takes such text with its
- * structure (refitAttached), so Cut copies it too, and Paste brings it back with the structure.
- * Text tied to a structure that keeps some of its atoms stays, as Delete leaves it: also the atoms
- * `kept`, which Delete keeps though they are selected (a bond Shift+clicked out of the selection).
+ * `sel` with the text tied to a structure that goes whole with it, and its chiral flag: Delete takes
+ * them with their structure (refitAttached, followPins), so Copy and Cut copy them too, and Paste
+ * brings them back with the structure. Text or a flag tied to a structure that keeps some of its
+ * atoms stays, as Delete leaves it: also the atoms `kept`, which Delete keeps though they are
+ * selected (a bond Shift+clicked out of the selection).
  */
 export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number>): Selection {
   if (!sel.atoms.size) return sel;
   let out: Selection | null = null;
+  const taking = (): Selection => (out ??= { ...sel, captions: new Set(sel.captions), shapes: new Set(sel.shapes) });
   for (const c of doc.captions.values()) {
     if (!c.attach || sel.captions.has(c.id)) continue;
     const atoms = attachedAtoms(doc, c.attach);
     if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !kept?.has(id))) continue;
-    out ??= { atoms: sel.atoms, bonds: sel.bonds, captions: new Set(sel.captions), arrows: sel.arrows, shapes: sel.shapes };
-    out.captions.add(c.id);
+    taking().captions.add(c.id);
+  }
+  for (const s of doc.shapes.values()) {
+    const at = s.pin?.on === 'atom' ? s.pin.ref[0] : undefined;
+    if (at === undefined || sel.shapes.has(s.id) || !sel.atoms.has(at) || !isChiralFlag(s) || !doc.atoms.has(at)) continue;
+    if ([...doc.fragmentOf(at)].every((id) => sel.atoms.has(id) && !kept?.has(id))) taking().shapes.add(s.id);
   }
   return out ?? sel;
 }
