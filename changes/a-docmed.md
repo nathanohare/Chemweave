@@ -10,3 +10,9 @@ Fixed: Document: the right-click menu in a table cell, text box, note or header 
 Fixed: Document: an equation on its own line in the first paragraph of a section no longer starts another section after it, or repeats that paragraph's bookmarks, index entries and list numbering.
 Fixed: Document: a picture copied from a web page can be pasted into a document, also in the Windows app.
 Fixed: Document: Different first page keeps a section linked to the one before (Same as previous section), from the Header, Footer and Page Numbers settings and with no header open.
+Fixed: Document: Ctrl+Z after choosing a ready-made header or footer takes it out again, instead of only closing the header.
+Fixed: Document: pasting a cut or copied shape or text box where it can't go (a table cell or text box) leaves the text selected there as it was, and says there is nothing to paste.
+Fixed: Document: Ctrl+Z after Replace or Replace All while a table cell, text box, note or header is typed into takes back the replacement, not the typing.
+Fixed: Document: the Bullet Library and Multilevel List work on the table cell, text box, note or header being typed in, not on a paragraph elsewhere.
+Fixed: Document: a page break, caption, equation or other command that can't work inside a table cell, text box or note works at that table, text box or note, not wherever the cursor last was in the document.
+Fixed: Document: clicking or right-clicking a picture that floats over a table picks the picture, not the cell under it.

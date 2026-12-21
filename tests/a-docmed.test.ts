@@ -28,6 +28,7 @@ import { docMode, type } from './doc-mode-harness';
 import { objectRun, type DocObject, type DocText } from '../src/document/document';
 import { sectionsOf } from '../src/document/sections';
 import { writeCite, type CiteLive } from '../src/document/live-cites';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { setReviewAuthor } from '../src/document/revisions';
 import { readWebClipboard } from '../src/io/clipboard';
 import type { DocFile } from '../src/document/doc-file';
@@ -167,6 +168,67 @@ describe('Undo of a change to a picture in what is typed into', () => {
     expect((f.t.objects[1] as any).scale).toBeUndefined();
     expect(text()).toMatch(/^abcEntry/);
   });
+
+  /** A document with a comment and the plain header (or footer) a new one has, opened for typing. */
+  async function plainHeader(typed: string) {
+    const { dm, f, ta } = await docMode({ runs: [{ text: 'Alpha beta', cmt: '1' }], paras: [{}], comments: { 1: { author: 'Researcher', date: '2026-01-01T00:00:00Z', text: 'Check' } } as never });
+    const p = priv(dm);
+    p.startHf(0, 'header');
+    f.textEd.setCaret(0);
+    type(ta, typed);
+    const text = () => { const hf = sectionsOf(f.t)[0].hf; return rt.plainText(hf.bodies?.header?.runs ?? []) + hf.header.join(''); };
+    return { dm, p, f, text };
+  }
+  it.each(['', 'abc'])('one Ctrl+Z takes back a comment resolved while a plain-text header is typed into (typed: "%s")', async (typed) => {
+    const { dm, p, f, text } = await plainHeader(typed);
+    p.comments.change({ ...f.t, comments: { 1: { ...f.t.comments![1], done: true } } }, 'Resolve Comment');
+    expect(f.box?.hf).toBeTruthy();
+    dm.run('undo');
+    expect(f.t.comments![1].done).toBeFalsy();
+    expect(text()).toContain(typed);
+    dm.run('redo');
+    expect(f.t.comments![1].done).toBe(true);
+    dm.run('undo');
+    dm.run('undo');
+    expect(text()).not.toContain('abc');
+  });
+  it('one Ctrl+Z takes back a page setting, or a ready-made header, with a plain-text header open', async () => {
+    const { dm, p, f, text } = await plainHeader('abc');
+    const top = f.t.page.top;
+    p.setSection({ page: { ...f.t.page, top: 100 } }, 'Margins');
+    expect(f.t.page.top).toBe(100);
+    dm.run('undo');
+    expect(f.t.page.top).toBe(top);
+    expect(text()).toContain('abc');
+    p.startHf(0, 'header');
+    p.hfPreset({ kind: 'header', name: 'Title', zones: ['Benzoic acid', '', ''], number: -1 });
+    expect(text()).toContain('Benzoic acid');
+    dm.run('undo');
+    expect(text()).toContain('abc');
+    expect(text()).not.toContain('Benzoic acid');
+  });
+  it('a header only opened is still closed by Ctrl+Z, though a setting that changes nothing was chosen', async () => {
+    const { dm, p, f } = await plainHeader('');
+    f.ed.update({ ...f.t }, null);
+    p.setSection({}, 'Margins');
+    const was = f.ed.text;
+    dm.run('undo');
+    expect(f.box).toBeFalsy();
+    expect(f.ed.text).toBe(was);
+  });
+  it.each(['one', 'all'])('takes back Replace (%s) in the document, not the typing in a cell', async (which) => {
+    const { dm, p, f, text } = await open('cell');
+    dm.find(true);
+    const q = <T extends HTMLElement>(sel: string) => p.finder.el.querySelector(sel) as T;
+    q<HTMLInputElement>('.df-find').value = 'Body';
+    q<HTMLInputElement>('.df-find').dispatchEvent(new Event('input'));
+    q<HTMLInputElement>('.df-with').value = 'Text';
+    q<HTMLButtonElement>(`[data-act="${which}"]`).click();
+    expect(f.ed.text).toMatch(/^Text /);
+    dm.run('undo');
+    expect(f.ed.text).toMatch(/^Body /);
+    expect(text()).toMatch(/^abcEntry/);
+  });
 });
 
 describe('a citation from Zotero, Mendeley or EndNote edited here', () => {
@@ -194,6 +256,19 @@ describe('a citation from Zotero, Mendeley or EndNote edited here', () => {
     const json = JSON.parse(out.slice(out.indexOf('{')));
     expect(json.citationItems[0]).toMatchObject({ locator: '42', label: 'page', prefix: 'see ' });
     expect(json.citationItems[1].locator).toBeUndefined();
+  });
+  it('keeps them in a saved Word file, for the references that stay', async () => {
+    const { p, f } = await open();
+    f.ed.update({ ...f.t, citeManager: 'zotero' } as DocText, 'Reference Manager');
+    f.ed.select(5, 6);
+    chosen = ['r1', 'r3'];
+    await p.insertCitation();
+    const deps = { figure: async () => { throw new Error('no figures'); }, measure: (t: string, st: { size: number }) => t.length * st.size * 0.5, cdxml: () => '', fromCdxml: () => null, scan: () => null, pictures: async () => [] } as unknown as DocxDeps;
+    const { doc } = await readDocx(await writeDocx(f.t, deps));
+    const o = Object.values(doc.objects).find((x) => x.kind === 'cite') as Extract<DocObject, { kind: 'cite' }>;
+    expect(o.refs).toHaveLength(2);
+    expect(o.live?.items?.[o.refs[0]]).toMatchObject({ locator: '42', label: 'page', prefix: 'see ' });
+    expect(o.live?.items?.[o.refs[1]]?.locator).toBeUndefined();
   });
 });
 
@@ -240,6 +315,33 @@ describe('right-click', () => {
     expect(f.box?.cell).toEqual({ r: 0, c: 0 });
     expect(dm.pickedObject()).toBe(3);
   });
+  it('on another place with similar formatting: Delete takes that one, bold still changes them all', async () => {
+    const make = () => docMode({ runs: [{ text: 'one ' }, { text: 'two', italic: true }, { text: ' three ' }, { text: 'four', italic: true }], paras: [{}] });
+    const { dm, f } = await make();
+    f.ed.setCaret(5);
+    dm.run('select-similar');
+    click(priv(dm), mid(f, f.ed, 15, 16));
+    dm.run('delete');
+    expect(f.ed.text).toBe('one two three ');
+    const again = await make();
+    again.f.ed.setCaret(5);
+    again.dm.run('select-similar');
+    click(priv(again.dm), mid(again.f, again.f.ed, 15, 16));
+    again.dm.run('doc-bold');
+    expect(again.f.t.runs.filter((r) => r.bold).map((r) => r.text)).toEqual(['two', 'four']);
+  });
+  it.each(['right', 'left'])('a %s-click on a picture floating over a table picks the picture, not the cell under it', async (button) => {
+    const { dm, f } = await docMode({ runs: [objectRun(1, {}), { text: '\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 1: { ...picture, float: { wrap: 'front', x: 20, y: 20 } }, 2: tableOf([[{ text: 'Toluene' }]], [[{ text: 'Acetone' }]]) } as never });
+    const p = priv(dm);
+    const o = f.layout().objects.find((x) => x.id === 1)!;
+    const at = { x: o.x + 5, y: o.y + 5 };
+    expect(p.cellAt(at)?.id).toBe(2);
+    p.startCell(2, 1, 0);
+    if (button === 'right') click(p, at);
+    else { p.view.toDoc = () => at; p.view.scroller.setPointerCapture = () => {}; for (const k of ['clientWidth', 'clientHeight']) Object.defineProperty(p.view.scroller, k, { configurable: true, value: 600 }); p.pointerDown(new MouseEvent('pointerdown', { button: 0 })); }
+    expect(f.box).toBeFalsy();
+    expect(dm.pickedObject()).toBe(1);
+  });
   it('on a table cell\'s start offers nothing for a comment at the start of the document', async () => {
     const { dm, f } = await docMode({ runs: [{ text: 'Alpha', cmt: '1' }, { text: ' beta ' }, objectRun(2, {})], paras: [{}], comments: { 1: { author: 'Researcher', date: '2026-01-01T00:00:00Z', text: 'Check' } } as never, objects: { 2: tableOf([[{ text: 'Entry' }]]) } as never });
     const p = priv(dm);
@@ -276,6 +378,42 @@ describe('commands in a table cell', () => {
     dm.run('para-border-last');
     expect((f.t.objects[1] as any).paras?.[0]?.border).toBeTruthy();
     expect(f.t.paras[0].border).toBeUndefined();
+  });
+  it.each([['bulletlib-0', 'bullet'], ['multilevel-outline', 'number']])('%s makes a list of the cell\'s paragraph, not the document\'s', async (cmd, list) => {
+    const { dm, f } = await open();
+    const body = f.t.paras;
+    dm.run(cmd);
+    expect((f.t.objects[2] as any).table.rows[0][0].paras?.[0]).toMatchObject({ list });
+    expect(f.box?.cell).toBeTruthy();
+    expect(f.t.paras).toEqual(body);
+    dm.run('undo');
+    expect((f.t.objects[2] as any).table.rows[0][0].paras?.[0]?.list).toBeUndefined();
+  });
+  it('Page Break in a cell breaks after its table, and leaves the text selected before alone', async () => {
+    const { dm, f } = await open();
+    dm.run('page-break');
+    expect(f.ed.text).toBe('Alpha\nbeta\n\ufffc\n');
+    expect(f.t.paras.map((x) => !!x.pageBreak)).toEqual([false, false, false, true]);
+    dm.run('undo');
+    expect(f.ed.text).toBe('Alpha\nbeta\n\ufffc');
+  });
+  it('an equation goes in beside the table, text box or note left for it, also from a table in a cell', async () => {
+    const holders: [string, DocObject, (p: any) => void][] = [
+      ['cell', tableOf([[{ text: 'Entry' }]]), (p) => p.startCell(2, 0, 0)],
+      ['text box', { kind: 'textbox', runs: [{ text: 'Box' }], w: 100 } as unknown as DocObject, (p) => p.startBox(2)],
+      ['note', { kind: 'note', runs: [{ text: 'Note' }] } as unknown as DocObject, (p) => p.startBox(2)],
+      ['table in a cell', tableOf([[objectRun(3, {})]]), (p) => p.startCell(3, 0, 0)],
+    ];
+    for (const [what, o, start] of holders) {
+      const { dm, f } = await docMode({ runs: [{ text: 'Alpha\n' }, objectRun(2, {}), { text: '\nbeta' }], paras: [{}, {}, {}], objects: { 2: o, 3: tableOf([[{ text: 'Inner' }]]) } as never });
+      f.ed.select(0, 5);
+      start(priv(dm));
+      expect(f.box, what).toBeTruthy();
+      equation = { tex: 'E = mc^2', display: false };
+      dm.run('insert-equation');
+      await vi.waitFor(() => expect(f.ed.text, what).toBe('Alpha\n\ufffc\ufffc\nbeta'));
+      expect(f.t.objects[f.t.runs.filter((r) => r.obj !== undefined)[1].obj!].kind, what).toBe('math');
+    }
   });
   it('Sort sorts the table\'s rows', async () => {
     const { dm, f } = await open();
@@ -326,6 +464,22 @@ describe('Paste from the ribbon or the right-click menu', () => {
       expect(f.t.objects[id!].kind).toBe(o.kind);
     });
   }
+  it.each(['cell', 'text box'])('leaves the text selected in a %s when what was cut is a shape, and says so', async (where) => {
+    const data: Record<string, string> = {}, said: string[] = [];
+    const holder = where === 'cell' ? tableOf([[{ text: 'Keep me' }]]) : { kind: 'textbox', runs: [{ text: 'Keep me' }], w: 100 } as unknown as DocObject;
+    const { dm, f } = await docMode({ runs: [objectRun(1, {}), objectRun(2, {})], paras: [{}], objects: { 1: shape, 2: holder } as never }, { readPaste: async () => ({ text: data['text/plain'], html: data['text/html'] }), flash: (m: string) => { said.push(m); } });
+    const p = priv(dm);
+    f.ed.select(0, 1);
+    p.copy(clipEvent(data), true);
+    // (the ribbon's Paste, then Ctrl+V)
+    for (const e of [null, clipEvent(data)]) {
+      if (where === 'cell') p.startCell(2, 0, 0); else p.startBox(2);
+      f.textEd.select(0, 4);
+      await dm.paste(e);
+      expect(f.textEd.text).toBe('Keep me');
+      expect(said.pop()).toBe('There is nothing to paste here.');
+    }
+  });
   it('says so when there is nothing to paste, and does not take an older copy for it', async () => {
     const said: string[] = [];
     let got: object = { html: '<div></div>' };
@@ -426,5 +580,18 @@ describe('Different first page in a section linked to the one before', () => {
     expect(sectionsOf(f.t)[1]).toMatchObject({ linked: true, titlePg: true });
     dm.run('undo');
     expect(sectionsOf(f.t)[1].hf.firstPage).toBeFalsy();
+  });
+});
+
+describe('an equation changed in its window', () => {
+  it('changes nothing when another document came to the front meanwhile', async () => {
+    const { dm, f } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'math', tex: 'x' } } as never });
+    const p = priv(dm);
+    const was = f.t;
+    equation = { tex: 'y' };
+    const done = p.editEquation(1);
+    dm.show(null);
+    await done;
+    expect(f.t).toBe(was);
   });
 });

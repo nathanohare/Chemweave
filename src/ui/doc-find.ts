@@ -21,6 +21,8 @@ export interface DocFindHost {
   redraw(): void;
   /** A found place was just selected (Enter, ↑ or ↓, or typing what to find): bring it into view, if the host doesn't by itself. */
   found?(): void;
+  /** Words were just replaced in the document's text (one step of Undo). */
+  changed?(): void;
 }
 
 const LOOKS: { key: keyof ReplaceLook; label: string; title: string }[] = [
@@ -234,6 +236,7 @@ export class DocFind {
       after = keep ? b : a + with_.length;
       f.ed.update({ ...f.t, runs } as DocText, 'Replace', after, after);
     }
+    this.host.changed?.();
     // the text changed, so the places were found again; go to the next one from here
     this.refresh();
     const h = this.hits;
@@ -294,6 +297,7 @@ export class DocFind {
     const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults), this.hits, keep) } as DocText);
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace All', at, at);
+    this.host.changed?.();
     this.refresh();
     const what = n === 1 ? 'one match' : `${n} matches`, them = n === 1 ? 'it' : 'them';
     this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores ${them}.` : with_ ? `Replaced ${what}. Ctrl+Z restores ${them}.` : `Deleted ${what}. Ctrl+Z restores ${them}.`);
