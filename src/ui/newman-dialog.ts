@@ -14,6 +14,7 @@ import { FONT_GROUPS } from '../fonts';
 import { minusText } from './minus-text';
 import { radioGroup } from './radio-keys';
 import { dragPress } from './drag-press';
+import { bindNumericStep, setAutoNumber } from './num-range';
 
 /** What the window settles on; the caller makes the projection from it. */
 export interface NewmanChoice {
@@ -61,6 +62,8 @@ export interface NewmanHost {
   hasStereo?: (reversed: boolean) => boolean;
   /** xTB can be used (the desktop app, which runs the person's xtb). */
   xtb: boolean;
+  /** The size labels with none chosen are written at in this drawing, in points (what Auto stands for). */
+  autoTextSize?: number;
   /**
    * The window is over: end its own work. `running` is whether this window has a search or scan still
    * going; only then are the shared 3-D model worker and xTB stopped (they are shared with every other
@@ -294,6 +297,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     if (choice.text.font && ![...fontSel.options].some((o) => o.value === choice.text.font)) fontSel.add(new Option(choice.text.font, choice.text.font));
     fontSel.value = choice.text.font ?? '';
     fontSel.addEventListener('change', () => { if (fontSel.value) choice.text.font = fontSel.value; else delete choice.text.font; paint(); });
+    bindNumericStep(sizeBox, 0.5, 4, 72);
+    setAutoNumber(sizeBox, host.autoTextSize);
     sizeBox.value = choice.text.size !== undefined ? String(choice.text.size) : '';
     sizeBox.addEventListener('input', () => { const v = Number(sizeBox.value); if (sizeBox.value !== '' && isFinite(v) && v >= 4 && v <= 72) choice.text.size = v; else delete choice.text.size; paint(); });
     for (const b of form.querySelectorAll<HTMLButtonElement>('.np-face')) {

@@ -7,8 +7,25 @@ export function cleanStepNumber(v: number): number {
 }
 
 /**
+ * Say what a blank box stands for when its placeholder is a word ("Auto", "Automatic"), so the first
+ * step up or down goes from the size in use now and not from the smallest one.
+ */
+export function setAutoNumber(input: HTMLInputElement, value: number | undefined): void {
+  if (value !== undefined && Number.isFinite(value)) input.dataset.auto = String(cleanStepNumber(value));
+  else delete input.dataset.auto;
+}
+
+/** The number a step goes from: the one in the box, else what a blank box stands for (setAutoNumber, or a number as the placeholder), else the smallest. */
+function stepFrom(input: HTMLInputElement, min: number): number {
+  const raw = input.value.trim();
+  if (raw !== '' && Number.isFinite(Number(raw))) return Number(raw);
+  for (const auto of [parseFloat(input.dataset.auto ?? ''), parseFloat(input.placeholder)]) if (Number.isFinite(auto)) return auto;
+  return Number.isFinite(min) ? Math.max(0, min) : 0;
+}
+
+/**
  * Set a sensible fine-adjustment `step` on `input` (instead of `step="any"`, whose spinner jumps ±1)
- * and handle ArrowUp / ArrowDown cleanly from the current value or numeric placeholder (Shift: ×5).
+ * and handle ArrowUp / ArrowDown cleanly from the current value or what a blank box stands for (Shift: ×5).
  */
 export function bindNumericStep(input: HTMLInputElement, step: number, min = -Infinity, max = Infinity): void {
   input.step = String(step);
@@ -16,11 +33,7 @@ export function bindNumericStep(input: HTMLInputElement, step: number, min = -In
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
     const dir = (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 5 : 1);
-    const raw = input.value.trim();
-    const fallback = parseFloat(input.placeholder);
-    const base = raw !== '' && Number.isFinite(Number(raw))
-      ? Number(raw)
-      : Number.isFinite(fallback) ? fallback : Number.isFinite(min) ? Math.max(0, min) : 0;
+    const base = stepFrom(input, min);
     const next = Math.min(max, Math.max(min, cleanStepNumber(base + dir * step)));
     input.value = String(next);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -33,11 +46,7 @@ export function stepButtons(input: HTMLInputElement, step: number, min = -Infini
   const wrap = document.createElement('span');
   wrap.className = 'num-step-btns';
   const bump = (dir: 1 | -1, shift: boolean) => {
-    const raw = input.value.trim();
-    const fallback = parseFloat(input.placeholder);
-    const base = raw !== '' && Number.isFinite(Number(raw))
-      ? Number(raw)
-      : Number.isFinite(fallback) ? fallback : Number.isFinite(min) ? Math.max(0, min) : 0;
+    const base = stepFrom(input, min);
     const next = Math.min(max, Math.max(min, cleanStepNumber(base + dir * (shift ? 5 : 1) * step)));
     input.value = String(next);
     input.dispatchEvent(new Event('input', { bubbles: true }));
