@@ -15,6 +15,7 @@ import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef, MAX_ROWS } from
 import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
+import { dateKind, formatValue } from './numfmt';
 import type { FitKind } from './fit';
 
 export type ChartKind =
@@ -376,11 +377,16 @@ export const MAX_REF_CELLS = MAX_ROWS;
  * A union of blocks (see `unionParts`) gives each block's values in turn. At most MAX_REF_CELLS cells are read.
  */
 export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): Value[] | null {
+  return refRead(wb, text, home, showHidden, leaveOut, (v) => v);
+}
+
+/** The cells of a reference as refValues reads them, each as `read` gives it. */
+function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHidden: boolean, leaveOut: Map<Sheet, Set<number>> | undefined, read: (v: Value, s: Sheet, row: number, col: number) => T): T[] | null {
   const parts = unionParts(text);
   if (parts) {
-    const out: Value[] = [];
+    const out: T[] = [];
     for (const part of parts) {
-      const got = refValues(wb, part, home, showHidden, leaveOut);
+      const got = refRead(wb, part, home, showHidden, leaveOut, read);
       if (!got) return null;
       for (const v of got) { if (out.length >= MAX_REF_CELLS) break; out.push(v); }
     }
@@ -389,7 +395,7 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
   const got = readRef(wb, text, home);
   if (!got) return null;
   const { sheet: s, range: r } = got;
-  const out: Value[] = [];
+  const out: T[] = [];
   const r2 = Math.min(r.r2, Math.max(s.lastRow, r.r1)), c2 = Math.min(r.c2, Math.max(s.lastCol, r.c1));
   const out2 = leaveOut?.get(s);
   // (the cells looked at, hidden ones too, so a block of hidden columns is no way round the limit)
@@ -398,7 +404,7 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
     if ((!showHidden && s.hiddenRows.has(row)) || out2?.has(row)) { seen++; continue; }
     for (let col = r.c1; col <= c2 && seen < MAX_REF_CELLS; col++, seen++) {
       if (!showHidden && s.hiddenCols.has(col)) continue;
-      out.push(s.values.get(keyOf(row, col)) ?? null);
+      out.push(read(s.values.get(keyOf(row, col)) ?? null, s, row, col));
     }
   }
   return out;
@@ -418,8 +424,15 @@ export interface SeriesData {
   name: string;
   /** X values for a scatter chart (NaN where a cell isn't a number). */
   xs: number[];
-  /** Category labels for other charts. */
+  /** Category labels for other charts: what clicks on the chart and rows combined by label go by. */
   cats: string[];
+  /**
+   * The category labels as they are drawn, in their axis's number format or their cells' own (a date, 50%, TRUE), one
+   * for each of `cats`; unset where they are the same (catTexts).
+   */
+  texts?: string[];
+  /** The number format of the cells the categories come from (the first with a number in it), when it has one: written with the numbers Excel caches. */
+  catFmt?: string;
   /**
    * The outer levels of category labels in several levels (Series.xLevels), the next one out first:
    * each a label for each category, '' where the group before goes on.
@@ -443,6 +456,37 @@ export function cellLabel(v: Value): string {
   if (v === null || isError(v)) return '';
   return typeof v === 'number' ? String(Number(v.toPrecision(10))) : String(v);
 }
+
+/**
+ * A cell as a chart writes it: a number in `axisFmt` (its axis's own number format), else in the cell's, as Excel's
+ * axes, legends and series names do; TRUE and FALSE in capitals. A number with no format is its label (cellLabel).
+ */
+function cellText(s: Sheet, row: number, col: number, v: Value, axisFmt?: string): string {
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (typeof v !== 'number') return cellLabel(v);
+  const fmt = axisFmt ?? s.styleAt(row, col)?.numFmt;
+  return fmt && !/^general$/i.test(fmt) ? formatValue(v, fmt).text : cellLabel(v);
+}
+
+/** The categories of a series as they are drawn. */
+export const catTexts = (d: Pick<SeriesData, 'cats' | 'texts'>): string[] => d.texts ?? d.cats;
+
+/** How a category at a level (a series) is drawn, by its label: the texts of the first cell with that label. */
+export function labelTexts(data: SeriesData[]): (level: number, label: string) => string {
+  const maps: (Map<string, string> | null)[] = [];
+  return (level, label) => {
+    const d = data[level];
+    if (!d?.texts) return label;
+    let m = maps[level];
+    if (!m) { m = maps[level] = new Map(); d.cats.forEach((c, j) => { if (!m!.has(c)) m!.set(c, d.texts![j] ?? c); }); }
+    return m.get(label) ?? label;
+  };
+}
+
+/** The axis that shows a chart's categories: the vertical one of a bar chart. */
+const catAxisOf = (c: Chart): ChartAxis => (c.kind === 'bar' ? c.y : c.x);
+/** Charts with no category axis to take a number format from: their labels are in their cells' own. */
+const noCatAxis = (k: ChartKind): boolean => k === 'pie' || hasLevels(k);
 
 /** The colours a chart gives series (or pie slices) without their own: its palette, or its file's theme's accents while none is picked here. */
 export function chartPalette(chart: Pick<Chart, 'palette' | 'themePalette'>): string[] {
@@ -484,9 +528,10 @@ export const MAX_LEVEL_CHARS = 16_000_000;
  * hidden is still that group, its label on its first row that is shown.
  */
 function levelLabels(wb: Workbook, f: string, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): string[] {
-  const all = (refValues(wb, f, home, true) ?? []).map(cellLabel);
+  const read = (shown: boolean, out?: Map<Sheet, Set<number>>) => refRead(wb, f, home, shown, out, (v, s, row, col) => cellText(s, row, col, v)) ?? [];
+  const all = read(true);
   const kept = refKept(wb, f, home, showHidden, leaveOut);
-  if (!kept || kept.length !== all.length) return (refValues(wb, f, home, showHidden, leaveOut) ?? []).map(cellLabel);
+  if (!kept || kept.length !== all.length) return read(showHidden, leaveOut);
   const out: string[] = [];
   // (the row each row's group starts on: -1 before any label)
   let group = -1, last = -2;
@@ -532,8 +577,44 @@ function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden
   return out;
 }
 
-/** The series of a chart with their numbers read from the sheets. */
-export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Map<Sheet, Set<number>>): SeriesData[] {
+/** Rows left out of a dashboard's tiles, and the columns of the data they are rows of (a table's, or a block's). */
+export interface RowsOut { c1: number; c2: number; rows: Set<number> }
+/** The rows a dashboard's slicers and chart picks leave out, by sheet. */
+export type RowMask = Map<Sheet, RowsOut[]>;
+
+/** The rows of a sheet a mask leaves out of a read of columns `c1` to `c2` (every column when not given); undefined when it leaves out none. */
+export function rowsLeftOut(mask: RowMask, s: Sheet, c1 = 0, c2 = Infinity): Set<number> | undefined {
+  const hits = (mask.get(s) ?? []).filter((x) => x.rows.size && x.c1 <= c2 && x.c2 >= c1);
+  if (hits.length < 2) return hits[0]?.rows;
+  const out = new Set<number>();
+  for (const x of hits) for (const r of x.rows) out.add(r);
+  return out;
+}
+
+/**
+ * The rows a mask leaves out of a chart: those of any data the chart reads. The same rows go from every series, and
+ * from their labels, sizes and error amounts, so a series of cells beside the table stays in step with the table's.
+ */
+function chartRowsOut(wb: Workbook, home: Sheet, chart: Chart, mask: RowMask): Map<Sheet, Set<number>> {
+  const hit = new Map<Sheet, Set<RowsOut>>();
+  const refs = chart.series.flatMap((s) => [s.x, s.y, s.size, ...(s.errors?.kind === 'cells' ? [s.errors.plus, s.errors.minus] : [])]);
+  for (const text of new Set(refs)) {
+    for (const part of unionParts(text) ?? [text]) {
+      const at = readRef(wb, part, home);
+      if (!at) continue;
+      for (const x of mask.get(at.sheet) ?? []) {
+        if (x.c1 > at.range.c2 || x.c2 < at.range.c1) continue;
+        hit.set(at.sheet, (hit.get(at.sheet) ?? new Set<RowsOut>()).add(x));
+      }
+    }
+  }
+  return new Map([...hit].map(([s, blocks]) => [s, rowsLeftOut(new Map([[s, [...blocks]]]), s) ?? new Set<number>()]));
+}
+
+/** The series of a chart with their numbers read from the sheets, less the rows a dashboard's `mask` leaves out. */
+export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMask): SeriesData[] {
+  const leaveOut = mask?.size ? chartRowsOut(wb, home, chart, mask) : undefined;
+  const axisFmt = noCatAxis(chart.kind) ? undefined : catAxisOf(chart).numFmt;
   const palette = chartPalette(chart);
   // (outer labels read for the whole chart, all its series together: MAX_LEVEL_LABELS)
   let budget = MAX_LEVEL_LABELS, chars = 0;
@@ -544,8 +625,17 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     const xs = xv ? xv.map(toNum) : ys.map((_, j) => j + 1);
     const cats = xv ? xv.map(cellLabel) : ys.map((_, j) => String(j + 1));
     let name = s.name ?? '';
-    if (nameIsRef(s)) name = (refValues(wb, name, home, true) ?? []).map(cellLabel).join(' ');
+    if (nameIsRef(s)) name = (refRead(wb, name, home, true, undefined, (v, at, row, col) => cellText(at, row, col, v)) ?? []).join(' ');
     const d: SeriesData = { name: name || `Series ${i + 1}`, xs, cats, ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i };
+    // (read again only where a label can be drawn differently: a number or TRUE and FALSE, on a chart of categories)
+    if (xv && !isXY(chart.kind) && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
+      const texts = refRead(wb, s.x, home, !!chart.showHidden, leaveOut, (v, at, row, col) => {
+        if (d.catFmt === undefined && typeof v === 'number') d.catFmt = at.styleAt(row, col)?.numFmt ?? '';
+        return cellText(at, row, col, v, axisFmt);
+      }) ?? cats;
+      if (!d.catFmt) delete d.catFmt;
+      if (texts.some((t, j) => t !== cats[j])) d.texts = texts;
+    }
     // (no more levels than leave MAX_LEVEL_LABELS labels in all: a block as wide as the sheet over
     // many categories would take up all memory; counted by the cells each level reads, every row,
     // hidden and filtered ones too, not only the categories shown)
@@ -604,7 +694,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
 /**
  * A new chart of a block of cells, laid out as Excel lays one out: a header row names the series;
  * for a scatter chart the first column is x and each other column a series; for other charts a
- * first column of text gives the categories.
+ * first column of text, or of dates or times, gives the categories.
  */
 export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind, keep?: (col: number) => boolean): Chart {
   if (hasLevels(kind)) return levelChartOfRange(sheet, r, kind);
@@ -612,7 +702,7 @@ export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind, keep?: (
   const isText = (row: number, col: number) => typeof sheet.value(row, col) === 'string' && sheet.value(row, col) !== '';
   const header = rangeHasHeader(sheet, r);
   const first = header ? r.r1 + 1 : r.r1;
-  const textCats = r.c2 > r.c1 && !isNum(first, r.c1) && isText(first, r.c1);
+  const textCats = r.c2 > r.c1 && ((!isNum(first, r.c1) && isText(first, r.c1)) || startsWithDate(sheet, r.c1, first, r.r2));
   const firstIsX = r.c2 > r.c1 && (isXY(kind) || textCats) && kind !== 'histogram';
   const ref = (c1: number, rr1: number, rr2: number) => refText(sheet.name, { r1: rr1, c1, r2: rr2, c2: c1 });
   const series: Series[] = [];
@@ -682,6 +772,16 @@ export function boundedChartFromRange(sheet: Sheet, r: Range, kind: ChartKind, c
   const chart = chartFromRange(sheet, r, kind, (c) => filled.has(c));
   if (!chart.series.length || chart.series.length * (r.r2 - first + 1) > cap) return null;
   return chart;
+}
+
+/** Whether a column's first cell with a value is a date or a time (a number shown as one), as Excel's charts tell a column of dates. */
+function startsWithDate(sheet: Sheet, col: number, r1: number, r2: number): boolean {
+  for (let r = r1; r <= Math.min(r2, sheet.lastRow); r++) {
+    const v = sheet.value(r, col);
+    if (v === null || v === '') continue;
+    return typeof v === 'number' && dateKind(sheet.styleAt(r, col)?.numFmt) !== null;
+  }
+  return false;
 }
 
 /** Whether a block's first row names its series, as chartFromRange reads it. */
