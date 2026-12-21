@@ -608,7 +608,7 @@ export class SiTableEditor {
       if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, rel);
-      else if (text && !refused) document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '));
+      else if (text && !refused) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
     });
   }
 

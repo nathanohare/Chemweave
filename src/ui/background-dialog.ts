@@ -9,7 +9,7 @@ import { keepInRange } from './num-range';
 import type { Image } from '../deck/deck';
 import {
   type Background, type GradientStop, type PatternId, type TileAlign, type TileMirror,
-  GRADIENT_PRESETS, LINEAR_DIRECTIONS, FOCUS_POINTS, PATTERN_LIST, PATTERN_CELL, backgroundColour, copyBackground, paintBackground, sortedStops, clamp01,
+  GRADIENT_PRESETS, LINEAR_DIRECTIONS, FOCUS_POINTS, PATTERN_LIST, PATTERN_CELL, backgroundColour, copyBackground, paintBackground, sortedStops, clamp01, withPictureFit,
 } from '../deck/background';
 
 export interface BackgroundDialogOptions {
@@ -246,7 +246,8 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
     const choose = async () => {
       const got = await o.pickPicture();
       if (got) {
-        picture = picture ? { ...picture, src: got.src, px: got.px } : { kind: 'picture', src: got.src, px: got.px, fit: 'stretch' };
+        // (another picture: the old one's crop, a part of that picture, is not put on it)
+        if (picture) { const { crop: _, ...rest } = picture; picture = { ...rest, src: got.src, px: got.px }; } else picture = { kind: 'picture', src: got.src, px: got.px, fit: 'stretch' };
         buildPicture();
       }
       draw();
@@ -263,7 +264,7 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
       const p = picture;
       const set = (v: Partial<Picture>) => { picture = { ...picture!, ...v }; draw(); };
       row(picControls, 'Transparency', clear(p.transparency, (v) => set({ transparency: v || undefined })));
-      row(picControls, 'Size', select(FITS, p.fit, (v) => { picture = { ...picture!, fit: v }; buildPicture(); draw(); }));
+      row(picControls, 'Size', select(FITS, p.fit, (v) => { picture = withPictureFit(picture!, v); buildPicture(); draw(); }));
       if (p.fit === 'stretch') {
         const off = p.offsets ?? { l: 0, t: 0, r: 0, b: 0 };
         const side = (k: 'l' | 't' | 'r' | 'b') => num(Math.round(off[k] * 1000) / 10, -100, 90, (v) => set({ offsets: { ...(picture!.offsets ?? off), [k]: v / 100 } }), 0.5);

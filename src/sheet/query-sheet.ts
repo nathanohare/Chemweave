@@ -122,8 +122,14 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
     if (c < R.c1 || c > R.c2 || (own && c >= own.range.c1 && c <= own.range.c2 && d.firstRow <= own.range.r2)) continue;
     if (d.firstRow <= R.r2 && Math.max(d.firstRow, R.r1) <= s.lastDataRow) return true;
   }
+  // and the cells an array spills into (from a formula outside the results, or inside them but
+  // spilling out: only its own cell holds anything)
+  for (const sp of s.spills.values()) if (rangesOverlap(sp, R) && !(own && within(sp, own.range))) return true;
   return false;
 }
+
+/** Is block `a` inside block `b`? */
+const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
 
 /** Would refreshing a shorter result drop hand-added data in columns added to `own` by hand? */
 export function wouldTrimAdded(s: Sheet, own: TableDef | null, t: QTable, q: Query): boolean {

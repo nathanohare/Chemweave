@@ -10,6 +10,7 @@
 //     where no field is is the person's own (custom-text.ts), kept in its place and flagged.
 
 import { BRUSH, IBEAM } from '../editor/cursors';
+import { nativeText, pasteLacksText } from '../io/clipboard';
 import { fitParas, paraAt, paraCount, paraRange } from '../text/paragraphs';
 import { DocView, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type TextMarks } from './doc-view';
 import { DocFind } from './doc-find';
@@ -910,6 +911,8 @@ export class SiPreview {
       const html = e.clipboardData?.getData('text/html') ?? '';
       if (html && !plain) void this.pasteFormatted(html, t);
       else if (t) this.file?.ed.pastePlain(t);
+      // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, for the file still shown)
+      else if (pasteLacksText(e.clipboardData)) { const f = this.file; void nativeText().catch(() => '').then((s) => { if (s && f && this.file === f) f.ed.pastePlain(s.replace(/\uFFFC/g, '')); }); }
     });
     ta.addEventListener('focus', () => { this.startBlink(); v.redraw(); });
     ta.addEventListener('blur', () => { clearInterval(this.blink); v.redraw(); void this.flush(); });

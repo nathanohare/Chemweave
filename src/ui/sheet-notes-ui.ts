@@ -155,7 +155,7 @@ export class SheetNotes {
     const finish = (keep: boolean) => {
       if (done) return;
       done = true;
-      const text = ri.value.replace(/\s+$/, '');
+      const text = ri.value.trimEnd();
       const next = withNoteRuns(n, text, runsOf(text, ri.charLooks.slice(0, text.length)));
       const draft = this.draft && this.draft.note === n ? this.draft : null;
       if (draft) this.draft = null;

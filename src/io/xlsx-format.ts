@@ -11,6 +11,7 @@ import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
 import { tokenize } from '../sheet/formula';
 import { fileFormula, readFileFormula } from '../sheet/array-formulas';
+import { minOf } from './min-max';
 
 // ---------------------------------------------------------------- writing
 
@@ -254,7 +255,8 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
       const look = dxfs[Number(c.getAttribute('dxfId') ?? -1)] ?? {};
       const type = c.getAttribute('type');
       // (in this program's spelling: Excel's _xlfn. and _xlpm. prefixes off)
-      const formulas = kids(c, 'formula').map((f) => readFileFormula(f.textContent ?? '').slice(1));
+      // (a leading = some writers add is not part of the formula: Excel writes none, ECMA-376 Part 1, 18.3.1.43)
+      const formulas = kids(c, 'formula').map((f) => readFileFormula((f.textContent ?? '').trim().replace(/^=/, '')).slice(1));
       let rule: CfRule | null = null;
       switch (type) {
         case 'colorScale': {
@@ -290,8 +292,9 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
             rule = { kind: 'cells', op, value: readValue(formulas[0]), ...(formulas[1] !== undefined ? { value2: readValue(formulas[1]) } : {}), look };
           } else {
             // compared with a cell or a formula ("greater than $B$1"): the same test as a formula rule,
-            // from the first cell as Excel works it out (a cell rule here holds only a number or text)
-            const formula = cellIsFormula(op, cellName(ranges[0].r1, ranges[0].c1), formulas);
+            // from the first cell as Excel works it out (a cell rule here holds only a number or text); a formula rule is worked
+            // out from the top-left corner of all its ranges, so the cell compared is named from there, not from the first range's
+            const formula = cellIsFormula(op, cellName(minOf(ranges.map((R) => R.r1)), minOf(ranges.map((R) => R.c1))), formulas);
             if (formula) rule = { kind: 'formula', formula, look };
           }
           break;
