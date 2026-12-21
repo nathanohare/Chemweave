@@ -45,7 +45,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
@@ -388,7 +388,7 @@ function ownNumber(rec: Record<string, number> | undefined, name: string): numbe
 
 /**
  * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
- * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' error bars
+ * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' name and error bars
  * (our copy can say more, so it is kept where Excel's says the same).
  */
 function withExcelEdits(was: Chart, excel: Chart): Chart {
@@ -460,8 +460,15 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
   // (error bars go to Excel only on the charts and series it draws them for, errBarsXml: the
   // others keep ours)
   const writesErrors = !isChartEx(mine.kind) && mine.kind !== 'pie' && mine.kind !== 'radar';
-  out.series = mine.series.map((sr, i) => {
-    const theirs = excel.series[i];
+  // (a series' name, a cell or typed text: as Excel's file has it, where Excel changed what it was given)
+  const nameKey = (s: Series) => (nameIsRef(s) ? `ref:${s.name!.replace(/^=/, '').replace(/['$]/g, '').toUpperCase()}` : `text:${s.name ?? ''}`);
+  out.series = mine.series.map((was, i) => {
+    const theirs = excel.series[i], gave = given?.series[i];
+    let sr = was;
+    if (theirs && gave && nameKey(gave) !== nameKey(theirs)) {
+      const { name: _n, nameText: _t, ...rest } = was;
+      sr = { ...rest, ...(theirs.name !== undefined ? { name: theirs.name } : {}), ...(theirs.nameText ? { nameText: true } : {}) };
+    }
     if (!writesErrors || sr.sticks || !theirs || errorsKey(sr.errors) === errorsKey(theirs.errors)) return sr;
     const { errors: _was, ...rest } = sr;
     return theirs.errors ? { ...rest, errors: theirs.errors } : rest;

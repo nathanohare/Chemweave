@@ -181,3 +181,60 @@ const edit = (f: Files, name: string, fn: (t: string) => string) => {
   f[name] = strToU8(now);
 };
 const put = (s: Sheet, rows: string[][]) => rows.forEach((row, r) => row.forEach((x, c) => { if (x) s.setInput(r, c, x); }));
+
+describe('1506 ▸ a series renamed in Excel', () => {
+  const book = (name?: Partial<Series>, kind: ChartKind = 'scatter') => {
+    const wb = new Workbook();
+    put(wb.sheet, [['Time', 'Run 1', 'Better name'], ['1', '2', ''], ['2', '4', ''], ['3', '6', '']]);
+    const c = chartFromRange(wb.sheet, R(0, 0, 3, 1), kind);
+    if (kind === 'scatter') c.series[0] = { ...c.series[0], fit: { kind: 'order1' } };
+    if (name) { delete c.series[0].name; Object.assign(c.series[0], name); }
+    wb.sheet.setCharts([c]);
+    return wb;
+  };
+  const tx = (inner: string) => (t: string) => t.replace(/<c:order val="0"\/>(<c:tx>.*?<\/c:tx>)?/, () => `<c:order val="0"/>${inner}`);
+  const ser = async (f: Files) => (await reopen(f)).book.sheet.charts[0].series[0];
+
+  it('shows its new name, typed or a cell, and keeps what only our copy says', async () => {
+    const f = await saved(book());
+    edit(f, 'xl/charts/chart1.xml', tx('<c:tx><c:v>Fast run</c:v></c:tx>'));
+    const s = await ser(f);
+    expect(s).toMatchObject({ name: 'Fast run', fit: { kind: 'order1' } });
+    expect(s.nameText).toBeUndefined();
+
+    const g = await saved(book());
+    edit(g, 'xl/charts/chart1.xml', tx('<c:tx><c:strRef><c:f>Sheet1!$C$1</c:f></c:strRef></c:tx>'));
+    expect((await ser(g)).name).toBe('=Sheet1!$C$1');
+
+    const h = await saved(book({ name: 'Old' }));
+    edit(h, 'xl/charts/chart1.xml', tx('<c:tx><c:v>=not a cell</c:v></c:tx>'));
+    expect(await ser(h)).toMatchObject({ name: '=not a cell', nameText: true });
+    // (and once more: saved and opened again it is the same)
+    const again = (await reopen(await saved((await reopen(h)).book))).book.sheet.charts[0].series[0];
+    expect(again).toMatchObject({ name: '=not a cell', nameText: true, fit: { kind: 'order1' } });
+  });
+  it('has none when Excel took it away, or named it with nothing', async () => {
+    const f = await saved(book());
+    edit(f, 'xl/charts/chart1.xml', tx(''));
+    expect((await ser(f)).name).toBeUndefined();
+    edit(f, 'xl/charts/chart1.xml', tx('<c:tx/>'));
+    expect((await ser(f)).name).toBeUndefined();
+  });
+  it('keeps its name when Excel changed nothing', async () => {
+    for (const n of [{}, { name: 'Typed' }, { name: '=text', nameText: true as const }, { name: undefined }]) {
+      const wb = book('name' in n ? n : undefined), was = wb.sheet.charts[0].series[0];
+      const s = await ser(await saved(wb));
+      expect([s.name, s.nameText]).toEqual([was.name, was.nameText]);
+    }
+  });
+  it('is renamed in a histogram and in a chart Excel shows as bars', async () => {
+    const f = await saved(book({ name: 'Old' }, 'histogram'));
+    const part = Object.keys(f).find((k) => /charts\/chartEx1\.xml$/.test(k))!;
+    edit(f, part, (t) => t.replace('<cx:v>Old</cx:v>', '<cx:v>New</cx:v>'));
+    expect(await ser(f)).toMatchObject({ name: 'New' });
+    const g = await saved(book({ name: 'Old' }, 'treemap'));
+    edit(g, 'xl/charts/chart1.xml', (t) => t.replace('<c:v>Old</c:v>', '<c:v>New</c:v>'));
+    const back = (await reopen(g)).book.sheet.charts[0];
+    expect([back.kind, back.series[0].name]).toEqual(['treemap', 'New']);
+  });
+});
