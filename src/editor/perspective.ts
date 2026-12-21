@@ -7,6 +7,7 @@
 import type { BondDisplay, Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { layerByDepth } from '../chem/crossing';
+import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
 import { depthCentres } from '../chem/ring-views';
@@ -277,6 +278,10 @@ function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece |
     place = (p) => { const q = apply(fit.R, [p[0] - fit.pc[0], p[1] - fit.pc[1], p[2] - fit.pc[2]]); return [q[0] + fit.qc[0], q[1] + fit.qc[1], q[2] + fit.qc[2]]; };
     start = drawnAt.map((i) => place(M[i]));
   }
+  // (the 3-D builder reads no wedge that shows a biaryl's axis: a shape that is the other atropisomer is not used)
+  const place3 = new Map(pids.map((id, k) => [id, { x: start[k][0], y: start[k][1], depth: start[k][2] }]));
+  const axes = drawnAxes(doc, pids);
+  if (axes.length && axesDiffer(axes, drawnAxes(doc, pids, (id) => place3.get(id)!, undefined, true))) return null;
   const hs = new Map<number, V3>();
   for (const [a, b] of pose.bonds) {
     for (const [heavy, h] of [[a, b], [b, a]]) {

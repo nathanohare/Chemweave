@@ -1,0 +1,80 @@
+// Keeping a chiral axis (a biaryl's such as BINOL's, an allene's) as drawn when a command moves or
+// mirrors atoms. A wedge beside such an axis says which way round it is only together with the side
+// its other end's groups are drawn on (axial.ts), so mirroring one ring in the page, with the wedge
+// left as it is, draws the other atropisomer (IUPAC 2013 recommendations, P-93.5.1).
+
+import type { Vec } from '../geom';
+import { ELEMENT_WITH_H, outsideValence, type Bond, type BondDisplay, type Doc } from '../model';
+import { axisSenses, finish, type MAtom, type MBond } from './axial';
+import { SYMBOLS } from './elements';
+import { stereoAnchor, stereoSense, turnedDisplay } from './stereo';
+
+/** An axis as drawn: the atoms at its ends, which way round it is (to compare with another drawing of the same atoms), and the bonds that show it. */
+export interface DrawnAxis { ends: [number, number]; turn: 1 | -1; shownBy: number[] }
+
+/**
+ * The axes some atoms show with a wedge or hash. `at` and `display` give other places for the atoms
+ * and other looks for the bonds than the drawing's, to see what the drawing would show with those.
+ * `inSpace`: which way round each axis is by its atoms' depths (a structure turned in 3-D), whatever
+ * its wedges say.
+ */
+export function drawnAxes(doc: Doc, atoms: Iterable<number>, at?: (id: number) => Vec & { depth?: number }, display?: ReadonlyMap<number, BondDisplay>, inSpace = false): DrawnAxis[] {
+  const ids = [...new Set(atoms)].filter((id) => doc.atoms.has(id));
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const own: Bond[] = [];
+  let shown = false;
+  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a1 !== id || !index.has(b.a2) || outsideValence(b)) continue;
+    const look = display?.get(bid);
+    const d = look && look !== b.display ? { ...b, display: look } : b;
+    own.push(d);
+    const s = stereoSense(d);
+    shown ||= s === 'up' || s === 'down';
+  }
+  if (!shown) return [];
+  const mAtoms: MAtom[] = ids.map((id) => {
+    const a = doc.atoms.get(id)!;
+    const p = at?.(id) ?? a;
+    // (a label that is not one element with its hydrogens stands for a group: no axis ends at it)
+    const z = a.multi || (a.label && ELEMENT_WITH_H.exec(a.label.trim())?.[1] !== SYMBOLS[a.z]) ? 0 : a.z;
+    // (y up, as in a molfile)
+    return { z, x: p.x, y: -p.y, charge: a.charge ?? 0, iso: a.isotope ?? 0, h: 0 };
+  });
+  const mBonds: MBond[] = own.map((b) => {
+    const s = stereoSense(b), from = stereoAnchor(doc, b);
+    const [a, z] = from === b.a2 ? [b.a2, b.a1] : [b.a1, b.a2];
+    return { a: index.get(a)!, b: index.get(z)!, order: b.order === 1.5 ? 4 : b.order, stereo: s === 'up' ? 1 : s === 'down' ? 6 : 0 };
+  });
+  const m = finish(mAtoms, mBonds);
+  if (!m) return [];
+  return axisSenses(m, inSpace ? ids.map((id) => (at?.(id) ?? doc.atoms.get(id)!).depth ?? 0) : undefined).map((x) => ({ ends: [ids[x.ends[0]], ids[x.ends[1]]], turn: x.turn, shownBy: x.shownBy.map((i) => own[i].id) }));
+}
+
+const axisKey = (x: DrawnAxis) => `${x.ends[0]}-${x.ends[1]}`;
+
+/**
+ * The wedges to turn over so that each axis drawn before (`was`) is still the same one with the atoms
+ * at `at` and the bonds looking as `display` says (the drawing's own where it says nothing). Null
+ * when turning wedges can't do it: one wedge shows two axes and only one of them came out reversed.
+ */
+export function axisTurns(doc: Doc, atoms: Iterable<number>, was: readonly DrawnAxis[], at?: (id: number) => Vec, display: ReadonlyMap<number, BondDisplay> = new Map()): [number, BondDisplay][] | null {
+  if (!was.length) return [];
+  const ids = [...atoms];
+  const wrong = (looks: ReadonlyMap<number, BondDisplay>) => {
+    const now = new Map(drawnAxes(doc, ids, at, looks).map((x) => [axisKey(x), x.turn]));
+    return was.filter((x) => now.get(axisKey(x)) !== x.turn);
+  };
+  const off = wrong(display);
+  if (!off.length) return [];
+  const looks = new Map(display);
+  const turned = new Set(off.flatMap((x) => x.shownBy));
+  for (const id of turned) looks.set(id, turnedDisplay(looks.get(id) ?? doc.bonds.get(id)!.display));
+  return wrong(looks).length ? null : [...turned].map((id) => [id, looks.get(id)!]);
+}
+
+/** Whether some axis is the other way round in `now` than in `was` (one in only one of them says nothing). */
+export function axesDiffer(was: readonly DrawnAxis[], now: readonly DrawnAxis[]): boolean {
+  const turns = new Map(was.map((x) => [axisKey(x), x.turn]));
+  return now.some((x) => { const t = turns.get(axisKey(x)); return t !== undefined && t !== x.turn; });
+}

@@ -25,9 +25,9 @@ import { inRing, joinV3000, v2000Lines } from './engine-guard';
 
 export type AxialLabel = 'Ra' | 'Sa';
 
-interface MAtom { z: number; x: number; y: number; charge: number; iso: number; h: number }
+export interface MAtom { z: number; x: number; y: number; charge: number; iso: number; h: number }
 interface Nb { to: number; order: number; bond: number }
-interface MBond { a: number; b: number; order: number; stereo: number }
+export interface MBond { a: number; b: number; order: number; stereo: number }
 
 export interface Mol { atoms: MAtom[]; bonds: MBond[]; nbrs: Nb[][] }
 
@@ -98,7 +98,7 @@ export function readMol(molblock: string): Mol | null {
 }
 
 /** The molecule from its atoms and bonds: aromatic rings marked, neighbors listed and hydrogens counted. */
-function finish(atoms: MAtom[], bonds: MBond[]): Mol | null {
+export function finish(atoms: MAtom[], bonds: MBond[]): Mol | null {
   if (bonds.some((b) => !atoms[b.a] || !atoms[b.b])) return null;
   markAromatic(atoms, bonds);
   const nbrs: Nb[][] = atoms.map(() => []);
@@ -409,6 +409,16 @@ export function axialDescriptor(m: Mol, a: End, b: End, viaGroup = false): Axial
   const ra = rankPair(m, a.atom, a.groups[0], a.groups[1]);
   const rb = rankPair(m, b.atom, b.groups[0], b.groups[1]);
   if (!ra || !rb) return null;
+  return axisTurn(m, a, b, ta, tb, ra, rb);
+}
+
+/**
+ * Which way round an axis is drawn, as Ra or Sa for groups ranked `ra` and `rb` (positive: the
+ * end's first group is the higher), with each end's groups up or down as `ta` and `tb` say. Null
+ * when the drawing doesn't say, or says two things.
+ */
+function axisTurn(m: Mol, a: End, b: End, ta: [number, number], tb: [number, number], ra: number, rb: number): AxialLabel | null {
+  const shownA = !!ta[0], shownB = !!tb[0];
   const pa: V3 = [m.atoms[a.atom].x, m.atoms[a.atom].y, 0], pb: V3 = [m.atoms[b.atom].x, m.atoms[b.atom].y, 0];
   const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
   if (len < 1e-6) return null;
@@ -469,6 +479,47 @@ export interface AxialTags {
   atoms: [number, AxialLabel][];
 }
 
+/** An axis: its two ends, and what kind it is. `sides`: an alkylidenecycloalkane's ring atom and its two ring neighbours. */
+interface Axis { a: End; b: End; viaGroup: boolean; mid?: number; sides?: [number, number, number] }
+
+/** The axes that the bond `i` is (part of), from the bonds alone: whether one is chiral is for the ranks and wedges to say. */
+function axesAt(m: Mol, i: number, inRing: (bond: number) => boolean, skipped: ReadonlySet<number>): Axis[] {
+  const b = m.bonds[i];
+  if (skipped.has(b.a) || skipped.has(b.b)) return [];
+  // biaryls and other hindered single bonds between two flat (sp2) atoms
+  if (b.order === 1 && sp2(m, b.a) && sp2(m, b.b) && !inRing(i)) {
+    const ga = twoGroups(m, b.a, [b.b]), gb = twoGroups(m, b.b, [b.a]);
+    if (!ga || !gb || ga[1] < 0 || gb[1] < 0) return [];
+    return [{ a: { atom: b.a, groups: ga }, b: { atom: b.b, groups: gb }, viaGroup: true }];
+  }
+  if (b.order !== 2) return [];
+  const out: Axis[] = [];
+  // allenes: the middle atom has two double bonds
+  for (const [mid, end] of [[b.a, b.b], [b.b, b.a]]) {
+    const doubles = m.nbrs[mid].filter((n) => n.order === 2);
+    if (m.nbrs[mid].length !== 2 || doubles.length !== 2) continue;
+    const other = doubles.find((n) => n.to !== end)!.to;
+    if (end > other) continue; // each allene once
+    if (skipped.has(other) || skipped.has(mid)) continue;
+    const ga = twoGroups(m, end, [mid]), gb = twoGroups(m, other, [mid]);
+    if (ga && gb) out.push({ a: { atom: end, groups: ga }, b: { atom: other, groups: gb }, viaGroup: false, mid });
+  }
+  // alkylidenecycloalkanes: a double bond out of a four- or six-membered ring, read to the ring atom across from it
+  if (!inRing(i)) {
+    for (const [ringAtom, outer] of [[b.a, b.b], [b.b, b.a]]) {
+      const across = acrossRing(m, ringAtom, inRing);
+      if (across === null || skipped.has(across)) continue;
+      const ga = twoGroups(m, outer, [ringAtom]);
+      const ringNbrs = m.nbrs[across].filter((n) => inRing(n.bond)).map((n) => n.to);
+      if (ringNbrs.length !== 2) continue;
+      const gb = twoGroups(m, across, ringNbrs);
+      const sides = m.nbrs[ringAtom].filter((n) => inRing(n.bond)).map((n) => n.to);
+      if (ga && gb && sides.length === 2) out.push({ a: { atom: outer, groups: ga }, b: { atom: across, groups: gb }, viaGroup: false, sides: [ringAtom, sides[0], sides[1]] });
+    }
+  }
+  return out;
+}
+
 /** Every axis in a molfile with its label. Atoms in `skip` (inside abbreviations) are never an axis end. */
 export function axialTags(molblock: string, skip: readonly number[] = []): AxialTags {
   const out: AxialTags = { bonds: [], atoms: [] };
@@ -477,62 +528,101 @@ export function axialTags(molblock: string, skip: readonly number[] = []): Axial
   const skipped = new Set(skip);
   const rings = ringBonds(m);
   m.bonds.forEach((b, i) => {
-    if (skipped.has(b.a) || skipped.has(b.b)) return;
-    // biaryls and other hindered single bonds between two flat (sp2) atoms
-    if (b.order === 1 && !rings.has(i) && sp2(m, b.a) && sp2(m, b.b)) {
-      const ga = twoGroups(m, b.a, [b.b]), gb = twoGroups(m, b.b, [b.a]);
-      if (!ga || !gb || ga[1] < 0 || gb[1] < 0) return;
-      const l = axialDescriptor(m, { atom: b.a, groups: ga }, { atom: b.b, groups: gb }, true);
-      if (l) out.bonds.push([b.a, b.b, l]);
-      return;
-    }
-    if (b.order !== 2) return;
-    // allenes: the middle atom has two double bonds
-    for (const [mid, end] of [[b.a, b.b], [b.b, b.a]]) {
-      const doubles = m.nbrs[mid].filter((n) => n.order === 2);
-      if (m.nbrs[mid].length !== 2 || doubles.length !== 2) continue;
-      const other = doubles.find((n) => n.to !== end)!.to;
-      if (end > other) continue; // each allene once
-      if (skipped.has(other) || skipped.has(mid)) continue;
-      const ga = twoGroups(m, end, [mid]), gb = twoGroups(m, other, [mid]);
-      if (!ga || !gb) continue;
-      const l = axialDescriptor(m, { atom: end, groups: ga }, { atom: other, groups: gb });
-      if (l) out.atoms.push([mid, l]);
-    }
-    // alkylidenecycloalkanes: a double bond out of a four- or six-membered ring, read to the ring atom across from it
-    if (!rings.has(i)) {
-      for (const [ringAtom, outer] of [[b.a, b.b], [b.b, b.a]]) {
-        const across = acrossRing(m, ringAtom, rings);
-        if (across === null || skipped.has(across)) continue;
-        const ga = twoGroups(m, outer, [ringAtom]);
-        const ringNbrs = m.nbrs[across].filter((n) => rings.has(n.bond)).map((n) => n.to);
-        if (ringNbrs.length !== 2) continue;
-        const gb = twoGroups(m, across, ringNbrs);
-        if (!ga || !gb) continue;
-        // (only when the ring's two ways round from the double bond are the same: otherwise the
-        // double bond is E or Z and the atom across is a stereocentre)
-        const sides = m.nbrs[ringAtom].filter((n) => rings.has(n.bond)).map((n) => n.to);
-        if (sides.length !== 2 || rankPair(m, ringAtom, sides[0], sides[1]) !== 0) continue;
-        const l = axialDescriptor(m, { atom: outer, groups: ga }, { atom: across, groups: gb });
-        if (l) out.bonds.push([b.a, b.b, l]);
-      }
+    for (const x of axesAt(m, i, (k) => rings.has(k), skipped)) {
+      // (an alkylidenecycloalkane only when the ring's two ways round from the double bond are the
+      // same: otherwise the double bond is E or Z and the atom across is a stereocentre)
+      if (x.sides && rankPair(m, x.sides[0], x.sides[1], x.sides[2]) !== 0) continue;
+      const l = axialDescriptor(m, x.a, x.b, x.viaGroup);
+      if (!l) continue;
+      if (x.mid !== undefined) out.atoms.push([x.mid, l]);
+      else out.bonds.push([b.a, b.b, l]);
     }
   });
   return out;
+}
+
+/** Which way round an axis is drawn, even where its groups rank the same (`turn`), and the bonds that show it. */
+export interface AxisSense { ends: [number, number]; turn: 1 | -1; shownBy: number[] }
+
+/**
+ * The biaryl-like and allene axes a wedge or hash shows, each with which way round it is drawn. It is
+ * for telling whether a drawing whose atoms moved still shows the same molecule, so an
+ * axis whose groups rank the same counts too: `turn` means something only beside another one of
+ * the same atoms and bonds. (An alkylidenecycloalkane is kept by its double bond and the
+ * stereocentre across its ring.) With `depth` (how far each atom is toward the reader), the way round
+ * is read from where the atoms are in space, not from the wedges.
+ */
+export function axisSenses(m: Mol, depth?: readonly number[]): AxisSense[] {
+  const out: AxisSense[] = [];
+  const known = new Map<number, boolean>();
+  const inRing = (i: number) => {
+    let r = known.get(i);
+    if (r === undefined) known.set(i, r = ringBond(m, m.bonds[i].a, m.bonds[i].b, i));
+    return r;
+  };
+  // (the atoms a wedge or hash stands at, and those beside one: an axis has an end among them, which
+  // spares looking for rings through every bond of a large structure)
+  const near = new Set<number>();
+  for (const b of m.bonds) if (b.stereo === 1 || b.stereo === 6) { near.add(b.a); for (const n of m.nbrs[b.a]) near.add(n.to); }
+  if (!near.size) return out;
+  m.bonds.forEach((b, i) => {
+    if (b.order === 1 ? !near.has(b.a) && !near.has(b.b) : b.order !== 2 || !m.nbrs[b.a].concat(m.nbrs[b.b]).some((n) => near.has(n.to))) return;
+    // (the double bonds of an allene only: the others are not looked at)
+    if (b.order === 2 && ![b.a, b.b].some((k) => m.nbrs[k].length === 2 && m.nbrs[k].every((n) => n.order === 2))) return;
+    for (const x of axesAt(m, i, inRing, new Set())) {
+      if (x.sides) continue;
+      let a = x.a, z = x.b;
+      const ta0 = tilts(m, a, x.viaGroup), tb0 = tilts(m, z, x.viaGroup);
+      if (!ta0 || !tb0 || (!ta0[0] && !tb0[0])) continue;
+      // (each end's groups in a set order: by rank, so an end drawn so untidily that both its groups
+      // are on one side of the axis reads as its label does, and by number where they rank the same)
+      const order = (e: End): End => {
+        const [p, q] = e.groups;
+        const r = rankPair(m, e.atom, p, q) || (q < 0 || (p >= 0 && p < q) ? 1 : -1);
+        return r > 0 ? e : { atom: e.atom, groups: [q, p] };
+      };
+      a = order(a); z = order(z);
+      const l = depth ? turnInSpace(m, a, z, depth) : axisTurn(m, a, z, tilts(m, a, x.viaGroup)!, tilts(m, z, x.viaGroup)!, 1, 1);
+      if (l) out.push({ ends: [a.atom, z.atom], turn: l === 'Ra' ? 1 : -1, shownBy: [a, z].flatMap((e) => e.groups.flatMap((g) => tiltBonds(m, e.atom, g, x.viaGroup))) });
+    }
+  });
+  return out;
+}
+
+/** Which way round an axis is with its atoms where they are in space, or null where its ends lie flat (within about 6° of one plane) or a group is a hydrogen not drawn. */
+function turnInSpace(m: Mol, a: End, b: End, depth: readonly number[]): AxialLabel | null {
+  if ([...a.groups, ...b.groups].some((g) => g < 0)) return null;
+  const at = (i: number): V3 => [m.atoms[i].x, m.atoms[i].y, depth[i]];
+  const axis = sub(at(b.atom), at(a.atom));
+  const near = sub(at(a.groups[1]), at(a.groups[0])), far = sub(at(b.groups[1]), at(b.groups[0]));
+  const size = Math.hypot(...axis) * Math.hypot(...near) * Math.hypot(...far);
+  // (near 1 → near 2 → far 1 clockwise, looking along the axis, as in axisTurn: far 1 is on the
+  // other side from far 2)
+  const turn = -dot(cross(near, far), axis);
+  if (!(size > 0) || Math.abs(turn) < 0.1 * size) return null;
+  return turn > 0 ? 'Ra' : 'Sa';
+}
+
+/** The bonds that show whether the group `g` on the axis end `end` is up or down (see tilt). */
+function tiltBonds(m: Mol, end: number, g: number, viaGroup: boolean): number[] {
+  if (g < 0 || !tilt(m, end, g, viaGroup)) return [];
+  const from = (a: number, to: (k: number) => boolean) => m.nbrs[a].filter((n) => { const b = m.bonds[n.bond]; return to(n.to) && b.a === a && (b.stereo === 1 || b.stereo === 6); }).map((n) => n.bond);
+  const own = from(end, (k) => k === g);
+  return own.length ? own : from(g, (k) => k !== end);
 }
 
 /**
  * The ring atom across from `atom` when `atom` is in exactly one ring of four or six atoms (not a
  * fused or bridged one), else null.
  */
-function acrossRing(m: Mol, atom: number, rings: Set<number>): number | null {
-  const inRing = m.nbrs[atom].filter((n) => rings.has(n.bond));
+function acrossRing(m: Mol, atom: number, isRing: (bond: number) => boolean): number | null {
+  const inRing = m.nbrs[atom].filter((n) => isRing(n.bond));
   if (inRing.length !== 2) return null;
   // walk round the ring from one neighbour back to the atom
   const path = [atom, inRing[0].to];
   while (path.length < 8) {
     const last = path[path.length - 1];
-    const next = m.nbrs[last].filter((n) => rings.has(n.bond) && n.to !== path[path.length - 2]);
+    const next = m.nbrs[last].filter((n) => isRing(n.bond) && n.to !== path[path.length - 2]);
     if (next.length !== 1) return null;
     if (next[0].to === atom) break;
     path.push(next[0].to);

@@ -8,15 +8,18 @@
 import type { Doc } from '../model';
 import { layerByDepth } from './crossing';
 import { ringsThroughBond } from './aromatic';
+import { axesDiffer, axisTurns, drawnAxes } from './axis-keep';
+import { stereoAnchor } from './stereo';
 
 /**
  * Move the drawn atoms to the view. `map` is the molfile's atom index → drawn atom id (−1 for
  * atoms made from a label), `view` the model's atoms as seen (Å; y up, z towards the reader), the
  * drawn atoms first in molfile order. Call inside an edit. Returns how many stereocentres could
  * not be shown from this view (a bond pointing straight at the reader leaves no wedge that reads
- * right): turning the model a little fixes that.
+ * right): turning the model a little fixes that. `otherAxis`: the model is the other atropisomer of
+ * a biaryl than its wedge shows (the 3-D builder doesn't read such a wedge), so the drawing would be too.
  */
-export function placeView(doc: Doc, map: number[], view: [number, number, number][]): { unshown: number } {
+export function placeView(doc: Doc, map: number[], view: [number, number, number][]): { unshown: number; otherAxis?: boolean } {
   const pairs: [number, [number, number, number]][] = [];
   const seen = new Set<number>();
   map.forEach((id, i) => {
@@ -34,6 +37,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
   }
   const mean = lens.length ? lens.reduce((s, v) => s + v, 0) / lens.length : 1.5;
   const s = (doc.style.bondLength || 14.4) / mean;
+  const axes = drawnAxes(doc, at.keys());
   const old = pairs.map(([id]) => doc.atoms.get(id)!);
   const cx = old.reduce((t, a) => t + a.x, 0) / old.length, cy = old.reduce((t, a) => t + a.y, 0) / old.length;
   const mx = pairs.reduce((t, [, v]) => t + v[0], 0) / pairs.length, my = pairs.reduce((t, [, v]) => t + v[1], 0) / pairs.length;
@@ -43,6 +47,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     // ChemDraw's xyz has the reader at −z
     doc.updateAtom(id, { x: px, y: py, depth, xyz: [px, py, -depth] });
   }
+  const otherAxis = axes.length > 0 && axesDiffer(axes, drawnAxes(doc, at.keys(), undefined, undefined, true));
   const centres = wedgeCentres(doc, at.keys());
   // a crowded centre's hydrogen, where the model has it
   const hydrogen = (c: number): [number, number, number] | null => {
@@ -54,7 +59,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
   };
   const unshown = redrawWedges(doc, centres, new Set(at.keys()), hydrogen);
   layerByDepth(doc, at.keys());
-  return { unshown };
+  return { unshown, ...(otherAxis ? { otherAxis } : {}) };
 }
 
 /** The stereocentres among these atoms that are drawn with a wedge, hollow wedge or hashed wedge (its narrow end). */
@@ -72,9 +77,16 @@ export function wedgeCentres(doc: Doc, atomIds: Iterable<number>): Set<number> {
  * structure the old wedge can lie nearly flat, or point the wrong way for the hydrogen the
  * reader no longer sees. A centre left with no bond that reads right (a crowded ring fusion)
  * gets its hydrogen drawn, wedged, when `hydrogen` says where it is. Call inside an edit.
- * Returns how many centres could not be shown.
+ * A wedge that shows a chiral axis (on a biaryl's flat ring atom, which is no stereocentre) stays on
+ * its bond, turned over where the axis would otherwise read the other way round than it lies.
+ * Returns how many centres and axes could not be shown.
  */
 export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hydrogen?: (centre: number) => [number, number, number] | null): number {
+  const axes = drawnAxes(doc, at, undefined, undefined, true);
+  if (axes.length) {
+    const flat = new Set(axes.flatMap((x) => x.shownBy.map((id) => stereoAnchor(doc, doc.bonds.get(id)!)!)));
+    centres = new Set([...centres].filter((c) => !flat.has(c)));
+  }
   for (const b of doc.bonds.values()) if (centres.has(b.a1) && (b.display === 'wedge' || b.display === 'hollowWedge' || b.display === 'hashWedge')) doc.updateBond(b.id, { display: 'solid' });
   const taken = new Set<number>();
   const L = doc.style.bondLength || 14.4;
@@ -131,6 +143,9 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
     taken.add(best.id);
     doc.updateBond(best.id, { a1: c, a2: best.n, display: best.toward ? 'wedge' : 'hashWedge' });
   }
+  const turns = axisTurns(doc, at, axes);
+  if (!turns) unshown++;
+  for (const [id, display] of turns ?? []) doc.updateBond(id, { display });
   return unshown;
 }
 
@@ -139,7 +154,11 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
  * rotation was taken back; `step`: the rotation made a step of its own in the drawing's history
  * (when it moved nothing there is no 3-D Rotation to undo, so the person isn't told to undo one).
  */
-export function unclearStereoMessage(undone: boolean, step: boolean): string {
+export function unclearStereoMessage(undone: boolean, step: boolean, otherAxis = false): string {
+  if (otherAxis) {
+    const why = 'This conformer has the chiral axis (Ra or Sa) the other way round than the drawing.';
+    return undone || !step ? `${why} Choose another conformer and place it again.` : `${why} Undo the 3-D Rotation, choose another conformer and place it again.`;
+  }
   const what = 'A stereocenter can\'t be drawn clearly from this angle (a bond points straight at you).';
   return undone || !step ? `${what} Rotate the model slightly and place it again.` : `${what} Undo the 3-D Rotation, rotate the model slightly and place it again.`;
 }
