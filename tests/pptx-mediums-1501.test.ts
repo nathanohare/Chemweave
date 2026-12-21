@@ -157,3 +157,78 @@ describe('PowerPoint animations ▸ By 1st Level Paragraphs', () => {
     expect(r.anims.map((a) => a.delay)).toEqual([0.5, 0.5]);
   });
 });
+
+// ---------------------------------------------------------------- Content with Caption
+
+const LST = '<a:lvl1pPr marL="0" indent="0"><a:buNone/><a:defRPr sz="1600"/></a:lvl1pPr>';
+/** PowerPoint's Content with Caption: its file lists the title, the content (right), then the caption (left, under the title). */
+const captionLayout = (): LayoutDef => ({
+  id: 'x-caption' as LayoutDef['id'], name: 'Content with Caption', pptType: 'objTx',
+  boxes: [
+    { ph: 'title', x: 0.0688, y: 0.0667, w: 0.3226, h: 0.2333, justify: 'left' },
+    { ph: 'body', x: 0.4252, y: 0.144, w: 0.5063, h: 0.7106, justify: 'left' },
+    { ph: 'body', x: 0.0688, y: 0.3, w: 0.3226, h: 0.5561, justify: 'left', pptType: 'body', lst: LST },
+  ],
+});
+async function captionDeck(): Promise<Deck> {
+  const master: Master = { ...defaultMaster(), layouts: [captionLayout()] };
+  const doc = new Doc();
+  const [, content, caption] = captionLayout().boxes;
+  const at = (b: typeof content) => ({ x: b.x * WIDE.w, y: b.y * WIDE.h + 20, wrap: b.w * WIDE.w, boxH: b.h * WIDE.h, justify: 'left' as const, ph: 'body' as const });
+  doc.bulk(() => {
+    doc.addCaption({ ...at(content), runs: [{ text: 'The content' }] });
+    doc.addCaption({ ...at(caption), runs: [{ text: 'The caption' }] });
+  });
+  const got = readPptx(await save([{ id: 1, layout: 'x-caption' as LayoutDef['id'], doc, notes: '' }], { master }));
+  const d = new Deck(new Doc());
+  d.load(got.slides.map((s) => d.makeSlide(s.layout, s.contents, s.notes, s, got.master)), got.size, got.master, got.sections, got.settings);
+  d.attach();
+  return d;
+}
+const layoutOf = (d: Deck) => d.master.layouts!.find((l) => l.name === 'Content with Caption')!;
+const textAt = (d: Deck, side: 'left' | 'right') => words([...d.docOf(0).captions.values()].filter((c) => c.ph === 'body').sort((a, b) => (side === 'left' ? 1 : -1) * (a.x - b.x))[0]);
+
+describe('Content with Caption', () => {
+  it('is as it was after Slide Master view is opened and closed', async () => {
+    const d = await captionDeck();
+    // (its caption moved by hand on the slide)
+    const cap = [...d.host.captions.values()].find((c) => words(c) === 'The caption')!;
+    d.host.edit('Move', () => d.host.updateCaption(cap.id, { x: cap.x + 30 }));
+    const before = structuredClone(layoutOf(d)), slide = JSON.stringify(d.docOf(0).contents());
+    d.openMasterView();
+    d.closeMasterView();
+    expect(layoutOf(d)).toEqual(before);
+    expect(JSON.stringify(d.docOf(0).contents())).toBe(slide);
+    d.undo();
+    expect([...d.host.captions.values()].find((c) => words(c) === 'The caption')!.x).toBeCloseTo(cap.x);
+  });
+
+  it('keeps each box\'s kind and text styles when one is moved or deleted there', async () => {
+    const d = await captionDeck();
+    d.openMasterView(layoutOf(d).id);
+    const page = [...d.host.captions.values()].filter((c) => c.ph === 'body').sort((a, b) => b.x - a.x);
+    // the content moved to the left of the caption
+    d.host.edit('Move', () => d.host.updateCaption(page[0].id, { x: 10 }));
+    expect(layoutOf(d).boxes.map((b) => [b.ph, b.pptType, !!b.lst])).toEqual([['title', undefined, false], ['body', undefined, false], ['body', 'body', true]]);
+    d.host.edit('Delete', () => d.host.removeCaption(page[0].id));
+    expect(layoutOf(d).boxes.map((b) => [b.ph, b.pptType, !!b.lst])).toEqual([['title', undefined, false], ['body', 'body', true]]);
+  });
+
+  it('follows a box moved past the other in Slide Master view', async () => {
+    const d = await captionDeck();
+    d.openMasterView(layoutOf(d).id);
+    const content = [...d.host.captions.values()].filter((c) => c.ph === 'body').sort((a, b) => b.x - a.x)[0];
+    d.host.edit('Move', () => d.host.updateCaption(content.id, { x: 10 }));
+    d.closeMasterView();
+    expect(textAt(d, 'left')).toBe('The content');
+  });
+
+  it('keeps its texts on their sides when Change Slide Size is used', async () => {
+    const d = await captionDeck();
+    expect([textAt(d, 'left'), textAt(d, 'right')]).toEqual(['The caption', 'The content']);
+    d.setSize({ ...STANDARD }, 'fit');
+    expect([textAt(d, 'left'), textAt(d, 'right')]).toEqual(['The caption', 'The content']);
+    d.undo();
+    expect([textAt(d, 'left'), textAt(d, 'right')]).toEqual(['The caption', 'The content']);
+  });
+});

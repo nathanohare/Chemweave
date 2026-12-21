@@ -1355,6 +1355,8 @@ interface MasterView {
   real: { slides: Slide[]; index: number; undo: HistoryEntry[]; redo: HistoryEntry[]; sections: Section[]; master: Master };
   defs: Map<Slide, LayoutDef>;
   wrote: Map<Slide, Partial<Record<Placeholder, PlaceholderFmt>>>;
+  /** Which of its layout's boxes each placeholder of a page is, by the placeholder's id. */
+  boxOfId: Map<Slide, Map<number, number>>;
   base: Record<Placeholder, TextBase>;
   shown: { master: Master; layout: Master };
   /** Ids given to layouts in this view (so one deleted isn't given again). */
@@ -2202,13 +2204,26 @@ export class Deck {
     const frames = layoutFrames(layout, this.size, master);
     const have = [...d.captions.values()].filter((c) => c.ph);
     const used = new Set<Caption>();
-    for (const f of frames) {
+    const readingOrder = (a: { x: number; y: number }, b: { x: number; y: number }) => a.x - b.x || a.y - b.y;
+    // Another layout's boxes are filled in its own order, as PowerPoint fills them. The same layout's
+    // (a new slide size, a box moved on it) are matched with the slide's by where they stood: a file's
+    // order needn't be the reading order (Content with Caption lists its content, on the right, first).
+    const stood = was?.layout === layout ? layoutFrames(layout, this.size, was.master) : frames;
+    const places = stood.length === frames.length && stood.every((f, k) => f.ph === frames[k].ph) ? stood : frames;
+    const order = frames.map((_, k) => k);
+    if (!was || was.layout === layout) order.sort((a, b) => readingOrder(places[a], places[b]));
+    const filled = new Map<number, Caption>();
+    for (const k of order) {
+      const ph = frames[k].ph;
       // the same kind of placeholder, in reading order (two text boxes: left, then right)
-      const c = have.filter((x) => x.ph === f.ph && !used.has(x)).sort((a, b) => a.x - b.x || a.y - b.y)[0]
-        ?? (f.ph === 'subtitle' || f.ph === 'body' ? have.filter((x) => (x.ph === 'subtitle' || x.ph === 'body') && !used.has(x)).sort((a, b) => a.x - b.x || a.y - b.y)[0] : undefined);
+      const c = have.filter((x) => x.ph === ph && !used.has(x)).sort(readingOrder)[0]
+        ?? (ph === 'subtitle' || ph === 'body' ? have.filter((x) => (x.ph === 'subtitle' || x.ph === 'body') && !used.has(x)).sort(readingOrder)[0] : undefined);
+      if (c) { filled.set(k, c); used.add(c); }
+    }
+    for (const [k, f] of frames.entries()) {
+      const c = filled.get(k);
       const fields = frameFields(f, styles);
       if (c) {
-        used.add(c);
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // its paragraphs follow the layout's look where they had the old one's
         const look = was ? refitParas(c, phFmt(was.master, was.layout, c.ph!), phFmt(master, layout, f.ph)) : {};
@@ -3116,15 +3131,16 @@ export class Deck {
     const m = this.master;
     const v: MasterView = {
       real: { slides: this.slides, index: this.index, undo: this.undoList, redo: this.redoList, sections: this.sections, master: m },
-      defs: new Map(), wrote: new Map(), base: masterBase(m), shown: { master: m, layout: m }, ids: new Set(),
+      defs: new Map(), wrote: new Map(), boxOfId: new Map(), base: masterBase(m), shown: { master: m, layout: m }, ids: new Set(),
     };
     const pages: Slide[] = [{ id: this.nextSlideId++, layout: MASTER_PAGE, doc: masterPageDoc(m, this.size), notes: '' }];
     for (const def of deckLayouts(m)) {
       const meta = copyLayout(def);
-      const { doc, wrote } = layoutPageDoc(m, meta, this.size);
+      const { doc, wrote, boxOfId } = layoutPageDoc(m, meta, this.size);
       const s: Slide = { id: this.nextSlideId++, layout: def.id, doc, notes: '' };
       v.defs.set(s, meta);
       v.wrote.set(s, wrote);
+      v.boxOfId.set(s, boxOfId);
       v.ids.add(def.id);
       pages.push(s);
     }
@@ -3242,12 +3258,13 @@ export class Deck {
   private addPage(def: LayoutDef, label: string): void {
     const v = this.view!;
     v.ids.add(def.id);
-    const { doc, wrote } = layoutPageDoc(this.master, def, this.size);
+    const { doc, wrote, boxOfId } = layoutPageDoc(this.master, def, this.size);
     const s: Slide = { id: this.nextSlideId++, layout: def.id, doc, notes: '' };
     const { items: _i, ...meta } = def;
     void _i;
     v.defs.set(s, meta);
     v.wrote.set(s, wrote);
+    v.boxOfId.set(s, boxOfId);
     this.insert(this.index + 1, [s], label);
     this.syncView();
   }
@@ -3338,7 +3355,7 @@ export class Deck {
         }
       });
       d.textStyles = newBase;
-      layouts.push(readLayoutPage(d, meta, m, w, this.size));
+      layouts.push(readLayoutPage(d, meta, m, w, this.size, v.boxOfId.get(s) ?? new Map()));
     });
     m.layouts = layouts;
     this.master = m;
