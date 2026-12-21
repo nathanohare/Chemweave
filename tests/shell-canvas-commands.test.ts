@@ -1,0 +1,87 @@
+// @vitest-environment jsdom
+//
+// Commands of the main window on a drawing: the Newman projection's banner, Expand Label with the
+// chemistry engine down, and going to an accessibility issue about a picture. (main.ts runs the app
+// when imported, so its functions are run from their source with the app stubbed.)
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
+import { engineDownText } from '../src/chem/engine-down';
+
+const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
+const cut = (head: string, end: string) => { const at = main.indexOf(head); expect(at, head).toBeGreaterThan(-1); return main.slice(at, main.indexOf(end, at) + end.length); };
+/** Source of main.ts run with what it uses passed in. */
+function run<T>(src: string, value: string, deps: Record<string, unknown>): T {
+  const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  return new Function(...Object.keys(deps), `${js}; return ${value};`)(...Object.values(deps)) as T;
+}
+
+describe('the Newman projection\'s “Click a single bond” banner', () => {
+  it('goes when another tool is taken, by a key too, and stays with the Newman tool', () => {
+    const closed: boolean[] = [];
+    const editor = { onToolChange: (_n: string) => {} };
+    run(cut('editor.onToolChange = (name) => {', '\n};\n'), 'null', {
+      editor, bondPick: { close: (select: boolean) => closed.push(select) }, toolbar: { setActive: () => {} }, markSketch: () => {}, designLib: null,
+      toolStep: 0, showToolStatus: () => {}, showRibbonContext: () => {},
+    });
+    editor.onToolChange('newman');
+    expect(closed).toEqual([]);
+    editor.onToolChange('bond');
+    // (false: it doesn't put the Select tool in place of the one just taken)
+    expect(closed).toEqual([false]);
+  });
+  it('goes when another tab is shown', () => {
+    const body = cut('function enterTab(', '\n}\n');
+    expect(body).toContain('bondPick?.close(false);');
+    expect(body.indexOf('bondPick?.close(false);')).toBeLessThan(body.indexOf('enteredMode = tab.mode'));
+    // (set up before the first tool is picked, which asks for it)
+    expect(main.indexOf('let bondPick:')).toBeLessThan(main.indexOf('editor.onToolChange ='));
+  });
+});
+
+describe('Expand Label with the chemistry engine down', () => {
+  it('still expands the labels that need no engine, and says why the others were left', async () => {
+    const chem = { ready: false, error: 'The chemistry engine could not start.', smilesToMol: async () => { throw new Error('no worker'); } };
+    const said: string[] = [], expanded: { id: number }[][] = [];
+    const deps = {
+      sameDrawing: () => ({ left: () => false }), loadFullLigands: async () => {}, selectedSpecies: () => [], expandText: async () => [], WHY: { expand: '' }, flash: (m: string) => said.push(m),
+      chem, expandSmiles: (_d: unknown, _i: number, s: string) => s, engineDownText: (retry?: string) => engineDownText(chem, retry),
+      doc: { atoms: new Map([[1, { label: 'PPh3' }], [2, { label: 'OTBS' }]]) },
+      editor: {
+        sel: { atoms: new Set([1]) }, selectThese: () => {},
+        expandableLabels: () => [{ id: 1, template: true }, { id: 2, template: false, smiles: '*O[Si](C)(C)C(C)(C)C' }],
+        expandLabels: (list: { id: number; template: boolean }[], mbs: Map<number, string>) => { const did = list.filter((x) => x.template || mbs.has(x.id)); expanded.push(did); return did.length; },
+      },
+    };
+    const src = `${cut('async function expandLabel(', '\n}\n')}\n${main.includes('const notExpanded =') ? cut('const notExpanded =', '\n};\n') : ''}`;
+    await run<() => Promise<void>>(src, 'expandLabel', deps)();
+    expect(expanded).toEqual([[{ id: 1, template: true }]]);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('“OTBS”');
+    expect(said[0]).toContain('The chemistry engine could not start.');
+  });
+});
+
+describe('going to an accessibility issue about a picture', () => {
+  /** goToIssue for a picture whose box is `box`, in a window 800 by 600: how many times the view was moved to it. */
+  function moves(box: { x1: number; y1: number; x2: number; y2: number }, place: Record<string, unknown> = { shapes: [7] }): number {
+    let n = 0;
+    const src = `${cut('function goToIssue(', '\n}\n')}\n${main.includes('function selectionInView(') ? cut('function selectionInView(', '\n}\n') : ''}`;
+    run<(p: unknown) => void>(src, 'goToIssue', {
+      sheetActive: () => false, docActive: () => false, deckNow: () => null, finishTyping: () => {}, closeMasterView: () => {},
+      editor: { selectThese: () => {}, reveal: () => {}, selBox: () => box, goToSelection: () => { n++; return true; } },
+      renderer: { width: 800, height: 600, toScreen: (p: { x: number; y: number }) => p },
+    })({ kind: 'drawing', ...place });
+    return n;
+  }
+  it('brings a picture out of sight, or partly so, into view', () => {
+    expect(moves({ x1: 3000, y1: 100, x2: 3100, y2: 200 })).toBe(1);
+    expect(moves({ x1: 750, y1: 100, x2: 850, y2: 200 })).toBe(1);
+  });
+  it('leaves the view alone when the picture is in it, or the issue is about a structure (revealed already)', () => {
+    expect(moves({ x1: 100, y1: 100, x2: 200, y2: 200 })).toBe(0);
+    expect(moves({ x1: 3000, y1: 100, x2: 3100, y2: 200 }, { atoms: [1] })).toBe(0);
+  });
+});

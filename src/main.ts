@@ -89,7 +89,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, lipDirection, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -1100,7 +1100,12 @@ function showGuides(): void {
   if (m === 'design') $<HTMLInputElement>('#dz-guides').checked = guidesOn.design;
 }
 
+/** The Newman tool's "Click a single bond" banner, while it waits for one (startBondPick). */
+let bondPick: { chartFirst: boolean; close(restoreSelect: boolean): void } | null = null;
+
 editor.onToolChange = (name) => {
+  // (another tool, picked by a key too: the banner has nothing to wait for)
+  if (name !== 'newman') bondPick?.close(false);
   toolbar.setActive(name);
   markSketch(name === 'sketch');
   for (const b of document.querySelectorAll<HTMLElement>('.tb-tool')) b.classList.toggle('active', b.dataset.tool === name);
@@ -3763,8 +3768,6 @@ function hasValidNewmanBond(d: Doc): boolean {
   return false;
 }
 
-let bondPick: { chartFirst: boolean; close(restoreSelect: boolean): void } | null = null;
-
 function startBondPick(chartFirst: boolean): void {
   bondPick?.close(false);
   if (!hasValidNewmanBond(doc)) {
@@ -5516,7 +5519,8 @@ async function expandLabel(full = false): Promise<void> {
     const mbs = new Map<number, string>();
     for (const x of list) {
       if (x.template) continue;
-      const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)) : null;
+      // (with the engine down, the labels that don't need it are still expanded)
+      const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)).catch(() => null) : null;
       if (here.left()) return;
       if (mb) mbs.set(x.id, mb);
       else failed.push(doc.atoms.get(x.id)?.label ?? '');
@@ -5529,9 +5533,15 @@ async function expandLabel(full = false): Promise<void> {
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length) flash(`Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}`, 6000);
+  if (failed.length) flash(notExpanded([...new Set(failed)]), 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
 }
+
+/** What Expand Label says of the labels it left: that the engine isn't there to read them, or that they aren't chemistry. */
+const notExpanded = (labels: string[]): string => {
+  const list = labels.map((f) => `“${f}”`).join(', ');
+  return chem.ready ? `Not expanded (not read as chemistry): ${list}` : `Not expanded: ${list}. ${engineDownText('')}`;
+};
 
 /**
  * Expand Label on text boxes read as chemistry (DMAP, BF4⁻): each drawn as its structure, where
@@ -5570,7 +5580,7 @@ async function expandText(caps: Caption[], full = false): Promise<number[]> {
     editor.selectThese({ atoms: new Set(made), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
     editor.changed();
   }
-  if (failed.length) flash(chem.ready ? `Not expanded (not read as chemistry): ${failed.map((f) => `“${f}”`).join(', ')}` : engineDownText(''), 6000);
+  if (failed.length) flash(notExpanded(failed), 6000);
   return made;
 }
 
@@ -6630,6 +6640,8 @@ function finishTab(): void {
 
 /** Set the window up for a tab that has just come to the front. */
 function enterTab(tab: Tab, opened: boolean): void {
+  // (the banner asks for a bond of the drawing it was opened on)
+  bondPick?.close(false);
   // (after this tab is showing: a linked SI changed meanwhile is read again, as when the window comes to the front)
   if (tab.document?.t.siLink) window.setTimeout(() => checkLinkedSi(), 0);
   // another file, of the same kind or another, shows at once: fading a new mode's page in over the
@@ -13810,6 +13822,16 @@ function goToIssue(p: IssuePlace): void {
   if (p.atoms?.length) editor.reveal('atom', p.atoms[0]);
   else if (p.captions?.length) editor.reveal('caption', p.captions[0]);
   editor.selectThese({ atoms: new Set(p.atoms ?? []), bonds: new Set(), captions: new Set(p.captions ?? []), arrows: new Set(), shapes: new Set(p.shapes ?? []) });
+  // (a picture or chart: at the zoom it is at, moved only when it isn't all in the window)
+  if (!p.atoms?.length && !p.captions?.length && !selectionInView()) editor.goToSelection();
+}
+
+/** Whether all that is selected shows in the window (true with nothing selected). */
+function selectionInView(): boolean {
+  const b = editor.selBox();
+  if (!b) return true;
+  const p = renderer.toScreen({ x: b.x1, y: b.y1 }), q = renderer.toScreen({ x: b.x2, y: b.y2 });
+  return p.x >= 0 && p.y >= 0 && q.x <= renderer.width && q.y <= renderer.height;
 }
 
 /** Alt Text… in a drawing, on a slide or in a design: for the picture or chart picked, or else the structure picked. */
@@ -18847,26 +18869,22 @@ async function setStereoGroup(): Promise<void> {
 async function setRepeatGroup(): Promise<void> {
   const br = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => s?.kind === 'bracket');
   if (!br.length) { flash(WHY.repeat); return; }
-  // the label goes on the closing bracket (lips pointing back to the left), as ChemDraw puts it
-  const closing = br.find((s) => lipDirection(s).x < -0.5) ?? br[br.length - 1];
-  const now = br.find((s) => s.repeat)?.repeat ?? 'n';
+  const now = pairsOf(doc, br).map((p) => p.find((s) => s.repeat)?.repeat).find((t) => t) ?? 'n';
   const here = sameDrawing('The bracket label', 'set');
   const got = await ask('Polymer or Repeat Brackets', [{ name: 'text', label: 'Label', value: now }], {
     ok: 'Set', note: 'Type n (or another letter) for a polymer repeat unit, or a number for a repeated group. Leave empty to remove the label. The atoms inside the brackets form the unit.',
   });
   if (!got || here.left()) return;
   const text = got.text.trim();
-  doc.edit('Repeat Brackets', () => {
-    for (const s of br) if (s.repeat && s.id !== closing.id) doc.updateShape(s.id, { repeat: undefined });
-    doc.updateShape(closing.id, { repeat: text || undefined });
-  });
+  let on: number[] = [];
+  doc.edit('Repeat Brackets', () => { on = labelBrackets(doc, br.map((s) => s.id), text); });
   editor.changed();
-  if (text) {
-    const g = repeatGroups(doc).find((x) => x.label.id === closing.id);
-    if (!g) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
-    else if (!g.inner.length) flash('There are no atoms between these brackets.');
-    else flash(`${g.inner.length} atom${g.inner.length === 1 ? '' : 's'} in the repeat unit, joined by ${g.crossing.length} bond${g.crossing.length === 1 ? '' : 's'} crossing the brackets.`);
-  }
+  if (!text) return;
+  const groups = repeatGroups(doc).filter((x) => on.includes(x.label.id));
+  if (groups.length < on.length) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
+  else if (groups.some((g) => !g.inner.length)) flash('There are no atoms between these brackets.');
+  else if (groups.length > 1) flash(`Labeled ${groups.length} repeat units.`);
+  else flash(`${groups[0].inner.length} atom${groups[0].inner.length === 1 ? '' : 's'} in the repeat unit, joined by ${groups[0].crossing.length} bond${groups[0].crossing.length === 1 ? '' : 's'} crossing the brackets.`);
 }
 
 let rGroupLast: { rows: RGroupRow[]; prefix: string; cols: string; extra: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '', cols: 'formula-mw', extra: 'Yield (%)' };
