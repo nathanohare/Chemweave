@@ -1491,7 +1491,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
         // (measured for each file: one before it may have opened a tab and moved the drawing)
         const p = pointIn(host, at);
         const spot = p ? renderer.toDoc(p.x, p.y) : null;
-        if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
+        if (!(await placeDrawingInside(bytes, mime!, spot))) await placePicture(bytes, mime!, spot);
       }
       else {
         await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined, f.name, stamp);
@@ -1687,17 +1687,17 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
-    const said = [done.note, listNote].filter(Boolean).join(' ');
+    let said = [done.note, listNote].filter(Boolean).join(' ');
     if (said) flash(said, 8000);
     editor.changed();
-    await keepPasteInside();
+    said = await keepPasteInside(false, said);
     // (a picture with its drawing inside: the message offers the picture itself, where the drawing went; not when another tab has come to the front meanwhile)
     if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);
     // (the drawing is in: a picture's caller places no picture, also when another tab came to the front meanwhile)
     return 'handled';
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
-  else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
-  else if (got.kind === 'table') pasteTable(got.rows);
+  else if (got.kind === 'picture') await placePicture(got.bytes, got.mime, null);
+  else if (got.kind === 'table') await pasteTable(got.rows);
   else flash('There is nothing to paste.');
 }
 
@@ -1733,12 +1733,14 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
-function pasteTable(rows: PastedRows): void {
+async function pasteTable(rows: PastedRows): Promise<void> {
   const t = tableFromCells(rows, textMeasure, doc.style.captionSize);
   placeTable(t, 'Paste Table');
   // (rows left out to stay within the paste's limits are said; review of PR #1085)
   const cut = rowsLeftOutNote(rows);
-  flash(`Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns.${cut ? ` ${cut}` : ''} Double-click a cell to type; the Style panel has its rows, columns and lines.`, cut ? 10000 : 7000);
+  const note = `Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns.${cut ? ` ${cut}` : ''} Double-click a cell to type; the Style panel has its rows, columns and lines.`;
+  flash(note, cut ? 10000 : 7000);
+  await keepPasteInside(false, note);
 }
 
 const textMeasure = (t: string, size: number, family: string, style: string) => measureText(t, size, family, style);
@@ -1787,6 +1789,7 @@ function electronCountTable(metal: number, rows: string[][]): void {
   const at = editor.spotBesideStructure(metal, lay.width, lay.height, placingPage());
   if (!at) return;
   placeTable(t, 'Insert Electron Count Table', { x: at.x + lay.width / 2, y: at.y });
+  void keepPasteInside();
 }
 
 /** The table style last picked for a slide table (PowerPoint's default, Medium Style 2 – Accent 1, at first). */
@@ -1809,6 +1812,7 @@ async function insertTable(): Promise<void> {
   // columns centred (the Style panel lines up each column its own way)
   const t0 = { ...emptyTable(rows, cols, doc.style.captionSize), align: Array(cols).fill('center') };
   const id = placeTable(onSlide && got.style ? { ...t0, style: got.style } : t0, 'Insert Table');
+  await keepPasteInside();
   editor.editTable(id, { r: 0, c: 0 });
 }
 
@@ -1914,7 +1918,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
     const told = [...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them`] : []), ...queryNotes(query)];
     if (told.length) notes.push(`Pasted the structure; ${told.join('; ')}.`);
     if (notes.length) flash(notes.join(' '), 8000);
-    await keepPasteInside();
+    await keepPasteInside(false, notes.join(' '));
   } catch (err) {
     // (prose that only contains "M  END" isn't a molfile: on a quiet paste, with nothing placed, it is left for a text box, said nothing of)
     if (quiet && !ids.length && !molfileText) return false;
@@ -1930,12 +1934,13 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
  */
 async function pasteText(text: string, html?: string, plain = false): Promise<void> {
   const here = sameDrawing('The pasted text');
+  let note = '';
   if (!plain && looksLikeChemistry(text)) {
     if (chem.ready) { if (await pasteChemistry(text, true)) return; }
     // (while the engine loads, a molfile or reaction waits to be pasted again; a word that might be
     // SMILES becomes a text box at once, and the user is told how to get the structure)
     else if (text.includes('M  END') || isRxn(text) || isReactionSmiles(text)) { flash(engineDownText(' paste again in a moment')); return; }
-    else flash(`Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000);
+    else flash(note = `Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000);
   }
   if (here.left()) return;
   const rich = html ? htmlToRich(html) : null;
@@ -1960,6 +1965,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
     editor.placeClear(placingPage());
   });
   editor.changed();
+  await keepPasteInside(false, note);
 }
 
 /** How a cycle from the gallery starts out (its species list changes each of these afterwards). */
@@ -3864,7 +3870,7 @@ const nmrPanel = new NmrPanel({
   copy: (text) => navigator.clipboard.writeText(text),
   flash: (text) => flash(text),
   copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })]),
-  placePicture: (png) => placePicture(png, 'image/png', null),
+  placePicture: (png) => void placePicture(png, 'image/png', null),
   importedTables: () => getText(keepStore(), KB_IMPORTED_KEY).catch(() => null),
   saveSpectra: (molblock, entries, notes) => saveSpectraToLibrary(molblock, entries, notes),
   savedReports: async (molblock) => {
@@ -9558,12 +9564,14 @@ async function insertReference(): Promise<void> {
   });
   editor.changed();
   if (id >= 0) editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set([id]), arrows: new Set(), shapes: new Set() };
-  flash('Inserted as text: move it, or double-click it to edit.');
+  const note = 'Inserted as text: move it, or double-click it to edit.';
+  flash(note);
+  await keepPasteInside(false, note);
 }
 
 async function insertPicture(): Promise<void> {
   const p = await pickPicture();
-  if (p && !(await placeDrawingInside(p.bytes, p.mime, null))) placePicture(p.bytes, p.mime, null);
+  if (p && !(await placeDrawingInside(p.bytes, p.mime, null))) await placePicture(p.bytes, p.mime, null);
 }
 
 /**
@@ -9613,21 +9621,20 @@ function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: 
   flash(`${note ? `${note} ` : ''}Pasted the drawing kept inside the picture, ready to edit.`, 8000, { label: 'Insert as Picture', run: () => {
     if (!still()) { flash('Not changed: something else has changed since the drawing was pasted. Use Undo until it is taken back.', 6000); return; }
     for (let k = 0; k < n; k++) undo();
-    placePicture(picture.bytes, picture.mime, at);
+    void placePicture(picture.bytes, picture.mime, at);
   } });
 }
 
 /**
  * Put a picture on the drawing or slide, centred at `at` (the middle of the slide or window
- * when null), at its own size (96 pixels to the inch) or smaller to fit.
+ * when null), at its own size (96 pixels to the inch) or smaller to fit, inside a page's fixed edges.
  */
-function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): void {
+function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): Promise<void> {
   // WebP goes in as PNG, so it can be saved in Word and PowerPoint files
   if (mime === 'image/webp') {
     // (read while another slide or tab can come up: the picture goes only where it was asked for)
     const here = sameDrawing('The picture', 'inserted');
-    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at); else flash('Could not read this WebP picture.'); });
-    return;
+    return webpToPng(bytes).then((png) => { if (here.left()) return; if (png) return placePicture(png, 'image/png', at); flash('Could not read this WebP picture.'); });
   }
   finishTyping();
   const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
@@ -9642,7 +9649,9 @@ function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: numbe
   });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([made!.id]) };
   editor.changed();
-  if (mime === 'image/tiff' || mime === 'image/x-wmf' || !showableSrc(made!.src ?? '')) flash('This picture type shows as a gray box here for now; it is kept, and saved with the file.', 8000);
+  let note = '';
+  if (mime === 'image/tiff' || mime === 'image/x-wmf' || !showableSrc(made!.src ?? '')) flash(note = 'This picture type shows as a gray box here for now; it is kept, and saved with the file.', 8000);
+  return keepPasteInside(false, note).then(() => {});
 }
 
 /**
@@ -18909,11 +18918,13 @@ async function rGroupTable(): Promise<void> {
   const top = { x: (Math.min(...atoms.map((a) => a.x)) + Math.max(...atoms.map((a) => a.x))) / 2, y: Math.max(...atoms.map((a) => a.y)) + doc.style.bondLength * 1.2 };
   placeTable(t, 'R-group table', top);
   const bad = masses.filter((m) => !m).length;
-  flash(cols.formula && bad
+  const note = cols.formula && bad
     ? (bad === 1
       ? 'Table created. 1 compound’s formula couldn’t be determined (an empty or unrecognized group, or a repeat group that can’t be counted) and shows ?. Double-click the cell to enter it.'
       : `Table created. ${bad} compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?. Double-click a cell to enter one.`)
-    : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.', 8000);
+    : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.';
+  flash(note, 8000);
+  await keepPasteInside(false, note);
 }
 
 /** Expand Generic Structure stops past this many structures (a few lists multiply fast). */
@@ -21718,9 +21729,13 @@ function pageEdgesMenu(): MenuItem | null {
 const PASTE_MARGIN = 18;
 
 // (quiet: never asks; an assistant's Live Link insert adds pages, as "Adding pages" does)
-async function keepPasteInside(quiet = false): Promise<void> {
+// (note: what the paste has already said, which a message from here is joined to, so neither replaces the other; what is showing then is given back)
+async function keepPasteInside(quiet = false, note = ''): Promise<string> {
   const told = await keepPasteInsideTold(quiet);
-  if (told) flash(told, 7000);
+  if (!told) return note;
+  const said = note ? `${note} ${told}` : told;
+  flash(said, note ? 10000 : 7000);
+  return said;
 }
 
 /** keepPasteInside, giving back what it would flash (the paste is larger than the room) instead of flashing it, so a caller can join it to its own note; null when there is nothing to say. */
@@ -21734,8 +21749,8 @@ async function keepPasteInsideTold(quiet = false): Promise<string | null> {
   const inner = insetWalls(walls, PASTE_MARGIN, box);
   if (!crossesWalls(box, inner)) return null;
   let how: 'pages' | 'wrap' = pageLook.pasteAtWall === 'wrap' ? 'wrap' : 'pages';
-  // only near the edge, not past it: moved in, without asking
-  if (!crossesWalls(box, walls)) how = 'pages';
+  // only near the edge, not past it, or one piece alone (a picture, a table), which has nothing to wrap: moved in, without asking
+  if (!crossesWalls(box, walls) || joinLoose(units(doc, editor.sel, editor.measure())).length < 2) how = 'pages';
   else if (pageLook.pasteAtWall === 'ask' && quiet) how = 'pages';
   else if (pageLook.pasteAtWall === 'ask') {
     const got = await ask('Pasted Past a Fixed Edge', [
