@@ -4,7 +4,7 @@
 // fonts' published widths, so what is on screen is what prints.
 
 import type { Rect } from '../geom';
-import { PAGE_GAP, mathsIn, type DocLayout, type PageBox, type PlacedObject } from '../document/doc-layout';
+import { PAGE_GAP, boxObjects, mathsIn, type DocLayout, type PageBox, type PlacedObject } from '../document/doc-layout';
 import { SHEET_MARGIN, breaksIn, continuous, outlineMarks, type DocViewKind } from '../document/doc-views';
 import type { LaidLine } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
@@ -656,7 +656,7 @@ export class DocView {
         for (const r of rectsOn(lay, p, ...ov.selection)) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
       }
       // figures behind the text first, then the text, then the rest
-      for (const o of lay.objects) if (o.page === p.index && o.wrap === 'behind' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
+      for (const o of lay.objects) if (o.page === p.index && o.box === undefined && o.wrap === 'behind' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
       drawLayout(ctx, lay.text, 0, 0, p.first, p.end);
       if (this.showMarks) drawMarks(ctx, lay.text, 0, 0, p.first, p.end);
       drawNoteRules(ctx, lay, p.index);
@@ -669,7 +669,7 @@ export class DocView {
         const tb = lay.tables.get(o.id);
         if (obj?.kind === 'table' && tb) drawDocTable(ctx, obj.table, tb, p.index, { color: '#9fb4d8', px: 1 / k, always: this.gridlines }, t.tableStyles, this.showMarks);
       }
-      for (const o of lay.objects) if (o.page === p.index && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
+      for (const o of lay.objects) if (o.page === p.index && o.box === undefined && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
       const px = 1 / k;
       // a structure drawn in place: over the page (faded, as it can't be changed meanwhile)
       const live = this.live;
@@ -946,6 +946,13 @@ export class DocView {
       // the page's own text faded, or hidden
       ctx.fillStyle = hf.showText ? 'rgba(255, 255, 255, 0.55)' : '#fff';
       ctx.fillRect(p.x, yh, p.w, Math.max(0, yf - yh));
+      // (a header's or footer's floating figures reaching over the page's text aren't faded with it)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(p.x, yh, p.w, Math.max(0, yf - yh));
+      ctx.clip();
+      for (const h of lay.hfs) if (h.page === p.index) for (const o of h.objects) if (o.wrap) this.object(ctx, t, o, lay);
+      ctx.restore();
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1 / k;
       ctx.setLineDash([3 / k, 2 / k]);
@@ -1070,6 +1077,7 @@ export class DocView {
         ctx.clip();
         drawLayout(ctx, bl, bx, by);
         for (const q of mathsIn(bl, lay.maths)) drawMath(ctx, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
+        for (const q of boxObjects(t, lay, o)) this.object(ctx, t, q, lay);
         if (this.showMarks) drawMarks(ctx, bl, bx, by);
         ctx.restore();
       }

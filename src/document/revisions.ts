@@ -367,13 +367,19 @@ export const hasChanges = (runs: TextRun[]): boolean => runs.some((r) => r.rev |
 export const REVIEW_COLOURS = ['#c00000', '#1f5fbf', '#2e7d32', '#8e24aa', '#ef6c00', '#00838f', '#ad1457', '#5d4037'];
 
 /** Each author's colour, in the order they first appear in the text. */
-export function authorColours(runs: TextRun[]): Map<string, string> {
-  const out = new Map<string, string>();
+export function authorColours(runs: TextRun[], out = new Map<string, string>()): Map<string, string> {
   for (const r of runs) {
     for (const who of [parseRev(r.rev)?.author, parseFmt(r.fmt)?.author]) {
       if (who !== undefined && !out.has(who)) out.set(who, REVIEW_COLOURS[out.size % REVIEW_COLOURS.length]);
     }
   }
+  return out;
+}
+
+/** Each author's colour in a whole document: those in its text first, then those only in its text boxes, notes, table cells, headers and footers, so a person has one colour everywhere. */
+export function documentColours(t: WithObjects): Map<string, string> {
+  const out = authorColours(t.runs);
+  for (const x of [...innerTexts(t), ...hfTexts(t)]) if (hasChanges(x.runs)) authorColours(x.runs, out);
   return out;
 }
 

@@ -114,7 +114,13 @@ export class DocFile {
     this.layouter.review = v;
     if (this.printer) { this.printer.layouter.review = v; this.printer.memo = null; }
     this.memo = null;
+    this.relayoutEditing();
+  }
+
+  /** The text's layout forgotten, and that of the box, note or cell being typed into (its caret is where the page now has it). */
+  private relayoutEditing(): void {
     this.ed.relayout();
+    this.box?.ed.relayout();
   }
 
   /** Where typing and the text buttons go: the text box being typed into, or the document. */
@@ -141,7 +147,7 @@ export class DocFile {
     ed.layoutWith = (frame) => {
       const cur = this.t.objects[id];
       const docLay = this.layout();
-      const lay = this.layouter.boxText(this.t, frame.runs, frame.paras, cur?.kind === 'textbox' ? cur.w : o.w, docLay.fields, docLay.maths);
+      const lay = this.layouter.boxText(this.t, frame.runs, frame.paras, cur?.kind === 'textbox' ? cur.w : o.w, docLay.fields, docLay.maths, docLay.sizes);
       const at = docLay.objects.find((x) => x.id === id);
       // the same top as the painter: a shape's text sits in its middle (boxTextTop)
       return at ? movedLayout(lay, at.x + BOX_PAD.x, boxTextTop(cur?.kind === 'textbox' ? cur : o, at, lay)) : lay;
@@ -226,7 +232,8 @@ export class DocFile {
       const cl = this.layouter.cellNow(tab, r, c, frame.runs, frame.paras) ?? tb?.cells[r]?.[c];
       const at = tb?.rows[r];
       if (!cl) return this.layouter.boxText(this.t, frame.runs, frame.paras, 100, lay.fields, lay.maths);
-      const m = cellMargins(tab, r, c);
+      // (the margins the page draws it with: the row's top line adds its width)
+      const m = tb?.pads[r]?.[c] ?? cellMargins(tab, r, c);
       return at && tb ? movedLayout(cl, at.x + tb.xs[c] + m.left, at.y + m.top + (tb.drop[r]?.[c] ?? 0) - cl.box.y1) : cl;
     };
     // tracked like the document's own text, and protected with it
@@ -395,7 +402,7 @@ export class DocFile {
     if (this.printer) this.printer.memo = null;
     this.markupPrinter = null;
     this.memo = null;
-    this.ed.relayout();
+    this.relayoutEditing();
   }
 
   /** The view the document is shown in (View > Views). */
@@ -407,7 +414,7 @@ export class DocFile {
   set view(v: ScreenView) {
     if (v === this.shown) return;
     this.shown = v;
-    this.ed.relayout();
+    this.relayoutEditing();
   }
 
   /**

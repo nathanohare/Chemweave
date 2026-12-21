@@ -1626,7 +1626,7 @@ export class DocumentMode {
       if (crop.h !== undefined) next.h = crop.h;
     }
     if (JSON.stringify(next) === JSON.stringify(cur)) return;
-    if (f.box?.cell) f.box.recorded = false;
+    if (f.box && !f.box.hf) f.box.recorded = false;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, kind);
   }
 
@@ -3351,10 +3351,11 @@ export class DocumentMode {
       if (id !== null && f.t.objects[id]?.kind === 'index') { e.preventDefault(); void this.indexes.indexOptions(id); return; }
       if (id !== null && f.t.objects[id]?.kind === 'toa') { e.preventDefault(); void this.indexes.toaOptions(id); return; }
       if (id !== null && f.t.objects[id]?.kind === 'math') { e.preventDefault(); void this.editEquation(id); return; }
-      if (f.box?.cell && id !== null && id !== f.box.id) {
-        // (a structure, a chart or an embedded file in the cell opens as it does in the text)
-        const here = f.t.objects[id];
-        if (here?.kind === 'drawing' || (here?.kind === 'picture' && (here.chart || here.embed))) { e.preventDefault(); this.editFigure(id); return; }
+      const inner = f.box?.cell ? id : this.figureInBox(e.clientX, e.clientY);
+      if (f.box && inner !== null && inner !== f.box.id) {
+        // (a structure, a chart or an embedded file in the cell or text box opens as it does in the text)
+        const here = f.t.objects[inner];
+        if (here?.kind === 'drawing' || (here?.kind === 'picture' && (here.chart || here.embed))) { e.preventDefault(); this.editFigure(inner); return; }
       }
       // a word: the system's double-click (its own speed and distance) picks it when the clicks counted were too slow
       const word = (ed: TextEditing, o: number) => {
@@ -3426,13 +3427,22 @@ export class DocumentMode {
     if (!this.file) return null;
     const p = this.view.toDoc(clientX, clientY);
     const lay = this.file.layout();
-    const hit = lay.objects.filter((o) => p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h);
+    // (those in a text box: figureInBox)
+    const hit = lay.objects.filter((o) => o.box === undefined && p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h);
     // floating ones are on top of the text; one behind the text is picked only away from any text
     const top = hit.filter((o) => o.wrap && o.wrap !== 'behind').pop() ?? hit.find((o) => !o.wrap);
     if (top) return top.id;
     const behind = hit.find((o) => o.wrap === 'behind');
     if (behind && !lay.text.lines.some((l) => p.y >= l.y - (l.above ?? l.ascent) && p.y <= l.y + (l.below ?? l.descent) && p.x >= l.x && p.x <= l.x + l.width)) return behind.id;
     return null;
+  }
+
+  /** The structure or picture under a point (client coordinates) in the text box being typed into. */
+  private figureInBox(clientX: number, clientY: number): number | null {
+    const f = this.file;
+    if (!f?.box) return null;
+    const p = this.view.toDoc(clientX, clientY), id = f.box.id;
+    return f.layout().objects.find((o) => o.box === id && p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h)?.id ?? null;
   }
 
   /** Which of a picked structure's corner handles is under a point (only structures have all four). */
@@ -3585,7 +3595,7 @@ export class DocumentMode {
     const inBox = () => {
       Object.assign(c0, { n, time: now0, at: { x: e.clientX, y: e.clientY } });
       const bed = f.box!.ed;
-      const under = this.objectAt(e.clientX, e.clientY);
+      const under = this.figureInBox(e.clientX, e.clientY) ?? this.objectAt(e.clientX, e.clientY);
       const at = under !== null && under !== f.box!.id ? objectOffsets(bed.t.runs).get(under) : undefined;
       if (at !== undefined) { bed.select(at, at + 1); this.changed('selection'); return; }
       const hit = placeAt(bed.layout(), p.x, p.y), o = hit.offset;
@@ -3660,7 +3670,7 @@ export class DocumentMode {
     const d = this.dragging;
     if (!f) return;
     if (!d) {
-      const id = this.objectAt(e.clientX, e.clientY);
+      const id = this.figureInBox(e.clientX, e.clientY) ?? this.objectAt(e.clientX, e.clientY);
       const p = this.view.toDoc(e.clientX, e.clientY);
       const o = id !== null ? f.t.objects[id] : undefined;
       if (this.figureOffer.previewing) { this.view.scroller.style.cursor = this.figureOffer.hover(p); return; }
@@ -3941,7 +3951,7 @@ export class DocumentMode {
       if (!c || this.file !== f) { this.focus(); return; }
       const cur = f.t.objects[id];
       if (cur?.kind !== 'drawing') return;
-      if (f.box?.cell) f.box.recorded = false;
+      if (f.box && !f.box.hf) f.box.recorded = false;
       // drawn in a figure matching its picture: the picture's look kept on what was drawn
       const fp = cur.fromPicture;
       const next: DocObject = { ...cur, contents: fp?.style === 'match' && fp.look ? withLook(c, fp.look, f.t.drawingStyle) : c };
@@ -4154,7 +4164,7 @@ export class DocumentMode {
         const k = pictureScale(cur.scale);
         const got = sizedBox(b, cur.w * k, cur.h * k);
         const size = chartPoints(got.chart);
-        if (f.box?.cell) f.box.recorded = false;
+        if (f.box && !f.box.hf) f.box.recorded = false;
         // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
         const next: DocObject = { ...cur, chart: got, src: chartBoxPng(got, size.w, size.h, final ? 3 : 1), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, scale: undefined };
         // (only the picture made again at full quality: part of the last step, not one of its own)
@@ -4186,7 +4196,7 @@ export class DocumentMode {
     this.backToCell(spot);
     const cur = f.t.objects[id];
     if (!got || cur?.kind !== 'picture') { this.focus(); return; }
-    if (f.box?.cell) f.box.recorded = false;
+    if (f.box && !f.box.hf) f.box.recorded = false;
     const next: DocObject = { ...cur, fx: got.fx };
     if (!got.fx) delete next.fx;
     if (got.crop) {

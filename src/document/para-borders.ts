@@ -23,11 +23,11 @@ export function cleanBorders(b: ParaBorders | undefined): ParaBorders | undefine
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Whether two paragraphs share one box: the same borders and the same indents. */
+/** Whether two paragraphs share one box: the same borders and the same indents (a line after a line break, `soft`, is the same paragraph, whatever its indents). */
 export function sameBox(a: ParaStyle | undefined, b: ParaStyle | undefined): boolean {
   if (!a?.border || !b?.border) return false;
   return JSON.stringify(cleanBorders(a.border)) === JSON.stringify(cleanBorders(b.border)) &&
-    (a.indent ?? 0) === (b.indent ?? 0) && (a.indentRight ?? 0) === (b.indentRight ?? 0) && (a.firstLine ?? 0) === (b.firstLine ?? 0);
+    (!!b.soft || ((a.indent ?? 0) === (b.indent ?? 0) && (a.indentRight ?? 0) === (b.indentRight ?? 0) && (a.firstLine ?? 0) === (b.firstLine ?? 0)));
 }
 
 /**
@@ -43,7 +43,7 @@ export function borderRoom(paras: ParaStyle[]): { above: number[]; below: number
     const joinsPrev = i > 0 && sameBox(paras[i - 1], p);
     const joinsNext = i + 1 < paras.length && sameBox(p, paras[i + 1]);
     if (!joinsPrev && b.top) above[i] = b.top.w + BORDER_SPACE.y;
-    if (joinsPrev && b.between) above[i] = b.between.w + 2 * BORDER_SPACE.y;
+    if (joinsPrev && b.between && !p.soft) above[i] = b.between.w + 2 * BORDER_SPACE.y;
     if (!joinsNext && b.bottom) below[i] = b.bottom.w + BORDER_SPACE.y;
   });
   return { above, below };
@@ -102,7 +102,7 @@ export function paraFrames(spans: ParaSpan[], paras: ParaStyle[]): ParaFrame[] {
     if (b.right) f.right = b.right;
     if (b.between) {
       const ys: number[] = [];
-      for (let k = 1; k < run.length; k++) if (run[k].para !== run[k - 1].para) ys.push(run[k].y1 + b.between.w / 2 + BORDER_SPACE.y / 2);
+      for (let k = 1; k < run.length; k++) if (run[k].para !== run[k - 1].para && !paras[run[k].para].soft) ys.push(run[k].y1 + b.between.w / 2 + BORDER_SPACE.y / 2);
       if (ys.length) f.between = { line: b.between, ys };
     }
     // the line's middle on the box's edge, so it sits outside the room kept for the text
