@@ -1,0 +1,1 @@
+Fixed: Canvas: Align and Distribute now move a structure and the ID label or descriptors linked to it as one object, so the label stays in its place and structures end up evenly spaced. Arrange in a Row, Column or Grid does the same for linked captions and descriptors.

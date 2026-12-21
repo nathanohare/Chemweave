@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+//
+// Canvas editor fixes found in a review: aligning and scaling what goes together (a structure and its
+// label, a table and its structures, a diagram and its margins), ties kept when structures are cut or
+// files reopened, drawing on crowded atoms, and commands that went past Lock Structures.
+
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { Doc, type Attachment } from '../src/model';
+import { Renderer } from '../src/render/renderer';
+import { Editor } from '../src/editor/editor';
+
+/** An editor on a page with no canvas (a context that does nothing, text five points a character). */
+function editor(): { doc: Doc; ed: any } {
+  const noop = () => undefined;
+  const ctx: unknown = new Proxy({}, {
+    get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+      : k === 'getTransform' ? () => new DOMMatrix()
+      : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
+      : noop),
+    set: () => true,
+  });
+  const proto = HTMLCanvasElement.prototype as unknown as { getContext: () => unknown };
+  const was = proto.getContext;
+  proto.getContext = () => ctx;
+  window.requestAnimationFrame = () => 0;
+  const doc = new Doc();
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  onTestFinished(() => { proto.getContext = was; host.remove(); });
+  return { doc, ed: new Editor(doc, new Renderer(scene, overlay), host) };
+}
+
+/** A chain of carbons a bond apart, from (x, y) to the right; its atoms' ids. */
+function chain(doc: Doc, n: number, x: number, y: number): number[] {
+  const L = doc.style.bondLength, ids: number[] = [];
+  for (let i = 0; i < n; i++) {
+    ids.push(doc.addAtom(x + i * L, y, 6).id);
+    if (i) doc.addBond(ids[i - 1], ids[i], 1);
+  }
+  return ids;
+}
+
+/** Text tied under a structure, put in its place. */
+function tie(doc: Doc, ids: number[], text: string, role: Attachment['role'] = 'label'): number {
+  return doc.addCaption({ x: 0, y: 0, runs: [{ text }], justify: 'center', attach: { atoms: ids, side: 'below', gap: 4, shift: 0, role } }).id;
+}
+
+const sel = (ed: any, s: Partial<Record<'atoms' | 'bonds' | 'captions' | 'arrows' | 'shapes', Iterable<number>>>) => {
+  ed.sel = { atoms: new Set(s.atoms ?? []), bonds: new Set(s.bonds ?? []), captions: new Set(s.captions ?? []), arrows: new Set(s.arrows ?? []), shapes: new Set(s.shapes ?? []) };
+};
+
+describe('Align and Distribute with tied text', () => {
+  /** Three propane chains, each with its label, at uneven heights and spacing. */
+  function three(): { doc: Doc; ed: any; mols: number[][]; caps: number[] } {
+    const { doc, ed } = editor();
+    const mols: number[][] = [], caps: number[] = [];
+    doc.edit('Build', () => {
+      for (const [x, y] of [[0, 0], [60, 40], [200, 90]]) mols.push(chain(doc, 3, x, y));
+      mols.forEach((m, i) => caps.push(tie(doc, m, String(i + 1))));
+    });
+    sel(ed, { atoms: mols.flat(), captions: caps });
+    return { doc, ed, mols, caps };
+  }
+  /** Where a label sits from its structure's first atom. */
+  const from = (doc: Doc, mol: number[], cap: number) => {
+    const a = doc.atoms.get(mol[0])!, c = doc.captions.get(cap)!;
+    return { x: +(c.x - a.x).toFixed(3), y: +(c.y - a.y).toFixed(3) };
+  };
+
+  it('moves a structure and its label as one object', () => {
+    const { doc, ed, mols, caps } = three();
+    const was = caps.map((c, i) => from(doc, mols[i], c));
+    expect(ed.align('top')).toBe(true);
+    expect(mols.map((m) => doc.atoms.get(m[0])!.y)).toEqual([0, 0, 0]);
+    expect(caps.map((c, i) => from(doc, mols[i], c))).toEqual(was);
+    ed.undo();
+    sel(ed, { atoms: mols.flat(), captions: caps });
+    expect(ed.distribute('h')).toBe(true);
+    // (the same width each, so equal gaps are equal steps)
+    const x = mols.map((m) => doc.atoms.get(m[0])!.x);
+    expect(x[1] - x[0]).toBeCloseTo(x[2] - x[1], 3);
+    expect(caps.map((c, i) => from(doc, mols[i], c))).toEqual(was);
+  });
+
+  it('counts a structure and its label as one thing, not two to line up', () => {
+    const { ed, mols, caps } = three();
+    sel(ed, { atoms: mols[0], captions: [caps[0]] });
+    expect(ed.align('left')).toBe(false);
+  });
+
+  it('keeps descriptors with their structure when arranging in a row', () => {
+    const { doc, ed, mols, caps } = three();
+    doc.edit('Roles', () => { for (const c of caps) { const k = doc.captions.get(c)!; doc.updateCaption(c, { attach: { ...k.attach!, role: 'caption' } }); } });
+    const was = caps.map((c, i) => from(doc, mols[i], c));
+    expect(ed.gridCount()).toBe(3);
+    ed.arrangeGrid({ kind: 'row', gap: 20 });
+    expect(caps.map((c, i) => from(doc, mols[i], c))).toEqual(was);
+  });
+});

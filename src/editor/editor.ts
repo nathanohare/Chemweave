@@ -96,7 +96,7 @@ import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFra
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
@@ -6505,7 +6505,7 @@ export class Editor {
   previewLayout(cmd: string | null): void {
     this.layoutPreview = null;
     if (cmd && this.hasSelection()) {
-      const us = cmd.startsWith('arrange-') ? this.gridUnits() : joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
+      const us = cmd.startsWith('arrange-') ? this.gridUnits() : this.pickedUnits();
       if (us.length >= 2) {
         const gap = this.doc.style.bondLength * 1.5;
         // align-hcenter / align-vcenter, with -box, -focal or -auto for how centers line up
@@ -6701,12 +6701,17 @@ export class Editor {
     ctx.restore();
   }
 
+  /** The selected objects as Align and Distribute take them: a group is one, and so is a structure with the text tied to it. */
+  private pickedUnits(): ReturnType<typeof units> {
+    return joinTied(this.doc, joinGroups(this.doc, units(this.doc, this.sel, this.measure())));
+  }
+
   /**
    * Line up the selected objects; `by` says what Align Center and Middle line up (FocalPrefs.align).
    * Returns false when fewer than two are selected.
    */
   align(how: Align, by: AlignBy = 'auto'): boolean {
-    const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
+    const us = this.pickedUnits();
     if (us.length < 2) return false;
     const off = alignOffsets(us, how, by);
     this.doc.edit('Align', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
@@ -6719,7 +6724,7 @@ export class Editor {
    * point out focal points once: they would line up on the shared ring).
    */
   shareRingNoFocal(): boolean {
-    const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure())).filter((u) => u.atoms.length);
+    const us = this.pickedUnits().filter((u) => u.atoms.length);
     if (us.length < 2 || us.some((u) => focalAtoms(this.doc, u.atoms).length)) return false;
     return sharedAnchors(this.doc, us).filter(Boolean).length >= 2;
   }
@@ -6730,7 +6735,7 @@ export class Editor {
    * the first. Returns false when fewer than three are selected.
    */
   distribute(axis: 'h' | 'v', by: 'gaps' | 'focal' | 'auto' = 'gaps'): boolean | 'still' {
-    const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
+    const us = this.pickedUnits();
     if (us.length < 3) return false;
     const off = distributeOffsets(us, axis, by);
     // nothing to move (already even, or only the outermost ones and one between): say so, no Undo step
@@ -6755,7 +6760,7 @@ export class Editor {
     const sel = none
       ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
       : this.sel;
-    const chosen = joinGroups(doc, units(doc, sel, m));
+    const chosen = joinTied(doc, joinGroups(doc, units(doc, sel, m)));
     // numbers under the chosen structures come along, picked or not
     const others = none ? [] : units(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(visibleCaptions(doc).filter((id) => !sel.captions.has(id))), arrows: new Set(), shapes: new Set() }, m);
     const folded = withLabels(doc, [...chosen, ...others], doc.style.bondLength);

@@ -218,6 +218,34 @@ export function joinGroups(doc: Doc, us: Unit[]): Unit[] {
   return out;
 }
 
+/**
+ * The units with each piece of text tied to a structure (its ID label, caption or descriptors) joined
+ * to that structure's unit when both are there: they line up, space out and are counted as one object, as
+ * the text follows its structure anyway. Text tied to a structure that isn't there stays an object.
+ */
+export function joinTied(doc: Doc, us: Unit[]): Unit[] {
+  const tied = us.filter((u) => !u.atoms.length && !u.arrows.length && !u.shapes.length && u.captions.length === 1 && doc.captions.get(u.captions[0])?.attach);
+  if (!tied.length) return us;
+  const unitOf = new Map<number, Unit>();
+  for (const u of us) for (const a of u.atoms) unitOf.set(a, u);
+  const into = new Map<Unit, Unit[]>(), folded = new Set<Unit>();
+  for (const t of tied) {
+    // (its structure cut in two: the piece holding most of its atoms)
+    const has = new Map<Unit, number>();
+    for (const a of doc.captions.get(t.captions[0])!.attach!.atoms) { const u = unitOf.get(a); if (u) has.set(u, (has.get(u) ?? 0) + 1); }
+    let to: Unit | undefined;
+    for (const [u, n] of has) if (!to || n > has.get(to)!) to = u;
+    if (!to) continue;
+    folded.add(t);
+    const l = into.get(to);
+    if (l) l.push(t); else into.set(to, [t]);
+  }
+  return us.filter((u) => !folded.has(u)).map((u) => {
+    const more = into.get(u);
+    return more ? { ...u, captions: [...u.captions, ...more.flatMap((t) => t.captions)], box: more.reduce((r, t) => unionRect(r, t.box), u.box) } : u;
+  });
+}
+
 export function atomsBox(doc: Doc, atoms: Iterable<number>, m: Measure): Rect {
   let r: Rect | null = null;
   for (const id of atoms) {
