@@ -606,7 +606,7 @@ export interface ModelSheet {
    * every entry away there): put back on opening.
    */
   cfLeftOut?: number[];
-  /** Excel was given what only its 2010 copies of rules say (a data bar's Automatic limits); unset in files saved before. */
+  /** Excel was given what only its 2010 copies of rules say (a data bar's Automatic limits, 3 Stars); unset in files saved before. */
   cfX14?: true;
   validationsLeftOut?: Validation[];
   /** Where each of those was among the sheet's rules (the first rule on a cell is the one that holds). */

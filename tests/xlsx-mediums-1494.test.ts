@@ -240,3 +240,49 @@ describe('1494 ▸ data bars with Automatic limits', () => {
     expect(kept.book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'bar', min: { type: 'num', value: 2 } });
   });
 });
+
+describe('1494 ▸ rules Excel stores only as Excel 2010 rules', () => {
+  const only = (rule: string, sqref = 'A1:A5') => `<x14:conditionalFormatting xmlns:xm="${XM}">${rule}<xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`;
+  const vos = (...at: (number | string)[]) => at.map((v) => `<x14:cfvo type="percent"><xm:f>${v}</xm:f></x14:cfvo>`).join('');
+  const icons = (attrs: string, inner: string, priority = 1) => only(`<x14:cfRule type="iconSet" priority="${priority}" id="{00000000-000E-0000-0000-00000000000${priority}}"><x14:iconSet ${attrs}>${inner}</x14:iconSet></x14:cfRule>`);
+
+  it('3 Stars are read, shown, and saved as Excel saves them', async () => {
+    const { book, warnings } = await reopen(await withRules(onCells('<cfRule type="cellIs" dxfId="0" priority="2" operator="greaterThan"><formula>3</formula></cfRule>'), icons('iconSet="3Stars" showValue="0"', vos(0, 40, 80))));
+    const stars = { kind: 'icons', set: 'stars', limits: [{ type: 'percent', value: 40 }, { type: 'percent', value: 80 }], iconOnly: true };
+    // (in the order of their priorities, the main list's rule among them)
+    expect(book.sheets[0].condFormats.map((x) => x.rule.kind)).toEqual(['icons', 'cells']);
+    expect(book.sheets[0].condFormats[0].rule).toEqual(stars);
+    expect(book.sheets[0].condLook(4, 0)?.icon).toEqual({ set: 'stars', level: 2 });
+    expect(warnings.join(' ')).not.toMatch(CF_SAID);
+    const f = await saved(book);
+    expect(text(f, 'xl/worksheets/sheet1.xml')).toContain('iconSet="3Stars"');
+    expect(text(f, 'xl/worksheets/sheet1.xml')).not.toContain('3Symbols2');
+    // as Excel's copy alone says it (another program's file has no part of ours)
+    edit(f, 'customXml/item1.xml', (t) => t.replace(/<chemIllustrator[^]*<\/chemIllustrator>/, '<other/>'));
+    expect((await reopen(f)).book.sheets[0].condFormats.map((x) => x.rule)).toMatchObject([stars, { kind: 'cells' }]);
+  });
+
+  it('others are counted, so opening says they are left out', async () => {
+    const icon = '<x14:cfIcon iconSet="3Flags" iconId="0"/>';
+    for (const rule of [icons('iconSet="3Triangles"', vos(0, 33, 67)), icons('iconSet="5Boxes"', vos(0, 20, 40, 60, 80)), icons('iconSet="3Stars" custom="1"', vos(0, 33, 67) + icon.repeat(3)), icons('iconSet="3Stars"', vos(0, '$D$1', 67)),
+      only(`<x14:cfRule type="expression" priority="1" id="{0}"><xm:f>Other!$A$1&gt;0</xm:f></x14:cfRule>`)]) {
+      const { book, warnings } = await reopen(await withRules('', rule));
+      expect(book.sheets[0].condFormats, rule).toEqual([]);
+      expect(warnings.join(' '), rule).toMatch(CF_SAID);
+    }
+  });
+
+  it('stars from a file saved here before, given to Excel as 3 Symbols, stay stars', async () => {
+    const wb = new Workbook(['Data']);
+    put(wb.sheets[0], [['1'], ['2'], ['3']]);
+    wb.sheets[0].setCondFormats([newCondFormat([{ r1: 0, c1: 0, r2: 2, c2: 0 }], { kind: 'icons', set: 'stars', limits: [{ type: 'percent', value: 33 }, { type: 'percent', value: 67 }] })]);
+    const f = await saved(wb);
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ set: 'stars' });
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/<extLst>.*<\/extLst>/, '')
+      .replace('</sheetData>', '</sheetData><conditionalFormatting sqref="A1:A3"><cfRule type="iconSet" priority="1"><iconSet iconSet="3Symbols2"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="percent" val="67"/></iconSet></cfRule></conditionalFormatting>'));
+    // (changed to 3 Symbols in Excel, in a file saved now: Excel's)
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ set: 'marks' });
+    edit(f, 'customXml/item1.xml', (t) => t.replace(/,(&quot;|")cfX14\1:true/, ''));
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ set: 'stars' });
+  });
+});
