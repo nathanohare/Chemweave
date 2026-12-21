@@ -132,7 +132,6 @@ export const KNOWN: Record<string, number> = {
   'src/ui/settings-previews.ts': 4,
   'src/ui/sheet-query-ui.ts': 1,
   'src/ui/sheet-view.ts': 3,
-  'src/ui/si-crop.ts': 1,
   'src/ui/slide-comments.ts': 1,
   'src/ui/slide-list.ts': 2,
   'src/ui/toolboxes.ts': 3,

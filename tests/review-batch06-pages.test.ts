@@ -146,7 +146,7 @@ describe('the Attachment page’s drawn pages of a large PDF (F960)', () => {
     return { p, host, shownSrc, sec };
   };
 
-  it('does not read the whole file at each draw, and still tells a file with a changed end from the old one', async () => {
+  it('shows the pages drawn before at once, and tells a file with a changed end from the old one', async () => {
     const { p, sec, shownSrc } = await setup();
     await p.attachSectionFile(sec, 'big.pdf', big(66, 99_990));
     const first = await shownSrc();
