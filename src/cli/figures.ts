@@ -323,8 +323,8 @@ function energyOf(p: Args, L: number): EnergyData {
 
 // ------------------------------------------------------------------ 3-D models (Newman projections, torsion charts)
 
-/** A structure drawn from SMILES or a name into the drawing, its top left at `at`; its atom ids in SMILES order. */
-async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: number }): Promise<number[]> {
+/** A structure drawn from SMILES or a name into the drawing, its top left at `at`; its atom ids in SMILES order, and what reading it left out or narrowed (an any-bond drawn as a single bond). */
+async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: number }): Promise<{ ids: number[]; notes: string[] }> {
   const read = await readStructureText(smiles);
   let ids: number[] = [];
   doc.edit('Paste', () => {
@@ -333,7 +333,7 @@ async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: numbe
     doc.moveAtoms(ids, at.x - Math.min(...xs), at.y - Math.min(...ys));
   });
   if (!ids.length) throw new Error(`"${smiles}" has no atoms to draw.`);
-  return ids;
+  return { ids, notes: [...read.warnings] };
 }
 
 /**
@@ -458,7 +458,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
   if (choice(p.method, 'method', ['mmff', 'xtb'], 'mmff') === 'xtb') throw new Error(XTB);
   const smiles = text(p.smiles ?? p.structure).trim();
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond to look down.');
-  const ids = await drawStructure(doc, smiles, at);
+  const { ids, notes } = await drawStructure(doc, smiles, at);
   const [front, back] = bondOf(doc, ids, p.bond);
   const { m, ex, drawn, fi, bi } = await modelOf(doc, ids, front, back);
   // (the two atoms' elements, so a sawhorse of a C–O bond draws its O as O)
@@ -484,7 +484,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     link: { atoms: ids, front, back, key: structureKey(doc, ids) },
     ...(centres ? { centres } : {}),
   };
-  return { data, centre, notes: [] };
+  return { data, centre, notes };
 }
 
 async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promise<{ data: TorsionData; corner: { x: number; y: number }; notes: string[] }> {
@@ -493,7 +493,7 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond is rotated.');
   const step = Math.round(optNum(p.step, 'step', 10, 5, 60));
   if (360 % step) throw new Error('"step" must divide 360 evenly, such as 10, 15 or 30.');
-  const ids = await drawStructure(doc, smiles, at);
+  const { ids, notes } = await drawStructure(doc, smiles, at);
   const [front, back] = bondOf(doc, ids, p.bond);
   const { m, ex, drawn, fi, bi, left } = await modelOf(doc, ids, front, back);
   const xyz0 = m.conformers[0].xyz;
@@ -503,7 +503,6 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   // the torsion between the biggest groups on each end (as the window's first choice)
   const heavy = (gs: NewmanGroup[]) => { const h = gs.filter((g) => m.atoms[g.atom].z !== 1); return h.length ? h : gs.slice(0, 1); };
   const a = [...heavy(v0.front)].sort((x, y) => y.size - x.size)[0].atom, d = [...heavy(v0.back)].sort((x, y) => y.size - x.size)[0].atom;
-  const notes: string[] = [];
   const unit = choice(p.unit, 'unit', ['kcal/mol', 'kJ/mol'], TORSION_DEFAULTS.unit);
   let points: { phi: number; energy: number }[];
   let method: string;

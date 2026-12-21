@@ -26,7 +26,9 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
       }
       if (!laid) mol.set_new_coords(false);
     }
-    return cx ? mol.get_v3Kmolblock() : mol.get_molblock();
+    // (the engine writes a CXSMILES's * as the atom list "NOT [H]" when the extras give it no label; a
+    // SMILES can hold no atom list, so each is the R that * is without the extras)
+    return cx ? mol.get_v3Kmolblock().replace(/^(M {2}V30 \d+ )"NOT \[H\]"(?= )/gm, '$1R') : mol.get_molblock();
   } finally {
     mol.delete();
   }

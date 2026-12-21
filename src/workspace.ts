@@ -1918,7 +1918,7 @@ export class Workspace {
     const far = listed.filter((_, i) => isFar[i]);
     const farSet = new Set(far);
     const farOk = !far.length || window.confirm(`${baseName(path)} lists files on another computer on the network:\n\n${far.slice(0, 5).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen them? Only open files you trust, from computers you trust.`);
-    const leftClosed: string[] = [], failed: string[] = [];
+    const leftClosed: string[] = [], failed: string[] = [], copies: string[] = [];
     for (const e of list.tabs) {
       const full = resolveIn(folder, e.file);
       if (!farOk && farSet.has(full)) { leftClosed.push(e.file); opened.push(null); continue; }
@@ -1935,7 +1935,11 @@ export class Workspace {
       // (the file's own tab: one already open may be a canvas beside a document, which shows instead)
       const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full }, baseName(full), stamp);
       if (!ok) failed.push(e.file);
-      opened.push(ok ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, full)) ?? null : null);
+      const own = ok ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, full)) ?? null : null;
+      // (opened, but no tab is the file: a damaged drawing's "(Recovered)" copy. A workspace has no tab
+      // of its own: the files it lists are counted as it is opened)
+      if (ok && !own && extensionOf(baseName(full)) !== WORKSPACE.extension) copies.push(e.file);
+      opened.push(own);
     }
     // the split screen (the first one listed: workspaces saved before split screen could list one per
     // document, sheet or deck, each with a canvas on its right), then the tab that was showing
@@ -1953,11 +1957,11 @@ export class Workspace {
     if (pair && show && show === showing) this.hooks.enter(show, false);
     // (with files it lists not opened, here or in a workspace it lists, it is not the one Save Workspace
     // writes back to: that would take them off its list. Save Workspace asks for a place instead)
-    if (leftClosed.length || missing.length || failed.length) this.listedNotOpened = true;
+    if (leftClosed.length || missing.length || failed.length || copies.length) this.listedNotOpened = true;
     this.workspacePath = this.listedNotOpened ? null : path;
     this.partWorkspace = this.listedNotOpened ? path : null;
     this.hooks.remember?.(path);
     const n = opened.filter((t) => t).length;
-    this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : '') + (leftClosed.length ? ` Not opened (on another computer): ${leftClosed.join(', ')}.` : '') + (failed.length ? ` Could not be opened: ${failed.join(', ')}.` : '') + (this.listedNotOpened ? ` Save Workspace asks where to save and offers another name, so that ${baseName(path)} keeps its list.` : ''), this.listedNotOpened ? 15000 : 4000);
+    this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : '') + (leftClosed.length ? ` Not opened (on another computer): ${leftClosed.join(', ')}.` : '') + (failed.length ? ` Could not be opened: ${failed.join(', ')}.` : '') + (copies.length ? ` Not opened as the file itself: ${copies.join(', ')}.` : '') + (this.listedNotOpened ? ` Save Workspace asks where to save and offers another name, so that ${baseName(path)} keeps its list.` : ''), this.listedNotOpened ? 15000 : 4000);
   }
 }

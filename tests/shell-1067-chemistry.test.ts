@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { proposalLeftOut, proposalTarget, proposalWillLeaveOut, type AssistantAction, type AssistantMode } from '../src/ai/assistant';
 import { molfileOrSmiles, ownMolfile } from '../src/chem/text-molfile';
 import { cxLeftOutNote, splitReactionSmiles } from '../src/chem/reaction-io';
+import { addFigure } from '../src/cli/figures';
 import { drawingOfMany, readDrawings } from '../src/cli/ops';
 import { smilesToMol } from '../src/cli/engine';
 import { readBatchFile } from '../src/io/batch-convert';
@@ -91,6 +92,29 @@ describe('an any-bond drawn as a single bond is said', () => {
     expect((await readDrawings('a.smi', smi)).notes).toEqual([expect.stringContaining(`a.smi: line 2: ${SINGLE}`)]);
     const batch = await readBatchFile('a.smi', smi, { style: ACS_1996, smilesToMol } as unknown as Parameters<typeof readBatchFile>[2]);
     expect(batch.query).toEqual({ queryBonds: 1 });
+  });
+});
+
+describe('a Newman projection or torsion chart made from a SMILES with an any-bond', () => {
+  it('says the bond was drawn as a single bond', async () => {
+    // (butane, CCCC, PubChem CID 7843, with its last bond of any type; the C2-C3 bond looked down)
+    for (const [type, more] of [['newman', {}], ['torsion', { points: [0, 90, 180, 270].map((phi) => ({ phi, energy: phi / 90 })) }]] as const) {
+      const got = await addFigure(new Doc(), type, { smiles: 'CCC~C', bond: [2, 3], ...more });
+      expect(got.notes, type).toEqual([expect.stringContaining(SINGLE)]);
+      expect((await addFigure(new Doc(), type, { smiles: 'CCCC', bond: [2, 3], ...more })).notes, type).toEqual([]);
+    }
+  });
+});
+
+describe('a * in a CXSMILES', () => {
+  // ("*" is an atom of unspecified element: OpenSMILES specification, 3.1)
+  const labels = async (text: string) => { const d = await drawingOfMany([{ text, kind: 'smiles' }]); return { labels: [...d.doc.atoms.values()].map((a) => a.label).filter(Boolean), warnings: d.warnings }; };
+  it('is drawn as R, as in the SMILES without its extras, not as the text NOT [H]', async () => {
+    expect(await labels('CC(=O)*')).toEqual({ labels: ['R'], warnings: [] });
+    for (const cx of ['CC(=O)* |^1:0|', 'CC(=O)[*:1] |^1:0|']) expect(await labels(cx), cx).toEqual({ labels: ['R'], warnings: [] });
+    expect(await labels('*CC* |Sg:n:1:n:ht|')).toEqual({ labels: ['R', 'R'], warnings: [expect.stringContaining('S-groups')] });
+    // (a label its extras give it is still that label)
+    expect((await labels('CC* |$;;Q_e$|')).labels).toEqual(['Q']);
   });
 });
 

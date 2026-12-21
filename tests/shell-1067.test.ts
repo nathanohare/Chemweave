@@ -50,12 +50,13 @@ import * as chemFormats from '../src/io/chem-formats';
 import * as reactionIo from '../src/chem/reaction-io';
 import { cxSmilesLeftOut } from '../src/chem/reaction-io';
 import { plainMeasure } from '../src/chem/reaction';
-import { proposalLeftOut } from '../src/ai/assistant';
+import { proposalLeftOut, type AssistantMode } from '../src/ai/assistant';
+import * as ai from '../src/ai/link';
 import { AssistantBar, type AssistantHost } from '../src/ui/assistant-bar';
 import { threadCard } from '../src/ui/comment-cards';
 import { newChartBox, sizedBox, type ChartBox } from '../src/sheet/chart-box';
 import { closeChartPane, openChartPane, type ChartBinding } from '../src/ui/chart-editor';
-import { Diagnostics, logOptions } from '../src/diagnostics';
+import { Diagnostics, joinTails, logOptions } from '../src/diagnostics';
 import { getText, memoryStore, putText, type KeepStore } from '../src/keep/store';
 import { Keeper } from '../src/keep/keeper';
 import { choose } from '../src/ui/keep-ui';
@@ -136,8 +137,28 @@ describe('What a drawn SMILES leaves out', () => {
 describe('The Assistant\'s proposal card', () => {
   const card = (smiles: string, mode = 'drawing') => {
     const bar = new AssistantBar({ mode: () => mode, position: () => [], tab: () => ({}) } as unknown as AssistantHost);
-    return (bar as unknown as { card(a: unknown, tab: object, page: unknown[]): HTMLElement }).card({ type: 'structure', smiles, replace: false }, {}, []);
+    return (bar as unknown as { card(a: unknown, tab: object, page: unknown[], mode: string): HTMLElement }).card({ type: 'structure', smiles, replace: false }, {}, [], mode);
   };
+  it('goes by what the question was asked in, not by the tab in front when the answer comes', async () => {
+    localStorage.clear();
+    const asked = async (from: AssistantMode, to: AssistantMode) => {
+      let mode = from, answer!: (t: string) => void;
+      const tab = {};
+      vi.spyOn(ai, 'aiAsk').mockImplementation(() => new Promise<string>((r) => { answer = r; }));
+      const bar = new AssistantBar({ mode: () => mode, position: () => [], tab: () => tab, items: async () => [], prefs: () => ({ provider: 'compatible', model: 'qwen3', base: 'http://localhost:11434/v1', localOnly: true, assistant: true }) } as unknown as AssistantHost);
+      const b = bar as unknown as { input: HTMLTextAreaElement; send(): Promise<void>; msgs: HTMLElement };
+      b.input.value = 'Draw propane with a link node';
+      const sent = b.send();
+      await vi.waitFor(() => expect(answer).toBeTruthy());
+      mode = to;
+      answer('```json\n{"actions":[{"type":"structure","smiles":"CCC |LN:1:1.3|"}]}\n```');
+      await sent;
+      expect(b.msgs.querySelector('.ai-smiles')?.textContent).toContain('LN:1');
+      return !!b.msgs.querySelector('.ai-left-out');
+    };
+    expect(await asked('drawing', 'document')).toBe(true);
+    expect(await asked('document', 'drawing')).toBe(false);
+  });
   it('says before Accept what the drawing would leave out', () => {
     expect(card('CCC |LN:1:1.3|').textContent).toContain('Its CXSMILES link nodes will be left out');
     expect(card('CCC').querySelector('.ai-left-out')).toBeNull();
@@ -271,6 +292,27 @@ describe('Logs kept beside the main one', () => {
     expect(await beside(store)).toEqual([]);
     expect(await getText(store, 'diagnostics/log.txt')).toContain('beside 6');
   });
+  it('are not cut away for a full main log written after them: its oldest lines make room', async () => {
+    let now = 1000;
+    const store = memoryStore(() => now);
+    await putText(store, 'diagnostics/log-late.txt', 'beside, joining late');
+    // (what the desktop app wrote as it stopped joins at the same start)
+    now = 2000; await putText(store, 'diagnostics/log.txt', `first main line\n${'main line\n'.repeat(24_000)}newest main line`);
+    now = 3000; await putText(store, 'diagnostics/panic-1.txt', `stopped here ${'x'.repeat(5000)}`);
+    now = 4000; await new Diagnostics({ store, oneCopy: true, now: () => now }).start();
+    const text = (await getText(store, 'diagnostics/log.txt'))!;
+    expect(text).toMatch(/^beside, joining late\nmain line\n/);
+    expect(text).toMatch(/main line\nnewest main line\n[^\n]*stopped here/);
+    expect(text).not.toContain('first main line');
+    expect(text.length).toBeLessThan(200_200);
+    expect(await beside(store)).toEqual([]);
+  });
+  it('give way longest first, each keeping its newest lines', () => {
+    expect(joinTails(['a', '', 'b'], 100)).toBe('a\nb');
+    expect(joinTails(['old\nnew', 'x', 'older\nnewer'], 13)).toBe('new\nx\nnewer');
+    expect(joinTails(['abc'], 3)).toBe('abc');
+    expect(joinTails([], 10)).toBe('');
+  });
   it('never push the newest entries out: an older one goes before the main log\'s text', async () => {
     let now = 1000;
     const store = memoryStore(() => now);
@@ -354,7 +396,7 @@ function drawing(): Uint8Array {
   d.bulk(() => { d.addAtom(0, 0, 6); });
   return new TextEncoder().encode(writeCdxml(d, { name: 'a.cdxml', textMeasure: measure }));
 }
-function workspace() {
+function workspace(more: Partial<WorkspaceHooks> = {}) {
   const flashes: string[] = [];
   const hooks: WorkspaceHooks = {
     leave: () => {}, enter: () => {}, changed: () => {}, flash: (m) => flashes.push(m),
@@ -362,6 +404,7 @@ function workspace() {
     measure,
     sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
     documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+    ...more,
   };
   return { ws: new Workspace(new Doc(), hooks), flashes };
 }
@@ -447,6 +490,18 @@ describe('Files on a mapped network drive', () => {
       disk.set('C:\\Work\\Q.ciworkspace', new TextEncoder().encode('{'));
       await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'Q.ciworkspace' }], active: 0 }), P);
       expect(ws.workspacePath).toBeNull();
+      // (damaged, and opened anyway: as a recovered copy that isn't the file)
+      disk.set('C:\\Work\\cut.cdxml', drawing().slice(0, -12));
+      const { ws: ws2, flashes: said } = workspace({ damagedFile: async () => 'open' });
+      await ws2.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'cut.cdxml' }], active: 0 }), P);
+      expect(ws2.tabs.map((t) => t.name)).toContain('cut (Recovered).cdxml');
+      expect(ws2.workspacePath).toBeNull();
+      expect(ws2.workspaceNameOffered).toBe('P (copy).ciworkspace');
+      expect(said.at(-1)).toContain('Not opened as the file itself: cut.cdxml.');
+      // (a workspace it lists has no tab of its own: opened whole, it doesn't count)
+      disk.set('C:\\Work\\Q.ciworkspace', new TextEncoder().encode(workspaceText({ tabs: [{ file: 'a.cdxml' }], active: 0 })));
+      await ws2.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'Q.ciworkspace' }], active: 0 }), P);
+      expect(ws2.workspacePath).toBe(P);
       // every file opened: its own again
       await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }], active: 0 }), P);
       expect(ws.workspacePath).toBe(P);

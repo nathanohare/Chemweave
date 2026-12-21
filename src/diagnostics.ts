@@ -105,6 +105,21 @@ export function tail(text: string, max: number): string {
   return nl >= 0 ? cut.slice(nl + 1) : cut;
 }
 
+/**
+ * `texts` joined in their order, at most `max` characters together: where they are more, the longest
+ * give way first, each keeping its newest lines, so a short one is never cut away for a long one.
+ */
+export function joinTails(texts: readonly string[], max: number): string {
+  const list = texts.filter(Boolean);
+  // (a line break between each two is part of the count)
+  let room = Math.max(0, max - Math.max(0, list.length - 1)), left = list.length, most = Infinity;
+  for (const n of list.map((t) => t.length).sort((a, b) => a - b)) {
+    if (n * left > room) { most = Math.floor(room / left); break; }
+    room -= n; left--;
+  }
+  return list.map((t) => tail(t, most)).filter(Boolean).join('\n');
+}
+
 interface Marker { session: string; started: number; beat: number; version: string }
 
 function parseMarker(text: string | null): Marker | null {
@@ -264,7 +279,7 @@ export class Diagnostics {
       const b = await getChecked(store, LOG);
       this.earlier = tail(b ? new TextDecoder().decode(b) : '', MAX_LOG_CHARS);
     } catch { this.earlier = ''; this.unread = true; }
-    const beside = await this.sideLogs();
+    const { texts, gone: beside } = await this.sideLogs();
     this.loaded = true;
     let found: UnexpectedClose | null = null;
     // what the Rust side wrote when it panicked
@@ -297,13 +312,16 @@ export class Diagnostics {
         }
       } catch { /* none */ }
     }
+    let last = '';
     if (panics.length) {
       found ??= { started: panics[0].time, beat: panics[panics.length - 1].time, version: '', panics: [] };
       found.panics = panics.map((p) => p.text);
-      this.earlier += `\n${panics.map((p) => `${stamp(p.time)} ERROR (desktop app) ${p.text}`).join('\n')}`;
+      last += `\n${panics.map((p) => `${stamp(p.time)} ERROR (desktop app) ${p.text}`).join('\n')}`;
     }
-    if (found) this.earlier += `\n=== ${stamp(found.beat)}: last heard from before it stopped without closing ===`;
-    this.earlier = tail(this.earlier.replace(/^\n+/, ''), MAX_LOG_CHARS);
+    if (found) last += `\n=== ${stamp(found.beat)}: last heard from before it stopped without closing ===`;
+    // (room is left for what this start adds, so it doesn't push out a log that has just joined)
+    if (texts.length) this.earlier = joinTails(texts, Math.max(0, MAX_LOG_CHARS - last.length));
+    this.earlier = tail(`${this.earlier}${last}`.replace(/^\n+/, ''), MAX_LOG_CHARS);
     if (this.opts.markers) {
       await this.writeMarker();
       this.beatTimer = setInterval(() => void this.writeMarker(), BEAT_MS);
@@ -315,11 +333,11 @@ export class Diagnostics {
 
   /**
    * The logs earlier sessions kept beside the main one while it couldn't be read. Once it can be,
-   * their text joins it, in the order they were last written (so the newest entries are the last ones
-   * cut to size), and these files are to be taken away (their keys, given back) when it is saved. Of
-   * those that can't be read, or all of them while the main one can't be, only the newest are kept.
+   * their text joins it, in the order they were last written (`texts`, the main one's among them, for
+   * joinTails; none when nothing joins), and these files are to be taken away (`gone`, their keys)
+   * when it is saved. Of those that can't be read, or all of them while the main one can't be, only the newest are kept.
    */
-  private async sideLogs(): Promise<string[]> {
+  private async sideLogs(): Promise<{ texts: string[]; gone: string[] }> {
     const store = this.opts.store;
     try {
       const all = (await store.list(FOLDER)).filter((e) => !e.folder);
@@ -328,7 +346,7 @@ export class Diagnostics {
       const logs = all.filter((e) => /^log-.+\.txt$/.test(e.name) && (this.opts.oneCopy || this.now() - e.modified >= SIDE_LOG_IDLE_MS)).sort((a, b) => a.modified - b.modified);
       const past = (list: typeof logs, most: number) => list.slice(0, Math.max(0, list.length - most)).map(key);
       // (this session's own is one of them)
-      if (this.unread) return past(logs, MAX_SIDE_LOGS - 1);
+      if (this.unread) return { texts: [], gone: past(logs, MAX_SIDE_LOGS - 1) };
       const texts = [{ modified: all.find((e) => key(e) === LOG)?.modified ?? 0, text: this.earlier.trimEnd() }];
       const joined: string[] = [], unreadable: typeof logs = [];
       for (const e of logs) {
@@ -337,9 +355,11 @@ export class Diagnostics {
         texts.push({ modified: e.modified, text: b ? new TextDecoder().decode(b).trim() : '' });
         joined.push(key(e));
       }
-      if (joined.length) this.earlier = tail(texts.sort((a, b) => a.modified - b.modified).map((t) => t.text).filter(Boolean).join('\n'), MAX_LOG_CHARS);
-      return [...joined, ...past(unreadable, MAX_SIDE_LOGS)];
-    } catch { return []; }
+      return {
+        texts: joined.length ? texts.sort((a, b) => a.modified - b.modified).map((t) => t.text) : [],
+        gone: [...joined, ...past(unreadable, MAX_SIDE_LOGS)],
+      };
+    } catch { return { texts: [], gone: [] }; }
   }
 
   /** The app is closing normally: save the log and take away the marker. */
