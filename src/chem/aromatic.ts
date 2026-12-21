@@ -159,9 +159,10 @@ export function ellipseArc(center: Vec, e: { m: [number, number, number, number]
  * Is this ring aromatic as drawn? Every atom round it has a double bond within a ring (its own,
  * or a ring fused to it, as in naphthalene), except that a five-membered ring may have one N, O,
  * S or negatively charged atom without (pyrrole, furan, cyclopentadienide) and a seven-membered
- * ring one positive carbon (tropylium). A double bond out of the ring (a quinone's C=O) doesn't count.
+ * ring one positive carbon (tropylium). A double bond out of the ring (a quinone's C=O) doesn't count,
+ * nor a 1½ bond that can only be single (`single`: aromaticAsSingle), as every file is written with it.
  */
-function kekuleAromatic(doc: Doc, ring: number[]): boolean {
+function kekuleAromatic(doc: Doc, ring: number[], single: ReadonlySet<number>): boolean {
   const n = ring.length;
   if (n < 5 || n > 7) return false;
   const bs = ringBonds(doc, ring).map((id) => doc.bonds.get(id)!);
@@ -169,7 +170,7 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   if (bs.length !== n || bs.some((b) => outsideValence(b) || (b.order !== 1 && b.order !== 2 && b.order !== 1.5))) return false;
   const ringDouble = (id: number) => [...(doc.adj.get(id) ?? [])].some((bid) => {
     const b = doc.bonds.get(bid)!;
-    return (b.order === 2 || b.order === 1.5) && !outsideValence(b) && doc.ringThroughBond(bid, undefined, (e) => !outsideValence(e)) !== null;
+    return (b.order === 2 || (b.order === 1.5 && !single.has(bid))) && !outsideValence(b) && doc.ringThroughBond(bid, undefined, (e) => !outsideValence(e)) !== null;
   });
   const free = ring.filter((id) => !ringDouble(id));
   if (n === 6) return free.length === 0;
@@ -197,7 +198,12 @@ export function ringsAmong(doc: Doc, bonds: Iterable<number>, maxSize = 8, accep
 
 /** Draw the aromatic rings among these bonds (all, when empty) with circles. Returns how many. */
 export function circleRings(doc: Doc, bonds: Iterable<number>): number {
-  const rings = ringsAmong(doc, bonds, 8, (b) => !outsideValence(b)).filter((r) => !isCircleRing(doc, r) && kekuleAromatic(doc, r));
+  const near = ringsAmong(doc, bonds, 8, (b) => !outsideValence(b)).filter((r) => !isCircleRing(doc, r));
+  // (a 1½ bond in no aromatic ring is a single bond to every reader of the drawing, so a ring an old
+  // file draws with every other bond 1½ is cyclohexane: a circle would make it benzene)
+  const drawn15 = new Set(near.flat().flatMap((id) => (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
+  const single = drawn15.size ? aromaticAsSingle(doc, drawn15) : drawn15;
+  const rings = near.filter((r) => kekuleAromatic(doc, r, single));
   // an NH (pyrrole, indole) keeps its H as a written label, which aromatic bonds alone can't show
   const nh = new Set<number>();
   for (const r of rings) {
