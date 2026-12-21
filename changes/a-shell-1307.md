@@ -7,7 +7,7 @@ Fixed: Library: Sync with Zotero brings the same changes again next time when th
 Fixed: Library: a Library Location that couldn't be changed, or couldn't be kept for the next start, is no longer taken as done: the choice is kept only after the library has moved, and a choice that can't be kept is said.
 Fixed: Desktop app: when an update fails after a damaged list of tabs was set aside, the next start says where the list is, also if the note about it couldn't be written at the time.
 Fixed: Customize the Ribbon: the ▾ on a copy of a button in a group of your own opens its options instead of running the command.
-Fixed: Customize the Ribbon: the menus of Smart Scheme, Shape Fill, Section, Zotero, Preflight and Check Accessibility open under the button's copy in a group of your own when it was the one pressed.
+Fixed: Customize the Ribbon: the menus of Smart Scheme, Shape Fill, Section, Zotero, Check Figure for Journal and Check Accessibility open under the button's copy in a group of your own when it was the one pressed.
 Fixed: Spreadsheet: menus such as Insert Cells and Delete Cells open under a button's copy in a group of your own when the ribbon's own button is on a tab that isn't showing.
 Fixed: Customize the Ribbon: copies of the Align and Distribute buttons show the layout preview on hover, and right-clicking a copy offers to add its command to the Quick Access Toolbar.
 Fixed: Customize the Ribbon: the tip of a copied Align or Distribute button changes with the selection, as the button's own does.
