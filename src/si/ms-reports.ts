@@ -879,8 +879,12 @@ export function readNetcdf(content: Uint8Array): ReportData {
 
 // ---------------------------------------------------------------- text reports
 
-// (nor after a comma or colon, but one right after a word: "Found m/z,137.0599", "Found m/z:137.0599")
-const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index === 0 || (/[,:]/.test(s[m.index - 1]) ? /[A-Za-z)\]"]/.test(s[m.index - 2] ?? '') : !/[\w./+-]/.test(s[m.index - 1])));
+// (nor after a comma or colon, but one right after a mass's name: "Found m/z,137.0599", "Found [M+H]+:137.0599"; not after
+// another setting's or sample's, "Capillary Temperature:275.000")
+const MASS_WORD = /m\/z|\bmass\b|\bfound\b|\bcalc|\bmeas|\bobs|\btheor|\bexpected\b|\bM\s?[+−-]/i;
+const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index === 0 || (/[,:]/.test(s[m.index - 1])
+  ? /[A-Za-z)\]"+⁺-]\d{0,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)) && MASS_WORD.test(s.slice(Math.max(0, m.index - 60), m.index))
+  : !/[\w./+-]/.test(s[m.index - 1])));
 const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|\.)?|theo\.?|expected|exact\s+mass|required|requires|target)(?![A-Za-z])`;
 const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|detected|accurate\s+mass)(?![A-Za-z])`;
 // (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
@@ -1085,8 +1089,8 @@ function splitCells(line: string, d: string): string[] {
         break;
       }
       // (only a quote that closes at the cell's end makes it a quoted cell: 5" is inches)
-      const after = line.slice(k + 1).search(/\S/);
-      const next = k < line.length ? (d === '\t' ? k + 1 : after < 0 ? line.length : k + 1 + after) : -1;
+      const after = line.slice(k + 1).search(/[^ ]/);
+      const next = k < line.length ? (after < 0 ? line.length : k + 1 + after) : -1;
       if (next >= 0 && (next >= line.length || line[next] === d)) end = next;
     }
     if (end < 0) { const at = line.indexOf(d, i); end = at < 0 ? line.length : at; cell = line.slice(i, end); }
@@ -1214,8 +1218,13 @@ export function readTableText(text: string): ReportData {
     }
   }
   const asText = parseReportText(text, 'text report');
-  // (a list of "name,value" lines, no table: its cells set apart, as readXlsx reads a sheet)
-  if (delimited && !asText.mz.length && !asText.calculated.length) return parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'text report');
+  // (a list of "name,value" lines, no table: the cells of those that name a mass set apart, as readXlsx reads a sheet, and
+  // a decimal comma read as one)
+  if (delimited && !asText.mz.length) {
+    const named = rows.filter((r) => MASS_WORD.test(r[0]));
+    const list = parseReportText(named.map((r) => r.map((c) => (comma && cellNumber(c, comma) !== null ? c.replace(',', '.') : c)).join('  ')).join('\n'), 'text report');
+    if (list.mz.length || (list.calculated.length && !asText.calculated.length)) return list;
+  }
   return asText;
 }
 

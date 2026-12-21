@@ -1,6 +1,6 @@
 Fixed: Manuscript Check reads an ee column headed "% ee". It was skipped, so its values were never checked.
 Fixed: Manuscript Check compares the reaction conditions in sentences with an "oven-dried" vial, or that cool the mixture before a reagent is added. They were taken for the work-up and skipped.
-Fixed: Manuscript Check reads both halves of a table set in two halves side by side. Only the right half was checked in a Word file.
+Fixed: Manuscript Check reads both halves of a table set in two halves side by side. In a Word file only the right half was checked, in a PDF only the left.
 Fixed: Manuscript Check still says that a file could not be opened after the project is closed and opened again.
 Fixed: Manuscript Check no longer takes a purity, such as "3a was 98% pure", for the yield.
 Fixed: Manuscript Check keeps the label of compound 1 when its line has a ratio such as 10:1.

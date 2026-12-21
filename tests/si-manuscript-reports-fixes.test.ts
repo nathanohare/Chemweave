@@ -40,19 +40,33 @@ describe('Manuscript Check: tables', () => {
     expect(columnBlocks(['Entry', 'Product', 'Yield (%)', 'Yield (%)'])).toEqual([[0, 1, 2, 3]]);
     expect(columnBlocks(['Entry', 'Yield', 'Entry', 'ee'])).toEqual([[0, 1, 2, 3]]);
     expect(columnBlocks(['', '', ''])).toEqual([[0, 1, 2]]);
+    expect(columnBlocks(['Aryl', 'Amine', 'Product', 'Yield (%)'])).toEqual([[0, 1, 2, 3]]);
+  });
+  it('halves with a footnote letter, a column fewer or a column before them are still halves', () => {
+    const E = ['Entry', 'Product', 'Yield (%)'];
+    expect(columnBlocks(['Entry', 'Product', 'Yield (%)a', 'Entry', 'Product', 'Yield (%)b'])).toEqual([[0, 1, 2], [3, 4, 5]]);
+    expect(columnBlocks([...E, 'ee (%)', ...E])).toEqual([[0, 1, 2, 3], [4, 5, 6]]);
+    expect(columnBlocks(['Cmpd', ...E, ...E])).toEqual([[0, 1, 2, 3], [4, 5, 6]]);
   });
 });
 
 describe('Manuscript Check: text', () => {
   it('a reaction in dried glassware, or cooled before a reagent is added, is no work-up', () => {
-    const reaction = ['To an oven-dried vial was added the ketone, catalyst (10 mol %) and toluene.', 'A flame-dried 25 mL flask was charged with the ketone (1.0 equiv).', 'The solution was cooled to −78 °C and n-BuLi (1.5 equiv) was added.'];
+    const reaction = ['To an oven-dried vial was added the ketone, catalyst (10 mol %) and toluene.', 'A flame-dried 25 mL flask was charged with the ketone (1.0 equiv).', 'The solution was cooled to −78 °C and n-BuLi (1.5 equiv) was added.',
+      'The flask was dried in an oven and charged with ketone (1.0 equiv).', 'A dried 50 mL three-necked flask was charged with ketone (1.0 equiv).', 'Dried THF (2 mL) was added and the mixture stirred at 60 °C for 3 h.',
+      'To an ice-cooled solution of the amine in CH2Cl2 was added acetyl chloride dropwise.', 'The solution was cooled in an ice bath and benzoyl chloride was added dropwise.',
+      'The solution was cooled to −78 °C (dry ice/acetone) and n-BuLi (2.5 M in hexanes, 0.44 mL) was added.', 'The solution was cooled to 0 °C and HCl in dioxane (4 M, 2 mL) was added.'];
     for (const s of reaction) expect(reactionPart(s), s).not.toBe('');
-    for (const s of ['The organic layer was dried over MgSO4.', 'The mixture was cooled to room temperature.', 'The mixture was cooled to 0 °C and water (10 mL) was added.', 'The flask was dried and the residue was washed with brine.']) expect(reactionPart(s), s).toBe('');
+    for (const s of ['The organic layer was dried over MgSO4.', 'The mixture was cooled to room temperature.', 'The mixture was cooled to 0 °C and water (10 mL) was added.', 'The flask was dried and the residue was washed with brine.',
+      'The mixture was cooled to room temperature and CH2Cl2 (10 mL) was added.', 'After cooling to rt, MeOH (5 mL) was added.', 'The mixture was cooled to 0 °C and treated with NaOH (1 M, 5 mL).',
+      'After cooling to room temperature, trimethoxybenzene (0.1 mmol) was added as internal standard.', 'The product was vacuum-dried at 60 °C for 24 h.', 'The crystals were oven-dried at 60 °C for 12 h.']) expect(reactionPart(s), s).toBe('');
   });
 
   it('a purity is not noted as the yield', () => {
     expect(sentenceRecords('Compound 3a was 98% pure.')).toEqual([]);
     expect(sentenceRecords('Compound 3a was obtained in 98% yield.')[0]).toMatchObject({ ids: ['3a'], yield: '98' });
+    for (const t of ['The yield of 3a was 85%.', 'Compound 3a was obtained in 85% overall yield.']) expect(sentenceRecords(t)[0], t).toMatchObject({ ids: ['3a'], yield: '85' });
+    expect(sentenceRecords('Compound 3a had 98% HPLC purity.')).toEqual([]);
   });
 
   it('a label that is also a number of its ratio is kept', () => {
@@ -60,6 +74,8 @@ describe('Manuscript Check: text', () => {
     expect(annotateText('5, 72%, 5:1 dr').ids).toEqual(['5']);
     // (a number only in the values is no label)
     expect(annotateText('85%, 95:5 er').ids).toEqual([]);
+    expect(annotateText('92%, 95:5 er (5 examples)').ids).toEqual([]);
+    expect(annotateText('3a, 92%, 20:1 dr, 1 equiv').ids).toEqual(['3a']);
   });
 });
 
@@ -71,6 +87,9 @@ describe('Manuscript Check: files', () => {
     expect(cdx.error).toBe('');
     expect(cdx.records.map((r) => [r.ids, r.yield, r.smiles])).toEqual(cdxml.records.map((r) => [r.ids, r.yield, r.smiles]));
     expect(cdx.records).toHaveLength(1);
+    // (each kind with the other's extension)
+    expect((await readFile('text.cdx', utf8(CDXML), { smiles })).records).toHaveLength(1);
+    expect((await readFile('binary.cdxml', cdxmlToCdx(CDXML), { smiles })).records).toHaveLength(1);
     expect((await readFile('bad.cdx', utf8('not a drawing'))).error).toContain('could not be read');
   });
 
@@ -94,10 +113,19 @@ describe('Manuscript Check: files', () => {
 
 describe('Mass spectrometry reports', () => {
   it('reads a CSV of name,value lines, and a value right after a colon', () => {
-    expect(readTableText('Compound,1a\nFormula,C8H8O3\nFound m/z,137.0599\n').mz).toEqual([137.0599]);
+    // (no source needed: made-up readings that only have to be read as they stand)
+    expect(readTableText('Compound,1a\nFormula,C8H8O2\nFound m/z,137.0599\n').mz).toEqual([137.0599]);
     expect(readTableText('Compound: 1a\nFound m/z:137.0599\n').mz).toEqual([137.0599]);
+    const both = readTableText('Compound,1a\nCalculated m/z,137.0597\nFound [M+H]+,137.0599\n');
+    expect([both.calculated, both.mz]).toEqual([[137.0597], [137.0599]]);
+    // (no source needed: a decimal comma, and numbers that are no masses)
+    expect(readTableText('Compound;1a\nFound m/z;137,0599\nFormula;C8H8O2\n').mz).toEqual([137.0599]);
+    expect(readTableText('Capillary Temperature:275.000\nFound m/z:137.0599\n').mz).toEqual([137.0599]);
+    expect(readTableText('Sample,Area\nfoo,245.3456\nbar,300.1234\n').mz).toEqual([]);
   });
   it('a quoted cell with a comma is one cell', () => {
+    // (no source needed: made-up readings that only have to be read as they stand)
+    expect(splitRows('a\tb\tc\nx\t"p\tq" \t1\ny\tr\t2\n')[0][1]).toEqual(['x', 'p\tq', '1']);
     const csv = 'Compound,Found m/z,Intensity\n"benzoic acid, methyl ester",137.0597,1200\n"5"" tube",138.1000,900\n5" tube,139.1000,800\n';
     expect(splitRows(csv)[0].map((r) => r[0])).toEqual(['Compound', 'benzoic acid, methyl ester', '5" tube', '5" tube']);
     expect(readTableText(csv).mz).toEqual([137.0597, 138.1, 139.1]);

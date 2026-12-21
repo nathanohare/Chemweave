@@ -209,7 +209,7 @@ const RESTORE: Record<string, Restore> = {
       const now = p.schemes.find((x) => x.id === k.id);
       if (now && editorData(now).steps.length) { syncChildren(now); await p.saveScheme(now); }
     }
-    return `Restored compound “${e.name}” to “${s.name}”.${pageGone ? ' Its scheme page is gone, so it is at the end of the section.' : ''}`;
+    return `Restored compound “${e.name}” to “${s.name}”.${pageGone ? ` Its scheme page is ${p.schemes.some((x) => x.id === str(e.info.scheme_id)) ? 'in another section now' : 'gone'}, so it is at the end of the section.` : ''}`;
   },
 
   async scheme(p, e, folder, item) {

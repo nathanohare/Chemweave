@@ -44,7 +44,7 @@ const PATTERNS: [string, string, true?][] = [
   ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)\s*[=:]?\s*(?<v>${RATIO})`],
   ['conversion', String.raw`(?<v>${NUM})\s*%\s*conv(?:ersion|\.)?`],
   ['conversion', String.raw`\bconv(?:ersion|\.)?\s*(?:\(%\))?\s*[=:]?\s*(?<v>${NUM})\s*%`],
-  ['yield_nmr', String.raw`(?<v>${NUM})\s*%\s*(?:\(\s*)?(?:NMR|1H NMR|GC|HPLC)\s*(?:yield)?\)?`],
+  ['yield_nmr', String.raw`(?<v>${NUM})\s*%\s*(?:\(\s*)?(?:NMR|1H NMR|GC|HPLC)\b(?!\s*purity)\s*(?:yield)?\)?`],
   ['yield', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:isolated\s+)?yield`],
   ['yield', String.raw`\byield\s*(?:[=:]|of)?\s*(?<v>${NUM})\s*%`],
   ['loading', String.raw`(?<v>\d+(?:\.\d+)?)\s*mol\s*%`],
@@ -214,10 +214,9 @@ export function annotateText(text: string): Rec {
   let ids = findIds(idText);
   // drop tokens that are really numbers inside values ("95" of "95:5 er")
   const valueNums = new Set(Object.entries(vals).filter(([k]) => k !== 'yield_assumed').map(([, v]) => pyStr(v)).join(' ').match(/\d+(?:\.\d+)?/g) ?? []);
-  // (unless it is also written outside them: the label 1 of "1, 85%, 10:1 dr")
-  let beside = '', from = 0;
-  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) { if (a >= from) beside += t.slice(from, a) + ' '; from = Math.max(from, b); }
-  const own = new Set(findIds(beside + t.slice(from)));
+  // (unless it stands before them all: the label 1 of "1, 85%, 10:1 dr", not the count of "92%, 10:1 dr, 1 equiv")
+  const lead = t.slice(0, Math.min(t.length, ...spans.map(([a]) => a)));
+  const own = new Set(/^\s*\d+\s*(?:equiv|eq\b|steps?\b|examples?\b|h\b)/i.test(lead) ? [] : findIds(lead));
   ids = ids.filter((i) => !valueNums.has(i) || own.has(i));
   if (words(clean).length > 8) ids = ids.filter((i) => !/^\d+$/.test(i)); // running text: bare numbers are rarely labels
   const rec: Rec = { text, ids: rankIds(ids), ...vals };
@@ -386,17 +385,19 @@ function rowsByY(lines: Line[], tol = 3.0): Row[] {
 
 /**
  * The columns of each of a table's halves set side by side ("Entry, Product, Yield, Entry, Product, Yield"), as their
- * numbers; all of them as one when the titles don't repeat so.
+ * numbers; all of them as one when it has no halves. A half starts at each repeat of the entry's or the product's column;
+ * a half can lack a column that the other has.
  */
 export function columnBlocks(titles: readonly string[]): number[][] {
-  const plain = titles.map((t) => splitFootnotes(normalize(t))[0].replace(/\s+/g, ' ').trim().toLowerCase());
-  const all = plain.map((_, k) => k);
-  const first = plain.findIndex(Boolean);
-  const starts = first < 0 ? [] : all.filter((k) => plain[k] === plain[first]);
-  if (starts.length < 2) return [all];
-  const blocks = starts.map((s, i) => all.slice(s, starts[i + 1] ?? all.length));
-  const names = blocks.map((b) => b.map((k) => plain[k]).filter(Boolean).join('\n'));
-  return names[0].includes('\n') && names.every((n) => n === names[0]) ? blocks : [all];
+  const fields = titles.map((t) => headerField(normalize(t)).replace(/\s+/g, ' ').trim().toLowerCase());
+  const all = fields.map((_, k) => k);
+  const first = all.find((k) => ['entry', 'product_id'].includes(fields[k]) && fields.indexOf(fields[k], k + 1) > 0);
+  if (first === undefined) return [all];
+  const starts = all.filter((k) => fields[k] === fields[first]);
+  const blocks = starts.map((s, i) => all.slice(i ? s : 0, starts[i + 1] ?? all.length));
+  const sets = blocks.map((b, i) => new Set(b.filter((k) => k >= starts[i] && fields[k]).map((k) => fields[k])));
+  const within = (a: Set<string>, b: Set<string>): boolean => [...a].every((x) => b.has(x));
+  return sets.every((x) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].some((f) => x.has(f)) && (within(x, sets[0]) || within(sets[0], x))) ? blocks : [all];
 }
 
 export interface TableRow { cells: Record<string, string>; fields: Values; bbox: [number, number, number, number] }
@@ -844,7 +845,8 @@ export function sentenceRecords(text: string): Rec[] {
     if (ids.size !== 1) continue;
     const vals = parseValues(clean);
     // (a percentage not said to be the yield, "3a was 98% pure", is no explicit value)
-    if (vals.yield_assumed) { delete vals.yield; delete vals.yield_assumed; }
+    // (but one in a sentence about a yield is: "The yield of 3a was 85%", "in 85% overall yield")
+    if (vals.yield_assumed && (!/\byields?\b/i.test(clean) || /%\s*(?:pure|purity|conversion)\b/i.test(clean))) delete vals.yield;
     if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].some((k) => k in vals)) continue;
     const rec: Rec = { ids: [[...ids][0]], text: sentence.trim().slice(0, 300) };
     for (const [k, v] of Object.entries(vals)) if (['yield', 'yield_nmr', 'ee', 'er', 'dr', 'ee_from_er'].includes(k)) rec[k] = v;
@@ -981,17 +983,33 @@ export function reagents(text: string): Quantity[] {
 const WORKUP = /\b(?:quench(?:ed|ing)?|extract(?:ed|ion|ions)?|wash(?:ed|ing)?|dried|drying|concentrat(?:ed|ion)|evaporat(?:ed|ion)|purif(?:ied|ication|y)|chromatograph\w*|column|filter(?:ed|ing)?|filtration|dilut(?:ed|ion)|work-?up|poured|recrystalli[sz]\w*|separated|brine|TLC|Rf|eluent|eluting|silica)\b/i;
 
 const COOLED = /\bcool(?:ed|ing)?\b/i;
-// glassware dried before use ("an oven-dried vial", "a flask was flame-dried"), and dried solvents: no work-up
-const DRIED_BEFORE = /\b(?:oven|flame|furnace|heat[- ]gun|vacuum|pre|freshly|sieve)[- ]?dried\b|\bdried\s+(?:(?:round[- ]bottom(?:ed)?|Schlenk|reaction|pressure|glass|\d+(?:\.\d+)?[- ]?mL|2-neck(?:ed)?|two-neck(?:ed)?)\s+)*(?:flask|vial|tube|vessel|glassware|apparatus|Schlenk)\b/gi;
+const VESSEL = String.raw`(?:flasks?|vials?|tubes?|vessels?|glassware|apparatus|Schlenk|reactors?|autoclave)\b`;
+// glassware dried before use ("an oven-dried 25 mL vial", "a flask was dried in an oven and charged with"), and dried
+// solvents: no work-up; a product that is "vacuum-dried at 60 °C" is
+const DRIED_BEFORE = [
+  new RegExp(String.raw`\b(?:(?:oven|flame|furnace|heat[- ]gun|vacuum|pre)[- ]?|freshly )?dried (?!(?:over|with|in|under|and|by|at|for|to|on) )(?:(?!and )[^\s,.;]+ ){0,5}?${VESSEL}`, 'gi'),
+  new RegExp(String.raw`\b${VESSEL} (?:was|were) (?:(?:oven|flame|furnace|vacuum|pre)[- ]?)?dried\b(?=[^.;]{0,120}\b(?:charged|added|cooled|evacuated|purged|equipped|filled)\b)`, 'gi'),
+  /\bdried (?:THF|DCM|CH2Cl2|dichloromethane|toluene|DMF|DMSO|MeCN|acetonitrile|Et2O|diethyl ether|dioxane|MeOH|EtOH|solvents?)\b/gi,
+];
 const ADDS = /\b(?:add(?:ed|ition)|charged|treated)\b/i;
 const DOSE = /\b(?:equiv\.?|mol\s*%|mmol)/i;
-const AQUEOUS = /\b(?:water|H2O|aq\.?|aqueous|sat\.?|saturated|brine|ice|NH4Cl|NaHCO3|Na2S2O3|HCl|EtOAc|ethyl\s+acetate|hexanes?|Et2O|diethyl\s+ether)\b/i;
+const AQUEOUS = /\b(?:water|H2O|aq\.?|aqueous|sat\.?|saturated|brine|ice|NH4Cl|NaHCO3|Na2S2O3|NaHSO4|Rochelle|NaOH|KOH|LiOH|HCl|EtOAc|ethyl acetate|hexanes?|Et2O|(?:diethyl )?ether|internal standard)\b/i;
+// what only cools the mixture, or holds the reagent added: "in an ice bath", "(dry ice/acetone)", "2.5 M in hexanes", "HCl in dioxane"
+const NOT_ADDED = /\b(?:dry[- ])?ice(?:[-/ ](?:water|acetone|salt|NaCl))?(?:[- ]water)?[- ](?:bath|cooled|cold)\b|\bdry[- ]ice\b|\bHCl in (?:1,4-)?(?:dioxane|Et2O|ether|MeOH)\b|\bin (?:hexanes?|Et2O|(?:diethyl )?ether)\b/gi;
+const ICE = /\bice\b|\bcooled (?:solution|mixture|suspension|flask|slurry)\b/i;
 
-/** Whether a sentence is about the work-up. One that cools the mixture and then adds a reagent ("cooled to −78 °C and n-BuLi (1.5 equiv) was added") is the reaction. */
+/** Whether a sentence names a temperature below about 15 °C, or a cooling bath. */
+const isCold = (s: string): boolean => ICE.test(s) || [...s.matchAll(/([-−–]?)\s?(\d{1,3})\s?°/g)].some((m) => !!m[1] || Number(m[2]) < 15);
+
+/**
+ * Whether a sentence is about the work-up. One that cools the mixture and then adds a reagent is the reaction: with its
+ * amount ("n-BuLi (1.5 equiv) was added"), or in the cold with nothing that ends a reaction.
+ */
 function isWorkup(sentence: string): boolean {
-  const s = sentence.replace(DRIED_BEFORE, ' ');
+  const s = DRIED_BEFORE.reduce((t, re) => t.replace(re, ' '), oneSpace(sentence));
   if (WORKUP.test(s)) return true;
-  return COOLED.test(s) && !(ADDS.test(s) && (DOSE.test(s) || !AQUEOUS.test(s)));
+  if (!COOLED.test(s)) return false;
+  return !(ADDS.test(s) && (DOSE.test(s) ? !/\binternal standard\b/i.test(s) : isCold(s) && !AQUEOUS.test(s.replace(NOT_ADDED, ' '))));
 }
 
 /** The sentences of a procedure that describe the reaction itself, without the work-up. */

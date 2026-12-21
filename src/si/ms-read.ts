@@ -78,8 +78,9 @@ export async function readFile(name: string, bytes: Uint8Array | null, opts: Rea
     try {
       if (ext === '.pdf') return await readPdf(name, bytes, opts.progress ?? null);
       if (ext === '.docx') return readDocx(name, bytes, opts.progress ?? null);
-      if (ext === '.cdx') {
-        const { cdxToCdxml } = await import('../io/cdx');
+      // (by what the file holds: either kind can have the other's extension)
+      const { cdxToCdxml, isCdx } = await import('../io/cdx');
+      if (isCdx(bytes) || (ext === '.cdx' && !/^\s*</.test(new TextDecoder().decode(bytes.subarray(0, 64))))) {
         return await readCdxml(name, new TextEncoder().encode(cdxToCdxml(bytes)), opts.smiles);
       }
       return await readCdxml(name, bytes, opts.smiles);
@@ -307,7 +308,7 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
       src.figure_text = false;
     } else if (figureLabels === 0) {
       src.figure_text = false;
-      src.notes.push(`“${name}”: no compound labels with yields were found in the figures. Their text is probably outlined or part of a picture, so only the body text and tables could be checked. Add the ChemDraw files (.cdxml) of the schemes to check them.`);
+      src.notes.push(`“${name}”: no compound labels with yields were found in the figures. Their text is probably outlined or part of a picture, so only the body text and tables could be checked. Add the ChemDraw files (.cdxml or .cdx) of the schemes to check them.`);
     }
     return src;
   } finally {
@@ -617,7 +618,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
   src.tokens = [...tokens].sort();
   if (figures && !emfWithLabels) {
     src.figure_text = false;
-    src.notes.push(`“${name}”: no compound labels with yields were found in its figures ${emfFigures ? '(pasted figures whose text could not be read)' : '(they are pictures, whose text can\'t be read)'}, so only the text and tables could be checked. Add the ChemDraw files (.cdxml) of the schemes to check them.`);
+    src.notes.push(`“${name}”: no compound labels with yields were found in its figures ${emfFigures ? '(pasted figures whose text could not be read)' : '(they are pictures, whose text can\'t be read)'}, so only the text and tables could be checked. Add the ChemDraw files (.cdxml or .cdx) of the schemes to check them.`);
   }
   return src;
 }
