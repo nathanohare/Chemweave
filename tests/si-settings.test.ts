@@ -1,7 +1,7 @@
 // Project Settings kept as SI Assistant keeps them, with Chemweave's own choices beside them:
 // heading formats, the page header and footer, and the drawing style.
 import { describe, expect, it } from 'vitest';
-import { headingFormat, headingNumber, presetOf, storeHeadingFormat, headingExample } from '../src/si/heading-format';
+import { countText, headingFormat, headingNumber, presetOf, storeHeadingFormat, headingExample } from '../src/si/heading-format';
 import { headerFooter, pageLookOn, pageOf, pageSettings, storeHyphenation, storePageSettings, storeWatermark } from '../src/si/page-setup';
 import { defaultPage, defaultWatermark, type DocText } from '../src/document/document';
 import { siDefaultStyle, siDrawingStyle, storeSiDrawingStyle } from '../src/si/drawing-style';
@@ -14,6 +14,15 @@ describe('heading formats', () => {
     expect(headingNumber(headingFormat({ journal_style: 'Wiley' })!, [1, 2])).toBe('1.2. ');
     expect(headingNumber(headingFormat({ journal_style: 'RSC' })!, [1, 2])).toBe('1.2 ');
     expect(headingFormat({ journal_style: 'Wiley' })!.text).toBe(false);
+  });
+
+  it('writes a count past what Roman numerals reach in digits, and none for one that is not a number', () => {
+    // (Roman numerals stop at 3,999, MMMCMXCIX)
+    expect(countText(3999, 'I')).toBe('MMMCMXCIX');
+    expect(countText(1e7, 'i')).toBe('10000000');
+    expect(countText(Infinity, 'A')).toBe('');
+    for (const style of ['1', 'I', 'a'] as const) expect(countText(NaN, style)).toBe('');
+    expect(countText(28, 'a')).toBe('ab');
   });
 
   it('keeps SI Assistant’s own choices as it does, and Chemweave’s in its own key', () => {

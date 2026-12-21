@@ -903,9 +903,10 @@ function swapRefs(doc: Doc, frameId: number, fromSet: ReadonlySet<string>, to: s
       const sw = (xs: string[]) => { let put = false; return xs.flatMap((x) => (!outside.has(x) ? [x] : put ? [] : ((put = true), to))); };
       const parts = ['above', 'below', 'inside', 'plusses'] as const;
       if (![...st.reactants, ...st.products, ...parts.flatMap((p) => st[p] ?? [])].some((x) => outside.has(x))) continue;
-      // (its conditions text that went is only left out)
+      // (its conditions above, below or inside the arrow too, as a step in the frame has them; only a
+      // plus mark that went is left out, as nothing takes its place)
       const next = { ...st, reactants: sw(st.reactants), products: sw(st.products) };
-      for (const p of parts) if (st[p]) next[p] = st[p]!.filter((x) => !outside.has(x));
+      for (const p of parts) if (st[p]) next[p] = p === 'plusses' ? st[p]!.filter((x) => !outside.has(x)) : sw(st[p]!);
       doc.updateArrow(r.id, { step: next });
     }
   }
@@ -938,6 +939,18 @@ function refUsedElsewhere(doc: Doc, ref: string, except: ReadonlySet<number>): b
   }
   return false;
 }
+
+/** Whether a step of frame `f` other than those in `except` names any of `refs` (what such a step names is part of the scheme). */
+function refsUsedInFrame(doc: Doc, f: { arrows: number[] }, refs: readonly string[], except: ReadonlySet<number>): boolean {
+  for (const id of f.arrows) {
+    const s = except.has(id) ? undefined : doc.arrows.get(id)?.step;
+    if (s && [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? []), ...(s.plusses ?? [])].some((r) => refs.includes(r))) return true;
+  }
+  return false;
+}
+
+/** The refs a step can name a structure item by: its first atom's, and each of its atoms'. */
+const itemRefs = (it: { ref: string; atoms: number[] }): string[] => [it.ref, ...it.atoms.map((a) => 'a' + a)];
 
 function swapRef(doc: Doc, frameId: number, from: string, to: string[]): void {
   swapRefs(doc, frameId, new Set([from]), to);
@@ -1152,7 +1165,9 @@ export function stepToHolder(doc: Doc, m: Measure, frameId: number, k: number, p
     step[part] = (step[part] ?? []).map((r) => (r === 'c' + c.id ? 's' + sh.id : r));
   } else step[part] = [...(step[part] ?? []), 's' + sh.id];
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
-  doc.updateShape(frameId, { frame: { ...f, captions: f.captions.filter((x) => shared || x !== c?.id), shapes: [...f.shapes, sh.id] } });
+  // (kept only for a step outside the scheme, it leaves the frame, so arranging doesn't take it as a species of the scheme)
+  const inFrame = shared && refsUsedInFrame(doc, f, ['c' + c.id], new Set([l.arrow.id]));
+  doc.updateShape(frameId, { frame: { ...f, captions: f.captions.filter((x) => inFrame || x !== c?.id), shapes: [...f.shapes, sh.id] } });
   arrangeSmart(doc, m, frameId);
   return sh.id;
 }
@@ -1177,20 +1192,35 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
     step[part] = (step[part] ?? []).flatMap((r) => (r === 's' + sh.id ? (cap !== null ? ['c' + cap] : []) : [r]));
     doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
     doc.updateShape(frameId, { frame: { ...f, shapes: f.shapes.filter((x) => x !== sh.id), captions: cap !== null ? [...f.captions, cap] : f.captions } });
+    // (another step, in the frame or outside it, that named the same box names its text now, or nothing)
+    swapRefs(doc, frameId, new Set(['s' + sh.id]), cap !== null ? ['c' + cap] : [], new Set(['s' + sh.id]));
     arrangeSmart(doc, m, frameId);
     return true;
   }
   if (stepPartKind(doc, l, part) !== 'structure') return false;
   const mem = frameMembers(doc, f);
   const structItems = l[part].filter((it) => it.atoms.length > 0);
-  const oldRefs = new Set(structItems.map((it) => it.ref));
-  const goneAtoms = new Set<number>();
-  for (const it of structItems) if (it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) goneAtoms.add(a);
+  // (by any of its atoms: a step can name a structure by an atom that isn't its first)
+  const oldRefs = new Set(structItems.flatMap(itemRefs));
+  const goneAtoms = new Set<number>(), leaving = new Set<number>();
+  // (a structure another step still names, by any of its atoms, stays for that step: only this step's
+  // reference to it goes; kept only for a step outside the scheme, it leaves the frame, so arranging
+  // doesn't take it as a species of the scheme and draw a step to it)
+  const except = new Set([l.arrow.id]);
+  const named = (it: (typeof structItems)[number]) => itemRefs(it).some((r) => refUsedElsewhere(doc, r, except));
+  for (const it of structItems) {
+    if (!it.atoms.every((a) => mem.atoms.has(a))) continue;
+    if (!named(it)) for (const a of it.atoms) goneAtoms.add(a);
+    else if (!refsUsedInFrame(doc, f, itemRefs(it), except)) for (const a of it.atoms) leaving.add(a);
+  }
   for (const a of goneAtoms) doc.removeAtom(a);
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
   step[part] = (step[part] ?? []).filter((r) => !oldRefs.has(r));
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
-  doc.updateShape(frameId, { frame: { ...f, atoms: f.atoms.filter((a) => !goneAtoms.has(a) && doc.atoms.has(a)) } });
+  doc.updateShape(frameId, { frame: { ...f, atoms: f.atoms.filter((a) => !goneAtoms.has(a) && !leaving.has(a) && doc.atoms.has(a)) } });
+  // (another step that named the structure taken away, by any of its atoms, no longer names it)
+  const gone = goneRefs(goneAtoms, new Set(), new Set());
+  swapRefs(doc, frameId, gone, [], gone);
   arrangeSmart(doc, m, frameId);
   return true;
 }
@@ -1204,11 +1234,19 @@ export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: numbe
   if (!read || !l || !f || !firsts.length) return false;
   const keepAtoms = new Set(atoms);
   const mem = frameMembers(doc, f);
-  const oldRefs = new Set(l[part].map((it) => it.ref));
-  const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>();
+  // (a structure by any of its atoms: a step can name one by an atom that isn't its first)
+  const oldRefs = new Set(l[part].flatMap((it) => (it.atoms.length ? itemRefs(it) : [it.ref])));
+  const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>(), leavingCaps = new Set<number>();
+  const except = new Set([l.arrow.id]);
   for (const it of l[part]) {
     if (it.atoms.length && it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) if (!keepAtoms.has(a)) goneAtoms.add(a);
-    if (it.caption !== undefined && mem.captions.has(it.caption) && !captions.includes(it.caption)) goneCaps.add(it.caption);
+    // (a text another step still names stays, for that step, as stepToHolder keeps it: only this step's
+    // reference to it goes, and kept only for a step outside the scheme it leaves the frame; a box or
+    // structure taken away is the new structure in every step that named it)
+    if (it.caption !== undefined && mem.captions.has(it.caption) && !captions.includes(it.caption)) {
+      if (!refUsedElsewhere(doc, 'c' + it.caption, except)) goneCaps.add(it.caption);
+      else if (!refsUsedInFrame(doc, f, ['c' + it.caption], except)) leavingCaps.add(it.caption);
+    }
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
   for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
@@ -1219,11 +1257,15 @@ export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: numbe
   const newRefs = firsts.map((a) => 'a' + a);
   step[part] = [...(step[part] ?? []).filter((r) => !oldRefs.has(r)), ...newRefs];
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
+  // (another step, in the frame or outside it, that named a reagent box, text or structure taken away
+  // here names the new structure instead, as a species changed in its slot is renamed everywhere)
+  const gone = goneRefs(goneAtoms, goneCaps, goneShapes);
+  swapRefs(doc, frameId, gone, newRefs, gone);
   doc.updateShape(frameId, {
     frame: {
       ...f,
       atoms: [...f.atoms.filter((a) => !goneAtoms.has(a) && doc.atoms.has(a) && !firsts.includes(a)), ...firsts],
-      captions: [...f.captions.filter((c) => !goneCaps.has(c) && !captions.includes(c)), ...captions],
+      captions: [...f.captions.filter((c) => !goneCaps.has(c) && !leavingCaps.has(c) && !captions.includes(c)), ...captions],
       shapes: f.shapes.filter((s) => !goneShapes.has(s)),
     },
   });
@@ -1266,8 +1308,10 @@ export function setStepRuns(doc: Doc, m: Measure, frameId: number, k: number, pa
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
   const f = doc.shapes.get(frameId)!.frame!;
   if (c) {
-    // (a caption another step still names stays, for that step)
-    if (!refUsedElsewhere(doc, 'c' + c.id, new Set([l.arrow.id]))) doc.removeCaption(c.id);
+    // (a caption another step still names stays, for that step; kept only for a step outside the scheme, it leaves the frame)
+    const except = new Set([l.arrow.id]);
+    if (!refUsedElsewhere(doc, 'c' + c.id, except)) doc.removeCaption(c.id);
+    else if (!refsUsedInFrame(doc, f, ['c' + c.id], except)) doc.updateShape(frameId, { frame: { ...f, captions: f.captions.filter((x) => x !== c.id) } });
     step[part] = (step[part] ?? []).filter((r) => r !== 'c' + c.id);
     doc.updateArrow(l.arrow.id, { step });
   } else {

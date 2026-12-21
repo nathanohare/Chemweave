@@ -2,7 +2,7 @@
 
 import { usedStereoGroups, type Doc } from '../model';
 import { addMolfile, readMolfile } from './chem-formats';
-import { maxOf, minOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
 import { sdRecords } from './molfile-3d';
 
 /** At most this many structures are pasted from one SD text, side by side (File ▸ Open takes any number). */
@@ -60,7 +60,7 @@ export function addMolfileRow(doc: Doc, molblocks: string[], cx: number, cy: num
   for (const p of parts) {
     if (parts.length > 1) doc.moveAtoms(p.ids, left - p.x1, 0);
     left += p.x2 - p.x1 + gap;
-    all.push(...p.ids);
+    pushAll(all, p.ids);
   }
   return all;
 }

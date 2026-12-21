@@ -21,7 +21,7 @@ import { typingPrefs } from '../text/typing';
 import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
 import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook } from '../chem/orbitals';
-import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15 } from '../chem/templates';
+import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
@@ -54,7 +54,7 @@ import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
-import { copyWasRefused, extractDrawing, insertDrawing } from '../io/clipboard';
+import { copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
@@ -8984,6 +8984,8 @@ export class Editor {
       if (copyWasRefused()) { this.onNotice('There is no text to paste: the drawing copied last has none.'); return; }
       const t = (e.clipboardData?.getData('text/plain') ?? '').replace(/\s+/g, ' ').trim();
       if (t) document.execCommand('insertText', false, t);
+      // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, while the label is still being typed)
+      else if (pasteLacksText(e.clipboardData)) void nativeText().catch(() => '').then((s) => { const w = s.replace(/\s+/g, ' ').trim(); if (w && document.activeElement === box) document.execCommand('insertText', false, w); });
     });
     box.addEventListener('compositionend', () => box.dispatchEvent(new Event('input')));
     box.addEventListener('input', (ev) => {
@@ -10999,10 +11001,13 @@ export class Editor {
       const place = tp && this.templatePlacement(tp, h, d.start, d.moved ? d.last : null, d.alt, d);
       if (tp && place) {
         const pts = templatePoints(tp, place.pl);
+        // (without the bond ends placing it leaves out, a chair's axial or equatorial bond at a full ring N)
+        const out = templateBondEndsLeftOut(doc, tp, place.pl, { existing: place.existing, bondFrom: place.bondFrom, noMerge: place.noMerge, ok: this.pickableAtom });
+        const shown = tp.bonds.filter(([a, b]) => !out.has(a) && !out.has(b));
         ctx.beginPath();
         // (its double and triple bonds too, each second line on the side of the bond's neighbors)
-        const nbrs = (i: number, skip: number) => tp.bonds.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
-        bonds(tp.bonds.map(([a, b, order, display]) => {
+        const nbrs = (i: number, skip: number) => shown.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
+        bonds(shown.map(([a, b, order, display]) => {
           const around = [...nbrs(a, b), ...nbrs(b, a)];
           const side = around.length ? around.reduce((s, q) => add(s, mul(q, 1 / around.length)), { x: 0, y: 0 }) : null;
           return { a: pts[a], b: pts[b], order: !display || display === 'solid' || display === 'bold' ? order : 1, side };

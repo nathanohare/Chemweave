@@ -132,7 +132,7 @@ function htmlPieces(el: Node): Piece[] {
   walk(el, false, false);
   if (out.length) {
     out[0].text = out[0].text.replace(/^\s+/, '');
-    out[out.length - 1].text = out[out.length - 1].text.replace(/\s+$/, '');
+    out[out.length - 1].text = out[out.length - 1].text.trimEnd();
   }
   return out.filter((p) => p.text);
 }

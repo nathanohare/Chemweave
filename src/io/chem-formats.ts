@@ -25,7 +25,7 @@
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
 import { sdTitle } from './sd-text';
-import { C4W_NS } from './cml';
+import { C4W_NS, cmlLabel } from './cml';
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
@@ -40,12 +40,12 @@ import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
-import { withoutDoctype } from './xml';
+import { parseNoDoctype } from './xml';
 import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
-import { minOf, maxOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
 import { atomCharge } from '../label-charge';
 
 // ---------------------------------------------------------------- the plain scene
@@ -563,11 +563,14 @@ function atomListWords(w: string[]): string[] {
  * list of no elements is A, any atom.
  */
 function atomListAtom(names: readonly string[], not: boolean): Pick<FAtom, 'sym' | 'label' | 'list'> {
+  // (the label cut to MAX_CML_LABEL characters, as a CML label is: cmlLabel; a damaged file's list can
+  // be any length)
   const items = names.map((t) => t.trim()).filter(Boolean);
-  if (not) return { sym: `NOT [${items.join(',')}]`, label: true, list: 'not' };
+  if (not) return { sym: cmlLabel(`NOT [${items.join(',')}]`), label: true, list: 'not' };
   if (!items.length) return { sym: 'A', list: 'empty' };
   // (a list with an empty entry, "L,,N:", is still a list read as its first element, and said so)
-  return items.length > 1 || names.length > items.length ? { sym: items[0], list: true } : { sym: items[0] };
+  const first = cmlLabel(items[0]);
+  return items.length > 1 || names.length > items.length ? { sym: first, list: true } : { sym: first };
 }
 
 /** A V3000 connection table starting at `from` (after the counts line). */
@@ -1111,8 +1114,9 @@ export function readRxnFile(text: string): FScene | null {
 function parseXml(text: string): Document | null {
   try {
     // (its DOCTYPE cut out, and one declaring entities refused, as the other XML readers do: an
-    // entity swelling into a huge text would hang the app)
-    const doc = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
+    // entity swelling into a huge text would hang the app; nested deeper than the parts of an Office
+    // file may be, refused before it is parsed, as the parser's time grows with the square of the depth)
+    const doc = parseNoDoctype(text);
     if (doc.getElementsByTagName('parsererror').length) return null;
     return doc;
   } catch {
@@ -1177,17 +1181,18 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         const xs = r.x2 ?? r.x3, ys = r.y2 ?? r.y3;
         if (xs === undefined || ys === undefined || !Number.isFinite(parseFloat(xs)) || !Number.isFinite(parseFloat(ys))) { placeless++; continue; }
         const id = r.id ?? r.atomID ?? `a${atoms.length + 1}`;
-        let sym = r.elementType ?? 'C';
+        // (a label is cut to MAX_CML_LABEL characters, as readCml cuts it: cmlLabel)
+        let sym = cmlLabel(r.elementType ?? 'C');
         let label = false;
         if (mrv && sym === 'R' && r.sgroupRef && r.sgroupRef !== '0' && groupTitle.has(r.sgroupRef)) {
-          sym = groupTitle.get(r.sgroupRef)!.title || 'R';
+          sym = cmlLabel(groupTitle.get(r.sgroupRef)!.title) || 'R';
           label = sym !== 'R';
           contracted.add(r.sgroupRef);
           groupOf.set(atoms.length, r.sgroupRef);
-        } else if (sym === 'R' && r.rgroupRef && r.rgroupRef !== '0') sym = 'R' + r.rgroupRef;
+        } else if (sym === 'R' && r.rgroupRef && r.rgroupRef !== '0') sym = cmlLabel('R' + r.rgroupRef);
         else if (sym === 'Du' || sym === 'R') sym = sym === 'Du' ? '*' : 'R';
         // a label kept as an alias: Marvin's mrvAlias, or a CML atom's label
-        const alias = r.mrvAlias || (list.length ? kids(list[row], 'label')[0]?.getAttribute('value') : '');
+        const alias = cmlLabel(r.mrvAlias || (list.length ? kids(list[row], 'label')[0]?.getAttribute('value') ?? '' : ''));
         if (alias && (sym === '*' || sym === 'R')) { sym = alias; label = true; }
         // D and T are hydrogen with its mass, not a label (review F1c-R02)
         if (label && (sym === 'D' || sym === 'T')) label = false;
@@ -1368,7 +1373,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   }
   // a superatom group shown expanded that names the parent's atoms (atomRefs) is put back as its label
   const expanded = mrv ? kids(m, 'molecule').filter((s) => s.getAttribute('role') === 'SuperatomSgroup' && s.getAttribute('atomRefs') && s.getAttribute('title'))
-    .map((s) => ({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).map((r) => index.get(r) ?? -1).filter((k) => k >= 0), label: s.getAttribute('title')! })) : [];
+    .map((s) => ({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).map((r) => index.get(r) ?? -1).filter((k) => k >= 0), label: cmlLabel(s.getAttribute('title')!) })) : [];
   // (the bonds as they are now, groups and sub-groups added)
   const final = bondsByAtom(bonds);
   const sums = bondSums(bonds);
@@ -1521,7 +1526,7 @@ export function readCmlFile(text: string): FScene | null {
       const own = (mol.leftOut ?? 0) - parts.reduce((t, p) => t + (p.leftOut ?? 0), 0);
       if (own > 0) scene.leftOut = (scene.leftOut ?? 0) + own;
       kids(m, 'molecule').forEach((part, i) => yDownOf.set(parts[i], c4wAt(part)));
-      scene.mols.push(...parts);
+      pushAll(scene.mols, parts);
       continue;
     }
     yDownOf.set(mol, c4wAt(m));
