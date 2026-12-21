@@ -312,7 +312,7 @@ describe('colors PowerPoint names', () => {
     expect(t.rows[0][0].fill?.toLowerCase()).toBe('#b4c7e7');
   });
 
-  it('takes a table style\'s own alpha on its placeholder color in place of the fillRef color\'s (outside review)', () => {
+  it('takes a table style\'s own alpha on its placeholder color in place of the fillRef color\'s, and multiplies by its alphaMod (outside review)', () => {
     // the theme's first fill style is phClr at alpha 60%, the fillRef's color accent1 at 40%; alpha sets the
     // opacity (ECMA-376 Part 1, 20.1.2.3.1), so the band is 4472C4 at 60% on white:
     // 0.6 × (68, 114, 196) + 0.4 × 255 = (142.8, 170.4, 219.6), rounded (143, 170, 220): 8FAADC
@@ -324,10 +324,12 @@ describe('colors PowerPoint names', () => {
       `<a:tr h="370840">${cell('A')}${cell('B')}</a:tr><a:tr h="370840">${cell('1')}${cell('2')}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
     const styles = `<?xml version="1.0"?><a:tblStyleLst xmlns:a="${NS.a}" def="${id}"><a:tblStyle styleId="${id}" styleName="Example">` +
       '<a:band1H><a:tcStyle><a:tcBdr/><a:fillRef idx="1"><a:schemeClr val="accent1"><a:alpha val="40000"/></a:schemeClr></a:fillRef></a:tcStyle></a:band1H></a:tblStyle></a:tblStyleLst>';
-    const fmt = '<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"><a:alpha val="60000"/></a:schemeClr></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>';
-    const got = readPptx(deck(() => frame, { fmt, more: (pkg) => { pkg.add('ppt/tableStyles.xml', styles, ct('presentationml.tableStyles')); pkg.relate('ppt/presentation.xml', REL.tableStyles, 'tableStyles.xml'); } }));
-    const t = got.slides[0].contents.shapes.find((s) => s.table)!.table!;
-    expect(t.rows[0][0].fill?.toLowerCase()).toBe('#8faadc');
+    const fmtWith = (mods: string) => `<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr">${mods}</a:schemeClr></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>`;
+    const band = (mods: string) => readPptx(deck(() => frame, { fmt: fmtWith(mods), more: (pkg) => { pkg.add('ppt/tableStyles.xml', styles, ct('presentationml.tableStyles')); pkg.relate('ppt/presentation.xml', REL.tableStyles, 'tableStyles.xml'); } })).slides[0].contents.shapes.find((s) => s.table)!.table!.rows[0][0].fill?.toLowerCase();
+    expect(band('<a:alpha val="60000"/>')).toBe('#8faadc');
+    // alphaMod 50% multiplies the fillRef color's 40%: 20% on white is 0.2 × (68, 114, 196) + 0.8 × 255 =
+    // (217.6, 226.8, 243.2), rounded (218, 227, 243): DAE3F3 (ECMA-376 Part 1, 20.1.2.3.3 alphaMod)
+    expect(band('<a:alphaMod val="50000"/>')).toBe('#dae3f3');
   });
 });
 
