@@ -229,6 +229,10 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   // where it joins: one bond out of the selection, or a wavy attachment point
   const out: { inside: number; outside: number }[] = [];
   for (const id of set) for (const n of doc.neighbors(id)) if (!set.has(n.id)) out.push({ inside: id, outside: n.id });
+  // (a bond to the middle of the group's atoms, a metal's to an η⁶ ring: the point it goes to may not be selected)
+  for (const id of set) for (const c of doc.centresOf.get(id) ?? []) {
+    if (doc.neighbors(c).some((n) => !set.has(n.id))) return { error: 'The group is bonded through the middle of its atoms (a hapto bond), which a label can\'t keep. Leave the group drawn out.' };
+  }
   if (out.length > 1) return { error: 'The group joins the rest of the structure by more than one bond. Select a group that hangs off by a single bond.' };
   const start = out[0]?.inside ?? [...set][0];
   // one piece: every selected atom is reached from the join through bonds inside the selection

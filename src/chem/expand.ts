@@ -13,6 +13,7 @@ import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement,
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 import { drawnComplex, givenPairs } from './given-pairs';
+import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
@@ -383,6 +384,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     const at = { x: a.x, y: a.y };
     doc.removeAtom(a.id);
     const placed = placeFreeLigand(doc, free, at, a.s ?? 1, a.color);
+    tookPlace(doc, a, placed);
     // (the name's atom-atom map number and atom number go to the ligand's donor atom)
     passNumbers(doc, a, placed[free.attach] ?? placed[0] ?? -1);
     return placed;
@@ -401,6 +403,9 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     const pls = atomPlacements(t, m, dir, L, false)
       .map((pl) => ({ pl, c: crowdingOf(doc, t, pl, ignore) })).sort((p, q) => p.c - q.c);
     const ids = placeTemplate(doc, t, pls[0].pl, { existing: new Map([[t.attach, m.id]]), scale: m.s, noMerge: true });
+    const added = ids.filter((x) => x !== m.id);
+    if (a.color) for (const x of added) doc.updateAtom(x, { color: a.color });
+    tookPlace(doc, a, added);
     // one donor (PPh3, CO, py): it goes where the label was, so the metal's bonds keep their length
     const donors = t.bonds.filter(([i, j]) => i === t.attach || j === t.attach).map(([i, j]) => (i === t.attach ? j : i));
     // (the label's atom-atom map number and atom number go to its first donor atom: PPh3's P, one of
@@ -411,7 +416,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     if (donors.length === 1 && !t.hapto?.length) {
       const dn = doc.atoms.get(ids[donors[0]])!;
       const dx = at.x - dn.x, dy = at.y - dn.y;
-      if (Math.hypot(dx, dy) > 0.5) doc.moveAtoms(ids.filter((x) => x !== m.id), dx, dy);
+      if (Math.hypot(dx, dy) > 0.5) doc.moveAtoms(added, dx, dy);
     }
     return ids;
   };
@@ -420,6 +425,12 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   const whole = full && id ? FULL?.get(id) : undefined;
   if (whole) return put(whole);
   return put(base);
+}
+
+/** The atoms a label was drawn out as take its place in its group and in what names it (its compound number, its step, a frame). */
+function tookPlace(doc: Doc, a: Atom, ids: readonly number[]): void {
+  joinGroupOf(doc, a, ids);
+  nameInPlaceOf(doc, 'a' + a.id, ids);
 }
 
 interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number; val?: number }[]; bonds: [number, number, number, number?][] }
@@ -668,6 +679,9 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
       hIds.push(hAtom.id);
     }
   });
+  // (its first atom first, by which a reaction step names it)
+  const drawn = [...ids, ...hIds].filter((id) => id >= 0);
+  tookPlace(doc, a, ids[f] >= 0 ? [ids[f], ...drawn.filter((id) => id !== ids[f])] : drawn);
   if (old && nb) {
     // the bond the label hung from now goes to its first atom, drawn as it was
     const { id: _id, a1, a2, ...rest } = old;
@@ -707,7 +721,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
   }
-  return [...ids.filter((id) => id >= 0), ...hIds];
+  return drawn;
 }
 
 /**
@@ -753,6 +767,9 @@ function freeAngles(taken: number[], n: number): number[] {
 /** Usual number of bonds for the head atom of a label with more than one bond (PPh2 in a chelate). */
 const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3, 16: 2, 32: 4, 33: 3, 50: 4, 51: 3 };
 
+/** The further numbers of bonds a heavier head atom makes: a sulfoxide's or sulfone's S (4, 6), a phosphine oxide's P (5). */
+const HIGHER_VALENCES: Record<number, readonly number[]> = { 15: [5], 16: [4, 6], 33: [5], 34: [4, 6], 51: [5] };
+
 /**
  * SMILES for a label with two or more bonds that stands for one atom with groups on it (PPh2 on
  * a metal and a ring, SiMe2 in a bridge, NMe2): all its bonds stay on that atom. Null for
@@ -791,7 +808,9 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
     return !outsideValence(b) && !(o && isMetalAtom(o));
   }).map((b) => b.order);
   const inside = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
-  return VALENCE[head.z] !== undefined && valenceOfBonds([...inside, ...outside], head.z) <= VALENCE[head.z] ? smi : null;
+  const total = valenceOfBonds([...inside, ...outside], head.z);
+  // (a higher one only when it is met exactly: a total between two would draw a hydrogen the label doesn't have)
+  return total <= (VALENCE[head.z] ?? 0) || HIGHER_VALENCES[head.z]?.includes(total) ? smi : null;
 }
 
 /**
@@ -937,5 +956,6 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
       ids.push(hAtom.id);
     }
   });
+  tookPlace(doc, a, ids.filter((id) => id >= 0));
   return ids;
 }
