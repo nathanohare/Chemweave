@@ -6,11 +6,12 @@ import { labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
-import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
+import { haptoKekule } from './hapto-kekule';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { laterJoinValence } from './later-joins';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
-import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
+import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { flatStandIn, puckeredSixRing } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { readSpecies } from './species';
@@ -825,205 +826,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // An odd π-system bonded through its middle (η⁵-Cp, η³-allyl) is an anion on a cation to the
   // engine: one of its carbons −1, the metal +1 (Cp⁻ Fe²⁺ Cp⁻ for ferrocene), so it reads as the
   // aromatic ring or allyl it is and the formula comes out right.
-  const kekule = new Map<number, number>();
-  const hapticValence = new Map<number, number>();
   const centres = new Set(ids.flatMap((id) => [...(doc.centresOf.get(id) ?? [])]));
-  /**
-   * The π-system of an η-bonded ring or chain, to write out Kekulé: its bonds (those among the listed
-   * atoms, and the 1½ ring bonds joined to them), and `solve`, the double bonds with `anion` taking
-   * none and every other carbon, and every listed Si, Ge, N, P, As or Sb with room, one (null when
-   * there is no such pattern). Null when it is too big to work out here (left as before).
-   */
-  /** The usual valence of a ring atom in an η-bonded ligand (B, C, N, O, Si, P, S, Ge, As, Se, Sb, Te). */
-  const VALENCE = ETA_LIGAND_VALENCE;
-  /** The ring atoms of an η-bonded ligand other than carbon that take a double bond where they have room (Si, Ge, N, P, As, Sb). */
-  const NEEDS_DOUBLE = new Set([14, 32, 7, 15, 33, 51]);
-  /** Chalcogens: at an η-bonded chain's end (a carboxylate's O–C–O, a dithiocarboxylate's S), one takes a double bond or is the anion. */
-  const CHALCOGEN = new Set([8, 16, 34, 52]);
-  /**
-   * How much of an atom's valence its label uses: its hydrogens (CH2), or its own groups with their
-   * hydrogens (CMe, CPh: one bond to the Me or Ph); 0 with no label or the bare symbol; null for a
-   * label that isn't that element with what it carries.
-   */
-  const labelUses = (x: { z: number; label?: string | null; group?: string }): number | null => {
-    if (!x.label || x.label === SYMBOLS[x.z]) return 0;
-    // (a charge written in the label, CH−, is one the drawing has already: not read here)
-    if (/[+\-−]/.test(x.label)) return null;
-    const h = labelHydrogens(x.label, x.z);
-    if (h !== null) return h;
-    // (a group read only where the label starts with the atom's element and the group hangs from it by
-    // single bonds, CMe or CPh: CHO's C=O or Ph's ring bonds are not counted here, nor Me on a carbon)
-    if (!x.label.startsWith(SYMBOLS[x.z])) return null;
-    const g = atomLabelGraph(x, 0);
-    if (!g?.atoms.length || g.atoms[0].z !== x.z || g.atoms[0].charge) return null;
-    const head = g.bonds.filter((b) => b.a === 0 || b.b === 0);
-    if (head.some((b) => b.order !== 1)) return null;
-    return head.length + (g.atoms[0].hCount ?? 0);
-  };
-  const hapticSystem = (listed: number[], inner: (m: number) => Bond[], wide: boolean) => {
-    const bonds = new Set<number>();
-    for (const m of listed) for (const b of inner(m)) if (!kekule.has(b.id) && (b.order === 1 || b.order === 1.5 || b.order === 2)) bonds.add(b.id);
-    const atomsOf = new Set(listed);
-    // (narrow: the listed atoms' own bonds only, their 1½ bonds out left to the ring systems after)
-    const stack = wide ? [...listed] : [];
-    while (stack.length) {
-      const m = stack.pop()!;
-      for (const bid of doc.adj.get(m) ?? []) {
-        const b = doc.bonds.get(bid)!;
-        const o = b.a1 === m ? b.a2 : b.a1;
-        if (bonds.has(bid) || kekule.has(bid) || b.order !== 1.5 || !inSet.has(o) || isMetalAtom(doc.atoms.get(o)) || !aromaticBondInRing(doc, bid)) continue;
-        bonds.add(bid);
-        if (!atomsOf.has(o)) { atomsOf.add(o); stack.push(o); }
-      }
-    }
-    if (atomsOf.size > 60) return null;
-    const order = [...atomsOf];
-    const own = (m: number) => (doc.adj.get(m) ?? []).filter((bid) => bonds.has(bid));
-    // what each atom has out of the system: a double bond already (it takes none inside), and room
-    const fixedDouble = new Set<number>();
-    const room = new Map<number, boolean>();
-    for (const m of order) {
-      const x = doc.atoms.get(m)!;
-      let used = 0, dbl = false;
-      for (const bid of doc.adj.get(m) ?? []) {
-        const b = doc.bonds.get(bid)!;
-        if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === m ? b.a2 : b.a1))) continue;
-        if (bonds.has(bid)) { used += 1; continue; }
-        const o = kekule.get(bid) ?? (b.order === 1.5 ? 1 : b.order);
-        // (a double or triple bond out of the system: the C≡CH of an η³-propargyl takes none inside)
-        if (o >= 2) dbl = true;
-        used += o;
-      }
-      if (dbl) fixedDouble.add(m);
-      // (a label that is the bare symbol, "N" as an imported file may have, brings no group)
-      // (a label is read for its hydrogens: a ring carbon labelled CH has room for a double bond;
-      // the bare symbol, "N" as an imported file may have, brings no group)
-      const h = labelUses(x);
-      const most = h === null || x.charge ? 0 : (VALENCE[x.z] ?? 0) - h;
-      room.set(m, !dbl && used + 1 <= most);
-    }
-    // (a carbon takes a double bond where it has room; so does a listed Si, Ge, N, P, As or Sb,
-    // which left without one would gain a hydrogen, as the N of a triazolyl or tetrazolyl would. One
-    // in a ring fused to it, a pyrrole's NH drawn with 1½ bonds, may go without, as before)
-    const listedSet = new Set(listed);
-    const needs = (m: number) => {
-      const x = doc.atoms.get(m)!;
-      // (and a listed O or S, an end of an η³ carboxylate: left without one, it would gain a hydrogen)
-      return (x.z === 6 || (listedSet.has(m) && (NEEDS_DOUBLE.has(x.z) || CHALCOGEN.has(x.z)))) && !x.charge && !fixedDouble.has(m) && !!room.get(m);
-    };
-    const solve = (anion: number): Set<number> | null => {
-      // (an atom with a double bond out of the system already, a fulvene's ring C=CH2, is no anion)
-      if (fixedDouble.has(anion)) return null;
-      const paired = new Set<number>([anion]);
-      const chosen = new Set<number>();
-      let steps = 0;
-      const go = (i: number): boolean => {
-        if (++steps > 20000) return false;
-        while (i < order.length && paired.has(order[i])) i++;
-        if (i === order.length) return true;
-        const a = order[i];
-        if (room.get(a)) for (const bid of own(a)) {
-          const b = doc.bonds.get(bid)!;
-          const o = b.a1 === a ? b.a2 : b.a1;
-          if (paired.has(o) || !room.get(o)) continue;
-          paired.add(a); paired.add(o); chosen.add(bid);
-          if (go(i + 1)) return true;
-          paired.delete(a); paired.delete(o); chosen.delete(bid);
-        }
-        if (needs(a)) return false;
-        paired.add(a);
-        if (go(i + 1)) return true;
-        paired.delete(a);
-        return false;
-      };
-      return go(0) ? chosen : null;
-    };
-    return { bonds, solve };
-  };
-  for (const id of centres) {
-    const c = doc.atoms.get(id);
-    // (a variable attachment says where a group may be, not a π-system bonded through its middle)
-    if (!c?.multi || c.variable || c.multi.length % 2 === 0 || !c.multi.every((m) => inSet.has(m))) continue;
-    const metals = (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; }).filter((m) => inSet.has(m));
-    if (!metals.length) continue;
-    const members = new Set(c.multi);
-    const inner = (m: number) => (doc.adj.get(m) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => members.has(b.a1 === m ? b.a2 : b.a1));
-    // (every bond of the atom, not only those in the ring: a fusion carbon with a double or 1½ bond
-    // out to a fused ring can't take the charge, as indenyl's C3a and C7a can't)
-    const all = (m: number) => (doc.adj.get(m) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
-    const ends = c.multi.filter((m) => inner(m).length === 1);
-    // (an open chain, an allyl or a benzyl's η³ end in a ring, is read by its own bonds only, as
-    // before. A 1½ bond out to no ring, a Cp* methyl in some files, is written single, so it
-    // doesn't stop a ring carbon taking the charge)
-    const plain = (m: number) => ends.length
-      ? inner(m).every((b) => b.order !== 2)
-      : all(m).every((b) => b.order !== 2 && (b.order !== 1.5 || members.has(b.a1 === m ? b.a2 : b.a1) || !aromaticBondInRing(doc, b.id)));
-    // A ring with an atom that brings its own lone pair (the O of furan, the S of thiophene, an N
-    // with three bonds or a label, as in N-methylpyrrole or NH) is a neutral six-electron ring on the metal,
-    // not an anion: it is left as drawn. (A two-bonded N or P with no H, the pyrrolyl of
-    // azaferrocene, is part of an anion.)
-    const lonePair = (m: number) => {
-      const x = doc.atoms.get(m)!;
-      if ([8, 16, 34, 52].includes(x.z)) return true;
-      // (a label is a group on it, NH or NMe; the bare symbol "N", as an imported file may have,
-      // brings no group and is the anion's N)
-      return (x.z === 7 || x.z === 15) && ((!!x.label && x.label !== SYMBOLS[x.z]) || all(m).length >= 3);
-    };
-    if (!ends.length && c.multi.some(lonePair)) continue;
-    // (a cumulated C=C=C drawn on the metal, an η³-allene, is a neutral ligand: left as drawn, not
-    // rewritten as an allyl anion with a hydrogen more)
-    if (ends.length && c.multi.some((m) => inner(m).filter((b) => b.order === 2).length >= 2)) continue;
-    // (a ring or chain drawn with a charge already, a pyrrolide's N⁻, is left as drawn: it is the
-    // anion already, and a second charge on one of its carbons would make it a dianion)
-    if (c.multi.some((m) => doc.atoms.get(m)!.charge)) continue;
-    // The π-system written out: the bonds among the listed atoms (rewritten whatever their drawn
-    // order, as the electrons are shared over them all) and the 1½ ring bonds joined to them (a
-    // fused benzo ring, the phenyl of an η³-benzyl), with one listed atom as the anion and the rest
-    // Kekulé round it. A double bond the drawing has out of it (a Kekulé benzo ring's, at a fusion
-    // carbon) is kept, and the atom it is on takes no other.
-    // (the whole π-system first; failing that, as for one too big to work out or two η-bonded
-    // ligands on one fused system, the listed atoms alone, the rest left to the ring systems after)
-    const systems = [hapticSystem(c.multi, inner, true), hapticSystem(c.multi, inner, false)];
-    // the anion: the carbon that can go without a double bond (an end of an allyl, the CH of a Cp),
-    // as before where one has no double or 1½ bond out of the ring; else any carbon (a fusion
-    // carbon, a C1 beside one); else a ring N or P with two bonds (a Kekulé pyrrolyl's N)
-    // (a carbon with a label read as carbon and what it carries: CH2, CMe, CPh)
-    // (and room for the charge: CH3 on a ring carbon, already more than four bonds, is not one)
-    const carbon = (m: number) => { const x = doc.atoms.get(m)!; const u = labelUses(x); return x.z === 6 && u !== null && u + all(m).length <= 3; };
-    // (an O or S at a chain's end, bonded to nothing else: one O of an η³ carboxylate)
-    const chalcogenEnd = (m: number) => { const x = doc.atoms.get(m)!; return CHALCOGEN.has(x.z) && labelUses(x) === 0 && ends.includes(m) && all(m).length === 1; };
-    // (or the end of an open chain labelled with one hydrogen, the NH of an η³-amidinate HN–CH–NH)
-    const nOrP = (m: number) => {
-      const x = doc.atoms.get(m)!;
-      if (![7, 15, 33, 51].includes(x.z)) return false;
-      if (ends.includes(m) && x.label && !x.charge && labelHydrogens(x.label, x.z) === 1 && all(m).length === 1) return true;
-      // (or such an end drawn plain on a 1½ bond, its one hydrogen the rule's: an NH typed there is
-      // kept as the plain N, as the label box does for an N whose hydrogens the rule gives)
-      if (ends.includes(m) && (!x.label || x.label === SYMBOLS[x.z]) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
-      return (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2;
-    };
-    const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
-    const tries = [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter(chalcogenEnd), ...listed.filter((m) => !plain(m) && carbon(m))];
-    let anion: number | undefined, doubles: Set<number> | null = null;
-    let sys: NonNullable<(typeof systems)[number]> | null = null;
-    for (const s of systems) {
-      if (!s) continue;
-      for (const m of tries) {
-        if (charged.has(m) || hapticValence.has(m)) continue;
-        doubles = s.solve(m);
-        if (doubles) { anion = m; break; }
-      }
-      if (doubles) { sys = s; break; }
-    }
-    if (anion === undefined || !doubles || !sys) {
-      // (no atom can be the anion, as in a ring with a C=CH2 out of it, the fulvene skeleton: its
-      // bonds are written Kekulé as a neutral ring where they can be, so no 1½ bond is left)
-      for (const s of systems) {
-        const neutral = s?.solve(-1);
-        if (s && neutral) { for (const bid of s.bonds) kekule.set(bid, neutral.has(bid) ? 2 : 1); break; }
-      }
-      continue;
-    }
+  const { kekule, anions } = haptoKekule(doc, centres, inSet, charged);
+  const hapticValence = new Map<number, number>();
+  for (const [anion, { valence, metal }] of anions) {
     // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
     // charges are the engine's only): the π-system written Kekulé, as for the engine, and the atom
     // that is the anion to the engine written with its valence (V3000 VAL=: 3 for a carbon, 2 for
@@ -1031,13 +837,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // end, none on a pyrrolyl's N), not one more. (A neutral ring of aromatic bonds instead is one
     // RDKit, for one, can't read.) A file without them (`multicentres` false: Marvin, CML, KET)
     // keeps the engine's ionic form, Cp⁻ and Fe²⁺, which is whole without the bonds.
-    if (files && opts.multicentres !== false) hapticValence.set(anion, (VALENCE[doc.atoms.get(anion)!.z] ?? 4) - 1);
+    if (files && opts.multicentres !== false) hapticValence.set(anion, valence);
     else {
       charged.set(anion, -1);
-      charged.set(metals[0], (charged.get(metals[0]) ?? 0) + 1);
+      charged.set(metal, (charged.get(metal) ?? 0) + 1);
     }
-    for (const bid of sys.bonds) kekule.set(bid, doubles.has(bid) ? 2 : 1);
   }
+
   // (the bonds of the η⁵ rings and η³ chains written out above)
   const hapticWritten = new Set(kekule.keys());
   // (their orders as written, for a label on one of their atoms: shownValence)

@@ -6428,6 +6428,7 @@ const ws: Workspace = new Workspace(doc, {
   // every way of closing a tab (×, middle-click, Delete, Ctrl+W) finishes a figure or cell structure first
   closing: () => finishTab(),
   typingHeld: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingHeld(),
+  typingCell: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingCell(),
   // (the drawing beside a document or sheet goes out of the editor: a freeform or pen letters still being drawn end in it)
   paneLeave: () => { editor.sketcher.flush(); editor.finishUnfinished(); editor.closeCaption(); },
   // (a canvas beside a document or sheet reloaded from disk: at the zoom and scroll it had there)
@@ -13440,6 +13441,7 @@ const siAccess: SiAccess = {
     return view;
   },
   reread: async (link) => { await rereadLinkedSi(link.path, true); },
+  saved: async (link) => { const p = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path))?.si; if (p) await siMode?.saved(p); },
   openCompound: (link, key) => {
     const tab = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path));
     if (tab) { openSiCompound(tab, key); return; }
@@ -15475,6 +15477,12 @@ window.addEventListener('keydown', (e) => {
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
 }, true);
+// Escape ends a pending Cut or Copy in a sheet wherever the keys are (the ribbon, the formula bar), as it does in the grid;
+// in a window or an open menu it only closes that
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !sheetActive() || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+  sheetMode?.escapeCopy();
+});
 // Undo and Redo in the SI Project tab, on the keys set for them (a text box keeps its own undo while typing)
 window.addEventListener('keydown', (e) => {
   if (ws.active.mode !== 'si' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;

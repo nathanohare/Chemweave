@@ -827,8 +827,8 @@ export class SheetQueries {
           ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}) and remove rows from columns added to this table by hand. Replace it?`
           : cover
             ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}). Replace it?`
-            : 'The shorter results would remove data in columns added to this table by hand. Continue?';
-        const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Continue', note });
+            : 'The shorter results would remove data in columns added to this table by hand. Remove it?';
+        const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Remove', note });
         if (!ok) return false;
         if (this.wb !== wb) return moved;
       }
@@ -960,11 +960,11 @@ export class SheetQueries {
           : `${q.name}: the shorter results would remove data in columns added by hand. Refresh it individually to continue.`;
       }
       const note = plan.cover && plan.trim
-        ? `${q.name} would overwrite existing cell data and remove rows from columns added by hand. Refresh anyway?`
+        ? `${q.name} would overwrite existing cell data and remove rows from columns added by hand. Replace it?`
         : plan.cover
           ? `${q.name} has grown and would overwrite existing cell data. Replace it?`
-          : `${q.name} returned fewer rows and would remove data in columns added by hand. Refresh anyway?`;
-      const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Refresh', note });
+          : `${q.name} returned fewer rows and would remove data in columns added by hand. Remove it?`;
+      const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Remove', note });
       if (!ok) return `${q.name} was not refreshed.`;
       // (the question may have been open while the person went to another workbook, or refreshed or changed the query)
       if (this.wb !== wb) return moved;

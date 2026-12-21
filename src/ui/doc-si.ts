@@ -31,6 +31,8 @@ export interface SiAccess {
   renumber(link: SiLink, ids: { key: string; to: string }[]): Promise<number | null>;
   /** Read the SI project again from its folder when it isn't open in a tab (it may have been changed in Chem SI Assistant). */
   reread?(link: SiLink): Promise<void>;
+  /** When the SI project is open in a tab: done once what was last typed there is in it. */
+  saved?(link: SiLink): Promise<void>;
 }
 
 export interface DocSiHost {
@@ -135,7 +137,8 @@ export class DocSiUI {
       }
       if (!await this.mayRead(link)) return null;
     }
-    if (fresh) await si.reread?.(link).catch(() => {});
+    // (asked for now: with what was typed last in the SI project's own tab, which may still be on its way into it)
+    if (fresh) { await si.saved?.(link).catch(() => {}); await si.reread?.(link).catch(() => {}); }
     const view = await si.view(link);
     return view ? { link, view } : null;
   }
