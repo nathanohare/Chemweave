@@ -27,7 +27,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from './is-main.mjs';
 
@@ -132,6 +132,9 @@ async function start(dir, exe, file) {
   mkdirSync(p.data, { recursive: true });
   mkdirSync(p.shots, { recursive: true });
   copyFileSync(exe, p.exe);
+  // (a build made on Linux with MinGW keeps WebView2's loader beside the app; the releases hold it inside)
+  const loader = join(dirname(exe), 'WebView2Loader.dll');
+  if (existsSync(loader)) copyFileSync(loader, join(dirname(p.exe), 'WebView2Loader.dll'));
   writeFileSync(join(p.data, 'settings.json'), JSON.stringify(SETTINGS));
   const app = spawn(p.exe, file ? [resolve(file)] : [], { cwd: dir, env: environment(dir), detached: true, stdio: 'ignore' });
   await new Promise((ok, no) => { app.once('spawn', ok); app.once('error', no); });
