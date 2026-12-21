@@ -939,6 +939,8 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
   } else if (spec.tokens.some((t) => t.kind === 'other') && (head.kind === 'other' || !bracketUnits(tail))) {
     // Text that is not a formula ("(3,4)-MDP", "Aryl") is never reversed: ChemDraw keeps its
     // reading order and puts the last letter or digit on the atom.
+    // (its mass number stays before its own symbol, ¹³CH=CH2, as the text does)
+    if (headIso) isoTok = head;
     const pieces: Piece[] = [];
     for (const t of spec.tokens) pieces.push(...piecesOf(t));
     let x = 0, anchor = 0;

@@ -8839,8 +8839,11 @@ export class Editor {
       }
     }
     const head = toks[0];
+    // (an element with its hydrogens typed first, H3Sn, is that element, as SnH3 is, so the atom keeps
+    // its mass number: a hydrogen's would not be the tin's)
+    const lead = toks.length === 2 && head.kind === 'el' && head.text === 'H' && toks[1].kind === 'el' && toks[1].text !== 'H' && elementNumber(toks[1].text) !== undefined && toks[1].count === 1 ? toks[1] : head;
     // (a group-like symbol alone is a group on a carbon, as a Newman projection writes it)
-    const hz = head && head.kind === 'el' && !asGroup ? elementNumber(head.text) ?? 6 : 6;
+    const hz = lead && lead.kind === 'el' && !asGroup ? elementNumber(lead.text) ?? 6 : 6;
     doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
   }
 
