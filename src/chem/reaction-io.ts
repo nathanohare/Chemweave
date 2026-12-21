@@ -95,7 +95,7 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
  * though it weren't there: split at every comma.
  */
 export function cxFields(extras: string): string[] {
-  const parts: string[] = [];
+  let parts: string[] = [];
   let depth = 0, dollar = false, cur = '';
   for (const ch of extras) {
     if (ch === '$') dollar = !dollar;
@@ -106,7 +106,7 @@ export function cxFields(extras: string): string[] {
   parts.push(cur);
   // (a $ or ( left open, text cut short or mistyped: split at every comma instead, so the fields
   // after it, LO: or Sg:, are still found by their names)
-  if (depth || dollar) { parts.length = 0; parts.push(...extras.split(',')); }
+  if (depth || dollar) parts = extras.split(',');
   const fields: string[] = [];
   for (const t of parts.map((x) => x.trim())) {
     if (!t) continue;
@@ -124,7 +124,7 @@ export function cxFieldWords(name: string): string {
   if (/^Sg[DH]?$/.test(name)) return 'S-groups (polymer brackets, data)';
   const known: Record<string, string> = {
     'LN': 'link nodes', 'LO': 'ligand orders', '$_AV': 'atom values', '(': 'coordinates', '$': 'atom labels',
-    'm': 'multicenter (hapto) bonds', 'C': 'coordination bonds', 'H': 'hydrogen bonds', 'f': 'fragment groups',
+    'm': 'multicenter or variable attachment bonds', 'C': 'coordination bonds', 'H': 'hydrogen bonds', 'f': 'fragment groups',
     'r': 'relative stereo', 'a': 'stereo groups', 'c': 'double-bond stereo', 't': 'double-bond stereo', 'ctu': 'double-bond stereo',
     'w': 'wavy bonds', 'wU': 'wedge bonds', 'wD': 'wedge bonds', 'rb': 'query features', 'u': 'query features', 's': 'query features',
   };

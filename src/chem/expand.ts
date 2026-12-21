@@ -134,7 +134,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // dative bond, or for a metal's line to a later donor atom, so CH2O on a metal at its O is
   // formaldehyde's C=O)
   const j = at && !a.group ? labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)) : null;
-  // (or a label that gives a metal its pair along the line, AcO⁻, CH3CO2⁻ or PPh3 on Pt, as the electron
+  // (or a label that gives a metal its pair along the line, AcO⁻, CH3CO2⁻ or NH3 on Pt, as the electron
   // count and the files read it: labelGivesPair)
   const own = j?.gives || (!at && !a.group && givesAlongLine(doc, a, b)) ? 0 : joinValence(b);
   // (from its first atom, too: a dative CH2O is formaldehyde wherever it joins)
@@ -161,13 +161,14 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
  * Does a label give the metal on its line (to the label's first atom) its lone pair, for Expand Label
  * (labelGivesPair), drawn out as the dative arrow it is? A wedged or hashed line, which the files read
  * as the label's own bond, stays the label's own bond and is drawn again as the wedge it was where the
- * label can take one (PMe3); only where it can't (an O⁻ or NH3) is it drawn as the arrow. And only
+ * label can take one (PEt2Ph); only where it can't (an O⁻ or NH3) is it drawn as the arrow. And only
  * when the label read giving its pair is chemistry whose first atom has that pair: no atom over its
- * valence and a first atom with a pair left (an O⁻, the P of PMe3, the N of NH3). A charged CO2⁻, COO⁻
+ * valence and a first atom with a pair left (an O⁻, the P of PEt2Ph, the N of NH3). A charged CO2⁻, COO⁻
  * or SO3⁻ read so would be C(=O)=[O⁻], so it keeps its own bond to the metal (Pt–C(=O)O⁻), as before.
  */
 function givesAlongLine(doc: Doc, a: Atom, b: Bond): boolean {
-  if (!a.label || !labelGivesPair(doc, a, b)) return false;
+  // (a double or triple line is a bond of the label's own, never one lone pair)
+  if (!a.label || b.order !== 1 || !labelGivesPair(doc, a, b)) return false;
   if (!labelGivesPair(doc, a, b, { files: true }) && !labelOverValent(a.label, joinValence(b), a.charge ?? 0).length) return false;
   if (labelOverValent(a.label, 0, a.charge ?? 0).length) return false;
   const smi = labelSmiles(a, 0);

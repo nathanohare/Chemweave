@@ -648,30 +648,6 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
 }
 
 /**
- * What a structure's SMILES sent to the Assistant is made with: its and/or stereo groups and Rac or
- * Rel flag (`enhanced`), so a racemate isn't sent as one enantiomer, and the ions typed as text and
- * grouped with it (`species`), so a salt isn't sent as its cation alone, as Structure to Name and the
- * Analysis panel read it.
- */
-export function assistantSmilesOptions(doc: Doc, atoms: Iterable<number>, m: Measure = plainMeasure(doc)): { species: PlacedSpecies[]; enhanced: true } {
-  return { species: placeSpecies(doc, groupedIons(doc, atoms, m), m), enhanced: true };
-}
-
-/**
- * assistantSmilesOptions for structures sent one by one (each fragment of a drawing): an ion grouped
- * with two of them, a typed Na⁺ grouped with a salt drawn as two fragments, goes with the first only,
- * so it is sent once, not once with each.
- */
-export function assistantSmilesOptionsEach(doc: Doc, frags: readonly Iterable<number>[], m: Measure = plainMeasure(doc)): { species: PlacedSpecies[]; enhanced: true }[] {
-  const taken = new Set<Caption>();
-  return frags.map((f) => {
-    const ions = groupedIons(doc, f, m).filter((c) => !taken.has(c));
-    for (const c of ions) taken.add(c);
-    return { species: placeSpecies(doc, ions, m), enhanced: true as const };
-  });
-}
-
-/**
  * These text boxes' species, each at the middle of its box (text boxes that aren't chemistry are
  * left out); with `reagents`, text over and under arrows is read too (reagentSpecies).
  */

@@ -108,7 +108,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, assistantSmilesOptions, assistantSmilesOptionsEach, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -133,6 +133,7 @@ import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
+import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
@@ -4383,20 +4384,12 @@ async function assistantItems(): Promise<SendItem[] | null> {
   // (what is read below waits for the chemistry engine: if another tab, slide or page comes to the front meanwhile, none of it is used)
   const tab = focusTab(), key = doc.contentsKey;
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
-  // (the ions typed as text and grouped with each structure, so a salt isn't sent as its cation alone:
-  // an ion grouped with two of the structures sent goes with one, assistantSmilesOptionsEach)
-  const ionsOf = new Map<Set<number>, ReturnType<typeof assistantSmilesOptions>>();
-  const give = (frags: Set<number>[]) => { assistantSmilesOptionsEach(doc, frags, editor.measure()).forEach((o, i) => ionsOf.set(frags[i], o)); };
-  const smilesOf = async (atoms: Set<number>): Promise<string | null> => {
-    // (numbered repeat groups drawn out; one too large to draw out is left out, as Copy as SMILES gives none)
-    // (with its and/or stereo groups and Rac or Rel flag: a racemate is sent as one, &1, not as an enantiomer)
-    const ex = drawnOutMolfile(doc, atoms, ionsOf.get(atoms) ?? assistantSmilesOptions(doc, atoms, editor.measure()));
-    return ex.generic.length || ex.repeatLeft ? null : chem.molToSmiles(ex.molblock).catch(() => null);
-  };
+  // (each with the ions typed as text and grouped with it, its stereo groups and its repeat groups
+  // drawn out; one that can't be sent is left out: assistantSmilesEach)
+  const smilesOf = async (frags: Set<number>[]) => (await assistantSmilesEach(doc, frags, (mb) => chem.molToSmiles(mb), editor.measure())).filter((x): x is string => !!x);
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
-    give(picked);
-    const got = (await Promise.all(picked.map(smilesOf))).filter((s): s is string => !!s);
+    const got = await smilesOf(picked);
     if (gone()) return null;
     if (got.length) items.push({ id: 'selection', label: got.length === 1 ? 'the selected structure as SMILES' : `the ${got.length} selected structures as SMILES`, text: got.join('\n'), on: true });
   }
@@ -4435,8 +4428,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
       for (const x of f) seen.add(x);
       frags.push(f);
     }
-    give(frags);
-    const got = (await Promise.all(frags.map(smilesOf))).filter((s): s is string => !!s);
+    const got = await smilesOf(frags);
     if (gone()) return null;
     if (got.length) items.push({ id: 'drawing', label: got.length === 1 ? 'the structure in the drawing as SMILES' : `the ${got.length} structures in the drawing as SMILES`, text: got.join('\n'), on: true });
   }
@@ -4482,8 +4474,11 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
     const atoms = old.flatMap((f) => [...f]);
     const xs = atoms.map((id) => doc.atoms.get(id)!.x), ys = atoms.map((id) => doc.atoms.get(id)!.y);
     const c = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    // (the ions typed as text that are sent with these structures go too: the proposal has its own)
+    const ions = assistantIonsEach(doc, old, editor.measure()).flat();
     doc.edit('Assistant: Replace Structure', () => {
       for (const id of atoms) doc.removeAtom(id);
+      for (const c of ions) doc.removeCaption(c.id);
       ids = addMolfile(doc, mb, c.x, c.y);
     });
   } else {
@@ -4567,11 +4562,10 @@ const liveHost: LiveHost = {
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
     // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either;
     // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
-    // (an ion grouped with two of the structures goes with one: assistantSmilesOptionsEach)
-    const shown = d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
-    const mols = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size).map((f, i, all) => drawnOutMolfile(shown, f, assistantSmilesOptionsEach(shown, all, editor.measure())[i])).filter((ex) => !ex.generic.length && !ex.repeatLeft).map((ex) => ex.molblock) : [];
-    const selected: string[] = [];
-    if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
+    // (with the ions typed as text and grouped with each: assistantSmilesEach, which takes all it needs from the drawing before it waits)
+    const shown = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
+    const frags = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
+    const selected = shown ? (await assistantSmilesEach(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure())).filter((x): x is string => !!x) : [];
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
   },
   insert: async (cdxml, replace, who, notes = []) => {
@@ -4590,6 +4584,8 @@ const liveHost: LiveHost = {
     // (in place of the selected structures, centred where they were; else where a paste goes)
     const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
     const old = frags.flatMap((f) => [...f]);
+    // (with the ions typed as text that are read with them, so a salt put in place of a salt has its counterion once)
+    const ions = assistantIonsEach(doc, frags, editor.measure()).flat();
     let at = pastePoint();
     if (old.length) {
       const xs = old.map((id) => doc.atoms.get(id)!.x), ys = old.map((id) => doc.atoms.get(id)!.y);
@@ -4599,6 +4595,7 @@ const liveHost: LiveHost = {
     doc.begin(`${old.length ? 'Replace' : 'Add'} (${who})`);
     try {
       for (const id of old) doc.removeAtom(id);
+      for (const c of ions) doc.removeCaption(c.id);
       editor.sel = insertDrawing(doc, src, at);
       if (!old.length) editor.placeClear(placingPage());
       doc.commit();
@@ -4824,7 +4821,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   // (what was left out and what was narrowed in one message, so neither replaces the other)
   const narrowed = queryNotes(query);
   const told = [
-    ...(leftOut.length ? [`its CXSMILES fields ${leftOut.join(', ')} were omitted, as they do not belong to a single structure`] : []),
+    ...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} could not be carried to the separate structures and were left out`] : []),
     ...narrowed,
   ];
   finishTyping();

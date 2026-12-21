@@ -2232,7 +2232,9 @@ function esterJoinedLast(items: Item[], ext: number): Item[] | null {
   const tail = acylBefore(after), acyl = acylBefore(before);
   if (!tail || !acyl) return null;
   const o: Item = { tok: { kind: 'el', text: 'O', count: 1, charge: '' } };
-  const out = [...tail, o, items[i], { ...o }, ...acyl];
+  // (the O put before the C is marked, −1 being no place in the text, so it is found again below)
+  const joining: Item = { tok: { kind: 'el', text: 'O', count: 1, charge: '', at: -1 } };
+  const out = [...tail, joining, items[i], o, ...acyl];
   const b = new LabelBuilder(ext);
   b.seq(out);
   const g = b.finish();
@@ -2245,13 +2247,15 @@ function esterJoinedLast(items: Item[], ext: number): Item[] | null {
   const deg = (x: number) => g.bonds.filter((e) => e.a === x || e.b === x).length;
   const at = g.bonds.filter((e) => e.a === c || e.b === c).map((e) => ({ to: e.a === c ? e.b : e.a, order: e.order }));
   const oxo = at.filter((x) => x.order === 2 && g.atoms[x.to].z === 8 && deg(x.to) === 1);
-  const ether = at.filter((x) => x.order === 1 && g.atoms[x.to].z === 8 && deg(x.to) === 2);
-  if (at.length !== 3 || oxo.length !== 1 || ether.length < 1) return null;
+  // (the ether O is the one put before the C, never one of the acyl's own, the MeO of MeOCO2C)
+  const o1 = b.pos.get(-1);
+  const ether = at.find((x) => x.to === o1 && x.order === 1 && deg(x.to) === 2);
+  if (at.length !== 3 || oxo.length !== 1 || !ether) return null;
   // (the ether O's other bond, to the tail, is single and the tail's atom has no oxo of its own)
   const other = (e: MiniBond, x: number) => (e.a === x ? e.b : e.a);
   const hasOxo = (x: number) => g.bonds.some((f) => (f.a === x || f.b === x) && f.order === 2 && g.atoms[other(f, x)].z === 8);
-  const o2 = ether.some((x) => g.bonds.some((e) => (e.a === x.to || e.b === x.to) && other(e, x.to) !== c && e.order === 1 && !hasOxo(other(e, x.to))));
-  return o2 ? out : null;
+  const bridges = g.bonds.some((e) => (e.a === ether.to || e.b === ether.to) && other(e, ether.to) !== c && e.order === 1 && !hasOxo(other(e, ether.to)));
+  return bridges ? [...tail, o, items[i], { ...o }, ...acyl] : null;
 }
 
 /** reversedItems for a label with no bond written in it and no hydrogens first to swap (hydrogensFirst). */

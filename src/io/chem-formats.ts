@@ -633,12 +633,6 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       if (b && ends.length >= 2 && (how === 'ALL' || how === 'ANY')) {
         b.endpts = ends;
         b.attach = how === 'ALL' ? 'all' : 'any';
-        // (the bond's point, a "*" in the CTfile Formats: RDKit writes the * of a CXSMILES m: field, or a
-        // SMILES's, as the query "any atom but hydrogen", NOT [H]; read as the point it is, not a query atom)
-        for (const k of [b.a, b.b]) {
-          const e = atoms[k];
-          if (e && !ends.includes(k) && e.list === 'not' && e.sym.replace(/\s+/g, '') === 'NOT[H]') { e.sym = '*'; delete e.label; delete e.list; }
-        }
       }
       if (b) bonds.push(b);
     } else if (block === 'SGROUP') {
@@ -662,11 +656,34 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   let bondLines = 0, blk = '';
   for (const w of words) { if (w[0] === 'BEGIN' || w[0] === 'END') blk = w[0] === 'BEGIN' ? w[1] : ''; else if (blk === 'BOND') bondLines++; }
   if (atoms.length < (counted[0] || 0) || bondLines < (counted[1] || 0)) return null;
+  notHydrogenPoints(atoms, bonds);
   hFromValence(atoms, bonds, vals);
   const mol: FMol = { atoms, bonds, ...(name ? { name } : {}), ...(chiral ? { chiral } : {}), ...(ours && !chiral ? { absAsFlags: true } : {}) };
   // (stopped at the next record's $$$$, not an M  END: that line is the record's end, not skipped)
   const shown = !keepSup && ours && mul.length ? shownUnits(mol, sup, mul) : { mol, sup };
   return { mol: keepSup ? withSup(mol, sup) : contract(shown.mol, shown.sup, ours), end: lines[end]?.startsWith('$$$$') ? end : end + 1 };
+}
+
+/**
+ * A multicentre bond's point, a "*" in the CTfile Formats, which RDKit writes (the * of a CXSMILES m:
+ * field, or a SMILES's) as the query "any atom but hydrogen", NOT [H]: read as the point it is, not a
+ * query atom. One end only, and only when the bond has no "*" already: the other end is then a query
+ * atom of the file's own, and stays one. With both ends NOT [H], the one with no other bond.
+ */
+function notHydrogenPoints(atoms: FAtom[], bonds: FBond[]): void {
+  let degree: number[] | null = null;
+  for (const b of bonds) {
+    if (!b.endpts?.length) continue;
+    const ends = [b.a, b.b].filter((k) => atoms[k] && !b.endpts!.includes(k));
+    if (ends.some((k) => atoms[k].sym === '*')) continue;
+    const not = ends.filter((k) => atoms[k].list === 'not' && atoms[k].sym.replace(/\s+/g, '') === 'NOT[H]');
+    if (!not.length) continue;
+    if (not.length > 1 && !degree) { degree = atoms.map(() => 0); for (const x of bonds) { degree[x.a]++; degree[x.b]++; } }
+    const e = atoms[not.find((k) => degree?.[k] === 1) ?? not[0]];
+    e.sym = '*';
+    delete e.label;
+    delete e.list;
+  }
 }
 
 /** A superatom S-group as read: its atoms, label, and whether the file shows it expanded. */
