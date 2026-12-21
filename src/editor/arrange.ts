@@ -13,7 +13,7 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 // cycle is harmless)
 import { diagramContents } from '../design/diagrams';
 import { addStructureParts } from './compound-parts';
-import { repeatBracketsOf } from '../chem/move-structure';
+import { joinedByBrackets, repeatBracketsOf } from '../chem/move-structure';
 
 export interface Selection {
   atoms: Set<number>;
@@ -183,10 +183,16 @@ export function pieces(doc: Doc, sel: Selection, m: Measure): Unit[] {
 /**
  * The things to line up, space out, wrap or keep clear of each other: as pieces, with each structure's
  * repeat brackets one object with it, picked or not. Moved on their own, or left where they were, they
- * would enclose other atoms, and the structure would be another compound (chem/move-structure.ts).
+ * would enclose other atoms, and the structure would be another compound (chem/move-structure.ts). Structures
+ * in one pair of brackets (a salt's two ions) are one thing with it.
  */
 export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
-  const us = pieces(doc, sel, m);
+  let us = pieces(doc, sel, m);
+  const to = joinedByBrackets(doc, us.map((u) => u.atoms));
+  if (to.some((k, i) => k !== i)) {
+    us.forEach((u, i) => { if (to[i] !== i) joinUnit(us[to[i]], u); });
+    us = us.filter((_, i) => to[i] === i);
+  }
   const bracketsOf = repeatBracketsOf(doc);
   const own = new Set<number>();
   for (const u of us) for (const id of u.atoms.length ? bracketsOf(new Set(u.atoms)) : []) {
@@ -197,6 +203,15 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
     if (!doc.shapes.get(u.shapes[0])?.frame) u.box = unionRect(u.box, shapeBox(doc.shapes.get(id)!));
   }
   return own.size ? us.filter((u) => u.atoms.length || u.captions.length || u.arrows.length || u.shapes.length !== 1 || !own.has(u.shapes[0])) : us;
+}
+
+/** Join unit `other` to `into`. */
+function joinUnit(into: Unit, other: Unit): void {
+  into.atoms.push(...other.atoms); into.captions.push(...other.captions); into.arrows.push(...other.arrows); into.shapes.push(...other.shapes);
+  into.box = unionRect(into.box, other.box)!;
+  const f = ownFocus(into, other);
+  if (f.focus) into.focus = f.focus; else delete into.focus;
+  if (f.own) into.own = true;
 }
 
 /**
@@ -226,11 +241,7 @@ export function joinGroups(doc: Doc, us: Unit[]): Unit[] {
     }
     const into = hits[0];
     for (const other of [u, ...hits.slice(1)]) {
-      into.atoms.push(...other.atoms); into.captions.push(...other.captions); into.arrows.push(...other.arrows); into.shapes.push(...other.shapes);
-      into.box = unionRect(into.box, other.box)!;
-      const f = ownFocus(into, other);
-      if (f.focus) into.focus = f.focus; else delete into.focus;
-      if (f.own) into.own = true;
+      joinUnit(into, other);
       if (other !== u) { out.splice(out.indexOf(other), 1); for (const [g, v] of byGrp) if (v === other) byGrp.set(g, into); }
     }
     for (const g of gs) byGrp.set(g, into);

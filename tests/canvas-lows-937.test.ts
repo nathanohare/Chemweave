@@ -751,7 +751,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
       placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
       pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
-      moveWithBrackets: runnable(mainBody('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape: (await later('chem/reaction')).moveItemShape }),
+      moveStructure: (await later('chem/move-structure')).moveStructure,
     });
     expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);
     expect(said).toEqual([]);

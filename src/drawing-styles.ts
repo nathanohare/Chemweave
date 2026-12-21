@@ -9,7 +9,7 @@ import { Doc, type Atom, type Bond, type Contents } from './model';
 import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
-import { repeatBracketsOf } from './chem/move-structure';
+import { joinedByBrackets, repeatBracketsOf } from './chem/move-structure';
 import { TINY_BOND, typicalLength } from './geom';
 
 export interface StylePreset {
@@ -187,7 +187,10 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
   if (how === 'restyle') {
     // (each structure's repeat brackets are resized with it, so they go on enclosing the same atoms)
     const bracketsOf = repeatBracketsOf(doc);
-    for (const frag of doc.fragments()) {
+    // (structures in one pair, a salt's two ions, are resized as one)
+    const frags = doc.fragments(), to = joinedByBrackets(doc, frags);
+    to.forEach((k, i) => { if (k !== i) for (const id of frags[i]) frags[k].add(id); });
+    for (const frag of frags.filter((_, i) => to[i] === i)) {
       const ids = [...frag];
       const brackets = bracketsOf(frag);
       const lengths: number[] = [];

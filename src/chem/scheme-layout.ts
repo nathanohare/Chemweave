@@ -664,7 +664,7 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
       const it = find(ref);
       if (!it) continue;
       if (it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption)) || (it.shape !== undefined && doc.shapes.get(it.shape)?.locked)) continue;
-      if (it.atoms.length) move(it.atoms, d, atomsShiftedBy(find, plan.shifts, d));
+      if (it.atoms.length) move(it.atoms, d, () => atomsShiftedBy(find, plan.shifts, d));
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }

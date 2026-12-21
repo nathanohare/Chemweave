@@ -2,59 +2,103 @@
 // (polymer.ts repeatGroups), so a structure moved without them slides out of its brackets and becomes
 // another compound: CH3-[CH2]4-CH3 reads as propane beside a pair of empty brackets. Everything that
 // moves whole structures by itself (a scheme laid out, Align, a paste moved clear, a table's cells)
-// moves them through structureMover, or asks repeatBracketsOf which brackets go too.
+// moves them through structureMover, or asks repeatBracketsOf which brackets go too; everything that takes
+// structures out does it through structureRemover, so no empty brackets are left to close round what comes next.
 
-import type { Doc } from '../model';
+import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
 import { repeatGroups } from './polymer';
 import { moveItemShape } from './reaction';
 
+/** A repeat group's bracket shapes, the atoms they enclose, and all its atoms: those and the ones bonded to them across the brackets. */
+export interface HeldGroup { shapes: number[]; inner: number[]; atoms: number[] }
+
+/** Every repeat group in the drawing that encloses something. */
+export function heldGroups(doc: Doc): HeldGroup[] {
+  if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
+  return repeatGroups(doc).filter((g) => g.inner.length).map((g) => ({
+    shapes: [...new Set([g.label.id, g.other.id])],
+    inner: g.inner,
+    atoms: [...new Set([...g.inner, ...g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; })])],
+  }));
+}
+
+/** Atoms that go together, or how to work them out (asked only when a repeat group is there to need them). */
+type Atoms = ReadonlySet<number> | (() => ReadonlySet<number>);
+
 /**
- * Which repeat brackets go with atoms that move: a function giving the bracket shapes of the groups
- * whose atoms all move, those bonded to them across the brackets as well. Brackets round something that
- * stays, wholly or in part, stay with it (one atom pulled along a chain leaves the brackets where they
- * are), and so do locked ones. `near`: only groups that hold one of these atoms.
+ * Which repeat brackets go with atoms that move (or are copied, or deleted): a function giving the
+ * bracket shapes of the groups whose atoms all go, those bonded to them across the brackets as well.
+ * Brackets round something that stays, wholly or in part, stay with it (one atom pulled along a chain
+ * leaves the brackets where they are). Locked ones go too: locking keeps a bracket from being picked and
+ * dragged by itself, and one left behind would make its structure another compound. `near`: only groups
+ * that hold one of these atoms.
  * Which atoms each pair encloses is read once, as the drawing is now: make it before anything moves,
  * since a structure on its way can pass through another's brackets.
  */
-export function repeatBracketsOf(doc: Doc): (moving: ReadonlySet<number>, near?: Iterable<number>) => number[] {
-  const some = [...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat);
-  const groups = !some ? [] : repeatGroups(doc).filter((g) => g.inner.length).map((g) => ({
-    shapes: [...new Set([g.label.id, g.other.id])],
-    inner: g.inner,
-    // (the atoms outside that the crossing bonds go to)
-    outer: g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; }),
-  }));
+export function repeatBracketsOf(doc: Doc): (moving: Atoms, near?: Iterable<number>) => number[] {
+  const byAtom = new Map<number, HeldGroup[]>();
+  for (const g of heldGroups(doc)) for (const id of g.inner) { const list = byAtom.get(id); if (list) list.push(g); else byAtom.set(id, [g]); }
   return (moving, near) => {
-    if (!groups.length) return [];
-    const mine = near && new Set(near);
-    const out = new Set<number>();
-    for (const g of groups) {
-      if (mine && !g.inner.some((id) => mine.has(id))) continue;
-      if (!g.inner.every((id) => moving.has(id)) || !g.outer.every((id) => moving.has(id))) continue;
-      for (const id of g.shapes) { const s = doc.shapes.get(id); if (s && !s.locked) out.add(id); }
+    if (!byAtom.size) return [];
+    let all = typeof moving === 'function' ? undefined : moving;
+    const seen = new Set<HeldGroup>(), out = new Set<number>();
+    for (const id of near ?? (all ??= (moving as () => ReadonlySet<number>)())) for (const g of byAtom.get(id) ?? []) {
+      if (seen.has(g)) continue;
+      seen.add(g);
+      const set = (all ??= (moving as () => ReadonlySet<number>)());
+      if (g.atoms.every((a) => set.has(a))) for (const s of g.shapes) if (doc.shapes.has(s)) out.add(s);
     }
     return [...out];
   };
 }
 
 /**
+ * Sets of atoms (structures) with those that share a pair of repeat brackets joined into one: a salt's
+ * two ions in one pair are lined up, spaced out and resized as one thing, or the pair would lose one of
+ * them. Only for a pair whose atoms are all in the sets. Gives, for each set, the number of the set it is joined to.
+ */
+export function joinedByBrackets(doc: Doc, sets: readonly Iterable<number>[]): number[] {
+  const to = sets.map((_, i) => i);
+  const groups = heldGroups(doc);
+  if (!groups.length) return to;
+  const root = (i: number): number => { while (to[i] !== i) i = to[i]; return i; };
+  const setOf = new Map<number, number>();
+  sets.forEach((s, i) => { for (const id of s) setOf.set(id, i); });
+  for (const g of groups) {
+    const at = g.atoms.map((id) => setOf.get(id));
+    if (at.some((i) => i === undefined)) continue;
+    // (to the first of them, which keeps its place in the order)
+    const roots = at.map((i) => root(i!)), first = Math.min(...roots);
+    for (const r of roots) to[r] = first;
+  }
+  return to.map((_, i) => root(i));
+}
+
+/** The repeat brackets among a drawing's contents (a structure kept in a diagram's settings). */
+export function repeatBracketsIn(c: Contents): Set<number> {
+  if (!c.shapes.some((s) => s.kind === 'bracket' && s.repeat)) return new Set();
+  const d = new Doc();
+  d.restoreContents(structuredClone(c));
+  return new Set(repeatBracketsOf(d)(new Set(d.atoms.keys())));
+}
+
+/**
  * Moves structures with their repeat brackets: one mover for everything a command moves, made before
  * the first move. `together`: all the atoms that move by the same distance in the command, when a group
- * can enclose more than this structure (a salt's two ions in one pair of brackets). `skip`: shapes the
- * caller moves itself. Call inside an edit.
+ * can enclose more than this structure (a salt's two ions in one pair of brackets), or a function giving
+ * them, asked only for a structure in a repeat group. `skip`: shapes the caller moves itself. Call inside an edit.
  */
-export function structureMover(doc: Doc): (atoms: Iterable<number>, d: Vec, together?: ReadonlySet<number>, skip?: ReadonlySet<number>) => void {
+export function structureMover(doc: Doc): (atoms: Iterable<number>, d: Vec, together?: Atoms, skip?: ReadonlySet<number>) => void {
   const bracketsOf = repeatBracketsOf(doc);
   const moved = new Set<number>();
   return (atoms, d, together, skip) => {
     const ids = [...atoms];
     if (!ids.length) return;
-    const all = together ?? new Set(ids);
-    for (const id of bracketsOf(all, ids)) {
+    for (const id of bracketsOf(together ?? new Set(ids), ids)) {
       if (moved.has(id) || skip?.has(id)) continue;
       moved.add(id);
-      moveItemShape(doc, id, d, all);
+      moveItemShape(doc, id, d);
     }
     doc.moveAtoms(ids, d.x, d.y);
   };
@@ -62,7 +106,22 @@ export function structureMover(doc: Doc): (atoms: Iterable<number>, d: Vec, toge
 
 /** Move atoms just added and the repeat brackets drawn with them (`brackets`, as their reader gave them) by d. Call inside an edit. */
 export function moveStructure(doc: Doc, atoms: Iterable<number>, brackets: Iterable<number>, d: Vec): void {
-  const ids = new Set(atoms);
-  for (const id of brackets) moveItemShape(doc, id, d, ids);
-  doc.moveAtoms(ids, d.x, d.y);
+  for (const id of brackets) moveItemShape(doc, id, d);
+  doc.moveAtoms(atoms, d.x, d.y);
+}
+
+/** Takes atoms out of the drawing. */
+export type StructureRemover = (atoms: Iterable<number>) => void;
+
+/**
+ * Takes structures out with their repeat brackets: made before anything is removed, and before a
+ * structure put in their place is there, whose atoms their brackets would enclose. Call inside an edit.
+ */
+export function structureRemover(doc: Doc): StructureRemover {
+  const bracketsOf = repeatBracketsOf(doc);
+  return (atoms) => {
+    const ids = new Set(atoms);
+    for (const id of bracketsOf(ids)) doc.removeShape(id);
+    for (const id of ids) doc.removeAtom(id);
+  };
 }

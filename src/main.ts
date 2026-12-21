@@ -114,6 +114,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
+import { moveStructure } from './chem/move-structure';
+import { relaidWithBrackets, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
@@ -266,7 +268,7 @@ import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
 import { idText, labelClashes, parseIdStart, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
-import { arrowKind, moveItemShape, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
+import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
@@ -4792,12 +4794,6 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
  * Paste a reaction (reaction SMILES or an RXN file): its starting materials in a row with + signs,
  * an arrow with the agents over it, and its products, tidied by Clean Up Reaction.
  */
-/** Move pasted atoms and the repeat brackets drawn round them by (dx, dy), in the open edit: the brackets stay round the atoms they enclose. */
-function moveWithBrackets(atoms: number[], shapes: number[], dx: number, dy: number): void {
-  doc.moveAtoms(atoms, dx, dy);
-  for (const id of shapes) moveItemShape(doc, id, { x: dx, y: dy });
-}
-
 async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false): Promise<boolean> {
   let mols: { reactants: string[]; agents: string[]; products: string[] } | null = null;
   const rxnFile = isRxn(text);
@@ -4880,7 +4876,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         const own: number[] = [];
         const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext(), shapes: own });
         const b = boxOf(ids);
-        moveWithBrackets(ids, own, at - b.x1, y - (b.y1 + b.y2) / 2);
+        moveStructure(doc, ids, own, { x: at - b.x1, y: y - (b.y1 + b.y2) / 2 });
         made.push(...ids);
         brackets.push(...own);
         return b.x2 - b.x1;
@@ -4903,7 +4899,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         const own: number[] = [];
         const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext(), shapes: own });
         const b = boxOf(ids);
-        moveWithBrackets(ids, own, ax - b.x1, -bl * 0.6 - b.y2);
+        moveStructure(doc, ids, own, { x: ax - b.x1, y: -bl * 0.6 - b.y2 });
         made.push(...ids);
         brackets.push(...own);
         ax += b.x2 - b.x1 + gap * 0.5;
@@ -4917,7 +4913,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       });
       // the whole reaction where pasting goes
       const dx = c.x - x / 2, dy = c.y;
-      moveWithBrackets(made, brackets, dx, dy);
+      moveStructure(doc, made, brackets, { x: dx, y: dy });
       for (const id of arrows) { const a = doc.arrows.get(id)!; doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
       for (const id of caps) { const k = doc.captions.get(id)!; doc.updateCaption(id, { x: k.x + dx, y: k.y + dy }); }
       editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set(brackets) };
@@ -5039,6 +5035,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
   return out;
 }
 
+/** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
+const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
+
 /** Structure > Clean Up Structure. Pressed again on the same structures, it steps through other ways of laying them out. */
 async function cleanUpStructures(): Promise<void> {
   // (the engine's layouts are for the drawing showing when it was asked: review F319)
@@ -5047,6 +5046,7 @@ async function cleanUpStructures(): Promise<void> {
   if (here.left()) return;
   const r = editor.cleanUp(seeds);
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond.', 5000);
+  else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). Clean Up again for the next, or Clean Up Options… to see them all.`, 4000);
 }
@@ -5097,18 +5097,22 @@ async function cleanUpChoices(): Promise<void> {
   const pickOf = (k: number, turn: number, mirror: boolean) => options[k].map((o) => turnOption(o, turn, mirror));
   const preview = (k: number, turn: number, mirror: boolean) => {
     const d = extractDrawing(doc, sel);
+    const laid = pickOf(k, turn, mirror).map((o): Relaid => ({
+      atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
+      bonds: [...o.displays].filter(([id]) => d.bonds.has(id)).map(([id, look]) => { const e = o.ends?.get(id); return [id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }]; }),
+    }));
+    // (its repeat brackets where they will go)
+    const fit = relaidWithBrackets(d, laid);
     d.bulk(() => {
-      for (const o of pickOf(k, turn, mirror)) {
-        for (const [id, p] of o.pos) if (d.atoms.has(id)) d.updateAtom(id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) });
-        for (const [id, look] of o.displays) if (d.bonds.has(id)) { const e = o.ends?.get(id); d.updateBond(id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }); }
-      }
+      for (const l of fit.layouts) { for (const [id, p] of l.atoms) d.updateAtom(id, p); for (const [id, p] of l.bonds) d.updateBond(id, p); }
+      for (const [id, at] of fit.brackets) d.updateShape(id, at);
     });
     const pic = recordPicture(d, 6);
     return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
   };
   const got = await askCleanUpOption(labels, preview);
   if (!got) return;
-  editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror));
+  if (!editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror)) && editor.bracketsHeld) flash(BRACKETS_HELD, 5000);
 }
 
 /**

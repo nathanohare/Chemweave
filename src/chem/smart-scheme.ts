@@ -25,7 +25,7 @@ import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
-import { repeatBracketsOf, structureMover } from './move-structure';
+import { repeatBracketsOf, structureMover, structureRemover, type StructureRemover } from './move-structure';
 
 export type SmartLayout = 'line' | 'rows' | 'snake' | 'down' | 'tree' | 'cycle';
 
@@ -868,7 +868,7 @@ export function moveSlot(doc: Doc, m: Measure, frameId: number, from: number, to
 }
 
 function removeItem(doc: Doc, it: Item): void {
-  for (const a of it.atoms) doc.removeAtom(a);
+  structureRemover(doc)(it.atoms);
   if (it.caption !== undefined) doc.removeCaption(it.caption);
   if (it.shape !== undefined) doc.removeShape(it.shape);
 }
@@ -1025,7 +1025,7 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   }
   const at = mid(slot.box);
   const cap = doc.addCaption({ x: at.x, y: at.y, runs: chemRuns(`species ${k + 1}`), justify: 'center' });
-  for (const a of goneAtoms) doc.removeAtom(a);
+  structureRemover(doc)(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   doc.updateShape(frameId, {
@@ -1041,8 +1041,8 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   return cap.id;
 }
 
-/** Replace species `k` (whether text, placeholder box, or an existing 2-D structure) with `atoms` (and optional `captions`). Call inside an edit. */
-export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: number, atoms: number[], captions: number[] = []): boolean {
+/** Replace species `k` (whether text, placeholder box, or an existing 2-D structure) with `atoms` (and optional `captions`). `take`: takes the old one out, made before the new one was put down (which can lie over it). Call inside an edit. */
+export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: number, atoms: number[], captions: number[] = [], take: StructureRemover = structureRemover(doc)): boolean {
   const read = readSmart(doc, m, frameId);
   const slot = read?.slots[k];
   const f = doc.shapes.get(frameId)?.frame;
@@ -1059,7 +1059,7 @@ export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: numbe
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
   for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
-  for (const a of goneAtoms) doc.removeAtom(a);
+  take(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   doc.updateShape(frameId, {
@@ -1216,7 +1216,7 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
     if (!named(it)) for (const a of it.atoms) goneAtoms.add(a);
     else if (!refsUsedInFrame(doc, f, itemRefs(it), except)) for (const a of it.atoms) leaving.add(a);
   }
-  for (const a of goneAtoms) doc.removeAtom(a);
+  structureRemover(doc)(goneAtoms);
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
   step[part] = (step[part] ?? []).filter((r) => !oldRefs.has(r));
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
@@ -1228,8 +1228,8 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
   return true;
 }
 
-/** Replace what joins or leaves at step `k` (`above` or `below` its arrow) with `atoms` (and optional `captions`). Call inside an edit. */
-export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: number, part: Exclude<StepPart, 'inside'>, atoms: number[], captions: number[] = []): boolean {
+/** Replace what joins or leaves at step `k` (`above` or `below` its arrow) with `atoms` (and optional `captions`). `take`: takes the old one out, made before the new one was put down (which can lie over it). Call inside an edit. */
+export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: number, part: Exclude<StepPart, 'inside'>, atoms: number[], captions: number[] = [], take: StructureRemover = structureRemover(doc)): boolean {
   const read = readSmart(doc, m, frameId);
   const l = read?.links[k];
   const f = doc.shapes.get(frameId)?.frame;
@@ -1253,7 +1253,7 @@ export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: numbe
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
   for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
-  for (const a of goneAtoms) doc.removeAtom(a);
+  take(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };

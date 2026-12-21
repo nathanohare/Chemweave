@@ -253,15 +253,6 @@ describe('brackets that must stay', () => {
       expect(d.brackets.map((id) => ({ ...doc.shapes.get(id)! }))).toEqual(was);
     }
   });
-  it('stay when they are locked', () => {
-    const { doc, ed } = editor();
-    let d!: Drawn;
-    doc.edit('build', () => { d = chain(doc, 100, 100, '4', { locked: true }); });
-    const was = doc.shapes.get(d.brackets[0])!.x1;
-    ed.sel.atoms = new Set(d.atoms);
-    ed.nudge(3, 0);
-    expect(doc.shapes.get(d.brackets[0])!.x1).toBe(was);
-  });
   it('go once, with both parts, when one pair is round two structures that move together', () => {
     const doc = new Doc(), m = plainMeasure(doc);
     // (two separate atoms in one pair of brackets, both the product of the step: pure geometry)

@@ -19,6 +19,7 @@ import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
 import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
+import { repeatBracketsIn, repeatBracketsOf } from '../chem/move-structure';
 import { keepLabels, readLabels } from './frame-labels';
 import { maxOf, minOf } from '../io/min-max';
 import { freshGroups } from '../editor/groups';
@@ -161,6 +162,8 @@ export interface EnergyData {
   h: number;
   /** How far the plot sits inside its frame on each side, as last drawn (so it is drawn again in the same place). */
   margins?: { l: number; t: number; r: number; b: number };
+  /** The last drawing put its structures' repeat brackets on: one with none now had them deleted by hand (one from a version that left them out gets them). */
+  repeatsDrawn?: true;
 }
 
 /** An energy diagram's own look (the Format part of its window). Sizes and widths in points. */
@@ -1377,6 +1380,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // (any sign stuck to its atoms: one put on by hand may not be one of the frame's)
     const pinned = [...doc.shapes.values()].filter((sh) => sh.pin && !energyDrawn(sh));
     const absorbed: number[] = [];
+    const bracketsOf = repeatBracketsOf(doc);
+    const brackets = new Set<number>();
     const near = (p: number, q: number) => Math.abs(p - q) < 0.01;
     for (const { q, found, parts, d: off, edited, byAtoms } of matched) {
       const c = q.drawn!;
@@ -1480,9 +1485,29 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const now = new Set(atoms.map((a) => a.id));
       const gone = left.filter((sh) => sh.pin!.ref.slice(0, sh.pin!.on === 'atom' ? 1 : 2).every((x) => placedAt.has(x)) || (!!byAtoms && !sh.pin!.ref.every((x) => now.has(x))));
       if (gone.length) changed = true;
+      // (its repeat brackets, where they now are: moved, restyled, added or deleted by hand)
+      const had = repeatBracketsIn(c), stored = c.shapes.filter((sh) => had.has(sh.id));
+      const live = bracketsOf(new Set(toDrawn.keys())).map((id) => doc.shapes.get(id)!);
+      for (const sh of live) brackets.add(sh.id);
+      const rest = [...stored];
+      const nowBrackets = live.length || old.energy?.repeatsDrawn ? live.map((sh) => {
+        const { id: _id, bracketPair, grp, ...look } = structuredClone(sh);
+        const at = { x1: sh.x1 - off.x, y1: sh.y1 - off.y, x2: sh.x2 - off.x, y2: sh.y2 - off.y };
+        const same = (o: Shape, tol: number) => (['x1', 'y1', 'x2', 'y2'] as const).every((k) => Math.abs(o[k] - at[k]) < tol);
+        // (the stored one it is a copy of: the one where it sits, else one on the same side)
+        let i = rest.findIndex((o) => same(o, 0.01));
+        if (i < 0) i = rest.findIndex((o) => !!o.repeat === !!sh.repeat);
+        const mine = i >= 0 ? rest.splice(i, 1)[0] : undefined;
+        if (mine && same(mine, 0.01) && lookOf(mine) === lookOf(sh)) return mine;
+        changed = true;
+        const pair = mine ? mine.bracketPair : local(pairMap, bracketPair, () => nextPair++);
+        const g = mine ? mine.grp : local(grpMap, grp, () => nextGrp++);
+        return { ...look, ...at, id: mine?.id ?? nextShape++, ...(g !== undefined ? { grp: g } : {}), ...(pair !== undefined ? { bracketPair: pair } : {}) } as Shape;
+      }) : rest.splice(0);
+      if (rest.length) changed = true;
       if (changed) {
         const ownSet = new Set(own);
-        fresh.set(q, { ...c, atoms, bonds, shapes: [...c.shapes.filter((sh) => !ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh))), ...signs] });
+        fresh.set(q, { ...c, atoms, bonds, shapes: [...c.shapes.filter((sh) => !had.has(sh.id) && (!ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh)))), ...signs, ...nowBrackets] });
       }
     }
     if (fresh.size) {
@@ -1514,6 +1539,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       else kept.atoms.push(g.first);
     }
     for (const s of absorbed) if (!kept.shapes.includes(s)) doc.removeShape(s);
+    // (the repeat brackets of structures drawn again are drawn again with them)
+    for (const s of brackets) doc.removeShape(s);
+    kept.shapes = kept.shapes.filter((s) => !brackets.has(s));
     // (a sign stuck to an atom of a structure drawn again, a circled charge, goes with it: the new copy has its own,
     // and one stuck there by hand is now part of the stored structure, above)
     kept.shapes = kept.shapes.filter((s) => {
@@ -1533,7 +1561,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
   const frame: Frame = { atoms: [...(parts.atoms ?? []), ...kept.atoms], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
   const b = frameBox(doc, frame, m) ?? { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h };
   const r = (v: number) => Math.round(v * 100) / 100;
-  const energy: EnergyData = { ...d, margins: { l: r(at.x - b.x1), t: r(at.y - b.y1), r: r(b.x2 - at.x - d.w), b: r(b.y2 - at.y - d.h) } };
+  const { repeatsDrawn: _was, ...data } = d;
+  const repeats = parts.shapes.some((s) => { const sh = doc.shapes.get(s); return sh?.kind === 'bracket' && !!sh.repeat; });
+  const energy: EnergyData = { ...data, ...(repeats ? { repeatsDrawn: true as const } : {}), margins: { l: r(at.x - b.x1), t: r(at.y - b.y1), r: r(b.x2 - at.x - d.w), b: r(b.y2 - at.y - d.h) } };
   // its background and border, as the window asks
   const lk = d.look ?? {};
   const back = { filled: !!lk.background, ...(lk.background ? { fillColor: lk.background } : {}), lineWidth: lk.border ? lk.borderWidth ?? doc.style.lineWidth : 0, color: lk.border ?? '#000000' };
@@ -1805,10 +1835,13 @@ export function contentsBox(c: Contents, L: number): Rect {
   };
 }
 
-/** Put a copy of a drawn structure (its atoms, bonds and text) in the drawing, moved by (dx, dy). Call inside an edit. */
-export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, withShapes = false): { atoms: number[]; captions: number[]; shapes: number[] } {
+/**
+ * Put a copy of a drawn structure (its atoms, bonds, text and repeat brackets) in the drawing, moved by (dx, dy). Call inside an edit.
+ * `shapes`: all it put in, `brackets` those of them that are repeat brackets.
+ */
+export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, withShapes = false): { atoms: number[]; captions: number[]; shapes: number[]; brackets: number[] } {
   const ids = new Map<number, number>();
-  const out = { atoms: [] as number[], captions: [] as number[], shapes: [] as number[] };
+  const out = { atoms: [] as number[], captions: [] as number[], shapes: [] as number[], brackets: [] as number[] };
   // multicentre points after the atoms they stand for
   for (const a of [...c.atoms.filter((x) => !x.multi), ...c.atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
@@ -1846,6 +1879,15 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, wit
     rest.pin = { ...rest.pin, ref: ref as number[], ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
     if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
     out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
+  }
+  // (its repeat brackets: without them CH3-[CH2]4-CH3 would be propane)
+  const repeats = repeatBracketsIn(c);
+  for (const sh of c.shapes) {
+    if (!repeats.has(sh.id) || sh.pin) continue;
+    const { id: _id, ...rest } = structuredClone(sh);
+    const id = doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id;
+    out.shapes.push(id);
+    out.brackets.push(id);
   }
   // (a copy's groups and orbitals are its own, as a paste's are: two items holding the same structure
   // would otherwise share a group number and an orbital number, and read as one orbital)
