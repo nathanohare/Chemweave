@@ -21,6 +21,7 @@ import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
 import { sdHeader, sdTitle, sdValue } from './sd-text';
+import { withoutBom } from '../text/bom';
 
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
@@ -165,13 +166,13 @@ function decodeWith(bytes: Uint8Array, encoding: string | undefined, guess: bool
   if (bytes[0] === 0xfe && bytes[1] === 0xff && (!encoding || encoding === 'auto' || encoding === 'utf-16be')) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
   if (encoding && encoding !== 'auto') {
     try {
-      return new TextDecoder(encoding).decode(bytes).replace(/^\ufeff/, '');
+      return withoutBom(new TextDecoder(encoding).decode(bytes));
     } catch {
       // (a label this browser doesn't know: read as if none were chosen)
     }
   }
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '');
+    return withoutBom(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     return new TextDecoder(guess ? guessCodePage(bytes) : 'windows-1252').decode(bytes);
   }
