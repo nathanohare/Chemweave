@@ -9,7 +9,7 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
+import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { givenPairs, headDonations } from '../chem/given-pairs';
@@ -19,6 +19,7 @@ import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from 
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
 import { withoutCdxOnly } from './cdx';
+import { CDX_OBJECT } from './chemdraw-names';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
@@ -32,7 +33,7 @@ import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
@@ -105,8 +106,6 @@ const f2 = (n: number): string => (Math.abs(n) < 0.005 ? 0 : n).toFixed(2);
 const pt = (p: Vec): string => `${f2(p.x)} ${f2(p.y)}`;
 const pt3 = (p: Vec): string => `${f2(p.x)} ${f2(p.y)} 0`;
 const box = (r: Rect): string => `${f2(r.x1)} ${f2(r.y1)} ${f2(r.x2)} ${f2(r.y2)}`;
-
-const POSITION_ATTRS = ['p', 'BoundingBox', 'Head3D', 'Tail3D', 'Center3D', 'MajorAxisEnd3D', 'MinorAxisEnd3D'];
 
 /**
  * An outline as ChemDraw curves: each point with the Bézier handles either side of it (handle in,
@@ -222,6 +221,11 @@ class CdxmlWriter {
   /** Older copies of arrows that ChemDraw keeps for old versions, by the arrow they belong to. */
   private legacy: Map<string, Element[]> | null = null;
 
+  /** The document style as read, when it was changed here since (null otherwise). */
+  private oldStyle: Partial<DocStyle> | null = null;
+  /** The file's fragment each atom and bond read from it was in ('a' or 'b' and its id), before anything moved. */
+  private fileFrag = new Map<string, Element>();
+
   constructor(private doc: Doc, private opts: WriteOptions) {
     this.measure = opts.measure ?? ((t, s, l) => arialWidth(t, s, !!l?.bold));
   }
@@ -237,6 +241,12 @@ class CdxmlWriter {
     else this.newDocument();
 
     if (src) {
+      this.oldStyle = this.styleBefore();
+      for (const [key, o] of src.ord) {
+        const f = key[0] === 'a' || key[0] === 'b' ? this.all[o]?.parentElement : null;
+        if (f?.nodeName === 'fragment') this.fileFrag.set(key, f);
+      }
+      this.keepLineSizes();
       for (const b of src.orig.values()) {
         if (!('a1' in b)) continue;
         const bond = b as Bond;
@@ -310,6 +320,70 @@ class CdxmlWriter {
       const name = (f.getAttribute('name') ?? '').toLowerCase();
       if (!this.fontIds.has(name)) this.fontIds.set(name, f.getAttribute('id') ?? '');
     }
+  }
+
+  /** The document style as it was read, or null when it is still that. */
+  private styleBefore(): Partial<DocStyle> | null {
+    const read = this.doc.source?.style;
+    if (read === undefined || read === JSON.stringify([this.doc.style, this.doc.background])) return null;
+    try { return (JSON.parse(read) as [Partial<DocStyle>, string])[0]; } catch { return null; }
+  }
+
+  /**
+   * Arrowheads, box corners and shadows are saved in hundredths of the line width, the document's where the arrow or
+   * box has none of its own. With another document line width, those numbers are written again so they keep their sizes
+   * in points, on every arrow, curve and graphic (one changed here is written afresh later).
+   */
+  private keepLineSizes(): void {
+    const was = this.oldStyle, now = this.doc.style;
+    if (!was) return;
+    const lw = was.lineWidth;
+    const k = lw && now.lineWidth > 0 ? lw / now.lineWidth : 1;
+    for (const e of this.all) {
+      if (e.nodeName !== 'arrow' && e.nodeName !== 'curve' && e.nodeName !== 'graphic') continue;
+      const type = e.getAttribute('LineType') ?? '';
+      // (a bold arrow's width and a dashed one's spacing are the document's where it has none, and are kept too)
+      if (e.nodeName === 'arrow') {
+        if (type.includes('Bold') && !e.hasAttribute('BoldWidth') && was.boldWidth && was.boldWidth !== now.boldWidth) { e.setAttribute('BoldWidth', f2(was.boldWidth)); this.changed = true; }
+        if (type.includes('Dashed') && !e.hasAttribute('HashSpacing') && was.hashSpacing && was.hashSpacing !== now.hashSpacing) { e.setAttribute('HashSpacing', f2(was.hashSpacing)); this.changed = true; }
+      }
+      if (k === 1) continue;
+      const own = e.getAttribute('LineWidth');
+      // (one with the width the document had is read as following the document)
+      if (own !== null && Number(own) !== lw) continue;
+      if (own !== null) { e.removeAttribute('LineWidth'); this.changed = true; }
+      const head = (v: string | null) => v !== null && v !== '' && v !== 'None';
+      const heads = head(e.getAttribute('ArrowheadHead')) || head(e.getAttribute('ArrowheadTail'));
+      const before = this.headSeen(e);
+      if (e.nodeName === 'arrow' ? heads : e.nodeName === 'curve' && (Number(e.getAttribute('CurveType')) & 120) !== 0) {
+        // (sizes left out are ChemDraw's defaults, of the line width too)
+        if (!e.hasAttribute('HeadSize')) e.setAttribute('HeadSize', '1000');
+        if (!e.hasAttribute('ArrowheadWidth')) e.setAttribute('ArrowheadWidth', '250');
+      }
+      const half = (v: string | null) => !!v?.startsWith('Half');
+      const equilibrium = half(e.getAttribute('ArrowheadHead')) && half(e.getAttribute('ArrowheadTail'));
+      for (const name of ['HeadSize', 'ArrowheadCenterSize', 'ArrowheadWidth', 'ArrowShaftSpacing', 'CornerRadius', 'ShadowSize']) {
+        const v = Number(e.getAttribute(name) ?? NaN);
+        // (an equilibrium arrow's two shafts stay three line widths apart)
+        if (!Number.isFinite(v) || (name === 'ArrowShaftSpacing' && equilibrium)) continue;
+        e.setAttribute(name, String(Math.round(v * k)));
+        this.changed = true;
+      }
+      // our tag on a curve says which head was written beside it: still that head
+      const tag = kids(e).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === CURVE_ARROW_TAG);
+      if (tag) {
+        try {
+          const look = JSON.parse(tag.getAttribute('Value') ?? '') as { seen?: { head?: unknown } };
+          if (look.seen && look.seen.head === before) { look.seen.head = this.headSeen(e); tag.setAttribute('Value', JSON.stringify(look)); }
+        } catch { /* a damaged tag is left as it is */ }
+      }
+    }
+  }
+
+  /** A curve's head as its arrow tag notes it (writeCurveArrow). */
+  private headSeen(e: Element): string {
+    const size = (name: string, def: number) => { const v = Number(e.getAttribute(name) ?? def); return Number.isFinite(v) ? v : def; };
+    return `${size('HeadSize', 1000)} ${size('ArrowheadWidth', 250)} ${e.getAttribute('ArrowheadType') ?? 'Solid'}`;
   }
 
   /**
@@ -622,12 +696,11 @@ class CdxmlWriter {
       const e = this.all[o];
       if (!e?.parentNode) continue;
       if (kind === 'r') this.removeLegacyArrow(e);
-      // a text read from a lone label (cdxml.ts readFragment's asText) goes with its node, and its
-      // fragment once it holds no other node: a bare node left behind would read back as methane
+      // a text read from a lone label (cdxml.ts readFragment's asText) goes with its node: a bare node
+      // left behind would read back as methane (its fragment goes in cleanUp, unless it still holds
+      // something drawn, such as the text's circled charge)
       const host = kind === 'c' && e.parentNode.nodeName === 'n' ? e.parentNode as Element : null;
-      const frag = host?.parentNode;
       (host ?? e).parentNode!.removeChild(host ?? e);
-      if (frag && frag.nodeName === 'fragment' && !kids(frag as Element).some((k) => k.nodeName === 'n')) frag.parentNode?.removeChild(frag);
       this.changed = true;
     }
   }
@@ -701,7 +774,48 @@ class CdxmlWriter {
     const touched = new Set<Element>();
     for (const a of doc.atoms.values()) if (this.writeAtom(a)) touched.add(this.fragOfAtom.get(a.id)!);
     for (const b of doc.bonds.values()) if (this.writeBond(b)) touched.add(this.fragOfAtom.get(b.a1)!);
+    this.settleWidths();
     for (const f of touched) this.fitFragment(f);
+  }
+
+  /**
+   * The widths and spacings a file keeps on a structure's fragment, for the bonds and atoms that have none of their
+   * own: where one of them no longer has the fragment's (restyled, moved to or from another structure, new), or the
+   * document's changed, they are written on each bond and atom as it has them, and taken off the fragment.
+   */
+  private settleWidths(): void {
+    const { doc, oldStyle: was } = this;
+    if (!doc.source) return;
+    const restyled = !!was && (['lineWidth', 'boldWidth', 'hashSpacing', 'marginWidth', 'bondLength', 'bondSpacing'] as const).some((k) => was[k] !== doc.style[k]);
+    const has = (f: Element | undefined) => !!f && WIDTH_ATTRS.some((k) => f.hasAttribute(k));
+    const frags = new Set<Element>([...this.fileFrag.values(), ...this.fragOfAtom.values()].filter(has));
+    if (!frags.size && !restyled) return;
+    const settle = new Set<Element>(restyled ? frags : []);
+    const check = (key: string, now: Element | undefined, same: boolean) => {
+      const from = this.fileFrag.get(key);
+      if (from === now && same) return;
+      for (const f of [from, now]) if (f && frags.has(f)) settle.add(f);
+    };
+    if (!restyled) {
+      for (const a of doc.atoms.values()) check(`a${a.id}`, this.fragOfAtom.get(a.id), a.marginWidth === this.orig<Atom>('a', a.id)?.marginWidth);
+      for (const b of doc.bonds.values()) {
+        const o = this.orig<Bond>('b', b.id);
+        check(`b${b.id}`, this.fragOfAtom.get(b.a1), !!o && OWN_WIDTHS.every((k) => b[k] === o[k]));
+      }
+      if (!settle.size) return;
+    }
+    const inOne = (key: string, now: Element | undefined) => { const from = this.fileFrag.get(key); return (!!from && settle.has(from)) || (!!now && settle.has(now)); };
+    for (const a of doc.atoms.values()) {
+      const n = this.source('a', a.id, ['n']);
+      if (!n || !(inOne(`a${a.id}`, this.fragOfAtom.get(a.id)) || (restyled && n.hasAttribute('MarginWidth')))) continue;
+      this.set(n, 'MarginWidth', a.marginWidth !== undefined ? f2(a.marginWidth) : null);
+    }
+    for (const b of doc.bonds.values()) {
+      const e = this.bondEls.get(b.id);
+      if (e && (inOne(`b${b.id}`, this.fragOfAtom.get(b.a1)) || (restyled && has(e)))) this.bondWidthAttrs(e, b);
+    }
+    for (const f of settle) for (const k of WIDTH_ATTRS) f.removeAttribute(k);
+    this.changed = true;
   }
 
   /** True when every atom of a structure was read from the file with the same neighbours it has, none outside it. */
@@ -811,6 +925,7 @@ class CdxmlWriter {
       wrote = true;
     }
     if (this.untouched(a) && !a.showStereo && !a.stereoLabel) {
+      if (this.restyleLabel(e, a)) wrote = true;
       if (wrote) this.changed = true;
       return wrote;
     }
@@ -824,8 +939,46 @@ class CdxmlWriter {
       this.patchNode(e, a, o);
       wrote = true;
     }
+    if (this.restyleLabel(e, a)) wrote = true;
     if (wrote) this.changed = true;
     return wrote;
+  }
+
+  /**
+   * A label the file has, in the document's label size, font and bold where those were changed here and the
+   * label has none of its own: its runs are changed where they are, as the file keeps a size and font on each.
+   */
+  private restyleLabel(n: Element, a: Atom): boolean {
+    const was = this.oldStyle, now = this.doc.style;
+    const t = this.child(n, 't');
+    if (!was || !t || a.multi || a.attach) return false;
+    const oldFont = (was.labelFont || 'Arial').toLowerCase(), newFont = now.labelFont || 'Arial';
+    const sized = was.labelSize !== now.labelSize, fonted = oldFont !== newFont.toLowerCase(), bolded = ((was.labelFace ?? 0) & 1) !== ((now.labelFace ?? 0) & 1);
+    if (!sized && !fonted && !bolded) return false;
+    const runs = kids(t).filter((c) => c.nodeName === 's');
+    let done = false;
+    const put = (e: Element, k: string, v: string) => { if (e.getAttribute(k) !== v) { e.setAttribute(k, v); done = true; } };
+    const first = Number(runs[0]?.getAttribute('size') ?? NaN), size = now.labelSize * (a.s ?? 1);
+    if (sized && first > 0 && Math.abs(first - size) > 0.005) {
+      for (const r of runs) { const v = Number(r.getAttribute('size') ?? NaN); if (v > 0) put(r, 'size', String(+((v * size) / first).toFixed(2))); }
+      if (n.hasAttribute('LabelSize')) put(n, 'LabelSize', f2(size));
+    }
+    if (fonted && !a.font?.trim()) {
+      const names = new Map([...this.fontIds].map(([name, id]) => [id, name]));
+      const old = (id: string | null) => id !== null && names.get(id) === oldFont;
+      for (const r of runs) if (old(r.getAttribute('font'))) put(r, 'font', this.fontId(newFont));
+      if (old(n.getAttribute('LabelFont'))) put(n, 'LabelFont', this.fontId(newFont));
+    }
+    if (bolded && a.face === undefined) {
+      const bold = labelBold(now, a), all = runs.every((r) => Number(r.getAttribute('face') ?? 0) & 1);
+      // (with only some of it bold, that is the label's own look and stays)
+      if (bold || all) for (const e of n.hasAttribute('LabelFace') ? [n, ...runs] : runs) {
+        const k = e === n ? 'LabelFace' : 'face', f = Number(e.getAttribute(k) ?? 0) || 0;
+        put(e, k, String(bold ? f | 1 : f & ~1));
+      }
+    }
+    if (done) this.placeLabel(t, a);
+    return done;
   }
 
   private writeBond(b: Bond): boolean {
@@ -1052,6 +1205,8 @@ class CdxmlWriter {
       return;
     }
     if (!sameLook && sameLabel && t) {
+      const inner = a.label !== null ? this.child(n, 'fragment') : null;
+      if (inner) shift(inner, dx, dy);
       this.nodeLabel(n, a, a.label === null);
       return;
     }
@@ -1064,7 +1219,7 @@ class CdxmlWriter {
       // written again only when it is the same characters the other way round and has no marks)
       const want = t ? this.autoText(a).text : '';
       const sorted = (x: string) => [...x].sort().join('');
-      const turned = !!t && !a.labelMarks && t.textContent !== want && sorted(t.textContent ?? '') === sorted(want);
+      const turned = !!t && !a.labelMarks && !this.saysSame(t, want, a) && sorted(t.textContent ?? '') === sorted(want);
       if (t && turned) {
         // (each character keeps the color, font and size it had: the runs are turned, not rebuilt in one look; review of PR #1074)
         const looks = runLooks(t);
@@ -1076,12 +1231,21 @@ class CdxmlWriter {
       if (this.doc.degree(a.id) === 0) n.removeAttribute('NeedsClean');
       return;
     }
-    if (sameLabel && t && t.textContent === this.autoText(a).text) {
+    if (sameLabel && t && this.saysSame(t, this.autoText(a).text, a)) {
       // An element label whose hydrogens did not change keeps ChemDraw's text and styling.
       this.placeLabel(t, a);
       return;
     }
     this.nodeLabel(n, a, !sameLabel || a.label === null);
+  }
+
+  /** Whether a label's text in the file says `want`, its charge maybe written another way (+H3N, Fe+2): kept as the file has it. */
+  private saysSame(t: Element, want: string, a: Atom): boolean {
+    const have = t.textContent ?? '';
+    if (have === want) return true;
+    if (!a.charge || a.hideCharge) return false;
+    const bare = withoutCharge(have, a.charge);
+    return bare !== have && bare === withoutCharge(want, a.charge);
   }
 
   /** An atom's (R)/(S) label and descriptor. Returns true when the node changed. */
@@ -1634,7 +1798,8 @@ class CdxmlWriter {
       && ['Oval', 'Orbital'].includes(g.getAttribute('GraphicType') ?? '')
       && /Circle/.test(g.getAttribute('OvalType') ?? '') && !/Filled|Shaded/.test(g.getAttribute('OvalType') ?? '');
     const have = new Set<Element>();
-    for (const f of new Set(this.fragOfAtom.values())) for (const g of kids(f)) if (isRingCircle(g)) have.add(g);
+    // (the file's fragments too: one that lost all its atoms can still hold its ring's circle)
+    for (const f of new Set([...this.fragOfAtom.values(), ...this.fileFrag.values()])) for (const g of kids(f)) if (isRingCircle(g)) have.add(g);
     const seen = new Set<string>();
     for (const b of doc.bonds.values()) {
       if (!b.circle || b.order !== 1.5) continue;
@@ -1882,6 +2047,21 @@ class CdxmlWriter {
     return true;
   }
 
+  /** A bond's line width, and the spacings of a structure at its own settings. */
+  private bondWidthAttrs(e: Element, b: Bond): void {
+    this.set(e, 'LineWidth', b.s && b.s !== 1 ? f2(b.s * this.doc.style.lineWidth) : null);
+    // a structure at its own settings: ChemDraw keeps all of them on each bond, so new bonds and
+    // its Drawing Settings match the structure
+    const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;
+    const w = bondWidths(this.doc.style, b);
+    if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', f2(w.lineWidth));
+    this.set(e, 'BoldWidth', own ? f2(w.boldWidth) : null);
+    this.set(e, 'HashSpacing', own ? f2(w.hashSpacing) : null);
+    this.set(e, 'MarginWidth', own ? f2(w.marginWidth) : null);
+    this.set(e, 'BondLength', own ? f2(w.bondLength) : null);
+    this.set(e, 'BondSpacing', own ? String(+w.bondSpacing.toFixed(2)) : null);
+  }
+
   private patchBond(e: Element, b: Bond, o?: Bond | null): void {
     const fileB = e.getAttribute('B');
     e.setAttribute('B', this.nodeId(b.a1));
@@ -1899,17 +2079,19 @@ class CdxmlWriter {
       // again from our tag: hydrogen and ionic bonds dashed, a wavy wedge wavy (it drops their own
       // Order and Display), a bold or hashed second line plain (it drops those Display2s), and a
       // dashed second line as its Display2 Dash (it saves that back as aromatic)
-      const look: { display?: string; line2?: string } = {};
+      const look: { display?: string; line2?: string; order?: number } = {};
       let display = DISPLAY[b.display] ?? null;
       if (b.display === 'hydrogen' || b.display === 'ionic') { display = 'Dash'; look.display = b.display; }
       else if (b.display === 'wavyWedge') { display = 'Wavy'; look.display = b.display; }
       const line2 = b.order === 2 && b.display !== 'dative' && !look.display ? b.line2 : undefined;
       if (line2) look.line2 = line2;
+      // (a dative, hydrogen or ionic look takes the place of a partial bond's order)
+      if (b.order === PARTIAL && (b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic')) look.order = PARTIAL;
       this.set(e, 'Order', b.display === 'dative' ? 'dative' : b.display === 'hydrogen' || b.display === 'ionic' ? null : (b.fileOrder && fileOrderShown(b.fileOrder) === b.order ? b.fileOrder : orderAttr(b.order)));
       this.set(e, 'Display', display);
       this.set(e, 'Display2', dashed || line2 === 'dash' ? 'Dash' : null);
       for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG) e.removeChild(c);
-      if (look.display || look.line2) e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify(look), Visible: 'no' }));
+      if (look.display || look.line2 || look.order) e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     }
     // a wedge the file had from its wide end (WedgeEnd and the like) was read with its ends
     // swapped, and B and E are written above in our order (narrow end first): its file words
@@ -1920,17 +2102,7 @@ class CdxmlWriter {
     const dp = b.order === 2 || b.order === 1.5 ? { left: 'Right', right: 'Left', center: 'Center', auto: null }[b.dpos] : null;
     this.set(e, 'DoublePosition', dp);
     this.set(e, 'color', this.colorAttr(b.color));
-    this.set(e, 'LineWidth', b.s && b.s !== 1 ? f2(b.s * this.doc.style.lineWidth) : null);
-    // a structure at its own settings: ChemDraw keeps all of them on each bond, so new bonds and
-    // its Drawing Settings match the structure
-    const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;
-    const w = bondWidths(this.doc.style, b);
-    if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', f2(w.lineWidth));
-    this.set(e, 'BoldWidth', own ? f2(w.boldWidth) : null);
-    this.set(e, 'HashSpacing', own ? f2(w.hashSpacing) : null);
-    this.set(e, 'MarginWidth', own ? f2(w.marginWidth) : null);
-    this.set(e, 'BondLength', own ? f2(w.bondLength) : null);
-    this.set(e, 'BondSpacing', own ? String(+w.bondSpacing.toFixed(2)) : null);
+    this.bondWidthAttrs(e, b);
     this.set(e, 'IgnoreWarnings', b.ignoreWarnings ? 'yes' : null);
     e.removeAttribute('BondCircularOrdering');
     // a hapto bond drawn to each atom (ChemDraw draws it to the middle)
@@ -2001,8 +2173,9 @@ class CdxmlWriter {
     // the text as it is drawn: wrapped to the box with the app's text widths (Arial's by default)
     const lay = layoutText({ runs, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: fixed, inkLines: c.inkLines }, def, this.opts.textMeasure ?? ((text, size, _f, style) => arialWidth(text, size, /bold/.test(style))));
     const width = lay.boxWidth;
-    const px = c.justify === 'center' ? c.x + width / 2 : c.justify === 'right' ? c.x + width : c.x;
-    t.setAttribute('p', pt({ x: px, y: c.y }));
+    // p is the middle or the right end of centered or right-aligned text, along it as it is turned
+    const along = c.justify === 'center' ? width / 2 : c.justify === 'right' ? width : 0, turn = ((c.rot ?? 0) * Math.PI) / 180;
+    t.setAttribute('p', pt({ x: c.x + along * Math.cos(turn), y: c.y + along * Math.sin(turn) }));
     // the box ChemDraw reads lined-up text from; a text box's lines are placed from p and its width
     let x1 = 0, x2 = width;
     if (c.wrap !== undefined) {
@@ -2127,7 +2300,10 @@ class CdxmlWriter {
    * arc becomes an arrow again, in the curve's place.
    */
   private writeCurveArrow(r: Arrow, e: Element | null, o: Arrow | null): void {
-    if (e && o && sameExcept(r, o, ['step', 'reagentFor', 'morph', 'pin', 'textLook', 'kind']) && this.ownValue(r) === this.ownValue(o)) return;
+    if (e && o && sameExcept(r, o, ['step', 'reagentFor', 'morph', 'pin', 'textLook', 'kind']) && this.ownValue(r) === this.ownValue(o)) {
+      if (!deepEqual(r.morph, o.morph)) { this.writeMorph(e, r); this.changed = true; }
+      return;
+    }
     // still the arc of an ellipse ChemDraw drew (moved, turned or scaled whole): its arc arrow again,
     // whose head and line ChemDraw draws its own way, not a curve
     const ell = r.elbow ? null : arrowEllipse(r);
@@ -2166,8 +2342,10 @@ class CdxmlWriter {
       // (and its no-go cross or hash and dipole stroke, which a ChemDraw curve has no attribute for)
       const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth,
         ...(r.noGo ? { noGo: true, ...(r.noGoKind === 'hash' ? { noGoKind: 'hash' } : {}) } : {}), ...(r.dipole ? { dipole: true } : {}),
+        ...(r.headCenter !== undefined ? { headCenter: r.headCenter } : {}), ...(r.line === 'bold' && r.boldWidth !== undefined ? { boldWidth: r.boldWidth } : {}), ...(r.line === 'dashed' && r.hashSpacing !== undefined ? { hashSpacing: r.hashSpacing } : {}),
         seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
       el.appendChild(this.el('objecttag', { TagType: 'String', Name: CURVE_ARROW_TAG, Value: JSON.stringify(look), Visible: 'no' }));
+      this.writeMorph(el, r);
     } else {
       this.fillArrow(el, r);
       this.writeMorph(el, r);
@@ -2426,7 +2604,7 @@ class CdxmlWriter {
   private writePathCurve(s: Shape): boolean {
     const e = this.source('s', s.id, ['curve']);
     const open = isPenId(s.geo);
-    if (Object.entries(s).some(([k, v]) => v !== undefined && v !== false && !PATH_CURVE_KEYS.has(k)) || (open && s.filled)) {
+    if (Object.entries(s).some(([k, v]) => v !== undefined && v !== false && !PATH_CURVE_KEYS.has(k)) || (open && s.filled) || (s.fill && (s.fill !== 'shaded' || !s.filled))) {
       // (the design shape replaces the curve, in its place: writeGeo)
       return false;
     }
@@ -2462,7 +2640,7 @@ class CdxmlWriter {
     this.set(c, 'CurveType', String(kinds));
     this.set(c, 'Closed', open ? null : 'yes');
     // ChemDraw 25 fills a curve by its FillType; the CurveType bit alone leaves it empty
-    this.set(c, 'FillType', s.filled ? 'Solid' : null);
+    this.set(c, 'FillType', s.filled ? (s.fill === 'shaded' ? 'Shaded' : 'Solid') : null);
     this.set(c, 'LineWidth', s.lineWidth !== undefined && s.lineWidth !== lw ? f2(s.lineWidth) : null);
     if (!c.parentNode) this.page.appendChild(c);
     this.changed = true;
@@ -3555,6 +3733,7 @@ class CdxmlWriter {
       for (let p = e.parentElement; p && p !== this.page; p = p.parentElement) if (plain(p)) o = p;
       return o;
     };
+    // (what nothing was read from, a biological shape or a stoichiometry grid, is told from the members by not being in `wanted`)
     const leaves = (g: Element, out: Element[] = []): Element[] => {
       for (const k of kids(g)) {
         // (the old graphic ChemDraw keeps beside an arrow is no member of its own)
@@ -3566,7 +3745,7 @@ class CdxmlWriter {
     for (const list of members.values()) {
       const outer = outerOf(list[0]);
       const kept = !!outer && list.every((e) => outerOf(e) === outer) && (() => {
-        const ls = leaves(outer);
+        const ls = leaves(outer).filter((k) => wanted.has(k));
         return ls.length === new Set(list).size && ls.every((k) => list.includes(k));
       })();
       if (kept) continue;
@@ -3592,6 +3771,8 @@ class CdxmlWriter {
         // an arrow's old graphic goes with it: left behind, ChemDraw draws the arrow twice
         if (e.nodeName === 'arrow') for (const old of this.legacyOf(e)) into.appendChild(old);
       }
+      // what the old group held that isn't shown here goes with its members, once none of them is left in it
+      if (outer) { const rest = leaves(outer); if (!rest.some((k) => wanted.has(k))) for (const k of rest) g.appendChild(k); }
       this.changed = true;
     }
   }
@@ -3788,7 +3969,8 @@ class CdxmlWriter {
     for (const f of named('fragment')) {
       if (f.parentElement?.nodeName === 'n') continue;
       // a structure with nothing left in it (ChemDraw also keeps lone charge symbols in fragments)
-      if (!kids(f).some((c) => c.nodeName === 'n' || c.nodeName === 'graphic')) f.parentNode?.removeChild(f);
+      // (and curves, and a CDX file's objects of a kind not known here)
+      if (!kids(f).some((c) => ['n', 'graphic', 'curve', CDX_OBJECT].includes(c.nodeName))) f.parentNode?.removeChild(f);
     }
   }
 }
@@ -4044,7 +4226,11 @@ export const REF_ATTR = /(ID|IDs|Objects)$/;
 const CELL_OWN = new Set(['t', 'border', 'fragment']);
 
 /** What a closed curve can hold: a path shape with any other setting is written as a design shape. */
-const PATH_CURVE_KEYS = new Set(['id', 'grp', 'grpPath', 'grpName', 'stack', 'piece', 'kind', 'geo', 'x1', 'y1', 'x2', 'y2', 'color', 'z', 'filled', 'dashed', 'bold', 'lineWidth']);
+const PATH_CURVE_KEYS = new Set(['id', 'grp', 'grpPath', 'grpName', 'stack', 'piece', 'kind', 'geo', 'x1', 'y1', 'x2', 'y2', 'color', 'z', 'filled', 'fill', 'dashed', 'bold', 'lineWidth']);
+
+/** The widths and spacings a bond can have of its own, here and in ChemDraw's file (where a structure's fragment can hold them too). */
+const OWN_WIDTHS = ['s', 'boldWidth', 'hashSpacing', 'marginWidth', 'bondLength', 'bondSpacing'] as const;
+const WIDTH_ATTRS = ['LineWidth', 'BoldWidth', 'HashSpacing', 'MarginWidth', 'BondLength', 'BondSpacing'] as const;
 
 function sameExcept(a: object, b: object, skip: string[]): boolean {
   // (which group a thing is in is written by writeGroups, as the file's group elements)
