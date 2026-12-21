@@ -2231,7 +2231,11 @@ class Writer {
     const known = styled && Object.values(PPT_STYLE_IDS).includes(t.style ?? '');
     const linesAt = (r: number, c: number): Partial<Record<Side, CellLine>> => {
       const o = coveringCell(t, r, c);
-      if (styled) return slideCellLook(t, o.r, o.c)!.lines;
+      // (the table's own line color, Style panel ▸ Line color, over the style's)
+      if (styled) {
+        const of = slideCellLook(t, o.r, o.c)!.lines;
+        return s.color ? Object.fromEntries((Object.entries(of) as [Side, CellLine][]).map(([k, l]) => [k, { ...l, color }])) : of;
+      }
       const x = b[r][c];
       const out: Partial<Record<Side, CellLine>> = {};
       for (const k of ['left', 'right', 'top', 'bottom'] as Side[]) if (x[k] > 0) out[k] = { w: x[k], color };
@@ -2282,7 +2286,7 @@ class Writer {
     // as saved (relink, pptx-read.ts), which keeps what PowerPoint has no place for)
     const tblEl = fragment(tbl);
     const pr = tblEl ? slideTablePrint(tblEl) : null;
-    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, table: t, plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
+    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +

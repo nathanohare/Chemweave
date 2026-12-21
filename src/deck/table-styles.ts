@@ -179,6 +179,15 @@ export function slideCellLook(t: TableData, r: number, c: number): CellLook | nu
   return out;
 }
 
+/** The color a table's style draws its lines in (each style has one), or undefined when it draws none. */
+export function styleLineColor(t: TableData): string | undefined {
+  for (let r = 0; r < t.rows.length; r++) for (let c = 0; c < t.cols.length; c++) {
+    const l = Object.values(slideCellLook(t, r, c)?.lines ?? {})[0];
+    if (l) return l.color;
+  }
+  return undefined;
+}
+
 /** A cell's text with its style's colour and boldness where its runs don't set their own. */
 export function styledRuns(runs: TextRun[], look: CellLook | null): TextRun[] {
   if (!look || (!look.color && !look.bold)) return runs;

@@ -38,6 +38,8 @@ export interface TableTag {
   look?: TableData['look'];
   /** The width of its lines, when not the drawing's (TableData.lineW). */
   lineW?: number;
+  /** The table's own line color (Shape.color), over its style's. */
+  color?: string;
 }
 
 export interface Borders { left: number; top: number; bottom: number; right: number }
@@ -263,6 +265,8 @@ function soundTag(v: TableTag): TableTag {
   if (Array.isArray(o.align) && o.align.every((a) => typeof a === 'string' && JUSTIFY.includes(a))) out.align = o.align as Justify[];
   if (size(o.size, 1000)) out.size = o.size;
   if (size(o.lineW, 20)) out.lineW = o.lineW;
+  const color = typeof o.color === 'string' ? safeColor(o.color) : null;
+  if (color) out.color = color;
   if (typeof o.style === 'string' && o.style.length <= 200) out.style = o.style;
   if (o.look && typeof o.look === 'object' && !Array.isArray(o.look)) {
     // (only the look's own names, read with hasOwn: never a name the file chose put on an object)

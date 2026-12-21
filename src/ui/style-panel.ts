@@ -5,7 +5,7 @@
 
 import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
-import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
+import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, applyBase, stripBase, type TextRun, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
 import type { HighlightLookPreset } from './highlight-looks';
 
@@ -45,7 +45,7 @@ import { implicitHydrogens } from '../chem/elements';
 import { BOND_STYLES, bondStylesFor, displayForOrder, dropSecondLine } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
 import { canMerge, deleteColumn, deleteRow, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, setColumnAlign, setColumnWidth, setRowSpan, setSpan, spanOf, splitCell, type TablePart } from '../table';
-import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle } from '../deck/table-styles';
+import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle, styleLineColor } from '../deck/table-styles';
 import type { Measure } from '../text/layout';
 import { colourButton } from './colour-picker';
 import { centreEnd, haptoText, splitHapto } from '../chem/hapto';
@@ -1242,6 +1242,7 @@ export class StylePanel {
     this.heading(maths.length > 1 ? `${maths.length} equations` : 'Equation');
     this.help('Double-click it to change it in the equation window. Drag a corner to make it larger or smaller. PowerPoint opens it as its own equation.');
     this.color('Color', p.math!.color ?? '#000000', (v) => this.onEquationColour(maths.map((x) => x.id), v ?? '#000000'));
+    this.rotation(maths);
     if (maths.length === 1) {
       const buttons = document.createElement('div');
       buttons.className = 'style-buttons';
@@ -1326,7 +1327,8 @@ export class StylePanel {
     const styles: Opt<string>[] = [...TABLE_LINES.map(([k, label]): Opt<string> => [`lines-${k}`, `No style: ${/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`]), ...SLIDE_TABLE_STYLES.map((x): Opt<string> => [x.id, x.name])];
     this.select('Table style', styles, styleNow, (v) => {
       if (v.startsWith('lines-')) { const { style: _, ...rest } = t; set('Table Style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
-      else set('Table Style', { ...t, style: v });
+      // (a style picked shows in its own line colors: a line color chosen before would hide them)
+      else this.edit('Table Style', () => { hooks.update(s.id, { ...t, style: v }); this.doc.updateShape(s.id, { color: undefined }); });
     });
     if (slideTableStyle(t.style)) {
       // PowerPoint's Table Style Options
@@ -1355,13 +1357,16 @@ export class StylePanel {
         ['Split Cells', 'Split a joined cell back into single cells', spanOf(t, cell.r, cell.c) > 1 || rowSpanOf(t, cell.r, cell.c) > 1 ? () => set('Split Cell', splitCell(t, cell.r, cell.c), cell) : null],
       ]);
       const own = t.rows[cell.r][cell.c]?.fill;
+      const styleFill = slideCellLook(t, cell.r, cell.c)?.fill;
       this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
-        undefined, slideCellLook(t, cell.r, cell.c)?.fill);
+        styleFill ? 'From the table style' : 'None', styleFill);
     }
     const size = t.size ?? this.doc.style.captionSize;
     this.number('Text size (pt)', round(size, 10), 0.5, 1, 200, (v) => set('Table Text Size', resizeTableText(t, v)),
       'Changes all the table’s text; the footnotes are set a little smaller. Double-click a cell to change part of it.');
-    this.color('Line color', s.color, (v) => this.edit('Table Line Color', () => this.doc.updateShape(s.id, { color: v })));
+    const styleLine = styleLineColor(t);
+    this.color('Line color', s.color, (v) => this.edit('Table Line Color', () => this.doc.updateShape(s.id, { color: v })),
+      slideTableStyle(t.style) ? 'From the table style' : undefined, styleLine);
     buttons([
       [t.title ? 'Edit Title' : 'Add Title', 'The title above the table, such as “Table 1. Optimization of the Reaction Conditions”', () => hooks.edit(s.id, 'title')],
       [t.notes ? 'Edit Footnotes' : 'Add Footnotes', 'Notes under the table, such as “a Isolated yield.”', () => hooks.edit(s.id, 'notes')],
@@ -1378,17 +1383,24 @@ export class StylePanel {
     const def = this.doc.style.captionSize;
     const set = (label: string, patch: (x: Caption) => Partial<Caption>) => this.edit(label, () => { for (const x of caps) this.doc.updateCaption(x.id, patch(x)); });
     this.heading(caps.length > 1 ? `${caps.length} captions` : 'Caption');
-    const size = c.runs[0]?.size ?? def;
-    this.number('Text size (pt)', round(size, 10), 1, 1, 200, (v) => set('Text Size', (x) => ({ runs: x.runs.map((r) => ({ ...r, size: v })) })),
+    // (a slide's placeholders hold only what differs from the slide master: read with it, and stored without it)
+    const base = (x: Caption) => (x.ph ? this.doc.textStyles?.[x.ph] : undefined);
+    const shown = (x: Caption) => applyBase(x.runs, base(x));
+    const runs = (x: Caption, patch: (r: TextRun) => Partial<TextRun>) => ({ runs: stripBase(shown(x).map((r) => ({ ...r, ...patch(r) })), base(x)) });
+    const size = shown(c)[0]?.size ?? base(c)?.size ?? def;
+    this.number('Text size (pt)', round(size, 10), 1, 1, 200, (v) => set('Text Size', (x) => runs(x, () => ({ size: v }))),
       'Changes the whole caption; double-click a caption to change part of it.');
-    const all = (k: 'bold' | 'italic' | 'formula') => caps.every((x) => x.runs.every((r) => r[k] || !r.text.trim()));
+    const all = (k: 'bold' | 'italic' | 'formula') => caps.every((x) => shown(x).every((r) => r[k] || !r.text.trim()));
     const whole = (label: string, k: 'bold' | 'italic' | 'formula') =>
-      this.check(label, all(k), (v) => set(label, (x) => ({ runs: x.runs.map((r) => ({ ...r, [k]: v || undefined, ...(k === 'formula' && v ? { sub: undefined, sup: undefined } : {}) })) })));
+      this.check(label, all(k), (v) => set(label, (x) => runs(x, () => ({ [k]: v || undefined, ...(k === 'formula' && v ? { sub: undefined, sup: undefined } : {}) }))));
     whole('Bold', 'bold');
     whole('Italic', 'italic');
     whole('Formula style (CH₃, NH₄⁺)', 'formula');
     this.select('Alignment', JUSTIFY, c.justify, (v) => set('Justification', () => ({ justify: v })));
-    this.color('Color', c.runs[0]?.color, (v) => set('Text Color', (x) => ({ runs: x.runs.map((r) => ({ ...r, color: v })) })));
+    // black is "no color of its own" only where the text is black anyway: under a master whose text is white, it has to be said
+    const isBlack = (v: string | undefined) => v === undefined || v.toLowerCase() === '#000000';
+    this.color('Color', c.runs[0]?.color, (v) => set('Text Color', (x) => runs(x, () => ({ color: isBlack(v) && isBlack(base(x)?.color) ? undefined : v }))),
+      'Automatic', base(c)?.color ?? '#000000');
     this.chemControls(caps);
     this.attachControls(caps);
   }
