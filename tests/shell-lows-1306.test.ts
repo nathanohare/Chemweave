@@ -6,6 +6,14 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
+import type { AiPrefs } from '../src/ai/link';
+import type { SendItem } from '../src/ai/assistant';
+import { Editor } from '../src/editor/editor';
+import { PASSWORD_NOTE } from '../src/io/ooxml';
+import { failedList } from '../src/library/file-index';
+import { FileScans } from '../src/library/file-scan';
+import { Renderer } from '../src/render/renderer';
+import { AssistantBar, type AssistantHost } from '../src/ui/assistant-bar';
 import { AnimationUI } from '../src/ui/animation-ui';
 import type { Anim } from '../src/deck/animations';
 import { askDiagram } from '../src/ui/diagram-dialog';
@@ -190,5 +198,118 @@ describe('Drop-downs whose ribbon goes', () => {
     document.body.classList.remove('rb-peek');
     await tick();
     expect(pops.some((p) => !p.hidden)).toBe(true);
+  });
+});
+
+describe('Library ▸ Find Structure in Files ▸ files it could not read', () => {
+  it('names the ones with a password first, however many others there are', () => {
+    const bad = (path: string, why = 'damaged') => ({ path, why });
+    expect(failedList([bad('a.cdx'), bad('b.cdx'), bad('c.cdx'), bad('d.xlsx', PASSWORD_NOTE)], (p) => p)).toBe('d.xlsx (has a password), a.cdx, b.cdx…');
+  });
+});
+
+describe("Compound Library ▸ noting a saved file's compounds", () => {
+  it('waits for the next save when the file was changed while it was being written', () => {
+    const scans = new FileScans<object>();
+    const tab = {};
+    // (what the tab holds is not what the file holds, though nothing changes from here on)
+    expect(scans.start(tab, () => 'same', false)()).toBe(false);
+    expect(scans.start(tab, () => 'same', true)()).toBe(true);
+  });
+});
+
+describe('Assistant ▸ the "Will send" list', () => {
+  function bar() {
+    const now = { tab: {} as object, items: [{ id: 'selection', label: 'the selected structure as SMILES', text: 'CC(=O)O', on: true }] as SendItem[] };
+    const prefs: AiPrefs = { provider: 'compatible', model: 'example', base: 'http://localhost:11434/v1', localOnly: true, assistant: true };
+    const host: AssistantHost = {
+      prefs: () => prefs, savePrefs: noop, mode: () => 'drawing', items: async () => now.items.map((i) => ({ ...i })), apply: async () => '', markStep: () => true,
+      undo: noop, position: () => [], openSettings: async () => {}, area: () => new DOMRect(0, 0, 1000, 700), tab: () => now.tab,
+    };
+    const b = new AssistantBar(host);
+    const chips = () => [...b.el.querySelectorAll<HTMLButtonElement>('button.ai-chip')];
+    return { now, b, chips, box: b.el.querySelector('textarea')! };
+  }
+
+  it('is read again as the question box is clicked, with what is selected now', async () => {
+    const { now, b, chips, box } = bar();
+    await b.show();
+    expect(chips().map((c) => c.textContent)).toEqual(['the selected structure as SMILES']);
+    box.blur();
+    now.items = [{ id: 'drawing', label: 'the structures in the drawing as SMILES', text: 'CCO', on: true }];
+    box.focus();
+    await tick();
+    expect(chips().map((c) => c.textContent)).toEqual(['the structures in the drawing as SMILES']);
+  });
+
+  it('keeps what was left out for the tab in front when the question is sent', async () => {
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', async (_u: string, o: RequestInit) => { sent.push(String(o.body)); return new Response(JSON.stringify({ choices: [{ message: { content: 'Yes.' } }] }), { status: 200, headers: { 'content-type': 'application/json' } }); });
+    try {
+      const { now, b, chips, box } = bar();
+      await b.show();
+      box.blur();
+      // another tab comes to the front, and its selected structure is left out
+      now.tab = {};
+      now.items = [{ id: 'selection', label: 'the selected structure as SMILES', text: 'CCO', on: true }];
+      box.focus();
+      await tick();
+      chips()[0].click();
+      expect(chips()[0].getAttribute('aria-pressed')).toBe('false');
+      box.value = 'What is it?';
+      [...b.el.querySelectorAll('button')].find((x) => x.textContent === 'Send')!.click();
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).not.toContain('CCO');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('The canvas when its view is replaced', () => {
+  let made: Editor | null = null;
+  // (nothing is drawn: there is no canvas to draw on here)
+  beforeEach(() => { vi.stubGlobal('requestAnimationFrame', () => 0); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => { if (made) made.paused = true; made = null; });
+  function canvas() {
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const r = new Renderer(scene, overlay);
+    overlay.setPointerCapture = () => {};
+    const ed = made = new Editor(new Doc(), r, host);
+    ed.setTool('select');
+    const ev = (type: string, pointerId: number, pointerType: string, x: number, y = 100) =>
+      overlay.dispatchEvent(new PointerEvent(type, { pointerId, pointerType, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    // (a pen seen first: every finger pans and pinches)
+    ev('pointerdown', 9, 'pen', 500, 500);
+    ev('pointerup', 9, 'pen', 500, 500);
+    return { r, ed, ev };
+  }
+
+  it('a pinch or a pan under way goes on from the new view', () => {
+    const { r, ev } = canvas();
+    r.view = { ox: 0, oy: 0, scale: 1 };
+    ev('pointerdown', 1, 'touch', 100); ev('pointerdown', 2, 'touch', 200);
+    ev('pointermove', 2, 'touch', 210);
+    // (Fit, or another tab's view, while the fingers are down)
+    r.view = { ox: 300, oy: 0, scale: 5 };
+    ev('pointermove', 2, 'touch', 211);
+    expect(r.view.scale).toBeCloseTo(5 * 111 / 110, 6);
+    ev('pointerup', 2, 'touch', 211);
+    r.view = { ox: 40, oy: 50, scale: 2 };
+    ev('pointermove', 1, 'touch', 103);
+    expect(r.view).toEqual({ ox: 43, oy: 50, scale: 2 });
+    ev('pointerup', 1, 'touch', 103);
+  });
+
+  it('text being typed is measured at the new zoom', () => {
+    const { r, ed } = canvas();
+    r.view = { ox: 0, oy: 0, scale: 1 };
+    const inside = ed as unknown as { openCaption(c: null, at: { x: number; y: number }): void; captionEd: { h: { view: { scale: number } } } };
+    inside.openCaption(null, { x: 10, y: 10 });
+    r.view = { ox: 0, oy: 0, scale: 4 };
+    expect(inside.captionEd.h.view.scale).toBe(4);
   });
 });

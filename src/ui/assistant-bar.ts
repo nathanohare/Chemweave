@@ -77,6 +77,12 @@ export class AssistantBar {
   private items: SendItem[] = [];
   /** What the person switched on or off (either way), kept while the bar is open between questions. */
   private choice = new Map<SendItem['id'], boolean>();
+  /** The tab those choices are about. */
+  private choiceTab: unknown = null;
+  /** Counts the readings of the list, so a slow one never replaces a newer one. */
+  private reads = 0;
+  /** The bar is opening (its list just read). */
+  private opening = false;
   /** Changes when the conversation starts afresh (another tab); a reply to an older one is not shown. */
   private convo = 0;
   private tab: object | null = null;
@@ -103,6 +109,7 @@ export class AssistantBar {
     this.input.rows = 1;
     this.input.setAttribute('aria-label', 'Ask the Assistant');
     this.input.addEventListener('input', () => this.fit());
+    this.input.addEventListener('focus', () => { if (this.opening) this.opening = false; else void this.reread(); });
     this.input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void this.send(); }
     });
@@ -141,11 +148,14 @@ export class AssistantBar {
     this.el.hidden = false;
     // a conversation is about one tab's page; Accept on another's proposals would land in the wrong place
     const tab = this.host.tab();
-    if (tab !== this.tab) { this.tab = tab; this.msgs.replaceChildren(); this.choice.clear(); this.convo++; }
+    if (tab !== this.tab) { this.tab = tab; this.msgs.replaceChildren(); this.convo++; }
     this.applyLook();
     this.input.placeholder = MODE_HINT[this.host.mode()];
     await this.refresh();
+    // (just read: the box taking the focus doesn't read it again)
+    this.opening = true;
     this.input.focus();
+    this.opening = false;
   }
 
   close(): void {
@@ -255,7 +265,23 @@ export class AssistantBar {
     this.input.disabled = this.sendBtn.disabled = !ready;
     if (p.provider === 'none') this.setup();
     else if (!p.assistant) this.consent(p);
-    this.items = (await this.fetchItems()) ?? [];
+    const read = ++this.reads;
+    const got = (await this.fetchItems()) ?? [];
+    if (read !== this.reads) return;
+    this.items = got;
+    this.drawChips();
+  }
+
+  /**
+   * The list read again as the person goes back to the question box: another structure, text or cells
+   * may be selected since (or another tab be in front). Sending reads it once more.
+   */
+  private async reread(): Promise<void> {
+    if (this.input.disabled) return;
+    const read = ++this.reads;
+    const got = await this.fetchItems();
+    if (!got || read !== this.reads) return;
+    this.items = got;
     this.drawChips();
   }
 
@@ -265,6 +291,9 @@ export class AssistantBar {
    * the page that was left, so none of it is used).
    */
   private async fetchItems(): Promise<SendItem[] | null> {
+    // (what was left out or added was about the tab in front then)
+    const tab = this.host.tab();
+    if (tab !== this.choiceTab) { this.choiceTab = tab; this.choice.clear(); }
     const got = await this.host.items().catch(() => []);
     return got && got.map((i) => ({ ...i, on: this.choice.get(i.id) ?? i.on }));
   }
@@ -274,6 +303,8 @@ export class AssistantBar {
     c.replaceChildren(h('span', 'ai-muted', 'Will send:'));
     for (const it of this.items) {
       const b = button(it.label, () => {
+        // (another tab came to the front: the list is still the last one's, so it is read again)
+        if (this.host.tab() !== this.choiceTab) { void this.reread(); return; }
         it.on = !it.on;
         this.choice.set(it.id, it.on);
         this.drawChips();
@@ -343,13 +374,14 @@ export class AssistantBar {
     if (blocked) { this.note(blocked, 'warn'); return; }
     // another tab chosen while the bar stayed open: a new conversation, about that tab's page
     const tab = this.host.tab();
-    if (tab !== this.tab) { this.tab = tab; this.msgs.replaceChildren(); this.choice.clear(); this.convo++; }
+    if (tab !== this.tab) { this.tab = tab; this.msgs.replaceChildren(); this.convo++; }
     // the box is emptied before anything is awaited, so Enter twice sends one question, not two
     this.input.value = '';
     this.fit();
     const convo = this.convo;
     // what is on the page now (the selection may have changed since the bar opened)
     const page = this.pageNow();
+    this.reads++;
     const got = await this.fetchItems();
     if (got === null || this.host.tab() !== tab || !this.samePosition(page, this.pageNow())) {
       // (reading the page takes a moment: if another tab, slide or page came to the front, what was read is of that one)

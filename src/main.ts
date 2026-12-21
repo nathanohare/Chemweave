@@ -9015,8 +9015,8 @@ async function noteFileCompounds(tab: Tab): Promise<void> {
   if (t.ref.kind !== 'path' || !chem.ready) return;
   const path = t.ref.path;
   // (taken at the save: the scan below reads the tab later, so it goes ahead only if nothing changed
-  // in it since, and only the newest scan of the tab does)
-  const still = fileScans.start(t, () => changesStamp(t));
+  // in it since, not even while the file was being written, and only the newest scan of the tab does)
+  const still = fileScans.start(t, () => changesStamp(t), !t.dirty);
   const lib = await useLibrary();
   if (!lib.now.compounds.length) return;
   // (after the save or the opening has finished drawing, and only while the file is still open)

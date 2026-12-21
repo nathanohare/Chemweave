@@ -59,10 +59,16 @@ export function installPenAndTouch(h: TouchHost): void {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
   const take = (e: PointerEvent) => { e.stopImmediatePropagation(); e.preventDefault(); };
+  /** The view as the fingers last left it. */
+  let left: View | null = null;
+  const leave = () => { left = { ...h.view }; };
+  /** Something else moved the view with fingers down (a zoom command, Fit, a view restored): they go on from there. */
+  const movedAway = () => !!left && (left.scale !== h.view.scale || left.ox !== h.view.ox || left.oy !== h.view.oy);
   const startGesture = () => {
     const [ia, ib] = [...fingers.keys()];
     gesture = { v0: { ...h.view }, a0: fingers.get(ia)!, b0: fingers.get(ib)!, ids: [ia, ib] };
     pan = null;
+    leave();
   };
 
   // touches taken back from the editor: their lost pointer capture is theirs, not the pen's
@@ -113,7 +119,7 @@ export function installPenAndTouch(h: TouchHost): void {
     }
     fingers.set(e.pointerId, p);
     if (fingers.size >= 2) startGesture();
-    else pan = { v0: { ...h.view }, p0: p, id: e.pointerId };
+    else { pan = { v0: { ...h.view }, p0: p, id: e.pointerId }; leave(); }
   }, true);
 
   el.addEventListener('pointermove', (e) => {
@@ -122,15 +128,21 @@ export function installPenAndTouch(h: TouchHost): void {
     if (!fingers.has(e.pointerId)) return;
     take(e);
     const p = local(e);
+    if (movedAway()) {
+      if (gesture) startGesture();
+      else if (pan) { pan = { v0: { ...h.view }, p0: fingers.get(pan.id) ?? p, id: pan.id }; leave(); }
+    }
     fingers.set(e.pointerId, p);
     if (gesture) {
       const a1 = fingers.get(gesture.ids[0]), b1 = fingers.get(gesture.ids[1]);
       if (!a1 || !b1) return;
       Object.assign(h.view, pinchView(gesture.v0, gesture.a0, gesture.b0, a1, b1));
+      leave();
       h.requestScene(e.timeStamp);
     } else if (pan && pan.id === e.pointerId) {
       h.view.ox = pan.v0.ox + (p.x - pan.p0.x);
       h.view.oy = pan.v0.oy + (p.y - pan.p0.y);
+      leave();
       h.requestScene(e.timeStamp);
     }
   }, true);
@@ -148,6 +160,7 @@ export function installPenAndTouch(h: TouchHost): void {
       // the finger left behind after a pinch carries on panning from where it is
       const [rest] = [...fingers.entries()];
       pan = rest ? { v0: { ...h.view }, p0: rest[1], id: rest[0] } : null;
+      leave();
     }
     h.requestScene(e.timeStamp);
   };

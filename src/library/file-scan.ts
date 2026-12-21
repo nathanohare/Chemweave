@@ -9,11 +9,14 @@ export class FileScans<K extends object> {
 
   /**
    * A scan of `k` starts, as `stamp()` reads now (the file as saved or opened). The answer says
-   * whether it may still go ahead: it is the newest scan of `k`, and `stamp()` reads the same.
+   * whether it may still go ahead: it is the newest scan of `k`, and `stamp()` reads the same. With
+   * `asSaved` false (it was changed while its file was being written) it never does: `k` holds more
+   * than the file, and its next save starts another.
    */
-  start(k: K, stamp: () => string): () => boolean {
+  start(k: K, stamp: () => string, asSaved = true): () => boolean {
     const me = ++this.n;
     this.newest.set(k, me);
+    if (!asSaved) return () => false;
     const was = stamp();
     return () => this.newest.get(k) === me && stamp() === was;
   }
