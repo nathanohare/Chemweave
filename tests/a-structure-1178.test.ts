@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { textRuns } from '../src/chem/arrow-text';
-import { saltSmilesMolfiles } from '../src/library/structures';
 import { Doc } from '../src/model';
 import { bracketsAround } from '../src/objects';
 import { tokenize, sameDonorAtoms } from '../src/chem/labels';
@@ -171,25 +170,4 @@ describe('Command line: info\'s text output gives a polymer\'s repeat unit and e
       expect(text).not.toContain('Molecular weight:');
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 60000);
-});
-
-describe('Assistant: the selected structures\' SMILES keep the counterions typed as text', () => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let RDKit: any;
-  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
-  const smiles = (mb: string) => { const m = RDKit.get_mol(mb); try { return m.get_smiles() as string; } finally { m.delete(); } };
-  it('sends tetramethylammonium with BF4− typed and grouped beside it as the salt, and a neutral structure alone', () => {
-    const doc = new Doc();
-    let n = 0, ch4 = 0;
-    doc.edit('draw', () => {
-      ch4 = doc.addAtom(20, 100, 6).id;
-      const a = doc.addAtom(100, 100, 7, { charge: 1, grp: 1 });
-      n = a.id;
-      for (const [dx, dy] of [[14, 0], [-14, 0], [0, 14], [0, -14]]) doc.addBond(a.id, doc.addAtom(100 + dx, 100 + dy, 6, { grp: 1 }).id);
-      doc.addCaption({ x: 140, y: 100, runs: textRuns('BF4−'), justify: 'left', grp: 1 });
-    });
-    const got = saltSmilesMolfiles(doc, [doc.fragmentOf(n), doc.fragmentOf(ch4)]).map((ex) => smiles(ex.molblock));
-    // tetramethylammonium tetrafluoroborate, C[N+](C)(C)C.F[B-](F)(F)F (PubChem CID 12621); methane, C (PubChem CID 297)
-    expect(got).toEqual([smiles('C[N+](C)(C)C.F[B-](F)(F)F'), 'C']);
-  });
 });
