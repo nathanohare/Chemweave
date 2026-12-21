@@ -8,11 +8,11 @@ import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, diatomicOrder, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph, type StereoRef } from './labels';
+import { NICKNAMES, atomLabelGraph, diatomicOrder, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, labelOverValent, nameStandsForGroup, parseSmiles, readAsWritten, sameDonorAtoms, type MiniGraph, type StereoRef } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
-import { drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
 import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
@@ -136,7 +136,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   const j = at && !a.group ? labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)) : null;
   // (or a label that gives a metal its pair along the line, AcO⁻, CH3CO2⁻ or PPh3 on Pt, as the electron
   // count and the files read it: labelGivesPair)
-  const own = j?.gives || (!at && !a.group && labelGivesPair(doc, a, b)) ? 0 : joinValence(b);
+  const own = j?.gives || (!at && !a.group && givesAlongLine(doc, a, b)) ? 0 : joinValence(b);
   // (from its first atom, too: a dative CH2O is formaldehyde wherever it joins)
   const read = own === 0 ? labelSmiles(a, 0) : smi;
   if (!at || !read) return read;
@@ -157,6 +157,30 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   return miniSmiles({ atoms, bonds: lg.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) });
 }
 
+/**
+ * Does a label give the metal on its line (to the label's first atom) its lone pair, for Expand Label
+ * (labelGivesPair), drawn out as the dative arrow it is? A wedged or hashed line, which the files read
+ * as the label's own bond, stays the label's own bond and is drawn again as the wedge it was where the
+ * label can take one (PMe3); only where it can't (an O⁻ or NH3) is it drawn as the arrow. And only
+ * when the label read giving its pair is chemistry whose first atom has that pair: no atom over its
+ * valence and a first atom with a pair left (an O⁻, the P of PMe3, the N of NH3). A charged CO2⁻, COO⁻
+ * or SO3⁻ read so would be C(=O)=[O⁻], so it keeps its own bond to the metal (Pt–C(=O)O⁻), as before.
+ */
+function givesAlongLine(doc: Doc, a: Atom, b: Bond): boolean {
+  if (!a.label || !labelGivesPair(doc, a, b)) return false;
+  if (!labelGivesPair(doc, a, b, { files: true }) && !labelOverValent(a.label, joinValence(b), a.charge ?? 0).length) return false;
+  if (labelOverValent(a.label, 0, a.charge ?? 0).length) return false;
+  const smi = labelSmiles(a, 0);
+  if (!smi) return false;
+  const g = parseSmiles(smi.replace(/^[/\\]/, ''));
+  const x = g.atoms[0];
+  if (!x || x.dummy) return false;
+  if (x.charge < 0) return true;
+  if (!LONE_PAIR.has(x.z) || x.charge > 0) return false;
+  const used = g.bonds.filter((o) => o.a === 0 || o.b === 0).reduce((t, o) => t + (o.order === 9 ? 0 : o.order), 0) + (x.hCount ?? 0);
+  return used <= (lowestValence(x.z) ?? 0);
+}
+
 /** Does a label's one bond give a metal the lone pair of a later atom of it (labelJoinAt), the N of CH2NH2 on Pt? */
 export function oneBondGives(doc: Doc, labelId: number): boolean {
   const a = doc.atoms.get(labelId);
@@ -166,7 +190,7 @@ export function oneBondGives(doc: Doc, labelId: number): boolean {
   const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
   // (a line to its first atom: whether the label gives the metal its pair there, a carboxylate's O⁻ or
   // a phosphine's P, as the electron count and the files read it, so no * is put on a full atom)
-  if (!at) return labelGivesPair(doc, a, b);
+  if (!at) return givesAlongLine(doc, a, b);
   return labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)).gives;
 }
 

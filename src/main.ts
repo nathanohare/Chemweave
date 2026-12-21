@@ -108,7 +108,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, assistantSmilesOptions, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, assistantSmilesOptions, assistantSmilesOptionsEach, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -4379,15 +4379,19 @@ async function assistantItems(): Promise<SendItem[] | null> {
   // (what is read below waits for the chemistry engine: if another tab, slide or page comes to the front meanwhile, none of it is used)
   const tab = focusTab(), key = doc.contentsKey;
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
+  // (the ions typed as text and grouped with each structure, so a salt isn't sent as its cation alone:
+  // an ion grouped with two of the structures sent goes with one, assistantSmilesOptionsEach)
+  const ionsOf = new Map<Set<number>, ReturnType<typeof assistantSmilesOptions>>();
+  const give = (frags: Set<number>[]) => { assistantSmilesOptionsEach(doc, frags, editor.measure()).forEach((o, i) => ionsOf.set(frags[i], o)); };
   const smilesOf = async (atoms: Set<number>): Promise<string | null> => {
     // (numbered repeat groups drawn out; one too large to draw out is left out, as Copy as SMILES gives none)
-    // (with its and/or stereo groups and Rac or Rel flag: a racemate is sent as one, &1, not as an enantiomer;
-    // and the ions typed as text and grouped with it, so a salt isn't sent as its cation alone)
-    const ex = drawnOutMolfile(doc, atoms, assistantSmilesOptions(doc, atoms, editor.measure()));
+    // (with its and/or stereo groups and Rac or Rel flag: a racemate is sent as one, &1, not as an enantiomer)
+    const ex = drawnOutMolfile(doc, atoms, ionsOf.get(atoms) ?? assistantSmilesOptions(doc, atoms, editor.measure()));
     return ex.generic.length || ex.repeatLeft ? null : chem.molToSmiles(ex.molblock).catch(() => null);
   };
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
+    give(picked);
     const got = (await Promise.all(picked.map(smilesOf))).filter((s): s is string => !!s);
     if (gone()) return null;
     if (got.length) items.push({ id: 'selection', label: got.length === 1 ? 'the selected structure as SMILES' : `the ${got.length} selected structures as SMILES`, text: got.join('\n'), on: true });
@@ -4427,6 +4431,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
       for (const x of f) seen.add(x);
       frags.push(f);
     }
+    give(frags);
     const got = (await Promise.all(frags.map(smilesOf))).filter((s): s is string => !!s);
     if (gone()) return null;
     if (got.length) items.push({ id: 'drawing', label: got.length === 1 ? 'the structure in the drawing as SMILES' : `the ${got.length} structures in the drawing as SMILES`, text: got.join('\n'), on: true });
@@ -4558,8 +4563,9 @@ const liveHost: LiveHost = {
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
     // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either;
     // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
+    // (an ion grouped with two of the structures goes with one: assistantSmilesOptionsEach)
     const shown = d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
-    const mols = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size).map((f) => drawnOutMolfile(shown, f, assistantSmilesOptions(shown, f, editor.measure()))).filter((ex) => !ex.generic.length && !ex.repeatLeft).map((ex) => ex.molblock) : [];
+    const mols = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size).map((f, i, all) => drawnOutMolfile(shown, f, assistantSmilesOptionsEach(shown, all, editor.measure())[i])).filter((ex) => !ex.generic.length && !ex.repeatLeft).map((ex) => ex.molblock) : [];
     const selected: string[] = [];
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };

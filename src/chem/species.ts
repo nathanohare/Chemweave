@@ -658,6 +658,20 @@ export function assistantSmilesOptions(doc: Doc, atoms: Iterable<number>, m: Mea
 }
 
 /**
+ * assistantSmilesOptions for structures sent one by one (each fragment of a drawing): an ion grouped
+ * with two of them, a typed Na⁺ grouped with a salt drawn as two fragments, goes with the first only,
+ * so it is sent once, not once with each.
+ */
+export function assistantSmilesOptionsEach(doc: Doc, frags: readonly Iterable<number>[], m: Measure = plainMeasure(doc)): { species: PlacedSpecies[]; enhanced: true }[] {
+  const taken = new Set<Caption>();
+  return frags.map((f) => {
+    const ions = groupedIons(doc, f, m).filter((c) => !taken.has(c));
+    for (const c of ions) taken.add(c);
+    return { species: placeSpecies(doc, ions, m), enhanced: true as const };
+  });
+}
+
+/**
  * These text boxes' species, each at the middle of its box (text boxes that aren't chemistry are
  * left out); with `reagents`, text over and under arrows is read too (reagentSpecies).
  */

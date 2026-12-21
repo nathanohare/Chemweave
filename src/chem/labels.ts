@@ -33,7 +33,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   SO2Me: 'S(=O)(=O)C', Bpin: 'B1OC(C)(C)C(C)(C)O1', BPin: 'B1OC(C)(C)C(C)(C)O1', Cp: 'C1C=CC=C1',
   // solvents and ligands, bonded through the atom a metal would hold
   THF: 'O1CCCC1', DMF: 'O=CN(C)C', DMSO: 'O=S(C)C', Et2O: 'O(CC)CC', DME: 'O(C)CCOC', MeCN: 'N#CC', PhCN: 'N#Cc1ccccc1',
-  'o-Tol': 'c1ccccc1C', 'm-Tol': 'c1cccc(C)c1',
+  'o-Tol': 'c1ccccc1C', 'm-Tol': 'c1cccc(C)c1', oTol: 'c1ccccc1C', mTol: 'c1cccc(C)c1',
   // phosphines (P first; the second P of a chelating one is left free)
   PPh3: 'P(c1ccccc1)(c1ccccc1)c1ccccc1', PCy3: 'P(C1CCCCC1)(C1CCCCC1)C1CCCCC1', PMe3: 'P(C)(C)C', PEt3: 'P(CC)(CC)CC',
   PtBu3: 'P(C(C)(C)C)(C(C)(C)C)C(C)(C)C', PnBu3: 'P(CCCC)(CCCC)CCCC',
@@ -2223,6 +2223,9 @@ function esterJoinedLast(items: Item[], ext: number): Item[] | null {
   // (what is after the O is a chain ending in the atom that joins: no group or halogen at that end)
   const last = after[after.length - 1];
   if (!before.length || !after.length || terminal(last) || isH(after[0]) || !after.some((x) => 'tok' in x && x.tok.kind === 'el' && !isH(x))) return null;
+  // (an acyl, not a bare O, S or N before the C: OCO2CH2 isn't a carbonate with an OH the text
+  // doesn't write, nor NCO2CH2 a carbamate's NH2)
+  if (before.every((x) => isH(x) || ('tok' in x && x.tok.kind === 'el' && ['O', 'S', 'N'].includes(x.tok.text)))) return null;
   const fwd = new LabelBuilder(ext);
   fwd.seq(items);
   if (fwd.finish() && fwd.whole()) return null;
@@ -2232,7 +2235,23 @@ function esterJoinedLast(items: Item[], ext: number): Item[] | null {
   const out = [...tail, o, items[i], { ...o }, ...acyl];
   const b = new LabelBuilder(ext);
   b.seq(out);
-  return b.finish() && b.whole() ? out : null;
+  const g = b.finish();
+  if (!g || !b.whole()) return null;
+  // (read as written: tail–O–C(=O)–acyl. A tail that can take the O as an oxo instead, the S of
+  // MeCO2S or a C or a metal, would make another compound (a thioester S-oxide, a 1,2-dione): none)
+  const ci = items[i];
+  const c = 'tok' in ci && ci.tok.at !== undefined ? b.pos.get(ci.tok.at) : undefined;
+  if (c === undefined || c < 0) return null;
+  const deg = (x: number) => g.bonds.filter((e) => e.a === x || e.b === x).length;
+  const at = g.bonds.filter((e) => e.a === c || e.b === c).map((e) => ({ to: e.a === c ? e.b : e.a, order: e.order }));
+  const oxo = at.filter((x) => x.order === 2 && g.atoms[x.to].z === 8 && deg(x.to) === 1);
+  const ether = at.filter((x) => x.order === 1 && g.atoms[x.to].z === 8 && deg(x.to) === 2);
+  if (at.length !== 3 || oxo.length !== 1 || ether.length < 1) return null;
+  // (the ether O's other bond, to the tail, is single and the tail's atom has no oxo of its own)
+  const other = (e: MiniBond, x: number) => (e.a === x ? e.b : e.a);
+  const hasOxo = (x: number) => g.bonds.some((f) => (f.a === x || f.b === x) && f.order === 2 && g.atoms[other(f, x)].z === 8);
+  const o2 = ether.some((x) => g.bonds.some((e) => (e.a === x.to || e.b === x.to) && other(e, x.to) !== c && e.order === 1 && !hasOxo(other(e, x.to))));
+  return o2 ? out : null;
 }
 
 /** reversedItems for a label with no bond written in it and no hydrogens first to swap (hydrogensFirst). */

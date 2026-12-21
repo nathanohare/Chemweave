@@ -82,7 +82,9 @@ describe('names, alt text and compound keys draw numbered repeat groups out', ()
     expect(toName).toMatch(/drawnOutMolfile\(doc, salt\.atoms, \{ species: placeSpecies\(doc, salt\.ions, m0\), enhanced: true \}\)/);
     expect(toName).toMatch(/ex\.repeatLeft\) \{ unreadable = REPEAT_LEFT_NAME/);
     const assistant = body('const smilesOf = async (atoms: Set<number>)', '};');
-    expect(assistant).toMatch(/drawnOutMolfile\(doc, atoms, \{ enhanced: true \}\)/);
+    // (with its stereo groups, enhanced: true, and its grouped ions, as assistantSmilesOptions and
+    // assistantSmilesOptionsEach give them: tests/a-structure-1166.test.ts)
+    expect(assistant).toMatch(/drawnOutMolfile\(doc, atoms, ionsOf\.get\(atoms\) \?\? assistantSmilesOptions\(doc, atoms, editor\.measure\(\)\)\)/);
     expect(assistant).toMatch(/ex\.repeatLeft \? null/);
     const find = body('toSmiles: async (text) => {', 'deps: {');
     expect(find).toMatch(/drawnOutMolfile\(d, d\.atoms\.keys\(\), \{ enhanced: true \}\)/);

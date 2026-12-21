@@ -51,7 +51,7 @@ import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '.
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
-import { placeSpecies, stepMembers } from '../chem/species';
+import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
 import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
 import { pictureScale } from '../document/picture-scale';
@@ -588,9 +588,10 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
 
 /**
  * The structures' SMILES in a drawing, or null (no structures, generic labels, no engine yet); a
- * reaction scheme's reaction SMILES. With the text read as chemistry, as the MDLCT copy beside it
- * (mdlctOf): `picked`, a selection's text boxes read as chemistry all count; otherwise the whole
- * drawing's rule (drawingSpecies), so a salt's typed counterion (Na⁺ beside an acetate) is in it.
+ * reaction scheme's reaction SMILES. With the typed ions: the whole drawing's rule (drawingSpecies),
+ * so a salt's typed counterion (Na⁺ beside an acetate) is in it; `picked`, a selection's text boxes
+ * that are ions or set to Chemical. Other text read as chemistry, a compound number "IV", a name
+ * "EtOH" or a note "THF", is a label of the structure and stays out of the SMILES text.
  */
 export async function structureSmiles(part: Doc, picked = false): Promise<string | null> {
   if (!smilesMaker || !part.atoms.size) return null;
@@ -598,7 +599,7 @@ export async function structureSmiles(part: Doc, picked = false): Promise<string
     const rxn = await reactionSmilesOf(part).catch(() => null);
     if (rxn) return rxn;
     const m = plainMeasure(part);
-    const species = picked ? placeSpecies(part, part.captions.values(), m) : drawingSpecies(part, m);
+    const species = picked ? placeSpecies(part, [...part.captions.values()].filter((c) => c.chem === true || !!captionSpecies(part, c, m)?.charge), m) : drawingSpecies(part, m);
     const ex = smilesMolfile(part, part.atoms.keys(), species);
     return ex.generic.length || ex.repeatLeft ? null : (await smilesMaker(ex.molblock))?.trim() || null;
   } catch {

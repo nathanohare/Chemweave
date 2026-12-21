@@ -91,7 +91,8 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
  * The fields of a CXSMILES block (what is between the bars), each as written. A comma inside
  * coordinates (…) or atom labels and values $…$ doesn't end a field, and an index list after a comma
  * (&1:1,7; Sg:n:3,4::ht) stays with the field it belongs to: a new field starts with a name, never
- * a digit (ChemAxon, "ChemAxon Extended SMILES and SMARTS").
+ * a digit (ChemAxon, "ChemAxon Extended SMILES and SMARTS"). A $ or ( never closed is read as
+ * though it weren't there: split at every comma.
  */
 export function cxFields(extras: string): string[] {
   const parts: string[] = [];
@@ -103,6 +104,9 @@ export function cxFields(extras: string): string[] {
     if (ch === ',' && !depth && !dollar) { parts.push(cur); cur = ''; } else cur += ch;
   }
   parts.push(cur);
+  // (a $ or ( left open, text cut short or mistyped: split at every comma instead, so the fields
+  // after it, LO: or Sg:, are still found by their names)
+  if (depth || dollar) { parts.length = 0; parts.push(...extras.split(',')); }
   const fields: string[] = [];
   for (const t of parts.map((x) => x.trim())) {
     if (!t) continue;
