@@ -306,7 +306,7 @@ function unclosedOpens(text: string, square: boolean): ReadonlySet<number> {
   }
   return open.length ? new Set(open) : NO_UNCLOSED;
 }
-/** The parts of a header, split at its commas and semicolons outside round or square brackets: "acetone, external
+/** The parts of a header, split at its commas, semicolons and line breaks outside round or square brackets: "acetone, external
  *  reference (TMS, CDCl3)" is two parts, not three, so a reference's bracket stays with its reference word. A bracket that
  *  is never closed is no bracket. In one pass (outside review of PR #1282). */
 export function headerParts(text: string): string[] {
@@ -317,7 +317,7 @@ export function headerParts(text: string): string[] {
     const ch = text[i];
     if (OPENS(ch) && !unclosed.has(i)) depth++;
     else if (CLOSES(ch)) depth = Math.max(0, depth - 1);
-    else if ((ch === ',' || ch === ';') && depth === 0) { out.push(text.slice(from, i)); from = i + 1; }
+    else if ((ch === ',' || ch === ';' || ch === '\n') && depth === 0) { out.push(text.slice(from, i)); from = i + 1; }
   }
   out.push(text.slice(from));
   return out;
@@ -363,7 +363,7 @@ export function bracketOfReference(text: string, at: number): boolean {
   while (from > 0 && !/[,;()[\]]/.test(lead[from - 1])) from--;
   return holdsReferenceWord(lead.slice(from));
 }
-/** The parts of a report's preamble, its brackets opened: split at commas and semicolons, and each bracket's contents
+/** The parts of a report's preamble, its brackets opened: split at commas, semicolons and line breaks, and each bracket's contents
  *  parts of their own, at any depth ("((CD3)2CO, 25 °C)" is "(CD3)2CO" and "25 °C"; "(CDCl3 (0.03% TMS), 298 K)" is
  *  "CDCl3", "0.03% TMS" and "298 K"). A bracket stays whole in its part when a letter, digit or hyphen follows it, a
  *  formula's "(CD3)2SO" or "[D6]-acetone", when it holds a reference word after a word of its part, "CDCl3
@@ -388,7 +388,7 @@ export function preambleParts(text: string): string[] {
   const cut = (at: number) => { out.push(text.slice(from, at)); from = at + 1; checked = from; reference = false; written = false; };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === ',' || ch === ';' || CLOSES(ch)) { cut(i); continue; }
+    if (ch === ',' || ch === ';' || ch === '\n' || CLOSES(ch)) { cut(i); continue; }
     const close = OPENS(ch) ? partner.get(i) : undefined;
     if (close === undefined) { if (!/\s/.test(ch)) written = true; continue; }
     // (each stretch of the part is looked at for a reference word once)
@@ -404,7 +404,7 @@ export function preambleParts(text: string): string[] {
   return out;
 }
 /** A word before a number that makes it a compound's number, not a shift: "compound 1.2", "entry 3.1". */
-const NAMES_COMPOUND = /(?:^|[^A-Za-z])(?:compound|cmpd|product|entry|sample|isomer|no\.?)\s{1,3}$/i;
+export const NAMES_COMPOUND = /(?:^|[^A-Za-z])(?:compound|cmpd|product|entry|sample|isomer|no\.?)\s{1,3}$/i;
 /** A unit after a number that makes it no shift: a temperature, concentration, amount, time, percentage, pressure,
  *  count of scans, length or coupling ("25 °C", "25 ºC", "25 ℃", "25 C", "25 deg C", "0.1 M", "2 mmol", "1 atm", "5 wt%",
  *  "16 scans", "5 mm", "8 Hz"), or a count of signals ("4 signals", "2 peaks"; outside review of PR #1290); a bare C,
@@ -451,7 +451,8 @@ function bareCelsius(text: string, start: number, end: number): boolean {
 export const isCondition = (text: string, start: number, end: number): boolean => {
   if (UNIT_AFTER.test(text.slice(end, end + 40))) return true;
   const n = text.slice(start, end).replace(/[.,]+$/, '');
-  return /^(?:19|20)\d\d$/.test(text.slice(start, end)) || (/^[-−]?\d+(?:[.,]\d+)?$/.test(n) && bareCelsius(text, start, start + n.length));
+  // (a year with the stop or comma after it read, "2019.", is a year too)
+  return /^(?:19|20)\d\d$/.test(n) || (/^[-−]?\d+(?:[.,]\d+)?$/.test(n) && bareCelsius(text, start, start + n.length));
 };
 /** A bracket that is no header: a literature comparison ("(cf. lit. 300 MHz, acetone)"), or one with a coupling in it. */
 const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
@@ -459,6 +460,32 @@ const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
 const NOT_HEADER_ALL = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/gi;
 /** Words just before a bracket that make it a literature comparison: "cf. lit. (300 MHz, acetone)". */
 const QUALIFIED = /(?:^|[^A-Za-z])(?:cf|lit|see|compare|literature)\.?\s{0,3}$/i;
+/** The text with each bracket (round or square) that is a literature comparison blanked, its length kept: one with a
+ *  literature word before it, "cf. lit. (300 MHz, acetone)", or at its start, "(cf. lit. 300 MHz, acetone)". For the
+ *  preamble's readers of the solvent and frequency, as reportHeaders leaves such a bracket out of the header. A bracket
+ *  that is never closed is no bracket. In one pass. */
+export function withoutLiteratureBrackets(text: string): string {
+  if (!/cf|lit|see|compare/i.test(text)) return text;
+  const unclosed = unclosedOpens(text, true);
+  const open: number[] = [];
+  // (where each blanked bracket starts and ends; an inner one is inside its outer one, so the last outer one found is kept)
+  const cuts: [number, number][] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (OPENS(ch) && !unclosed.has(i)) open.push(i);
+    else if (CLOSES(ch) && open.length) {
+      const at = open.pop()!;
+      if (QUALIFIED.test(text.slice(Math.max(0, at - 24), at)) || /^[\s([]{0,3}(?:cf|lit|see|compare|literature)\b/i.test(text.slice(at + 1, Math.min(i, at + 40)))) {
+        while (cuts.length && cuts[cuts.length - 1][0] > at) cuts.pop();
+        cuts.push([at, i + 1]);
+      }
+    }
+  }
+  if (!cuts.length) return text;
+  let out = '', from = 0;
+  for (const [a, b] of cuts) { out += text.slice(from, a) + ' '.repeat(b - a); from = b; }
+  return out + text.slice(from);
+}
 /** A δ heading with the frequency after it, "δC, 100.6 MHz,": part of the preamble. */
 const DELTA_FREQUENCY = /^[HC]?\s{0,3}[,:]?\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/;
 
@@ -682,5 +709,6 @@ export function reportFrequency(text: string): string | null {
   const all = reportHeaders(text);
   const early = all.find((h) => !h.late);
   if (early) return early.freq.replace(',', '.');
-  return frequencyWritten(text.slice(0, preambleEnd(text))) ?? all[0]?.freq.replace(',', '.') ?? null;
+  // (not a literature comparison's bracket in the preamble, "1H NMR; cf. lit. (300 MHz, acetone); δ 7.26")
+  return frequencyWritten(withoutLiteratureBrackets(text.slice(0, preambleEnd(text)))) ?? all[0]?.freq.replace(',', '.') ?? null;
 }
