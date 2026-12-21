@@ -157,6 +157,9 @@ describe('the yield check', () => {
     expect(await yieldWarnings('122', '\u03bcg', '0.00100', 'mmol')).toEqual([]);
     expect(await yieldWarnings('12.2', 'mg', '100', '\u03bcmol')).toEqual([]);
     expect(await yieldWarnings('122', '\u00b5g', '0.00100', 'mmol')).toEqual([]);
+    // (and is checked, not skipped as a unit it doesn't know: 61.1 μg from 1.00 μmol is 50%, not the 100% typed)
+    expect(await yieldWarnings('61.1', '\u03bcg', '0.00100', 'mmol')).not.toEqual([]);
+    expect(await yieldWarnings('12.2', 'mg', '200', '\u03bcmol')).not.toEqual([]);
   });
 });
 

@@ -75,6 +75,8 @@ describe('an er bound beside an ee bound', () => {
     expect(sameEe('<97:3', '>94')).toBe(false);
     expect(sameEe('>97:3', '>94% ee')).toBe(true);
     expect(sameEe('97:3', '94% ee')).toBe(true);
+    // (a bound "or equal" beside one strictly above is a bound the same way)
+    expect(sameEe('≥97:3', '>94% ee')).toBe(true);
   });
 });
 
