@@ -2129,10 +2129,16 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const leftOut = new LeftOut();
 
   const relTarget = (type: string) => [...rels.values()].find((r) => r.type === type)?.target ?? null;
-  const themeDoc = relTarget(RELS.theme) ? pkg.xml(relTarget(RELS.theme)!) : null;
+  // (an optional part that is damaged, an unclosed element, an entity or nested too deep, costs what it holds, said with `note`, not the
+  // workbook, as Word's are read: docx-read.ts optionalXml; the part is dropped, so it is not read again or saved back)
+  const optionalXml = (path: string | null, note: string): Document | null => {
+    if (!path) return null;
+    try { return pkg.xml(path); } catch { pkg.drop(path); warnings.push(note); return null; }
+  };
+  const themeDoc = optionalXml(relTarget(RELS.theme), 'The theme of this file (its theme fonts and colors) was damaged and was left out; the cells were read.');
   const theme = readTheme(themeDoc);
   const workbookTheme = readWorkbookTheme(themeDoc);
-  const stylesDoc = relTarget(RELS.styles) ? pkg.xml(relTarget(RELS.styles)!) : null;
+  const stylesDoc = optionalXml(relTarget(RELS.styles), 'The cell styles of this file (its number formats, fonts, fills and borders) were damaged and were left out; the cells were read.');
   const excelStyles: ExcelStyles = {};
   const xfs = readStyles(stylesDoc, theme, themeOf(workbookTheme), excelStyles);
   // the font cells show with none of their own (the theme's body font), which a run of rich text in one isn't set apart by
@@ -2141,7 +2147,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const dxfs = readDxfs(stylesDoc, colourOf);
   const dxfEls = stylesDoc ? kids(kid(stylesDoc.documentElement, 'dxfs'), 'dxf') : [];
   const personsPath = relTarget(NOTES_REL.persons);
-  const personsDoc = personsPath ? pkg.xml(personsPath) : null;
+  const personsDoc = optionalXml(personsPath, 'The list of people who wrote this file\'s threaded comments was damaged and was left out; the comments were read without their authors\' names.');
   const ssPath = relTarget(RELS.sharedStrings);
   const shared = ssPath ? kids(pkg.xml(ssPath)?.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 

@@ -25,7 +25,7 @@ import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json,
 import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, hrmsAdduct, partText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
-import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
+import { formatMz, LISTING_PASSWORD, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
 import { readReportFile } from './report-files';
 import type { MolFacts } from './chem';
 import type { SiFolder } from './folder';
@@ -1584,7 +1584,7 @@ class Compiler {
       return;
     }
     const [lines, left] = reportListing(bytes, file);
-    if (listingFailed(lines)) this.notes.push(`${where}: the HRMS report ${file} could not be read (it may be damaged); only a note is printed for it.`);
+    if (listingFailed(lines)) this.notes.push(`${where}: the HRMS report ${file} could not be read (${lines[0].includes(LISTING_PASSWORD) ? 'it is protected with a password' : 'it may be damaged'}); only a note is printed for it.`);
     start();
     title();
     lines.forEach((l) => { this.b.text(l || ' ', { font: 'Courier New', size: 7 }); this.b.endPara(this.full({ spaceAfter: 0, keepNext: false })); });

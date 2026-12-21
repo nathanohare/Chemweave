@@ -5,3 +5,7 @@ Fixed: Files: a Word file whose footnotes, comments, headers or footers, or font
 Fixed: Document: index entries and marked citations in text boxes and footnotes, and in tables inside text boxes, are listed in the index and the table of authorities.
 Fixed: Document: References ▸ Mark Entry and Mark Citation in a text box or a note list the paragraph's entries or citations and can remove them, as in a table cell.
 Fixed: Files: File ▸ Export ▸ Export PDF says how many cropped pictures it has cut down to size while it works through many, as File ▸ Print does.
+Fixed: SI Project: a mass spectrometry report file with a password, printed in the compiled Supporting Information, prints a note that it has a password rather than lines of unreadable characters or nothing.
+Fixed: Spreadsheet: an Excel workbook whose theme, cell styles or list of threaded-comment authors is damaged opens with its cells and says what was left out, rather than not opening.
+Fixed: Files: index entries and marked citations in a footnote or endnote are kept when the document is saved as a Word file.
+Fixed: Files: File ▸ Find Structure in Files says an OpenDocument file saved with a password under an Office name has a password, rather than calling it damaged.

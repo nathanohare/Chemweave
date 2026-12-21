@@ -6252,16 +6252,17 @@ function sdProgress(done: number, total: number): void {
   flash(note, done === total ? 3000 : 20000);
   sdNote = done === total ? '' : $('#flash').textContent ?? '';
 }
-/** The progress note printCutProgress last showed, while cropped pictures are cut for a printout ('' when none). */
+/** The progress note printCutProgress last showed, while cropped pictures are cut for a printout or a PDF ('' when none). */
 let printCutNote = '';
 /**
- * Says how far cutting a printout's cropped pictures down to the part shown has got (File ▸ Print: each is read, cut and made a
- * picture again before the print window opens), once there are more than a few; the note is taken down when they are done.
+ * Says how far cutting a printout's or a PDF's cropped pictures down to the part shown has got (File ▸ Print and File ▸ Export ▸
+ * Export PDF: each is read, cut and made a picture again before the print window opens or the PDF is written), once there are more
+ * than a few, in words true of both; the note is taken down when they are done.
  */
 function printCutProgress(done: number, total: number): void {
   if (total < 4) return;
   if (done >= total) { endPrintCutProgress(); return; }
-  flash(`Getting cropped pictures ready to print: ${done + 1} of ${total}…`, 20000);
+  flash(`Cutting cropped pictures down to the part shown: ${done + 1} of ${total}…`, 20000);
   printCutNote = $('#flash').textContent ?? '';
 }
 /** Takes down printCutProgress's note if it is still showing (a later message is left alone). */

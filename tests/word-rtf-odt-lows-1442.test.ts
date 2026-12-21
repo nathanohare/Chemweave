@@ -4,7 +4,7 @@
 // code, as the specifications describe them (ECMA-376 Part 1; OpenDocument 1.3; PKWARE's APPNOTE.TXT
 // for the zip layout), not made by any program.
 import { describe, it, expect, vi } from 'vitest';
-import { zipSync, strToU8 } from 'fflate';
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
@@ -17,10 +17,14 @@ import { isOds } from '../src/io/sheet-sniff';
 import { readDocumentFile } from '../src/io/doc-files';
 import { readSheetFile } from '../src/io/sheet-files';
 import { readDocx } from '../src/io/docx';
-import { readReportBytes } from '../src/si/ms-reports';
+import { readReportBytes, reportListing, listingFailed } from '../src/si/ms-reports';
+import { writeDocx } from '../src/io/docx-write';
+import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { Workbook } from '../src/sheet/workbook';
+import { foundInFile } from '../src/library/structures';
 import { indexItems, toaItems } from '../src/document/index-toa';
 import { newDocument, objectRun, runStyleOf, type DocText } from '../src/document/document';
-import { cropSheetPictures } from '../src/ui/sheet-print';
+import { cropSheetPictures, onPrintedPage } from '../src/ui/sheet-print';
 import type { SheetObject } from '../src/sheet/sheet-objects';
 import { Doc } from '../src/model';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
@@ -88,6 +92,32 @@ describe('OpenDocument files whose first zip entry has an extra field, or is not
   });
 });
 
+/**
+ * The zip as a program that streams its output writes its first entry: general purpose flag bit 3 set, and the CRC and both sizes
+ * zero in the local header, given after the data instead (APPNOTE.TXT 4.3.7, 4.3.9 and 4.4.4; the central directory keeps them).
+ */
+function streamed(zip: Uint8Array): Uint8Array {
+  const out = zip.slice();
+  out[6] |= 8;
+  out.fill(0, 14, 26);
+  return out;
+}
+
+describe('OpenDocument files written by a zip program that streams, its first entry\'s sizes given after its data', () => {
+  it('still tells a text and a spreadsheet, from the central directory', () => {
+    const text = streamed(encrypted('application/vnd.oasis.opendocument.text'));
+    expect(isOdt(text)).toBe(true);
+    expect(isOds(text)).toBe(false);
+    expect(isOds(streamed(encrypted('application/vnd.oasis.opendocument.spreadsheet')))).toBe(true);
+    expect(odfWithPassword(text)).toBe(true);
+  });
+  it('still tells a text cut short, with no central directory, by reading the type up to the next zip header', () => {
+    const text = streamed(encrypted('application/vnd.oasis.opendocument.text'));
+    // (the next entry's local header, PK\x03\x04, follows the type's 39 characters)
+    expect(isOdt(text.subarray(0, 30 + 8 + 39 + 30))).toBe(true);
+  });
+});
+
 describe('opening an OpenDocument file with a password from File ▸ Open, and as a Supporting Information report', () => {
   function workspace() {
     const hooks: WorkspaceHooks = {
@@ -106,6 +136,41 @@ describe('opening an OpenDocument file with a password from File ▸ Open, and a
   it('says a report with a password has one, under any name', () => {
     expect(readReportBytes(encrypted('application/vnd.oasis.opendocument.spreadsheet'), 'peaks.xlsx').message).toMatch(/protected with a password/);
     expect(readReportBytes(encrypted('application/vnd.oasis.opendocument.text'), 'peaks.csv').message).toMatch(/protected with a password/);
+  });
+  it('prints a note that a report with a password has one, under any name, in the printed listing, not its zip\'s bytes', () => {
+    for (const name of ['peaks.csv', 'peaks.xlsx', 'peaks.txt']) {
+      const [lines, left] = reportListing(encrypted('application/vnd.oasis.opendocument.spreadsheet'), name);
+      expect(listingFailed(lines)).toBe(true);
+      expect(lines[0]).toMatch(/protected with a password/);
+      expect(left).toBe(0);
+    }
+  });
+  it('File ▸ Find Structure in Files says an OpenDocument file with a password, under an Office name, has one', async () => {
+    const file = encrypted('application/vnd.oasis.opendocument.presentation');
+    await expect(foundInFile(file, 'talk.pptx', { slides: async () => { throw new Error('damaged'); } } as never)).rejects.toThrow(/protected with a password/);
+  });
+});
+
+describe('Excel files with a damaged theme or styles part', () => {
+  const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => new Uint8Array() };
+  // (an element left open: not well-formed XML, Extensible Markup Language 1.0, 2.1; ECMA-376 Part 1, 18.8 styles and 20.1.6 theme,
+  // and the threaded comments' person list, [MS-XLSX] 2.1.5, each found through the workbook's relationships, Part 2, 9.3)
+  it.each([
+    ['styles.xml', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles', /cell styles of this file .* were damaged/],
+    ['theme/theme1.xml', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme', /theme of this file .* was damaged/],
+    ['persons/person.xml', 'http://schemas.microsoft.com/office/2017/10/relationships/person', /people who wrote this file's threaded comments was damaged/],
+  ] as const)('opens a workbook whose %s part is damaged, with its cells, and says so', async (part, rel, note) => {
+    const wb = new Workbook(['Sheet1']);
+    wb.build(() => wb.sheet.setInput(0, 0, 'Benzene'));
+    const files = unzipSync(await writeXlsx(wb, pictures));
+    const rels = 'xl/_rels/workbook.xml.rels';
+    const had = strFromU8(files[rels]);
+    if (!had.includes(`Type="${rel}"`)) files[rels] = strToU8(had.replace('</Relationships>', `<Relationship Id="rIdBad" Type="${rel}" Target="${part}"/></Relationships>`));
+    const path = `xl/${part}`;
+    files[path] = strToU8(`<?xml version="1.0"?><root><unclosed>`);
+    const { book, warnings } = await readXlsx(zipSync(files));
+    expect(book.sheet.cell(0, 0)?.input ?? book.sheet.cell(0, 0)?.value).toBe('Benzene');
+    expect(warnings.join(' ')).toMatch(note);
   });
 });
 
@@ -161,6 +226,12 @@ describe('Index and table of authorities ▸ marks in text boxes and notes, and 
   it('lists the citation in a table in a text box', () => {
     expect(toaItems(marked(), 0, () => '1').map((i) => i.text).join(' ')).toMatch(/Example Act/);
   });
+  it('keeps a note\'s entries and citations when saved as a Word file', async () => {
+    const back = (await readDocx(await writeDocx(marked(), { async picture() { return null; } }))).doc;
+    expect(indexItems(back, () => '1').map((i) => i.text)).toContain('xylene');
+    const note = Object.values(back.objects).find((o) => o?.kind === 'note');
+    expect(note && note.kind === 'note' ? note.paras?.flatMap((q) => q?.xe ?? []) : []).toEqual([{ main: 'xylene' }]);
+  });
   it('References ▸ Mark Entry in a text box lists its paragraph\'s entries and removes them, in one step of Undo', async () => {
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
@@ -210,11 +281,36 @@ describe('File ▸ Print of a turned sheet picture cut on one side and inset far
   });
 });
 
+describe('File ▸ Print of a turned sheet picture whose part kept lands off the pages printed', () => {
+  const W = 40, rgba = new Uint8Array(W * W * 4).fill(255);
+  const SRC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+  const picture = (rot: number): SheetObject => ({ id: 1, kind: 'picture', at: { row: 0, col: 0, dx: 10, dy: 0 }, w: 300, h: 40, src: SRC, crop: { l: 0.99, t: 0, r: -2, b: 0 }, rot });
+  const deps = { cellHtml: () => ({ attrs: '', body: '' }), rowHeight: () => 20 };
+  it.each([270, 90])('counts it as left out when turned %i°, so the person is told', async (rot) => {
+    const wb = new Workbook(['Sheet1']);
+    wb.build(() => wb.sheet.setInput(0, 0, 'x'));
+    wb.sheet.objects = [picture(rot)];
+    // (the part kept, at the box's left, turned a quarter about the box's middle, lands about 149 points below or above it,
+    // past the two rows the 40-point box covers)
+    const cut = await cropSheetPictures(wb.sheet.objects, async () => ({ w: W, h: W, rgba }), wb.sheet, undefined, onPrintedPage(wb.sheet, deps, { file: '' }));
+    expect(cut.missed).toBe(1);
+    expect(cut.objects).toEqual([]);
+  });
+  it('places one with an angle that is not a number unturned, as it is drawn, not at no place', async () => {
+    const at = async (rot: number) => (await cropSheetPictures([picture(rot)], async () => ({ w: W, h: W, rgba }))).objects[0].at;
+    const plain = await at(0);
+    for (const rot of [NaN, Infinity]) expect(await at(rot)).toEqual(plain);
+  });
+});
+
 describe('File ▸ Export ▸ Export PDF says how far cutting many cropped pictures has got', () => {
   it('passes the progress to the cut, and takes the note down after (main.ts is checked as source: it can\'t be loaded in a test)', () => {
     const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
     const at = main.indexOf('cropPagesForSvg(pages', main.indexOf('const target = await saveFileDialog(withExtension(name, PDF.extension), PDF)'));
     expect(at).toBeGreaterThan(0);
     expect(main.slice(at, main.indexOf('\n', at))).toMatch(/printCutProgress\)\.finally\(endPrintCutProgress\)/);
+    // (in words true of an export as well as a printout)
+    const note = main.slice(main.indexOf('function printCutProgress('), main.indexOf('function endPrintCutProgress('));
+    expect(note).toMatch(/flash\(`Cutting cropped pictures down to the part shown: /);
   });
 });

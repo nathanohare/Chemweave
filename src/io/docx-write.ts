@@ -1469,7 +1469,9 @@ class DocxWriter {
             const c = cite(r);
             return c ? this.tracked(r.rev, this.citeXml(c, this.runProps(r, st, { cs: this.charStyleOf(r) }), this.shown.get(r.obj!) ?? ''), r) : this.tracked(r.rev, this.textRuns(r, st, runsOf[i]));
           }, p.cc);
-          return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${body}</w:p>`, body };
+          // (its index entries and marked citations, as a body paragraph's: Word's INDEX and TOA read XE and TA fields in notes)
+          const marks = [...(p.xe ?? []).map((m) => markField(xeInstr(m))), ...(p.ta ?? []).map((m) => markField(taInstr(m)))].join('');
+          return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${marks}${body}</w:p>`, body: marks + body };
         });
         // a line after a line break (Shift+Enter) goes in the paragraph before it, and content
         // controls round whole paragraphs round theirs (#758)

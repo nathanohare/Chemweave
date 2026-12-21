@@ -74,9 +74,14 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: S
 
 /** The sheet's objects on any page printed (the print area, the selected cells or the whole sheet), in order. */
 export function objectsPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): SheetObject[] {
+  return s.objects.filter(onPrintedPage(s, deps, opts));
+}
+
+/** Whether an object (or a piece of one placed on its own, as cropSheetPictures may) is on any page printed. */
+export function onPrintedPage(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): (o: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }) => boolean {
   const L = sheetLayout(s, deps, opts);
-  if (!L) return [];
-  return s.objects.filter((o) => L.pag.pages.some((p) => !!onBlock(o, p, L.colPos, L.rowPos)));
+  if (!L) return () => false;
+  return (o) => L.pag.pages.some((p) => !!onBlock(o, p, L.colPos, L.rowPos));
 }
 
 /** Where a float sits in a page's block of cells, or null when it is off the block. */
@@ -96,8 +101,10 @@ function onBlock(f: { at: { row: number; col: number; dx: number; dy: number }; 
  * kept as an inset of the cut picture. A cropped picture that can't be read or cut is left out
  * (`missed`). Each picture is read once, however many copies of it there are. The objects
  * themselves are not changed; `sheet` is the sheet they are of, so they are printed with no other.
+ * `printed` says whether a piece placed on its own is on a page printed (onPrintedPage): a turned
+ * part kept that lands off every page is not drawn, so it is counted in `missed` too.
  */
-export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void): Promise<CutObjects> {
+export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void, printed?: (o: SheetObject) => boolean): Promise<CutObjects> {
   let missed = 0;
   const out: SheetObject[] = [];
   const hides = (o: SheetObject) => {
@@ -144,7 +151,8 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
         let dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
         // (a box is turned about its own middle, flipped first: the smaller box's middle is turned about the whole one's, and
         // the smaller box placed round it, turned by as much about its own)
-        const rot = o.rot ?? 0;
+        // (an angle that is no number, NaN or Infinity from a damaged file, is drawn unturned: sheet-objects.ts objectSvg)
+        const rot = Number.isFinite(o.rot) ? o.rot! : 0;
         if (rot % 360 !== 0) {
           const a = (rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
           const ox = dx + d.dw / 2 - o.w / 2, oy = dy + d.dh / 2 - o.h / 2;
@@ -159,7 +167,8 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
         delete moved.clipAdj;
         delete moved.line;
         delete moved.lineW;
-        out.push(moved);
+        if (printed && !printed(moved)) missed++;
+        else out.push(moved);
         if (objectLook(o).line !== 'none') {
           const frame: SheetObject = { ...o };
           delete frame.src;

@@ -1459,6 +1459,8 @@ export function reportListing(bytes: Uint8Array, name: string, most = LISTING_LI
   const ext = extOf(name);
   try {
     let lines: string[], total: number;
+    // (an Excel or OpenDocument file saved with a password, under any name, as readBytes says: not printed as its zip's bytes)
+    if (passwordKind(bytes) !== null || (isZip(bytes) && odfWithPassword(bytes))) throw new ReportReadError(LISTING_PASSWORD);
     if (ext === '.xlsx' || ext === '.xlsm') {
       const counts: number[] = [];
       const sheets = xlsxRows(bytes, most + 1000, counts);
@@ -1489,6 +1491,9 @@ export function reportListing(bytes: Uint8Array, name: string, most = LISTING_LI
     return [[`(could not be read: this ${ext === '.xlsx' || ext === '.xlsm' ? 'Excel file' : 'file'} may be damaged)`], 0];
   }
 }
+
+/** Why reportListing could not print a file saved with a password (its line reads "(could not be read: …)"). */
+export const LISTING_PASSWORD = 'this file is protected with a password: open it in the program that made it, take the password off, save it again and add it again';
 
 /** True for the one line reportListing gives for a file it could not read. */
 export const listingFailed = (lines: string[]): boolean => lines.length === 1 && lines[0].startsWith('(could not be read');
