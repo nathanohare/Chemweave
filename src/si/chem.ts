@@ -212,6 +212,8 @@ function groupedFormula(text: string): Counts {
   return out;
 }
 
+/** The messages about a formula's elements and counts, which a hint about its charge would only confuse. */
+const NOT_THE_CHARGE = / has the count 0 |^Unknown (?:element|isotope) /;
 /** One part of a grouped formula: groups in ( ) or [ ] (not an isotope label like [13C]) multiplied out. */
 function groupBody(t: string, whole: string): Counts {
   const out: Counts = new Map();
@@ -246,7 +248,7 @@ function groupBody(t: string, whole: string): Counts {
       if (!(e instanceof ChemError)) throw e;
       const part = `“${flat}”`, said = e.message;
       const message = said.startsWith(`${part} `) ? `“${whole}”${said.slice(part.length)}` : said.endsWith(` in ${part}.`) ? `${said.slice(0, -part.length - 1)}“${whole}”.` : said;
-      throw / has the count 0 |^Unknown (?:element|isotope) /.test(message) ? new GroupError(message) : new ChemError(message);
+      throw NOT_THE_CHARGE.test(message) ? new GroupError(message) : new ChemError(message);
     }
     for (const [k, n] of own) out.set(k, (out.get(k) ?? 0) + n);
   }

@@ -192,11 +192,11 @@ describe('references.json', () => {
   });
 
   it('holding null, or a list with an entry that is not a reference, is not written over either', async () => {
-    for (const held of ['null', '["A reference typed as text", {"id": "r-1", "title": "A reference"}]']) {
+    for (const [held, said] of [['null', 'references.json is not a list'], ['["A reference typed as text", {"id": "r-1", "title": "A reference"}]', 'references.json has an entry that isn’t a reference']]) {
       const f = exampleFolder();
       f.files.set('references.json', new TextEncoder().encode(held));
       const p = await SiProject.open(f);
-      expect(p.warnings.some((w) => w.includes(held === 'null' ? 'references.json is not a list' : 'references.json has an entry that isn’t a reference'))).toBe(true);
+      expect(p.warnings.some((w) => w.includes(said))).toBe(true);
       await expect(p.addReference({ title: 'Another' })).rejects.toThrow(/not saved over/);
       expect(new TextDecoder().decode(f.files.get('references.json'))).toBe(held);
     }

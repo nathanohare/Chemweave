@@ -28,7 +28,7 @@ import { twoD } from './spectrum-2d';
 
 // a nucleus or another spectrum type named in a header or title
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; decoupled nuclei and dashes as si-import.ts NMR_HEAD)
-const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s*[A-Z][a-z]?(?:\s*,\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s*[A-Z][a-z]?)*\s*\})?[\s\-‐‑–−]*NMR\b`;
+const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=NMR\s?[(:]))NMR\b`;
 const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
@@ -380,7 +380,7 @@ function pairedHeaders(objects: DocObject[], known: Set<string>): Map<DocObject,
 
 /** "1H NMR (CDCl3, 500 MHz)" from a header's pieces of text (as drawn: their own spaces kept). */
 function titleOf(texts: string[]): string {
-  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s\-‐‑–−]*NMR\s*\([^)]*\)/.exec(texts.join(''));
+  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s\-‐‑–—−]*NMR\s*\([^)]*\)/.exec(texts.join(''));
   return m ? m[0].replace(/\s+/g, ' ').trim() : '';
 }
 
@@ -409,7 +409,7 @@ const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
-const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–−]*NMR\b/;
+const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
 
 /**
  * Where compound ID `cid` is written in `text` on its own (found by a plain text search, not a

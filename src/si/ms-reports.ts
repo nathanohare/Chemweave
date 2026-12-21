@@ -14,8 +14,9 @@
 // calculated; calculated values are never used as the found m/z.
 //
 // The found m/z (chooseMatch): of every value within the HRMS tolerance of a calculated
-// isotope peak, one marked measured beats an unmarked one, then the monoisotopic peak beats
-// the others, then the nearest wins. The Found box is filled from the reports while it is
+// isotope peak, one from the sample's own sheets beats one from a sheet of calibration or
+// calculated values, then one marked measured beats an unmarked one, then the monoisotopic peak
+// beats the others, then the nearest wins. The Found box is filled from the reports while it is
 // empty or still holds the value filled before (hrms.found_from = {file, mz}); a value typed
 // by hand is never changed, and a warning says when it differs from the reports'.
 
@@ -65,6 +66,8 @@ export interface ReportData {
   measured: Set<number>;
   /** Values marked calculated (never "found"). */
   calculated: number[];
+  /** Values (rounded as `measured`) from a sheet that may not be of the sample, a calibration say: the found m/z only when no other is close enough. */
+  aside?: Set<number>;
   /** What happened, in plain words. */
   message: string;
   /** False: nothing can be read from it. */
@@ -1333,16 +1336,34 @@ function xlsxSheetNames(content: Uint8Array): Map<number, string> {
   return out;
 }
 
-/** A sheet named for values that were not measured on the sample: a simulated or calculated pattern, a calibration or lock mass list. */
-const NOT_SAMPLE_NAME = /theor(?:etical|y|\b)|simul|calc(?:ulated|d)?\b|calibra|lock[\s_-]?mass/i;
-/** The same as a sheet's title, the text it starts with ("Calibration: internal" is only a setting, of a sample's own peaks). */
-const NOT_SAMPLE_TITLE = /^\W{0,3}(?:theoretical|simulated|calculated|calibration|calibrant|lock[\s-]?mass)\b(?!\s?[:=])/i;
-/** Whether a sheet's m/z values are not the sample's, by its name or its title: never one whose name or a header says they were measured. */
-function notTheSample(name: string, rows: string[][], d: ReportData): boolean {
-  if (d.measured.size) return false;
-  if (NOT_SAMPLE_NAME.test(name)) return !/found|measured|observed|experimental|sample/i.test(name);
-  const title = rows.find((r) => r.some((c) => c.trim()))?.filter((c) => c.trim());
-  return title?.length === 1 && NOT_SAMPLE_TITLE.test(title[0].trim());
+const PATTERN_WORD = /\b(?:isotop\w{0,6}|patterns?|distributions?|envelopes?)\b/;
+/**
+ * What a sheet's name or title says of its m/z values: 'simulated' for a simulated or calculated isotope pattern, which is
+ * never what was observed; 'aside' for a calibration, a lock mass or calculated values, which may still hold the sample's own
+ * (so they are only passed over when another sheet has a value as good: chooseMatch); '' for the sample's, as for any name
+ * that says they were measured ("Obs vs Calc", "Calibrated peaks", "Lock mass corrected").
+ */
+export function sheetSays(said: string): '' | 'aside' | 'simulated' {
+  // ("SIM" in capitals is selected ion monitoring)
+  const t = said.slice(0, 200).replace(/\bSIM\b/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase()
+    .replace(/\bnot\s(?:measured|observed|found|experimental)\b/g, ' ');
+  if (/\b(?:obsd?|observed|exp|exptl?|expt|experiment(?:al)?|found|measured|acquired|raw|vs|versus|(?:re)?calibrated|corrected|post[\s-]?calibration|after calibration)\b/.test(t)) return '';
+  const calculated = /\b(?:theor(?:y|etical)?|theo|calc(?:d|ulated|ulation|ulations)?|predicted|expected|computed)\b/.test(t);
+  if (/\bsimulat(?:ed|ions?)\b/.test(t) || (calculated && PATTERN_WORD.test(t))) return 'simulated';
+  if (calculated || /\bsim\b/.test(t) || /\bisotop\w{0,6} (?:pattern|distribution|envelope)s?\b/.test(t)) return 'aside';
+  return /\b(?:calibrations?|calibrants?|lock\s?-?\s?mass(?:es)?)\b/.test(t) && !/\b(?:peaks?|data|scans?|runs?|samples?|reports?|results?)\b/.test(t) ? 'aside' : '';
+}
+/** What a sheet says of its m/z values, by its name or else its title, the text alone in its first row; never one whose header says they were measured. */
+function sheetKind(name: string, rows: string[][], d: ReportData): '' | 'aside' | 'simulated' {
+  if (d.measured.size) return '';
+  const first = rows.find((r) => r.some((c) => c.trim()))?.filter((c) => c.trim());
+  const title = first?.length === 1 ? first[0].trim() : '';
+  // (a title is read when it starts with what the values are, or has it in brackets: "Peaks matched to theoretical masses" and the
+  // setting "Calibration: internal" say nothing of them, but "Simulated: C12H14NO" does)
+  const titled = /^\W{0,3}(?:sim|theo|calc|calib|predict|comput|lock|isotop)/i.test(title) || /\((?:simulat|theoretic|calculat)[^()]*\)/i.test(title);
+  const setting = /^\W{0,3}(?:calib\w*|lock[\s-]?mass|theoretical|calc\w*)\s?[:=]/i.test(title) || /[:=]\s?(?:no|none|off|false|yes|on|true)\b/i.test(title);
+  const byName = sheetSays(name), byTitle = titled && !setting ? sheetSays(title) : '';
+  return byName === 'simulated' || byTitle === 'simulated' ? 'simulated' : byName || byTitle;
 }
 
 export function readXlsx(content: Uint8Array): ReportData {
@@ -1352,27 +1373,34 @@ export function readXlsx(content: Uint8Array): ReportData {
   const calcSheets: ReportData[] = [];
   /** The sheets whose m/z are under a header naming them (a sheet of numbers alone, such as a calibration list, is read only when no sheet has one). */
   const headed = new Set<ReportData>();
-  /** The sheets that say they hold no peaks of the sample (a simulated isotope pattern): left out beside a sheet that has them. */
-  const others = new Set<ReportData>();
+  /** The sheets that say they hold a simulated pattern: left out beside a sheet that has peaks. */
+  const simulated = new Set<ReportData>();
+  /** The sheets whose values may not be the sample's (a calibration): theirs are only the found m/z when no other sheet has one as good. */
+  const aside = new Set<ReportData>();
   let names = new Map<number, string>();
   if (sheets.length > 1) try { names = xlsxSheetNames(content); } catch { /* (read without their names) */ }
   const numbers = names.size ? xlsxSheetNumbers(content) : [];
   for (const [i, rows] of sheets.entries()) {
     const d = tableValues(rows, false, 'Excel file');
-    if (d && d.mz.length && notTheSample(names.get(numbers[i]) ?? '', rows, d)) others.add(d);
+    const says = d && d.mz.length && sheets.length > 1 ? sheetKind(names.get(numbers[i]) ?? '', rows, d) : '';
+    if (d && says) (says === 'simulated' ? simulated : aside).add(d);
     if (d && d.mz.length) { tables.push(d); if (hasMassHeader(rows)) headed.add(d); }
     // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
     else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
   // (a simulated pattern's m/z is nearer the calculated mass than what was observed, so it would be taken for the found one)
-  if (others.size && others.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => !others.has(d)));
-  if (tables.every((d) => !others.has(d))) for (const d of others) headed.delete(d);
-  // (the m/z of every sheet with a table of them, each sheet's found values kept as found)
-  if (headed.size && headed.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => headed.has(d)));
+  if (simulated.size && simulated.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => !simulated.has(d)));
+  // (the m/z of every sheet with a table of them, each sheet's found values kept as found; a list with no header only when no
+  // sheet of the sample's has one)
+  const own = tables.filter((d) => headed.has(d) && !aside.has(d));
+  if (own.length) tables.splice(0, tables.length, ...tables.filter((d) => headed.has(d)));
   if (tables.length === 1) return tables[0];
   if (tables.length) {
     const merged = mergedText(tables, 'Excel file');
+    const mine = new Set(tables.filter((d) => !aside.has(d)).flatMap((d) => d.mz.map(r6)));
+    const doubtful = mine.size ? tables.filter((d) => aside.has(d)).flatMap((d) => d.mz.map(r6)).filter((v) => !mine.has(v)) : [];
+    if (doubtful.length) merged.aside = new Set(doubtful);
     if (tables.some((d) => d.profile)) { merged.profile = true; merged.scans = tables.reduce((n, d) => n + d.scans, 0); }
     return merged;
   }
@@ -1389,7 +1417,7 @@ export function readXlsx(content: Uint8Array): ReportData {
 
 /** The report value used as the found m/z (see the top of this file); null when none is close enough. */
 export function chooseMatch(reports: ReportData[], peaks: Peak[], tolerance: number): Match | null {
-  let bestKey: [number, number, number] | null = null, best: Match | null = null;
+  let bestKey: number[] | null = null, best: Match | null = null;
   for (const rep of reports) {
     if (!rep.readable || !rep.mz.length) continue;
     for (const peak of peaks) {
@@ -1398,8 +1426,9 @@ export function chooseMatch(reports: ReportData[], peaks: Peak[], tolerance: num
         if (Math.abs(value - peak.mz) > window + 1e-12) continue;
         const ppm = ((value - peak.mz) / peak.mz) * 1e6;
         const measured = isMeasured(rep, value);
-        const key: [number, number, number] = [measured ? 0 : 1, peak.mono ? 0 : 1, Math.abs(ppm)];
-        if (!bestKey || key[0] < bestKey[0] || (key[0] === bestKey[0] && (key[1] < bestKey[1] || (key[1] === bestKey[1] && key[2] < bestKey[2])))) {
+        const key = [rep.aside?.has(r6(value)) ? 1 : 0, measured ? 0 : 1, peak.mono ? 0 : 1, Math.abs(ppm)];
+        const first = bestKey ? key.findIndex((k, i) => k !== bestKey![i]) : 0;
+        if (!bestKey || (first >= 0 && key[first] < bestKey[first])) {
           bestKey = key;
           best = { mz: value, file: rep.name, peak, ppm, measured };
         }
