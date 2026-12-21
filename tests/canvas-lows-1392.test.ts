@@ -15,13 +15,15 @@ import { Renderer, withMeasure } from '../src/render/renderer';
 import { freeRing } from '../src/chem/chemgeom';
 import { ringAround } from '../src/chem/hapto';
 import { fillRings } from '../src/chem/ring-fill';
-import { focalAtoms, focalReference, focalTarget, setFocal, tidyFocal, validFocalSpot } from '../src/chem/focal';
+import { focalAtoms, focalReference, focalTarget, largestRing, setFocal, tidyFocal, validFocalSpot } from '../src/chem/focal';
 import { groupedIonFragments, groupedIons } from '../src/chem/species';
+import { factIndexOfSets } from '../src/cli/ops';
 import { addChiralFlag, isChiralFlag } from '../src/chem/chiral-flag';
 import { emptyTable } from '../src/table';
-import { extractDrawing, insertDrawing, pasteDrawing, soleTable } from '../src/io/clipboard';
-import { addMolfile, queryNoteText, type QueryCounts } from '../src/io/chem-formats';
+import { copyDrawing, extractDrawing, insertDrawing, pasteDrawing, soleTable } from '../src/io/clipboard';
+import { addMolfile, drawingSpecies, queryNoteText, type QueryCounts } from '../src/io/chem-formats';
 import { plainMeasure } from '../src/chem/reaction';
+import { makePin } from '../src/chem/pins';
 import { pushArrow } from '../src/chem/mechanism';
 import { toMolfile } from '../src/chem/molfile';
 import { bestFit, fitMatters, fitMove } from '../src/chem/orient';
@@ -131,7 +133,24 @@ describe('Ring picks and focal points ▸ a nine-membered ring', () => {
     expect(validFocalSpot(free, ids)).toBe(true);
     expect(focalAtoms(free, ids)).toHaveLength(9);
   });
+
+  it('is the largest ring that Default focal point lines up by; two fused smaller rings are not one', () => {
+    // (no source needed: ring sizes)
+    const doc = new Doc();
+    let nine: number[] = [], indane: number[] = [];
+    doc.edit('Rings', () => {
+      nine = regularRing(doc, 100, 100, 9);
+      // (a six- and a five-membered ring sharing a bond, nine atoms in all, as in indane)
+      const six = regularRing(doc, 400, 100, 6), L = doc.style.bondLength;
+      const rest = [0, 1, 2].map((i) => doc.addAtom(400 + (2 + i) * L, 100, 6).id);
+      [six[0], ...rest, six[1]].forEach((id, i, all) => { if (i) doc.addBond(all[i - 1], id, 1); });
+      indane = [...six, ...rest];
+    });
+    expect(largestRing(doc, nine, { x: 100, y: 100 })).toHaveLength(9);
+    expect(largestRing(doc, indane, { x: 400, y: 100 })).toHaveLength(6);
+  });
 });
+
 describe('Species reading ▸ hidden counterions', () => {
   it('a hidden ion grouped with a shown one is not counted with it, and an all-hidden salt keeps its ions', () => {
     // (no source needed: Na+, Br-, Cl-, BF4- and PF6- are only charged things to count)
@@ -150,6 +169,36 @@ describe('Species reading ▸ hidden counterions', () => {
     expect(groupedIons(doc, [na]).map((c) => c.id)).toEqual([shownCap]);
     expect(groupedIonFragments(doc, new Set([na])).map((f) => [...f])).toEqual([[shownCl]]);
     expect(groupedIonFragments(doc, new Set([hiddenNa])).map((f) => [...f])).toEqual([[hiddenCl]]);
+  });
+
+  it('a shown ion grouped with a hidden one is listed once, whichever was drawn first', () => {
+    // (no source needed: Na+ and Br- are only charged things to count)
+    for (const hiddenFirst of [true, false]) {
+      const doc = new Doc();
+      let shown = 0, hidden = 0;
+      const na = () => { shown = doc.addAtom(50, 50, 11, { charge: 1, grp: 1 }).id; };
+      const br = () => { hidden = doc.addAtom(90, 50, 35, { charge: -1, grp: 1, ole: OLE }).id; };
+      doc.edit('Salt', () => { if (hiddenFirst) { br(); na(); } else { na(); br(); } doc.addCaption({ x: 90, y: 90, runs: [{ text: 'PF6-' }], justify: 'left', grp: 1 }); });
+      expect(groupedIonFragments(doc, new Set([hidden]))).toEqual([]);
+      expect(groupedIons(doc, [hidden])).toEqual([]);
+      expect(groupedIons(doc, [shown])).toHaveLength(1);
+      expect(factIndexOfSets(doc)).toEqual([0, 1]);
+    }
+  });
+
+  it('a hidden ion typed as text is not written with a shown structure in a whole-drawing molfile', () => {
+    // (no source needed: Na+, BF4- and PF6- are only charged things to count)
+    const hiddenBox: Record<string, unknown>[] = [{ hidden: true, chem: true, grp: 1 }, { ole: OLE, grp: 1 }, { ole: OLE, chem: true }, { hidden: true }];
+    for (const as of hiddenBox) {
+      const doc = new Doc();
+      doc.edit('Salt', () => {
+        doc.addAtom(50, 50, 11, { charge: 1, grp: 1 });
+        doc.addCaption({ x: 90, y: 50, runs: [{ text: 'BF4-' }], justify: 'left', ...as } as never);
+      });
+      expect(drawingSpecies(doc), JSON.stringify(as)).toEqual([]);
+      doc.edit('Shown ion', () => { doc.addCaption({ x: 90, y: 70, runs: [{ text: 'PF6-' }], justify: 'left', grp: 1 }); });
+      expect(drawingSpecies(doc).map((s) => s.text)).toEqual(['PF6']);
+    }
   });
 });
 
@@ -383,6 +432,45 @@ describe('Copy of a table', () => {
     const { doc, ed } = withTable();
     const part = await copied(doc, ed);
     expect([part.shapes.size, part.atoms.size, part.bonds.size]).toEqual([1, 2, 1]);
+  });
+
+  it('takes the circled charge stuck to a structure in a cell', async () => {
+    const { doc, ed, ids } = withTable();
+    doc.edit('Charge', () => {
+      const a = doc.atoms.get(ids[0])!;
+      doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: a.x + 2, y1: a.y - 10, x2: a.x + 8, y2: a.y - 4, pin: makePin(doc, 'atom', [a.id], { x: a.x + 5, y: a.y - 7 })! } as never);
+    });
+    const part = await copied(doc, ed);
+    expect([...part.shapes.values()].map((s) => s.kind).sort()).toEqual(['symbol', 'table']);
+  });
+
+  it('with a structure in a cell still goes to Word and Excel as cells', async () => {
+    const said: string[] = [];
+    let wrote: Record<string, Blob> = {};
+    const g = globalThis as Record<string, unknown>, had = [g.ClipboardItem, Object.getOwnPropertyDescriptor(navigator, 'clipboard')] as const;
+    const path2D = g.Path2D, toBlob = HTMLCanvasElement.prototype.toBlob;
+    g.Path2D = class { moveTo() {} lineTo() {} rect() {} closePath() {} bezierCurveTo() {} arc() {} addPath() {} ellipse() {} quadraticCurveTo() {} };
+    HTMLCanvasElement.prototype.toBlob = (done: (b: Blob | null) => void) => done(new Blob(['png'], { type: 'image/png' }));
+    g.ClipboardItem = class { static supports() { return false; } constructor(public formats: Record<string, Blob>) {} };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async ([i]: { formats: Record<string, Blob> }[]) => { wrote = i.formats; } } });
+    try {
+      const { doc, ed } = withTable();
+      await runnable<() => Promise<void>>(mainBody('function copy('), 'copy', { editor: ed, doc, WHY, flash: (m: string) => said.push(m), copyDrawing })();
+      expect(Object.keys(wrote), said.join()).toEqual(expect.arrayContaining(['image/png', 'text/html', 'text/plain']));
+      const html = wrote['text/html'];
+      expect(html.type).toBe('text/html');
+      // (the table and its structure picked together go out as a drawing, structures and all, as before)
+      wrote = {};
+      ed.selectAll();
+      await runnable<() => Promise<void>>(mainBody('function copy('), 'copy', { editor: ed, doc, WHY, flash: (m: string) => said.push(m), copyDrawing })();
+      expect(wrote['image/png']).toBeDefined();
+      expect(wrote['text/html']).toBeUndefined();
+    } finally {
+      g.ClipboardItem = had[0];
+      g.Path2D = path2D;
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      if (had[1]) Object.defineProperty(navigator, 'clipboard', had[1]); else delete (navigator as unknown as Record<string, unknown>).clipboard;
+    }
   });
 
   it('with only text in it stays a table alone, which Word and Excel paste as cells', async () => {

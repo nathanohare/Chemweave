@@ -1524,7 +1524,7 @@ function textSelected(): boolean {
 function copy(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
   // (with the text and chiral flag tied to a whole structure, and a table's cell structures, as Ctrl+drag copies them)
-  return copyDrawing(doc, editor.copyTargets(editor.sel)).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  return copyDrawing(doc, editor.copyTargets(editor.sel), undefined, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
 async function cut(): Promise<void> {
@@ -5928,7 +5928,7 @@ function copyCdxmlText(): Promise<void> | void {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
-  // (with something selected, never null)
+  // (with something selected, never null; one right-clicked atom stands for its whole structure, so its label and flag come too)
   const sel = editor.copyTargets(chemistrySelection(doc, editor.sel, true)!);
   const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(NOTHING_TO_COPY); return; }

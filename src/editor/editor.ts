@@ -6341,18 +6341,24 @@ export class Editor {
     return { done, kept };
   }
 
-  /** `sel` with the structures in the cells of its tables, which go with a table when it is moved or copied. */
+  /**
+   * `sel` with the structures in the cells of its tables, which go with a table when it is moved or copied, and what is
+   * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow.
+   */
   private withCellStructures(sel: Selection): Selection {
-    const doc = this.doc, out: Selection = { ...sel, atoms: new Set(sel.atoms) };
+    const doc = this.doc, cells = new Set<number>();
     for (const id of sel.shapes) {
       const sh = doc.shapes.get(id);
-      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) out.atoms.add(a);
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) cells.add(a);
     }
-    return out;
+    if (!cells.size) return sel;
+    const pinned = pinnedTo(doc, cells);
+    return { ...sel, atoms: new Set([...sel.atoms, ...cells]), arrows: new Set([...sel.arrows, ...pinned.arrows]), shapes: new Set([...sel.shapes, ...pinned.shapes]) };
   }
 
   /**
-   * What the Copy commands take of `sel`: with a table, the structures in its cells; with a whole
+   * What the Copy commands take of `sel`: with a table, the structures in its cells (a table still goes out as
+   * cells for Word and Excel: copyDrawing's `picked`); with a whole
    * structure, the text and chiral flag tied to it, as Cut takes them (withTiedText).
    */
   copyTargets(sel: Selection): Selection {

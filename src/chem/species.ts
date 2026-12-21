@@ -680,12 +680,26 @@ export function ionCharge(a: Atom): number {
 /** Whether any of these atoms is drawn (atomDrawn: not in a hidden figure or hidden ChemDraw object). */
 const anyDrawn = (doc: Doc, atoms: Iterable<number>): boolean => { for (const id of atoms) if (atomDrawn(doc, id)) return true; return false; };
 
+/** Whether a text box is drawn: not hidden itself, nor a hidden ChemDraw object's or hidden figure's. */
+const captionDrawn = (doc: Doc, c: Caption): boolean => !c.hidden && !c.ole?.hidden && !figureHeld(doc).hidden.captions.has(c.id);
+
+/**
+ * Whether a hidden text box is left out of what is counted for these atoms: a hidden ion grouped (Format > Group) with
+ * some of them counts only with one that is hidden too (a salt hidden as a whole keeps its ions), and one grouped with
+ * none of them only when none of them is drawn. A text box that is drawn is never left out by this.
+ */
+export function hiddenBeside(doc: Doc, c: Caption, atoms: readonly number[]): boolean {
+  if (captionDrawn(doc, c)) return false;
+  const mine = c.grp === undefined ? [] : atoms.filter((id) => doc.atoms.get(id)?.grp === c.grp);
+  return mine.length ? mine.every((id) => atomDrawn(doc, id)) : anyDrawn(doc, atoms);
+}
+
 /**
  * Charged structures grouped (Format > Group) with this charged structure: drawn counterions,
  * such as a Br⁻ atom grouped with a pyridinium, counted with it as one salt (as groupedIons does
  * for ions typed as text). A neutral structure is never merged, so a molecule grouped with its
  * label or with other compounds keeps its own numbers. An ion that isn't drawn (atomDrawn) isn't
- * counted with a structure that is.
+ * counted with a structure that is, nor the other way round, so the salt is the same whichever ion is asked about.
  */
 export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] {
   // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
@@ -701,7 +715,7 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
     if (seen.has(a.id) || a.grp === undefined || !groups.has(a.grp)) continue;
     const f = doc.fragmentOf(a.id);
     for (const id of f) seen.add(id);
-    if (charge(f) && !(shown && !anyDrawn(doc, f))) out.push(f);
+    if (charge(f) && anyDrawn(doc, f) === shown) out.push(f);
   }
   return out;
 }
@@ -720,18 +734,19 @@ export function saltFragment(doc: Doc, atomId: number): Set<number> {
 
 /**
  * Text boxes read as ions, grouped (Format > Group) with these atoms: their counterions,
- * counted with the structure as one salt. A hidden one isn't counted with a structure that is drawn.
+ * counted with the structure as one salt. A hidden one isn't counted with a structure that is drawn, nor
+ * one that is drawn with a hidden structure (as groupedIonFragments).
  */
 export function groupedIons(doc: Doc, atoms: Iterable<number>, m?: Measure): Caption[] {
   const groups = new Set<number>();
   atoms = [...atoms];
   for (const id of atoms) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }
   if (!groups.size) return [];
-  const shown = anyDrawn(doc, atoms), held = figureHeld(doc).hidden.captions;
+  const shown = anyDrawn(doc, atoms);
   const out: Caption[] = [];
   for (const c of doc.captions.values()) {
     if (c.grp === undefined || !groups.has(c.grp)) continue;
-    if (shown && (c.hidden || c.ole?.hidden || held.has(c.id))) continue;
+    if (captionDrawn(doc, c) !== shown) continue;
     const sp = captionSpecies(doc, c, m);
     if (sp && sp.charge) out.push(c);
   }

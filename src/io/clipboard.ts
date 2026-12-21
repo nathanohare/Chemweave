@@ -720,9 +720,13 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  * message for the user; `taken` hears whether the system clipboard took it (copyDrawingTold).
  * Call it straight from the key press or menu click: browsers only let a page use the clipboard
  * right after the user does something.
+ * `picked`: what was selected, when `sel` is that with what goes with it added: a table picked on its own goes out as
+ * cells for Word and Excel, though the structures in its cells are copied with it.
  */
-export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
+export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}, picked: Selection | null = sel): Promise<string> {
   const part = extractDrawing(doc, sel);
+  // (worked out now: the selection can change while the pictures are waited for)
+  const pickedPart = picked === sel || picked?.shapes.size !== 1 ? part : extractDrawing(doc, picked);
   // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
   // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   if (nativeClipboard) await fxDrawingReady(part);
@@ -749,7 +753,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const what = sel ? 'Copied' : 'Copied the whole drawing';
   // a table on its own also goes out as cells, so Word and Excel paste a table they can edit
   // (Paste Special still offers the picture)
-  const table = soleTable(part);
+  const table = soleTable(pickedPart);
   const tsv = table ? tableTsv(table) : null;
   lastTableText = tsv;
   if (nativeClipboard) {

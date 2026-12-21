@@ -117,7 +117,7 @@ export function largestRing(doc: Doc, atoms: Iterable<number>, middle: Vec): num
   const bonds = [...doc.bonds.values()].filter((b) => set.has(b.a1) && set.has(b.a2)).map((b) => b.id);
   if (!bonds.length) return null;
   let best: number[] | null = null, bestD = Infinity;
-  for (const r of ringsAmong(doc, bonds)) {
+  for (const r of ringsAmong(doc, bonds, PICK_MAX_RING)) {
     if (!r.every((a) => set.has(a))) continue;
     const c = centroid(doc, r)!;
     const d = Math.hypot(c.x - middle.x, c.y - middle.y);
