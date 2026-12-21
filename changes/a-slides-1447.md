@@ -1,0 +1,8 @@
+Fixed: Slides: an energy diagram's own line widths (its levels, the lines joining them, its axis and border) are scaled with it when Design ▸ Slide Size changes the slide's size with Maximize or Ensure Fit, so the diagram is drawn again at the size it now is.
+Fixed: Spreadsheet: a Solver model saved in a file with a Max Time of 0 seconds shows that 0 in Data ▸ Solver with a message to change it, rather than quietly showing 30 seconds.
+Fixed: Slides: in the slide show, a video moved, grown or turned by its own animations (a motion path, Grow/Shrink, Spin) plays where it now is, and a click there starts or pauses it.
+Fixed: Slides: in the slide show, a pen or highlighter stroke whose finger or pen loses its hold on the screen without lifting (as when the window loses it) ends there, so another finger or the mouse can draw.
+Fixed: Design: a d-orbital splitting diagram's middle title typed by hand stays when the metal ion or the geometry is changed, even when it is one of the sample complexes' formulas; only a sample complex's formula put there by picking the sample changes with them.
+Fixed: Slides: in the slide show, Grow/Shrink, Pulse or Spin on a whole text box that is also animated a paragraph at a time grows and turns it about the middle of the whole box, as PowerPoint does, not each paragraph about its own middle.
+Fixed: Slides: Morph draws a radical-ion sign's dot (•+) after the atom's symbol when an H is stacked above or below the symbol, as in R₂PH•+, not on the symbol.
+Under the hood: a test that a canvas slide's After 0 s (move on at once) is kept as it is written to PowerPoint, and that setting it or taking it off in PowerPoint is seen as a change.

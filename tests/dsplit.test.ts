@@ -653,4 +653,29 @@ describe('a sample complex given another metal ion', () => {
     // the same metal written again keeps the formula
     expect(setDSplit(preset, { ion: 'Co3+' }).titles[1]).toBe('[Co(NH_{3})_{6}]^{3+}');
   });
+
+  it('keeps a title typed by hand that is a sample complex\'s own formula', async () => {
+    // [Co(NH3)6]3+ as typed by the person on a diagram not made from the sample (Miessler, Fischer and Tarr,
+    // 5th ed., chapter 10): theirs to keep when the ion changes, or the geometry
+    const own = newDSplit();
+    const typed = { ...own, titles: [own.titles[0], '[Co(NH_{3})_{6}]^{3+}', own.titles[2]] as typeof own.titles };
+    expect(setDSplit(typed, { ion: 'Fe3+' }).titles[1]).toBe('[Co(NH_{3})_{6}]^{3+}');
+    expect(setDSplit(typed, { geometry: 'td' }).titles[1]).toBe('[Co(NH_{3})_{6}]^{3+}');
+    // while the sample's own title, as picked, still goes with another geometry
+    expect(setDSplit(fromDSplitPreset('co-nh3-6')!, { geometry: 'td' }).titles[1]).toBe(dGeometry('td').name);
+    // and the mark that the title is the sample's goes with the diagram through PowerPoint
+    const preset = fromDSplitPreset('co-nh3-6')!;
+    expect(sanitizeDSplit(JSON.parse(JSON.stringify(preset.dsplit)))!.presetTitle).toBe('[Co(NH_{3})_{6}]^{3+}');
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const d = newDSplitPlate(doc.style.bondLength);
+    d.mo = preset;
+    doc.edit('d-Orbital Splitting', () => { putPlate(doc, POINTS, d, { x: 100, y: 100 }); });
+    const { Deck } = await import('../src/deck/deck');
+    const deck = Deck.blank(new Doc());
+    const file = await writePptx({ slides: [{ layout: 'blank', doc, notes: '' }], size: deck.size, master: deck.master }, pptxOpts);
+    const back = readPptx(file).slides[0].contents.shapes.find((s) => s.plate?.mo)!.plate!.mo!;
+    expect(back.dsplit!.presetTitle).toBe('[Co(NH_{3})_{6}]^{3+}');
+    expect(setDSplit(back, { ion: 'Fe3+' }).titles[1]).toBe('Octahedral');
+  });
 });

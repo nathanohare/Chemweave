@@ -189,6 +189,21 @@ describe('Slide show ▸ ink', () => {
     expect(strokes[0].pts.every((p) => p.y === 5)).toBe(true);
   });
 
+  it('a pointer that loses its capture without a pointerup ends its stroke, so another pointer can draw', () => {
+    const t = ink();
+    t.i.use('pen');
+    t.overlay.dispatchEvent(t.at('pointerdown', 5, 5, 1));
+    t.overlay.dispatchEvent(t.at('pointermove', 40, 5, 1));
+    // (the first finger's pointerup never comes: only its capture goes)
+    t.overlay.dispatchEvent(t.at('lostpointercapture', 40, 5, 1));
+    t.overlay.dispatchEvent(t.at('pointerdown', 5, 80, 2));
+    t.overlay.dispatchEvent(t.at('pointermove', 60, 80, 2));
+    t.overlay.dispatchEvent(t.at('pointerup', 60, 80, 2));
+    const strokes = t.i.all().get(0)!;
+    expect(strokes.length).toBe(2);
+    expect(strokes[1].pts.every((p) => p.y === 80)).toBe(true);
+  });
+
   it('a second finger does not replace the stroke the first is drawing', () => {
     const t = ink();
     t.i.use('pen');
@@ -221,6 +236,30 @@ describe('Slide show ▸ a text box with one paragraph moved by its animation', 
     // (and the first paragraph is clicked where it went, not where it was)
     expect(f.textAt(580, 95, () => true, 1)?.id).toBe(id);
     expect(f.textAt(100, 95, () => true, 1)).toBeNull();
+  });
+});
+
+describe('Slide show ▸ a text box played a paragraph at a time, spun as a whole', () => {
+  it('turns each paragraph about the whole box\'s middle, as it is drawn and clicked', () => {
+    const d = deckOf(1);
+    const doc = d.docOf(0);
+    let id = 0;
+    doc.edit('s', () => { id = doc.addCaption({ x: 100, y: 100, runs: [{ text: 'One\nTwo\nThree' }], justify: 'left' }).id; });
+    // the first paragraph comes in on a click, then the whole box turns a quarter turn on the next
+    const inFirst = newAnim({ kind: 'caption', id, para: 0 }, 'fade');
+    const spin = { ...newAnim({ kind: 'caption', id }, 'spin'), turn: 90 };
+    const f = new SlideFrames(d.page(0), doc, [inFirst, spin], 960, 540, 1, '#fff');
+    const inner = f as unknown as { layers: { part: { para?: number }; box: { x1: number; y1: number; x2: number; y2: number } }[]; unmovedParas(id: number, p: { x: number; y: number }, done: number): { q: { x: number; y: number }; para?: number }[] };
+    const boxes = inner.layers.filter((l) => l.part.para !== undefined).map((l) => l.box);
+    expect(boxes.length).toBe(3);
+    const C = { x: (Math.min(...boxes.map((b) => b.x1)) + Math.max(...boxes.map((b) => b.x2))) / 2, y: (Math.min(...boxes.map((b) => b.y1)) + Math.max(...boxes.map((b) => b.y2))) / 2 };
+    const b0 = inner.layers.find((l) => l.part.para === 0)!.box;
+    const c0 = { x: (b0.x1 + b0.x2) / 2, y: (b0.y1 + b0.y2) / 2 };
+    // the first paragraph's middle turned a quarter turn clockwise (y down) about the whole box's middle
+    const p = { x: C.x - (c0.y - C.y), y: C.y + (c0.x - C.x) };
+    const back = inner.unmovedParas(id, p, 2).find((x) => x.para === 0)!.q;
+    expect(back.x).toBeCloseTo(c0.x, 6);
+    expect(back.y).toBeCloseTo(c0.y, 6);
   });
 });
 
@@ -314,6 +353,26 @@ describe('Design ▸ an energy diagram whose drawn structure has a caption and w
   });
 });
 
+describe('Design ▸ an energy diagram with line widths of its own, on a slide resized with Ensure Fit', () => {
+  it('keeps those widths scaled with it, so it is drawn again at the size it now is', async () => {
+    const { ENERGY_DEFAULTS, ENERGY_PRESETS, putEnergy } = await import('../src/design/energy');
+    const { plainMeasure } = await import('../src/chem/reaction');
+    const d = deckOf(1);
+    const doc = d.docOf(0);
+    const base = { ...ENERGY_DEFAULTS, ...ENERGY_PRESETS.find((p) => p.id === 'one-step')!.data, w: 200, h: 140 };
+    const data = { ...base, look: { ...base.look, levelWidth: 4, joinWidth: 2, axisWidth: 1.5, border: '#000000', borderWidth: 3, labelSize: 12 } };
+    const frame = doc.edit('e', () => putEnergy(doc, plainMeasure(doc), data, { x: 100, y: 100 }));
+    // (half the size, Ensure Fit: everything scaled by one half, but text keeps its size)
+    d.setSize({ w: d.size.w / 2, h: d.size.h / 2 }, 'fit');
+    const look = d.docOf(0).shapes.get(frame)!.energy!.look!;
+    expect(look.levelWidth).toBeCloseTo(2);
+    expect(look.joinWidth).toBeCloseTo(1);
+    expect(look.axisWidth).toBeCloseTo(0.75);
+    expect(look.borderWidth).toBeCloseTo(1.5);
+    expect(look.labelSize).toBe(12);
+  });
+});
+
 describe('Slides ▸ a canvas slide pasted into a presentation of another size', () => {
   it('keeps its camera on the drawing, which is moved to the middle of the new slide', () => {
     // (no source needed: sizes in points, 4:3 into 16:9)
@@ -335,6 +394,35 @@ describe('Slides ▸ a canvas slide pasted into a presentation of another size',
     expect(mid(k1, 960, 540).x).toBeCloseTo(mid({ x: 100, y: 50, zoom: 1 }, 720, 540).x + 120, 6);
     expect(mid(k2, 960, 540).y).toBeCloseTo(mid({ x: 400, y: 300, zoom: 1.5 }, 720, 540).y, 6);
     expect(k2.zoom * 960).toBeCloseTo(1.5 * 720, 6);
+  });
+});
+
+describe('Slide show ▸ a video moved, grown or turned by its own animations', () => {
+  it('is placed and clicked where its animations have put it', async () => {
+    const { onSpot } = await import('../src/deck/playback');
+    const d = deckOf(1);
+    const doc = d.docOf(0);
+    let id = 0;
+    // (a 200 × 50 pt video at 100, 100; its motion path goes right half the 960 pt slide, 480 pt)
+    doc.edit('v', () => { id = doc.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 300, y2: 150, src: '', video: { src: 'clip.mp4' } } as never).id; });
+    const path = { ...newAnim({ kind: 'shape', id }, 'path'), path: 'M 0 0 L 0.5 0 E' };
+    const f = new SlideFrames(d.page(0), doc, [path], 960, 540, 1, '#fff');
+    expect(f.videoSpots(0)[0].x).toBeCloseTo(100, 6);
+    const [moved] = f.videoSpots(1);
+    expect(moved.x).toBeCloseTo(580, 6);
+    expect(moved.y).toBeCloseTo(100, 6);
+    expect(onSpot(moved, 680, 125)).toBe(true);
+    expect(onSpot(moved, 150, 125)).toBe(false);
+    // grown to twice its size about its middle (200, 125), and a quarter turn added by Spin
+    const grow = { ...newAnim({ kind: 'shape', id }, 'grow'), scale: 2 };
+    const spin = { ...newAnim({ kind: 'shape', id }, 'spin'), turn: 90 };
+    const g = new SlideFrames(d.page(0), doc, [grow, spin], 960, 540, 1, '#fff');
+    const [big] = g.videoSpots(1);
+    expect(big.w).toBeCloseTo(400, 6);
+    expect(big.h).toBeCloseTo(100, 6);
+    expect(big.x + big.w / 2).toBeCloseTo(200, 6);
+    expect(big.y + big.h / 2).toBeCloseTo(125, 6);
+    expect(g.videoSpots(2)[0].rot).toBeCloseTo(90, 6);
   });
 });
 

@@ -29,7 +29,7 @@ import { Turner } from './turn-render';
 import { isSameView } from './turn3d';
 import {
   buildSteps, partStates, slideParts, partOf, hostOf, mainAnims, triggerSeqs, splitParas, expandParas, moved, wholeOnParas,
-  type Anim, type Part, type PartState, type Step, type Transition, type Side,
+  type Anim, type Emph, type Part, type PartState, type Step, type Transition, type Side,
 } from './animation';
 
 const ease = (p: number) => 1 - (1 - p) ** 3;
@@ -451,11 +451,21 @@ export class SlideFrames {
       if (sh.kind !== 'picture' || !sh.video || sh.hidden) continue;
       const L = states && this.layers.find((l) => l.part.sel.shapes.has(sh.id));
       if (L && !(states!.get(L.part)?.visible ?? true)) continue;
-      // (a turned one is turned about its middle, where the still picture under it is drawn)
-      const rot = shapeTurn(sh);
+      // (a turned one is turned about its middle, where the still picture under it is drawn; moved, grown
+      // and turned by its own animations so far as draw() shows it: its middle taken there, its size grown
+      // and the animation's turn added to its own. A video is never mirrored, flipsFreely, nor its still picture)
+      const w = Math.abs(sh.x2 - sh.x1), h = Math.abs(sh.y2 - sh.y1);
+      let mid = { x: Math.min(sh.x1, sh.x2) + w / 2, y: Math.min(sh.y1, sh.y2) + h / 2 }, g = 1, rot = shapeTurn(sh);
+      const mv = this.motionIn((part) => part.sel.shapes.has(sh.id), done, fired);
+      if (mv) {
+        const t = turnAbout({ x: mv.c.x + (mid.x - mv.c.x) * mv.k, y: mv.c.y + (mid.y - mv.c.y) * mv.k }, mv.c, mv.rot);
+        mid = { x: t.x + mv.m.x, y: t.y + mv.m.y };
+        g = mv.k;
+        rot += mv.rot;
+      }
       out.push({
         id: sh.id, media: sh.video,
-        x: x + Math.min(sh.x1, sh.x2) * k, y: y + Math.min(sh.y1, sh.y2) * k, w: Math.abs(sh.x2 - sh.x1) * k, h: Math.abs(sh.y2 - sh.y1) * k,
+        x: x + (mid.x - (w * g) / 2) * k, y: y + (mid.y - (h * g) / 2) * k, w: w * g * k, h: h * g * k,
         ...(rot ? { rot } : {}),
       });
     }
@@ -542,7 +552,7 @@ export class SlideFrames {
         if (!L.part.sel.captions.has(id)) continue;
         const e = states.get(L.part)?.emph;
         if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1)) { out.push({ q: p, para: L.part.para }); continue; }
-        const m = moved(e, this.page.size), c = { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 }, k = e.scale || 1;
+        const m = moved(e, this.page.size), c = this.pivot(L, e), k = e.scale || 1;
         const back = turnAbout({ x: p.x - m.x, y: p.y - m.y }, c, -e.rot);
         out.push({ q: { x: c.x + (back.x - c.x) / k, y: c.y + (back.y - c.y) / k }, para: L.part.para });
       }
@@ -558,9 +568,25 @@ export class SlideFrames {
       if (!mine(L.part)) continue;
       const e = states.get(L.part)?.emph;
       if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1)) continue;
-      return { m: moved(e, this.page.size), c: { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 }, rot: e.rot, k: e.scale || 1 };
+      return { m: moved(e, this.page.size), c: this.pivot(L, e), rot: e.rot, k: e.scale || 1 };
     }
     return null;
+  }
+
+  /**
+   * The point a layer is grown and turned about: the middle of its part, or, for a paragraph grown or
+   * turned by an effect on its whole text box (Emph.whole), the middle of the whole box (all its paragraphs).
+   */
+  private pivot(L: { part: Part; box: Rect }, e: Emph | undefined): Vec {
+    let b = L.box;
+    if (e?.whole && L.part.para !== undefined) {
+      const id = Math.min(...L.part.sel.captions);
+      for (const o of this.layers) {
+        if (o.part.para === undefined || !o.part.sel.captions.has(id)) continue;
+        b = { x1: Math.min(b.x1, o.box.x1), y1: Math.min(b.y1, o.box.y1), x2: Math.max(b.x2, o.box.x2), y2: Math.max(b.y2, o.box.y2) };
+      }
+    }
+    return { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
   }
 
   /** A box on the slide (points) as the animations played so far show the shape's part: the box around its corners moved, grown and turned as draw() does. */
@@ -654,8 +680,8 @@ export class SlideFrames {
         ctx.translate(m.x * s, m.y * s);
       }
       if (e) {
-        // grown, turned and see-through about the middle of the part
-        const cx = px((L.box.x1 + L.box.x2) / 2, x), cy = px((L.box.y1 + L.box.y2) / 2, y);
+        // grown, turned and see-through about the middle of the part (of the whole text box, for an effect on all of it)
+        const c = this.pivot(L, e), cx = px(c.x, x), cy = px(c.y, y);
         ctx.translate(cx, cy);
         if (e.rot) ctx.rotate((e.rot * Math.PI) / 180);
         if (e.scale !== 1) ctx.scale(e.scale, e.scale);

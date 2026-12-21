@@ -34,6 +34,12 @@ export interface DSplit {
   barycenter?: boolean;
   /** Flip the free ion and split levels horizontally (split levels on the left, free ion on the right). */
   mirrored?: boolean;
+  /**
+   * The sample complex's formula put as the middle title by picking it (DSPLIT_PRESETS): while the title
+   * is still this text it is automatic, and another ion or geometry changes it. A title typed by hand,
+   * even one that is a sample complex's formula, has no such mark and stays.
+   */
+  presetTitle?: string;
 }
 
 /** One set of d orbitals in a field: its name (markup), how many orbitals, its energy in units of the splitting and where it is drawn (0 to 1). */
@@ -265,7 +271,7 @@ export function fromDSplitPreset(id: string): MoSpec | null {
   const p = DSPLIT_PRESETS.find((x) => x.id === id);
   if (!p) return null;
   const spec = fromDSplit({ geometry: p.geometry, ion: p.ion, d: p.d, spin: p.spin, label: dGeometry(p.geometry).delta, arrow: true, readouts: true });
-  return { ...spec, titles: [spec.titles[0], p.title, spec.titles[2]] };
+  return { ...spec, titles: [spec.titles[0], p.title, spec.titles[2]], dsplit: { ...spec.dsplit!, presetTitle: p.title } };
 }
 
 /**
@@ -299,12 +305,19 @@ export function setDSplit(spec: MoSpec, patch: Partial<DSplit>): MoSpec {
   next.d = Math.max(0, Math.min(10, Math.round(next.d)));
   const titles: MoSpec['titles'] = [...spec.titles];
   if (next.ion !== was.ion && titles[0] === `${was.ion} free ion`) titles[0] = `${next.ion} free ion`;
-  // a sample complex's formula (still the automatic title) names its own metal: another ion gives the geometry's name instead
-  if (next.ion !== was.ion && DSPLIT_PRESETS.some((p) => p.title === titles[1] && p.ion !== next.ion)) titles[1] = dGeometry(next.geometry).name;
+  // a sample complex's formula (still the automatic title, as picked) names its own metal: another ion gives the geometry's name instead
+  // (a title typed by hand is kept, even one that is a sample complex's formula: only a picked one has the mark)
+  const presetAuto = was.presetTitle !== undefined && titles[1] === was.presetTitle;
+  if (!presetAuto) delete next.presetTitle;
+  if (presetAuto && next.ion !== was.ion && DSPLIT_PRESETS.some((p) => p.title === titles[1] && p.ion !== next.ion)) {
+    titles[1] = dGeometry(next.geometry).name;
+    delete next.presetTitle;
+  }
   if (next.geometry !== was.geometry) {
     const made = fromDSplit(next, freeIon(spec)?.label || '3d');
-    if (titles[1] === dGeometry(was.geometry).name || DSPLIT_PRESETS.some((p) => p.title === titles[1])) titles[1] = made.titles[1];
-    return { ...spec, levels: made.levels, titles, dsplit: made.dsplit };
+    if (titles[1] === dGeometry(was.geometry).name || (presetAuto && titles[1] === was.presetTitle)) titles[1] = made.titles[1];
+    const { presetTitle: _, ...madeDs } = made.dsplit!;
+    return { ...spec, levels: made.levels, titles, dsplit: madeDs };
   }
   let levels = spec.levels;
   if (next.ion !== was.ion) {
@@ -447,6 +460,7 @@ export function sanitizeDSplit(v: unknown): DSplit | null {
   };
   if (typeof o.barycenter === 'boolean') out.barycenter = o.barycenter;
   if (typeof o.mirrored === 'boolean' && o.mirrored) out.mirrored = true;
+  if (typeof o.presetTitle === 'string') out.presetTitle = o.presetTitle;
   return out;
 }
 
