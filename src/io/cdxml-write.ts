@@ -32,7 +32,7 @@ import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
@@ -3124,10 +3124,17 @@ class CdxmlWriter {
       if (!r.step && !rewriting && !old) continue;
       const roles = worked(r);
       if (!isStep(roles) && !r.step) {
-        if (old) { old.parentNode?.removeChild(old); this.changed = true; }
+        if (old && this.stepMates(old, e, byId, arrowEls()).length) this.leaveStep(old, e, stepOf, byId, arrowEls());
+        else if (old) { old.parentNode?.removeChild(old); this.changed = true; }
         continue;
       }
-      if (old) { this.fillStep(old, roles, e); continue; }
+      if (old) {
+        // (a step that names more than one arrow stays theirs together while their roles are the
+        // same; an arrow given roles of its own takes a step of its own, and the others keep theirs)
+        const mates = this.stepMates(old, e, byId, arrowEls());
+        if (mates.every((a) => deepEqual(worked(a), roles))) { this.fillStep(old, roles, mates.length ? null : e); continue; }
+        this.leaveStep(old, e, stepOf, byId, arrowEls());
+      }
       steps.push({ arrow: e, roles });
     }
     if (!steps.length) return;
@@ -3167,6 +3174,21 @@ class CdxmlWriter {
   /** The arrows in a chart's frame as read from the file (wasStepArrow), made once. */
   private origChartArrows: Set<number> | null = null;
 
+  /** The other arrows a file's step names that are still step arrows (ChemDraw's step can name more than one). */
+  private stepMates(st: Element, arrow: Element, byId: Map<string, Element>, arrowOf: Map<Element, Arrow>): Arrow[] {
+    const mine = new Set([arrow.getAttribute('id'), ...this.legacyOf(arrow).map((g) => g.getAttribute('id'))]);
+    const mates = new Set<Arrow>();
+    for (const x of (st.getAttribute('ReactionStepArrows') ?? '').trim().split(/\s+/, MAX_STEP_ARROWS)) {
+      if (!x || mine.has(x)) continue;
+      let el = byId.get(x);
+      const newer = el?.getAttribute('SupersededBy');
+      if (el && !arrowOf.has(el) && newer) el = byId.get(newer);
+      const a = el && el !== arrow ? arrowOf.get(el) : undefined;
+      if (a && isStepArrow(this.doc, a)) mates.add(a);
+    }
+    return [...mates];
+  }
+
   /**
    * An arrow that is a step arrow no more leaves its file step: its id is taken off the step's
    * arrows, and the step (with its scheme, when that was its only step) goes only when none of the
@@ -3176,13 +3198,7 @@ class CdxmlWriter {
     const mine = new Set([arrow.getAttribute('id'), ...this.legacyOf(arrow).map((g) => g.getAttribute('id'))]);
     const ids = (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean);
     const rest = ids.filter((x) => !mine.has(x));
-    const stillStep = rest.some((x) => {
-      let el = byId.get(x);
-      const newer = el?.getAttribute('SupersededBy');
-      if (el && !arrowOf.has(el) && newer) el = byId.get(newer);
-      const a = el ? arrowOf.get(el) : undefined;
-      return !!a && isStepArrow(this.doc, a);
-    });
+    const stillStep = this.stepMates(st, arrow, byId, arrowOf).length > 0;
     this.changed = true;
     if (stillStep) {
       if (rest.length !== ids.length) this.set(st, 'ReactionStepArrows', rest.join(' '));
@@ -3213,13 +3229,14 @@ class CdxmlWriter {
     return null;
   }
 
-  private fillStep(st: Element, roles: StepRoles, arrow: Element): void {
+  /** A step's roles written; `arrow` null keeps the arrows it names. */
+  private fillStep(st: Element, roles: StepRoles, arrow: Element | null): void {
     const ids = (refs: string[] | undefined) => [...new Set((refs ?? []).map((r) => this.stepRef(r)).filter((x): x is string => !!x))].join(' ');
     const want: [string, string][] = [
       ['ReactionStepReactants', ids(roles.reactants)],
       ['ReactionStepProducts', ids(roles.products)],
       ['ReactionStepPlusses', ids(roles.plusses)],
-      ['ReactionStepArrows', this.arrowRef(arrow)],
+      ['ReactionStepArrows', arrow ? this.arrowRef(arrow) : st.getAttribute('ReactionStepArrows') ?? ''],
       ['ReactionStepObjectsAboveArrow', ids(roles.above)],
       // a cycle's step names count as below the arrow in ChemDraw; a tag says which they are
       ['ReactionStepObjectsBelowArrow', ids([...(roles.inside ?? []), ...roles.below])],

@@ -222,9 +222,9 @@ describe('the picture of a chart written to a file', () => {
 
 describe('pictures that stay in step with their chart', () => {
   it('a rotated chart on a Document page, a rounded one in a vector picture and a lone copied chart use the picture drawn now', () => {
-    expect(readFileSync('src/document/doc-paint.ts', 'utf8')).toMatch(/chartPictureNow\(obj\.chart/);
-    expect(readFileSync('src/render/renderer.ts', 'utf8')).toMatch(/chartPictureNow\(s\.chart/);
-    expect(readFileSync('src/ui/doc-mode.ts', 'utf8')).toMatch(/chartPictureNow\(lone\.chart/);
+    expect(readFileSync('src/document/doc-paint.ts', 'utf8')).toMatch(/chartPictureAs\(obj\.chart/);
+    expect(readFileSync('src/render/renderer.ts', 'utf8')).toMatch(/chartPictureAs\(s\.chart/);
+    expect(readFileSync('src/ui/doc-mode.ts', 'utf8')).toMatch(/chartPictureAs\(lone\.chart/);
   });
 });
 

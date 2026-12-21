@@ -21,7 +21,7 @@ import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, NOTE_SCALE, WORD_MAX_COLS } from '../table';
 import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
-import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
+import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction, cropKeeps } from '../render/crop';
@@ -1846,19 +1846,20 @@ export const EFFECTS_PICTURE_NOTE = 'Some pictures with a shape or background cu
 export const EFFECTS_LOST_NOTE = 'Some pictures were saved without their Picture Format changes.';
 
 /**
- * A Document picture's data as it is shown: with its Picture Format effects worked in (as PNG),
+ * A Document picture's data as it is shown: with its Picture Format effects worked in (as PNG, or JPEG for a photo),
  * so a part cut away by Crop to Shape or Remove Background isn't in the file. Null (and said) when
  * such a cut can't be made; a picture whose effects only change its colors goes in as it is then.
  */
 export async function shownSrc(o: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }, deps: { effectsPicture?: RtfDeps['effectsPicture']; warn?(note: string): void }): Promise<{ src: string; worked: boolean } | null> {
-  if (!tidyFx(o.fx)) return { src: o.src, worked: false };
+  if (!hasFx(o.fx)) return { src: o.src, worked: false };
   // a shape the library can't cut would come back whole, cut-away part and all: left out like an unmade picture
   const shape = tidyFx(o.fx)?.shape;
   if (shape && !knownShape(shape)) { deps.warn?.(EFFECTS_PICTURE_NOTE); return null; }
   let png: Uint8Array | null = null;
   // (the crop too: a shape is cut to the part of the picture shown, as on the page; the crop itself is made afterwards)
   try { png = deps.effectsPicture ? await deps.effectsPicture({ src: o.src, fx: o.fx, crop: o.crop, px: o.px }) : null; } catch { png = null; }
-  if (png) return { src: dataUrl(png, 'image/png'), worked: true };
+  // (a photo comes back a JPEG: fxPng)
+  if (png) return { src: dataUrl(png, png[0] === 0xff && png[1] === 0xd8 ? 'image/jpeg' : 'image/png'), worked: true };
   if (hidesPart(o.fx)) { deps.warn?.(EFFECTS_PICTURE_NOTE); return null; }
   deps.warn?.(EFFECTS_LOST_NOTE);
   return { src: o.src, worked: false };
@@ -2481,7 +2482,8 @@ class RtfWriter {
       const got = await shownSrc(fresh !== null ? { ...o, src: fresh } : o, this.deps);
       let px = got?.worked ? undefined : o.px;
       if (fresh !== null && fresh !== o.src) { px = pngDataUrlPixels(fresh) ?? undefined; }
-      return got === null ? '' : await this.picture(got.src, pw, ph, px, o.crop, turnOf(o));
+      // (a chart is drawn whole into its box, as on the page: a crop left on it is not cut out of the new picture)
+      return got === null ? '' : await this.picture(got.src, pw, ph, px, o.chart && !hasFx(o.fx) ? undefined : o.crop, turnOf(o));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);

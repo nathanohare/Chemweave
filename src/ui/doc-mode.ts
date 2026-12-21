@@ -83,13 +83,13 @@ import { openChartPane, chartPoints } from './chart-editor';
 import { checkChartPaneNow, flushChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
 import { loadImage } from '../render/images';
-import { PICTURE_SHAPES } from '../render/picture-fx';
+import { pictureShapesWith } from '../render/picture-fx';
 import { BRIGHTNESS_STEPS, CONTRAST_STEPS, CROP_ASPECTS, RECOLOR_PRESETS, SHARPEN_STEPS, TRANSPARENCY_STEPS, pct, withFx } from '../document/picture-presets';
 import type { PictureFx } from '../model';
 import { chemdrawCdx, embedFile, fileInside, isChemDraw, objectKind, withFile } from '../io/ole-object';
 import { showsContents, type ObjectPicture } from '../render/object-picture';
 import { newChartBox, sizedBox, withoutBook } from '../sheet/chart-box';
-import { chartBoxPng, chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
+import { chartBoxPng, chartPictureAs } from '../render/chart-box-paint';
 import { figures, type DocFile } from '../document/doc-file';
 import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
@@ -1684,7 +1684,7 @@ export class DocumentMode {
         null,
         ...CROP_ASPECTS.map(([name, a]): Item => [`Aspect Ratio ${name}`, () => void this.cropPicture(id, a)]),
         null,
-        ...PICTURE_SHAPES.slice(0, 4).map((p): Item => [mark((fx.shape ?? 'rect') === p.prst, `Crop to Shape: ${p.name.replace(/\b[a-z]/g, (ch) => ch.toUpperCase())}`), () => this.setPictureFx(id, { shape: p.prst === 'rect' ? undefined : p.prst })]),
+        ...pictureShapesWith(fx.shape).filter((p, i) => i < 4 || p.prst === fx.shape).map((p): Item => [mark((fx.shape ?? 'rect') === p.prst, `Crop to Shape: ${p.name.replace(/\b[a-z]/g, (ch) => ch.toUpperCase())}`), () => this.setPictureFx(id, { shape: p.prst === 'rect' ? undefined : p.prst })]),
         null,
         more('Crop Options…'),
       ];
@@ -2486,9 +2486,10 @@ export class DocumentMode {
       // (turned or flipped: as it is seen, so its size is the turned picture's)
       const turn = turnOf(lone);
       // (a chart is copied as drawn from its data now: the picture kept with it is old once it was changed another way)
-      const fresh = lone.chart && !hasFx(lone.fx) ? chartPictureNow(lone.chart, lone.w, lone.h, lone.src) : null;
-      const basePx = (fresh && pngDataUrlPixels(fresh)) || lone.px;
-      const shownPx = basePx && lone.crop ? (({ w, h }) => ({ w, h }))(croppedPixels(basePx.w, basePx.h, lone.crop)) : basePx ?? null;
+      const fresh = lone.chart && !hasFx(lone.fx) ? chartPictureAs(lone.chart, lone.w, lone.h, lone.src) : null;
+      const crop = fresh ? undefined : lone.crop;
+      const basePx = fresh?.px ?? lone.px;
+      const shownPx = basePx && crop ? (({ w, h }) => ({ w, h }))(croppedPixels(basePx.w, basePx.h, crop)) : basePx ?? null;
       const px = shownPx && turn ? turnedPixels(shownPx.w, (shownPx.w * lone.h) / Math.max(1e-9, lone.w), turn.rot) : shownPx;
       // (with its Picture Format settings worked in, a shape cut too: what the shape hides is not copied)
       const copyPicture = this.host.copyPicture;
@@ -2496,10 +2497,10 @@ export class DocumentMode {
       let made: { w: number; h: number; thumbs?: number[][] | null } | null = null;
       // (strict: never the picture without them, which would hold what a shape cut or removed background hides)
       const fxFailed = { is: false };
-      const src = hasFx(lone.fx) ? fxSrcAsync(lone, true).catch((err: unknown) => { fxFailed.is = true; throw err; }) : Promise.resolve(fresh ?? lone.src);
+      const src = hasFx(lone.fx) ? fxSrcAsync(lone, true).catch((err: unknown) => { fxFailed.is = true; throw err; }) : Promise.resolve(fresh?.src ?? lone.src);
       const id = sel.runs[0].obj;
       const host = this.host;
-      void src.then((s) => copyPicture(s ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => {
+      void src.then((s) => copyPicture(s ?? lone.src, crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => {
         this.clipPicture = made ?? px;
         if (!cut) { host.flash(m); return; }
         // (a browser that wouldn't take the picture: Cut leaves it in place, as a copy that failed does)

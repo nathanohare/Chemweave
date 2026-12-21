@@ -262,8 +262,16 @@ export function longestPiece(segs: Seg[]): number {
   return Math.max(best, run);
 }
 
-/** Where an item is drawn. */
+/** Where an item is drawn: only what its clip leaves of it (null when that is nothing). */
 export function itemBox(it: Item): Rect | null {
+  const b = wholeBox(it), c = it.clip;
+  if (!b || !c) return b;
+  const r = { x1: Math.max(b.x1, c.x1), y1: Math.max(b.y1, c.y1), x2: Math.min(b.x2, c.x2), y2: Math.min(b.y2, c.y2) };
+  return r.x1 <= r.x2 && r.y1 <= r.y2 ? r : null;
+}
+
+/** An item's box as if nothing were cut off it. */
+function wholeBox(it: Item): Rect | null {
   if (it.kind === 'path') return segBox(it.segs, it.stroke ? it.stroke.width / 2 : 0);
   // a turned picture or turned text: the box that holds it as turned (as itemBounds in vector.ts)
   const around = (r: Rect, c: { x: number; y: number }, deg: number): Rect => {

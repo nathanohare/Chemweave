@@ -74,12 +74,25 @@ function soundBg(b: unknown): BackgroundRemoval | undefined {
 
 /** Whether a picture's settings hide part of it (cut to a shape, background removed, a color made see-through). */
 export function hidesPart(fx: PictureFx | undefined): boolean {
-  const t = tidyFx(fx);
+  // (a shape by a name this program doesn't know, from a newer version's file, counts: what it cuts away can't be told)
+  const t = shownFx(fx);
   return !!(t?.shape || t?.bg || t?.clear);
 }
 
+/**
+ * The settings that change how the picture looks: `tidyFx` without a shape that is the plain box itself
+ * (a flowchart process, an action button), which cuts nothing off. The shape stays in the settings, to
+ * be written back; the picture is shown and exported as the file it is, not made again for no change.
+ */
+export function shownFx(fx: PictureFx | undefined): PictureFx | undefined {
+  const t = tidyFx(fx);
+  if (!t?.shape || !plainBox(t.shape)) return t;
+  const { shape: _shape, shapeAdj: _adj, ...rest } = t;
+  return Object.keys(rest).length ? rest : undefined;
+}
+
 /** True when the picture is shown changed. */
-export const hasFx = (fx: PictureFx | undefined): fx is PictureFx => !!tidyFx(fx);
+export const hasFx = (fx: PictureFx | undefined): fx is PictureFx => !!shownFx(fx);
 
 /** The settings PowerPoint and Word keep worked into the picture itself (they can't redo them on the fly). */
 export function bakedPart(fx: PictureFx | undefined): PictureFx | undefined {
@@ -348,6 +361,32 @@ export function shapeDef(prst: string | undefined): ReturnType<typeof geoDef> | 
   return def && def.prst === prst ? def : null;
 }
 
+/** Whether a preset shape's outline is its whole box, corner to corner, so a picture cut to it is the same picture. */
+function plainBox(prst: string): boolean {
+  let plain = plainBoxes.get(prst);
+  if (plain === undefined) {
+    const steps = shapeDef(prst)?.draw(100, 60).body.filter((s) => s[0] !== 'Z') ?? [];
+    const corners = new Set(steps.map((s) => (s[0] === 'C' ? 'curve' : `${s[1]},${s[2]}`)));
+    plain = steps.length <= 5 && corners.size === 4 && ['0,0', '100,0', '100,60', '0,60'].every((c) => corners.has(c))
+      && steps.every((s, i) => i === 0 || s[1] === steps[i - 1][1] || s[2] === steps[i - 1][2]);
+    plainBoxes.set(prst, plain);
+  }
+  return plain;
+}
+const plainBoxes = new Map<string, boolean>();
+
+/**
+ * The shapes to list for a picture (Crop to Shape): the usual ones, and the one it is cut to now when
+ * that is another of the library's (a flowchart shape or an action button from a PowerPoint file), so
+ * the list shows the shape it has.
+ */
+export function pictureShapesWith(now: string | undefined): { prst: string; name: string }[] {
+  const def = now && !PICTURE_SHAPES.some((p) => p.prst === now) ? shapeDef(now) : null;
+  // (named as Office names them: "Flowchart: Process", "Action Button: Home")
+  const kind = def?.group === 'Flowchart' ? 'Flowchart: ' : def?.group === 'Action buttons' ? 'Action button: ' : '';
+  return def ? [...PICTURE_SHAPES, { prst: now!, name: kind + def.name }] : PICTURE_SHAPES;
+}
+
 /** True when a picture can be cut to PowerPoint's preset shape of this name. */
 export const knownShape = (prst: string): boolean => prst === 'rect' || !!shapeDef(prst);
 
@@ -395,6 +434,19 @@ const MAX_SIDE = 4096;
  */
 export const EXPORT_FX_SIDE = 8192;
 export const EXPORT_FX_PIXELS = 40_000_000;
+/** The most pixels a side a vector picture is worked at: what imagePixels (images.ts) gives one for a PDF. */
+const VECTOR_SIDE = 3000;
+/** How a photo changed by its settings is saved: as a JPEG again, at this quality, when it was one. */
+const JPEG_QUALITY = 0.92;
+
+/**
+ * The kind of file a picture with its settings worked in is saved as: JPEG for a JPEG whose settings
+ * only change its colors or sharpness (a PNG of a photo is many times its size), else PNG, which can
+ * hold what is see-through.
+ */
+function fxMime(p: FxPicture, fx: PictureFx): 'image/jpeg' | 'image/png' {
+  return /^data:image\/jpe?g[;,]/i.test(p.src ?? '') && !hidesPart(fx) && !fx.alpha ? 'image/jpeg' : 'image/png';
+}
 /** The sides a picture is worked at for what it is drawn at, so a zoom works it out again only now and then. */
 const SIDES = [512, 1024, 2048, MAX_SIDE];
 
@@ -412,9 +464,10 @@ export function fxSideFor(w: number, h: number, scale: number, crop?: { l: numbe
 function workSize(img: HTMLImageElement | HTMLCanvasElement | ImageBitmap, p: FxPicture, side: number, maxPixels = Infinity): { w: number; h: number } {
   let iw = (img as HTMLImageElement).naturalWidth || img.width || p.px?.w || 1;
   let ih = (img as HTMLImageElement).naturalHeight || img.height || p.px?.h || 1;
-  // a vector picture (SVG) is drawn at its saved pixel size, or twice its own
+  // a vector picture (SVG, or a Windows metafile shown as one) has no pixels of its own: it is drawn at as
+  // many as are asked for, up to what an export gives such a picture (imagePixels), so it stays sharp
   if (/^data:image\/(svg|x-emf)/.test(p.src ?? '')) {
-    const k = Math.max(1, (p.px?.w ?? iw * 2) / iw);
+    const k = Math.min(side, VECTOR_SIDE) / Math.max(iw, ih);
     iw *= k; ih *= k;
   }
   const k = Math.min(1, side / Math.max(iw, ih), Math.sqrt(maxPixels / Math.max(1, iw * ih)));
@@ -537,7 +590,7 @@ function find(p: FxPicture, fx: PictureFx, side: number): Made | null {
  * Left out, the largest.
  */
 export function fxCanvas(p: FxPicture, need?: number): HTMLCanvasElement | null {
-  const fx = tidyFx(p.fx);
+  const fx = shownFx(p.fx);
   if (!fx) return null;
   const side = need && Number.isFinite(need) ? SIDES.find((s) => s >= need) ?? MAX_SIDE : MAX_SIDE;
   return find(p, fx, side)?.canvas ?? null;
@@ -556,14 +609,14 @@ export function fxPicturesReady(pics: Iterable<FxPicture | undefined>, ms?: numb
   return picturesDecoded(srcs, ms);
 }
 
-/** The picture as shown, as a PNG data URL (its own data when unchanged or not loaded yet). */
+/** The picture as shown, as a PNG data URL, or JPEG for a photo that was one (its own data when unchanged or not loaded yet). */
 export function fxSrc(p: FxPicture): string | undefined {
-  const fx = tidyFx(p.fx);
+  const fx = shownFx(p.fx);
   if (!fx || !p.src) return p.src;
   // for pictures in files and copies: at full size
   const m = find(p, fx, MAX_SIDE);
   if (!m) return p.src;
-  m.url ??= m.canvas.toDataURL('image/png');
+  m.url ??= m.canvas.toDataURL(fxMime(p, fx), JPEG_QUALITY);
   return m.url;
 }
 
@@ -582,15 +635,16 @@ export function fxSrcToShare(p: FxPicture): string | undefined {
  * The picture with only the settings `only` says worked in, as PNG bytes, once its image has loaded
  * (null with nothing to do). `large`: for the picture an RTF or OpenDocument file keeps (and no other
  * caller), a photo is worked at up to EXPORT_FX_SIDE pixels a side, not the screen's 4096; when a
- * canvas that big can't be made or saved, it is made again once at the usual size.
+ * canvas that big can't be made or saved, it is made again once at the usual size. A photo that was a
+ * JPEG comes back as JPEG bytes then (see fxMime), which those files keep as they are.
  */
 export async function fxPng(p: FxPicture, only?: 'baked' | 'live', opts: { large?: boolean } = {}): Promise<Uint8Array | null> {
-  const fx = only === 'baked' ? bakedPart(p.fx) : tidyFx(p.fx);
+  const fx = only === 'baked' ? bakedPart(p.fx) : shownFx(p.fx);
   if (!fx || !p.src || typeof document === 'undefined') return null;
   const img = await loadImage(p.src);
   const save = async (large: boolean): Promise<Uint8Array | null> => {
     const c = large ? makeFxCanvas(img, p, fx, only, EXPORT_FX_SIDE, EXPORT_FX_PIXELS) : makeFxCanvas(img, p, fx, only);
-    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/png'));
+    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, opts.large ? fxMime(p, fx) : 'image/png', JPEG_QUALITY));
     return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   };
   if (!opts.large) return save(false);

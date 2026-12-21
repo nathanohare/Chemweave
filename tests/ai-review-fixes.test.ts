@@ -223,7 +223,8 @@ describe('where an accepted proposal lands', () => {
   it('reading the page for the question stops when another page comes to the front', () => {
     const b = fn('async function assistantItems(');
     expect(b).toContain('readsDrawing(mode)');
-    const first = b.indexOf('await Promise.all(picked.map(smilesOf))');
+    const first = b.indexOf('await structuresSmiles(doc, picked, molfileOf, toSmiles)');
+    expect(first).toBeGreaterThan(0);
     expect(b.slice(first)).toMatch(/if \(gone\(\)\) return null;/);
     expect(b.match(/if \(gone\(\)\) return null;/g)!.length).toBe(3);
   });

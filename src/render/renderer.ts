@@ -36,7 +36,7 @@ import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } fr
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
-import { paintChartBox, chartPictureNow } from './chart-box-paint';
+import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { figureHeld } from '../editor/frames';
@@ -2243,9 +2243,10 @@ export class Renderer {
       else {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
         const sink = ctx as unknown as PictureSink;
-        const src = s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrcToShare(s);
+        const fresh = s.chart && !s.fx && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
+        const src = fresh ? fresh.src : s.chart && !s.fx ? undefined : fxSrcToShare(s);
         if (!src && s.src && !(s.chart && !s.fx)) sink.missed = (sink.missed ?? 0) + 1;
-        sink.picture({ ...s, src }, r);
+        sink.picture({ ...s, ...fresh, src }, r);
       }
       edge();
       return;

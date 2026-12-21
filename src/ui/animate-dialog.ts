@@ -120,6 +120,11 @@ function piText(sm: { piLost: [string, string][]; piGained: [string, string][] }
   return ` π bonds lost: ${sm.piLost.length ? list(sm.piLost) : 'none'}. Gained: ${sm.piGained.length ? list(sm.piGained) : 'none'}.`;
 }
 
+/** A clip on a slide shows its first frame until it plays: with no picture of it, it can't go there. */
+function noFrame(): never {
+  throw new Error('a picture of its first frame could not be made. Try a smaller width.');
+}
+
 export class AnimateDialog {
   private d: HTMLDialogElement | null = null;
   private plan: Plan = { groups: [], arrows: [], kinds: [], poses: [] };
@@ -800,8 +805,8 @@ export class AnimateDialog {
     }
   }
 
-  /** The clip as an MP4 at the chosen width (even sizes, as video needs), with its first frame; null when this system can't encode video. */
-  private async video(): Promise<{ mp4: Uint8Array; still: Uint8Array; w: number; h: number } | null> {
+  /** The clip as an MP4 at the chosen width (even sizes, as video needs), with its first frame (null when no picture of it could be made: a saved video needs none); null when this system can't encode video. */
+  private async video(): Promise<{ mp4: Uint8Array; still: Uint8Array | null; w: number; h: number } | null> {
     const clip = this.clip;
     if (!clip) return null;
     const scale = this.timing.width / (clip.box.x2 - clip.box.x1);
@@ -822,7 +827,7 @@ export class AnimateDialog {
     const still = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png'));
     this.say('Making the video…');
     const mp4 = await encodeMp4(clip.length, c, draw, clip.rate, (n) => { if (n % 12 === 0) this.say(`Making the video… ${Math.round((100 * n) / clip.length)}%`); });
-    return { mp4, still: new Uint8Array(await still!.arrayBuffer()), w, h };
+    return { mp4, still: still ? new Uint8Array(await still.arrayBuffer()) : null, w, h };
   }
 
   private async saveMp4(): Promise<void> {
@@ -850,7 +855,7 @@ export class AnimateDialog {
     try {
       const v = await this.video();
       if (v) {
-        this.hooks.putOnSlide(v);
+        this.hooks.putOnSlide({ ...v, still: v.still ?? noFrame() });
         this.close();
         this.hooks.flash('The clip is on the slide. It plays automatically in the slide show, and in PowerPoint once saved as .pptx.');
         return;
@@ -866,7 +871,7 @@ export class AnimateDialog {
       const gif = await encodeGif(f.n, async (i) => { if (i % 8 === 0) await tick(); return f.at(i); }, gifDelayMs(this.timing.fps));
       const first = f.at(0).canvas;
       const still = await new Promise<Blob | null>((r) => first.toBlob(r, 'image/png'));
-      this.hooks.putOnSlide({ gif, still: new Uint8Array(await still!.arrayBuffer()), w: f.w, h: f.h });
+      this.hooks.putOnSlide({ gif, still: still ? new Uint8Array(await still.arrayBuffer()) : noFrame(), w: f.w, h: f.h });
       this.close();
       this.hooks.flash('This computer can\'t make videos, so the clip is on the slide as an animated GIF. It plays in PowerPoint and in the slide show.');
     } catch (e) {

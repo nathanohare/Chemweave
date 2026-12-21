@@ -74,7 +74,7 @@ class Bytes {
 export interface EmfBox { x1: number; y1: number; x2: number; y2: number }
 
 /** A picture's pixels: red, green, blue and alpha (not premultiplied), top row first. */
-export interface EmfPixels { w: number; h: number; rgba: Uint8Array | Uint8ClampedArray }
+export interface EmfPixels { w: number; h: number; rgba: Uint8Array | Uint8ClampedArray; /** Made smaller than the picture's own pixels (imagePixels). */ reduced?: boolean }
 
 /**
  * Turn recorded drawing items into an EMF file. `box` is the picture area in points. Pictures

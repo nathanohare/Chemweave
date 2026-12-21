@@ -905,7 +905,10 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       }
       case 93: case 94: { // CreateMonoBrush, CreateDIBPatternBrushPt: the pattern's average colour
         const inside = u32(o + 16) + u32(o + 20) <= size && u32(o + 24) + u32(o + 28) <= size;
-        const dib = inside ? decodeDib(bytes.subarray(o + u32(o + 16), o + u32(o + 16) + u32(o + 20)), bytes.subarray(o + u32(o + 24), o + u32(o + 24) + u32(o + 28))) : null;
+        const bmi = inside ? bytes.subarray(o + u32(o + 16), o + u32(o + 16) + u32(o + 20)) : null, bits = inside ? bytes.subarray(o + u32(o + 24), o + u32(o + 24) + u32(o + 28)) : null;
+        // (a pattern's pixels count toward the most a picture decodes, as its bitmaps' do)
+        const n = bmi && bits ? dibPixels(bmi, bits) : null;
+        const dib = bmi && bits && n !== null && (pixels += n) <= 50e6 ? decodeDib(bmi, bits) : null;
         let color = '#808080';
         if (dib?.kind === 'rgba') {
           const sum = [0, 0, 0];

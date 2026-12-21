@@ -223,6 +223,23 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     // (one taken in this way across an equivalency sign is a redrawing, each its own, as `side` makes them)
     if (g.some((a) => g.some((b) => a !== b && linked(a, b)))) s.r = g.map((it) => [it]);
   }
+  // (a product drawn again past an equivalency sign, P = P′, that the scheme reader left out: a sign
+  // joins it to the product, so it follows it as `side` makes them)
+  for (const s of steps) {
+    const r = doc.arrows.get(s.arrow);
+    if (!r || s.p.some((g) => g.length !== 1)) continue;
+    const g = s.p.flat();
+    // (g grows as it is walked, so P = P′ = P″ is followed to its end)
+    for (const x of g) for (const it of drawn) {
+      if (claimed.has(it.ref) || g.includes(it) || !wanted(it) || !linked(x, it)) continue;
+      g.push(it);
+      claimed.add(it.ref);
+    }
+    if (g.length === s.p.length) continue;
+    const f = arrowFrame(r);
+    g.sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * f.u.x + (p.y - q.y) * f.u.y; });
+    s.p = g.map((it) => [it]);
+  }
 
   const groups: Item[][] = [];
   const arrows: (number | null)[] = [];

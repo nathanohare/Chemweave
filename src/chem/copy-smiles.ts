@@ -2,6 +2,50 @@
 // answers, refuses (a structure too deep for it rejects the call with its reason) or is asked
 // again for the loose form.
 
+import type { Doc } from '../model';
+
+/**
+ * Structures gathered so that ones with atoms in the same and or or stereo group (&1 on two
+ * separate structures) are together: each set is written as one SMILES, whose &1 covers both.
+ * Written one by one, each would have an &1 of its own, two mixtures rather than one.
+ */
+export function withSharedStereo(doc: Doc, structures: readonly Set<number>[]): Set<number>[][] {
+  const sets: Set<number>[][] = [];
+  const at = new Map<string, number>();
+  for (const s of structures) {
+    const keys = new Set<string>();
+    for (const id of s) { const e = doc.atoms.get(id)?.enhStereo; if (e && e.type !== 'abs') keys.add(`${e.type}${e.group ?? 1}`); }
+    const met = [...new Set([...keys].map((k) => at.get(k)).filter((i): i is number => i !== undefined))].sort((a, b) => a - b);
+    const to = met[0] ?? sets.push([]) - 1;
+    for (const i of met.slice(1)) { sets[to].push(...sets[i]); sets[i] = []; for (const [k, v] of at) if (v === i) at.set(k, to); }
+    sets[to].push(s);
+    for (const k of keys) at.set(k, to);
+  }
+  return sets.filter((x) => x.length);
+}
+
+/**
+ * The SMILES of each structure, those sharing a stereo group as one SMILES, and how many structures
+ * they hold. `exportOf` gives a structure's molfile (null for one that can't be written) and is
+ * asked before anything is waited for, while `doc` still holds the drawing; `toSmiles` reads it.
+ * Where a set can't be written whole, its structures are written one by one, so one bad structure
+ * doesn't leave out the others.
+ */
+export async function structuresSmiles(doc: Doc, structures: readonly Set<number>[], exportOf: (atoms: Set<number>) => string | null, toSmiles: (molblock: string) => Promise<string | null>): Promise<{ smiles: string[]; count: number }> {
+  const sets = withSharedStereo(doc, structures).map((set) => ({
+    whole: set.length > 1 ? exportOf(new Set(set.flatMap((s) => [...s]))) : null,
+    each: set.map(exportOf),
+  }));
+  const read = async (molblock: string | null): Promise<string | null> => (molblock ? toSmiles(molblock).catch(() => null) : null);
+  const got = await Promise.all(sets.map(async ({ whole, each }) => {
+    const all = await read(whole);
+    if (all) return { smiles: [all], count: each.length };
+    const alone = (await Promise.all(each.map(read))).filter((s): s is string => !!s);
+    return { smiles: alone, count: alone.length };
+  }));
+  return { smiles: got.flatMap((g) => g.smiles), count: got.reduce((n, g) => n + g.count, 0) };
+}
+
 export interface CopySmilesSteps {
   /** The engine's SMILES for a molfile (`loose` keeps what can't be read strictly); null when it can't be read. */
   toSmiles(molblock: string, loose?: boolean): Promise<string | null>;
