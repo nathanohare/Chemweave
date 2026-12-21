@@ -105,7 +105,6 @@ import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text-molfile';
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
-import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
@@ -141,7 +140,7 @@ import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWe
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
-import { NOTE_BULLET, bulletEdits, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
+import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
@@ -7314,14 +7313,24 @@ function slideViewOf(d: Deck): SlideView {
 }
 
 
-/** Drag a guide (or a copy of it): its place shown by the pointer; let go off the slide to take it away. One undo step. */
+/**
+ * Drag a guide (or a copy of it): its place shown by the pointer; let go off the slide to take it away. One undo step.
+ * A press let go where it was moves nothing, and neither that nor a new guide let go off the slide is a step.
+ */
 function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: number }, e: PointerEvent, label: string, before = slideViewOf(d)): void {
   finishTyping();
   guideDrag = { which, view };
   const el = renderer.overlay;
   el.style.cursor = which.axis === 'x' ? 'col-resize' : 'row-resize';
   const hostBox = host.getBoundingClientRect();
+  // (it follows the pointer once that has gone a few pixels, a finger a little more)
+  const slack = e.pointerType === 'mouse' ? 3 : 8;
+  let dragged = false;
   const move = (ev: PointerEvent) => {
+    // (another finger put down meanwhile is not the one dragging)
+    if (ev.pointerId !== e.pointerId) return;
+    if (!dragged && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < slack) return;
+    dragged = true;
     const p = { x: (ev.clientX - hostBox.left - renderer.view.ox) / renderer.view.scale, y: (ev.clientY - hostBox.top - renderer.view.oy) / renderer.view.scale };
     let v = which.axis === 'x' ? p.x : p.y;
     // to a sixteenth of an inch (or a millimetre), Alt: anywhere
@@ -7333,7 +7342,8 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
     editor.requestScene();
   };
   // the system took the pointer (a gesture of its own): the guide stays where it was, nothing is kept
-  const cancel = () => {
+  const cancel = (ev: PointerEvent) => {
+    if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', move, true);
     removeEventListener('pointerup', up, true);
     removeEventListener('pointercancel', cancel, true);
@@ -7343,7 +7353,8 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
     renderer.repaintAll();
     editor.requestScene();
   };
-  const up = () => {
+  const up = (ev: PointerEvent) => {
+    if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', move, true);
     removeEventListener('pointerup', up, true);
     removeEventListener('pointercancel', cancel, true);
@@ -7352,6 +7363,8 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
     guideDrag = null;
     const v = view.guides[which.axis][which.i];
     const off = v < 0 || v > (which.axis === 'x' ? d.size.w : d.size.h);
+    // (nothing dragged, or a guide or copy that was not there before let go off the slide: all stays as it was)
+    if (!dragged || (off && which.i >= before.guides[which.axis].length)) { renderer.repaintAll(); editor.requestScene(); return; }
     if (off) view.guides[which.axis].splice(which.i, 1);
     d.settings.view = before;
     d.setSettings({ ...d.settings, view }, off ? 'Remove Guide' : label);
@@ -7361,7 +7374,6 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
   addEventListener('pointermove', move, true);
   addEventListener('pointerup', up, true);
   addEventListener('pointercancel', cancel, true);
-  move(e);
 }
 
 // on the slide, a guide is picked up where nothing else is: a drag moves it, Ctrl+drag copies it
@@ -7921,11 +7933,9 @@ notesBox.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !mod && !e.altKey) {
     e.preventDefault();
     const start = notesBox.selectionStart, end = notesBox.selectionEnd, text = notesBox.value;
-    const lineAt = lineStart(text, start);
-    const lineEnd = text.indexOf('\n', start) < 0 ? text.length : text.indexOf('\n', start);
-    if (e.shiftKey || start !== end || !text.startsWith(NOTE_BULLET, lineAt)) notesBox.setRangeText('\n', start, end, 'end');
-    else if (text.slice(lineAt, lineEnd) === NOTE_BULLET) notesBox.setRangeText('', lineAt, lineEnd, 'end');
-    else notesBox.setRangeText(`\n${NOTE_BULLET}`, start, start, 'end');
+    const on = e.shiftKey || start !== end ? null : enterOnBullet(text, start);
+    if (on) { notesBox.setRangeText(on.insert, on.at, on.end, 'end'); notesBox.setSelectionRange(on.caret, on.caret); }
+    else notesBox.setRangeText('\n', start, end, 'end');
     notesTyped();
   }
 });
