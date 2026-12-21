@@ -50,7 +50,7 @@ import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } fr
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
-import { atomsBox, type Align, units, moveUnit, joinLoose } from './editor/arrange';
+import { atomsBox, type Align, units, moveUnit, joinLoose, withFrameContents } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
@@ -97,6 +97,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
+import { flipChangedMolecule, flipMadeOtherMolecule, flipMolfile, flipStructureAtoms } from './chem/flip-mirror';
 import { drawnOutMolfile, savedMolfile, smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
@@ -106,7 +107,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -361,7 +362,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -5255,7 +5256,11 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const any = editor.sel.atoms.size > 0 || chosen.length > 0 || !!lone;
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
   const atoms = [...(lone ?? (any ? editor.sel.atoms : drawnAtomIds(doc)))];
-  const caps = new Set<Caption>(any ? [...chosen, ...groupedIons(doc, atoms, editor.measure())] : [...chemicalCaptions(doc, editor.measure()).keys()].map((id) => doc.captions.get(id)!));
+  // (nothing picked, Export Molfile: the whole drawing's rule, drawingSpecies: an ion grouped with a
+  // structure, text set to Chemical, or ions that balance its charge, the charge of the structures
+  // written, a hidden figure's left out; a picked text box always counts)
+  if (!any) return { atoms, species: drawingSpecies(doc, editor.measure(), undefined, atoms) };
+  const caps = new Set<Caption>([...chosen, ...groupedIons(doc, atoms, editor.measure())]);
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
 
@@ -7973,18 +7978,62 @@ async function matchFocalPoints(): Promise<void> {
   flash(n ? `${n} structure${n > 1 ? 's' : ''} now share${n > 1 ? '' : 's'} its focal point${missed ? `; ${missed} ${missed > 1 ? 'don\'t' : 'doesn\'t'} have that part` : ''}.` : 'None of the other structures has the part the focal point is on.', 5000);
 }
 
-/** After a flip: nothing selected, or a plain flip that made the mirror image of a structure with wedges. */
-function flipped(r: boolean | 'stereo'): void {
+/**
+ * Flip the selection. A plain flip (not keeping configuration) says it made the mirror image only
+ * when the structures it turned over are another molecule, the chemistry engine reading them before
+ * and after (flip-mirror.ts): a meso structure flipped is the same molecule. Flip, Preserve
+ * Stereochemistry turns a Haworth ring round, its bold edge kept (haworth.ts); should the engine
+ * read the turned structures as another molecule, that flip is undone and done again as for any
+ * ring (its bold edge turned hashed), still one undo step.
+ */
+function flipSelection(axis: 'h' | 'v', keep: boolean): void {
+  // (read before only where it may be wanted: a plain flip, or a kept one with a bold bond, which a Haworth ring has)
+  // (with what a selected auto-fit frame holds, which the flip turns over with it)
+  const all = withFrameContents(doc, editor.sel);
+  const read = chem.ready && (!keep || [...doc.bonds.values()].some((b) => b.display === 'bold' && (all.bonds.has(b.id) || all.atoms.has(b.a1))));
+  const ids = read ? flipStructureAtoms(doc, all.atoms, all.bonds) : [];
+  const before = ids.length ? flipMolfile(doc, ids) : '';
+  const sel = { atoms: new Set(editor.sel.atoms), bonds: new Set(editor.sel.bonds), captions: new Set(editor.sel.captions), arrows: new Set(editor.sel.arrows), shapes: new Set(editor.sel.shapes) };
+  const r = editor.flip(axis, keep);
+  const after = () => flipMolfile(doc, ids.filter((id) => doc.atoms.has(id)));
+  const smiles = (mb: string) => chem.molToSmiles(mb);
+  if (keep) {
+    if (r && editor.lastFlipHaworths && before) {
+      // (redone only while the flip is still the last change, as the note's Undo button)
+      const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
+      void flipChangedMolecule(before, after(), smiles).then((changed) => {
+        if (!changed || doc.contentsKey !== key || doc.topStep !== step || deckNow()?.historyLength !== history) return;
+        // (only while the drawing is in front: Undo goes to a spreadsheet's, a document's or an SI project's own history)
+        if (siActive() || sheetActive() || docActive()) return;
+        undo();
+        // (not undone, a drag under way: not flipped again either)
+        if (doc.topStep === step && deckNow()?.historyLength === history) return;
+        editor.sel = sel;
+        editor.flip(axis, true, false);
+        flash('Flipped as an ordinary ring, its bold edge turned hashed, so each stereocenter keeps its configuration.', 6000);
+      });
+    }
+    flipped(r);
+    return;
+  }
+  flipped(r, r === 'stereo' && before ? flipMadeOtherMolecule(before, after(), smiles) : undefined);
+}
+
+/** After a flip: nothing selected, or a plain flip that made the mirror image of a structure with wedges (`other`: whether the engine reads another molecule). */
+function flipped(r: boolean | 'stereo', other?: Promise<boolean>): void {
   if (!r) flash(WHY.flip);
   else if (r === 'stereo') {
     // the button undoes the flip only while it is still the last change (review F322)
     // (the flip's own undo step still the newest; changes joining it later don't count)
     const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
     const still = () => doc.contentsKey === key && doc.topStep === step && deckNow()?.historyLength === history;
-    flash('Flipped: the stereocenters are now inverted (the enantiomer). To keep the configuration, undo and use Flip, Preserve Stereochemistry.', 7000, {
+    const say = () => flash('Flipped: the stereocenters are now inverted (the enantiomer). To keep the configuration, undo and use Flip, Preserve Stereochemistry.', 7000, {
       label: 'Undo',
       run: () => { if (still()) undo(); else flash('Not undone: something else has changed since the flip. Use Undo until the flip is taken back.', 6000); },
     });
+    // (a meso structure flipped is the same molecule: nothing to say)
+    if (other) void other.then((yes) => { if (yes && still()) say(); });
+    else say();
   }
 }
 
@@ -11553,7 +11602,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'copy-mol': () => {
     const d = activeStructureDoc();
     if (!d) { flash('Select a cell with a structure in it.'); return; }
-    const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: allSpecies(d) });
+    const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: drawingSpecies(d) });
     return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
   },
   'copy-cdxml': () => {
@@ -13451,7 +13500,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first (it gets a blue frame), then Copy as SMILES.'); return; }
     if (!chem.ready) { flash(engineDownText('')); return; }
-    const { molblock, repeatLeft } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
+    const { molblock, repeatLeft } = smilesMolfile(d, d.atoms.keys(), drawingSpecies(d));
     if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
     // (the same tab and the same structure picked after every wait: not another one's SMILES)
     const tab = ws.active, picked = docMode?.pickedObject();
@@ -13475,7 +13524,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'copy-mol': () => {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first, then Copy as Molfile Text.'); return; }
-    const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: allSpecies(d) });
+    const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: drawingSpecies(d) });
     return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
   },
   'copy-cdxml': () => {
@@ -14415,10 +14464,10 @@ const COMMANDS: Record<string, () => unknown> = {
   'arrange-row': () => editor.arrangeGrid({ kind: 'row', gap: gridGap() }) || flash(WHY.row),
   'arrange-column': () => editor.arrangeGrid({ kind: 'column', gap: gridGap() }) || flash(WHY.column),
   'arrange-grid': () => void arrangeInGrid(),
-  'flip-h': () => flipped(editor.flip('h')),
-  'flip-v': () => flipped(editor.flip('v')),
-  'flip-h-keep': () => flipped(editor.flip('h', true)),
-  'flip-v-keep': () => flipped(editor.flip('v', true)),
+  'flip-h': () => flipSelection('h', false),
+  'flip-v': () => flipSelection('v', false),
+  'flip-h-keep': () => flipSelection('h', true),
+  'flip-v-keep': () => flipSelection('v', true),
   'rotate-cw': () => editor.rotateBy(90) || flash(WHY.rotate),
   'rotate-ccw': () => editor.rotateBy(-90) || flash(WHY.rotate),
   'rotate-180': () => editor.rotateBy(180) || flash(WHY.rotate),
@@ -22267,7 +22316,7 @@ requestAnimationFrame(() => {
 });
 
 // Hooks for the automated speed tests.
-(window as any).__app = { liveHost, splitDrop: (dragged: Tab, side: SplitSide) => splitDrop(dragged, side), openMemorySi, whyCannotRun, assistant: { items: assistantItems, apply: applyAssistantAction, markStep: markAssistantStep }, doc, editor, renderer, settingsWindow, toolboxes, chem, live, command, setRibbonLook, setPageLook, getPageLook: () => ({ ...pageLook }), addMolfile, keeper, cdxml: (name: string) => writeCdxml(doc, { name, textMeasure: measureText }), openText, picture: (dpi = 150) => { const p = recordPicture(doc, 0); if (!p) return null; const c = pictureCanvas(doc, p, dpi); return { url: c.canvas.toDataURL('image/png'), box: p.box, dpi: c.dpi }; }, stressTest, pasteChemistry, smiles: async (loose = false) => chem.molToSmiles(toMolfile(doc, doc.atoms.keys(), '', { species: allSpecies(doc, editor.measure()) }).molblock, loose), placePicture, sample: sampleMolecule, ws, slideList, get presenter() { return shows?.presenter; }, Doc, keymap, names, get sheetMode() { return sheetMode; }, get siMode() { return siMode; }, sheetChem, get docMode() { return docMode; }, loadModes: () => Promise.all([loadSheetMode(), loadDocMode()]), docxBytes: async () => (await import('./io/docx-write')).writeDocx(docMode.file!.t, docFiles),
+(window as any).__app = { liveHost, splitDrop: (dragged: Tab, side: SplitSide) => splitDrop(dragged, side), openMemorySi, whyCannotRun, assistant: { items: assistantItems, apply: applyAssistantAction, markStep: markAssistantStep }, doc, editor, renderer, settingsWindow, toolboxes, chem, live, command, setRibbonLook, setPageLook, getPageLook: () => ({ ...pageLook }), addMolfile, keeper, cdxml: (name: string) => writeCdxml(doc, { name, textMeasure: measureText }), openText, picture: (dpi = 150) => { const p = recordPicture(doc, 0); if (!p) return null; const c = pictureCanvas(doc, p, dpi); return { url: c.canvas.toDataURL('image/png'), box: p.box, dpi: c.dpi }; }, stressTest, pasteChemistry, smiles: async (loose = false) => chem.molToSmiles(toMolfile(doc, doc.atoms.keys(), '', { species: drawingSpecies(doc, editor.measure()) }).molblock, loose), placePicture, sample: sampleMolecule, ws, slideList, get presenter() { return shows?.presenter; }, Doc, keymap, names, get sheetMode() { return sheetMode; }, get siMode() { return siMode; }, sheetChem, get docMode() { return docMode; }, loadModes: () => Promise.all([loadSheetMode(), loadDocMode()]), docxBytes: async () => (await import('./io/docx-write')).writeDocx(docMode.file!.t, docFiles),
   // (the deck as File > Save writes it, every part of it: audit G2-23)
   pptxBytes: async () => { if (!deckNow()) throw new Error('no deck showing'); return (await ws.encode(ws.active, 'x.pptx')).data as Uint8Array; } };
 
