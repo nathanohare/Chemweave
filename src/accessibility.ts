@@ -14,7 +14,7 @@ import { headingsOf } from './document/navigation';
 import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
 import { stackItems } from './editor/stacking';
-import { CSS_NAMED as NAMED } from './css-colors';
+import { colorChannels } from './render/css-color';
 
 // ---------------------------------------------------------------- alt text
 
@@ -64,33 +64,21 @@ export function neededContrast(size: number, bold: boolean): number {
   return size >= 18 || (bold && size >= 14) ? 3 : 4.5;
 }
 
-/** A number as CSS writes one ("12", "-0.5", ".5", "1e2"), with a % after it or not. */
-const CSS_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/;
-
 /**
- * A color as "#rrggbb" for the contrast check: "#rgb", "#rrggbb", an opaque "#rrggbbaa", rgb() or
- * rgba() with numbers or percentages (past 0 to 255, or 0% to 100%, taken at the end, as CSS
- * does), or one of CSS's color names. null for one that can't be read here (or that lets what is
- * behind it show through), which the check leaves out rather than guess.
+ * A color as "#rrggbb" for the contrast check: "#rgb", "#rrggbb", an opaque "#rgba" or
+ * "#rrggbbaa", rgb() or hsl() as CSS writes them, or one of CSS's color names (render/css-color.ts
+ * colorChannels, the grammar File > Check Figure for Journal reads colors with; past 0 to 255, or
+ * 0% to 100%, taken at the end, as CSS does). null for one that can't be read there (or that lets
+ * what is behind it show through), which the check leaves out rather than guess.
  */
 export function hexOf(c: string | undefined): string | null {
   if (!c) return null;
   const s = c.trim().toLowerCase();
   if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/.test(s)) return s;
-  const h = NAMED.get(s);
-  if (h) return h;
-  if (/^#[0-9a-f]{8}$/.test(s)) return s.endsWith('ff') ? s.slice(0, 7) : null;
-  const m = /^rgba?\(([^)]*)\)$/.exec(s);
-  if (!m) return null;
-  const v = m[1].split(/[\s,/]+/).filter(Boolean);
-  if (v.length < 3 || v.length > 4 || !v.every((x) => CSS_NUMBER.test(x))) return null;
-  const num = (x: string, full: number) => (x.endsWith('%') ? (Number(x.slice(0, -1)) / 100) * full : Number(x));
-  const a = v[3] === undefined ? 1 : num(v[3], 1);
-  // (NaN, or anything short of 1, isn't opaque)
-  if (!(a >= 1)) return null;
-  const rgb = v.slice(0, 3).map((x) => num(x, 255));
-  if (!rgb.every(Number.isFinite)) return null;
-  return '#' + rgb.map((x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, '0')).join('');
+  const ch = colorChannels(s);
+  // (anything short of opaque isn't)
+  if (!ch || !(ch[3] >= 1)) return null;
+  return '#' + ch.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('');
 }
 
 /** "#rrggbb" for a color seen `t` of the way through to the one behind it (0: only the color, 1: only what is behind). */

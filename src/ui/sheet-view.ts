@@ -18,7 +18,7 @@ import { RichInput } from './rich-input';
 
 /** Keys that format the selected text while typing in a cell. */
 const TYPING_KEYS: Record<string, ToggleLook> = { b: 'bold', i: 'italic', u: 'underline', 2: 'bold', 3: 'italic', 4: 'underline', 5: 'strike' };
-import { DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
+import { clearOfChartsOn, DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
 import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
 import { drawChart, hitPart, ChartHits, Box } from '../render/chart-draw';
@@ -50,6 +50,9 @@ const SPLIT_BAR = 5;
 /** Calibri, as Excel uses, with stand-ins that have the same widths elsewhere. */
 export const CELL_FONT = "Calibri, Carlito, 'Segoe UI', Arial, sans-serif";
 export const CELL_SIZE = 11;
+
+/** The most cells one copy takes, and one paste repeated over a larger selection fills (the sheet's and the Chart Pane's). */
+export const MAX_BLOCK_CELLS = 2e6;
 const PAD = STRUCTURE_PAD;
 
 export interface Cursor { r: number; c: number }
@@ -923,7 +926,10 @@ export class SheetView {
   }
 
   /** A new chart moved down below any chart it would cover. */
-  clearOfCharts(c: Chart, sheet = this.sheet!): Chart {
+  clearOfCharts(c: Chart, sheet = this.sheet!, widths?: Map<number, number>): Chart {
+    // (another sheet than the one showing: by its own columns and rows, not this one's; with the
+    // column widths the command is about to set, by those)
+    if (sheet !== this.sheet || widths?.size) return clearOfChartsOn(c, sheet, this.autoHeights(sheet), widths);
     let cur = c;
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (let k = 0; k < 50; k++) {
@@ -1404,10 +1410,7 @@ export class SheetView {
     const key = `${s.uid}|${this.wb!.edits}`;
     if (this.breakCache?.key === key) return this.breakCache;
     const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language));
-    const { rows, cols } = breakLines(p);
-    // breaks between two pages (not the edges of what prints), which Page Break Preview can drag
-    const innerRows = new Set(p.pages.filter((a) => p.pages.some((b) => b.rows[1] === a.rows[0] - 1 && b.cols[0] === a.cols[0])).map((a) => a.rows[0]));
-    const innerCols = new Set(p.pages.filter((a) => p.pages.some((b) => b.cols[1] === a.cols[0] - 1 && b.rows[0] === a.rows[0])).map((a) => a.cols[0]));
+    const { rows, cols, innerRows, innerCols } = breakLines(p);
     this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), pages: p.pages, innerRows, innerCols };
     return this.breakCache;
   }

@@ -43,7 +43,7 @@ const LAMBDA_ARG = 'lambda: a LAMBDA giving the answer for each value, such as L
 
 const HELP: Record<string, Entry> = {
   // ---------------------------------------------------------------- chemistry (no structure needed)
-  HAMMETT: ['Chemistry', 'A Hammett constant of the groups on the benzene ring a structure\'s reference position sits on (Hansch, Leo and Taft, Chem. Rev. 1991): HAMMETT(B2,"sigma","wavy") gives σ of an aryl group drawn with a wavy bond on its ring carbon, each group counted meta or para from it. Several groups add up (Σσ).', 'structure: a cell holding a drawn structure or SMILES', 'quantity: "sigma" (σm for meta, σp for para), "sm", "sp", "F", "R" or "group"', 'reference: the attachment point counted from, "wavy", "star" or a diamond\'s number ("1"); or SMILES of a core shared by every row, with * at the position that changes and :1 on the reference position', '[ortho]: "ortho=sp" to give ortho groups σp (left out: #N/A, as Hammett σ has no ortho values)'],
+  HAMMETT: ['Chemistry', 'A Hammett constant of the groups on the benzene ring a structure\'s reference position sits on (Hansch, Leo and Taft, Chem. Rev. 1991): HAMMETT(B2,"sigma","wavy") gives σ of an aryl group drawn with a wavy bond on its ring carbon, each group counted meta or para from it. Several groups add up (Σσ).', 'structure: a cell holding a drawn structure or SMILES', 'quantity: "sigma" (σm for meta, σp for para), "sm", "sp", "sp+" (σp⁺), "sp-" (σp⁻), "F", "R" or "group"', 'reference: the attachment point counted from, "wavy", "star" or a diamond\'s number ("1"); or SMILES of a core shared by every row, with * at the position that changes and :1 on the reference position', '[ortho]: "ortho=sp" to give ortho groups σp (left out: #N/A, as Hammett σ has no ortho values)'],
   SIGMA: ['Chemistry', 'The Hammett substituent constant σ of a group, for Hammett plots: SIGMA("NO2") is 0.78.', 'group: the substituent, such as "NO2", "Cl", "OMe", "NMe2" or "CO2Me"', '[position]: "para" (left out), "meta", or "para-" for σp⁻'],
   // ---------------------------------------------------------------- maths
   SUM: [M, 'Adds up numbers.', NUMS],
@@ -71,7 +71,7 @@ const HELP: Record<string, Entry> = {
   PMT: [F, 'The payment each period of a loan (or saving) at a fixed rate.', 'rate: the interest rate per period (5% a year paid monthly is 5%/12)', 'nper: the number of payments', 'pv: what the loan is worth now', '[fv]: what is left after the last payment; 0 when left out', '[type]: 1 for payments at the start of each period; 0 (left out) at the end'],
   NPV: [F, 'What payments at the end of each coming period are worth today, at a discount rate.', 'rate: the discount rate per period', 'value…: the payments (negative for money paid out), one each period'],
   PI: [M, 'π to 15 figures.'],
-  SUBTOTAL: [M, 'An average, count, sum… of a block (as a table\'s totals row uses it).', 'function_num: 1 average, 2 count, 3 count filled, 4 max, 5 min, 6 product, 7 stdev, 9 sum, 10 var (101… the same)', 'ref…: the cells'],
+  SUBTOTAL: [M, 'An average, count, sum… of a block (as a table\'s totals row uses it).', 'function_num: 1 average, 2 count, 3 count filled, 4 max, 5 min, 6 product, 7 stdev, 8 stdevp, 9 sum, 10 var, 11 varp (101… the same)', 'ref…: the cells'],
   // ---------------------------------------------------------------- statistics
   AVERAGE: [S, 'The mean of numbers.', NUMS],
   AVERAGEIF: [S, 'The mean of the cells that meet a condition.', 'range: the cells to test', 'criteria: the condition', '[average_range]: the cells to average'],

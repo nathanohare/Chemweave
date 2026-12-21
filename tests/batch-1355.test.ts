@@ -565,7 +565,7 @@ describe('Save Workspace As: a copy of a sheet tab opened from a CSV file', () =
     expect(copy('sheet', 'Data.csv', false, 1, true)).toBe('xlsx');
     const ws = readFileSync('src/workspace.ts', 'utf8');
     const i = ws.indexOf('private async saveWorkspaceFiles(');
-    expect(ws.slice(i, ws.indexOf('\n  }\n', i))).toContain('copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && valuesFileLoses(t.book.sheet, extensionOf(t.name)))');
+    expect(ws.slice(i, ws.indexOf('\n  }\n', i))).toContain('copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)))');
   });
 });
 

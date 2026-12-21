@@ -1,0 +1,14 @@
+Fixed: Document: a Word file whose section starts its page numbers at a huge number opens as before; page, footnote and endnote numbers past what Roman numerals, letters or symbols can show are written in digits, and one that is not a number at all gets no mark.
+Fixed: SI Project: a heading count past 3,999 in Roman numerals is written in digits, and one that is not a number is left blank, instead of stopping Chemweave.
+Fixed: Files: a CML atom with a very long element name, or a ChemDraw file with a very long font name, opens quickly: the label and the font name are cut to a sensible length.
+Fixed: Files: opening a CML or Marvin file with a very long atom label, alias, group name, R-group number or atom list is quick too: the label is cut to the same length.
+Fixed: Files: a CML or Marvin file nested thousands of levels deep is refused at once instead of taking seconds or never finishing.
+Fixed: Document: typing or pasting an equation with thousands of braces, brackets, scripts or accents inside one another, or thousands of scripts one after another (in one group or spread over groups inside one another), no longer stops it from showing or saving; the deepest levels show as their plain text.
+Fixed: SI Project: importing a Word file whose styles are based on one another in a chain thousands long no longer fails.
+Changed: Command line and `chemweave mcp`: a Word, PowerPoint, CML or Marvin file nested more than 2,000 levels deep is refused at once, saying so, instead of opening slowly; `--max-nesting` sets another limit, up to the app's 5,000. A ChemDraw file is read to 1,000 levels, as in the app, and the refusal says the limit.
+Fixed: SI Project and Knowledge Base: IR, ee, HRMS and citation text, reagent lists, manuscript table cells and vapor pressures with long runs of spaces are read at once instead of taking seconds or minutes.
+Fixed: SI Project and Knowledge Base: optical rotations, Rf values, elemental analyses and dr values with long runs of spaces, citation numbers and vapor pressures after long runs of digits, and reaction SMILES with many bars after them are read at once instead of taking seconds.
+Fixed: Canvas and Copy and paste: step lists under a reaction arrow, stereo descriptors, and pasted text and tables with long runs of spaces or line breaks are read at once instead of taking seconds.
+Fixed: Files: every damaged ChemDraw file nested too deeply is now refused at once, instead of some taking many seconds to be refused.
+Fixed: Spreadsheet: opening an Excel file whose defined names each use other names many times over is quick: Excel's saved values are kept without reading every reference the names stand for.
+Under the hood: checks that no file gains an end-anchored trim pattern, or a list spread into push in the readers and writers (both run by the precheck), and a test that the mzML and mzXML readers unpack every array of a file out of one budget.

@@ -262,10 +262,23 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
 }
 
 /** Where automatic and manual page breaks fall in the used part of a sheet, for drawing on the grid. */
-export function breakLines(p: Pagination): { rows: Set<number>; cols: Set<number> } {
+export function breakLines(p: Pagination): { rows: Set<number>; cols: Set<number>; innerRows: Set<number>; innerCols: Set<number> } {
   const rows = new Set<number>(), cols = new Set<number>();
-  for (const pg of p.pages) { rows.add(pg.rows[0]); rows.add(pg.rows[1] + 1); cols.add(pg.cols[0]); cols.add(pg.cols[1] + 1); }
-  return { rows, cols };
+  const innerRows = new Set<number>(), innerCols = new Set<number>();
+  const bottoms = new Set<string>(), rights = new Set<string>();
+  for (const pg of p.pages) {
+    rows.add(pg.rows[0]); rows.add(pg.rows[1] + 1);
+    cols.add(pg.cols[0]); cols.add(pg.cols[1] + 1);
+    bottoms.add(`${pg.rows[1] + 1},${pg.cols[0]}`);
+    rights.add(`${pg.rows[0]},${pg.cols[1] + 1}`);
+  }
+  // A page can come before or after its neighbor in the print order.
+  for (const pg of p.pages) {
+    const corner = `${pg.rows[0]},${pg.cols[0]}`;
+    if (bottoms.has(corner)) innerRows.add(pg.rows[0]);
+    if (rights.has(corner)) innerCols.add(pg.cols[0]);
+  }
+  return { rows, cols, innerRows, innerCols };
 }
 
 // ---------------------------------------------------------------- headers and footers

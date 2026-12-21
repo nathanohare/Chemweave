@@ -156,10 +156,12 @@ describe('File ▸ Print of a sheet: pictures cut to a shape, copies, other shee
     expect(reads).toBe(1);
   });
 
-  it('leaves out a picture whose inset, made relative to the part kept, is past what a picture may have on one side', async () => {
-    // (60 picture widths inset on the left, half cut off on the right: 120 of the part kept, past 100)
+  it('prints a picture whose inset, made relative to the part kept, is past what a picture may have on one side, where it shows', async () => {
+    // (60 picture widths inset on the left, half cut off on the right: 120 of the part kept, past 100;
+    // the part kept is drawn where it shows in the box rather than left out)
     const cut = await cropSheetPictures([picture({ crop: { l: -60, t: -0.1, r: 0.5, b: 0 } })], async () => ({ w: W, h: W, rgba }));
-    expect(cut).toEqual({ sheet: null, objects: [], missed: 1 });
+    expect(cut.missed).toBe(0);
+    expect(cut.objects).toHaveLength(1);
   });
 
   it('prints a sheet\'s cut pictures only with that sheet', async () => {

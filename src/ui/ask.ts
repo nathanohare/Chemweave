@@ -18,6 +18,8 @@ export interface Field {
   placeholder?: string;
   /** Grow a textarea from three to eight rows as lines are entered. */
   growRows?: boolean;
+  /** A textarea that Enter sends while its text is one line (a line break at its end, as pasted, not counted); Shift+Enter starts a new line. */
+  enterSubmits?: boolean;
   /** A number box's range: what is typed outside it is brought back to the nearest end. */
   min?: number;
   max?: number;
@@ -135,6 +137,14 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
           const resize = () => { ta.rows = Math.max(3, Math.min(8, ta.value.split('\n').length)); };
           resize();
           ta.addEventListener('input', resize);
+        }
+        if (f.enterSubmits) {
+          ta.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !ta.value.trimEnd().includes('\n')) {
+              e.preventDefault();
+              ta.form?.requestSubmit();
+            }
+          });
         }
         if (f.placeholder) ta.placeholder = f.placeholder;
         input = ta;

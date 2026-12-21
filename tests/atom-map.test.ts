@@ -382,3 +382,181 @@ describe('mapping steps that split up, and big steps', () => {
     expect(n.unmatched).toBe(0);
   }), 30000);
 });
+
+describe('Map Atoms with a structure redrawn across an equivalency sign', () => {
+  // Ethanol (CH3CH2OH) drawn twice with an equivalency sign between, then oxidized to ethanal
+  // (CH3CHO), the textbook primary-alcohol oxidation (Clayden, Organic Chemistry, 2nd ed., ch. 23):
+  // three heavy atoms on each side, so three map numbers.
+  it('gives the redrawn copy the numbers of the one it redraws, not new ones', arial(() => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const left: number[] = [], right: number[] = [], prod: number[] = [];
+    doc.edit('Draw', () => {
+      const chain = (x0: number, dir: number, out: number[], double = false) => {
+        [6, 6, 8].forEach((z, i) => out.push(doc.addAtom(x0 + dir * i * L * 0.87, i % 2 ? -L / 2 : 0, z).id));
+        doc.addBond(out[0], out[1]); doc.addBond(out[1], out[2], double ? 2 : 1);
+      };
+      chain(0, 1, left);
+      doc.addShape({ kind: 'line', x1: 36, y1: -6, x2: 46, y2: -6 } as never);
+      doc.addShape({ kind: 'line', x1: 36, y1: -2, x2: 46, y2: -2 } as never);
+      chain(82, -1, right);
+      doc.addArrow({ tail: { x: 95, y: -5 }, head: { x: 160, y: -5 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as never);
+      chain(175, 1, prod, true);
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(m.steps).toBe(1);
+    expect(Math.max(...m.numbers.values())).toBe(3);
+    // the copy before the sign has the same three numbers as the one at the arrow
+    expect(new Set(left.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3]));
+    expect(new Set(right.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3]));
+    // nothing of the redrawn copy counts as a bond broken
+    expect(m.broken.filter((b) => left.includes(doc.bonds.get(b)!.a1) || left.includes(doc.bonds.get(b)!.a2))).toEqual([]);
+  }));
+
+  /** Atoms in a zigzag row from x0 (`dir` 1 to the right, -1 to the left), bonded in turn with the bond orders given. */
+  const chainOf = (doc: Doc, x0: number, dir: number, zs: number[], orders: number[] = []) => {
+    const L = doc.style.bondLength;
+    const ids = zs.map((z, i) => doc.addAtom(x0 + dir * i * L * 0.87, i % 2 ? -L / 2 : 0, z).id);
+    for (let i = 1; i < ids.length; i++) doc.addBond(ids[i - 1], ids[i], orders[i - 1] ?? 1);
+    return ids;
+  };
+  const sign = (doc: Doc, x1: number, x2: number) => {
+    doc.addShape({ kind: 'line', x1, y1: -6, x2, y2: -6 } as never);
+    doc.addShape({ kind: 'line', x1, y1: -2, x2, y2: -2 } as never);
+  };
+  const arrowAt = (doc: Doc, x1: number, x2: number) =>
+    doc.addArrow({ tail: { x: x1, y: -5 }, head: { x: x2, y: -5 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as never);
+
+  // Review of the fix above: with the usual space around the sign, the far copy was still taken as
+  // more starting material (the same ethanol to ethanal oxidation, Clayden ch. 23).
+  it('gives the copy its numbers with space around the sign too', arial(() => {
+    const doc = new Doc();
+    let left: number[] = [], right: number[] = [];
+    doc.edit('Draw', () => {
+      left = chainOf(doc, 0, 1, [6, 6, 8]);
+      sign(doc, 48, 58);
+      right = chainOf(doc, 106, -1, [6, 6, 8]);
+      arrowAt(doc, 119, 184);
+      chainOf(doc, 199, 1, [6, 6, 8], [1, 2]);
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(m.steps).toBe(1);
+    expect(Math.max(...m.numbers.values())).toBe(3);
+    expect(new Set(left.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3]));
+    expect(new Set(right.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3]));
+    expect(m.unmatched).toBe(0);
+  }));
+
+  // Review of the fix above: a second starting material beside a redrawn one was taken as a copy of
+  // it. Methylamine and ethanal give N-ethylidenemethylamine (CH3CH=NCH3) and water, the textbook
+  // imine formation (Clayden, Organic Chemistry, 2nd ed., ch. 11): every product atom comes from a
+  // starting material, the C and N of methylamine keep their own numbers.
+  it('keeps a second starting material beside a redrawn one as a starting material', arial(() => {
+    const doc = new Doc();
+    let amine: number[] = [], ald: number[] = [], copy: number[] = [], prod: number[] = [];
+    doc.edit('Draw', () => {
+      amine = chainOf(doc, 0, 1, [6, 7]);
+      doc.addCaption({ x: 22, y: 4, runs: [{ text: '+' }], justify: 'left' });
+      ald = chainOf(doc, 36, 1, [6, 6, 8], [1, 2]);
+      sign(doc, 72, 82);
+      copy = chainOf(doc, 118, -1, [6, 6, 8], [1, 2]);
+      arrowAt(doc, 131, 196);
+      prod = chainOf(doc, 211, 1, [6, 6, 7, 6], [1, 2, 1]);
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(m.steps).toBe(1);
+    expect(m.unmatched).toBe(0);
+    // methylamine's carbon and nitrogen have numbers of their own, which the product's N and N-methyl carry
+    const [c, n] = amine.map((id) => m.numbers.get(id));
+    expect(c).toBeDefined(); expect(n).toBeDefined();
+    expect(new Set([c, n]).size).toBe(2);
+    expect(m.numbers.get(prod[2])).toBe(n);
+    expect(m.numbers.get(prod[3])).toBe(c);
+    // and the ethanal drawn twice has one set of numbers, none of them methylamine's
+    expect(new Set(ald.map((id) => m.numbers.get(id)))).toEqual(new Set(copy.map((id) => m.numbers.get(id))));
+    for (const id of ald) expect([c, n]).not.toContain(m.numbers.get(id));
+  }));
+
+  // Review of the fix above: a pairing chosen by hand in Animate Reaction for the step across the
+  // sign was not used for the map. Acetone ((CH3)2C=O) drawn twice, then reduced to propan-2-ol,
+  // the textbook ketone reduction by sodium borohydride (Clayden, Organic Chemistry, 2nd ed., ch. 6);
+  // its two methyl groups are alike, so only the hand pairing says which is which.
+  it('pairs the redrawn copy as chosen by hand for the step across the sign', arial(() => {
+    for (const crossed of [false, true]) {
+      const doc = new Doc();
+      const L = doc.style.bondLength;
+      const acetone = (x: number, z = 8) => {
+        const c = doc.addAtom(x, 0, 6).id, o = doc.addAtom(x, -L, z).id;
+        const a = doc.addAtom(x - 0.87 * L, L / 2, 6).id, b = doc.addAtom(x + 0.87 * L, L / 2, 6).id;
+        doc.addBond(c, o, 2); doc.addBond(c, a); doc.addBond(c, b);
+        return { c, o, a, b };
+      };
+      let left!: ReturnType<typeof acetone>, copy!: ReturnType<typeof acetone>;
+      doc.edit('Draw', () => {
+        left = acetone(13);
+        sign(doc, 36, 46);
+        copy = acetone(70);
+        arrowAt(doc, 95, 160);
+        acetone(188);
+      });
+      const pairs: [number, number][] = [[left.c, copy.c], [left.a, crossed ? copy.b : copy.a]];
+      doc.edit('Pairing', () => doc.updateAtom(copy.c, { turnMorph: { pairs } }));
+      const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+      expect(m.numbers.get(left.a)).toBeDefined();
+      expect(m.numbers.get(left.a)).toBe(m.numbers.get(crossed ? copy.b : copy.a));
+      expect(m.numbers.get(left.b)).toBe(m.numbers.get(crossed ? copy.a : copy.b));
+    }
+  }));
+
+  // Outside review: with a sign on its side, every starting material is a step of its own, and the
+  // first of two equivalents (A + A = A′) was taken as one more redrawing, so half the product had no
+  // numbers. Two ethanal give 3-hydroxybutanal, the textbook aldol addition (Clayden, Organic
+  // Chemistry, 2nd ed., ch. 26): six heavy atoms, three from each ethanal.
+  it('keeps a second equivalent, joined by a + sign, as a starting material', arial(() => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let first: number[] = [], second: number[] = [], copy: number[] = [], prod: number[] = [];
+    doc.edit('Draw', () => {
+      first = chainOf(doc, 0, 1, [6, 6, 8], [1, 2]);
+      doc.addCaption({ x: 34, y: 4, runs: [{ text: '+' }], justify: 'left' });
+      second = chainOf(doc, 48, 1, [6, 6, 8], [1, 2]);
+      sign(doc, 84, 94);
+      copy = chainOf(doc, 130, -1, [6, 6, 8], [1, 2]);
+      arrowAt(doc, 143, 208);
+      prod = chainOf(doc, 223, 1, [6, 6, 6, 6, 8], [1, 1, 1, 2]);
+      const oh = doc.addAtom(223 + 0.87 * L, -1.5 * L, 8).id;
+      doc.addBond(prod[1], oh);
+      prod.push(oh);
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(m.steps).toBe(1);
+    expect(m.unmatched).toBe(0);
+    expect(Math.max(...m.numbers.values())).toBe(6);
+    // the copy has the numbers of the ethanal it redraws; the first ethanal has three of its own
+    const own = new Set(first.map((id) => m.numbers.get(id)));
+    expect(new Set(second.map((id) => m.numbers.get(id)))).toEqual(new Set(copy.map((id) => m.numbers.get(id))));
+    expect(own.size).toBe(3);
+    for (const id of copy) expect(own).not.toContain(m.numbers.get(id));
+  }));
+
+  // Outside review: the redrawing check paired atoms by bonds and labels only, so a different
+  // molecule with the same skeleton across the sign (butane beside but-1-ene, all carbons) took the
+  // other's numbers. But-1-ene is hydrogenated to butane (Clayden, Organic Chemistry, 2nd ed.,
+  // ch. 23); the butane drawn before the sign is not but-1-ene redrawn, so it keeps numbers of its own.
+  it('does not take a molecule with other bond orders across the sign as a redrawing', arial(() => {
+    const doc = new Doc();
+    let alkane: number[] = [], alkene: number[] = [];
+    doc.edit('Draw', () => {
+      alkane = chainOf(doc, 0, 1, [6, 6, 6, 6]);
+      sign(doc, 48, 58);
+      alkene = chainOf(doc, 106, -1, [6, 6, 6, 6], [2, 1, 1]);
+      arrowAt(doc, 119, 184);
+      chainOf(doc, 199, 1, [6, 6, 6, 6]);
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(m.steps).toBe(1);
+    const theirs = new Set(alkene.map((id) => m.numbers.get(id)));
+    for (const id of alkane) if (m.numbers.has(id)) expect(theirs).not.toContain(m.numbers.get(id));
+    expect(new Set(alkane.map((id) => m.numbers.get(id)))).not.toEqual(theirs);
+  }));
+});

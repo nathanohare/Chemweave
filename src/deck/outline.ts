@@ -87,18 +87,34 @@ function withLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): TextRun
 }
 
 /**
+ * How much of a title's text, at its start and at its end, the edits made to it in the outline
+ * left as it was (from where each edit was made), when that is known.
+ */
+export interface TitleKept { head: number; tail: number }
+
+/**
  * A title as edited in the outline (where its line breaks show as spaces) with the breaks it had
  * put back in the text before and after the edit, so the edit doesn't flatten them, nor the look
- * of the characters after a break.
+ * of the characters after a break. `kept` says where the edits were: a space typed next to a
+ * break is then put on the side of the break it was typed on, where the text alone can't tell.
  */
-function withBreaks(raw: string, edited: string): string {
+function withBreaks(raw: string, edited: string, kept?: TitleKept): string {
   const flat = raw.replace(/\n/g, ' ');
   if (flat === raw) return edited;
   const max = Math.min(flat.length, edited.length);
-  let p = 0;
-  while (p < max && flat[p] === edited[p]) p++;
-  let q = 0;
-  while (q < max - p && flat[flat.length - 1 - q] === edited[edited.length - 1 - q]) q++;
+  let p0 = 0;
+  while (p0 < max && flat[p0] === edited[p0]) p0++;
+  let q0 = 0;
+  while (q0 < max && flat[flat.length - 1 - q0] === edited[edited.length - 1 - q0]) q0++;
+  // (the text alone fixes the split unless the kept start and end overlap; only then, when the
+  // same edit could have been made at more than one place, `kept` says which one it was)
+  let p = p0;
+  if (p0 + q0 > max) {
+    const lo = max - q0;
+    const want = kept && Number.isFinite(kept.head) ? kept.head : kept && Number.isFinite(kept.tail) ? max - kept.tail : p0;
+    p = Math.max(lo, Math.min(p0, want));
+  }
+  const q = Math.min(q0, max - p);
   const out = edited.split('');
   for (let i = 0; i < p; i++) if (raw[i] === '\n') out[i] = '\n';
   for (let j = 0; j < q; j++) if (raw[raw.length - 1 - j] === '\n') out[edited.length - 1 - j] = '\n';
@@ -113,13 +129,13 @@ const sameRuns = (a: TextRun[], b: TextRun[]) => JSON.stringify(normalizeRuns(a)
  * `looks` (from Outline View) gives each character's bold, italic, underline and position, by
  * the title's characters and by each body line's. Returns whether anything changed.
  */
-export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[] | null, looks?: { title?: OutlineLook[]; body?: OutlineLook[][] }): boolean {
+export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[] | null, looks?: { title?: OutlineLook[]; body?: OutlineLook[][] }, titleKept?: TitleKept): boolean {
   const was = slideOutline(doc);
   let changed = false;
   const t = titleOf(doc);
   if (t && title !== null) {
     // (the characters that stayed keep their own look: an italic word in a title stays italic)
-    let runs = title !== was.title ? (title ? retextRuns(t.runs, withBreaks(plain(t), title), t.runs[0] ? styleOf(t.runs[0]) : {}) : []) : t.runs;
+    let runs = title !== was.title ? (title ? retextRuns(t.runs, withBreaks(plain(t), title, titleKept), t.runs[0] ? styleOf(t.runs[0]) : {}) : []) : t.runs;
     if (looks?.title) runs = withLooks(runs, looks.title);
     if (!sameRuns(runs, t.runs)) { doc.updateCaption(t.id, { runs }); changed = true; }
   }

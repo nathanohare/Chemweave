@@ -23,7 +23,7 @@ import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
-import { putEnergy, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
+import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
 import { putNewman, structureKey, newmanCentres, isEclipsed, NEWMAN_LOOK, type NewmanData } from '../design/newman';
 import { newmanView, sameAtomOrder, norm360, norm180, torsion as dihedralOf, type NewmanGroup, type NewmanMol } from '../chem/newman';
@@ -288,7 +288,9 @@ function energyOf(p: Args, L: number): EnergyData {
     const q = obj(x) ? x : {};
     const pts = list(q.levels ?? q.points ?? q.species, `paths[${i}].levels`).map((s, j) => {
       if (!obj(s)) throw new Error(`Each level is {"label": ..., "energy": number or null}.`);
-      const g = s.energy === null || s.energy === undefined || s.energy === '' ? (s.g ?? null) : s.energy;
+      const given = s.energy === null || s.energy === undefined || s.energy === '' ? (s.g ?? null) : s.energy;
+      // (a level marked as having no value, "-" or "n/a" as a table has it, is left out as the window leaves it out)
+      const g = typeof given === 'string' && noValueMark(given) ? null : given;
       return { label: text(s.label), g: g === null ? null : num(g, `paths[${i}].levels[${j}].energy`) };
     });
     if (!pts.length) throw new Error('A pathway needs at least one level.');

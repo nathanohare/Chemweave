@@ -11,6 +11,7 @@ import { engineDownText } from '../chem/engine-down';
 import type { MolProps } from './properties';
 import type { HammettResult } from '../chem/hammett-match';
 import type { ChemHost, Structure } from './workbook';
+import type { DocStyle } from '../style';
 
 /** The chemistry engine (the worker), or a stand-in for tests. */
 export interface ChemEngine {
@@ -67,18 +68,19 @@ export class SheetChem implements ChemHost {
 
   /**
    * @param engine the chemistry engine
-   * @param molfile a structure's drawing as a molfile, or null (with the reason) when it has no structure in it
+   * @param molfile a structure's drawing as a molfile, or null (with the reason) when it has no structure in it;
+   * `style` is the drawing style of its workbook, when known
    */
-  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean }) => { molblock: string | null; problem?: string }) {}
+  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string }) {}
 
-  structure(s: Structure): Answer {
+  structure(s: Structure, style?: DocStyle): Answer {
     const got = this.got(this.byStructure, s.id);
     if (got) return got;
     const key = `s${s.id}`;
     if (!this.wantProps.has(key)) {
       this.wantProps.set(key, {
         input: () => {
-          const m = this.molfile(s.contents);
+          const m = this.molfile(s.contents, undefined, style);
           if (!m.molblock) { this.keep(this.byStructure, s.id, ERR.value(m.problem ?? 'There is no structure in this cell')); return null; }
           return m.molblock;
         },
@@ -120,7 +122,7 @@ export class SheetChem implements ChemHost {
    * or a core in SMILES; see src/chem/hammett-match.ts). The molecule is a cell's structure (its
    * attachment points written with their kinds) or SMILES text. #BUSY! while being worked out.
    */
-  hammett(mol: Structure | string, ref: string): HammettResult | CellError {
+  hammett(mol: Structure | string, ref: string, style?: DocStyle): HammettResult | CellError {
     const id = typeof mol === 'string' ? `t${mol}` : `s${mol.id}`;
     const key = `${ref}\n${id}`;
     const got = this.got(this.hammetts, key);
@@ -131,7 +133,7 @@ export class SheetChem implements ChemHost {
     if (!want) { want = new Map(); this.wantHammett.set(ref, want); }
     if (!want.has(id)) {
       want.set(id, typeof mol === 'string' ? () => mol : () => {
-        const m = this.molfile(mol.contents, { attachKinds: true });
+        const m = this.molfile(mol.contents, { attachKinds: true }, style);
         if (!m.molblock) { this.keep(this.hammetts, key, { error: m.problem ?? 'There is no structure in this cell' }); return null; }
         return m.molblock;
       });
