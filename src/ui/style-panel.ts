@@ -25,7 +25,7 @@ import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, reset
 import { ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
 import { isSmoothPath, reshapeFreeform } from '../design/freeform';
 import { DEG, normDegrees } from '../geom';
-import { isCircle, cropTo, isCurved, headBend, swapHalf, arcSpan, arcRatio, angleOfRatio, spanArrow } from '../objects';
+import { isCircle, cropTo, isCurved, headBend, swapHalf, arcSpan, arcRatio, angleOfRatio, spanArrow, upright } from '../objects';
 import { firstBend, shapeBez, shapeOf } from '../arrow-path';
 import { GEOS, geoDef } from '../design/geo';
 import { drawGeoIcon } from './design-panel';
@@ -401,10 +401,11 @@ export class StylePanel {
     const span = arcSpan(r);
     if (span) {
       this.number('Width/Height (%)', Math.round(arcRatio(span) * 100), 5, 10, 1000, (v) => set('Reshape Arc', (a) => {
-        const f = arcSpan(a);
-        if (!f || !(v > 0)) return {};
+        const s = arcSpan(a);
+        if (!s || !(v > 0)) return {};
+        const f = upright(s);
         return byHand(a, spanArrow(a, { ...f, angle: angleOfRatio(f, v / 100) }));
-      }), 'How wide the curve is for its height: 100 is part of a circle. The arrow’s ends stay where they are. Drag the diamonds on the selected arrow to change its width or height.');
+      }), 'How wide the curve is for its height: 100 is part of a circle. The arrow’s ends and height stay as they are, which limits how narrow or wide it can be. Drag the diamonds on the selected arrow to change its width or height.');
     }
     if (!r.equilibrium && !r.shaftSpacing && !r.elbow && !r.bez?.length) {
       this.number('Curve (°)', round(r.sweep / DEG, 1), 5, -330, 330, (v) => set('Bend Arrow', (a) => byHand(a, { sweep: v * DEG })),

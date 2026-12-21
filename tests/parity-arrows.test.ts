@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { recordPicture } from '../src/render/picture';
-import { arrowEllipseFrame, ellipseArrow, arrowEllipse, arrowHandles, dragArrowHandle, arrowMid, arcSpan, arcRatio, angleOfRatio, spanArrow } from '../src/objects';
+import { arrowEllipseFrame, ellipseArrow, arrowEllipse, arrowHandles, dragArrowHandle, arrowMid, arcSpan, arcRatio, angleOfRatio, spanArrow, upright } from '../src/objects';
 import type { Item } from '../src/render/vector';
 
 function ed<T>(doc: Doc, f: () => T): T { let r!: T; doc.edit('t', () => { r = f(); }); return r; }
@@ -128,10 +128,9 @@ describe('arrow marks', () => {
             const q = dragArrowHandle(base, 'ea', p, true);
             ends(base, q);
             const r = { ...base, ...q } as Arrow, s = arcSpan(r)!, h = at(r, 'ea');
-            // (the arc is as high as it was: to the few per cent within which an ellipse is a circle)
-            expect(Math.hypot(s.top.x, s.top.y) / Math.hypot(s0.top.x, s0.top.y)).toBeCloseTo(1, 1);
-            expect(Math.hypot(h.x - last.x, h.y - last.y)).toBeLessThan(2);
-            if (s.angle < 2.8) expect(Math.abs((h.x - p.x) * u.x + (h.y - p.y) * u.y)).toBeLessThan(1);
+            expect(Math.hypot(s.top.x, s.top.y) / Math.hypot(s0.top.x, s0.top.y)).toBeCloseTo(1, 2);
+            expect(Math.hypot(h.x - last.x, h.y - last.y)).toBeLessThan(0.8);
+            if (s.angle < 2.8) expect(Math.abs((h.x - p.x) * u.x + (h.y - p.y) * u.y)).toBeLessThan(0.3);
             last = h;
           }
         });
@@ -140,12 +139,12 @@ describe('arrow marks', () => {
           // an ellipse to start from
           const e = { ...base, ...dragArrowHandle(base, 'ea', { x: at(base, 'ea').x + (base.head.x - base.tail.x) * 0.2, y: at(base, 'ea').y + (base.head.y - base.tail.y) * 0.2 }, true) } as Arrow;
           const s0 = arcSpan(e)!, l = Math.hypot(s0.top.x, s0.top.y);
-          for (let k = 0.3; k < 3; k += 0.05) {
+          for (let k = 0.3; k < 3; k += 0.01) {
             const p = { x: s0.mid.x + s0.top.x * k, y: s0.mid.y + s0.top.y * k };
             const q = dragArrowHandle(e, 'eb', p, true);
             ends(e, q);
             const s = arcSpan({ ...e, ...q } as Arrow)!;
-            expect(Math.hypot(s.top.x, s.top.y) / (k * l)).toBeCloseTo(1, 1);
+            expect(Math.hypot(s.top.x, s.top.y) / (k * l)).toBeCloseTo(1, 2);
             expect(s.angle).toBeCloseTo(s0.angle, 3);
           }
         });
@@ -178,6 +177,26 @@ describe('arrow marks', () => {
         ends(e, q);
         const s = arcSpan(e)!, t = arcSpan({ ...e, ...q } as Arrow)!;
         expect(t.top.x).toBeCloseTo(s.top.x, 3); expect(t.top.y).toBeCloseTo(s.top.y, 3); expect(t.angle).toBeCloseTo(s.angle, 3);
+      });
+
+      it('leaves a shallow arc as it is until the pointer moves, and gives nearly flat or closed arcs no width handle', () => {
+        const r = { ...arc(0.15), id: 1 } as Arrow, h = at(r, 'ea');
+        const q = dragArrowHandle(r, 'ea', h, true);
+        expect(q.sweep).toBeCloseTo(0.15, 3);
+        for (const sweep of [1e-7, 2 * Math.PI, 6.27]) {
+          const odd = { ...arc(sweep), id: 1 } as Arrow;
+          expect(arrowHandles(odd).map((x) => x.which)).not.toContain('ea');
+          expect(arcSpan(odd)).toBeNull();
+        }
+      });
+
+      it('makes a leaning ellipse from a file a circle at 100%', () => {
+        const e = { ...arc(1), id: 1, ...ellipseArrow({ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 0, y: 20 }, 0.3, 2.2) } as Arrow;
+        expect(arcRatio(arcSpan(e)!)).toBeCloseTo(2, 3);
+        const s = upright(arcSpan(e)!);
+        const round = { ...e, ...spanArrow(e, { ...s, angle: angleOfRatio(s, 1) }) } as Arrow;
+        expect(round.bez).toBeUndefined();
+        expect(arcRatio(arcSpan(round)!)).toBeCloseTo(1, 3);
       });
 
       it('reads Width/Height as 100% for a circle, and more when wider', () => {

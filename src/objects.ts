@@ -4,7 +4,7 @@
 
 import type { Arrow, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
-import { Vec, Rect, add, sub, mul, perp, dist, dot, len, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
+import { Vec, Rect, add, sub, mul, perp, dist, dot, len, norm, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
 import { flatten, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
 import { cropFraction } from './render/crop';
 
@@ -43,6 +43,12 @@ export function chordLocal(tail: Vec, head: Vec, p: Vec): Vec {
 }
 
 /**
+ * Axes this near the same length are a circle: only as much as ChemDraw's rounding of a small circle's numbers makes, so
+ * an ellipse dragged past a circle keeps following the pointer.
+ */
+const ROUND = 0.004;
+
+/**
  * ChemDraw's arc of an ellipse as Bézier pieces (the controls and joins between the ends, as an
  * arrow's `bez` has them, on the page): centre c, half-axes u (major) and v (minor) from it, going
  * |angularSize| degrees round from the tail, the way that ends nearer the head. Null when it is
@@ -50,7 +56,7 @@ export function chordLocal(tail: Vec, head: Vec, p: Vec): Vec {
  */
 export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, angularSize: number): Vec[] | null {
   const ru = Math.hypot(u.x, u.y), rv = Math.hypot(v.x, v.y);
-  if (!angularSize || !Number.isFinite(angularSize) || !ru || !rv || Math.abs(ru - rv) / Math.max(ru, rv) < 0.03) return null;
+  if (!angularSize || !Number.isFinite(angularSize) || !ru || !rv || Math.abs(ru - rv) / Math.max(ru, rv) < ROUND) return null;
   const det = u.x * v.y - u.y * v.x;
   if (Math.abs(det) < 1e-9) return null;
   const E = (t: number) => ({ x: c.x + u.x * Math.cos(t) + v.x * Math.sin(t), y: c.y + u.y * Math.cos(t) + v.y * Math.sin(t) });
@@ -144,21 +150,25 @@ export function ellipseArrow(c: Vec, u: Vec, v: Vec, t0: number, sweep: number):
 /**
  * An arc arrow (circular, or along an ellipse) as its width and height handles see it, with its ends fixed: the middle
  * of the line between the ends, half that line (to the head), the arc's top measured from that middle, and half the
- * angle the arc turns through. Null when it is no single arc, or its ends meet.
+ * angle the arc turns through. Null when it is no single arc, or is so nearly flat or closed that these mean nothing.
  */
 export interface ArcSpan { mid: Vec; half: Vec; top: Vec; angle: number }
 
 export function arcSpan(r: Parameters<typeof arrowEllipseFrame>[0]): ArcSpan | null {
   const f = arrowEllipseFrame(r);
   if (!f || dist(r.tail, r.head) < 1e-6) return null;
+  const angle = Math.abs(f.sweep) / 2;
+  if (!(angle > 0.25 * DEG && angle < 175 * DEG)) return null;
   const mid = mul(add(r.tail, r.head), 0.5);
   const t = f.t0 + f.sweep / 2;
   const top = sub(add(f.c, add(mul(f.u, Math.cos(t)), mul(f.v, Math.sin(t)))), mid);
-  return { mid, half: sub(r.head, mid), top, angle: Math.abs(f.sweep) / 2 };
+  return { mid, half: sub(r.head, mid), top, angle };
 }
 
 /** The least and most an arc's width handle lets it turn (half its angle): from nearly flat sides to nearly a whole loop. */
-const ARC_HALF_MIN = 10 * DEG, ARC_HALF_MAX = 165 * DEG;
+const ARC_HALF_MIN = 5 * DEG, ARC_HALF_MAX = 165 * DEG;
+/** An angle kept between those (or the arc's own, when it is already past them). */
+const inArc = (a: ArcSpan, angle: number) => Math.max(Math.min(ARC_HALF_MIN, a.angle), Math.min(Math.max(ARC_HALF_MAX, a.angle), angle));
 
 /** How far out the arc is half way up its height, for half the distance between its ends. */
 const shoulderOf = (angle: number) => 0.5 * Math.sqrt((3 + Math.cos(angle)) / (1 + Math.cos(angle)));
@@ -168,23 +178,35 @@ export const arcShoulder = (a: ArcSpan): Vec => add(a.mid, add(mul(a.top, 0.5), 
 
 /** An arc's width for its height, by its ellipse's axes (1 is a circle). */
 export function arcRatio(a: ArcSpan): number {
-  return (len(a.half) / Math.sin(a.angle)) / Math.max(len(a.top) / (1 - Math.cos(a.angle)), 1e-9);
+  const { u, v } = spanAxes(a);
+  // its width is the axis nearer the way its ends lie
+  const across = Math.abs(dot(u, a.half)) / len(u) >= Math.abs(dot(v, a.half)) / len(v);
+  return across ? len(u) / Math.max(len(v), 1e-9) : len(v) / Math.max(len(u), 1e-9);
 }
 
-/** The half angle that makes an arc of this width-to-height ratio, with its ends and its top where they are. */
-export const angleOfRatio = (a: ArcSpan, ratio: number): number =>
-  Math.max(ARC_HALF_MIN, Math.min(ARC_HALF_MAX, 2 * Math.atan((ratio * len(a.top)) / Math.max(len(a.half), 1e-9))));
+/** The top of an arc set straight up from the middle of its ends (an ellipse from a file may lean). */
+export const upright = (a: ArcSpan): ArcSpan => { const up = perp(norm(a.half)); return { ...a, top: mul(up, dot(a.top, up)) }; };
+const leans = (a: ArcSpan) => Math.abs(dot(a.top, norm(a.half))) > 1e-3 * len(a.top);
 
-/** The arrow along an arc given as its span: its ends stay exactly where they are. */
-export function spanArrow(r: Pick<Arrow, 'tail' | 'head'>, a: ArcSpan): Pick<Arrow, 'tail' | 'head' | 'sweep' | 'bez' | 'ellipse'> {
+/** The centre and half-axes of an arc's ellipse, and where on it the tail is. */
+function spanAxes(a: ArcSpan): { c: Vec; u: Vec; v: Vec; t0: number } {
   // two half-diameters of its ellipse (out to the side, and up to the top)...
   const cos = Math.cos(a.angle);
   const c = add(a.mid, mul(a.top, -cos / (1 - cos)));
   const U = mul(a.half, 1 / Math.sin(a.angle)), V = mul(a.top, 1 / (1 - cos));
-  // ...turned to its axes, which are at right angles (as they already are unless the ellipse is tilted)
+  // ...turned to its axes, which are at right angles (as they already are unless the ellipse leans)
   const turn = Math.abs(dot(U, V)) < 1e-9 * len(U) * len(V) ? 0 : 0.5 * Math.atan2(2 * dot(U, V), dot(U, U) - dot(V, V));
   const u = add(mul(U, Math.cos(turn)), mul(V, Math.sin(turn))), v = add(mul(U, -Math.sin(turn)), mul(V, Math.cos(turn)));
-  const t0 = Math.PI / 2 + a.angle - turn;
+  return { c, u, v, t0: Math.PI / 2 + a.angle - turn };
+}
+
+/** The half angle that makes an arc of this width-to-height ratio, with its ends and its top where they are. */
+export const angleOfRatio = (a: ArcSpan, ratio: number): number =>
+  inArc(a, 2 * Math.atan((ratio * len(a.top)) / Math.max(len(a.half), 1e-9)));
+
+/** The arrow along an arc given as its span: its ends stay exactly where they are. */
+export function spanArrow(r: Pick<Arrow, 'tail' | 'head'>, a: ArcSpan): Pick<Arrow, 'tail' | 'head' | 'sweep' | 'bez' | 'ellipse'> {
+  const { c, u, v, t0 } = spanAxes(a);
   return { ...ellipseArrow(c, u, v, t0, -2 * a.angle), tail: { ...r.tail }, head: { ...r.head } };
 }
 
@@ -775,16 +797,16 @@ export function dragArrowHandle(r: Arrow, which: HandleId, p: Vec, free: boolean
       // (never quite flat: at least a point high, on the side the pointer is)
       if (Math.abs(want) < 1) want = (want || h) < 0 ? -1 : 1;
       const round = w * Math.tan(angle / 2);
-      if (!free && Math.abs(Math.abs(want) - round) < ROUND_SNAP * round) want = Math.sign(want) * round;
+      if (!free && !leans(a) && Math.abs(Math.abs(want) - round) < ROUND_SNAP * round) want = Math.sign(want) * round;
       top = mul(top, want / h);
     } else {
       const out = dot(sub(sub(p, a.mid), mul(a.top, 0.5)), along) / w;
       // the shoulder's place gives the angle: out² = (3 + cos) / 4(1 + cos)
       const k = 4 * out * out;
       const cos = out > 0 && k > 1 ? (3 - k) / (k - 1) : 1;
-      angle = Math.max(ARC_HALF_MIN, Math.min(ARC_HALF_MAX, Math.acos(Math.max(-1, Math.min(1, cos)))));
+      angle = inArc(a, Math.acos(Math.max(-1, Math.min(1, cos))));
       const round = angleOfRatio(a, 1);
-      if (!free && Math.abs(out - shoulderOf(round)) < ROUND_SNAP * shoulderOf(round) / 2) angle = round;
+      if (!free && !leans(a) && Math.abs(out - shoulderOf(round)) < ROUND_SNAP * shoulderOf(round) / 2) angle = round;
     }
     const patch: Partial<Arrow> = spanArrow(r, { ...a, top, angle });
     // turned over: a half head keeps its barb on the outside of the curve
@@ -802,7 +824,7 @@ export function dragArrowHandle(r: Arrow, which: HandleId, p: Vec, free: boolean
   const max = 330 * DEG;
   sweep = Math.max(-max, Math.min(max, sweep));
   if (step || (!free && !r.sweep)) sweep = Math.round(sweep / (15 * DEG)) * 15 * DEG;
-  else if (Math.abs(sweep) < (free ? 1 : 5) * DEG) sweep = 0;
+  else if (Math.abs(sweep) < (free ? 1 : 3) * DEG) sweep = 0;
   const patch: Partial<Arrow> = { sweep: sweep || 0 };
   // a half head (fishhook) keeps its barb on the outside of the curve (straight counts as bent
   // the positive way, as headBend has it, so a drag through straight still swaps it)

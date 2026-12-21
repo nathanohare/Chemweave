@@ -1954,7 +1954,9 @@ export class Editor {
           let patch = pts
             ? { bez: bezFrom(r.tail, r.head, dragPathPoint(pts, Number(h.which.slice(1)) + 1, at, { corner: e.altKey, step: e.shiftKey })) }
             : h.which === 'tail' || h.which === 'head' ? dragArrowHandle(r, h.which, at, e.altKey)
-            : { headStyle: d.arrow0!.headStyle, tailStyle: d.arrow0!.tailStyle, ...dragArrowHandle(d.arrow0!, h.which, at, e.altKey, e.shiftKey) };
+            : dragArrowHandle(d.arrow0!, h.which, at, e.altKey, e.shiftKey);
+          // (turned over and back in one drag: the head it had when the drag began)
+          if (h.which[0] !== 'b' && h.which !== 'tail' && h.which !== 'head' && !patch.headStyle && r.headStyle !== d.arrow0!.headStyle) patch = { ...patch, headStyle: d.arrow0!.headStyle, tailStyle: d.arrow0!.tailStyle };
           // a half head keeps its barb on the outside of an S's last bend
           if (h.which[0] === 'b' && headBend(r) !== headBend({ ...r, ...patch })) Object.assign(patch, { headStyle: swapHalf(r.headStyle), tailStyle: swapHalf(r.tailStyle) });
           // bent by hand, it keeps that bend from now on (Clean Up Arrow lets it find its own way again)
