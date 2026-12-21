@@ -2727,10 +2727,22 @@ export class SheetView {
     if (reveal) this.reveal(r, c);
   }
 
+  /** The corner of the selection that Shift with an arrow or Home moves: the one away from the anchor. */
+  private movingCorner(): Cursor {
+    const { anchor, range } = this.sel;
+    return { r: anchor.r === range.r1 ? range.r2 : range.r1, c: anchor.c === range.c1 ? range.c2 : range.c1 };
+  }
+
   /** Every block selected: the one being worked in first. */
   areas(): Range[] {
     const sel = this.sel;
     return [sel.range, ...(sel.more ?? [])];
+  }
+
+  /** The blocks selected, to keep beside the one about to be. */
+  private areasKept(): Range[] {
+    const sel = this.sel;
+    return [...(sel.more ?? []), sel.range];
   }
 
   /** Select several blocks (Go To Special, Find All); the active cell is the first block's corner unless given. */
@@ -2767,8 +2779,7 @@ export class SheetView {
     const s = this.sheet!;
     const sel = this.sel;
     if (extend) {
-      // the moving corner is the one away from the anchor
-      const cur = { r: sel.anchor.r === sel.range.r1 ? sel.range.r2 : sel.range.r1, c: sel.anchor.c === sel.range.c1 ? sel.range.c2 : sel.range.c1 };
+      const cur = this.movingCorner();
       const to = jump ? this.edge(cur, dr, dc) : this.step(cur, dr, dc);
       this.extendTo(to.r, to.c);
       return;
@@ -2807,7 +2818,7 @@ export class SheetView {
     const { FH, y0 } = this.frozen();
     const room = Math.max(this.rows.def, sc.clientHeight - y0 - FH - 40);
     const sel = this.sel;
-    const from = extend ? (sel.anchor.r === sel.range.r1 ? sel.range.r2 : sel.range.r1) : sel.active.r;
+    const from = extend ? this.movingCorner().r : sel.active.r;
     const startPos = this.rows.pos(from);
     let to = dir > 0 ? this.rows.at(startPos + room) : this.rows.at(Math.max(0, startPos - room));
     // at least one row (the window may be shorter than the row)
@@ -2827,19 +2838,34 @@ export class SheetView {
       const v = s.value(r, c);
       return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
     };
-    let { r, c } = from;
-    const limitR = dr > 0 ? Math.max(s.lastRow, r) + 1 : 0, limitC = dc > 0 ? Math.max(s.lastCol, c) + 1 : 0;
-    const next = () => { r += dr; c += dc; };
-    const inside = () => r >= 0 && c >= 0 && (dr <= 0 || r <= limitR) && (dc <= 0 || c <= limitC) && r < MAX_ROWS && c < MAX_COLS;
-    const startFilled = filled(r, c);
-    next();
-    if (startFilled && inside() && filled(r, c)) {
-      while (inside() && filled(r + dr, c + dc)) next();
-      return { r: clampR(r), c: clampC(c) };
+    // (hidden rows and columns, filtered out ones too, are passed over as if they weren't there, as in Excel)
+    const hidden = (at: Cursor) => (dr ? s.hiddenRows.has(at.r) : s.hiddenCols.has(at.c));
+    const step = (at: Cursor, by: 1 | -1 = 1): Cursor => {
+      let { r, c } = at;
+      do { r += by * dr; c += by * dc; } while (hidden({ r, c }));
+      return { r, c };
+    };
+    const limitR = dr > 0 ? Math.max(s.lastRow, from.r) + 1 : 0, limitC = dc > 0 ? Math.max(s.lastCol, from.c) + 1 : 0;
+    const inside = ({ r, c }: Cursor) => r >= 0 && c >= 0 && (dr <= 0 || r <= limitR) && (dc <= 0 || c <= limitC) && r < MAX_ROWS && c < MAX_COLS;
+    const full = (at: Cursor) => inside(at) && filled(at.r, at.c);
+    let at = step(from);
+    if (filled(from.r, from.c) && full(at)) {
+      for (let on = step(at); full(on); on = step(on)) at = on;
+      return at;
     }
-    while (inside() && !filled(r, c)) next();
-    if (!inside()) return dr > 0 || dc > 0 ? { r: dr > 0 ? (s.lastRow < from.r ? MAX_ROWS - 1 : clampR(limitR)) : from.r, c: dc > 0 ? (s.lastCol < from.c ? MAX_COLS - 1 : clampC(limitC)) : from.c } : { r: Math.max(0, r), c: Math.max(0, c) };
-    return { r, c };
+    while (inside(at) && !filled(at.r, at.c)) at = step(at);
+    if (inside(at)) return at;
+    // nothing filled that way: past the last cell in use, the sheet's end or its first row or column
+    let end: Cursor = dr > 0 || dc > 0
+      ? { r: dr > 0 ? (s.lastRow < from.r ? MAX_ROWS - 1 : clampR(limitR)) : from.r, c: dc > 0 ? (s.lastCol < from.c ? MAX_COLS - 1 : clampC(limitC)) : from.c }
+      : { r: dr ? 0 : from.r, c: dc ? 0 : from.c };
+    // (a hidden one there: the next shown past it, else the last shown before it)
+    if (hidden(end)) {
+      const past = step(end);
+      end = past.r >= 0 && past.c >= 0 && past.r < MAX_ROWS && past.c < MAX_COLS ? past : step(end, -1);
+    }
+    // (none shown that way: it stays)
+    return (end.r - from.r) * dr + (end.c - from.c) * dc > 0 ? end : from;
   }
 
   // ---------------------------------------------------------------- typing in a cell
@@ -3291,15 +3317,21 @@ export class SheetView {
     if (k === 'Home' && !e.altKey) {
       e.preventDefault();
       const { fr, fc } = this.frozen();
-      if (ctrl) this.selectCell(fr, fc);
-      else if (e.shiftKey) this.extendTo(this.sel.active.r, 0);
-      else this.selectCell(this.sel.active.r, 0);
+      if (ctrl) { if (e.shiftKey) this.extendTo(fr, fc); else this.selectCell(fr, fc); }
+      else if (e.shiftKey) {
+        // (the row of the corner that moves, so the rows selected stay; a whole column stays in view where it is)
+        const r = this.movingCorner().r;
+        this.extendTo(r, 0, false);
+        this.reveal(r >= MAX_ROWS - 1 ? this.sel.active.r : r, 0);
+      } else this.selectCell(this.sel.active.r, 0);
       return;
     }
     if (k === 'End' && ctrl) {
       e.preventDefault();
       const s = this.sheet!;
-      this.selectCell(Math.max(0, s.lastRow), Math.max(0, s.lastCol));
+      const r = Math.max(0, s.lastRow), c = Math.max(0, s.lastCol);
+      if (e.shiftKey) this.extendTo(r, c);
+      else this.selectCell(r, c);
       return;
     }
     if ((k === 'PageDown' || k === 'PageUp') && !e.altKey) {
@@ -3496,23 +3528,24 @@ export class SheetView {
     }
     this.scroller.setPointerCapture(e.pointerId);
     if (h.where === 'corner') { this.select({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 }, this.sel.active, this.sel.active, false); return; }
+    // Ctrl+click: another block (whole columns or rows too), keeping those selected (as in Excel)
+    const kept = (e.ctrlKey || e.metaKey) && !e.altKey ? this.areasKept() : undefined;
     if (h.where === 'col') {
-      if (e.shiftKey) this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false);
-      else this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c }, { r: 0, c: h.c }, false);
+      if (e.shiftKey) this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false, this.sel.more);
+      else this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c }, { r: 0, c: h.c }, false, kept);
       this.drag = { kind: 'cols', pointer: e.pointerId };
       return;
     }
     if (h.where === 'row') {
-      if (e.shiftKey) this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false);
-      else this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: this.firstVisibleCol() }, { r: h.r, c: 0 }, false);
+      if (e.shiftKey) this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false, this.sel.more);
+      else this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: this.firstVisibleCol() }, { r: h.r, c: 0 }, false, kept);
       this.drag = { kind: 'rows', pointer: e.pointerId };
       return;
     }
     if (e.shiftKey) this.extendTo(h.r, h.c, false);
-    else if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      // Ctrl+click: another block, keeping those selected (as in Excel)
-      const sel = this.sel, m = this.sheet!.mergeAt(h.r, h.c);
-      this.select(m ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c }, { r: m?.r1 ?? h.r, c: m?.c1 ?? h.c }, undefined, false, [...(sel.more ?? []), sel.range]);
+    else if (kept) {
+      const m = this.sheet!.mergeAt(h.r, h.c);
+      this.select(m ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c }, { r: m?.r1 ?? h.r, c: m?.c1 ?? h.c }, undefined, false, kept);
     } else this.selectCell(h.r, h.c);
     this.drag = { kind: 'select', pointer: e.pointerId };
   }
@@ -3596,8 +3629,8 @@ export class SheetView {
     const h = this.hit(Math.max(this.HW + 1, x), Math.max(this.HH + 1, y));
     switch (d.kind) {
       case 'select': this.extendTo(h.r, h.c, false); break;
-      case 'cols': this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false); break;
-      case 'rows': this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false); break;
+      case 'cols': this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false, this.sel.more); break;
+      case 'rows': this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false, this.sel.more); break;
       case 'resize-col': {
         const w = Math.max(0, d.size + (x - d.start) / this.zoom);
         this.previewSize('col', d.col, w);
@@ -3909,10 +3942,20 @@ export class SheetView {
     }
     const h = this.hit(x, y);
     this.commitEdit();
-    const R = this.sel.range;
-    if (h.where === 'cell' && !inRange(R, h.r, h.c)) this.selectCell(h.r, h.c);
-    if (h.where === 'col' && !(h.c >= R.c1 && h.c <= R.c2 && R.r1 === 0 && R.r2 >= MAX_ROWS - 1)) this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: 0, c: h.c });
-    if (h.where === 'row' && !(h.r >= R.r1 && h.r <= R.r2 && R.c1 === 0 && R.c2 >= MAX_COLS - 1)) this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: 0 });
+    // a right-click on any of the blocks selected keeps them all; the one clicked becomes the one
+    // worked in, at the cell clicked, for the commands that take a single block or cell
+    const areas = this.areas();
+    const i = areas.findIndex((a) => (h.where === 'cell' ? inRange(a, h.r, h.c)
+      : h.where === 'col' ? h.c >= a.c1 && h.c <= a.c2 && a.r1 === 0 && a.r2 >= MAX_ROWS - 1
+        : h.where === 'row' && h.r >= a.r1 && h.r <= a.r2 && a.c1 === 0 && a.c2 >= MAX_COLS - 1));
+    if (i > 0) {
+      const a = areas[i];
+      const at = h.where === 'cell' ? this.cellOf(h.r, h.c) : h.where === 'col' ? { r: this.firstVisibleRow(), c: h.c } : { r: h.r, c: this.firstVisibleCol() };
+      this.select(a, at, { r: a.r1, c: a.c1 }, false, areas.filter((_, j) => j !== i));
+    } else if (i === 0 || h.where === 'corner') { /* (on the block worked in: as it is) */ }
+    else if (h.where === 'cell') this.selectCell(h.r, h.c);
+    else if (h.where === 'col') this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: 0, c: h.c });
+    else this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: 0 });
     this.host.contextMenu(e.clientX, e.clientY, h.where === 'col' ? 'col' : h.where === 'row' ? 'row' : 'cell');
   }
 
@@ -4056,6 +4099,13 @@ export class SheetView {
     // the same cells stay at the top left: the scroll is in pixels, and they are bigger or smaller now
     if (this.sheet && this.zoom !== was) {
       const top = sc.scrollTop / was, left = sc.scrollLeft / was;
+      // (a split window's upper and left panes, and the places kept for the other sheets, are in pixels too)
+      const k = this.zoom / was;
+      for (const s of this.wb!.sheets) {
+        const p = this.paneScroll.get(s), at = this.scrolls.get(s);
+        if (p) this.paneScroll.set(s, { top: p.top * k, left: p.left * k });
+        if (at) this.scrolls.set(s, { x: at.x * k, y: at.y * k });
+      }
       this.layout();
       sc.scrollTop = top * this.zoom;
       sc.scrollLeft = left * this.zoom;
