@@ -688,7 +688,16 @@ class DocxWriter {
       const before = out.length;
       const close = () => { if (sectXml && out.length > before) out.push(`<w:p><w:pPr>${sectXml}</w:pPr></w:p>`); if (sectXml) lastWasTable = false; };
       // (a break-only comment on a table's or a bibliography's paragraph mark: on to the next paragraph with text)
-      const flushBreak = () => this.carryBreak(p);
+      const flushBreak = (first = out.length - 1) => {
+        // These blocks bypass paragraph() with the source index. Put point comments in their first paragraph.
+        const ids = this.cmtStarts.get(p);
+        if (ids) {
+          const points = ids.map((id) => this.cmtZero(id)).join('');
+          const block = cmtWrap(out[first], points, '');
+          out[first] = block === out[first] ? `<w:p>${points}</w:p>${block}` : block;
+        }
+        this.carryBreak(p);
+      };
       // a paragraph holding just a table: Word's own table
       const only = runs.length === 1 && runs[0].obj !== undefined && runs[0].text === OBJECT_CHAR ? t.objects[runs[0].obj] : undefined;
       if (only?.kind === 'table') {
@@ -724,6 +733,7 @@ class DocxWriter {
       // a bibliography: its entries as paragraphs of their own, with any text round it in paragraphs before and after
       const isBib = (r: TextRun) => r.obj !== undefined && ['bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind ?? '');
       if (runs.some(isBib)) {
+        const first = out.length;
         let part: TextRun[] = [];
         // the paragraph's index entries and marked citations go with its first part
         let own = ps;
@@ -740,7 +750,7 @@ class DocxWriter {
         }
         if (part.some((x) => x.text) || own.xe || own.ta) out.push(await partPara(true));
         lastContent = { at: out.length - 1, table: false };
-        flushBreak();
+        flushBreak(first);
         close();
         plain = null;
       } else if (plain?.p === p - 1 && plain.at === out.length - 1 && !sectXml && !endsSection.has(p - 1) && !markRev[p - 1] && !markRev[p] && joins(paras[p - 1], ps) && !emptyBreak(ps, runs)) {

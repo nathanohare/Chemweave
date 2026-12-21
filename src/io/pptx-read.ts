@@ -36,8 +36,8 @@ import type { Embedded } from '../document/document';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
-import { dataUrl, imageSize, pictureMime, pictureDataUrl } from '../render/images';
-import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
+import { dataUrl, imageSize, pictureDataUrl } from '../render/images';
+import { PICTURE_EXT, cleanExt, picturePart } from './picture-parts';
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
@@ -1124,7 +1124,8 @@ class Reader {
         else if (rel && /\/(image|hdphoto)$/.test(rel.type)) {
           const bytes = this.r.bytes(rel.target);
           const ext = rel.target.split('.').pop()!.toLowerCase();
-          if (bytes) kept = { type: rel.type, data: this.mediaSrc(rel.target, bytes, this.mediaMime(rel.target, bytes)), ext };
+          const mime = bytes ? this.mediaMime(rel.target, bytes) : undefined;
+          if (bytes && mime) kept = { type: rel.type, data: this.mediaSrc(rel.target, bytes, mime), ext };
         }
         if (kept) { rels.push(kept); e.setAttributeNS(NS.r, a.name, `__REL_${rels.length - 1}__`); continue; }
         // a link to a slide, or tags: they come off; anything else can't be kept
@@ -1975,12 +1976,12 @@ class Reader {
    * from its first bytes (a picture with an extension PowerPoint's usual list lacks is still a picture,
    * and is saved back: coordinators #701).
    */
-  private mediaMime(target: string, bytes: Uint8Array): string {
-    const byExt = EXT_MIME[target.split('.').pop()!.toLowerCase()];
-    if (byExt) return byExt;
-    const declared = this.r.contentType(target)?.toLowerCase().trim();
-    if (declared && /^image\/[a-z0-9.+-]+$/.test(declared)) return canonicalPicture(declared);
-    return pictureMime(target, bytes) ?? sniffPicture(bytes) ?? 'application/octet-stream';
+  private mediaMime(target: string, bytes: Uint8Array): string | undefined {
+    const ext = target.split('.').pop()!.toLowerCase();
+    const declared = EXT_MIME[ext] ?? this.r.contentType(target) ?? undefined;
+    const part = picturePart(declared, ext, bytes);
+    if (!part) this.warnings.add('Some pictures were left out because their files could not be identified as pictures.');
+    return part?.type;
   }
 
   /**
@@ -1991,7 +1992,9 @@ class Reader {
     // (once for each file: a picture used on many slides or notes pages is one string, not one each)
     const key = `${mime}|${target}`;
     let src = this.mediaSrcs.get(key);
-    if (src === undefined) this.mediaSrcs.set(key, (src = pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(target.split('.').pop()))));
+    const ext = cleanExt(target.split('.').pop());
+    const keep = !PICTURE_EXT[mime] || ext === 'emz' || ext === 'wmz';
+    if (src === undefined) this.mediaSrcs.set(key, (src = pictureDataUrl(bytes, mime, keep ? ext : undefined)));
     return src;
   }
   private mediaSrcs = new Map<string, string>();
@@ -2011,6 +2014,7 @@ class Reader {
     const bytes = this.r.bytes(target);
     if (!bytes) return null;
     const mime = this.mediaMime(target, bytes);
+    if (!mime) return null;
     if (!SHOWABLE.has(mime)) this.warnings.add('Some pictures (old Windows WMF metafiles, TIFF and other kinds) can\'t be shown here yet; they are kept and saved back as they were.');
     const src = kid(fill, 'srcRect');
     const v = (k: string) => dmlFraction(src?.getAttribute(k), 0);

@@ -37,6 +37,29 @@ it('keeps unfamiliar Word media under a part-specific type', async () => {
   expect(strFromU8(saved['[Content_Types].xml'])).toMatch(/<Override [^>]*image\/heic/);
 });
 
+it('keeps compressed Word metafiles and rejects non-picture relationships', async () => {
+  const source = unzipSync(await writeDocx(one({ kind: 'picture', src: 'data:image/png;base64,AAAA', w: 10, h: 20 }), deps));
+  const png = Object.keys(source).find((p) => p.startsWith('word/media/'))!;
+  const read = (target: string, bytes?: Uint8Array) => {
+    const changed = strToU8(strFromU8(source[rels]).replace(png.slice(5), target));
+    return readDocx(zipSync({ ...source, [rels]: changed, ...(bytes ? { ['word/' + target]: bytes } : {}) }));
+  };
+  for (const ext of ['emz', 'wmz']) {
+    const bytes = new Uint8Array([31, 139, 8, 0, 0, 0, 0, 0, 0, 3]);
+    const target = 'media/picture.' + ext;
+    const { doc } = await read(target, bytes);
+    const saved = unzipSync(await writeDocx(doc, deps));
+    const path = Object.keys(saved).find((p) => p.endsWith('.' + ext))!;
+    expect(saved[path]).toEqual(bytes);
+    expect(strFromU8(saved['[Content_Types].xml'])).toContain(`PartName="/${path}" ContentType="image/x-${ext}"`);
+    expect(bytesDataUrl(bytes, target)).toMatch(/^data:image\/x-[ew]mz;/);
+  }
+  const { doc, warnings } = await read('styles.xml');
+  expect(Object.values(doc.objects).some((o) => o.kind === 'picture')).toBe(false);
+  expect(warnings.join(' ')).toMatch(/pictures were left out/i);
+  expect(warnings.join(' ')).not.toContain('original files were kept');
+});
+
 function dib() {
   const b = new Uint8Array(44);
   b.set([40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24]);
@@ -49,6 +72,24 @@ it('makes a BMP file from packed Office bitmap bits exactly once', () => {
   expect([...file.slice(0, 2)]).toEqual([66, 77]);
   expect(imageSize(dib(), 'image/bmp')).toEqual({ w: 1, h: 1 });
   expect(pictureDataUrl(file, 'image/bmp', undefined)).toBe(url);
+});
+
+it('converts BMPs with a pixel gap to PNG and keeps packed DIBs in RTF', async () => {
+  for (const gap of [0, 4]) {
+    const file = new Uint8Array(14 + 44 + gap);
+    file.set([66, 77]);
+    file[2] = file.length;
+    file[10] = 54 + gap;
+    file.set(dib(), 14);
+    file.set([10, 20, 30, 0], 54 + gap);
+    const t = one({ kind: 'picture', src: pictureDataUrl(file, 'image/bmp', undefined), w: 10, h: 10 });
+    let converted: Uint8Array | undefined;
+    const rtf = strFromU8(await writeRtf(t, {
+      async pictureToPng(bytes) { converted = bytes; return new Uint8Array([137, 80, 78, 71]); },
+    }));
+    expect(converted).toEqual(gap ? file : undefined);
+    expect(rtf).toContain(gap ? '\\pngblip' : '\\dibitmap0');
+  }
 });
 
 it('reads single-bitmap WMFs and Windows bitmap rows in RTF', () => {
@@ -71,6 +112,27 @@ it('rebuilds live RTF fields without duplicating cached lines', async () => {
   expect(Object.values(doc.objects).map((o) => o.kind)).toEqual(['toc', 'tof', 'index', 'toa']);
   expect(doc.runs.map((r) => r.text).join('')).not.toContain('old');
   expect(strFromU8(await writeRtf(doc))).toContain('TOC');
+});
+
+const exampleTable = (): TableData => ({ cols: [60], head: 0, lines: 'grid', rows: [[{ runs: [{ text: 'Cell' }] }]] });
+
+it('anchors Word point comments after a soft break before block objects', async () => {
+  const contents = new Doc().contents();
+  contents.shapes.push({ id: 1, kind: 'table', x1: 0, y1: 0, x2: 60, y2: 30, table: exampleTable() });
+  const blocks: DocObject[] = [
+    { kind: 'table', table: exampleTable() }, { kind: 'drawing', contents }, { kind: 'toc', levels: 2 },
+    { kind: 'index' }, { kind: 'toa', cat: 1 }, { kind: 'tof', name: 'Figure' }, { kind: 'bib' },
+  ];
+  for (const block of blocks) {
+    const t = one(block);
+    t.runs.unshift({ text: 'A', cmt: '0' }, { text: '\n' });
+    t.paras = [{}, { soft: true }];
+    t.comments = { 0: { author: 'Researcher', date: '2026-01-01T00:00:00Z', text: 'Check this', point: 'after', afterBreaks: 1 } };
+    const xml = strFromU8(unzipSync(await writeDocx(t, deps))[main]);
+    for (const tag of ['commentRangeStart', 'commentRangeEnd', 'commentReference']) {
+      expect(xml.split(`<w:${tag} w:id="0"/>`), block.kind).toHaveLength(2);
+    }
+  }
 });
 
 it('uses the same soft line rules for layout and export', () => {
@@ -98,6 +160,33 @@ it('uses the column majority and preserves cell exceptions in RTF and ODT', asyn
   }
 });
 
+it('keeps default and custom ODT list indentation on a second save', async () => {
+  const t = newDocument();
+  t.runs = [{ text: 'First\nNested\nCustom\nNumbered' }];
+  t.paras = [
+    { list: 'bullet' }, { list: 'bullet', level: 1 },
+    { list: 'bullet', level: 1, bullet: '◆' }, { list: 'number', scheme: 'roman' },
+  ];
+  const { doc } = readOdt(await writeOdt(t));
+  const files = unzipSync(await writeOdt(doc));
+  const body = strFromU8(files['content.xml']);
+  expect(body.match(/<text:list text:style-name="Bullets">/g)).toHaveLength(2);
+  const styles = new DOMParser().parseFromString(strFromU8(files['styles.xml']), 'application/xml');
+  const custom = [...styles.getElementsByTagName('text:list-style')].filter((s) => /^List\d+$/.test(s.getAttribute('style:name') ?? ''));
+  expect(custom).toHaveLength(2);
+  for (const style of custom) {
+    const levels = [...style.children];
+    expect(levels).toHaveLength(9);
+    levels.forEach((lv, i) => {
+      const a = lv.getElementsByTagName('style:list-level-label-alignment')[0];
+      expect(a?.getAttribute('fo:margin-left')).toBe(`${18 * (i + 1)}pt`);
+      expect(a?.getAttribute('text:list-tab-stop-position')).toBe(`${18 * (i + 1)}pt`);
+      expect(a?.getAttribute('fo:text-indent')).toBe('-18pt');
+    });
+  }
+  expect(doc.paras[2].bullet).toBe('◆');
+});
+
 it('keeps ODT fields, section starts, list styles and CDATA', async () => {
   const t = one({ kind: 'toc', levels: 2 });
   t.hf.start = 4;
@@ -116,6 +205,49 @@ it('keeps ODT fields, section starts, list styles and CDATA', async () => {
   expect(doc.paras[2].scheme).toBe('roman');
   expect(doc.paras[3].section).toMatchObject({ kind: 'nextPage', restart: 7 });
   expect(Object.values(doc.objects)).toEqual(expect.arrayContaining([{ kind: 'seq', name: 'Figure' }, { kind: 'toc', levels: 2 }]));
+});
+
+it('keeps ODT section page breaks and restarts on tables and contents', async () => {
+  const blocks: DocObject[] = [{ kind: 'table', table: exampleTable() }, { kind: 'toc', levels: 2 }];
+  for (const block of blocks) {
+    const t = one(block);
+    t.runs.unshift({ text: 'Before\n' });
+    t.paras = [{}, { section: { kind: 'nextPage', restart: 7 } }];
+    const bytes = await writeOdt(t);
+    const xml = strFromU8(unzipSync(bytes)['content.xml']);
+    expect(xml).toContain('fo:break-before="page"');
+    expect(xml).toContain('style:page-number="7"');
+    const { doc } = readOdt(bytes);
+    expect(doc.paras).toHaveLength(2);
+    expect(doc.paras[1].section).toMatchObject({ kind: 'nextPage', restart: 7 });
+    expect(Object.values(doc.objects)[0].kind).toBe(block.kind);
+  }
+});
+
+it('reports only the applicable ODT generated-list warning', async () => {
+  const warnings = async (o: DocObject) => {
+    const notes: string[] = [];
+    await writeOdt(one(o), { warn: (s) => notes.push(s) });
+    return notes.join(' ');
+  };
+  const toc = await warnings({ kind: 'toc', levels: 2 });
+  expect(toc).toMatch(/update the table of contents/i);
+  expect(toc).not.toContain('.docx');
+  const lists: DocObject[] = [{ kind: 'tof', name: 'Figure' }, { kind: 'index' }, { kind: 'toa', cat: 1 }];
+  for (const list of lists) {
+    const notes = await warnings(list);
+    expect(notes).toContain('.docx');
+    expect(notes).not.toMatch(/table of contents/i);
+  }
+});
+
+it('ignores placeholder JPEG density in both JFIF units', () => {
+  for (const unit of [1, 2]) {
+    const header = (n: number) => new Uint8Array([255, 216, 255, 224, 0, 16,
+      74, 70, 73, 70, 0, 1, 2, unit, 0, n, 0, n, 0, 0, 255, 217]);
+    expect(pictureDpi(header(1), 'image/jpeg')).toBeNull();
+    expect(pictureDpi(header(100), 'image/jpeg')).toBeCloseTo(unit === 1 ? 100 : 254);
+  }
 });
 
 it('rejects zero PNG density and bounds Exif rationals to their APP1 segment', () => {

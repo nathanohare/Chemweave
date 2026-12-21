@@ -2208,7 +2208,12 @@ class RtfWriter {
     }
     if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return this.pictureBytes(got.bytes, mime === 'image/png' ? 'png' : 'jpeg', w, h, px);
     if (mime === 'image/x-emf' && pictureMime('', got.bytes) === mime) return this.pictureBytes(got.bytes, 'emf', w, h, px);
-    if (mime === 'image/bmp' && got.bytes[0] === 66 && got.bytes[1] === 77 && bmpOfDib(got.bytes.subarray(14))) return this.pictureBytes(got.bytes.subarray(14), 'dib', w, h, px);
+    if (mime === 'image/bmp' && got.bytes[0] === 66 && got.bytes[1] === 77) {
+      const dib = got.bytes.subarray(14);
+      const packed = bmpOfDib(dib);
+      // A packed DIB has no bfOffBits. Only strip the file header if its pixel offset agrees.
+      if (packed?.type === 'image/bmp' && got.bytes.subarray(10, 14).every((b, i) => b === packed.bytes[10 + i])) return this.pictureBytes(dib, 'dib', w, h, px);
+    }
     let png: Uint8Array | null = null;
     try {
       if (mime === 'image/svg+xml') {

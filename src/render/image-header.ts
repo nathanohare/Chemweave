@@ -46,8 +46,9 @@ export function jpegDensity(b: Uint8Array): { x: number; y: number } | null {
     i = end;
     if (marker === 224 && data.length >= 12 && String.fromCharCode(...data.subarray(0, 5)) === 'JFIF\0') {
       const k = data[7] === 1 ? 1 : data[7] === 2 ? 2.54 : 0;
-      const x = k * (data[8] * 256 + data[9]), y = k * (data[10] * 256 + data[11]);
-      if (x && y) return { x, y };
+      const x = data[8] * 256 + data[9], y = data[10] * 256 + data[11];
+      // A 1 by 1 placeholder is also used with centimeter units. Try Exif before falling back.
+      if (k && x > 1 && y > 1) return { x: x * k, y: y * k };
     }
     if (marker !== 225 || data.length < 14 || String.fromCharCode(...data.subarray(0, 6)) !== 'Exif\0\0') continue;
     // All offsets are relative to the TIFF header and confined to this APP1 segment.
@@ -71,7 +72,7 @@ export function jpegDensity(b: Uint8Array): { x: number; y: number } | null {
       if (tag === 0x11a) x = dpi; else y = dpi;
     }
     const k = unit === 2 ? 1 : unit === 3 ? 2.54 : 0;
-    if (k && x) exif = { x: x * k, y: (y || x) * k };
+    if (k && x > 1 && (y || x) > 1) exif = { x: x * k, y: (y || x) * k };
   }
   return exif;
 }

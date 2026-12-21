@@ -33,13 +33,14 @@ const OTHER_EXT: Record<string, string> = Object.assign(Object.create(null) as R
 const EXT_OTHER: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   wdp: 'image/vnd.ms-photo', hdp: 'image/vnd.ms-photo', jxr: 'image/jxr', ico: 'image/vnd.microsoft.icon',
   heic: 'image/heic', heif: 'image/heif', heics: 'image/heic-sequence', heifs: 'image/heif-sequence', avif: 'image/avif',
+  emz: 'image/x-emz', wmz: 'image/x-wmz',
 });
 
 /**
  * Extensions a picture never takes: the package's own and other parts' (relationships, XML, embedded
  * objects, fonts, workbooks, sound and video), whose default type a picture's would replace.
  */
-const RESERVED = new Set(['rels', 'xml', 'bin', 'vml', 'xlsx', 'xlsm', 'xlsb', 'docx', 'docm', 'pptx', 'pptm', 'fntdata', 'odttf', 'ttf', 'otf', 'mp4', 'm4v', 'mov', 'wmv', 'avi', 'mp3', 'm4a', 'wav', 'wma', 'emz', 'wmz']);
+const RESERVED = new Set(['rels', 'xml', 'bin', 'vml', 'xlsx', 'xlsm', 'xlsb', 'docx', 'docm', 'pptx', 'pptm', 'fntdata', 'odttf', 'ttf', 'otf', 'mp4', 'm4v', 'mov', 'wmv', 'avi', 'mp3', 'm4a', 'wav', 'wma']);
 
 /** A content type as OPC writes one (RFC 7231 tokens), lower case; null for anything else. */
 const typeOk = (t: string): boolean => /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(t);
@@ -65,6 +66,10 @@ export function canonicalPicture(mime: string): string {
 export function picturePart(mime: string | undefined, sourceExt?: string, bytes?: Uint8Array): { ext: string; type: string; byDefault: boolean } | null {
   let m = canonicalPicture(mime ?? '');
   const se = sourceExt?.toLowerCase();
+  // Compressed metafiles can carry the uncompressed format's type. Keep their extension and type together.
+  if (se === 'emz' || se === 'wmz') {
+    return { ext: se, type: m.startsWith('image/') && typeOk(m) ? m : EXT_OTHER[se], byDefault: false };
+  }
   if (!PICTURE_EXT[m] && !m.startsWith('image/')) {
     // (no picture type given: by its name, else by its first bytes, else by its name among the other
     // kinds Office files hold, as a preview read with its extension only is: HD Photo's .wdp)
@@ -77,6 +82,8 @@ export function picturePart(mime: string | undefined, sourceExt?: string, bytes?
   if (!m || m === 'application/octet-stream') m = 'application/octet-stream';
   else if (!m.startsWith('image/') || !typeOk(m)) return null;
   const own = cleanExt(se);
+  // Unidentified bytes without a usable picture extension cannot be saved back as a picture.
+  if (m === 'application/octet-stream' && (!own || own === 'img')) return null;
   const fromType = m === 'application/octet-stream' ? undefined : cleanExt(OTHER_EXT[m] ?? m.slice(6).replace(/^x-/, '').split(/[.+]/).pop()!.replace(/[^a-z0-9]/g, '').slice(0, 12));
   // (its own extension, else one for its type, else a plain one; never one of a usual kind, which
   // would read back as that kind)
@@ -109,5 +116,6 @@ export function sniffPicture(b: Uint8Array): string | null {
 
 /** A picture's type when read from a part named `name`: by its extension, else by its first bytes. */
 export function pictureTypeOf(name: string, bytes: Uint8Array): string | null {
-  return EXT_PICTURE[name.split('.').pop()?.toLowerCase() ?? ''] ?? sniffPicture(bytes);
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  return EXT_PICTURE[ext] ?? sniffPicture(bytes) ?? EXT_OTHER[ext] ?? null;
 }

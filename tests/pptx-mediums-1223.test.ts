@@ -316,6 +316,17 @@ describe('review: a picture\'s type never retypes another part (#701)', () => {
 describe('review: pictures of unusual kinds in a deck are saved back (#701)', () => {
   // HD Photo as PowerPoint names it (ECMA-376 Part 1, 15.2.14 and the hdphoto relationship), bytes of no kind read here
   const ODD = new Uint8Array([0x49, 0x49, 0xbc, 0x01, 8, 0, 0, 0]);
+  it('keeps compressed metafile extensions and omits non-picture slide parts', async () => {
+    const bytes = new Uint8Array([31, 139, 8, 0, 0, 0, 0, 0, 0, 3]);
+    for (const ext of ['emz', 'wmz']) {
+      const files = await resave(readPptx(deck({ pic: { ext, mime: null, bytes } })));
+      const path = Object.keys(files).find((p) => p.endsWith('.' + ext))!;
+      expect(files[path]).toEqual(bytes);
+    }
+    const got = readPptx(deck({ pic: { ext: 'bin', mime: 'application/octet-stream', bytes: ODD } }));
+    expect(got.slides[0].contents.shapes.some((s) => s.kind === 'picture')).toBe(false);
+  });
+
   it('keeps a picture whose type has dots or dashes (image/vnd.ms-photo), under its own extension', async () => {
     const got = readPptx(deck({ pic: { ext: 'wdp', mime: 'image/vnd.ms-photo', bytes: ODD } }));
     const files = await resave(got);

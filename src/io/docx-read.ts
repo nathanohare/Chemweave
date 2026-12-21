@@ -171,6 +171,7 @@ const WARN = {
   noteObjects: 'Some pictures, structures, equations, fields (such as page numbers and caption numbers) and other objects inside footnotes and endnotes were left out.',
   manyColumns: 'Sections with more than four columns are shown as one column.',
   pictureKinds: 'Some pictures can\'t be shown here because their files are missing.',
+  pictureInvalid: 'Some pictures were left out because their files could not be identified as pictures.',
   pictureKept: 'Some pictures can\'t be shown here. Their original files were kept.',
   moves: 'Text moved while changes were tracked, without a name for the move, shows as a deletion and an insertion.',
   propChanges: 'Tracked changes to paragraph, section and table formatting were accepted (changes to text and its formatting are kept).',
@@ -3607,7 +3608,8 @@ class DocxReader {
     if (!path || !bytes?.length) { this.warn('pictureKinds'); return; }
     const ext = path.split('.').pop()?.toLowerCase();
     const declared = this.pkg.contentType(path)?.trim().toLowerCase();
-    const part = picturePart(declared && /^image\/[a-z0-9.+-]+$/.test(declared) ? declared : undefined, ext, bytes)!;
+    const part = picturePart(declared, ext, bytes);
+    if (!part) { this.warn('pictureInvalid'); return; }
     const mime = part.type;
     if (!part.byDefault) this.warn('pictureKept');
     if (mime === 'image/x-wmf') this.warn('wmf');

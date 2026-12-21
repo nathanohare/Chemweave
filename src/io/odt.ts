@@ -95,6 +95,7 @@ const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman:
 /** The paragraph styles this program saves a table's title and notes in; paragraphs in them next to a table are its title and notes. */
 const TITLE_STYLE = 'Table_20_Title';
 const NOTES_STYLE = 'Table_20_Notes';
+const BLOCK_START = 'ChemweaveBlockStart';
 
 interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element }
 
@@ -516,11 +517,20 @@ class OdtReader {
   private blocksIn(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
     // a table's title, read ahead of the table it is above (and where such paragraphs, not above a table, end: not looked at again)
     let title: TextRun[] | undefined;
+    let blockPage: ParaProps | undefined;
     let plainTo = 0;
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
       switch (el.localName) {
         case 'p': case 'h': {
+          // Fold the empty paragraph carrying a block's page settings back into that block.
+          if (!into && !el.hasChildNodes() && this.inStyle(el, BLOCK_START)) {
+            const next = els[this.captionParas(els, i + 1, TITLE_STYLE).to];
+            if (next?.localName === 'table' || next?.localName === 'table-of-content') {
+              blockPage = this.resolved(attr(el, 'text', 'style-name'), 'paragraph').para;
+              break;
+            }
+          }
           // paragraphs in this program's table title style just above a table are that table's title
           if (!into && i >= plainTo && this.inStyle(el, TITLE_STYLE)) {
             const got = this.captionParas(els, i, TITLE_STYLE);
@@ -586,7 +596,8 @@ class OdtReader {
           // (the paragraphs in the notes style just below it are its notes)
           const got = this.captionParas(els, i + 1, NOTES_STYLE);
           const notes = got.paras.length ? this.captionRuns(got.paras) : undefined;
-          this.table(el, title, notes, into);
+          this.table(el, title, notes, into, blockPage);
+          blockPage = undefined;
           title = undefined;
           i = got.to - 1;
           break;
@@ -605,8 +616,9 @@ class OdtReader {
               attr(src, 'text', 'use-index-marks') !== 'true' && attr(src, 'text', 'use-index-source-styles') !== 'true') {
             const links = !!src.getElementsByTagNameNS(NS.text, 'index-entry-link-start').length;
             this.b.object({ kind: 'toc', levels, ...(!links ? { noLinks: true } : {}) });
-            this.b.endPara(this.sectionStyle());
+            this.b.endPara(this.sectionStyle(blockPage));
           } else this.blocks(kids(el).filter((k) => !/-source$/.test(k.localName)), ctx, into);
+          blockPage = undefined;
           break;
         }
         case 'index-body': case 'alphabetical-index': case 'illustration-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
@@ -731,7 +743,7 @@ class OdtReader {
   }
 
   private sectionStyle(p: ParaProps = {}): ParaStyle {
-    if (!this.sectionPending && !p.restart) return {};
+    if (!this.sectionPending && !p.restart) return p.pageBreak ? { pageBreak: true } : {};
     this.sectionPending = false;
     if (!this.b.paraCount) { if (p.restart) this.pageStart = p.restart; return {}; }
     return { section: { kind: p.pageBreak ? 'nextPage' : 'continuous', ...(p.restart ? { restart: p.restart } : {}) } };
@@ -1010,7 +1022,7 @@ class OdtReader {
     return out;
   }
 
-  private table(el: Element, title?: TextRun[], notes?: TextRun[], into?: Into): void {
+  private table(el: Element, title?: TextRun[], notes?: TextRun[], into?: Into, page?: ParaProps): void {
     // (a table ends a numbered list: what follows it counts again)
     this.counter.step({});
     const cols: number[] = [];
@@ -1103,7 +1115,7 @@ class OdtReader {
     }
     const table: TableData = { cols, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head, lines: 'grid', ...(title?.length ? { title } : {}), ...(notes?.length ? { notes } : {}) };
     alignCells(table);
-    if (!into) { this.b.table({ kind: 'table', table }, this.sectionStyle()); return; }
+    if (!into) { this.b.table({ kind: 'table', table }, this.sectionStyle(page)); return; }
     // (in a header or footer: a paragraph of its own there)
     if (into.paras.length) into.runs.push({ text: '\n' });
     into.runs.push({ obj: this.b.reserve({ kind: 'table', table }), text: '\uFFFC' });
@@ -1312,7 +1324,8 @@ export const ODT_CHANGES_NOTE = 'Tracked changes were accepted in the OpenDocume
 /** Said when a text box's shape (Insert > Shapes) or gradient fill is saved as a plain box with one fill color in an OpenDocument file. */
 export const ODT_BOX_NOTE = 'Shapes and gradient fills of text boxes were saved as plain boxes with one fill color: save as .docx to keep them.';
 /** OpenDocument contents need a page layout update. Other generated lists still need Word. */
-export const ODT_TABLES_NOTE = 'Update the table of contents in the saved file to show page numbers. Save as .docx to keep tables of figures, indexes and tables of authorities.';
+export const ODT_TABLES_NOTE = 'Update the table of contents in the saved file to show page numbers.';
+const ODT_LISTS_NOTE = 'Save as .docx to keep tables of figures, indexes and tables of authorities.';
 /** Said when anything else can't be put in a saved OpenDocument file (a drawing that couldn't be made a picture, a table inside a table cell...). */
 export const ODT_LEFT_OUT_NOTE = 'Some objects could not be saved in the OpenDocument file and were left out: save as .docx to keep them.';
 
@@ -1388,19 +1401,31 @@ class ListState {
   }
 }
 
+const odtBullet = (level: number) => ['•', '◦', '▪'][level % 3];
+
+function listAlignment(i: number): string {
+  const left = pt(18 * (i + 1));
+  return `<style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${left}" fo:text-indent="-18pt" fo:margin-left="${left}"/></style:list-level-properties>`;
+}
+
 class OdtWriter {
   private customLists = new Map<string, { name: string; xml: string }>();
   private listStyle = (ps: ParaStyle): string => {
-    if (!ps.scheme && !ps.bullet) return ps.list === 'number' ? 'Numbering' : 'Bullets';
-    const key = JSON.stringify([ps.list, ps.scheme, ps.bullet]);
+    const level = Math.max(0, Math.min(8, ps.level ?? 0));
+    if (ps.list === 'bullet' && (!ps.bullet || ps.bullet === odtBullet(level))) return 'Bullets';
+    if (ps.list === 'number' && !ps.scheme) return 'Numbering';
+    const key = JSON.stringify(ps.list === 'bullet' ? [ps.list, level, ps.bullet] : [ps.list, ps.scheme]);
     const known = this.customLists.get(key);
     if (known) return known.name;
     const name = 'List' + (this.customLists.size + 1);
     const levels = schemeOf(ps.scheme).levels.map(({ fmt, text }, i) => {
-      if (ps.list === 'bullet') return `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc(ps.bullet || '•')}"/>`;
+      if (ps.list === 'bullet') {
+        const glyph = i === level && ps.bullet ? ps.bullet : odtBullet(i);
+        return `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc(glyph)}">${listAlignment(i)}</text:list-level-style-bullet>`;
+      }
       const match = /^([^%]*)(%[1-9](?:\.%[1-9])*)(.*)$/.exec(text);
       const count = match?.[2].split('.').length ?? 1;
-      return `<text:list-level-style-number text:level="${i + 1}" style:num-format="${NUM_FORMAT_OF[fmt]}" text:display-levels="${count}" style:num-prefix="${esc(match?.[1] ?? '')}" style:num-suffix="${esc(match?.[3] ?? '.')}"/>`;
+      return `<text:list-level-style-number text:level="${i + 1}" style:num-format="${NUM_FORMAT_OF[fmt]}" text:display-levels="${count}" style:num-prefix="${esc(match?.[1] ?? '')}" style:num-suffix="${esc(match?.[3] ?? '.')}">${listAlignment(i)}</text:list-level-style-number>`;
     }).join('');
     this.customLists.set(key, { name, xml: `<text:list-style style:name="${name}">${levels}</text:list-style>` });
     return name;
@@ -1591,7 +1616,7 @@ class OdtWriter {
       return r.link && box ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${box}</text:a>` : box;
     }
     // (nothing above was written: said so, rather than left out without a word)
-    this.deps.warn?.(o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' ? ODT_TABLES_NOTE : ODT_LEFT_OUT_NOTE);
+    this.deps.warn?.(o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' ? ODT_LISTS_NOTE : ODT_LEFT_OUT_NOTE);
     return '';
   }
 
@@ -1803,6 +1828,12 @@ class OdtWriter {
       if (p && paras[p].section) {
         out += lists.close() + (sections ? '</text:section>' : '') + `<text:section text:name="Section${++sections}">`;
       }
+      const { pageBreak, section } = paras[p];
+      if ((tb?.kind === 'table' || tb?.kind === 'toc') && (pageBreak || (section && (section.kind !== 'continuous' || section.restart)))) {
+        // A table or generated contents has no paragraph of its own to carry the page settings.
+        const name = this.paraStyle({ pageBreak, section, spaceBefore: 0, spaceAfter: 0, linePt: 1, lineRule: 'exact', keepNext: true }, BLOCK_START);
+        out += lists.close() + `<text:p text:style-name="${name}"/>`;
+      }
       if (tb?.kind === 'toc') {
         this.deps.warn?.(ODT_TABLES_NOTE);
         const levels = Math.max(1, Math.min(3, Math.round(tb.levels)));
@@ -1825,10 +1856,10 @@ class OdtWriter {
         const name = this.paraStyle(ps, 'Standard');
         // (the paragraph's bookmarks go at the start of the first entry)
         const entries = await this.bibEntries(only[0]);
-        let marks = this.bookmarksXml(ps);
-        for (const e of entries) { out += `<text:p text:style-name="${name}">${marks}${e}</text:p>`; marks = ''; }
-        // (a bibliography with no entries: its bookmarks are on an empty paragraph, not recorded and then lost)
-        if (marks) out += `<text:p text:style-name="${name}">${marks}</text:p>`;
+        const marks = this.bookmarksXml(ps);
+        const rest = entries.length > 1 ? this.paraStyle({ ...ps, section: undefined, pageBreak: undefined }, 'Standard') : name;
+        for (const [i, e] of entries.entries()) out += `<text:p text:style-name="${i ? rest : name}">${i ? '' : marks}${e}</text:p>`;
+        if (!entries.length && (marks || ps.section || ps.pageBreak)) out += `<text:p text:style-name="${name}">${marks}</text:p>`;
         continue;
       }
       const h = /^Heading(\d)$/.exec(ps.style ?? '');
@@ -1897,10 +1928,11 @@ class OdtWriter {
     st += '<style:style style:name="Table_20_Contents" style:display-name="Table Contents" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"/>';
     st += `<style:style style:name="${TITLE_STYLE}" style:display-name="Table Title" style:family="paragraph" style:class="extra"/>`;
     st += `<style:style style:name="${NOTES_STYLE}" style:display-name="Table Notes" style:family="paragraph" style:class="extra"/>`;
+    st += `<style:style style:name="${BLOCK_START}" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"/>`;
     st += '<style:style style:name="Footnote" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"><style:text-properties fo:font-size="10pt"/></style:style>';
     st += '<style:style style:name="Endnote" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"><style:text-properties fo:font-size="10pt"/></style:style>';
-    const bullets = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${['•', '◦', '▪'][i % 3]}"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${pt(18 * (i + 1))}" fo:text-indent="-18pt" fo:margin-left="${pt(18 * (i + 1))}"/></style:list-level-properties></text:list-level-style-bullet>`).join('');
-    const numbers = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-number text:level="${i + 1}" style:num-suffix="." style:num-format="${['1', 'a', 'i'][i % 3]}"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${pt(18 * (i + 1))}" fo:text-indent="-18pt" fo:margin-left="${pt(18 * (i + 1))}"/></style:list-level-properties></text:list-level-style-number>`).join('');
+    const bullets = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${odtBullet(i)}">${listAlignment(i)}</text:list-level-style-bullet>`).join('');
+    const numbers = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-number text:level="${i + 1}" style:num-suffix="." style:num-format="${['1', 'a', 'i'][i % 3]}">${listAlignment(i)}</text:list-level-style-number>`).join('');
     st += `<text:list-style style:name="Bullets">${bullets}</text:list-style><text:list-style style:name="Numbering">${numbers}</text:list-style>`;
     for (const style of this.customLists.values()) st += style.xml;
     const pg = t.page;
