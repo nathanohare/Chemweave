@@ -19,6 +19,7 @@ import { readTyped, maxOf } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
 import { WildcardTooLong } from '../sheet/fn-criteria';
 import { windowOpened } from './window-open';
+import { pickedCells } from './picked-cells';
 
 export interface DataUiHost {
   readonly view: SheetView;
@@ -263,7 +264,7 @@ export class SheetData {
   /** Every match, sheet by sheet (only within the selection when several cells are selected and searching one sheet). */
   private matches(): { s: Sheet; r: number; c: number }[] {
     const v = this.view;
-    const sel = v.sel.range;
+    const sel = pickedCells(v.sheet!, v.sel.range);
     const within = this.lastFind.within === 'sheet' && (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) ? sel : null;
     return this.sheetsSearched().flatMap((s) => findCells(s, this.lastFind, s === v.sheet ? within : null).map((h) => ({ s, ...h })));
   }
@@ -273,8 +274,10 @@ export class SheetData {
     const v = this.view, wb = v.wb!;
     const i = wb.sheets.indexOf(s);
     if (i !== wb.active) v.goSheet(i);
+    // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
+    if (v.sheet !== s) return;
     // keep a selected block selected while stepping through it, as Excel does
-    const sel = v.sel.range;
+    const sel = pickedCells(s, v.sel.range);
     if (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) {
       if (r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2) { v.select(sel, { r, c }, v.sel.anchor); return; }
     }
@@ -436,7 +439,7 @@ export class SheetData {
         allLevels: levels.value() === 'all',
         same: same.value() === 'same',
       };
-      const got = goToSpecial(s, v.sel.range, v.sel.active, o);
+      const got = goToSpecial(s, pickedCells(s, v.sel.range), v.sel.active, o);
       if (!got) return 'No cells were found.';
       v.selectAreas(got, k === 'region' || k === 'rowdiff' || k === 'coldiff' ? v.sel.active : undefined);
       const n = got.reduce((sum, a) => sum + (a.r2 - a.r1 + 1) * (a.c2 - a.c1 + 1), 0);

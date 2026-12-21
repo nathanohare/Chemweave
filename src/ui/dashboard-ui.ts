@@ -267,7 +267,7 @@ export class DashboardUi {
     const add: MenuItem[] = (Object.keys(TILE_NAMES) as TileKind[]).map((k) => [`Add ${TILE_NAMES[k]}…`, () => void this.addTile(k)] as MenuItem);
     if (!t) { popupMenu(x, y, [...add, null, ['Clear All Filters', () => this.clearFilters()], ['Dashboard Settings', () => this.focusPanel()]]); return; }
     const items: MenuItem[] = [];
-    if (t.kind === 'chart') items.push(['Clear Chart Filter', () => this.clearPick(t), !!t.pick?.length], ...this.chartItems(t), null);
+    if (t.kind === 'chart') items.push(['Clear Chart Filter', () => this.clearPick(t), !!t.pick?.length], ...this.chartItems(t, x, y), null);
     if (t.kind === 'slicer') items.push(['Clear This Slicer', () => this.update(t.id, { selected: undefined } as Partial<SlicerTile>, 'Clear Slicer'), !!t.selected?.length], null);
     items.push(
       ['Settings…', () => this.focusPanel()],
@@ -285,9 +285,9 @@ export class DashboardUi {
     popupMenu(x, y, items);
   }
 
-  private chartItems(t: ChartTile): MenuItem[] {
+  private chartItems(t: ChartTile, x: number, y: number): MenuItem[] {
     this.bindChart(t.id);
-    return this.host.charts.menuItems().filter((m) => !m || !/^(Bring|Send|Delete Chart|All Settings)/.test(m[0]));
+    return this.host.charts.menuItems(x, y).filter((m) => !m || !/^(Bring|Send|Delete Chart|All Settings)/.test(m[0]));
   }
 
   /** Let the chart tools (Chart tab, chart panel) change a chart tile. */

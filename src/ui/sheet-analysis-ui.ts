@@ -5,6 +5,7 @@
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow, absText, ONE_CELL } from './tool-window';
+import { pickedCells } from './picked-cells';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
@@ -66,7 +67,7 @@ export class SheetAnalysis {
     const w = ToolWindow.open;
     const s = this.view.sheet;
     if (!w || !s) return;
-    w.picked(this.view.sel.range, s.name !== w.home ? s.name : null);
+    w.picked(pickedCells(s, this.view.sel.range), s.name !== w.home ? s.name : null);
   }
 
   /** The selection as a range box shows it (empty when it's one empty cell). */
@@ -598,6 +599,8 @@ export class SheetAnalysis {
       }
     }, v.place());
     if ('newSheet' in target || sheet! !== v.sheet) v.goSheet(wb.sheets.indexOf(sheet!));
+    // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
+    if (v.sheet !== sheet!) return;
     v.select({ r1: at!.row, c1: at!.col, r2: at!.row + r.cells.length - 1, c2: at!.col + Math.max(0, (r.cells[0]?.length ?? 1) - 1) });
     v.refresh();
   }
