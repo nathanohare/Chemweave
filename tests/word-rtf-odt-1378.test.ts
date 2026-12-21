@@ -197,6 +197,18 @@ describe('OpenDocument files (#1378)', () => {
     expect(plain(back).split('\n').slice(1)).toEqual(['Methods', 'Results']);
   });
 
+  it('keeps a page break, a page number and a bookmark on the contents\' paragraph', async () => {
+    const wants: DocText['paras'] = [{ pageBreak: true, marks: ['Top'] }, { section: { kind: 'nextPage', restart: 3 } }];
+    for (const want of wants) {
+      const t = doc([], [{}, want, { style: 'Heading1' }]);
+      t.runs = [{ ...N(), text: 'Cover\n' }, objectRun(1, N()), { ...N(), text: '\nMethods' }];
+      t.objects = { 1: { kind: 'toc', levels: 2 } };
+      const back = readOdt(await writeOdt(t)).doc;
+      expect(back.paras[1]).toMatchObject(want);
+      expect(objects(back)).toEqual([{ kind: 'toc', levels: 2 }]);
+    }
+  });
+
   it('keeps a list\'s own numbering and bullets', async () => {
     const paras: DocText['paras'] = [{ list: 'number', scheme: 'roman' }, { list: 'number', scheme: 'legal' }, { list: 'bullet', bullet: '◆' }, { list: 'bullet' }];
     const back = readOdt(await writeOdt(doc(['One', 'Two', 'Three', 'Four'], paras))).doc;

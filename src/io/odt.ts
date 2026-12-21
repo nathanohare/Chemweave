@@ -631,7 +631,7 @@ class OdtReader {
             if (heading) this.blocks(kids(heading), ctx);
             this.counter.step({});
             this.b.object({ kind: 'toc', levels: Math.min(3, Math.floor(depth)), ...(src.getElementsByTagNameNS(NS.text, 'index-entry-link-start').length ? {} : { noLinks: true }) }, this.b.styleLook({}));
-            this.b.endPara({});
+            this.b.endPara(this.contentsPara(heading ? undefined : kid(inside, 'p')));
           } else this.blocks(kids(el).filter((k) => !/-source$/.test(k.localName)), ctx, into);
           break;
         }
@@ -756,6 +756,26 @@ class OdtReader {
     return undefined;
   }
 
+  /** What a live contents' paragraph has from its first line: the page or section begun there, and the bookmarks before its text. */
+  private contentsPara(first: Element | null | undefined): ParaStyle {
+    if (!first) return {};
+    const p = this.resolved(attr(first, 'text', 'style-name'), 'paragraph').para, marks: string[] = [];
+    for (const n of Array.from(first.childNodes)) {
+      const name = n.nodeType === 1 && (n as Element).localName === 'bookmark' ? attr(n as Element, 'text', 'name') : null;
+      if (!name) break;
+      marks.push(name);
+    }
+    return { ...(marks.length ? { marks } : {}), ...this.pageBegun(p) };
+  }
+
+  /** The page a paragraph begins: where its page numbers start again, those of the document's start are its first page's, and further on a section's on a new page. */
+  private pageBegun(p: ParaProps): Pick<ParaStyle, 'pageBreak' | 'section'> {
+    if (!p.restart) return p.pageBreak ? { pageBreak: true } : {};
+    if (this.b.paraCount) return { section: { kind: 'nextPage', restart: p.restart } };
+    this.firstPage = p.restart;
+    return p.pageBreak ? { pageBreak: true } : {};
+  }
+
   private paragraph(el: Element, ctx: { list: ListCtx | null }, into?: Into): void {
     const look = this.resolved(attr(el, 'text', 'style-name'), 'paragraph');
     const level = el.localName === 'h' ? Number(attr(el, 'text', 'outline-level') ?? '1') : 0;
@@ -767,9 +787,8 @@ class OdtReader {
       ...(ctx.list ? { list: ctx.list.kind, ...(ctx.list.level ? { level: ctx.list.level } : {}), ...(ctx.list.cont ? { cont: true } : {}), indent: undefined, firstLine: undefined } : {}),
     };
     if (!into && p.restart) {
-      // (page numbers that start again at the document's start are its first page's; further on, a section's on a new page)
-      if (!this.b.paraCount) this.firstPage = p.restart;
-      else { ps.section = { kind: 'nextPage', restart: p.restart }; delete ps.pageBreak; }
+      delete ps.pageBreak;
+      Object.assign(ps, this.pageBegun(p));
     }
     const looks = ctx.list?.style ? this.listLooks.get(ctx.list.style) : undefined;
     if (looks && ps.list === 'number' && looks.scheme) ps.scheme = looks.scheme;
@@ -1520,7 +1539,6 @@ class ListState {
 }
 
 class OdtWriter {
-  /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
   /** The list styles in use beside the usual two, by what they show; and how many live caption numbers each sequence has so far. */
   private ownLists = new Map<string, { name: string; xml: string }>();
   private sequences = new Map<string, number>();
@@ -1546,7 +1564,13 @@ class OdtWriter {
     let source = `<text:table-of-content-source text:outline-level="${levels}" text:use-index-marks="false">`;
     for (let n = 1; n <= levels; n++) source += `<text:table-of-content-entry-template text:outline-level="${n}" text:style-name="Contents_20_${n}">${o.noLinks ? '' : '<text:index-entry-link-start/>'}<text:index-entry-chapter/><text:index-entry-text/><text:index-entry-tab-stop style:type="right" style:leader-char="."/><text:index-entry-page-number/>${o.noLinks ? '' : '<text:index-entry-link-end/>'}</text:table-of-content-entry-template>`;
     const start = this.bookmarksXml(ps);
-    const lines = entries.map((e, i) => `<text:p text:style-name="Contents_20_${Math.min(levels, e.level)}">${i ? '' : start}${odText(`${e.num ? `${e.num} ` : ''}${e.text}`)}<text:tab/>${odText(this.pageOf?.(e.para) ?? '')}</text:p>`);
+    // (a page begun by the contents is begun by its first line)
+    const brk = ps.pageBreak || (ps.section && ps.section.kind !== 'continuous');
+    const styleAt = (e: { level: number }, i: number) => {
+      const level = Math.min(levels, e.level), name = `Contents_20_${level}`;
+      return !i && brk ? this.paraStyle({ pageBreak: ps.pageBreak, section: ps.section, indent: (level - 1) * TOC_INDENT }, name) : name;
+    };
+    const lines = entries.map((e, i) => `<text:p text:style-name="${styleAt(e, i)}">${i ? '' : start}${odText(`${e.num ? `${e.num} ` : ''}${e.text}`)}<text:tab/>${odText(this.pageOf?.(e.para) ?? '')}</text:p>`);
     return `<text:table-of-content text:name="Contents${++this.contents}">${source}</text:table-of-content-source><text:index-body>${lines.join('')}</text:index-body></text:table-of-content>`;
   }
   private contents = 0;
@@ -1556,6 +1580,7 @@ class OdtWriter {
     return this.sequences.size ? `<text:sequence-decls>${[...this.sequences.keys()].map((n) => `<text:sequence-decl text:display-outline-level="0" text:name="${n}"/>`).join('')}</text:sequence-decls>` : '';
   }
 
+  /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
   private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   /** The bookmark names written so far: a name is in the file once (ODF 1.3 Part 3, 6.2.1: text:name of text:bookmark names it, so two with one name would be one). */
   private markNames = new Set<string>();
