@@ -68,6 +68,9 @@ export function handleCursor(which: HandleId): string {
   }
 }
 
+/** An arc arrow's width or height diamond: the two-way arrow along the way it drags, for an arrow whose line from tail to head is at `deg` degrees. */
+export const arcHandleCursor = (which: 'ea' | 'eb', deg: number): string => turnedHandleCursor(which === 'ea' ? 'e' : 's', deg);
+
 /** A resize handle's pointer on a box turned `deg` degrees clockwise: the two-way arrow nearest its turned direction. */
 export function turnedHandleCursor(which: HandleId, deg: number): string {
   const ways: Partial<Record<HandleId, number>> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
