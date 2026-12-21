@@ -6,7 +6,7 @@ import type { ParaStyle, TableCell, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
 import { ListCounter, cleanPara, fitParas, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
-import { nextObjectId, objectOffsets, objectRun, paraFromStyle, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
+import { nextObjectId, objectOffsets, objectRun, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
 import { linkedHf, sectionsOf } from './sections';
 
@@ -165,7 +165,7 @@ function cellSettings(p: ParaStyle, Normal: NamedStyle, n: number | undefined): 
     else if (q.list === 'number' && !q.cont && n !== listInfo([q])[0].n) q = { ...q, startAt: n, restart: true };
   }
   if (!q.style) {
-    for (const k of ['spaceBefore', 'spaceAfter', 'line', 'indent', 'firstLine', 'keepNext', 'keepLines', 'noWidow'] as const) if (q[k] === Normal[k]) q = { ...q, [k]: undefined };
+    for (const k of PARA_KEYS) if (k !== 'align' && k !== 'rtl' && q[k] === Normal[k]) q = { ...q, [k]: undefined };
     if (JSON.stringify(q.border) === JSON.stringify(Normal.border)) q = { ...q, border: undefined };
     if (q.shade === Normal.shade) q = { ...q, shade: undefined };
   }

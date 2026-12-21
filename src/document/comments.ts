@@ -212,8 +212,8 @@ export function commentSpan(text: string, start: number, end: number): [number, 
   const after = (i: number) => (i >= 0 && i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '');
   const before = (i: number) => { const two = after(i - 2); return two.length === 2 ? two : text.slice(Math.max(0, i - 1), i); };
   let a = start, b = start;
-  while (isWord(before(a))) a -= before(a).length;
-  while (isWord(after(b))) b += after(b).length;
+  while (isWord(before(a))) a -= before(a).length; // bounded: a character of the text each turn ('' at its ends is no word)
+  while (isWord(after(b))) b += after(b).length; // bounded: as above
   if (b > a) return [a, b];
   const left = before(start), right = after(start);
   if (left && left !== '\n') return [start - left.length, start];
