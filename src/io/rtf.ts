@@ -20,7 +20,8 @@ import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, NOTE_SCALE, WORD_MAX_COLS } from '../table';
-import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
+import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
+import { dibInWmf, emfInWmf } from '../render/wmf-read';
 import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
@@ -30,8 +31,8 @@ import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
+import { TOC_INDENT, captionSwitch, parseToc, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -173,6 +174,8 @@ interface Field {
   inCode?: boolean;
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean };
+  /** A contents, an index or another list put in as this program's own (listField). */
+  list?: boolean;
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
   seq?: { name: string; placed: boolean; /** Counted but shown as nothing (a \\h field, or one whose result is hidden text). */ hid?: boolean; /** The number the hidden result cached, which a later \\s or \\r reads. */ cache?: string; /** The switches as written. */ switches: string; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
@@ -220,6 +223,26 @@ function bmpOfDib(dib: Uint8Array): { bytes: Uint8Array; type: string } | null {
   out.set([0x42, 0x4d, size & 255, (size >>> 8) & 255, (size >>> 16) & 255, (size >>> 24) & 255, 0, 0, 0, 0, offset & 255, (offset >>> 8) & 255, (offset >>> 16) & 255, (offset >>> 24) & 255]);
   out.set(dib, 14);
   return { bytes: out, type: 'image/bmp' };
+}
+
+/**
+ * A device-dependent bitmap's pixels (RTF 1.9.1, Pictures: \\wbitmapN, its bits a pixel \\wbmbitspixelN, 1 when not given, and
+ * its bytes a row \\wbmwidthbytesN) as a packed DIB, stored top down with rows of whole 4 bytes. Null for one that says
+ * nothing of its colors (4, 8 and 16 bits a pixel, which the screen it came from gave), or whose bytes are not its size.
+ */
+function dibOfDdb(b: Uint8Array, p: { w?: number; h?: number; planes?: number; bits?: number; stride?: number }): Uint8Array | null {
+  const { w = 0, h = 0, planes = 1, bits = 1 } = p;
+  if (!w || !h || planes !== 1 || ![1, 24, 32].includes(bits)) return null;
+  const row = Math.ceil(w * bits / 8), stride = p.stride ?? row + row % 2;
+  if (stride < row || stride * h > b.length) return null;
+  const full = Math.ceil(row / 4) * 4, start = bits === 1 ? 48 : 40;
+  const out = new Uint8Array(start + full * h);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 40, true); v.setInt32(4, w, true); v.setInt32(8, -h, true); v.setUint16(12, 1, true); v.setUint16(14, bits, true);
+  // (a one-color bitmap: 0 is black and 1 white)
+  if (bits === 1) out.set([0, 0, 0, 0, 255, 255, 255, 0], 40);
+  for (let i = 0; i < h; i++) out.set(b.subarray(i * stride, i * stride + row), start + i * full);
+  return out;
 }
 
 /**
@@ -317,7 +340,7 @@ class RtfReader {
   private name = '';
   private rgb: [number, number, number] | null = null;
   private styleNum = 0;
-  private pict: { hex: string; bins: Uint8Array[]; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number; cropL?: number; cropR?: number; cropT?: number; cropB?: number } | null = null;
+  private pict: { hex: string; bins: Uint8Array[]; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number; cropL?: number; cropR?: number; cropT?: number; cropB?: number; /** A Windows bitmap's planes, bits a pixel and bytes a row (\\wbmplanesN and the rest). */ planes?: number; bits?: number; stride?: number } | null = null;
   /** Footnotes and text boxes being read (one inside another stacks): their runs, kept apart from the text. */
   private notes: NoteState[] = [];
   private get note(): NoteState | null { return this.notes[this.notes.length - 1] ?? null; }
@@ -500,7 +523,28 @@ class RtfReader {
     }
   }
 
+  /**
+   * A field that is a table of contents or of figures, an index or a table of authorities (TOC, INDEX, TOA), alone in its paragraph of the
+   * body: this program's own, worked out here, as docx-read reads Word's. Its lines, as the file last had them, are left out.
+   */
+  private listField(): boolean {
+    const f = this.field;
+    if (!f || f.outer || f.inCode || this.note || this.ps.intbl || this.st.hidden || this.row.length || this.b.hasText) return false;
+    const ins = f.inst.trim();
+    const index = parseIndex(ins), toa = index ? null : parseToa(ins);
+    const o: DocObject | null = index ? { kind: 'index', ...index } : toa ? { kind: 'toa', ...toa } : parseToc(ins);
+    if (!o) return false;
+    this.place(o, this.look());
+    this.listPara = true;
+    f.list = true;
+    return true;
+  }
+  /** The paragraph being read holds a list field's object: its indents and tab stops are its last line's, not kept. */
+  private listPara = false;
+
   private groupOpened(): void {
+    // (nothing in what isn't read is a destination of its own: a bookmark in a contents' line is not the text's)
+    if (this.st.dest === 'skip') return;
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
       const m = /^\\\*\\([a-zA-Z]+)/.exec(this.src.slice(this.i, this.i + 40));
@@ -538,6 +582,8 @@ class RtfReader {
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
     if (this.field && this.stack.length === this.field.depth) {
+      // (a contents or an index with no result text)
+      if (!this.field.list) this.listField();
       // (a page number field with no result text: in the look round it)
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
       // (a caption number with no result text: in the look round it)
@@ -819,7 +865,9 @@ class RtfReader {
       return;
     }
     this.flushTable();
-    const ps = this.paraStyle(true);
+    const own = this.paraStyle(true);
+    const ps: ParaStyle = !this.listPara ? own : own.pageBreak ? { pageBreak: true } : {};
+    this.listPara = false;
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
     if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
     if (this.ta.length) { ps.ta = this.ta; this.ta = []; }
@@ -1012,6 +1060,7 @@ class RtfReader {
       case 'fldrslt': {
         // (the result of a field inside another field's instruction is part of that instruction, shown nowhere)
         if (this.field?.inCode) { st.dest = 'skip'; return; }
+        if (this.listField()) { st.dest = 'skip'; return; }
         st.dest = 'text';
         // a page number (PAGE) or the number of pages (NUMPAGES) in a header or footer: the field, not the number it showed when saved
         const pg = this.note?.hf && this.field ? /^\s*(PAGE|NUMPAGES)\b/i.exec(this.field.inst) : null;
@@ -1251,7 +1300,14 @@ class RtfReader {
       case 'jpegblip': if (this.pict) this.pict.type = 'image/jpeg'; return;
       // a device-independent bitmap (RTF 1.9.1, Pictures: \dibitmapN, a packed DIB) opens as the BMP file it is the body of
       case 'dibitmap': if (this.pict) this.pict.type = 'dib'; return;
-      case 'emfblip': case 'wmetafile': case 'macpict': case 'wbitmap': if (this.pict) this.pict.type = 'other'; return;
+      // an enhanced metafile, a Windows metafile and a device-dependent bitmap (RTF 1.9.1, Pictures: \emfblip, \wmetafileN, \wbitmapN)
+      case 'emfblip': if (this.pict) this.pict.type = 'image/x-emf'; return;
+      case 'wmetafile': if (this.pict) this.pict.type = 'wmf'; return;
+      case 'wbitmap': if (this.pict) this.pict.type = 'ddb'; return;
+      case 'wbmplanes': if (this.pict) this.pict.planes = n ?? 0; return;
+      case 'wbmbitspixel': if (this.pict) this.pict.bits = n ?? 0; return;
+      case 'wbmwidthbytes': if (this.pict) this.pict.stride = n ?? 0; return;
+      case 'macpict': if (this.pict) this.pict.type = 'other'; return;
       // (a size that is 0 or less is none, and a scale that is 0 or less is 100%: a damaged file can give any; a
       // size past 22 inches is 22 inches, the most [MS-DOC] 2.9.193 PICMID allows, and a scale past 1000% is 1000%)
       case 'picw': if (this.pict) this.pict.w = n !== null && n > 0 ? Math.min(n, 31680) : undefined; return;
@@ -1434,7 +1490,7 @@ class RtfReader {
     this.pict = null;
     if (!p) return;
     const older = 'Pictures in RTF\'s older picture formats (metafiles, bitmaps) were left out.';
-    if (p.type !== 'image/png' && p.type !== 'image/jpeg' && p.type !== 'dib') { this.warnings.add(older); return; }
+    if (!p.type || p.type === 'other') { this.warnings.add(older); return; }
     const tail = p.hex ? hexBytes(p.hex) : null;
     const parts = tail ? [...p.bins, tail] : p.bins;
     let bytes: Uint8Array | null = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
@@ -1442,15 +1498,25 @@ class RtfReader {
     for (const part of parts) { bytes.set(part, at); at += part.length; }
     if (!bytes.length) return;
     let type = p.type;
-    if (type === 'dib') {
-      const bmp = bmpOfDib(bytes);
+    // (a metafile's \picw and \pich are not pixels: RTF 1.9.1, Pictures. Its size in pixels is its own)
+    let px = p.w && p.h ? { w: p.w, h: p.h } : undefined;
+    if (type === 'image/x-emf' || type === 'wmf') {
+      const emf = type === 'wmf' ? emfInWmf(bytes) : bytes;
+      const dib = type === 'wmf' && !emf ? dibInWmf(bytes) : null;
+      const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
+      if (!got) { this.warnings.add(older); return; }
+      ({ bytes, type } = got);
+      px = imageSize(bytes, type) ?? undefined;
+    } else if (type === 'dib' || type === 'ddb') {
+      const dib = type === 'ddb' ? dibOfDdb(bytes, p) : bytes;
+      const bmp = dib && bmpOfDib(dib);
       if (!bmp) { this.warnings.add(older); return; }
       ({ bytes, type } = bmp);
     }
     const src = dataUrl(bytes, type);
     // its own size (\picwgoal, \pichgoal: the size before cropping or scaling, as [MS-DOC] 2.9.193 PICMID's dxaGoal, which
     // they are written from), less what is cropped off each side, then scaled (\picscalex, \picscaley): what the page shows
-    const fullW = p.goalW ?? (p.w ?? 100) * 0.75, fullH = p.goalH ?? (p.h ?? 100) * 0.75;
+    const fullW = p.goalW ?? (px?.w ?? p.w ?? 100) * 0.75, fullH = p.goalH ?? (px?.h ?? p.h ?? 100) * 0.75;
     // (a floating picture's cropping may be its shape's instead, cropFromLeft...: read when the picture has none of its own)
     const own = p.cropL || p.cropT || p.cropR || p.cropB, sc = this.shape?.crop;
     const crop = !own && sc ? { l: sc.l ?? 0, t: sc.t ?? 0, r: sc.r ?? 0, b: sc.b ?? 0 }
@@ -1459,7 +1525,7 @@ class RtfReader {
     const cut = cuts(crop) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b);
     const w = fullW * (cut ? 1 - crop.l - crop.r : 1) * (p.scaleX ?? 1), h = fullH * (cut ? 1 - crop.t - crop.b : 1) * (p.scaleY ?? 1);
     const r4 = (v: number) => Math.round(v * 10000) / 10000;
-    const o: DocObject = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(p.w && p.h ? { px: { w: p.w, h: p.h } } : {}), ...(cut ? { crop: { l: r4(crop.l), t: r4(crop.t), r: r4(crop.r), b: r4(crop.b) } } : {}) };
+    const o: DocObject = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(px ? { px } : {}), ...(cut ? { crop: { l: r4(crop.l), t: r4(crop.t), r: r4(crop.r), b: r4(crop.b) } } : {}) };
     this.place(o, this.outerLook());
   }
 

@@ -157,6 +157,20 @@ export function emptyTof(name: string): string {
 /** A caption label as a field switch's quoted text (TOC \\c "..."): without quotes or backslashes, which would end the text or escape its closing quote. */
 export const captionSwitch = (name: string): string => name.replace(/["\\\u201c\u201d]/g, '');
 
+/**
+ * Word's TOC field code as this program's object: a table of figures (the captions of one label, \\c "Figure", or those in
+ * the Caption style), else a table of contents of its heading levels (\\o "1-3"; without \\h its lines are no links). Null for any other field.
+ */
+export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?: boolean } | { kind: 'tof'; name: string } | null {
+  const toc = /^\s*TOC\b(.*)$/is.exec(instr)?.[1];
+  if (toc === undefined) return null;
+  // (each pattern reads a very long run of spaces once: the code comes from a file)
+  const fig = /\\c\s+(?:"([^"\\]*)|([^"\\]+))/i.exec(toc);
+  if (fig || /\\t\s+"?caption\b/i.test(toc)) return { kind: 'tof', name: (fig?.[1] ?? fig?.[2] ?? '').trim() };
+  const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(toc);
+  return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(toc) ? {} : { noLinks: true }) };
+}
+
 export const TOF_NAMES = ['Figure', 'Scheme', 'Table', 'Chart', ''] as const;
 
 /**
