@@ -983,12 +983,11 @@ export function reagents(text: string): Quantity[] {
 const WORKUP = /\b(?:quench(?:ed|ing)?|extract(?:ed|ion|ions)?|wash(?:ed|ing)?|dried|drying|concentrat(?:ed|ion)|evaporat(?:ed|ion)|purif(?:ied|ication|y)|chromatograph\w*|column|filter(?:ed|ing)?|filtration|dilut(?:ed|ion)|work-?up|poured|recrystalli[sz]\w*|separated|brine|TLC|Rf|eluent|eluting|silica)\b/i;
 
 const COOLED = /\bcool(?:ed|ing)?\b/i;
-const VESSEL = String.raw`(?:flasks?|vials?|tubes?|vessels?|glassware|apparatus|Schlenk|reactors?|autoclave)\b`;
 // glassware dried before use ("an oven-dried 25 mL vial", "a flask was dried in an oven and charged with"), and dried
 // solvents: no work-up; a product that is "vacuum-dried at 60 °C" is
 const DRIED_BEFORE = [
-  new RegExp(String.raw`\b(?:(?:oven|flame|furnace|heat[- ]gun|vacuum|pre)[- ]?|freshly )?dried (?!(?:over|with|in|under|and|by|at|for|to|on) )(?:(?!and )[^\s,.;]+ ){0,5}?${VESSEL}`, 'gi'),
-  new RegExp(String.raw`\b${VESSEL} (?:was|were) (?:(?:oven|flame|furnace|vacuum|pre)[- ]?)?dried\b(?=[^.;]{0,120}\b(?:charged|added|cooled|evacuated|purged|equipped|filled)\b)`, 'gi'),
+  /\b(?:(?:oven|flame|furnace|heat[- ]gun|vacuum|pre)[- ]?|freshly )?dried (?!(?:over|with|in|under|and|by|at|for|to|on) )(?:(?!and )[^\s,.;]+ ){0,5}?(?:flasks?|vials?|tubes?|vessels?|glassware|apparatus|Schlenk|reactors?|autoclave)\b/gi,
+  /\b(?:flasks?|vials?|tubes?|vessels?|glassware|apparatus|Schlenk|reactors?|autoclave)\b (?:was|were) (?:(?:oven|flame|furnace|vacuum|pre)[- ]?)?dried\b(?=[^.;]{0,120}\b(?:charged|added|cooled|evacuated|purged|equipped|filled)\b)/gi,
   /\bdried (?:THF|DCM|CH2Cl2|dichloromethane|toluene|DMF|DMSO|MeCN|acetonitrile|Et2O|diethyl ether|dioxane|MeOH|EtOH|solvents?)\b/gi,
 ];
 const ADDS = /\b(?:add(?:ed|ition)|charged|treated)\b/i;
