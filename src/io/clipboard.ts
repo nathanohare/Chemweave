@@ -41,7 +41,7 @@ import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canva
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
-import { drawingInPng, drawingInSvg } from './picture-drawing';
+import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
@@ -234,7 +234,7 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
  * of the thing it named; names of things not pasted are dropped, and an object naming nothing
  * pasted is left out.
  */
-function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's', Map<number, number>>): void {
+export function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's', Map<number, number>>): void {
   const add: Doc['kept'] = [];
   for (const k of src.kept) {
     const refs: Record<string, string> = {};
@@ -466,7 +466,15 @@ export function nativeDrawing(text: string): Doc | null {
 export async function nativeClipboardDrawing(more: string[] = []): Promise<Doc | null> {
   const whole = await nativeFirst([NATIVE_FORMAT]);
   const fromWhole = whole ? nativeDrawing(new TextDecoder().decode(whole[1]).replace(/\0+$/, '')) : null;
-  const beside = async () => { const drawing = await nativeFirst([OWN_FORMAT, ...more, CDX_FORMAT]); return drawing ? clipboardDrawing(...drawing) : null; };
+  // (each in turn until one reads: our CDXML that is damaged gives way to the formats after it)
+  const beside = async () => {
+    for (const name of [OWN_FORMAT, ...more, CDX_FORMAT]) {
+      const drawing = await nativeFirst([name]);
+      const got = drawing ? clipboardDrawing(...drawing) : null;
+      if (got) return got;
+    }
+    return null;
+  };
   if (fromWhole) { setPasteFallback(fromWhole, beside); return fromWhole; }
   return beside();
 }
@@ -886,7 +894,9 @@ function partSvg(part: Doc, margin = 2): string | null {
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
   if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx) {
     try {
-      const text = new TextDecoder().decode(fromDataUrl(only.src).bytes);
+      // (without a drawing of ours the picture holds from before: the caller puts in the one it is now,
+      // when drawings are kept in pictures, and none is kept otherwise)
+      const text = withoutDrawing(new TextDecoder().decode(fromDataUrl(only.src).bytes));
       const w = Math.abs(only.x2 - only.x1), h = Math.abs(only.y2 - only.y1);
       // (sized as placed, in points)
       return text.replace(/<svg\b([^>]*?)\swidth="[^"]*"([^>]*?)\sheight="[^"]*"/, `<svg$1 width="${+w.toFixed(2)}pt"$2 height="${+h.toFixed(2)}pt"`);
@@ -950,7 +960,8 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
   }
   if (/^data:image\/svg\+xml/.test(o.src)) {
     try {
-      return { svg: new TextDecoder().decode(fromDataUrl(o.src).bytes), missed: 0 };
+      // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
+      return { svg: withoutDrawing(new TextDecoder().decode(fromDataUrl(o.src).bytes)), missed: 0 };
     } catch { /* goes inside an SVG below */ }
   }
   const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -1357,7 +1368,16 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   if (refused) return refused;
   const text = e.clipboardData?.getData('text/plain') ?? '';
   const picture = eventPicture(e);
-  if (ownSmiles(text, picture)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  if (ownSmiles(text, picture)) {
+    // (the same SMILES may be another window's copy of another drawing: where the browser keeps our own
+    // formats, the drawing there is read first, and this window's last copy taken only when there is none.
+    // Not when the picture beside it is the one copied here: that is this window's copy, pasted without
+    // asking the browser for the clipboard, which Chrome and Edge may ask the person to allow)
+    const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
+    const ask = webFormatOk() && !(file && await isOwnPicture(new Uint8Array(await file.arrayBuffer()), file.type));
+    const whole = ask ? await webDrawing() : null;
+    return whole ?? { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  }
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553.
   // A sheet or document takes the table's own cells instead, so it passes `cells`)
   if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
@@ -1418,8 +1438,12 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   // Safari and Firefox ask the person each time the rest of the clipboard is read.
   const mayBeOurs = (!!lastCopy && !!lastText && text.trim() === lastText) || webFormatOk();
   const items = (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
-  // (where the browser won't show the page what else is there, the text is taken as ours as before)
-  if (ownSmiles(text, !items.length || items.some((it) => it.types.some((t) => t.startsWith('image/'))))) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  // (where the browser won't show the page what else is there, the text is taken as ours as before;
+  // a drawing in our own formats is read first: another window's copy of another drawing can have the same SMILES)
+  if (ownSmiles(text, !items.length || items.some((it) => it.types.some((t) => t.startsWith('image/'))))) {
+    const whole = await webDrawing(items);
+    return whole ?? { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  }
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
   if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // our drawing, where the browser kept a format of our own, before the structure's text beside

@@ -45,7 +45,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
@@ -202,7 +202,7 @@ const XLWS = new Set(['FILTER', 'SORT']);
 const EXCEL_FUNCTIONS: ReadonlySet<string> = new Set([...XLFN, ...XLWS]);
 
 /** Said when a chart's labels were not brought up to date on saving: past what a very large chart is given, or unreadable (refreshChartCaches). */
-const CHART_STALE_NOTE = 'Some chart labels were not brought up to date (the chart is very large, or a label cell holds an error), so they may still show their earlier text.';
+const CHART_STALE_NOTE = 'Some chart values or labels were not brought up to date (the chart is very large, or a label cell holds an error), so they may still show what they showed before.';
 
 /**
  * The errors a cell's value can be in the file. Excel keeps the newer ones (#SPILL!, #CALC!,
@@ -267,7 +267,8 @@ function linkedFile(t: KeptTree): string {
 
 /** Does a formula use a chemistry function (which Excel can't work out)? */
 export function usesChemistry(formula: string): boolean {
-  return CHEM_FUNCTION.test(formula.replace(/"(?:[^"]|"")*"/g, '""'));
+  // (not in text in quotes, a quoted sheet name, 'MW (raw)'!A1, or a table's column, Table1[MW (raw)])
+  return CHEM_FUNCTION.test(formulaParts(formula).map((p, i) => (i % 2 ? '""' : p)).join(''));
 }
 
 /**
@@ -1463,7 +1464,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         ? Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => {
           const input = s.effectiveInput(R.r2, R.c1 + i);
           if (!input) return null;
-          return input.startsWith('=') ? (chemHere(input) ? null : { formula: input }) : s.shownText(R.r2, R.c1 + i);
+          // (its formula as the cell's is written: newer functions with _xlfn., LET's names with _xlpm.)
+          return input.startsWith('=') ? (chemHere(input) ? null : { formula: ruleFormula(normalizeFormula(input, nameCase)) }) : s.shownText(R.r2, R.c1 + i);
         })
         : null;
       const tpath = `xl/tables/table${tableNo}.xml`;
@@ -1722,11 +1724,12 @@ const worksheetExt = (...exts: string[]): string => (exts.some(Boolean) ? `<extL
 
 /** A filter condition as Excel writes it (a substructure as SUBSTRUCTURE_FILTER_MARK, which Excel can't test: the rows it hid stay hidden). */
 function filterColumnXml(colId: number, cond: Condition): string {
-  const val = (v: number | string) => xml(String(v));
+  // (attributes keep their tabs and line breaks: a filter on a cell of two lines still matches it)
+  const val = (v: number | string) => xmlAttr(String(v));
   switch (cond.kind) {
     case 'values': {
       const blank = cond.allowed.includes('');
-      return `<filterColumn colId="${colId}"><filters${blank ? ' blank="1"' : ''}>${cond.allowed.filter((a) => a !== '').map((a) => `<filter val="${xml(a)}"/>`).join('')}</filters></filterColumn>`;
+      return `<filterColumn colId="${colId}"><filters${blank ? ' blank="1"' : ''}>${cond.allowed.filter((a) => a !== '').map((a) => `<filter val="${xmlAttr(a)}"/>`).join('')}</filters></filterColumn>`;
     }
     case 'compare': {
       const one = (op: CompareOp, v: number | string) => `<customFilter${op === '=' ? '' : ` operator="${OPS[op]}"`} val="${val(v)}"/>`;
@@ -2298,6 +2301,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const lostOle: string[] = [];
   /** Structures changed in ChemDraw from Excel that can't be read here, kept as the objects they are. */
   const keptOver = new Set<KeptSheetOle>();
+  /** Of those, the ones kept over their cells because the cell was also edited in Excel (text typed there, or a formula). */
+  const keptOverTyped = new Set<KeptSheetOle>();
   /** Copies made in Excel of a structure's ChemDraw object saved here (each structure is saved once, at its cell). */
   let ownCopies = 0;
   /** Our saved copy of a sheet of the file (by its id, else its name, else its place). */
@@ -2682,7 +2687,16 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (queryHolds(got.table, tableColumnNames(heads))) keptQueries.add(r.target);
           else delete got.table.query;
         }
-        const match = ms?.tables?.find((t) => t.name === got.table.name && sameRange(t.range, got.table.range) && t.range.r2 === got.table.range.r2);
+        // (our table where Excel moved it, as for the filter below: columns or rows put in before it)
+        const moved = (x: Range): Range => {
+          const r1 = mover.row(x.r1), c1 = mover.col(x.c1), r2 = mover.row(x.r2), c2 = mover.col(x.c2);
+          return r1 === null || c1 === null || r2 === null || c2 === null ? x : { r1, c1, r2, c2 };
+        };
+        // (where it was or where it moved, either: rows put in elsewhere on the sheet are guessed to
+        // move a table that isn't listed in the grid; and the name first, the cheap test; outside
+        // review of PR #1300)
+        const at = (x: Range) => sameRange(x, got.table.range) && x.r2 === got.table.range.r2;
+        const match = ms?.tables?.find((t) => t.name === got.table.name && (at(t.range) || at(moved(t.range))));
         // (a second table saved with an id already taken, on another sheet say, keeps what our copy
         // says of it but is given a new id, as a table of Excel's is)
         const dup = !!match && ourTableIds.has(match.id);
@@ -2709,10 +2723,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (!filters.some((f) => f.s === s)) {
         // (our filter where its rows are now, for which rows it hides)
         const tf = ms?.filter ? moveFilter(ms.filter, mover) ?? ms.filter : null;
-        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }, x.marked, !ms.filterMarked) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions }, x.marked)) : undefined;
+        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(tf, { range: x.range, conditions: x.conditions }, x.marked, !ms.filterMarked) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions }, x.marked)) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
         // (Excel's, with our substructure tests on the columns Excel still has them on)
-        if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
+        if (pick) filters.push({ s, f: ours && tf ? tf : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
       if (tables.length) s.setTables(tables);
       // data tables and PivotTables: our own copy where it says the same as Excel's
@@ -2931,7 +2945,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // (a value of any kind, a number or TRUE too, or a formula, other than what was saved there)
         const typedHere = raw.get(keyOf(r, c)) ?? null;
         const formulaHere = !!s.cell(r, c)?.input?.startsWith('=');
-        if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); o.over = true; return true; }
+        if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); keptOverTyped.add(o); o.over = true; return true; }
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
         restored.changed++;
         return false;
@@ -3135,8 +3149,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
   if (oleSaid) warnings.push(oleSaid);
-  const keptOverStructures = keptOver.size;
-  if (keptOverStructures) warnings.push(`${keptOverStructures} structure${keptOverStructures > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in a way that can't be read here: ${keptOverStructures > 1 ? 'they are' : 'it is'} kept as ChemDraw object${keptOverStructures > 1 ? 's' : ''} for Excel, over ${keptOverStructures > 1 ? 'their cells' : 'its cell'}, and the cell's own picture isn't saved under ${keptOverStructures > 1 ? 'them' : 'it'}.`);
+  // (said apart: one the cell's own edit kept over it, and one that can't be read here)
+  const typedOver = keptOverTyped.size;
+  if (typedOver) warnings.push(`${typedOver} structure${typedOver > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in ${typedOver > 1 ? 'cells' : 'a cell'} also edited in Excel: ${typedOver > 1 ? 'they are' : 'it is'} kept as ChemDraw object${typedOver > 1 ? 's' : ''} for Excel, over ${typedOver > 1 ? 'their cells' : 'its cell'}, with what was typed there, and ${typedOver > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
+  const keptOverStructures = keptOver.size - typedOver;
+  if (keptOverStructures) warnings.push(`${keptOverStructures} structure${keptOverStructures > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in a way that can't be read here: ${keptOverStructures > 1 ? 'they are' : 'it is'} kept as ChemDraw object${keptOverStructures > 1 ? 's' : ''} for Excel, over ${keptOverStructures > 1 ? 'their cells' : 'its cell'}, and ${keptOverStructures > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
   if (ownCopies) notKept.add(`${ownCopies} cop${ownCopies > 1 ? 'ies' : 'y'} made in Excel of structures' ChemDraw objects (each structure is saved once, at its cell)`);
   if (lostOle.length) notKept.add(`${lostOle.length} embedded object${lostOle.length > 1 ? 's' : ''} whose data isn't in the file (linked objects)`);
   if (notKept.size) warnings.push(`Not shown here, and left out if you save over this file: ${[...notKept].join(', ')}.`);
@@ -3165,14 +3182,19 @@ function keptChartPrint(c: Chart): string {
  * errors. Null when it can't be read here (more than one block of cells, another workbook's, a
  * name) or holds an error: the file's cache is the better guess.
  */
-export function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, saved: (s: Sheet, k: number) => Value | undefined, work?: { cells: number }): (number | string | null)[] | null {
-  if (/[,(]/.test(ref)) return null;
+export function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, saved: (s: Sheet, k: number) => Value | undefined, work?: { cells: number; over?: boolean }): (number | string | null)[] | null {
+  // (a comma or bracket in a quoted sheet name, 'Runs (2)'!A1, is part of the name)
+  if (/[,(]/.test(ref.replace(/'(?:[^']|'')*'/g, "''"))) return null;
   const got = readRef(book, `=${ref}`, home);
   if (!got) return null;
   const { sheet, range: R } = got;
   // (a whole column, down to the sheet's last row)
   // (never past the reference's own end: a long block that stops short of the bottom)
   const r2 = R.r2 - R.r1 > 100000 ? Math.min(R.r2, Math.max(R.r1, sheet.lastRow)) : R.r2;
+  // (a block of more cells than a chart here reads, as a crafted file could have, is not read cell
+  // by cell: $A$1:$XFD$100000 is over a billion; its cache is left as it was, and said: outside
+  // review of PR #1300)
+  if ((r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > MAX_LEVEL_LABELS) { if (work) work.over = true; return null; }
   const out: (number | string | null)[] = [];
   for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= R.c2; c++) {
     const k = keyOf(r, c);
@@ -3191,7 +3213,7 @@ export function cacheValues(book: Workbook, home: Sheet, ref: string, text: bool
  * leads to: its style and colours beside it numbered as it is (style2.xml for chart2.xml), any
  * other part under a name of its own, and its caches brought up to date.
  */
-function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: string, n: number, valuesOf: (ref: string, text: boolean, work?: { cells: number }) => (number | string | null)[] | null, stale?: () => void): void {
+function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: string, n: number, valuesOf: (ref: string, text: boolean, work?: { cells: number; over?: boolean }) => (number | string | null)[] | null, stale?: () => void): void {
   const dir = path.slice(0, path.lastIndexOf('/') + 1);
   const at = new Map<string, string>([[file.path, path]]);
   const byKey = new Map(file.parts.map((p) => [partKey(p.path), p.path]));
@@ -3327,9 +3349,10 @@ function linkBlocks(s: Sheet): (Range & { link: string })[] {
  */
 function isoSerial(v: string): number {
   const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?$/.exec(v.trim());
-  if (!m) return Date.parse(v) / 86400000 + 25569;
-  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0) + Number(m[6] ?? 0) * 1000;
-  return ms / 86400000 + 25569;
+  const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0) + Number(m[6] ?? 0) * 1000 : Date.parse(v);
+  // (before 1 March 1900 Excel's count is one lower: it counts a 29 February 1900 that never was, as dateSerial does)
+  const n = ms / 86400000 + 25569;
+  return n < 61 ? n - 1 : n;
 }
 
 /**

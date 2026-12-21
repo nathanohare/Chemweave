@@ -54,7 +54,8 @@ function vpRead(text: string): { mmHg: number; at: number; text: string } | null
   if (!m) return null;
   const s = m[1].replace(/,/g, '').replace(/\s/g, '').replace('−', '-');
   const sci = /^([\d.]+)[xX×]10\^?([-+−]?\d+)$/.exec(s);
-  const v = sci ? Number(sci[1]) * 10 ** Number(sci[2].replace('−', '-')) : Number(s);
+  // (as one number, 5e-324: worked out as 5 * 10 ** -324 the power of ten is too small to hold and gives 0)
+  const v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
   const u = m[2].toLowerCase().replace(/\s/g, '');
   const f = u === 'mmhg' || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'mpa' ? (m[2] === 'mPa' ? 0.00000750062 : 7500.62) : u === 'atm' ? 760 : u === 'bar' ? 750.062 : 51.7149;
   return Number.isFinite(v) ? { mmHg: v * f, at: m.index, text: t } : null;

@@ -2847,6 +2847,8 @@ export class Workbook {
   queries: Query[] = [];
   /** Counts changes (edits, undos and redos), so the file knows when it has unsaved changes. */
   edits = 0;
+  /** Counts whole recalculations, which an answer arriving later (a chemistry result) makes with no edit: for pictures drawn from the values. */
+  recalcs = 0;
   /** Called after every change, undo and redo. */
   onChange: () => void = () => {};
 
@@ -3306,6 +3308,7 @@ export class Workbook {
    * out after it, using the previous pass's spills until the dependencies settle.
    */
   recalc(): void {
+    this.recalcs++;
     // (arrays that spill one way, then the other, and back again stop once a layout comes round again)
     const seen = new Set([this.spillSignature()]);
     for (let pass = 0; pass < spillPasses(this.arrayCount()); pass++) {
@@ -4386,8 +4389,11 @@ export class Workbook {
       const c = s.cells.get(k);
       return !!(c?.input || c?.structure) || s.formulas.has(k) || s.spillOwner.has(k);
     };
-    let blocked = s.merges.some((m) => rangesOverlap(m, R)) || s.dataTables.some(({ ref }) =>
+    // (what is in the way is named: merged cells and a data table block an array even when they are empty)
+    const merged = s.merges.some((m) => rangesOverlap(m, R));
+    const table = !merged && s.dataTables.some(({ ref }) =>
       rangesOverlap(ref, R) && (Math.min(ref.r2, R.r2) > r0 || Math.min(ref.c2, R.c2) > c0));
+    let blocked = merged || table;
     if (!blocked) {
       if (h * w > s.cells.size + s.spillOwner.size + s.formulas.size) {
         for (const k of [...s.cells.keys(), ...s.formulas.keys(), ...s.spillOwner.keys()]) if (inRange(R, rowOf(k), colOf(k)) && inTheWay(k)) { blocked = true; break; }
@@ -4397,7 +4403,7 @@ export class Workbook {
     }
     if (blocked) {
       s.spillWanted.set(key, R);
-      return ERR.spill(`The array needs ${rangeName(R)} (${h} × ${w}), but non-empty cells are in the way`);
+      return ERR.spill(`The array needs ${rangeName(R)} (${h} × ${w}), but ${merged ? 'merged cells are' : table ? 'a data table is' : 'non-empty cells are'} in the way`);
     }
     // empty cells come out as 0, as Excel spills them
     const cell = (v: Value): Value => { const t = tidyValue(v); return t === null ? 0 : t; };
@@ -4593,7 +4599,7 @@ export class Workbook {
         const v = this.formulaValue(s, keyOf(src.row, src.col));
         if (v === null || v === '') return null;
         if (isError(v)) return v;
-        if (typeof v !== 'string') return ERR.value('Expected a structure or SMILES, not a number');
+        if (typeof v !== 'string') return ERR.value(`Expected a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
         return this.observeChemistry(this.chem.smiles(v.trim()));
       },
       identities: (sheet, r) => {

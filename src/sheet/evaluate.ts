@@ -972,7 +972,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
     const v = scalar(evalNode(first, host));
     if (isError(v)) return v;
     if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not a number`);
+    if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     mol = host.molecule({ smiles: v });
   }
   if (mol === null) return '';
@@ -998,7 +998,7 @@ function hammett(argNodes: Node[], host: EvalHost): Value {
     const v = scalar(evalNode(first, host));
     if (isError(v)) return v;
     if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value('HAMMETT needs a structure or SMILES, not a number');
+    if (typeof v !== 'string') return ERR.value(`HAMMETT needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     src = { smiles: v };
   }
   const [w, r, o] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));
@@ -1035,7 +1035,7 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
     let mol: MolProps | CellError | null;
     if (cellRef) mol = host.molecule({ sheet: cellRef.sheet, row: cellRef.a.row, col: cellRef.a.col });
     else if (typeof v === 'string') mol = host.molecule({ smiles: v });
-    else return ERR.value(`${name} needs a structure, SMILES or formula, not a number`);
+    else return ERR.value(`${name} needs a structure, SMILES or formula, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     if (mol === null) return '';
     if (isError(mol)) return mol;
     src = { mol };

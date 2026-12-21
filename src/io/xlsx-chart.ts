@@ -209,7 +209,12 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
   const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [];
-  const catNumbers = s.x && d ? d.cats.every((t) => t === '' || Number.isFinite(Number(t))) : false;
+  // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
+  // and only where the label is that number: rows of the same label combined (groupSeries) are
+  // plotted at 1, 2, ... under labels such as Pd and Ni; outside review of PR #1300)
+  // (labels give a number to 10 figures, cellLabel)
+  const isNumber = (t: string, x: number) => Number.isFinite(x) && t.trim() !== '' && Math.abs(Number(t) - x) <= 1e-9 * Math.max(1, Math.abs(x));
+  const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || isNumber(t, xs[j])) : false;
   // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
   const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, d.cats, d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs) : strRef(s.x, d?.cats ?? [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
@@ -411,7 +416,8 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
       if (s.name.startsWith('=')) s.nameText = true;
     }
     const sp = kid(e, 'spPr');
-    const col = colourIn(sp && kids(sp).find((x) => x.localName === 'solidFill') ? sp : null);
+    // (the fill's own colour, not a line's beside it)
+    const col = colourIn(kid(sp, 'solidFill'));
     if (col) s.color = col;
     if (kid(e, 'dataLabels', 'visibility')?.getAttribute('value') === '1') s.labels = true;
     const lp = kid(e, 'layoutPr');
@@ -625,7 +631,8 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   const sp = kid(ser, 'spPr');
   const ln = kid(sp, 'ln');
   const lineColour = colourIn(ln);
-  const fillColour = colourIn(sp && kids(sp).find((e) => e.localName === 'solidFill') ? sp : null);
+  // (the fill's own colour: a theme fill with a line of a set colour is not that line's colour)
+  const fillColour = colourIn(kid(sp, 'solidFill'));
   if (kind === 'scatter' || kind === 'line' || (kind === 'radar' && !fillColour)) {
     const noLine = !!kid(ln, 'noFill');
     // a scatter series with no line of its own has the chart's: lines between the markers but in
@@ -642,8 +649,11 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
     if (sym) s.marker = MARKER_FROM[sym] ?? 'circle';
     const size = numVal(m, 'size');
     if (size && size !== 5) s.markerSize = Math.round(size / 0.75);
-    if (!s.color) s.color = colourIn(kid(m, 'spPr'));
-    if (!s.color) s.scheme = schemeIn(ln) ?? schemeIn(kid(m, 'spPr'));
+    // (the marker's fill colour where it has a fill, as for the series: a theme fill with a border of
+    // a set colour is not that border's colour; review of PR #1300)
+    const mSp = kid(m, 'spPr');
+    if (!s.color) s.color = kid(mSp, 'solidFill') ? colourIn(kid(mSp, 'solidFill')) : colourIn(mSp);
+    if (!s.color) s.scheme = schemeIn(ln) ?? schemeIn(mSp);
     if (bool(ser, 'smooth')) s.smooth = true;
   } else if (fillColour && kind !== 'pie') s.color = fillColour;
   else if (kind !== 'pie') s.scheme = schemeIn(sp);
@@ -799,7 +809,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const pos = val(legendEl, 'legendPos');
   const chartSp = kid(root, 'spPr');
   const bgNone = !!kid(chartSp, 'noFill');
-  const bg = colourIn(chartSp && kids(chartSp).find((e) => e.localName === 'solidFill') ? chartSp : null);
+  const bg = colourIn(kid(chartSp, 'solidFill'));
   // the chart's own text size (chartSpace/txPr), not an axis title's or the legend's
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
   const chart: Chart = {
@@ -848,7 +858,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
  * `text`, with null for an empty cell, or null when it can't be read). The part is returned as it
  * was when its caches already hold those.
  */
-export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: { cells: number }) => (number | string | null)[] | null, stale?: () => void): string {
+export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: { cells: number; over?: boolean }) => (number | string | null)[] | null, stale?: () => void): string {
   let doc: Document;
   try { doc = parseNoDoctype(text); } catch { return text; }
   if (doc.getElementsByTagName('parsererror').length) return text;
@@ -857,12 +867,20 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   // a cache over it is left as it was, and `stale` says so once)
   let chars = 0, left = false;
   const leave = () => { if (!left) { left = true; stale?.(); } };
+  // (the cells read for the part's numbers and labels, all its references together: many references
+  // each just within what one may read don't add up to billions; one over it, or over what one may
+  // read, is left as it was, and said: outside review of PR #1300)
+  let cellsRead = 0;
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
       const f = kid(el, 'f')?.textContent?.trim();
       const cache = kid(el, tag === 'numRef' ? 'numCache' : 'strCache');
-      const values = f && cache ? valuesOf(f, tag === 'strRef') : null;
-      if (!cache || !values) continue;
+      if (!f || !cache) continue;
+      if (cellsRead >= 2 * MAX_LEVEL_LABELS) { leave(); continue; }
+      const work: { cells: number; over?: boolean } = { cells: -1 };
+      const values = valuesOf(f, tag === 'strRef', work);
+      cellsRead += values ? values.length : Math.max(0, work.cells);
+      if (!values) { if (work.over) leave(); continue; }
       const pts = values.map((x) => (tag === 'numRef' ? (typeof x === 'number' && Number.isFinite(x) ? String(x) : null) : x === null || x === '' ? null : String(x)));
       // (Excel writes numbers to 15 figures, and may give an empty label a point of its own)
       const had = new Map(kids(cache, 'pt').map((pt): [number, string] => [Number(pt.getAttribute('idx')), kid(pt, 'v')?.textContent ?? '']).filter(([, t]) => t !== ''));

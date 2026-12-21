@@ -3,7 +3,7 @@
 // 18.3.1.16 colorScale, 18.8.17 dxf, 18.5 tables). What Excel's own file can't say (solid data
 // bars, star icons, our own table colours) is also kept in this program's part of the file.
 
-import { xml, hex6, kid, kids } from './ooxml';
+import { xml, xmlAttr, hex6, kid, kids } from './ooxml';
 import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
 import { newCondFormat } from '../sheet/conditional';
@@ -104,7 +104,7 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
           : r.op === 'notContains' ? ['notContainsText', 'notContains', `ISERROR(SEARCH(${t},${first}))`]
           : r.op === 'begins' ? ['beginsWith', 'beginsWith', `LEFT(${first},LEN(${t}))=${t}`]
           : ['endsWith', 'endsWith', `RIGHT(${first},LEN(${t}))=${t}`];
-        rule = withLook(`type="${type}" operator="${op}" text="${xml(r.text)}"`, `<formula>${xml(f)}</formula>`);
+        rule = withLook(`type="${type}" operator="${op}" text="${xmlAttr(r.text)}"`, `<formula>${xml(f)}</formula>`);
         break;
       }
       case 'top':
@@ -155,7 +155,7 @@ export function tableXml(t: TableDef, id: number, names: string[], totals: (stri
       ? `<tableColumn id="${xml(q.id)}"${q.uniqueName !== undefined ? ` uniqueName="${xml(q.uniqueName)}"` : ''} name="${columnName(n)}"${q.fieldId !== undefined ? ` queryTableFieldId="${xml(q.fieldId)}"` : ''}`
       : `<tableColumn id="${i + 1}" name="${columnName(n)}"`;
     if (!tot) return calc ? `${head}>${calc}</tableColumn>` : `${head}/>`;
-    if (typeof tot === 'string') return calc ? `${head} totalsRowLabel="${xml(tot)}">${calc}</tableColumn>` : `${head} totalsRowLabel="${xml(tot)}"/>`;
+    if (typeof tot === 'string') return calc ? `${head} totalsRowLabel="${xmlAttr(tot)}">${calc}</tableColumn>` : `${head} totalsRowLabel="${xmlAttr(tot)}"/>`;
     return `${head} totalsRowFunction="custom">${calc}<totalsRowFormula>${xml(tot.formula.replace(/^=/, ''))}</totalsRowFormula></tableColumn>`;
   }).join('');
   const info = tableStyleXml(t);
@@ -178,9 +178,13 @@ export function readDxfs(styles: Document | null, colour: (el: Element | null) =
     const look: CfLook = {};
     const font = kid(d, 'font');
     if (font) {
-      if (kid(font, 'b') && kid(font, 'b')!.getAttribute('val') !== '0') look.bold = true;
-      if (kid(font, 'i') && kid(font, 'i')!.getAttribute('val') !== '0') look.italic = true;
-      if (kid(font, 'u')) look.underline = true;
+      // (on unless val says off: 0 or false, ECMA-376 Part 1, 18.8.2 b and 22.9.2.1 ST_OnOff; an
+      // underline unless it is none, 18.4.13 u)
+      const on = (name: string) => { const v = kid(font, name)?.getAttribute('val'); return !!kid(font, name) && v !== '0' && v !== 'false'; };
+      if (on('b')) look.bold = true;
+      if (on('i')) look.italic = true;
+      const u = kid(font, 'u')?.getAttribute('val');
+      if (kid(font, 'u') && u !== 'none' && u !== '0' && u !== 'false') look.underline = true;
       const c = colour(kid(font, 'color'));
       if (c) look.color = c;
     }

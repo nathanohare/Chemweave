@@ -349,6 +349,9 @@ const HEADER_KW = /^(entry|run|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|tem
 const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
+  // (an NMR, GC or HPLC yield is not the isolated yield: its column would write over that one)
+  // (the method next to "yield": "NMR yield", "Yield (GC)"; not "Yield (%) / ee (HPLC)", whose HPLC is the ee's)
+  ['yield_nmr', /\b(?:q?nmr|gc|hplc|u?plc|lc)(?:[- ]ms)?\s+yield|yield(?:\s*[([]\s*|\s+)?(?:by\s+)?(?:1h\s+)?(?:q?nmr|gc|hplc|uplc|lc)\b/i],
   ['yield', /yield/i], ['ee', /^ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
   ['er', /^er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
   ['dr', /^dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],
@@ -390,7 +393,7 @@ export function findTables(lines: Line[]): Table[] {
     if (usedRows.has(i)) return;
     const cells = hdr.lines.filter((L) => !markerLetters(L.text).length).sort((a, b) => a.bbox[0] - b.bbox[0]);
     if (cells.length < 3 || cells.filter((c) => HEADER_KW.test(splitFootnotes(c.text)[0])).length < 2) return;
-    if (!cells.some((c) => ['yield', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(c.text)))) return;
+    if (!cells.some((c) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(c.text)))) return;
     const xStarts = cells.map((c) => c.bbox[0]);
     const xEnd = Math.max(...cells.map((c) => c.bbox[2])) + 40;
     const names = cells.map((c) => c.text);
@@ -444,7 +447,7 @@ export function rowFields(cells: Record<string, string>): Values {
     const f = headerField(k);
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
-    if (['yield', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
+    if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
     if (['er', 'dr'].includes(f)) { const m = new RegExp(RATIO).exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
     if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;
@@ -462,7 +465,7 @@ export const isRacemic = (text: unknown): boolean => /^rac(?:\.|emic)?$/i.test(n
 function cellValue(kind: string, text0: unknown): string {
   const text = String(text0 ?? '').trim();
   if (/\d/.test(text)) return text;
-  if ((kind === 'yield' || kind === 'conversion') && isQuant(text)) return QUANT;
+  if ((kind === 'yield' || kind === 'yield_nmr' || kind === 'conversion') && isQuant(text)) return QUANT;
   if ((kind === 'ee' || kind === 'er') && isRacemic(text)) return RACEMIC;
   return '';
 }
@@ -477,7 +480,7 @@ export function tableRecords(table: Table): Rec[] {
     if (!pid || !ID_RE.test(pid)) continue;
     const rec: Rec = { ids: [pid], text: Object.entries(f).filter(([k]) => k !== 'footnotes').map(([k, v]) => `${k}: ${String(v)}`).join(' | '), entry: f.entry ?? '' };
     if (ids.filter((x) => x === pid).length === 1) {
-      for (const k of ['yield', 'ee', 'er', 'dr', 'conversion']) {
+      for (const k of ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion']) {
         const v = cellValue(k, f[k]);
         if (v === RACEMIC && k === 'er') { if (!('ee' in rec)) rec.ee = v; }
         else if (v) rec[k] = v;
@@ -784,9 +787,9 @@ export function sentenceRecords(text: string): Rec[] {
     if (ids.size !== 1) continue;
     const vals = parseValues(clean);
     delete vals.yield_assumed;
-    if (!['yield', 'ee', 'er', 'dr'].some((k) => k in vals)) continue;
+    if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].some((k) => k in vals)) continue;
     const rec: Rec = { ids: [[...ids][0]], text: sentence.trim().slice(0, 300) };
-    for (const [k, v] of Object.entries(vals)) if (['yield', 'ee', 'er', 'dr', 'ee_from_er'].includes(k)) rec[k] = v;
+    for (const [k, v] of Object.entries(vals)) if (['yield', 'yield_nmr', 'ee', 'er', 'dr', 'ee_from_er'].includes(k)) rec[k] = v;
     if (notes.length) rec.footnotes = notes;
     out.push(rec);
   }

@@ -256,7 +256,8 @@ export class SheetFormulas {
     form.append(box, help, about, result);
     const buttons = el('p', 'ask-buttons');
     const cancel = button('Cancel');
-    const ok = el('button', 'primary', 'Insert');
+    // (a formula already in the cell is changed, not inserted)
+    const ok = el('button', 'primary', replace ? 'Update' : 'Insert');
     ok.type = 'submit';
     buttons.append(cancel, ok);
     form.append(buttons);
@@ -320,7 +321,7 @@ export class SheetFormulas {
       if (p) { result.textContent = `Invalid formula: ${p}`; return; }
       finish();
       if (replace || !v.editing) {
-        this.host.edit(`Insert ${h.name}`, (sh) => sh.setInput(r, c, '=' + t));
+        this.host.edit(`${replace ? 'Edit' : 'Insert'} ${h.name}`, (sh) => sh.setInput(r, c, '=' + t));
         v.focus();
       } else this.put(t);
     });
