@@ -45,7 +45,7 @@ describe('SI Project ▸ replacing text just after a (1R*) stereo asterisk with 
     const out = applyToRaw(raw, plain, 4, 6, '\\', 'name')!;
     expect(namePlainWithPlaces(out).plain).toBe('(1R*\\tert-butylbenzene');
     const italic = nameRuns(out).filter((r) => r.italic).map((r) => r.text).join('');
-    expect(italic.replace('\\', '')).toBe('tert');
+    expect(italic.replaceAll('\\', '')).toBe('tert');
   });
   it('drops the emptied *…*, so the name keeps its automatic italics', () => {
     const raw = '(1R*)-*tert*-butylbenzene';
