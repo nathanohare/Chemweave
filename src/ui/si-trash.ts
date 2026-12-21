@@ -153,7 +153,7 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
     if (ev.key === 'Enter') { void doRestore(); return; }
     const i = entries.findIndex((x) => x.id === picked);
     const next = entries[Math.max(0, Math.min(entries.length - 1, i + (ev.key === 'ArrowUp' ? -1 : 1)))];
-    if (next) { picked = next.id; update(); }
+    if (next) { picked = next.id; update(); list.querySelector('.si-trash-row.on')?.scrollIntoView({ block: 'nearest' }); }
   });
   list.tabIndex = 0;
   d.addEventListener('close', () => d.remove());

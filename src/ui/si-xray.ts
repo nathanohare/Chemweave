@@ -72,11 +72,11 @@ export class SiXrayPage {
 
   /**
    * Save a change to the section; false when it could not be (said to the person). The page is
-   * drawn again after it when `redraw` is true, and after a change refused or put back unless it is
+   * drawn again after it (and after `first`, a new CIF put in place in the same step of Undo) when `redraw` is true, and after a change refused or put back unless it is
    * 'kept' (a caption box, which keeps its typing to try again), so no control shows a value that
    * isn't saved.
    */
-  private async save(change: Json, redraw: boolean | 'kept' = false): Promise<boolean> {
+  private async save(change: Json, redraw: boolean | 'kept' = false, first?: () => Promise<unknown>): Promise<boolean> {
     // (nothing is changed in a project open read-only, not even the section as it is held here)
     if (this.readOnly()) { if (redraw !== 'kept') this.host.redraw(); return false; }
     const data = this.data;
@@ -90,6 +90,12 @@ export class SiXrayPage {
     set(change);
     const s = this.s;
     const write = async (): Promise<void> => {
+      if (first) {
+        await first();
+        // (a new CIF starts with its own first block and view: saved so, then with this change)
+        for (const k of keys) this.saved.set(k, now(k));
+        set(change);
+      }
       // (the section is written as it is when the save starts: saveSection reads it at once)
       const wrote = keys.map((k) => [k, now(k)] as const);
       await this.host.project.saveSection(s);
@@ -339,7 +345,9 @@ export class SiXrayPage {
     const [f] = await this.host.pickFiles('The structure’s CIF file', ['cif']);
     if (!f) return;
     try {
-      const name = await this.host.project.attachSectionFile(this.s, f.name, f.bytes);
+      // (in the project's queue, after the saves on their way)
+      const attach = (): Promise<string> => this.host.project.attachSectionFile(this.s, f.name, f.bytes);
+      const name = await (this.host.change ? this.host.change(attach) : attach());
       this.host.flash(`${name} is the structure’s CIF now (a copy is kept in the project folder).`);
     } catch (e) {
       this.host.flash(`The CIF could not be used: ${e instanceof Error ? e.message : String(e)}`, 8000);
@@ -378,13 +386,15 @@ export class SiXrayPage {
     if (this.readOnly()) return;
     const c = got.crystal;
     let block: string | undefined;
+    let attach: (() => Promise<unknown>) | undefined;
     if (picked) {
       const file = picked as { name: string; text: string; bytes: Uint8Array };
-      try { await this.host.project.attachSectionFile(this.s, file.name, file.bytes); } catch (e) { this.host.flash(`The CIF could not be used: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
+      // (with the view, as one step of Undo)
+      attach = () => this.host.project.attachSectionFile(this.s, file.name, file.bytes);
       const first = readCif(file.text).filter((b) => b.rows('_atom_site_label').length)[0]?.name ?? '';
       if (c.name !== first) block = c.name;
     } else if (c.name && c.name !== (this.block.name ?? '')) block = c.name;
-    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)), ...(block !== undefined ? { block } : {}) }, true);
+    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)), ...(block !== undefined ? { block } : {}) }, true, attach);
   }
 }
 

@@ -42,6 +42,8 @@ export async function askPatternIds(count: number): Promise<{ ids: string[] } | 
 }
 
 export interface IdTableOptions {
+  /** The project is open read-only: everything shown, nothing changed. */
+  readOnly?: boolean;
   /** Fill from Pattern's question (askPatternIds; a test gives its own answer). */
   pattern?: (count: number) => Promise<{ ids: string[] } | { problem: string } | null>;
   /** Each change made (an ID typed and left, a row moved, put in or taken out, a pattern): the tables as `read()` gives them. */
@@ -113,15 +115,16 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
   /** A button turned off says why in its tooltip (S15). */
   const able = (b: HTMLButtonElement, on: boolean, why: string): void => { b.disabled = !on; b.title = on ? tips.get(b)! : why; };
   const enable = (): void => {
-    const why = 'Click a row first (its ID box)';
-    able(insertBtn, !!cur, why);
-    able(deleteBtn, !!cur, why);
+    const locked = 'The project is open read-only';
+    const why = opts.readOnly ? locked : 'Click a row first (its ID box)';
+    able(insertBtn, !!cur && !opts.readOnly, why);
+    able(deleteBtn, !!cur && !opts.readOnly, why);
     // (with one table there is only one to fill)
-    able(fillBtn, !!cur || groups.length <= 1, 'Click a row of the table to fill first');
+    able(fillBtn, !opts.readOnly && (!!cur || groups.length <= 1), opts.readOnly ? locked : 'Click a row of the table to fill first');
   };
   const pad = (g: number, n: number): void => { while (ids[g].length < n) ids[g].push(''); };
   const move = (g: number, from: number, to: number): void => {
-    if (from === to || to < 0) return;
+    if (opts.readOnly || from === to || to < 0) return;
     pad(g, Math.max(from, to) + 1);
     const [x] = ids[g].splice(from, 1);
     ids[g].splice(to, 0, x);
@@ -199,7 +202,7 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
     if (!dragPress(e)) return;
     const rows = inputsOf(g);
     // (not in a locked table: a project open read-only)
-    if (rows[from]?.disabled) return;
+    if (opts.readOnly || rows[from]?.disabled) return;
     e.preventDefault();
     const grip = e.currentTarget as HTMLElement;
     let to = from;

@@ -2272,6 +2272,8 @@ export class SiMode {
     // (and the X-ray and scheme pages' boxes saved when left: their ID, yield, name, table values)
     this.xrayPage?.commit();
     this.schemePage?.commit();
+    // (a spectrum's settings, header and caption still being typed)
+    this.spectraPage?.commit();
     const others: Promise<unknown>[] = [...this.tables.map((t) => t.commit()), ...this.figures.map((f) => f.settled())];
     if (this.front) others.push(this.front.settled());
     // (an Attachment section's heading and caption, saved when their box is left: still being typed)
@@ -3515,6 +3517,7 @@ export class SiMode {
     return {
       ...this.tableHost(s),
       chosen: (f) => { this.tableChosen(null); this.figureChosen(f); },
+      isChosen: (f) => this.activeFigure === f,
       remove: (f) => this.removeObject(s, 'figure', f.id),
     };
   }
@@ -4115,7 +4118,8 @@ export class SiMode {
           const v = input.value.trim();
           if (v) target[part.key] = v; else delete target[part.key];
           await p.setValue(c, def.key, all);
-        }, false, c);
+          // (spectra are listed in the order they print, by type: drawn again, with the header each gets now)
+        }, def.key === 'spectra' && part.key === 'type', c);
         if (input instanceof HTMLInputElement) this.bind(input, save); else input.addEventListener('change', save);
         cell.append(input);
         parts.append(cell);
@@ -5697,6 +5701,7 @@ export class SiMode {
     // eslint-disable-next-line prefer-const
     let body: ReturnType<typeof idTableBody>;
     body = idTableBody(groups, {
+      readOnly: p.readOnly,
       onChange: (tables) => {
         const changed = sections.map((s, i) => [s.id, i, tables[i]] as const).filter(([, i, ids]) => !same(saved[i], ids));
         if (!changed.length) return;

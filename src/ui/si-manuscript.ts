@@ -179,7 +179,10 @@ export class SiManuscriptPage {
     } else if (cmd === 'ms-remove') {
       const name = this.state.file;
       if (!name || !this.names.includes(name)) { this.host.flash('Select a file in the list first.'); return; }
-      await this.host.act(`Remove Manuscript File ${name}`, () => removeManuscriptFile(this.p, name));
+      let gone = false;
+      await this.host.act(`Remove Manuscript File ${name}`, async () => { await removeManuscriptFile(this.p, name); gone = true; });
+      // (not when it could not be moved: the reason is on the screen, and the file stays in the list)
+      if (!gone) return;
       this.host.flash(`Moved ${name} to Trash (restore from Project ▸ Trash or Undo).`);
       this.state.file = '';
       await this.check(false);
