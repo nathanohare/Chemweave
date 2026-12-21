@@ -199,11 +199,20 @@ fn too_long(limit: Duration) -> String {
     }
 }
 
+/// Whether Stop was pressed since `stop_at` was read from STOP, or the app is closing.
+fn stopped_since(stop_at: u32) -> bool {
+    STOP.load(Ordering::SeqCst) != stop_at || CLOSING.load(Ordering::SeqCst)
+}
+
 /// Runs a command to the end (or the time limit, or Stop, or the app closing), returning its
-/// standard output.
-fn run_to_end(mut c: Command, limit: Duration) -> Result<String, String> {
+/// standard output. `stop_at` is STOP as it was when the work was asked for, not when the program
+/// starts: a Stop pressed in between (while a window asks about the program) counts, and the
+/// program is then not started.
+fn run_to_end(mut c: Command, limit: Duration, stop_at: u32) -> Result<String, String> {
     let _running = Running::begin();
-    let stop_at = STOP.load(Ordering::SeqCst);
+    if stopped_since(stop_at) {
+        return Err("stopped".into());
+    }
     let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("xtb could not be started: {e}"))?;
     // both outputs are read as they come: a pipe nobody reads fills (about 64 KB) and xtb then
     // waits on it until the time limit
@@ -236,7 +245,7 @@ fn run_to_end(mut c: Command, limit: Duration) -> Result<String, String> {
                 return Ok(text);
             }
             Ok(None) => {
-                if STOP.load(Ordering::SeqCst) != stop_at || CLOSING.load(Ordering::SeqCst) {
+                if stopped_since(stop_at) {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("stopped".into());
@@ -256,6 +265,7 @@ fn run_to_end(mut c: Command, limit: Duration) -> Result<String, String> {
 /// The version line xtb prints, to check the program chosen is xtb and runs.
 #[tauri::command]
 pub async fn xtb_version(app: tauri::AppHandle, exe: String) -> Result<String, String> {
+    let stop_at = STOP.load(Ordering::SeqCst);
     if !is_xtb(&exe) {
         return Err("Choose the xtb program itself (xtb, or xtb.exe on Windows).".into());
     }
@@ -263,7 +273,7 @@ pub async fn xtb_version(app: tauri::AppHandle, exe: String) -> Result<String, S
         confirm_path(&app, &exe)?;
         let mut c = command(&exe);
         c.arg("--version");
-        let out = run_to_end(c, Duration::from_secs(30))?;
+        let out = run_to_end(c, Duration::from_secs(30), stop_at)?;
         out.lines()
             .find(|l| l.contains("xtb version"))
             .map(|l| l.trim().trim_matches('*').trim().to_string())
@@ -273,7 +283,7 @@ pub async fn xtb_version(app: tauri::AppHandle, exe: String) -> Result<String, S
     .map_err(|e| e.to_string())?
 }
 
-/// Stop: ends any xtb running now (the 3-D Model window's Stop, or the window closed).
+/// Stop: ends any xtb running now, or asked for and not started yet (the 3-D Model window's Stop, or the window closed).
 #[tauri::command]
 pub fn xtb_stop() {
     STOP.fetch_add(1, Ordering::SeqCst);
@@ -309,6 +319,7 @@ fn in_own_folder<T>(work: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, 
 /// One conformer through xtb: optimised (or a single point) at GFN2-xTB.
 #[tauri::command]
 pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, String> {
+    let stop_at = STOP.load(Ordering::SeqCst);
     if !is_xtb(&job.exe) {
         return Err("Choose the xtb program itself (xtb, or xtb.exe on Windows).".into());
     }
@@ -320,36 +331,40 @@ pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, St
     if !in_range(job.charge, job.uhf) {
         return Err("The charge or number of unpaired electrons is out of range.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        confirm_path(&app, &job.exe)?;
-        in_own_folder(|dir| {
-            write_input(&dir.join("input.xyz"), &job.xyz).map_err(|e| e.to_string())?;
-            let mut c = command(&job.exe);
-            c.current_dir(dir).arg("input.xyz").args(["--gfn", "2", "--chrg", &job.charge.to_string(), "--uhf", &job.uhf.to_string()]);
-            if job.opt {
-                c.args(["--opt", "normal"]);
-            }
-            if let Some(s) = &job.solvent {
-                c.args(["--alpb", s]);
-            }
-            // every core for each run: the app runs conformers one after another
-            c.env("OMP_NUM_THREADS", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).to_string()).env("OMP_STACKSIZE", "1G");
-            // (looked at again just before it starts: the program may have been replaced since it was confirmed)
-            confirm_path(&app, &job.exe)?;
-            let out = run_to_end(c, LIMIT)?;
-            let energy = parse_energy(&out).ok_or_else(|| "xtb finished without an energy.".to_string())?;
-            let xyz = if job.opt {
-                // (read as the outputs are: its comment line is xtb's own text)
-                let b = std::fs::read(dir.join("xtbopt.xyz")).map_err(|_| "xtb finished without an optimized geometry.".to_string())?;
-                String::from_utf8_lossy(&b).into_owned()
-            } else {
-                job.xyz.clone()
-            };
-            Ok(XtbResult { xyz, energy })
-        })
+    tauri::async_runtime::spawn_blocking(move || run_job(&job, stop_at, || confirm_path(&app, &job.exe)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The work of `xtb_run`: `confirm` asks about the program (see `confirm_path`), `stop_at` is as in
+/// `run_to_end`.
+fn run_job(job: &XtbJob, stop_at: u32, confirm: impl Fn() -> Result<(), String>) -> Result<XtbResult, String> {
+    confirm()?;
+    in_own_folder(|dir| {
+        write_input(&dir.join("input.xyz"), &job.xyz).map_err(|e| e.to_string())?;
+        let mut c = command(&job.exe);
+        c.current_dir(dir).arg("input.xyz").args(["--gfn", "2", "--chrg", &job.charge.to_string(), "--uhf", &job.uhf.to_string()]);
+        if job.opt {
+            c.args(["--opt", "normal"]);
+        }
+        if let Some(s) = &job.solvent {
+            c.args(["--alpb", s]);
+        }
+        // every core for each run: the app runs conformers one after another
+        c.env("OMP_NUM_THREADS", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).to_string()).env("OMP_STACKSIZE", "1G");
+        // (looked at again just before it starts: the program may have been replaced since it was confirmed)
+        confirm()?;
+        let out = run_to_end(c, LIMIT, stop_at)?;
+        let energy = parse_energy(&out).ok_or_else(|| "xtb finished without an energy.".to_string())?;
+        let xyz = if job.opt {
+            // (read as the outputs are: its comment line is xtb's own text)
+            let b = std::fs::read(dir.join("xtbopt.xyz")).map_err(|_| "xtb finished without an optimized geometry.".to_string())?;
+            String::from_utf8_lossy(&b).into_owned()
+        } else {
+            job.xyz.clone()
+        };
+        Ok(XtbResult { xyz, energy })
     })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -362,6 +377,12 @@ mod tests {
     #[cfg(unix)]
     fn alone() -> std::sync::MutexGuard<'static, ()> {
         ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// STOP as it is: for a run asked for now.
+    #[cfg(unix)]
+    fn now() -> u32 {
+        STOP.load(Ordering::SeqCst)
     }
 
     #[test]
@@ -389,7 +410,7 @@ mod tests {
         let t = std::thread::spawn(|| {
             let mut c = Command::new("sleep");
             c.arg("30");
-            run_to_end(c, Duration::from_secs(60))
+            run_to_end(c, Duration::from_secs(60), now())
         });
         std::thread::sleep(Duration::from_millis(300));
         let start = Instant::now();
@@ -400,12 +421,38 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn stop_while_the_program_is_being_confirmed_keeps_it_from_starting() {
+        use std::os::unix::fs::PermissionsExt;
+        let _alone = alone();
+        // a stand-in xtb that leaves a file beside itself when it runs
+        let dir = std::env::temp_dir().join(format!("ci-xtb-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("xtb");
+        std::fs::write(&exe, "#!/bin/sh\ntouch \"$0.ran\"\necho ' | TOTAL ENERGY   -5.07 Eh  |'\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let job = XtbJob { exe: exe.to_string_lossy().into_owned(), xyz: "1\n\nHe 0 0 0\n".into(), charge: 0, uhf: 0, solvent: None, opt: false };
+        // Stop pressed while the window is open, then Run chosen in it
+        let got = run_job(&job, now(), || {
+            xtb_stop();
+            Ok(())
+        });
+        assert_eq!(got.map(|r| r.energy), Err("stopped".to_string()));
+        assert!(!dir.join("xtb.ran").exists(), "xtb was started after Stop");
+        // a refinement asked for after that Stop runs
+        assert_eq!(run_job(&job, now(), || Ok(())).map(|r| r.energy), Ok(-5.07));
+        assert!(dir.join("xtb.ran").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_program_that_does_not_answer_the_version_check_is_not_blamed_on_a_conformer() {
         let _alone = alone();
         let run = || {
             let mut c = Command::new("sleep");
             c.arg("30");
-            run_to_end(c, Duration::from_millis(300))
+            run_to_end(c, Duration::from_millis(300), now())
         };
         let got = run();
         assert_eq!(got, Err("That program didn't answer, so it was stopped.".to_string()));
@@ -420,7 +467,7 @@ mod tests {
         let run = || {
             let mut c = Command::new("sh");
             c.args(["-c", "head -c 200000 /dev/zero | tr '\\0' x >&2; echo done"]);
-            run_to_end(c, Duration::from_secs(10))
+            run_to_end(c, Duration::from_secs(10), now())
         };
         let start = Instant::now();
         let got = run();
@@ -435,7 +482,7 @@ mod tests {
         let run = || {
             let mut c = Command::new("sh");
             c.args(["-c", "echo normal output; echo 'abnormal termination of xtb' >&2; exit 1"]);
-            run_to_end(c, Duration::from_secs(10))
+            run_to_end(c, Duration::from_secs(10), now())
         };
         let got = run();
         assert_eq!(got, Err("xtb stopped with an error: abnormal termination of xtb".to_string()));
@@ -448,7 +495,7 @@ mod tests {
         let run = || {
             let mut c = Command::new("sh");
             c.args(["-c", "echo '  | TOTAL ENERGY             -5.070544440612 Eh   |'; echo 'FAILED TO CONVERGE' >&2; exit 128"]);
-            run_to_end(c, Duration::from_secs(10))
+            run_to_end(c, Duration::from_secs(10), now())
         };
         let got = run();
         assert_eq!(got, Err("xtb stopped with an error: FAILED TO CONVERGE".to_string()));
@@ -465,7 +512,7 @@ mod tests {
                 // (the shell becomes the sleep, so the number written is the running program's)
                 c.current_dir(dir).args(["-c", "echo $$ > pid; exec sleep 30"]);
                 tell.send(dir.to_path_buf()).unwrap();
-                run_to_end(c, Duration::from_secs(60))
+                run_to_end(c, Duration::from_secs(60), now())
             })
         });
         let dir = told.recv().unwrap();
@@ -495,7 +542,7 @@ mod tests {
         let run = |script: &str| {
             let mut c = Command::new("sh");
             c.args(["-c", script]);
-            run_to_end(c, Duration::from_secs(10))
+            run_to_end(c, Duration::from_secs(10), now())
         };
         let out = run(r"printf 'program call: caf\351/xtb\n | TOTAL ENERGY   -5.07 Eh  |\n'").unwrap();
         assert_eq!(parse_energy(&out), Some(-5.07));

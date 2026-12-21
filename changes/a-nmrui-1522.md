@@ -13,3 +13,5 @@ Fixed: Analysis panel, NMR: the SI text of a compound with no predicted ยนH or ย
 Fixed: NMR Spectrum window: the MHz list follows the frequency chosen in NMR Settings.
 Fixed: Desktop app: quitting during xTB Refine ends the running xtb program and removes its temporary folder, instead of leaving it on every core of the computer.
 Fixed: Desktop app: xTB Refine works when xtb writes a letter that isn't UTF-8 (an accent in its folder's name on Windows), instead of saying "xtb finished without an energy", and a failed run still gives its reason.
+Fixed: Mass Fragmentation: the captions of two or more pieces on the same side of the line are no longer printed on top of each other when the line ends within the structure.
+Fixed: Desktop app: Stop (or closing the 3-D Model window) pressed before xtb has started, such as while "Run This xtb Program?" is open, keeps xtb from starting, instead of leaving it to run to the end.

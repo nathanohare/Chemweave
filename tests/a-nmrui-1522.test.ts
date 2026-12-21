@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
-// Issue #1522: NMR panel, Spectrum window, Properties section and Lab Calculator fixes. One describe
-// for each line of changes/a-nmrui-1522.md, in its order; each has a test that fails on the code
-// before the fix.
+// Issues #1522 and #1551: NMR panel, Spectrum window, Properties section, Lab Calculator and Mass
+// Fragmentation fixes. One describe for each line of changes/a-nmrui-1522.md that isn't about the
+// desktop app's xtb (tested in src-tauri/src/xtb.rs), in its order; each has a test that fails on the
+// code before the fix.
 //
 // The shifts the NMR panel "predicts" here are made up (every carbon and hydrogen of an element and
 // hydrogen count alike): what is checked is when the panel works and what it writes, not the values.
@@ -23,6 +24,7 @@ import { analysisHtml } from '../src/ui/analysis-panel';
 import { askLabCalc } from '../src/ui/analysis-settings';
 import { DEFAULT_ANALYSIS, parseAnalysisPrefs } from '../src/chem/analysis-prefs';
 import { newCalc } from '../src/chem/bench';
+import { captionPlaces } from '../src/chem/fragments';
 import { LabCalculatorPane } from '../src/ui/lab-calc-dialog';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
@@ -425,5 +427,35 @@ describe('Spectrum window: the frequency changed in NMR Settings', () => {
     setNmrSpectrumMhz(600);
     p.nmr.settingsChanged(p.root);
     expect(list.value).toBe('600');
+  });
+});
+
+describe('Mass Fragmentation captions on the same side of the line', () => {
+  const size = 10, wide = 40;
+  const box = { x1: -60, y1: -30, x2: 60, y2: 30 };
+  type At = { x: number; y: number };
+  // a caption is two lines of text: one above its place (its first baseline) and one below
+  const apart = (a: At, b: At) => a.x + wide <= b.x || b.x + wide <= a.x || a.y + size * 1.5 <= b.y - size || b.y + size * 1.5 <= a.y - size;
+  const check = (p: At, q: At, centers: At[]) => {
+    const at = captionPlaces(p, q, centers, centers.map(() => wide), size, box);
+    at.forEach((a, i) => {
+      expect(a.x + wide < box.x1 || a.x > box.x2 || a.y + size * 1.5 < box.y1 || a.y - size > box.y2, `caption ${i} clears the structure`).toBe(true);
+      for (let j = 0; j < i; j++) expect(apart(at[j], a), `captions ${j} and ${i} are apart`).toBe(true);
+    });
+    return at;
+  };
+  it('are not printed on each other when the line ends within the structure', () => {
+    // a line down across two bonds: two pieces on its left, one on its right
+    const [a, b, c] = check({ x: 0, y: -40 }, { x: 0, y: 10 }, [{ x: -20, y: -15 }, { x: 20, y: 0 }, { x: -20, y: 15 }]);
+    expect(a.x + wide).toBeLessThan(0);
+    expect(c.x + wide).toBeLessThan(0);
+    expect(b.x).toBeGreaterThan(0);
+  });
+  it('are apart also for a line that is level or slanted, with three pieces on a side', () => {
+    const sides = [{ x: -20, y: -20 }, { x: 0, y: -22 }, { x: 20, y: -20 }, { x: 0, y: 25 }];
+    check({ x: -40, y: 0 }, { x: 40, y: 0 }, sides);
+    check({ x: 40, y: 0 }, { x: -40, y: 0 }, sides);
+    check({ x: -40, y: -10 }, { x: 30, y: 10 }, sides);
+    check({ x: 30, y: -25 }, { x: -20, y: 20 }, sides);
   });
 });
