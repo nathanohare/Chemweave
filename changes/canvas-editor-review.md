@@ -3,3 +3,5 @@ Fixed: Canvas: when a structure is cut in two, its formula and masses now stay w
 Fixed: Canvas: dragging with a Ring tool from an atom that already has three bonds, or with Alt held, now attaches the ring by a new bond in the direction dragged, as a click there does, and the preview shows it. A ring drawn there with the Sketch tool does the same, so no carbon ends up with five bonds.
 Fixed: Canvas: Scale now resizes a table's columns and rows with it, and every structure in the table stays in its own cell.
 Fixed: Canvas: after an energy diagram, orbital diagram, TLC plate, gel or torsion chart is scaled, its levels, spots and lanes are again found and dragged where they are drawn, and it no longer jumps when it is next changed. The same holds for plates and torsion charts on slides whose size is changed.
+Fixed: Canvas: labeling an attachment point, with a key or in the label box, now turns it into the atom or group you typed. Before, it went on looking like an attachment point but was exported as the new atom.
+Fixed: Canvas: changing an atom to another element clears the mass number of the old one, so a carbon-13 made nitrogen is plain nitrogen.

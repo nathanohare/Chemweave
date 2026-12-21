@@ -281,3 +281,39 @@ describe('Scale takes what is kept in a table or diagram with it', () => {
     expect([q.w, q.h, q.margins!.l, q.margins!.b]).toEqual([p.w, p.h, p.margins!.l, p.margins!.b].map((v) => expect.closeTo(2 * v, 6)));
   });
 });
+
+describe('labeling an atom that was something else', () => {
+  function atoms(): { doc: Doc; ed: any; point: number; c13: number; d: number } {
+    const { doc, ed } = editor();
+    let point = 0, c13 = 0, d = 0;
+    doc.edit('Build', () => {
+      [c13, point] = chain(doc, 2, 0, 0);
+      doc.updateAtom(point, { z: 0, attach: 'Unspecified', attachNum: 1 });
+      doc.updateAtom(c13, { isotope: 13 });
+      d = chain(doc, 2, 0, 60)[1];
+      doc.updateAtom(d, { z: 1, isotope: 2 });
+    });
+    return { doc, ed, point, c13, d };
+  }
+
+  it('makes an attachment point the atom or group it is labeled', () => {
+    for (const [text, z, label] of [['N', 7, null], ['OMe', 8, 'OMe'], ['C', 6, null]] as const) {
+      const { doc, ed, point } = atoms();
+      ed.labelKey(point, text);
+      const a = doc.atoms.get(point)!;
+      expect([a.z, a.label, a.attach, a.attachNum], text).toEqual([z, label, undefined, undefined]);
+      ed.undo();
+      expect(doc.atoms.get(point)!.attach).toBe('Unspecified');
+    }
+  });
+
+  it("drops the old element's mass number, and keeps it while the element stays", () => {
+    const { doc, ed, c13, d } = atoms();
+    ed.labelKey(c13, 'CH3');
+    expect(doc.atoms.get(c13)!.isotope).toBe(13);
+    ed.labelKey(c13, 'NH2');
+    expect([doc.atoms.get(c13)!.z, doc.atoms.get(c13)!.isotope]).toEqual([7, 0]);
+    doc.edit('Element', () => ed.applyLabel(d, 'O', true));
+    expect([doc.atoms.get(d)!.z, doc.atoms.get(d)!.isotope]).toEqual([8, 0]);
+  });
+});

@@ -8810,7 +8810,13 @@ export class Editor {
    * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
   applyLabel(id: number, text: string, asElement = false, keepText = false): void {
+    const was = this.doc.atoms.get(id);
     this.labelByRule(id, text, asElement);
+    const now = this.doc.atoms.get(id);
+    // (an attachment point labeled is that atom or group, a point no more, which would hide the label; and a mass
+    // number was the old element's: a carbon-13 made N is nitrogen, not nitrogen of mass 13)
+    if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
+    if (was?.isotope && now?.isotope && now.z !== was.z) this.doc.updateAtom(id, { isotope: 0 });
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
   }
