@@ -278,7 +278,9 @@ export class SiTableEditor {
   setPictureWidth(cm: number): Promise<void> {
     const cell = this.selected();
     if (!cell?.image) { this.host.flash('The selected cell has no picture.'); return Promise.resolve(); }
-    return this.change(() => setPicture(this.t!, this.sel.r, this.sel.c, String(cell.image), Math.max(0, cm || 0)), true, 'Picture Width');
+    // (the cell selected now: another may be by the time the change's turn comes)
+    const { r, c } = this.sel;
+    return this.change(() => setPicture(this.t!, r, c, String(cell.image), Math.max(0, cm || 0)), true, 'Picture Width');
   }
 
   private bottom(): HTMLElement {
@@ -561,8 +563,9 @@ export class SiTableEditor {
   }
 
   private align(a: Align): Promise<void> {
+    const s = this.sel;
     return this.change(() => {
-      const t = this.t!, s = this.sel;
+      const t = this.t!;
       const whole = s.r === 0 && s.rows === rowsOf(t).length;
       for (const x of spans(t)) {
         if (x.r < s.r || x.r >= s.r + s.rows || x.c < s.c || x.c >= s.c + s.cols) continue;
@@ -576,13 +579,13 @@ export class SiTableEditor {
   // ------------------------------------------------------------------ pictures
 
   /** The picture just chosen (`got`: one was; written in this same step of Undo) into the cell selected when it was asked for; `id`: its compound, mentioned under it when the cell has no text yet. */
-  private async put(at: Span, got: string | null, what = 'Picture', id = ''): Promise<void> {
+  private async put(at: Span, got: string | null, what = 'Insert Picture', id = ''): Promise<void> {
     if (!got || !this.t) return;
     const cell = cellAt(this.t, at.r, at.c);
     const w = cell && Number(cell.image_width) > 0 ? Number(cell.image_width) : 0;
     this.sel = at;
     await this.change(async () => {
-      setPicture(this.t!, at.r, at.c, await this.pics.writePending(), w);
+      setPicture(this.t!, at.r, at.c, await this.pics.writePending(got), w);
       const now = id ? cellAt(this.t!, at.r, at.c) : null;
       if (now && !String(now.text ?? '').trim()) now.text = `**@{${id}}**`;
     }, true, what);
@@ -630,6 +633,6 @@ export class SiTableEditor {
     const got = await this.pics.fromCompound();
     if (!got) return;
     // (its ID in bold under the structure, when the cell has no text yet)
-    await this.put(at, got.rel, 'Compound', got.id);
+    await this.put(at, got.rel, 'Insert Compound', got.id);
   }
 }

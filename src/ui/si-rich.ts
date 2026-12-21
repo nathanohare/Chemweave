@@ -257,7 +257,9 @@ export function selectionHasTag(box: HTMLElement): boolean {
 export function typeInto(box: HTMLElement, text: string, flash: (m: string) => void): void {
   if (selectionHasTag(box)) { flash(KEEP_TAGS); return; }
   const t = text.replace(/\uFFFC/g, '');
-  document.execCommand('insertText', false, box.classList.contains('si-rich') && !box.classList.contains('si-multi') ? t.replace(/\s*\n\s*/g, ' ') : t);
+  // (a table's cell takes a paste as one line too: si-table.ts)
+  const oneLine = box.classList.contains('si-rich') && (!box.classList.contains('si-multi') || !!box.closest('.si-table-card .si-tgrid'));
+  document.execCommand('insertText', false, oneLine ? t.replace(/\s*\n\s*/g, ' ') : t);
 }
 
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
@@ -508,7 +510,17 @@ export class SiRichBox {
     const sel = getSelection();
     const r = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
     if (r && this.el.contains(r.startContainer)) {
-      if (selectionHasTag(this.el)) r.collapse(false); else r.deleteContents();
+      if (selectionHasTag(this.el)) {
+        // (never over a figure's or table's tag, nor inside one: after the lines selected)
+        r.collapse(false);
+        const tag = (r.endContainer instanceof Element ? r.endContainer : r.endContainer.parentElement)?.closest('.si-object-line');
+        if (tag) {
+          const line = document.createElement('div');
+          tag.after(line);
+          r.setStart(line, 0);
+          r.collapse(true);
+        }
+      } else r.deleteContents();
       r.insertNode(node);
       r.setStartAfter(node);
       r.collapse(true);

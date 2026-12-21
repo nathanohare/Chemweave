@@ -74,9 +74,11 @@ describe('Insert Symbol with the caret in the Live Preview', () => {
   it('goes in there, not into the SI page’s last text box', () => {
     const m = Object.create(SiMode.prototype) as SiMode & Any;
     const typed: string[] = [];
-    Object.defineProperty(m, 'previewTyped', { value: { pasteText: (t: string) => { typed.push(t); } } });
+    Object.defineProperty(m, 'previewTyped', { value: { pasteText: (t: string) => { typed.push(t); return typed.length < 2; } } });
     expect(m.insertText('°')).toBe(true);
-    expect(typed).toEqual(['°']);
+    // (refused there, over a structure selected: not taken as typed)
+    expect(m.insertText('±')).toBe(false);
+    expect(typed).toEqual(['°', '±']);
     expect(put).toEqual([]);
   });
 });
@@ -98,6 +100,7 @@ describe('Live Preview keys on a Mac', () => {
     expect(keys({ key: 'ArrowRight', metaKey: true })).toEqual(['lineEnd']);
     expect(keys({ key: 'ArrowUp', metaKey: true })).toEqual(['textStart']);
     expect(keys({ key: 'ArrowDown', metaKey: true, shiftKey: true })).toEqual(['textEnd+']);
+    expect(keys({ key: 'Home', metaKey: true })).toEqual(['lineStart']);
     expect(keys({ key: 'ArrowLeft' })).toEqual(['left']);
     expect(keys({ key: 'Backspace', altKey: true })).toEqual(['word back']);
     expect(keys({ key: 'Delete', altKey: true })).toEqual(['word on']);
@@ -150,6 +153,27 @@ describe('A figure’s or table’s tag in the text', () => {
     box.insertRef('c:c-1');
     expect(box.text).toContain('!table{t-1}');
   });
+  it('a mention put in with the selection ending in the tag goes after it', () => {
+    const box = make();
+    const r = document.createRange();
+    r.setStart(box.el.firstElementChild!.firstChild!, 2);
+    r.setEnd(box.el.children[1], box.el.children[1].childNodes.length);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+    expect(box.insertRef('c:c-1')).toBe('Before.\n!table{t-1}\n@{c-1}\nAfter.');
+  });
+  it('is not replaced by text that came with a drawing’s paste', async () => {
+    const box = make();
+    box.el.tabIndex = 0;
+    box.el.focus();
+    selectAll(box);
+    const m = Object.create(SiMode.prototype) as SiMode & Any;
+    Object.defineProperty(m, 'project', { value: { readOnly: false } });
+    Object.assign(m, { host: { flash: (t: string) => { flashes.push(t); } }, clipboard: async () => ({ kind: 'text', text: 'CCO' }), tableHost: () => ({}) });
+    await call(m, 'pasteFigure', {}, pasteEvent({}), () => '', new Set());
+    expect(put).toEqual([]);
+    expect(flashes.at(-1)).toContain('Delete Table');
+  });
 });
 
 describe('Paste ▸ Keep Text Only', () => {
@@ -163,6 +187,14 @@ describe('Paste ▸ Keep Text Only', () => {
     m.typing = many.el;
     await call(m, 'pasteTextOnly');
     expect(put).toEqual([['insertText', 'δ 7.2 δ 3.8'], ['insertText', 'δ 7.2\n δ 3.8']]);
+    // (a table's cell, whose own Ctrl+V makes one line of them too)
+    const card = document.createElement('div');
+    card.className = 'si-table-card';
+    card.innerHTML = '<table class="si-tgrid"><tr><td></td></tr></table>';
+    document.body.append(card);
+    card.querySelector('td')!.append(many.el);
+    await call(m, 'pasteTextOnly');
+    expect(put.at(-1)).toEqual(['insertText', 'δ 7.2 δ 3.8']);
   });
 });
 
@@ -281,6 +313,8 @@ describe('The bibliography', () => {
     const id = await p.addReference({ ...book });
     expect(await p.addReference({ ...book })).toBe(id);
     expect(p.references.length).toBe(n + 1);
+    // (its text typed by hand, or a note, is not dropped)
+    expect(await p.addReference({ ...book, typed: 'My own text' })).not.toBe(id);
     // (another edition, or one with nothing to tell it by, is one of its own)
     expect(await p.addReference({ ...book, year: 2010 })).not.toBe(id);
     expect(await p.addReference({ type: 'other' })).not.toBe(await p.addReference({ type: 'other' }));
@@ -335,6 +369,20 @@ describe('Adding HRMS reports', () => {
     expect(flashes[0]).toContain('Could not read second.csv');
     expect(flashes[0]).not.toContain('filled from');
   });
+  it('that could not be saved says why, not that a value was filled in', async () => {
+    const p = await openProject();
+    const c = p.compounds[0];
+    const m = makeMode();
+    show(m, p, { kind: 'compound', id: c.id });
+    await tick(20);
+    vi.spyOn(p, 'addHrmsReport').mockImplementation(async () => {
+      // (no source needed: the value only has to be there)
+      valuesOf(c).hrms = { found: '1.0000', found_from: { file: 'a.csv', mz: 1 } };
+      throw new SiProjectError('compound.json is in use.');
+    });
+    await call<Promise<void>>(m, 'addReports', c, [{ name: 'a.csv', bytes: new Uint8Array(1) }]);
+    expect(flashes.at(-1)).toBe('compound.json is in use.');
+  });
 });
 
 describe('Live Preview: a structure or figure picked', () => {
@@ -362,6 +410,18 @@ describe('Live Preview: a structure or figure picked', () => {
     const { pv, did } = wired();
     call(pv, 'pickStructure', { key: 's:c-1', obj: 1 });
     expect(did).toEqual(['caret 5']);
+  });
+  it('Select All lets go of it; the paragraph commands, Change Case and Link are refused', async () => {
+    const { pv } = wired();
+    Object.assign(pv, { selectedParaRange: () => [0, 0], allParas: () => [{}], editable: true, formatRanges: vi.fn(async () => true) });
+    pv.pickedStructure = 's:c-1';
+    expect(await call<Promise<boolean>>(pv, 'paraFormat', { align: 'center' })).toBe(false);
+    expect(await call<Promise<boolean>>(pv, 'editLinkNow')).toBe(false);
+    expect(flashes.length).toBe(2);
+    (pv.file as { ed: Any }).ed.selectAll = () => {};
+    call(pv, 'selectAll');
+    expect(pv.pickedStructure).toBeNull();
+    expect(await call<Promise<boolean>>(pv, 'paraFormat', { align: 'center' })).toBe(true);
   });
 });
 
@@ -406,6 +466,26 @@ describe('Live Preview: formatting before the last formatting shows', () => {
     await tick(60);
     expect(looks).toEqual([{ bold: true }, { bold: false }]);
   });
+  it('pressed twice while the preview is still catching up, too; and on the words selected then', async () => {
+    const pv = formatted();
+    let bold = false;
+    const did: unknown[] = [];
+    Object.assign(pv, {
+      pickedStructure: null, api: { flash: () => {} }, editGen: 1, selectionHas: () => bold,
+      formatRangesNow: async (list: { s: number; e: number; look: { bold: boolean } }[]) => { await tick(5); did.push([list[0].s, list[0].e, list[0].look.bold]); bold = list[0].look.bold; return true; },
+    });
+    const press = (): void => { call(pv, 'onKey', new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, cancelable: true })); };
+    press();
+    press();
+    await tick(10);
+    expect(did).toEqual([]);
+    // (other words selected before the preview shows the last change)
+    Object.assign((pv.file as { ed: Any }).ed, { start: 6, end: 9 });
+    pv.shownGen = 1;
+    call(pv, 'releaseShown');
+    await tick(60);
+    expect(did).toEqual([[0, 5, true], [0, 5, false]]);
+  });
 });
 
 /** Type a value in a box and leave it. */
@@ -425,6 +505,10 @@ describe('The Spectra section’s settings', () => {
     enter(box(), '1000');
     await m.saved();
     expect(sectionDefaults(s).struct_scale).toBe(4);
+    expect(box().value).toBe('400');
+    // (typed again: the same)
+    enter(box(), '1000');
+    await m.saved();
     expect(box().value).toBe('400');
     enter(box(), '');
     await m.saved();

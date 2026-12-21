@@ -51,7 +51,8 @@ function siTint(): string {
 const LOCKED = '#5f6570';
 const CUSTOM = '#c27a00';
 
-/** Said when typing, pasting or cutting while a structure or figure is selected. */
+/** Said when typing, pasting or cutting (or formatting) while a structure or figure is selected. */
+const PICKED_FORMAT = 'Click in the text to format there: a structure or figure is selected.';
 const PICKED_TYPING = 'Click in the text to type there: a structure or figure is selected.';
 
 /** What a flag's card asks for (flag-threads.ts): its anchor, and the change. */
@@ -314,7 +315,31 @@ export class SiPreview {
    * (said) when it doesn't come in time.
    */
   async ready(): Promise<boolean> {
-    while (this.formatting) await this.formatting;
+    // (one command after another: two waiting for the same compile would both work from the look it shows)
+    const before = this.readyTurn;
+    let mine = (): void => {};
+    const turn = new Promise<void>((r) => { mine = r; });
+    this.readyTurn = turn;
+    try {
+      // (the command before starts its change as soon as it is told: the next looks after that)
+      if (before) { await before; await new Promise((r) => setTimeout(r)); }
+      return await this.readyNow();
+    } finally {
+      mine();
+      setTimeout(() => { if (this.readyTurn === turn) this.readyTurn = null; });
+    }
+  }
+  private readyTurn: Promise<void> | null = null;
+
+  private async readyNow(): Promise<boolean> {
+    const late = (): boolean => { this.api.flash('The Live Preview is still updating. Try again in a moment.'); return false; };
+    const until = performance.now() + 20000;
+    while (this.formatting) {
+      if (performance.now() >= until) return late();
+      let t = 0;
+      await Promise.race([this.formatting, new Promise<void>((r) => { t = window.setTimeout(r, until - performance.now()); })]);
+      clearTimeout(t);
+    }
     if (this.dirty.size || this.fresh.size) await this.writeNow();
     if (this.shownGen >= this.editGen || !this.file) return true;
     const ok = await new Promise<boolean>((done) => {
@@ -322,8 +347,7 @@ export class SiPreview {
       const go = (): void => { clearTimeout(t); done(true); };
       this.shownWaiters.push(go);
     });
-    if (!ok) this.api.flash('The Live Preview is still updating. Try again in a moment.');
-    return ok && !!this.file;
+    return ok ? !!this.file : late();
   }
 
   /**
@@ -1309,7 +1333,7 @@ export class SiPreview {
     const mac = /mac|iphone|ipad/i.test(navigator.platform);
     const word = mac ? e.altKey : e.ctrlKey;
     const option = mac && e.altKey && !ctrl;
-    const moves: Record<string, Parameters<typeof ed.move>[0]> = mac && e.metaKey ? { ArrowLeft: 'lineStart', ArrowRight: 'lineEnd', ArrowUp: 'textStart', ArrowDown: 'textEnd' } : { ArrowLeft: word ? 'wordLeft' : 'left', ArrowRight: word ? 'wordRight' : 'right', ArrowUp: 'up', ArrowDown: 'down', Home: e.ctrlKey ? 'textStart' : 'lineStart', End: e.ctrlKey ? 'textEnd' : 'lineEnd' };
+    const moves: Record<string, Parameters<typeof ed.move>[0]> = mac && e.metaKey ? { ArrowLeft: 'lineStart', ArrowRight: 'lineEnd', ArrowUp: 'textStart', ArrowDown: 'textEnd', Home: 'lineStart', End: 'lineEnd' } : { ArrowLeft: word ? 'wordLeft' : 'left', ArrowRight: word ? 'wordRight' : 'right', ArrowUp: 'up', ArrowDown: 'down', Home: e.ctrlKey ? 'textStart' : 'lineStart', End: e.ctrlKey ? 'textEnd' : 'lineEnd' };
     // a structure or figure picked: Escape lets it go, the arrows go on from it; it can't be deleted
     // or typed over here (its page has it), and nothing is typed, pasted or cut at the caret hidden meanwhile
     if (this.colDrag && e.key === 'Escape') return run(() => this.endColDrag(false));
@@ -1440,6 +1464,7 @@ export class SiPreview {
 
   /** Select All in the preview. */
   selectAll(): void {
+    this.unpickStructure();
     this.file?.ed.selectAll();
     this.ta.focus();
   }
@@ -1490,14 +1515,15 @@ export class SiPreview {
     await (this.api.oneStep ? this.api.oneStep('Paste', this.owner, go) : go());
   }
 
-  /** Paste plain text at the caret (Paste ▸ Keep Text Only, Ctrl+Shift+V). */
-  pasteText(text: string): void {
+  /** Paste plain text at the caret (Paste ▸ Keep Text Only, Ctrl+Shift+V, Insert ▸ Symbol); false when it could not be. */
+  pasteText(text: string): boolean {
     const ed = this.file?.ed;
-    if (!ed) return;
-    if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
+    if (!ed) return false;
+    if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return false; }
     this.ta.focus();
     const t = text.replace(/\uFFFC/g, '');
-    if (t) ed.pastePlain(t);
+    if (t) { this.offAnchor(); ed.pastePlain(t); }
+    return true;
   }
 
   /** Show/Hide ¶ in the preview. */
@@ -1613,7 +1639,7 @@ export class SiPreview {
     // (typing not yet shown is shown first: the words changed are the stored ones)
     if (!(await this.ready())) return;
     const f = this.file;
-    if (!f) return;
+    if (!f || this.pickedRefuses()) return;
     if (!this.editable) { this.api.flash(this.why); return; }
     const ed = f.ed;
     let a = ed.start, b = ed.end;
@@ -1766,6 +1792,12 @@ export class SiPreview {
     return f ? fitParas(f.t.paras, paraCount(f.ed.text)) : [];
   }
 
+  /** Refused (said) while a structure or figure is picked: the caret and the text selected before aren't shown, so nothing is done to them. */
+  private pickedRefuses(): boolean {
+    if (this.pickedStructure) this.api.flash(PICKED_FORMAT);
+    return !!this.pickedStructure;
+  }
+
   /**
    * Home ▸ Paragraph on the paragraphs selected (the caret's, when nothing is), or on
    * [first, last]: kept across compiles as Font's looks are, one piece for each paragraph,
@@ -1775,7 +1807,7 @@ export class SiPreview {
    */
   async paraFormat(look: ParaLook | ((p: ParaStyle) => ParaLook), what = 'Paragraph', opts: { one?: boolean; range?: [number, number] } = {}): Promise<boolean> {
     const f = this.file;
-    if (!f) return false;
+    if (!f || this.pickedRefuses()) return false;
     const t = f.ed.text;
     const sel = this.selectedParaRange()!;
     const [first, last] = opts.range ?? (opts.one ? [sel[0], sel[0]] : sel);
@@ -1853,9 +1885,9 @@ export class SiPreview {
   }
 
   /** Whether every character selected has `key` (Bold pressed again takes it off). */
-  selectionHas(key: keyof RunFormatLook): boolean {
-    const ed = this.file?.ed;
-    if (!ed || ed.collapsed) return false;
+  selectionHas(key: keyof RunFormatLook, range: { start: number; end: number } | undefined = this.file?.ed): boolean {
+    const ed = range;
+    if (!ed || ed.start === ed.end) return false;
     let at = 0, any = false;
     for (const run of this.file!.t.runs) {
       const end = at + run.text.length;
@@ -1874,16 +1906,26 @@ export class SiPreview {
    * 'unlink' (Remove Link) takes the formatting file's links off, with their blue and underline;
    * a link Chemweave makes (a mention) is the field's, and stays (said).
    */
-  async format(look: FormatLook | 'clear' | 'unlink', what = 'Format'): Promise<boolean> {
+  async format(look: FormatLook | 'clear' | 'unlink', what = 'Format', range?: { start: number; end: number }): Promise<boolean> {
     if (!this.file) return false;
     if (!this.editable) { this.api.flash(this.why); return false; }
-    if (this.file.ed.collapsed) { this.api.flash('Select the text to format first.'); return false; }
-    return this.formatRanges([{ s: this.file.ed.start, e: this.file.ed.end, look }], what);
+    const { start, end } = range ?? this.file.ed;
+    if (start === end) { this.api.flash('Select the text to format first.'); return false; }
+    return this.formatRanges([{ s: start, e: end, look }], what);
   }
 
-  /** Ctrl+B, Ctrl+I and the like: the look put on the selection, or taken off where it has it, worked out from the text as last formatted. */
-  private async toggleLook(key: 'bold' | 'italic' | 'underline' | 'sub' | 'sup', what: string): Promise<void> {
-    if (await this.ready()) await this.format({ [key]: !this.selectionHas(key) }, what);
+  /**
+   * Bold, Italic and the like: the look put on the selection, or taken off where it has it, worked
+   * out from the text as last formatted. What was selected when it was asked for is formatted,
+   * though something else is selected by the time the preview has caught up.
+   */
+  async toggleLook(key: keyof RunFormatLook & keyof FormatLook, what: string): Promise<void> {
+    const ed = this.file?.ed;
+    if (!ed) return;
+    const from = this.placeOf(ed.start), to = this.placeOf(ed.end);
+    if (!(await this.ready()) || !this.file) return;
+    const range = { start: this.whereIs(from), end: this.whereIs(to) };
+    await this.format({ [key]: !this.selectionHas(key, range) }, what, range);
   }
 
   /**
@@ -2156,7 +2198,7 @@ export class SiPreview {
   editLink(): Promise<boolean> { return this.once(false, () => this.editLinkNow()); }
 
   private async editLinkNow(): Promise<boolean> {
-    if (!this.file) return false;
+    if (!this.file || this.pickedRefuses()) return false;
     if (!this.editable) { this.api.flash(this.why); return false; }
     // (what is linked is the stored text: the last change shown first)
     if (!(await this.ready()) || !this.file) return false;

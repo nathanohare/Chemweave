@@ -131,7 +131,7 @@ describe('SI table layout commands and Undo', () => {
   it('each is a step of its own, named for it, and leaves what was typed just before it', async () => {
     const commands: [string, string][] = [
       ['row-above', 'Insert Row Above'], ['row-below', 'Insert Row Below'], ['col-left', 'Insert Column Left'], ['col-right', 'Insert Column Right'],
-      ['del-rows', 'Delete Rows'], ['del-cols', 'Delete Columns'], ['align-center', 'Center'],
+      ['del-rows', 'Delete Rows'], ['del-cols', 'Delete Columns'], ['align-center', 'Center'], ['merge', 'Merge Cells'],
     ];
     for (const [cmd, label] of commands) {
       const o = await open();
@@ -139,6 +139,7 @@ describe('SI table layout commands and Undo', () => {
       const box = e.el.querySelector<HTMLElement>('td[data-r="1"][data-c="0"] .si-rich')!;
       box.textContent = 'typed';
       box.dispatchEvent(new Event('input'));
+      if (cmd === 'merge') { await e.command('select-table'); }
       await e.command(cmd);
       expect(await o.j.undo(), cmd).toBe(label);
       expect((await read(o))[1][0].text, cmd).toBe('typed');
@@ -158,6 +159,39 @@ describe('SI table layout commands and Undo', () => {
     expect((await read(o)).length).toBe(n + 2);
   });
 
+  it('two pictures chosen one after the other each go in their own cell, and a width stays with its cell', async () => {
+    const o = await open();
+    const { e } = await editor(o);
+    const cell = (r: number, c: number) => e.el.querySelector<HTMLElement>(`td[data-r="${r}"][data-c="${c}"]`)!;
+    const focus = (r: number, c: number): void => { cell(r, c).querySelector<HTMLElement>('.si-rich')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); (e as unknown as { sel: unknown }).sel = { r, c, rows: 1, cols: 1 }; };
+    // (the project's changes one after another, the first still waiting)
+    let go = (): void => {};
+    let queue: Promise<unknown> = new Promise<void>((r) => { go = r; });
+    const host = (e as unknown as { host: Record<string, unknown> }).host;
+    host.step = (label: string, f: () => Promise<void>) => (queue = queue.then(() => o.j.step(label, f)));
+    const files = ['one.png', 'two.png'];
+    host.pickFiles = async () => { const name = files.shift()!; return [{ name, bytes: new Uint8Array([name.length, name.charCodeAt(0)]) }]; };
+    focus(1, 0);
+    const a = e.command('picture');
+    await tick(5);
+    focus(2, 0);
+    const b = e.command('picture');
+    await tick(5);
+    go();
+    await Promise.all([a, b]);
+    let rows = await read(o);
+    expect([rows[1][0].image, rows[2][0].image].map((x) => String(x).split('/').pop())).toEqual(['one.png', 'two.png']);
+    focus(1, 0);
+    queue = new Promise<void>((r) => { go = r; });
+    const w = e.setPictureWidth(4);
+    focus(2, 0);
+    go();
+    await w;
+    rows = await read(o);
+    expect(rows[1][0].image_width).toBe(4);
+    expect(rows[2][0].image_width).not.toBe(4);
+  });
+
   it('Header Rows, and a compound’s structure with its ID, are one step each', async () => {
     const o = await open();
     const { e } = await editor(o);
@@ -169,7 +203,7 @@ describe('SI table layout commands and Undo', () => {
     Object.assign(host, { pickCompound: async () => ({ id: o.p.compounds[0].id, mol: 'mol' }), contentsOf: () => ({}), drawingFiles: async () => ({ svg: '<svg/>', cdxml: '<CDXML/>' }) });
     await e.command('compound');
     expect(JSON.stringify(await read(o))).toContain('images/');
-    expect(await o.j.undo()).toBe('Compound');
+    expect(await o.j.undo()).toBe('Insert Compound');
     expect(JSON.stringify(await read(o))).toBe(before);
     // (its picture goes with it: nothing else to take back before the command before)
     expect((await o.p.folder.list(`${o.s.folder}/images`).catch(() => [])).length).toBe(files);

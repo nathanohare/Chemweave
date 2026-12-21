@@ -1889,13 +1889,13 @@ export class SiMode {
 
   /** A Font group command on the Live Preview's selection (si-preview.ts format). */
   private async formatPreview(pv: SiPreview, cmd: string, value?: string): Promise<void> {
+    // (Undo names the command)
+    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Grow Font', shrink: 'Shrink Font', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
+    const TOGGLES = { bold: 'bold', italic: 'italic', underline: 'underline', strike: 'strike', subscript: 'sub', superscript: 'sup', 'small-caps': 'smallCaps' } as const;
+    if (Object.hasOwn(TOGGLES, cmd)) { await pv.toggleLook(TOGGLES[cmd as keyof typeof TOGGLES], names[cmd]); pv.input.focus(); return; }
     if (!(await pv.ready())) return;
-    const toggle = (k: 'bold' | 'italic' | 'underline' | 'strike' | 'sub' | 'sup'): FormatLook => ({ [k]: !pv.selectionHas(k) });
     let look: FormatLook | 'clear' | null = null;
     switch (cmd) {
-      case 'bold': case 'italic': case 'underline': case 'strike': look = toggle(cmd); break;
-      case 'subscript': look = toggle('sub'); break;
-      case 'superscript': look = toggle('sup'); break;
       case 'clear': look = 'clear'; break;
       case 'font': look = value?.trim() ? { font: value.trim() } : null; break;
       case 'size': { const n = Number(value); look = n > 0 && n <= 400 ? { size: n } : null; break; }
@@ -1909,14 +1909,11 @@ export class SiMode {
         break;
       }
       case 'color': look = value ? { color: value } : null; break;
-      case 'small-caps': look = { smallCaps: !pv.selectionHas('smallCaps') }; break;
       case 'highlight': look = { highlight: pv.selectionHas('highlight') ? '' : '#ffff00' }; break;
       default:
         this.host.flash('In the Live Preview: Bold, Italic, Underline, Strikethrough, Subscript, Superscript, Small Caps, Highlight, Font, Size, Color and Clear All Formatting. Other changes are made on the SI page.', 7000);
         return;
     }
-    // (Undo names the command)
-    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Grow Font', shrink: 'Shrink Font', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
     if (look) await pv.format(look, names[cmd] ?? 'Format');
     pv.input.focus();
   }
@@ -2212,7 +2209,7 @@ export class SiMode {
   insertText(text: string): boolean {
     // (typed in the Live Preview last: at its caret)
     const pv = this.previewTyped;
-    if (pv) { pv.pasteText(text); return true; }
+    if (pv) return pv.pasteText(text);
     if (!this.restoreTyping()) { this.host.flash('Click in a text box first, then choose the symbol.'); return false; }
     typeInto(this.typing!, text, (m) => this.host.flash(m));
     return true;
@@ -3556,7 +3553,7 @@ export class SiMode {
     if (!rel) return;
     const id = newId('f');
     await this.act(async () => {
-      const file = await pics.writePending();
+      const file = await pics.writePending(rel);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
       const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
@@ -3582,7 +3579,7 @@ export class SiMode {
       const got = await reading;
       if (!got) return;
       // (text after all, such as a SMILES with no drawing to be found: typed in as text, as a paste of text is)
-      if (got.kind === 'text') { document.execCommand('insertText', false, got.text.replace(/\uFFFC/g, '')); return; }
+      if (got.kind === 'text') { const box = document.activeElement?.closest<HTMLElement>('.si-rich'); if (box) typeInto(box, got.text, (m) => this.host.flash(m)); return; }
       rel = await pics.fromPasted(got);
       if (!rel && got.kind !== 'picture') this.host.flash('The clipboard has no picture or drawing. Copy a structure in ChemDraw or Chemweave, or a picture, first.');
     } catch (err) { this.host.flash(`The picture could not be added: ${err instanceof Error ? err.message : String(err)}`); return; }
@@ -3594,7 +3591,7 @@ export class SiMode {
     await this.act(async () => {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
-      const file = await pics.writePending();
+      const file = await pics.writePending(rel);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
       await p.writeSectionText(s, text);
     });
@@ -3683,7 +3680,7 @@ export class SiMode {
       const go = await askChoice('Structure to Name', `Replace the name “${compoundName(todo[0])}” with the structure’s IUPAC name?`, [{ value: 'go', label: 'Replace Name', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go') return;
     }
-    let named = 0, why = '';
+    let named = 0, why = '', failed = false;
     for (const c of todo) {
       const mol = await p.readStructure(c).catch(() => '');
       const got = await this.host.nameStructure(mol).catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) }));
@@ -3692,7 +3689,10 @@ export class SiMode {
       if (!p.compounds.includes(c) || (await p.readStructure(c).catch(() => '')) !== mol) { why = 'The structure changed while it was being named, so the name was not used.'; continue; }
       if (!got.ok) { why = got.message; continue; }
       const v = valuesOf(c).name;
-      await this.act(async () => { if (!fieldKeys(c).includes('name')) await p.addField(c, { key: 'name' }); await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; });
+      failed = true;
+      await this.act(async () => { if (!fieldKeys(c).includes('name')) await p.addField(c, { key: 'name' }); await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; failed = false; });
+      // (not saved: the reason is on the screen, and the rest would fail too)
+      if (failed) return;
     }
     if (todo.length === 1) this.host.flash(named ? 'Named from its structure; you can change the name.' : why || 'No name found.', named ? 3000 : 6000);
     else this.host.flash(`Named ${named} of ${todo.length} compounds${named < todo.length ? '; the others have no name the namer could confirm' : ''}.`, 6000);
@@ -3792,10 +3792,11 @@ export class SiMode {
       if (step) box.step = step;
       const shown = (l: SpectrumLayout): string => String(Math.round(Number(l[key]) * k * 100) / 100);
       box.value = shown(now);
-      this.bind(box, () => {
-        // (an emptied box changes nothing; and the box shows the value saved, held within its limits)
-        const v = box.value.trim() ? Number(box.value) : NaN;
-        const back = (): void => { box.value = shown(sectionDefaults(s)); };
+      const showSaved = this.bind(box, () => {
+        // (an emptied box changes nothing; and the box shows the value saved, held within its limits, unless more was typed in it meanwhile)
+        const typed = box.value;
+        const v = typed.trim() ? Number(typed) : NaN;
+        const back = (): void => { if (box.value === typed) showSaved(shown(sectionDefaults(s))); };
         if (Number.isFinite(v)) void save(key, v / k).then(back); else back();
       }, false);
       cell.append(box);
@@ -5479,6 +5480,7 @@ export class SiMode {
     const failed: string[] = [];
     const found = (): string => { const v = valuesOf(c).hrms as Json | undefined; return v && foundIsFromReport(v) ? `${String(v.found)} filled from ${String((v[FOUND_FROM_KEY] as Json).file)}` : ''; };
     const before = found();
+    let done = false;
     await this.act(async () => {
       // (the field and the reports are one step of Undo)
       if (!fieldKeys(c).includes('hrms')) await p.addField(c, { key: 'hrms' });
@@ -5487,7 +5489,10 @@ export class SiMode {
         try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${dropFailureReason(e)})`); continue; }
         await p.addHrmsReport(c, f.name, bytes, async () => { await this.syncFound(c); });
       }
+      done = true;
     });
+    // (not when one could not be saved: the reason is on the screen)
+    if (!done) return;
     // (one message: the window shows one at a time; and only a value these reports filled in)
     const now = found();
     const said = [
@@ -6538,9 +6543,10 @@ export class SiMode {
   /**
    * A plain input saved as it is typed in: 0.7 s after the last key (`live`), when it is left,
    * and by commitAll (a tab switched or closed, the window closing) while it still has the keys.
-   * Inputs whose change draws the page again are not `live`.
+   * Inputs whose change draws the page again are not `live`. Gives a way to show the value as it was
+   * saved (held within its limits), which is then what a change is told from.
    */
-  private bind(input: HTMLInputElement, save: () => void, live = true): void {
+  private bind(input: HTMLInputElement, save: () => void, live = true): (saved: string) => void {
     let last = input.value;
     let timer = 0;
     const flush = (): void => {
@@ -6554,6 +6560,7 @@ export class SiMode {
     if (live) input.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
     input.addEventListener('change', flush);
     this.flushers.push(flush);
+    return (saved) => { last = saved; input.value = saved; };
   }
 
   /** A read-only project's fields can be read and copied, not changed. */
@@ -8038,6 +8045,7 @@ export class SiMode {
     const lib = await this.host.library();
     const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [r.authors[0], r.journal, r.year].filter(Boolean).join(', '), 'My Library has no references yet: add them in References ▸ My Library.');
     if (!picked.length) return;
+    let done = false;
     await this.act(async () => {
       const ids: string[] = [];
       for (const r of picked) {
@@ -8050,10 +8058,11 @@ export class SiMode {
         const now = valuesOf(c).references;
         const v: Json = now && typeof now === 'object' && !Array.isArray(now) ? (now as Json) : { text: '', refs: [] };
         const refs = Array.isArray(v.refs) ? (v.refs as string[]) : [];
-        await p.setValue(c, 'references', { ...v, refs: [...refs, ...ids.filter((i) => !refs.includes(i))] });
+        await p.setValue(c, 'references', { ...v, refs: [...refs, ...new Set(ids.filter((i) => !refs.includes(i)))] });
       }
+      done = true;
     });
-    if (!c) this.host.flash(`No compound is selected, so ${picked.length === 1 ? 'it was' : `${picked.length} were`} added to the project’s reference list only.`);
+    if (done && !c) this.host.flash(`No compound is selected, so ${picked.length === 1 ? 'it was' : `${picked.length} were`} added to the project’s reference list only.`);
   }
 }
 

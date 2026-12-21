@@ -484,7 +484,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     function referencesPage(refs: ImportedReference[]): HTMLElement {
       const f = el('div', 'si-imp-form');
       const h3 = el('h3', 'si-imp-title', 'References');
-      addInfo(h3, 'Each reference as read (hover over a row for the entry as printed). Numbered citations in the imported text are linked to them; one the project has already (same DOI) is not added again.');
+      addInfo(h3, 'Each reference as read (hover over a row for the entry as printed). Numbered citations in the imported text are linked to them; one the project has already (the same DOI, or with no DOI the same details) is not added again.');
       const table = el('table', 'si-imp-table si-imp-refs');
       const draw = (): void => {
         table.replaceChildren();

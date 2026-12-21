@@ -2537,8 +2537,10 @@ export class SiProject {
     if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`);
     const doi = str(ref.doi).trim().toLowerCase();
     const details = (r: Json): string => JSON.stringify(['type', 'authors', 'title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'].map((k) => (Array.isArray(r[k]) ? (r[k] as unknown[]) : [r[k]]).map((x) => String(x ?? '').trim())));
+    // (a note or a text of one's own that the one there doesn't have makes it another entry)
+    const own = (r: Json): boolean => ['note', 'typed'].every((k) => !str(ref[k]).trim() || str(ref[k]).trim() === str(r[k]).trim());
     const said = str(ref.title).trim() || str(ref.journal).trim() ? details(ref) : null;
-    const same = doi ? this.references.find((r) => str(r.doi).trim().toLowerCase() === doi) : said ? this.references.find((r) => details(r) === said) : undefined;
+    const same = doi ? this.references.find((r) => str(r.doi).trim().toLowerCase() === doi) : said ? this.references.find((r) => details(r) === said && own(r)) : undefined;
     if (same) return str(same.id);
     const id = newId('r');
     this.references.push({ ...ref, id });
