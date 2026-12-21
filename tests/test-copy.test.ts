@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error a plain JavaScript script
-import { SWITCH, SETTINGS, BROWSER_ARGS, environment, guardClipboard, knowsSwitch, listeningOn, ours, places, portIn, usesClipboard } from '../scripts/test-copy.mjs';
+import { SWITCH, SETTINGS, BROWSER_ARGS, environment, knowsSwitch, listeningOn, ours, places, portIn, realPath } from '../scripts/test-copy.mjs';
 // @ts-expect-error a plain JavaScript script
 import { changedSince, summarize } from '../scripts/test-copy/background-check.mjs';
 import { parseSettings } from '../src/settings';
@@ -38,6 +38,31 @@ describe('starting a test copy', () => {
     expect(places('/t').data.endsWith(/FOLDER: &str = "([^"]+)"/.exec(rust('portable.rs'))![1])).toBe(true);
     const s = parseSettings(JSON.stringify(SETTINGS)) as unknown as Record<string, unknown>;
     for (const [k, v] of Object.entries(SETTINGS)) expect(s[k], k).toBe(v);
+  });
+
+  it('compares paths as the system spells them', () => inFolder((dir) => {
+    mkdirSync(join(dir, 'a'));
+    expect(realPath(join(dir, 'a', '..', 'a'))).toBe(realPath(join(dir, 'a')));
+    expect(realPath(join(dir, 'gone'))).not.toBe(realPath(join(dir, 'a')));
+  }));
+
+  it('keeps what Tauri turns off in WebView2 turned off', () => {
+    const off = BROWSER_ARGS.filter((a: string) => a.startsWith('--disable-features='));
+    expect(off).toHaveLength(1);
+    for (const f of ['msWebOOUI', 'msPdfOOUI', 'msSmartScreenProtection']) expect(off[0]).toContain(f);
+  });
+
+  it('leaves the SI Project working copies of the person alone, and starts no other program', () => {
+    const rust = (f: string) => readFileSync(`src-tauri/src/${f}`, 'utf8');
+    const roots = rust('si_file.rs').split('fn working_roots(')[1];
+    expect(roots.indexOf('test_copy::on()')).toBeGreaterThan(-1);
+    expect(roots.indexOf('test_copy::on()')).toBeLessThan(roots.indexOf('app_local_data_dir'));
+    // every command that reaches the rest of the computer refuses first
+    for (const [file, commands] of Object.entries({
+      'clipboard.rs': ['clipboard_write', 'clipboard_read', 'clipboard_formats'], 'print.rs': ['print_page'], 'xtb.rs': ['xtb_version', 'xtb_run'],
+      'zotero.rs': ['zotero_post', 'zotero_activate'], 'file_types.rs': ['file_types_set', 'file_types_defaults'], 'ole.rs': ['ole_register'],
+      'open_dialog.rs': ['open_shared_dialog'], 'lib.rs': ['open_inspector', 'portable_download_update', 'portable_install_update'],
+    })) for (const c of commands) expect(/^\s*(if )?crate::test_copy::(refuse|on)\(|^\s*(if )?test_copy::(refuse|on)\(/.test(rust(file).split(`fn ${c}(`)[1].split(/\{\r?\n/).slice(1).join('{\n')), c).toBe(true);
   });
 
   it('refuses an app built before the switch', () => {
@@ -73,27 +98,6 @@ describe('the connection', () => {
     expect(listeningOn(out, 51234)).toEqual(['127.0.0.1', '[::]']);
     expect(listeningOn(out, 5123)).toEqual(['0.0.0.0']);
     expect(listeningOn(out, 234)).toEqual([]);
-  });
-});
-
-describe('the clipboard', () => {
-  it('knows its shortcuts', () => {
-    for (const k of ['Control+C', 'Control+c', 'ControlOrMeta+KeyV', 'Control+Shift+V', 'Shift+Insert', 'Control+Insert', 'Shift+Delete', 'ControlLeft+x']) expect(usesClipboard(k), k).toBe(true);
-    for (const k of ['c', 'Control+P', 'Shift+C', 'Delete', 'Control+Z', 'Insert', 'Escape']) expect(usesClipboard(k), k).toBe(false);
-  });
-
-  it('refuses them however they are pressed, and lets the rest through', async () => {
-    const sent: string[] = [];
-    const key = (how: string) => async (k: string) => { sent.push(`${how} ${k}`); };
-    const page = { keyboard: { press: key('press'), down: key('down'), up: key('up') }, evaluate: async () => {} };
-    await guardClipboard(page);
-    await expect(page.keyboard.press('Control+c')).rejects.toThrow('real clipboard');
-    await page.keyboard.down('Control');
-    await expect(page.keyboard.down('v')).rejects.toThrow('real clipboard');
-    await expect(page.keyboard.press('x')).rejects.toThrow('real clipboard');
-    await page.keyboard.up('Control');
-    await page.keyboard.press('x');
-    expect(sent).toEqual(['down Control', 'up Control', 'press x']);
   });
 });
 

@@ -21,13 +21,14 @@
 // program on this computer can control that copy through the connection, so stop it when done. It
 // listens on this computer only (checked at each start) on a port the system picks.
 //
-// Not covered: Windows' own windows (Open, Save, Print) open on the person's screen, so scripts
-// must not call them; the clipboard and printers are refused.
+// The clipboard, printers, Windows' own windows (Open, Save, message boxes), full screen, other
+// windows and other programs are off in a test copy, so what needs them can't be tested this way.
+// Inside the page the clipboard is a stand-in (src-tauri/src/test_copy.js).
 
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from './is-main.mjs';
 
@@ -42,7 +43,8 @@ export const SETTINGS = { welcomed: true, updateCheck: false, fileTypesOffered: 
 export const BROWSER_ARGS = [
   '--remote-debugging-port=0',
   '--remote-debugging-address=127.0.0.1',
-  '--disable-features=CalculateNativeWinOcclusion',
+  // (the first three are the ones Tauri turns off itself: of two such lists only one counts)
+  '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion',
   '--disable-backgrounding-occluded-windows',
   '--disable-renderer-backgrounding',
 ];
@@ -53,7 +55,9 @@ export const places = (dir) => ({
   exe: join(dir, 'app', 'Chemweave.exe'),
   data: join(dir, 'app', 'Chemweave Data'),
   webview: join(dir, 'webview'),
-  port: join(dir, 'webview', 'EBWebView', 'DevToolsActivePort'),
+  // (WebView2 keeps its files in an EBWebView folder inside the one it is given)
+  ports: [join(dir, 'webview', 'EBWebView', 'DevToolsActivePort'), join(dir, 'webview', 'DevToolsActivePort')],
+  files: join(dir, 'files'),
   shots: join(dir, 'shots'),
 });
 
@@ -90,15 +94,6 @@ export function listeningOn(netstat, port) {
   return out;
 }
 
-/** Whether a key press is a clipboard shortcut, which Chromium would carry out on the real clipboard. */
-export function usesClipboard(keys) {
-  const parts = keys.toLowerCase().split('+');
-  const key = parts.pop();
-  const ctrl = parts.some((p) => ['control', 'controlleft', 'controlright', 'controlormeta', 'meta'].includes(p));
-  const shift = parts.some((p) => p.startsWith('shift'));
-  return (ctrl && ['c', 'x', 'v', 'keyc', 'keyx', 'keyv', 'insert'].includes(key)) || (shift && ['insert', 'delete'].includes(key));
-}
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // (not in AppData: Windows gives programs started from a packaged app, such as Claude's, an AppData of their own)
 const folder = () => resolve(process.env.CHEMWEAVE_TEST_DIR || join(homedir(), 'Chemweave Test Copy'));
@@ -108,14 +103,20 @@ function powershell(command) {
   return (r.stdout ?? '').trim();
 }
 
+/** A path as Windows itself spells it (short names, links and letter case resolved), to compare. */
+export function realPath(path) {
+  try { path = realpathSync.native(path); } catch { /* as given */ }
+  return resolve(path).toLowerCase();
+}
+
 /** The test copy that is running, { pid, port }, or null. A process with its number but another program's path is not it. */
 function running(dir) {
   const p = places(dir);
   let state;
   try { state = JSON.parse(readFileSync(p.mark, 'utf8')); } catch { return null; }
   if (!Number.isInteger(state.pid)) return null;
-  const path = powershell(`(Get-Process -Id ${state.pid} -ErrorAction SilentlyContinue).Path`);
-  return path.toLowerCase() === p.exe.toLowerCase() ? state : null;
+  const path = powershell(`[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-Process -Id ${state.pid} -ErrorAction SilentlyContinue).Path`);
+  return path && realPath(path) === realPath(p.exe) ? state : null;
 }
 
 async function start(dir, exe, file) {
@@ -124,11 +125,14 @@ async function start(dir, exe, file) {
   if (file && !existsSync(file)) throw new Error(`${file} is not there.`);
   if (!knowsSwitch(readFileSync(exe))) throw new Error('This Chemweave was built before test copies: it could join a Chemweave that is open. Use a newer build.');
   if (running(dir)) throw new Error('A test copy is running already; stop it first.');
+  if (realPath(exe).startsWith(realPath(dir) + sep)) throw new Error('That .exe is inside the test copy\'s own folder, which is emptied at each start.');
   if (!ours(dir)) throw new Error(`${dir} holds other files, so it isn't used for the test copy.`);
   const p = places(dir);
   mkdirSync(dir, { recursive: true });
   writeFileSync(p.mark, '{}');
-  for (const d of ['app', 'webview']) rmSync(join(dir, d), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  // (a copy of the file is opened, so saving never changes the person's own)
+  const opened = file ? readFileSync(file) : null;
+  for (const d of ['app', 'webview', 'files']) rmSync(join(dir, d), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   mkdirSync(p.data, { recursive: true });
   mkdirSync(p.shots, { recursive: true });
   copyFileSync(exe, p.exe);
@@ -136,7 +140,9 @@ async function start(dir, exe, file) {
   const loader = join(dirname(exe), 'WebView2Loader.dll');
   if (existsSync(loader)) copyFileSync(loader, join(dirname(p.exe), 'WebView2Loader.dll'));
   writeFileSync(join(p.data, 'settings.json'), JSON.stringify(SETTINGS));
-  const app = spawn(p.exe, file ? [resolve(file)] : [], { cwd: dir, env: environment(dir), detached: true, stdio: 'ignore' });
+  const copy = file && join(p.files, basename(file));
+  if (copy) { mkdirSync(p.files); writeFileSync(copy, opened); }
+  const app = spawn(p.exe, copy ? [copy] : [], { cwd: dir, env: environment(dir), detached: true, stdio: 'ignore' });
   await new Promise((ok, no) => { app.once('spawn', ok); app.once('error', no); });
   app.unref();
   writeFileSync(p.mark, JSON.stringify({ pid: app.pid }));
@@ -144,7 +150,7 @@ async function start(dir, exe, file) {
     let port = null;
     for (const end = Date.now() + START_WAIT; !port && Date.now() < end; await sleep(200)) {
       if (app.exitCode !== null) throw new Error(`The app closed as it started (code ${app.exitCode}).`);
-      try { port = portIn(readFileSync(p.port, 'utf8')); } catch { /* not yet */ }
+      for (const f of p.ports) try { port ??= portIn(readFileSync(f, 'utf8')); } catch { /* not yet */ }
     }
     if (!port) throw new Error('WebView2 did not open the debugging connection.');
     const heard = listeningOn(['TCP', 'TCPv6'].map((v) => spawnSync('netstat', ['-ano', '-p', v], { encoding: 'utf8', windowsHide: true }).stdout).join('\n'), port);
@@ -153,38 +159,21 @@ async function start(dir, exe, file) {
     await use(dir, async () => {});
     return { pid: app.pid, port, listening: heard };
   } catch (e) {
-    stop(dir);
+    // (by its number: it was started here a moment ago, so it is this copy)
+    if (app.exitCode === null) kill(app.pid);
+    writeFileSync(p.mark, '{}');
     throw e;
   }
 }
 
+const kill = (pid) => spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+
 function stop(dir) {
   const state = running(dir);
   if (!state) return false;
-  spawnSync('taskkill', ['/PID', String(state.pid), '/T', '/F'], { windowsHide: true });
+  kill(state.pid);
   writeFileSync(places(dir).mark, '{}');
   return true;
-}
-
-/** Keeps a script off the real clipboard: the page's clipboard is a stand-in, and the shortcuts are refused. */
-export async function guardClipboard(page) {
-  const kb = page.keyboard, press = kb.press.bind(kb), down = kb.down.bind(kb), up = kb.up.bind(kb);
-  const held = new Set();
-  const check = (keys) => { if (usesClipboard([...held, keys].join('+'))) throw new Error(`${keys} would use the real clipboard.`); };
-  kb.press = async (keys, o) => { check(keys); return press(keys, o); };
-  kb.down = async (key) => { check(key); held.add(key); return down(key); };
-  kb.up = async (key) => { held.delete(key); return up(key); };
-  await page.evaluate(() => {
-    if (window.__testClipboard) return;
-    let text = '';
-    window.__testClipboard = true;
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-      writeText: async (t) => { text = String(t); }, readText: async () => text,
-      write: async () => {}, read: async () => [],
-    } });
-    const run = document.execCommand.bind(document);
-    document.execCommand = (cmd, ...rest) => (/^(copy|cut|paste)$/i.test(cmd) ? false : run(cmd, ...rest));
-  });
 }
 
 /** Connect to the running test copy, wait until it is ready, and hand its page to `fn`. */
@@ -198,7 +187,7 @@ async function use(dir, fn) {
     for (const end = Date.now() + START_WAIT; !page && Date.now() < end; await sleep(200)) page = browser.contexts()[0]?.pages().find((x) => /tauri\.localhost/.test(x.url()));
     if (!page) throw new Error('The app has no page to test.');
     await page.waitForFunction(() => window.__app?.chem?.ready || window.__app?.chem?.error, null, { timeout: START_WAIT });
-    await guardClipboard(page);
+    if (!(await page.evaluate(() => window.__testCopy))) throw new Error('This page has no test copy guard, so it is left alone.');
     return await fn(page, state);
   } finally {
     // (only lets go of the connection: the app goes on)

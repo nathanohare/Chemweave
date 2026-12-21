@@ -8,12 +8,22 @@
 //     takes a file the person double-clicks;
 //   - it doesn't offer itself to Word and PowerPoint for editing drawings in their documents;
 //   - it opens behind the other windows without taking the keyboard;
-//   - the clipboard, printers, file types, the Word registration and updates are refused.
+//   - it uses no folder of the person's own copy: a portable copy otherwise also looks after the SI
+//     Project working copies an earlier version left in the computer's own folder (si_file.rs);
+//   - the clipboard, printers, file types, the Word registration, Zotero, updates, the inspector and
+//     every program it could start (xtb, Windows Settings) are refused;
+//   - the plugins that show Windows' own windows or open the browser (dialog, opener, updater,
+//     process) aren't there, so asking them is an error;
+//   - test_copy.js runs before the page and stops what the page could do by itself: the system
+//     clipboard, printing, other windows, full screen, coming to the front.
 // It opens no way in from outside: the script does that itself, through WebView2's own settings.
 
 use std::sync::OnceLock;
 
 pub const VAR: &str = "CHEMWEAVE_TEST_COPY";
+
+/// Runs before the page's own scripts, in every window.
+pub const PAGE_SCRIPT: &str = include_str!("test_copy.js");
 
 /// Whether the variable asks for a test copy.
 fn asked(value: Option<&std::ffi::OsStr>) -> bool {

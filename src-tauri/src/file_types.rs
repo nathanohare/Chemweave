@@ -160,6 +160,7 @@ pub fn file_types_set(types: Vec<String>) -> Result<(), String> {
 /// Open Windows' Default apps page at this app, where the person can make it the default.
 #[tauri::command]
 pub fn file_types_defaults() -> Result<(), String> {
+    crate::test_copy::refuse("Windows Settings")?;
     #[cfg(windows)]
     {
         win::open_default_apps()

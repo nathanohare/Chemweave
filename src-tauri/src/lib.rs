@@ -426,6 +426,7 @@ static PORTABLE_DOWNLOADED: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex
 /// when the size isn't known). Nothing is changed yet: if this fails, the app carries on as it is.
 #[tauri::command]
 async fn portable_download_update(app: tauri::AppHandle, channel: Option<String>, on_progress: tauri::ipc::Channel<f64>) -> Result<(), String> {
+    test_copy::refuse("updates")?;
     if !cfg!(windows) || portable::get().is_none() {
         return Err("Only portable copies on Windows update themselves in place.".into());
     }
@@ -465,6 +466,7 @@ fn portable_forget_download() {
 /// one and start it.
 #[tauri::command]
 async fn portable_install_update(app: tauri::AppHandle) -> Result<(), String> {
+    test_copy::refuse("updates")?;
     if !cfg!(windows) || portable::get().is_none() {
         return Err("Only portable copies on Windows update themselves in place.".into());
     }
@@ -899,6 +901,7 @@ fn linux_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String
 /// (the "devtools" feature in Cargo.toml). Apple doesn't allow it in App Store apps.
 #[tauri::command]
 fn open_inspector(window: tauri::WebviewWindow) -> Result<(), String> {
+    test_copy::refuse("the screen")?;
     #[cfg(any(debug_assertions, windows, target_os = "linux"))]
     {
         window.open_devtools();
@@ -922,6 +925,7 @@ pub fn run() {
         test_copy::keep_behind(&mut context.config_mut().app.windows);
     }
     let builder = tauri::Builder::default();
+    let builder = if test_copy::on() { builder.append_invoke_initialization_script(test_copy::PAGE_SCRIPT) } else { builder };
     // a file opened (double-clicked) while the app is running goes to this window, not a second app
     // (a test copy stays out of this: it runs beside the person's copy and takes none of its files)
     #[cfg(desktop)]
@@ -936,11 +940,18 @@ pub fn run() {
     // against the public key in tauri.conf.json, installs it and restarts the app (on an iPad
     // the App Store does this)
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init());
+    let builder = if test_copy::on() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init())
+    };
+    let builder = if test_copy::on() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
+    };
     builder
         .manage(file_types::Waiting::default())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             catch_panics(app.handle());
             // quitting asks about unsaved work, as closing the window does

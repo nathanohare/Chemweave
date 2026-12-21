@@ -42,10 +42,13 @@ fn working_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// Every place working copies may be: where new ones go, and, for a portable copy, the computer's
 /// own folder where an earlier version put them (crash copies left there can still be offered back
-/// and deleted).
+/// and deleted). A test copy keeps to its own: the ones in the computer's folder are the person's.
 fn working_roots(app: &tauri::AppHandle) -> Result<Vec<PathBuf>, String> {
     use tauri::Manager;
     let first = working_root(app)?;
+    if crate::test_copy::on() {
+        return Ok(vec![first]);
+    }
     let local = app.path().app_local_data_dir().ok();
     let mut roots = vec![first];
     for old in working_roots_in(None, local.as_deref()) {

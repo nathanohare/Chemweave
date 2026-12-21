@@ -85,6 +85,8 @@ export default async function backgroundCheck({ page, pid, shots, step }) {
       clipboard_formats: {}, clipboard_read: { names: ['CF_UNICODETEXT'] },
       // (no such printer, so nothing would print even if this were let through)
       print_page: { printer: 'no such printer', w: 612, h: 792, copies: 1, pages: '' },
+      zotero_post: { endpoint: 'ping', body: '{}' }, xtb_version: { exe: 'xtb.exe' }, open_inspector: {},
+      'plugin:window|set_focus': { label: 'main' }, 'plugin:window|set_fullscreen': { label: 'main', value: false },
     };
     const said = {};
     for (const [name, args] of Object.entries(calls)) said[name] = await window.__TAURI_INTERNALS__.invoke(name, args).then(() => 'let through', (e) => String(e));
@@ -94,6 +96,14 @@ export default async function backgroundCheck({ page, pid, shots, step }) {
     watched: summarize(out),
     drawing,
     refused,
+    // (Windows' own windows and the browser: the plugins that would open them aren't there)
+    plugins: await page.evaluate(async () => {
+      const said = {};
+      for (const name of ['plugin:dialog|open', 'plugin:opener|open_url', 'plugin:process|restart', 'plugin:updater|check']) {
+        said[name] = await window.__TAURI_INTERNALS__.invoke(name, {}).then(() => 'let through', (e) => String(e));
+      }
+      return said;
+    }),
     settings: await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('settings_path')),
     changedInOwnSettings: [process.env.APPDATA, process.env.LOCALAPPDATA].flatMap((d) => (d ? changedSince(join(d, ID), since) : [])),
   };
@@ -102,6 +112,7 @@ export default async function backgroundCheck({ page, pid, shots, step }) {
   if (report.watched.keyboard) problems.push(`the test copy had the keyboard in ${report.watched.keyboard} of ${report.watched.looks} looks`);
   if (drawing.framesPerSecond < 10) problems.push(`the app drew only ${drawing.framesPerSecond} frames a second`);
   for (const [name, said] of Object.entries(refused)) if (!/test copy/.test(said)) problems.push(`${name} was not refused: ${said}`);
+  for (const [name, said] of Object.entries(report.plugins)) if (!/plugin .*not found/i.test(said)) problems.push(`${name} is there: ${said}`);
   if (!/Chemweave Test Copy|app[\\/]Chemweave Data/.test(report.settings)) problems.push(`the settings are ${report.settings}`);
   if (report.changedInOwnSettings.length) step(`Changed in your own Chemweave's folders meanwhile (expected if it is open): ${report.changedInOwnSettings.length} files`);
   writeFileSync(join(shots, 'background-check.json'), JSON.stringify({ ...report, problems }, null, 2));
