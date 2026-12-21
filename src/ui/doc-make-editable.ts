@@ -310,10 +310,10 @@ export async function restyle(d: Drawing, choice: StyleChoice, ds: DocStyle): Pr
     // what was put right by hand stays, drawn at the other style's bond length (about the middle of the picture) and in its look
     const to = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts), fp.picture);
     const k = was.at.w > 0 ? to.at.w / was.at.w : 1;
-    // (the picture's place, and a figure's area, with it)
+    // (the picture's place, the size it is in the new style, and a figure's area with it)
     const cx = fp.at.x + fp.at.w / 2, cy = fp.at.y + fp.at.h / 2;
     const sized = scaledAbout(d.contents, k, cx, cy);
-    return { ...d, contents: withLook(sized, choice === 'match' ? fp.look! : null, ds, true), ...(d.frame ? { frame: boxAbout(d.frame, k, cx, cy) } : {}), fromPicture: { ...fp, style: choice, at: boxAbout(fp.at, k, cx, cy) } };
+    return { ...d, contents: withLook(sized, choice === 'match' ? fp.look! : null, ds, true), ...(d.frame ? { frame: boxAbout(d.frame, k, cx, cy) } : {}), fromPicture: { ...fp, style: choice, at: { ...fp.at, x: cx - to.at.w / 2, y: cy - to.at.h / 2, w: to.at.w, h: to.at.h } } };
   }
   const e = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts), fp.picture);
   const made = drawingFor(fp.picture, e, choice, fp.parts, { w: shown.p.width, h: shown.p.height }, fp.texts);

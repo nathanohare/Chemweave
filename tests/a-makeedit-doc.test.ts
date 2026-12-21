@@ -2,10 +2,18 @@
 // Structures made from pictures in a table cell, a text box or the text: Revert to Picture (the
 // card's menu and the command) and the other commands on the object picked change that object, as
 // one step of Undo, and leave the cell open for typing.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { docMode } from './doc-mode-harness';
 import { objectRun, type DocObject } from '../src/document/document';
 import * as rt from '../src/richtext';
+import { embedFile } from '../src/io/ole-object';
+import { newChartBox } from '../src/sheet/chart-box';
+import { chartPaneBinding, closeChartPane } from '../src/ui/chart-editor';
+import type { Contents } from '../src/model';
+import type { DocFile } from '../src/document/doc-file';
+import type { DocumentMode } from '../src/ui/doc-mode';
+
+vi.mock('../src/ui/picture-dialog', async (real) => ({ ...(await real<object>()), pictureFormat: async () => ({ fx: { bright: 0.4 } }) }));
 
 type Private = { startCell(id: number, r: number, c: number): boolean; startBox(id: number): boolean; originalPictureMenu(id: number, x: number, y: number): void };
 const picture = { kind: 'picture', src: 'data:image/png;base64,iVBORw0KGgo=', w: 40, h: 30, alt: 'A ring' };
@@ -14,14 +22,14 @@ const structure = () => ({
   contents: { atoms: [{ id: 1, x: 0, y: 0, z: 6, charge: 0 }, { id: 2, x: 14, y: 0, z: 6, charge: 0 }], bonds: [{ id: 3, a1: 1, a2: 2, order: 1, display: 'solid' }], captions: [], arrows: [], shapes: [] },
   fromPicture: { picture, at: { x: 0, y: 0, w: 40, h: 30 }, style: 'match', look: { bondLength: 14.4, lineWidth: 0.6, labelSize: null } },
 });
-const open = async (where: 'cell' | 'text' | 'textbox') => {
+const open = async (where: 'cell' | 'text' | 'textbox', calls: Record<string, unknown> = {}) => {
   const said: string[] = [];
   const inside = [{ text: 'In ' }, objectRun(5, {})];
   const holder = where === 'cell' ? { kind: 'table', table: { cols: [100, 100], head: 0, rows: [[{ runs: [{ text: 'A' }] }, { runs: inside }]] } } : { kind: 'textbox', runs: inside, w: 100 };
   const { dm, f } = await docMode({
     runs: where === 'text' ? [{ text: 'Body ' }, objectRun(5, {})] : [{ text: 'Body ' }, objectRun(2, {})], paras: [{}],
     objects: { ...(where === 'text' ? {} : { 2: holder }), 5: structure() } as never,
-  }, { flash: (m: string) => { said.push(m); } });
+  }, { flash: (m: string) => { said.push(m); }, ...calls });
   const p = dm as never as Private;
   const kind = () => (f.t.objects[5] as DocObject).kind;
   /** The structure picked, as a click on it does. */
@@ -125,5 +133,75 @@ describe('the other commands on a structure or picture picked in a table cell', 
     pick();
     dm.run('revert-to-picture');
     expect(kind()).toBe('drawing');
+  }, 60000);
+});
+
+describe('changes to a picture in a cell or text box typed into: Undo takes back each change where it was made', () => {
+  afterEach(() => closeChartPane());
+  const bright = { ...picture, fx: { bright: 0.2 } };
+  const chart = { ...picture, chart: newChartBox('column') };
+  const embedded = { ...picture, embed: embedFile('notes.txt', new TextEncoder().encode('one')) };
+  const wait = () => new Promise((r) => setTimeout(r, 0));
+  type Case = [string, object, (dm: DocumentMode, f: DocFile) => unknown];
+  const cases: Case[] = [
+    ['Reset Picture', bright, (dm) => dm.run('pic-reset')],
+    ['Picture Format…', bright, (dm) => dm.run('picture-format')],
+    ['a chart changed in its pane', chart, (dm) => { dm.run('edit-chart'); const b = chartPaneBinding()!; b.commit({ ...b.current()!, chart: { ...b.current()!.chart, title: 'Yield' } }, true); }],
+    ['an object saved in its program', embedded, (dm, f) => (dm as never as { objectSaved(f: DocFile, id: number, name: string, b: Uint8Array): Promise<void> }).objectSaved(f, 5, 'notes.txt', new TextEncoder().encode('two'))],
+  ];
+  for (const where of ['cell', 'textbox'] as const) for (const [what, obj, change] of cases) {
+    it(`${what}, in a ${where}`, async () => {
+      const { dm, f, pick } = await open(where);
+      f.ed.update({ ...f.t, objects: { ...f.t.objects, 5: obj } } as never, 'Put in');
+      const text = () => { const o = f.t.objects[2] as { runs?: never; table?: { rows: { runs: never }[][] } }; return rt.plainText(o.table ? o.table.rows[0][1].runs : o.runs!); };
+      pick();
+      const was = f.t.objects[5];
+      f.textEd.setCaret(0);
+      f.textEd.type('So ');
+      f.textEd.select(6, 7);
+      await change(dm, f);
+      await wait();
+      const now = f.t.objects[5];
+      expect(now).not.toEqual(was);
+      expect(dm.pickedObject()).toBe(5);
+      f.textEd.setCaret(0);
+      f.textEd.type('X');
+      dm.run('undo');
+      expect([text().slice(0, 3), f.t.objects[5]]).toEqual(['So ', now]);
+      dm.run('undo');
+      expect([text().slice(0, 3), f.t.objects[5]]).toEqual(['So ', was]);
+      dm.run('undo');
+      expect([text().slice(0, 3), f.t.objects[5]]).toEqual(['In ', was]);
+    }, 60000);
+  }
+
+  it('typing undone before the change leaves no empty step', async () => {
+    const { dm, f, pick, kind } = await open('cell');
+    const first = f.ed.lastStep;
+    pick();
+    f.textEd.setCaret(0);
+    f.textEd.type('So ');
+    dm.run('undo');
+    f.textEd.select(3, 4);
+    dm.run('revert-to-picture');
+    expect(kind()).toBe('picture');
+    dm.run('undo');
+    expect(kind()).toBe('drawing');
+    expect(f.ed.lastStep).toBe(first);
+  }, 60000);
+
+  it('Edit Drawing opens a structure picked in a text box, and what was drawn is one step', async () => {
+    let done: ((c: Contents) => void) | null = null;
+    const editDrawing = (_c: Contents, _n: string, d: (c: Contents) => void) => { done = d; };
+    const { dm, f, pick, said } = await open('textbox', { editDrawing, editInPlace: undefined });
+    pick();
+    dm.run('edit-figure');
+    expect(said).toEqual([]);
+    const before = (f.t.objects[5] as { contents: Contents }).contents;
+    done!({ ...before, atoms: before.atoms.map((a) => ({ ...a, y: 5 })) });
+    expect((f.t.objects[5] as { contents: Contents }).contents.atoms[0].y).toBe(5);
+    expect(dm.pickedObject()).toBe(5);
+    dm.run('undo');
+    expect((f.t.objects[5] as { contents: Contents }).contents).toEqual(before);
   }, 60000);
 });

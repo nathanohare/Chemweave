@@ -8,6 +8,7 @@
 import type { Pixels } from './picture';
 import { findDrawings, type Box } from './find';
 import { rgbaToPng } from '../render/emf-read';
+import { paperRound } from './scheme-extras';
 
 /** How dark pixel `i` is, 0 (paper, or see-through) to 1 (ink). */
 function dark(p: Pixels, i: number): number {
@@ -93,12 +94,12 @@ function segDist(x: number, y: number, ax: number, ay: number, bx: number, by: n
 export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pixels | null {
   const W = p.width, H = p.height, n = W * H;
   const seen = new Int32Array(n).fill(-1);
-  const marks: Mark[] = [];
-  for (let s = 0; s < n; s++) {
-    if (seen[s] >= 0 || dark(p, s) <= MARK) continue;
+  let marks: Mark[] = [];
+  /** The pixels joined to `s` that are darker than `least` and not yet in a mark. */
+  const markAt = (s: number, least: number, free: number, id: number): Mark => {
     const m: Mark = { pixels: [], x1: W, y1: H, x2: -1, y2: -1, on: 0, byLabel: false };
     const stack = [s];
-    seen[s] = marks.length;
+    seen[s] = id;
     while (stack.length) {
       const k = stack.pop()!;
       m.pixels.push(k);
@@ -111,11 +112,31 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const j = ny * W + nx;
-        if (seen[j] < 0 && dark(p, j) > MARK) { seen[j] = marks.length; stack.push(j); }
+        if (seen[j] === free && dark(p, j) > least) { seen[j] = id; stack.push(j); }
       }
     }
-    marks.push(m);
+    return m;
+  };
+  for (let s = 0; s < n; s++) if (seen[s] < 0 && dark(p, s) > MARK) marks.push(markAt(s, MARK, -1, marks.length));
+  // a pale panel under part of the picture (a gray card on a white page) joins all that is drawn on
+  // it: what is drawn is marks of their own then, and the panel stays
+  const panels = new Set(marks.filter((m) => {
+    let pale = 0, solid = 0;
+    for (const k of m.pixels) {
+      if (dark(p, k) > INK) continue;
+      pale++;
+      const x = k % W, y = (k - x) / W, id = seen[k];
+      if (x >= 3 && y >= 3 && x < W - 3 && y < H - 3 && seen[k - 3] === id && seen[k + 3] === id && seen[k - 3 * W] === id && seen[k + 3 * W] === id) solid++;
+    }
+    return pale > 0.6 * m.pixels.length && solid > 0.5 * pale;
+  }));
+  const drawnOn = new Set<Mark>();
+  for (const panel of panels) {
+    const id = seen[panel.pixels[0]];
+    let next = n + 1 + drawnOn.size;
+    for (const k of panel.pixels) if (seen[k] === id && dark(p, k) > INK) drawnOn.add(markAt(k, INK, id, next++));
   }
+  if (panels.size) marks = [...marks.filter((m) => !panels.has(m)), ...drawnOn];
   // how much of each mark lies on what was read
   const gone = new Uint8Array(marks.length);
   let unit = 0;
@@ -173,10 +194,20 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
   const out = new Uint8ClampedArray(p.data);
   // the faintest specks (a stroke's soft edge left alone) go too
   for (let i = 0; i < n; i++) if (seen[i] < 0) out.set([255, 255, 255, 255], i * 4);
-  let kept = false;
+  let kept = panels.size > 0;
   const speck = Math.max(8, (0.12 * unit) ** 2);
   for (let mi = 0; mi < marks.length; mi++) {
     const m = marks[mi];
+    if (gone[mi] && drawnOn.has(m)) {
+      // (the panel's color in its place, and its soft edge with it)
+      const paper = paperRound(p, m);
+      for (const k of m.pixels) {
+        const x = k % W, y = (k - x) / W;
+        for (let ny = Math.max(0, y - 2); ny <= Math.min(H - 1, y + 2); ny++) for (let nx = Math.max(0, x - 2); nx <= Math.min(W - 1, x + 2); nx++) if (dark(p, ny * W + nx) <= INK) out.set(paper, (ny * W + nx) * 4);
+        out.set(paper, k * 4);
+      }
+      continue;
+    }
     if (gone[mi]) { for (const k of m.pixels) out.set([255, 255, 255, 255], k * 4); continue; }
     if (m.pixels.length >= speck) kept = true;
   }

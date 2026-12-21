@@ -113,6 +113,65 @@ describe('a structure that fills most of its picture', () => {
     expect(covers(got[0], one) && covers(got[1], two)).toBe(true);
   });
 
+  /** The parts found, and whether the whole picture is read as one instead. */
+  const partsOf = (p: Pixels) => schemeParts(p, 5) ?? [];
+  const eachAlone = (p: Pixels, rings: P[][]) => {
+    const got = partsOf(p);
+    expect(got).toHaveLength(rings.length);
+    for (const r of rings) expect(got.some((b) => covers(b, r))).toBe(true);
+  };
+  const box = (p: Pixels, x1: number, y1: number, x2: number, y2: number) => { fill(p, x1, y1, x2, y1 + 1); fill(p, x1, y2 - 1, x2, y2); fill(p, x1, y1, x1 + 1, y2); fill(p, x2 - 1, y1, x2, y2); };
+
+  it('the structures in a ruled grid are each read on their own', () => {
+    const p = blank(600, 400);
+    box(p, 10, 10, 589, 389); fill(p, 299, 10, 300, 389); fill(p, 10, 199, 589, 200);
+    const rings = [[155, 105], [445, 105], [155, 295], [445, 295]].map(([x, y]) => hexagon(x, y, 50));
+    rings.forEach((r) => ring(p, r));
+    eachAlone(p, rings);
+    // two rules at the sides and one across the middle
+    const q = blank(400, 300);
+    fill(q, 10, 10, 11, 289); fill(q, 388, 10, 389, 289); fill(q, 10, 149, 389, 150);
+    const two = [hexagon(200, 75, 45), hexagon(200, 225, 45)];
+    two.forEach((r) => ring(q, r));
+    eachAlone(q, two);
+  });
+
+  it('a border, whole or dashed, and an oval or part of a circle with arrowheads are passed over', () => {
+    const two = [hexagon(95, 150, 28), hexagon(205, 150, 28)];
+    const shapes: ((p: Pixels) => void)[] = [
+      (p) => box(p, 8, 8, 291, 291),
+      (p) => { for (let i = 8; i < 288; i += 12) { fill(p, i, 8, i + 7, 9); fill(p, i, 290, i + 7, 291); fill(p, 8, i, 9, i + 7); fill(p, 290, i, 291, i + 7); } },
+      (p) => ring(p, Array.from({ length: 90 }, (_, i) => [150 + 140 * Math.cos((i * Math.PI) / 45), 150 + 110 * Math.sin((i * Math.PI) / 45)])),
+      (p) => {
+        const at = (i: number): P => [150 + 140 * Math.cos((i * Math.PI) / 45), 150 + 140 * Math.sin((i * Math.PI) / 45)];
+        for (let i = 0; i < 70; i++) line(p, at(i), at(i + 1));
+        for (const i of [20, 45, 70]) { const [x, y] = at(i); for (let k = -5; k <= 5; k++) line(p, [x + k, y - 5], [x, y + 5]); }
+      },
+    ];
+    for (const draw of shapes) { const p = blank(300, 300); draw(p); two.forEach((r) => ring(p, r)); eachAlone(p, two); }
+  });
+
+  it('a macrocycle with a small structure inside its box, and an L or C shaped chain round one, are read', () => {
+    const whole = (p: Pixels, pts: P[]) => { const got = schemeParts(p, 5); expect(got === null || (got.length === 1 && covers(got[0], pts))).toBe(true); };
+    // a six-membered ring filling the picture; an eight-membered one; a zigzag ring of 18; the small ring in the middle or above it
+    const eight: P[] = Array.from({ length: 8 }, (_, i) => [150 + 135 * Math.cos(((i + 0.5) * Math.PI) / 4), 150 + 135 * Math.sin(((i + 0.5) * Math.PI) / 4)]);
+    const zigzag: P[] = Array.from({ length: 18 }, (_, i) => { const r = i % 2 ? 140 : 118; return [150 + r * Math.cos((i * Math.PI) / 9), 150 + r * Math.sin((i * Math.PI) / 9)]; });
+    for (const big of [hexagon(150, 150, 135), eight, zigzag]) for (const y of [150, 90]) {
+      const p = blank(300, 300);
+      ring(p, big); ring(p, hexagon(150, y, 16));
+      whole(p, big);
+    }
+    const down: P[] = Array.from({ length: 10 }, (_, i) => [i % 2 ? 26 : 10, 10 + i * 29]);
+    const across: P[] = Array.from({ length: 9 }, (_, i) => [40 + i * 29, i % 2 ? 287 : 271]);
+    const top: P[] = Array.from({ length: 9 }, (_, i) => [39 + i * 29, i % 2 ? 10 : 26]);
+    for (const chain of [[...down, ...across], [...[...top].reverse(), ...down, ...across]]) {
+      const p = blank(300, 300);
+      chain.slice(1).forEach((b, i) => line(p, chain[i], b));
+      ring(p, hexagon(190, 140, 30));
+      whole(p, chain);
+    }
+  });
+
   it('on a PDF page a picture over half the page is still passed over', () => {
     const p = drawn(), bits = Uint8Array.from({ length: p.width * p.height }, (_, i) => (p.data[i * 4] < 200 ? 1 : 0));
     expect(findDrawings(bits, p.width, p.height, [], 5).some((b) => covers(b, big))).toBe(false);
@@ -137,6 +196,21 @@ describe('a picture on gray or tinted paper', () => {
       expect(darkness(rest, [300, 20])).toBe(0);
     });
   }
+
+  it('a gray card on a white page: the structure is taken out of it, the card and what else is on it kept', async () => {
+    const p = blank(400, 300);
+    for (let y = 40; y < 240; y++) for (let x = 20; x < 220; x++) p.data.set([240, 240, 240, 255], (y * 400 + x) * 4);
+    const on = hexagon(120, 120, 60);
+    ring(p, on);
+    const name = word(p, 90, 215, 6);
+    const made = await makeEditable(readsRing(), pictureOf(p), 'match', ACS_1996);
+    expect(made?.drawing.contents.atoms).toHaveLength(6);
+    const rest = pngOf(made!.drawing.contents.shapes.find((s) => s.kind === 'picture')!.src!);
+    // (no black left, and no white either: the card's gray)
+    on.forEach((a, i) => { const d = darkness(rest, mid(a, on[(i + 1) % 6])); expect(d).toBeGreaterThan(0.04); expect(d).toBeLessThan(0.08); });
+    expect(darkness(rest, [name[0] + 2, name[1] + 4])).toBeGreaterThan(0.9);
+    expect(darkness(rest, [300, 100])).toBe(0);
+  });
 
   it('leaves white paper, a dark picture and white lines on a tint as they are', () => {
     const white = blank(50, 50); fill(white, 10, 10, 30, 11);
@@ -185,6 +259,43 @@ describe('signs and unsure words in a line of conditions', () => {
     expect(darkness(e.rest!, [64, 24])).toBe(0);
   });
 
+  it('keeps a minus before a temperature, however unsure the reader is of it, and a percent sign after a number', () => {
+    const p = blank(200, 50);
+    fill(p, 10, 24, 14, 25);
+    const t = word(p, 17, 20, 2), c = word(p, 37, 20, 2);
+    const words: W[] = [{ t: '78', box: t, c: 95 }, { t: '°C', box: c, c: 90 }];
+    const dash: [number, number, number, number] = [10, 24, 14, 25];
+    for (const got of [read(p, [{ t: '-', box: dash, c: 90 }, ...words]), read(p, [{ t: '−', box: dash, c: 12 }, ...words]), read(p, words)]) {
+      expect(text(got)[0]).toMatch(/^[-−]78 °C$/);
+      expect(got[0].x).toBe(10);
+      expect(got[0].marks).toHaveLength(5);
+    }
+    // after another word too, and a range stays a range
+    const q = blank(200, 50);
+    const thf = word(q, 10, 20, 3); fill(q, 40, 24, 44, 25); const a = word(q, 47, 20, 2), b = word(q, 67, 20, 2);
+    const four = (dashC: number): W[] => [{ t: 'THF,', box: thf, c: 95 }, { t: '-', box: [40, 24, 44, 25], c: dashC }, { t: '78', box: a, c: 95 }, { t: '°C', box: b, c: 95 }];
+    expect(text(read(q, four(95)))).toEqual(['THF, -78 °C']);
+    expect(text(read(q, four(5)))).toEqual(['THF, -78 °C']);
+    const r = blank(200, 50);
+    const n = word(r, 10, 20, 2); const pc = word(r, 28, 20, 1), aq = word(r, 90, 20, 2);
+    expect(text(read(r, [{ t: '50', box: n, c: 95 }, { t: '%', box: pc, c: 90 }, { t: 'aq', box: aq, c: 95 }]))).toEqual(['50 %', 'aq']);
+    // a line far to the left of a number, or by one that is no temperature, is no minus
+    const s = blank(200, 50);
+    fill(s, 10, 24, 14, 25); const far = word(s, 60, 20, 2), deg = word(s, 80, 20, 2);
+    expect(text(read(s, [{ t: '78', box: far, c: 95 }, { t: '°C', box: deg, c: 95 }]))).toEqual(['78 °C']);
+    expect(text(read(p, [{ t: '78', box: t, c: 95 }, { t: 'mg', box: c, c: 95 }]))).toEqual(['78 mg']);
+  });
+
+  it('text beside a word left in the picture is not centered with the lines above and below, over that word', () => {
+    const p = blank(260, 80);
+    const wide = word(p, 10, 10, 20), a = word(p, 10, 22, 2), odd = word(p, 40, 22, 3), b = word(p, 75, 22, 3), under = word(p, 10, 34, 12);
+    const w = (t: string, box: W['box'], c = 95): W => ({ t, box, c });
+    const caps = captionsFrom([{ words: [w('NaBH4,methanolandwater', wide)], base: 18 }, { words: [w('80', a), w('x~', odd, 12), w('12h', b)], base: 30 }, { words: [w('thenworkup', under)], base: 42 }], p, marksOf(p));
+    expect(text(caps)).toEqual(['NaBH4,methanolandwater', '80', '12h', 'thenworkup']);
+    expect(caps.map((c) => c.center)).toEqual([false, false, false, false]);
+    expect(caps.map((c) => c.x)).toEqual([10, 10, 75, 10]);
+  });
+
   it('a sign with no word after it stays in the picture', () => {
     const p = blank(200, 50);
     const a = word(p, 10, 20, 2); fill(p, 28, 24, 34, 25);
@@ -206,6 +317,12 @@ describe('a drawn four-membered ring', () => {
       if (inner > 1) fill(p, 48, 71, 82, 72);
       expect(findFrames(p)).toEqual([]);
     }
+  });
+
+  it('an empty box longer than it is high is a box', () => {
+    const p = blank(300, 160);
+    fill(p, 20, 20, 220, 21); fill(p, 20, 79, 220, 80); fill(p, 20, 20, 21, 80); fill(p, 219, 20, 220, 80);
+    expect(findFrames(p)).toHaveLength(1);
   });
 
   it('a box round a cyclobutane or round text is a box', () => {
@@ -263,5 +380,16 @@ describe('changing between the original and the default style', () => {
     const back = (await restyle(got, 'match', ACS_1996))!;
     expect(back.fromPicture!.at.w).toBeCloseTo(d.fromPicture!.at.w, 4);
     expect(back.contents.atoms[0].y).toBeCloseTo(atoms[0].y, 3);
+  });
+
+  it('a picture box saved at the other style\'s size comes right at the next change', async () => {
+    const d0 = await made();
+    const atoms = d0.contents.atoms.map((a, i) => (i === 0 ? { ...a, y: a.y - 6 } : a));
+    const right = (await restyle({ ...d0, contents: { ...d0.contents, atoms } }, 'default', ACS_1996))!;
+    // as an older version left it: the structure in the default style, the box still the original's size
+    const old: Drawing = { ...right, fromPicture: { ...right.fromPicture!, at: d0.fromPicture!.at } };
+    const got = (await restyle(old, 'match', ACS_1996))!;
+    expect(got.fromPicture!.at.w).toBeCloseTo(d0.fromPicture!.at.w, 4);
+    expect(got.fromPicture!.at.h).toBeCloseTo(d0.fromPicture!.at.h, 4);
   });
 });

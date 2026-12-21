@@ -275,7 +275,7 @@ const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$)/;
 
 /** Commands on the structure or picture picked, which work on one picked in a table cell, text box or note too (others leave it first). */
-const PICKED_COMMANDS = /^(make-editable(-|$)|revert-to-picture$|compare-original$|convert-to-figure$|trace-original$|make-figure$|figure-fit$|remove-figure$|alt-text$|edit-chart$|open-object$|picture-format$|pic-(remove-bg|reset)$)/;
+const PICKED_COMMANDS = /^(make-editable(-|$)|revert-to-picture$|compare-original$|convert-to-figure$|trace-original$|make-figure$|figure-fit$|remove-figure$|alt-text$|edit-figure$|edit-chart$|open-object$|picture-format$|pic-(remove-bg|reset)$)/;
 
 /** A new table's look: Word's grid, the ACS rules in the text, or the ACS table drawn as a figure. */
 export const TABLE_KINDS: [string, string][] = [
@@ -1629,8 +1629,7 @@ export class DocumentMode {
       if (crop.h !== undefined) next.h = crop.h;
     }
     if (JSON.stringify(next) === JSON.stringify(cur)) return;
-    if (f.box?.cell) f.box.recorded = false;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, kind);
+    this.putObject(id, next, kind);
   }
 
   /** Crop ▾: the largest centered part of the picture with these proportions (null: the whole picture), keeping its width. */
@@ -3930,7 +3929,7 @@ export class DocumentMode {
       void this.host.editDiagram(o.contents).then((c) => {
         const cur = this.file === f ? f.t.objects[id] : undefined;
         if (!c || cur?.kind !== 'drawing') return;
-        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...cur, contents: c } } } as DocText, 'Edit Diagram');
+        this.putObject(id, { ...cur, contents: c }, 'Edit Diagram');
         this.focus();
       });
       return;
@@ -3944,7 +3943,6 @@ export class DocumentMode {
       if (!c || this.file !== f) { this.focus(); return; }
       const cur = f.t.objects[id];
       if (cur?.kind !== 'drawing') return;
-      if (f.box?.cell) f.box.recorded = false;
       // drawn in a figure matching its picture: the picture's look kept on what was drawn
       const fp = cur.fromPicture;
       const next: DocObject = { ...cur, contents: fp?.style === 'match' && fp.look ? withLook(c, fp.look, f.t.drawingStyle) : c };
@@ -3955,7 +3953,7 @@ export class DocumentMode {
         next.frame = grown;
         if (cur.float) next.float = { ...cur.float, x: cur.float.x - (cur.frame.x - grown.x) * k, y: cur.float.y - (cur.frame.y - grown.y) * k };
       }
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, grown ? 'Edit Figure (Grown to Fit)' : 'Edit Figure');
+      this.putObject(id, next, grown ? 'Edit Figure (Grown to Fit)' : 'Edit Figure');
       this.focus();
     };
     const place = this.placeFor(id, (box) => { grown = box; });
@@ -4157,11 +4155,10 @@ export class DocumentMode {
         const k = pictureScale(cur.scale);
         const got = sizedBox(b, cur.w * k, cur.h * k);
         const size = chartPoints(got.chart);
-        if (f.box?.cell) f.box.recorded = false;
         // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
         const next: DocObject = { ...cur, chart: got, src: chartBoxPng(got, size.w, size.h, final ? 3 : 1), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, scale: undefined };
         // (only the picture made again at full quality: part of the last step, not one of its own)
-        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, pictureOnly ? null : 'Edit Chart');
+        this.putObject(id, next, pictureOnly ? null : 'Edit Chart');
       },
       remove: () => {
         if (!obj()) return;
@@ -4189,7 +4186,6 @@ export class DocumentMode {
     this.backToCell(spot);
     const cur = f.t.objects[id];
     if (!got || cur?.kind !== 'picture') { this.focus(); return; }
-    if (f.box?.cell) f.box.recorded = false;
     const next: DocObject = { ...cur, fx: got.fx };
     if (!got.fx) delete next.fx;
     if (got.crop) {
@@ -4198,7 +4194,7 @@ export class DocumentMode {
     }
     // (proportions chosen change its height even when the crop stays as it was)
     if (got.aspect) next.h = Math.round((cur.w / got.aspect) * 100) / 100;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture Format');
+    this.putObject(id, next, 'Picture Format');
     this.focus();
   }
 
@@ -5345,20 +5341,22 @@ export class DocumentMode {
 
   /**
    * An object changed (`next` in its place), as a step of Undo of its own, also while the table
-   * cell, text box or note it is in is typed into. False when a protected document refuses it.
+   * cell, text box or note it is in is typed into (`label` null: part of the step before). False
+   * when a protected document refuses it.
    */
-  private putObject(id: number, next: DocObject, label: string): boolean {
+  private putObject(id: number, next: DocObject, label: string | null): boolean {
     const f = this.file;
     if (!f) return false;
-    const b = f.box && !f.box.hf ? f.box : null;
+    const b = label !== null && f.box && !f.box.hf ? f.box : null;
     const spot = this.cellSpot(), sel = b && { start: b.ed.start, end: b.ed.end };
-    // what was typed there so far is a step before this one: Undo takes this one back first
-    if (b?.ed.canUndo) f.endBox();
-    else if (b) b.recorded = false;
+    // what was typed there so far is a step before this one (none, when all of it was undone): Undo takes this one back first
+    if (b && (b.recorded || b.ed.canUndo)) f.endBox();
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, label);
     if (b && !f.box) {
-      if (spot) this.backToCell(spot);
-      else if (this.startBox(b.id)) f.textEd.select(sel!.start, sel!.end);
+      this.stayPut(() => {
+        if (spot) this.backToCell(spot);
+        else if (this.startBox(b.id)) f.textEd.select(sel!.start, sel!.end);
+      });
     }
     return f.t.objects[id] === next;
   }
@@ -5785,7 +5783,9 @@ export class DocumentMode {
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     // (shown as its icon, no new picture: the icon keeps its own pixel size)
     if (pic && !pic.px) delete (next as { px?: unknown }).px;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object');
+    // (the document may be behind another one by now)
+    if (this.file === f) this.putObject(id, next, 'Edit Object');
+    else f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object');
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 
