@@ -278,8 +278,13 @@ describe('other programs\' files (SD, RXN, Marvin, Ketcher, CML) with a numbered
       doc.addShape(l);
       doc.addShape({ ...r, repeat: '5000' });
     });
-    for (const w of [writeSdfFile(doc), writeMrvFile(doc), writeKetFile(doc), writeCmlFile(doc)]) {
+    for (const w of [writeSdfFile(doc), writeCmlFile(doc)]) {
       expect((w.notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
     }
+    // (Marvin and Ketcher files have multiple groups: the unit is written with its count, so nothing is lost)
+    const mrv = writeMrvFile(doc), ket = writeKetFile(doc);
+    expect(mrv.text).toMatch(/role="MultipleSgroup" atomRefs="a2 a3" title="5000"/);
+    expect((JSON.parse(ket.text) as { mol0: { sgroups: unknown[] } }).mol0.sgroups).toEqual([{ type: 'MUL', atoms: [1, 2], mul: 5000 }]);
+    for (const w of [mrv, ket]) expect((w.notes ?? []).join(' ')).not.toMatch(/repeat group/);
   });
 });
