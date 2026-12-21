@@ -12,7 +12,7 @@ import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
 import { depthCentres } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
-  IDENT, apply, centroid, cisTrans3d, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, turnAbout,
+  IDENT, apply, centroid, cisTrans3d, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, sheetSide, turnAbout,
   type DepthCues, type M3, type V3,
 } from '../chem/perspective';
 
@@ -238,6 +238,10 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
   }
   const solid = byDepth || offPlane(start, normal) > 0.25 * L;
   const hDots = hDotRefs(doc, ids, start);
+  if (!solid) for (const id of ids) {
+    const h = doc.atoms.get(id)?.hDot;
+    if (h) hDots.set(id, { h, ref: normal });
+  }
   return { ids, start, solid, centres, normal, wedges, ...(hDots.size ? { hDots } : {}) };
 }
 
@@ -332,14 +336,15 @@ export class PerspectiveTurn {
         unshown += redrawWedges(doc, piece.centres, new Set(piece.ids), hydrogen);
       } else if (piece.wedges?.size) {
         // a flat sheet seen from behind: what pointed towards the reader now points away
-        const behind = apply(R, piece.normal!)[2] < 0;
+        const behind = sheetSide(apply(R, piece.normal!)) < 0;
         for (const [bid, [d, turned]] of piece.wedges) if (doc.bonds.has(bid)) doc.updateBond(bid, { display: behind ? turned : d });
       }
       // an H-Dot's hydrogen turned to point away from the reader is an H-Dash, and back
       for (const [id, { h, ref }] of piece.hDots ?? []) {
-        const z = apply(R, ref)[2];
+        const v = apply(R, ref);
+        const z = piece.solid ? v[2] : sheetSide(v);
         if (doc.atoms.has(id) && Math.abs(z) > 1e-9) {
-          const want = Math.sign(z) === Math.sign(ref[2]) ? h : turnedHDot(h);
+          const want = Math.sign(z) === (piece.solid ? Math.sign(ref[2]) : 1) ? h : turnedHDot(h);
           if (doc.atoms.get(id)!.hDot !== want) doc.updateAtom(id, { hDot: want });
         }
       }

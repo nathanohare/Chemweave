@@ -104,9 +104,14 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     if (new Set(next).size === new Set(cls).size) break;
     cls = next;
   }
-  // ring bonds: all but the bridges (Tarjan), and each atom's ring system
+  // Tarjan's bridges and vertex-biconnected blocks. Two rings meeting only at a
+  // spiro atom cannot supply each other's second cis/trans centre. The chirality
+  // of a 3,9-disubstituted spiro[5.5]undecane is axial (IUPAC Gold Book,
+  // "axial chirality" and "chirality axis").
   const order = new Array<number>(ids.length).fill(-1), low = new Array<number>(ids.length).fill(0);
   const bridge = new Set<string>();
+  const blocks: number[][][] = ids.map(() => []);
+  const path: number[] = [];
   let t = 0;
   for (let root = 0; root < ids.length; root++) {
     if (order[root] >= 0) continue;
@@ -119,6 +124,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
         if (w === top.from) continue;
         if (order[w] >= 0) { low[top.v] = Math.min(low[top.v], order[w]); continue; }
         order[w] = low[w] = t++;
+        path.push(w);
         stack.push({ v: w, from: top.v, k: 0 });
         continue;
       }
@@ -127,12 +133,18 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
       if (!up) continue;
       low[up.v] = Math.min(low[up.v], low[top.v]);
       if (low[top.v] > order[up.v]) { bridge.add(`${up.v},${top.v}`); bridge.add(`${top.v},${up.v}`); }
+      if (low[top.v] >= order[up.v]) {
+        const block = [up.v];
+        while (path.length) {
+          const k = path.pop()!;
+          block.push(k);
+          if (k === top.v) break;
+        }
+        if (block.length > 2) for (const k of block) blocks[k].push(block);
+      }
     }
   }
   const inRing = (i: number, j: number) => !bridge.has(`${i},${j}`);
-  const system = ids.map((_, i) => i);
-  const find = (i: number): number => { while (system[i] !== i) { system[i] = system[system[i]]; i = system[i]; } return i; };
-  nb.forEach((list, i) => { for (const [j] of list) if (inRing(i, j)) system[find(i)] = find(j); });
   // A tetrahedral centre as the engine reads one: carbon (or silicon, germanium) with four single
   // bonds or three and a hydrogen; a quaternary N⁺; phosphorus or arsenic with three single bonds
   // (its lone pair the fourth group), four (P⁺), or four with one =O or =S; sulfur or selenium with
@@ -168,8 +180,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   });
   const out = new Set<number>([...full].map((i) => ids[i]));
   for (const i of ring) {
-    const others = [...full, ...ring].filter((k) => k !== i && find(k) === find(i));
-    if (!others.length) continue;
+    if (!blocks[i].some((block) => block.some((k) => k !== i && (full.has(k) || ring.has(k))))) continue;
     // A bridgehead of a bridged ring system (norbornane, 2-oxabicyclo[2.2.2]octane: three ring
     // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
     // ring neighbour, beside the alike pair, another such atom bonded straight to it.
@@ -280,6 +291,8 @@ export function mayHaveStereo(doc: Doc, atoms: Iterable<number>): boolean {
 export interface StereoTags {
   /** False when the chemistry engine could not read the structure. */
   ok: boolean;
+  /** The worker timed out for the first time on this structure and is restarting. */
+  retryable?: boolean;
   /** R, S, r or s at an atom (Ra or Sa at the middle atom of an allene). */
   atoms: [number, string][];
   /** E or Z on the double bond between two atoms; Ra or Sa on a chiral axis. */

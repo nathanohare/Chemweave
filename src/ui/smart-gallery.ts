@@ -3,7 +3,7 @@
 // featuring category filtering, search, live SVG preview, and pre-insertion customization.
 
 import { SMART_LAYOUTS, partsRuns, runsMarkup, type SmartLayout, type TextPart } from '../chem/smart-scheme';
-import { CYCLE_PRESETS, type CycleLook, type CycleLoop, type CyclePreset, type CycleSpec } from '../chem/cycles';
+import { CYCLE_PRESETS, joinsOf, sharedStationCount, type CycleLook, type CycleLoop, type CyclePreset, type CycleSpec } from '../chem/cycles';
 import { chemRuns } from '../text/chemtext';
 import { SMART_LAYOUT_ICONS } from './smart-pane';
 import { addInfo, infoIcon, setInfo } from './info-tip';
@@ -536,7 +536,10 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       speciesList.replaceChildren();
       let num = 1;
       editedLoops.forEach((lp, li) => {
+        const join = joinsOf(selectedPreset.spec).find((j) => j.loop === li);
+        const shared = sharedStationCount(selectedPreset.spec, join);
         lp.stations.forEach((stText, si) => {
+          if (join && (si - join.b + lp.stations.length) % lp.stations.length < shared) return;
           const row = document.createElement('div');
           row.className = 'sg-cust-station-row';
           const badge = document.createElement('span');

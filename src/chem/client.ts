@@ -57,7 +57,7 @@ type Batch = Extract<ChemRequest, { mols: unknown[] }>;
 const STAND_IN: Partial<Record<ChemRequest['type'], (message: string) => unknown>> = {
   analyze: (message) => ({ formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: message }),
   smiles: (message) => ({ smiles: '', error: message }),
-  stereo: () => ({ ok: false, atoms: [], bonds: [] }),
+  stereo: (message) => ({ ok: false, atoms: [], bonds: [], ...(message === ENGINE_SLOW ? { retryable: true } : {}) }),
   props: (message) => ({ error: message, engineFailed: true }),
   siFacts: (message) => ({ info: null, generic: [], pieces: [], uniqueCarbons: 0, hTotal: 0, hExch: 0, error: message }),
   hammett: (message) => ({ error: message, engineFailed: true }),

@@ -18,7 +18,8 @@ import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
-import { stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
+import { mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
+import { apply, centroid, facingNormal, fitTurn, offPlane, type M3 } from './perspective';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
 export const RING_VIEWS: RingView[] = ['flat', 'chair', 'chair-flip', 'boat'];
@@ -210,6 +211,8 @@ export interface ViewFit {
   centre: Vec;
   /** The shape it fits, when not the view's own (a boat's mirror image). */
   shape?: ShapeKey;
+  /** Rotation from a turned drawing back into the template's page-and-depth coordinates. */
+  toShape?: M3;
 }
 
 /** The best fit of shape points to drawn points, turned and scaled but never mirrored. */
@@ -252,6 +255,20 @@ export function fitView(doc: Doc, vr: ViewRing): ViewFit {
   const depths = ats.some((a) => a.depth !== undefined) ? ats.map((a) => a.depth ?? 0) : null;
   const meanDepth = depths ? depths.reduce((t, d) => t + d, 0) / 6 : 0;
   const deep = depths && depths.some((d) => Math.abs(d - meanDepth) > 1e-6) ? depths : null;
+  // A turn preserves the template's page-and-depth coordinates up to a proper rotation.
+  if (depths && ats.every((a) => a.xyz && a.depth !== undefined)) {
+    const points = ats.map((a): V3 => [a.x, a.y, a.depth!]);
+    const L = doc.style.bondLength * (ats[0].s ?? 1);
+    for (const key of ['chair', 'chair-flip', 'boat'] as const) {
+      const sh = shapeOf(key);
+      if (!sh || !(L > 0)) continue;
+      for (const pos of ORDERS) {
+        const model = pos.map((p): V3 => [sh.at[p].x * L, sh.at[p].y * L, sh.z[p] * L]);
+        const { R, pc, rms } = fitTurn(points, model);
+        if (rms < 0.001 * L) return { view: key, pos, misfit: rms / L, turn: 0, scale: L, centre: { x: pc[0], y: pc[1] }, toShape: R };
+      }
+    }
+  }
   const agrees = (key: ShapeKey | 'flat', pos: number[]) => {
     const sh = key === 'flat' ? null : shapeOf(key);
     if (!deep || !sh) return true;
@@ -300,6 +317,10 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       const a = doc.atoms.get(vr.ring[i])!;
       const near = here.map((x) => {
         const b = doc.atoms.get(x.first)!;
+        if (fit.toShape && a.depth !== undefined && b.depth !== undefined) {
+          const v = apply(fit.toShape, [b.x - a.x, b.y - a.y, b.depth - a.depth]);
+          return stubs.map((st) => dot3(v, [st.d.x, st.d.y, st.z]) / (Math.hypot(st.d.x, st.d.y, st.z) || 1));
+        }
         const d = { x: (b.x - a.x) * c - (b.y - a.y) * s, y: (b.x - a.x) * s + (b.y - a.y) * c };
         const l = Math.hypot(d.x, d.y) || 1;
         return stubs.map((st) => (d.x * st.d.x + d.y * st.d.y) / (l * (Math.hypot(st.d.x, st.d.y) || 1)));
@@ -488,7 +509,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       const rel = (p: Vec) => ({ x: p.x - ringAt[i].x, y: p.y - ringAt[i].y });
       const o = { x: t.dir.x * t.len * L, y: t.dir.y * t.len * L };
       const cross2 = (p: Vec, q: Vec) => p.x * q.y - p.y * q.x;
-      for (const [j, k] of [[(i + 1) % n, (i + n - 1) % n], [(i + n - 1) % n, (i + 1) % n]]) {
+      const choices = [[(i + 1) % n, (i + n - 1) % n], [(i + n - 1) % n, (i + 1) % n]];
+      choices.sort(([a], [b]) => Number(real.has(vr.ring[a])) - Number(real.has(vr.ring[b])));
+      for (const [j, k] of choices) {
         const rb = ringBondTo(j);
         // (a single bond whose far end shows no centre of its own with it)
         if (!rb || rb.order !== 1 || outsideValence(rb) || (bonds.has(rb.id) && !redrawn.has(rb.id)) || wedgeFrom(doc, rb, vr.ring[j])) continue;
@@ -501,6 +524,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         if (!ab || !bo) continue;
         const v = w * Math.sign(ab) * Math.sign(bo);
         bonds.set(rb.id, { display: v > 0 ? 'wedge' : 'hashWedge', a1: id, a2: vr.ring[j] });
+        redrawn.delete(rb.id);
         break;
       }
     });
@@ -549,6 +573,31 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   for (const x of vr.subs) {
     const ring = doc.atoms.get(x.at)!, first = doc.atoms.get(x.first)!;
     const i = vr.ring.indexOf(x.at);
+    // An exocyclic alkene lies in the plane of its two ring bonds. Carry the whole branch
+    // in a frame whose second axis points toward the same ring neighbour in both views.
+    if (ring.z === 6 && first.z === 6 && doc.bonds.get(x.bond)!.order === 2 && x.branch.length > 1) {
+      const point = (a: Vec & { depth?: number }): V3 => [a.x, a.y, a.depth ?? 0];
+      const unit = (v: V3): V3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+      const frame = (u: V3, toward: V3): V3[] | null => {
+        const w = cross(u, toward);
+        return Math.hypot(...w) > 1e-8 ? [u, cross(unit(w), u), unit(w)] : null;
+      };
+      const next = vr.ring[(i + 1) % 6];
+      const prev = vr.ring[(i + 5) % 6];
+      const p = point(moves.get(x.at)!);
+      const a = unit(sub3(point(moves.get(next)!), p));
+      const b = unit(sub3(point(moves.get(prev)!), p));
+      const from = frame(unit(sub3(point(first), point(ring))), sub3(point(doc.atoms.get(next)!), point(ring)));
+      const to = frame(unit([-a[0] - b[0], -a[1] - b[1], -a[2] - b[2]]), a);
+      if (from && to) {
+        for (const id of x.branch) {
+          const d = sub3(point(doc.atoms.get(id)!), point(first));
+          const q = p.map((c, j) => c + L * to[0][j] + to.reduce((s, v, k) => s + v[j] * dot3(d, from[k]), 0));
+          moves.set(id, { x: q[0], y: q[1], depth: view === 'flat' && Math.abs(q[2]) < 1e-9 ? undefined : q[2] });
+        }
+        continue;
+      }
+    }
     const t = subTo.get(x.first)!;
     const old = { x: first.x - ring.x, y: first.y - ring.y };
     const to = { x: ringAt[i].x + t.dir.x * t.len * L, y: ringAt[i].y + t.dir.y * t.len * L };
@@ -768,8 +817,30 @@ export function nearestPlaces(doc: Doc, vr: ViewRing, view: RingView, allowed?: 
  * starting places are the same fit turned.)
  */
 function nearlyHexagon(doc: Doc, ring: number[]): boolean {
+  if (ring.every((id) => doc.atoms.get(id)?.xyz && doc.atoms.get(id)?.depth !== undefined)) return false;
   const drawn = ring.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y }; });
   return [ORDERS[0], ORDERS[6]].some((pos) => fitPoints(pos.map((p) => HEXAGON[p]), drawn).misfit < 0.05);
+}
+
+/** Open a foreshortened flat sheet on its showing face. The wedges still describe that face.
+ * A puckered structure or a genuinely collinear drawing has no such projection. */
+export function sheetView(doc: Doc, ids: number[], xy?: Vec[]): Vec[] | null {
+  const ps: V3[] = [];
+  for (const [i, id] of ids.entries()) {
+    const a = doc.atoms.get(id);
+    if (!a || a.depth === undefined) return null;
+    const p = xy?.[i] ?? a;
+    ps.push([p.x, p.y, a.depth]);
+  }
+  const n = facingNormal(ps);
+  if (!n || Math.abs(n[2]) >= 0.35 || offPlane(ps, n) > 1e-5 * doc.style.bondLength) return null;
+  const c = centroid(ps), r = Math.hypot(n[0], n[1]);
+  const u: V3 = [n[1] / r, -n[0] / r, 0];
+  const v = cross(n, u);
+  return ps.map((p) => {
+    const d = sub3(p, c);
+    return { x: c[0] + dot3(d, u), y: c[1] + dot3(d, v) };
+  });
 }
 
 /**
@@ -780,12 +851,22 @@ function nearlyHexagon(doc: Doc, ring: number[]): boolean {
  * keeps its drawing.
  */
 export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
-  // (most structures have no ring drawn other than as a regular hexagon: found at once, without
-  // looking for rings, which takes long in a large lattice)
-  if (onHexGrid(doc, atoms)) return null;
   let out: RingLayout | null = null;
-  // (atoms of the rings redrawn flat)
   const flat = new Set<number>();
+  // Read each sheet together, including any centres on opposite sides of a double bond
+  // and rings whose branches cannot be turned independently.
+  const visited = new Set<number>();
+  for (const id of atoms) {
+    if (visited.has(id) || doc.atoms.get(id)?.depth === undefined) continue;
+    const ids = [...doc.fragmentOf(id)].filter((k) => atoms.has(k));
+    for (const k of ids) visited.add(k);
+    if (!mayHaveStereo(doc, ids) && !ids.some((k) => doc.atoms.get(k)?.hDot)) continue;
+    const open = sheetView(doc, ids);
+    if (!open) continue;
+    out ??= { moves: new Map(), bonds: new Map() };
+    for (const [i, k] of ids.entries()) { flat.add(k); out.moves.set(k, open[i]); }
+  }
+  if (flat.size === atoms.size || onHexGrid(doc, atoms)) return out;
   // a second shaped ring that the first one's redrawing moves (two chairs in one structure)
   let later = false;
   // shaped rings that can't be redrawn flat (fused or bridged, as a decalin drawn as two chairs)
@@ -793,6 +874,7 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
   const done = new Set<string>();
   const looked = new Set<number>();
   for (const id of atoms) {
+    if (flat.has(id)) continue;
     const a = doc.atoms.get(id);
     // (a ring atom with a stereocentre on it has three or four bonds)
     if (!a || a.multi || doc.degree(id) < 3) continue;

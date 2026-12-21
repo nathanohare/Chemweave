@@ -1914,7 +1914,7 @@ export class Renderer {
     const t2 = qLabelled ? 0 : Math.min(gap * info.trim2, l * 0.3);
     // a wedged or hashed main line (a perspective ring) is drawn as the single bond would be
     if (b.display === 'wedge') { if (!this.fillBand(doc, b, p, q, fills, gaps)) line(thin, s, e); }
-    else if (b.display === 'hashWedge' || b.display === 'hash') this.bondPaths(doc, { ...b, order: 1 }, p, q, bb);
+    else if (b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge' || b.display === 'wavyWedge') this.bondPaths(doc, { ...b, order: 1 }, p, q, bb);
     else if (main !== bold || !this.fillBand(doc, b, p, q, fills)) line(main, s, e);
     secondLine(add(add(s, off), mul(dir, t1)), sub(add(e, off), mul(dir, t2)));
   }

@@ -2828,8 +2828,8 @@ export class Doc {
    * changes the bond's E or Z, as the picture shows. Depths kept from a turn, or from a chair or
    * boat beside it, would still say the old one where the molfile reads E or Z from depths (the
    * bond seen nearly edge-on, or beside a chair or boat: keepDepthDoubles), so the moved neighbour's
-   * depth is set to the nearest that reads the other way round in 3-D too (a later turn keeps it),
-   * or dropped (the picture then decides) where none does. Review of #795.
+   * depth is set to agree with the picture in 3-D too. A shallow view can require a change
+   * of more than two bond lengths to put it back into the alkene's plane. Review of #795.
    */
   private recheckDepthDoubles(doubles: { bond: number; four: number[]; was: [number, number, number][] }[], moved: Set<number>): void {
     // cis (1) or trans (−1) as the picture shows it: the two neighbours on one side of the bond's line or not
@@ -2851,17 +2851,21 @@ export class Doc {
       const L = Math.hypot(was[1][0] - was[0][0], was[1][1] - was[0][1], was[1][2] - was[0][2]) || 1;
       // (the depth nearest the one that puts it in the plane of the bond and the other end's
       // neighbour, so a flat alkene stays flat and a later turn's picture shows what its depths
-      // say; within two bonds of where it was)
+      // say; prefer a change within two bonds of where it was)
       const [e, f, o] = k === 2 ? [now[0], now[1], now[3]] : [now[1], now[0], now[2]];
       const ax = [f[0] - e[0], f[1] - e[1], f[2] - e[2]], ov = [o[0] - e[0], o[1] - e[1], o[2] - e[2]];
       const nrm = [ax[1] * ov[2] - ax[2] * ov[1], ax[2] * ov[0] - ax[0] * ov[2], ax[0] * ov[1] - ax[1] * ov[0]];
       const z0 = now[k][2];
-      const flat = Math.abs(nrm[2]) > 0.05 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
+      const flat = Math.abs(nrm[2]) > 1e-9 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
       const zs = [flat, z0];
       for (let j = 1; j <= 40; j++) zs.push(z0 + j * L / 20, z0 - j * L / 20);
       const near = zs.filter((z) => Math.abs(z - z0) <= 2 * L).sort((p, q) => Math.abs(p - flat) - Math.abs(q - flat));
+      if (Number.isFinite(flat) && !near.includes(flat)) near.push(flat);
       const best = near.find((z) => read(now.map((v, i) => (i === k ? [v[0], v[1], z] as [number, number, number] : v))) === want);
-      if (best !== now[k][2]) this.updateAtom(four[k], { depth: best });
+      if (best !== undefined && best !== z0) {
+        const a = at[k]!;
+        this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [a.x, a.y, -best] as [number, number, number] } : {}) });
+      }
     }
   }
 

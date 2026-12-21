@@ -150,7 +150,7 @@ export const CYCLE_PRESETS: CyclePreset[] = [
       loops: [
         {
           stations: ['Ni^0L_n', 'ArNi^{II}(X)L_n', 'ArNi^{III}(R)(X)L_n', 'Ni^IXL_n'],
-          steps: [OA(), st('—', 'radical capture', 'R•'), RE('Ar–R'), st('SET', 'single-electron transfer')],
+          steps: [OA(), st('—', 'radical capture', 'R•'), RE('Ar–R'), st('SET', 'single-electron transfer', '', 'X^−')],
           middle: 'Ni',
         },
         {
@@ -206,7 +206,7 @@ export const CYCLE_PRESETS: CyclePreset[] = [
 
 /** A blank cycle of `n` species to fill in (four when fewer than two are asked for). */
 export function blankCycle(n = 0): CycleSpec {
-  const count = n >= 2 ? Math.min(n, 12) : 4;
+  const count = Number.isSafeInteger(n) && n >= 2 ? n : 4;
   return { loops: [{
     stations: Array.from({ length: count }, (_, k) => (k === 0 ? 'Catalyst' : `Intermediate ${k}`)),
     steps: Array.from({ length: count }, (_, k) => st('', `Step ${k + 1}`)),
@@ -231,6 +231,12 @@ export function joinsOf(spec: CycleSpec): CycleLink[] {
   return spec.join && spec.loops.length > 1 ? [{ ...spec.join, loop: 1, to: 0 }] : [];
 }
 
+/** How many consecutive species, starting at b, take their names from the earlier loop. */
+export function sharedStationCount(spec: CycleSpec, j?: CycleLink): number {
+  if (!j || j.loop <= j.to || j.to < 0 || !spec.loops[j.loop] || !spec.loops[j.to]) return 0;
+  return j.kind === 'fused' ? Math.max(2, Math.min(j.span ?? 2, spec.loops[j.loop].stations.length, spec.loops[j.to].stations.length)) : j.kind === 'share' ? 1 : 0;
+}
+
 /**
  * Draw the cycle with its middle at `at`. Selected structures (or captions) in `stations`
  * stand for the first loop's species, in order, instead of new text. `picked`: the captions
@@ -249,7 +255,8 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0,
       headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5,
     });
-    const scope: Scope = { atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() };
+    // These arrows have temporary positions. Their complete roles come from the cycle.
+    const scope: Scope = { atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set(), fixedRoles: true };
     // short captions another arrow already holds or reads as its text (a yield, a condition):
     // never a selected structure's number, so they stay with their arrow (as Arrange Scheme and
     // Convert to Smart Scheme have it); read before the cycle's own arrows are made
@@ -273,7 +280,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       const j = joinOf(li);
       const n = loop.stations.length;
       // the species a loop takes from the one it is joined to: one shared, or a stretch of them
-      const span = j?.kind === 'fused' ? Math.max(2, Math.min(j.span ?? 2, n, spec.loops[j.to].stations.length)) : j?.kind === 'share' ? 1 : 0;
+      const span = sharedStationCount(spec, j);
       const theirs = (k: number): string | null => {
         if (!j || !span) return null;
         const d = (k - j.b + n) % n;

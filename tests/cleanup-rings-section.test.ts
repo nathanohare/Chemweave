@@ -112,6 +112,24 @@ describe('a loop fused onto a cycle by a shared stretch of two species', () => {
 });
 
 describe('Clean Up of a large chain that curls round', () => {
+  it('does not sort the entire perimeter for every edge of a single macrocycle', () => {
+    const n = 64;
+    const atoms = Array.from({ length: n }, (_, i) => ({
+      x: 150 * Math.cos(2 * Math.PI * i / n),
+      y: 150 * Math.sin(2 * Math.PI * i / n),
+    }));
+    const bonds: CleanBond[] = atoms.map((_, i) => [i, (i + 1) % n, 1]);
+    const sort = vi.spyOn(Array.prototype, 'sort');
+    let full = 0;
+    try {
+      cleanUp(atoms, bonds, 14);
+      full = sort.mock.contexts.filter((a) => Array.isArray(a) && a.length === n).length;
+    } finally {
+      sort.mockRestore();
+    }
+    expect(full).toBeLessThan(n);
+  });
+
   // a zigzag chain whose every 24th stretch is a run of double bonds drawn all turning one way
   function curled(n: number): { atoms: CleanAtom[]; bonds: CleanBond[] } {
     const atoms: CleanAtom[] = [], bonds: CleanBond[] = [];
@@ -324,6 +342,24 @@ describe('a catalytic cycle laid out round a species box larger than the loop', 
 });
 
 describe('Insert Catalytic Cycle with selected structures', () => {
+  it('warns before inserting a preset too small for the selection', () => {
+    const doc = new Doc();
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const editor = new Editor(doc, new Renderer(document.createElement('canvas'), document.createElement('canvas')), document.createElement('div'));
+    context.mockRestore();
+    const ids = doc.edit('Draw', () => Array.from({ length: 4 }, (_, i) => doc.addAtom(100 * i, 0).id));
+    const m = plainMeasure(doc);
+    Object.assign(editor, { measure: () => m, fullMeasure: () => m, requestScene: () => {}, requestOverlay: () => {} });
+    editor.sel.atoms = new Set(ids);
+    const notice = vi.fn();
+    editor.onNotice = notice;
+    editor.insertCycle(blankCycle(3), { names: 'none', reagentArrows: false }, { x: 400, y: 400 });
+    expect(notice).toHaveBeenCalled();
+    expect(doc.arrows.size).toBe(0);
+    expect(doc.atoms.size).toBe(4);
+    expect(editor.sel.atoms).toEqual(new Set(ids));
+  });
+
   it('takes each structure\'s compound number with it', () => {
     const doc = new Doc();
     const m = plainMeasure(doc);

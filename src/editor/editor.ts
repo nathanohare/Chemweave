@@ -7218,6 +7218,11 @@ export class Editor {
    */
   insertCycle(spec: CycleSpec, look: CycleLook, at: Vec, page?: { w: number; h: number }, exact = false): void {
     const stations = this.selectedStructures();
+    const capacity = spec.loops[0].stations.length;
+    if (stations.length > capacity) {
+      this.onNotice(`This cycle has room for ${capacity} selected structures. Select fewer structures or choose a blank cycle.`);
+      return;
+    }
     let smart: number | null = null;
     this.doc.edit('Catalytic Cycle', () => {
       const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations, this.sel.captions);

@@ -12,6 +12,8 @@ import { exitParam, type Rect } from '../geom';
 import { ACS_1996 } from '../style';
 import { circleIn, ellipseAxes } from '../chem/aromatic';
 import { chainArc, chainOrder } from '../chem/hapto';
+import { carbonCharge } from '../render/renderer';
+import { radicalDotSpots, RADICAL_DOT } from '../render/radical-dots';
 
 const SHORT: Record<string, string> = {};
 
@@ -61,12 +63,16 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   // (a ring atom between aromatic bonds follows Doc.valenceSum: no H on an uncharged ring O, S, Se or Te, one on
   // a pyrrole-type N or P, none on a Cp anion's carbon; asked of a drawing made from the template)
   const counted = new Set<number>();
-  if (aromatic.some((c) => c > 0)) {
+  const L = ACS_1996.bondLength;
+  let marks: Doc | undefined;
+  let ids: number[] = [];
+  if (aromatic.some((c) => c > 0) || t.atoms.some((a) => a[3] || a[5]?.rad)) {
     const d = new Doc();
-    let ids: number[] = [];
+    marks = d;
+    d.style = { ...d.style, bondLength: L, labelSize: ACS_1996.labelSize };
     d.bulk(() => {
       // (with its radical, whose electron takes the place of an H)
-      ids = t.atoms.map(([x, y, el, charge, text, more]) => d.addAtom(x, y, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical: more?.rad }).id);
+      ids = t.atoms.map(([x, y, el, charge, text, more]) => d.addAtom(x * L, y * L, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical: more?.rad }).id);
       for (const [a, b, o, disp] of t.bonds) d.addBond(ids[a], ids[b], o, disp);
     });
     aromatic.forEach((c, i) => { if (c > 0) { order[i] = d.valenceSum(ids[i]); counted.add(i); } });
@@ -110,13 +116,28 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
 
   // Fit bonds, labels and drawn lines together, keeping their proportions.
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  const signs: { x: number; y: number; size: number; text?: string }[] = [];
   for (const [, ax, ay, bx, by] of t.shapes ?? []) { x1 = Math.min(x1, ax, bx); x2 = Math.max(x2, ax, bx); y1 = Math.min(y1, ay, by); y2 = Math.max(y2, ay, by); }
   t.atoms.forEach(([x, y], i) => {
     x1 = Math.min(x1, x); x2 = Math.max(x2, x); y1 = Math.min(y1, y); y2 = Math.max(y2, y);
     for (const b of layouts[i]?.boxes ?? []) {
       x1 = Math.min(x1, x + b.x1); x2 = Math.max(x2, x + b.x2); y1 = Math.min(y1, y + b.y1); y2 = Math.max(y2, y + b.y2);
     }
+    if (!marks || stub.has(i) || (ringOnly && nbrs[i].length < 2)) return;
+    const a = marks.atoms.get(ids[i])!;
+    const charge = a.charge && a.z === 6 && !layouts[i] ? carbonCharge(marks, a) : null;
+    if (charge) signs.push({ x: charge.at.x / L, y: charge.at.y / L, size: charge.size / L, text: charge.text });
+    const boxes = (layouts[i]?.boxes ?? []).map((b) => ({ x1: b.x1 * L, x2: b.x2 * L, y1: b.y1 * L, y2: b.y2 * L }));
+    const taken = charge ? [{ x: charge.at.x - a.x, y: charge.at.y - a.y }] : [];
+    for (const p of radicalDotSpots(marks, a, boxes, FONT * L, false, taken)) {
+      signs.push({ x: p.x / L, y: p.y / L, size: 2 * RADICAL_DOT / L });
+    }
   });
+  for (const s of signs) {
+    const w = s.size * (s.text?.length ?? 1) / 2;
+    x1 = Math.min(x1, s.x - w); x2 = Math.max(x2, s.x + w);
+    y1 = Math.min(y1, s.y - s.size / 2); y2 = Math.max(y2, s.y + s.size / 2);
+  }
   const pad = small ? 2 : 3;
   const h = showCode ? size - CODE_H : size;
   const k = Math.min((size - 2 * pad) / Math.max(1, x2 - x1), (h - 2 * pad) / Math.max(1, y2 - y1), t.z && !small ? size / 3.4 : small ? 13 : maxBond);
@@ -146,6 +167,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   const onArc = new Set<string>();
   const arcEnd = new Map<string, { x: number; y: number }>();
   const key = (a: number, b: number) => (a < b ? `${a} ${b}` : `${b} ${a}`);
+  const circled = new Set<string>();
+  for (const ring of t.circle ?? []) ring.forEach((a, i) => circled.add(key(a, ring[(i + 1) % ring.length])));
   for (const [, members] of t.hapto ?? []) {
     const set = new Set(members);
     const chain = chainOrder(members, (i) => nbrs[i].filter((j) => set.has(j)));
@@ -239,20 +262,20 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       return;
     }
     line(p, q);
-    if (o < 2) return;
+    if (o < 2 && (o !== 1.5 || circled.has(key(a, b)))) return;
     // the second line goes inside its ring, else on the side where the neighbours are
     const others = [...nbrs[a], ...nbrs[b]].filter((i) => i !== a && i !== b);
     const ring = ringThrough(a, b);
     let side = 0;
     for (const i of ring ?? others) { const r = P(i); side += (r.x - p.x) * nx + (r.y - p.y) * ny; }
     const sgn = side >= 0 ? 1 : -1;
-    if (o === 3 || !others.length) {
+    if (o === 3 || (!others.length && o !== 1.5)) {
       line({ x: p.x + nx * off, y: p.y + ny * off }, { x: q.x + nx * off, y: q.y + ny * off });
       if (o === 3) line({ x: p.x - nx * off, y: p.y - ny * off }, { x: q.x - nx * off, y: q.y - ny * off });
     } else {
       // inner line shortened at ring atoms (not at a labelled end, which is already cut back)
       const sa = clear[a].length ? 0 : 0.16, sb = clear[b].length ? 0 : 0.16;
-      line({ x: p.x + dx * sa + nx * off * sgn, y: p.y + dy * sa + ny * off * sgn }, { x: q.x - dx * sb + nx * off * sgn, y: q.y - dy * sb + ny * off * sgn });
+      line({ x: p.x + dx * sa + nx * off * sgn, y: p.y + dy * sa + ny * off * sgn }, { x: q.x - dx * sb + nx * off * sgn, y: q.y - dy * sb + ny * off * sgn }, 1, o === 1.5);
     }
   }
   // attachment points: a wavy line across the bond, where the group joins the molecule
@@ -312,6 +335,11 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       parts.push(`<text x="${f(p.x + r.dx * k)}" y="${f(p.y + r.dy * k)}" font-size="${f(r.size * k)}"${r.italic ? ' font-style="italic"' : ''} fill="${lit ? esc(hl!.color) : 'currentColor'}" stroke="none">${esc(r.text)}</text>`);
     }
   });
+  for (const s of signs) {
+    const x = f(ox + k * s.x), y = f(oy + k * s.y);
+    if (s.text) parts.push(`<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" font-size="${f(k * s.size)}" fill="currentColor" stroke="none">${esc(s.text)}</text>`);
+    else parts.push(`<circle cx="${x}" cy="${y}" r="${f(k * s.size / 2)}" fill="currentColor" stroke="none"/>`);
+  }
   if (showCode) parts.push(`<text x="${size / 2}" y="${size - 2}" font-size="10" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">${esc(codeOf(t))}</text>`);
   // a large ring shows its size in the middle, so 13 and 14 tell apart at a glance
   const ringSize = t.group === 'cycloalkanes' ? /\((\d+)\)/.exec(t.name)?.[1] : undefined;

@@ -53,7 +53,7 @@ export interface ArrangeOptions {
 }
 
 /** What is selected: ids of atoms, captions, shapes and arrows (all empty: the whole drawing). */
-export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<number>; arrows: Set<number> }
+export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<number>; arrows: Set<number>; fixedRoles?: boolean }
 
 /** A structure, or starting materials joined by + signs, that the scheme leads into or out of. */
 /** `focus`: the own focal point of its one structure, which goes on the arrows' line in a row. */
@@ -125,7 +125,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     const kept = isStep(r.step) && [...r.step!.reactants, ...r.step!.products].every((ref) => find(ref)) ? r.step! : null;
     // (with text written over or under a straight arrow since, which goes with its step: coordinators
     // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
-    const reread = !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
+    const reread = !scope.fixedRoles && !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
     const roles = kept ? (reread && !kept.manual ? withLater(kept, rolesOf(r, items, bond, doc), species) : kept) : interpretArrow(r, items, bond);
     if (isStep(roles)) {
       steps.push({ arrow: r, roles });

@@ -1758,7 +1758,12 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
   const n = read.slots.length, bond = doc.style.bondLength;
   const pts = read.slots.map((sl) => mid(sl.box));
   const boxes = read.slots.map((sl) => ({ x1: sl.box.x1 - gap, y1: sl.box.y1 - gap, x2: sl.box.x2 + gap, y2: sl.box.y2 + gap }));
-  const curves = cycleCurves(pts, boxes, ellipse);
+  // With two species the previous arc supplies the winding. Read it along the step,
+  // including arrows whose head is drawn at their first end.
+  const r0 = read.links[0]?.arrow;
+  const forward = r0 && (r0.headStyle !== 'none' || r0.tailStyle === 'none');
+  const anticlockwise = n === 2 && !!r0 && cross(sub(r0.head, r0.tail), sub(arrowMid(r0), r0.tail)) * (forward ? 1 : -1) > 0;
+  const curves = cycleCurves(pts, boxes, ellipse, anticlockwise);
   const centre = { x: pts.reduce((a, p) => a + p.x, 0) / n, y: pts.reduce((a, p) => a + p.y, 0) / n };
   read.links.forEach((l, k) => {
     const c = curves[k], r = l.arrow;

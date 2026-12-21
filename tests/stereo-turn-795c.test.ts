@@ -28,6 +28,7 @@ import { createRequire } from 'node:module';
 import { Resources } from 'openchemlib';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
+import { possibleStereocentres } from '../src/chem/stereo';
 import { addMolfile } from '../src/io/chem-formats';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { anglesTurn } from '../src/chem/perspective';
@@ -96,6 +97,64 @@ function editorOf(doc: Doc): Editor {
 }
 const ANGLES: [number, number, number][] = [];
 for (let d = 0; d < 360; d += 10) ANGLES.push([d, 0, 0], [0, d, 0], [0, 0, d], [d, 37, 0]);
+
+describe('Stereo through shallow and edge-on views (#1376)', () => {
+  it('keeps both sulfur centres in a turned boat', () => {
+    // Sulfoxide configuration: IUPAC 2013 recommendations P-93, OpenSMILES 3.8.
+    const smi = 'O=[S@]1CCCC[S@]1=O';
+    const doc = drawn(smi);
+    shaped(doc, 'boat', 16);
+    turned(doc, 40, 0, 0);
+    expect(smilesOf(doc)).toBe(canonical(smi));
+  });
+
+  it('distinguishes an axial spiro system from two centres on one ring', () => {
+    // IUPAC Gold Book, "axial chirality" and "chirality axis".
+    const spiro = drawn('CC1CCC2(CC1)CCC(C)CC2');
+    expect(possibleStereocentres(spiro, spiro.atoms.keys()).size).toBe(0);
+    // 1,4-disubstituted cyclohexane: IUPAC 2013 recommendations P-93.5.1.
+    const ring = drawn('CC1CCC(C)CC1');
+    expect(possibleStereocentres(ring, ring.atoms.keys()).size).toBe(2);
+  });
+
+  it('keeps a centre in every Clean Up option after a quarter turn', () => {
+    // The hands and double bond sides are specified by OpenSMILES 3.8 and 3.9.
+    for (const smi of ['C/C=C/[C@H](F)Cl', 'CCC\\C=C\\[C@H](Cl)O']) {
+      const doc = drawn(smi);
+      turned(doc, 90, 0, 0);
+      const ed = editorOf(doc);
+      const options = cleanUpOptions(doc, doc.fragments()[0]);
+      expect(options.length).toBeGreaterThan(0);
+      for (const o of options) {
+        ed.applyCleanUp([o]);
+        expect(smilesOf(doc), `${smi} ${o.label}`).toBe(canonical(smi));
+        doc.undo();
+      }
+    }
+  });
+
+  it('keeps both wedged ends and the sides of a macrocyclic alkene', () => {
+    // OpenSMILES 3.8–3.9, IUPAC 2013 recommendations P-93.4.2.1.
+    for (const smi of ['F[C@H](Cl)/C=C/[C@H](Br)I', 'C1CCCC/C=C/CCC1', 'C1CCCC/C=C\\CCC1']) {
+      const doc = drawn(smi);
+      turned(doc, 90, 0, 0);
+      for (const v3000 of [false, true]) {
+        const mb = toMolfile(doc, doc.atoms.keys(), '', { files: true, v3000 }).molblock;
+        expect(canonical(mb), smi).toBe(canonical(smi));
+      }
+    }
+  });
+
+  it('reads a tilted sheet without a double bond', () => {
+    // OpenSMILES 3.8 and IUPAC 2013 recommendations P-93 specify the centre's hand.
+    const smi = 'CC[C@H](F)O';
+    for (const [x, y, z] of [[88, 287.5, 317.5], [209.5, 89.5, 16.5]] as const) {
+      const doc = drawn(smi);
+      turned(doc, x, y, z);
+      expect(smilesOf(doc)).toBe(canonical(smi));
+    }
+  });
+});
 
 describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #393)', () => {
   for (const smi of ['C/C=C/C1CCC(C)CC1', 'C/C=C\\C1CCC(C)CC1', 'C/C=C(/C)C1CCC(C)CC1', 'CC/C=C/C1CCC(C)CC1']) {
@@ -242,6 +301,41 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
       }
     }
   }, 60_000);
+  it('keeps both exocyclic alkene configurations on chairs and boats', () => {
+    // OpenSMILES 3.8–3.9, IUPAC 2013 recommendations P-93.4.2.1.
+    for (const smi of ['C/C=C1/CCCC[C@H]1C', 'C/C=C1\\CCCC[C@H]1C']) {
+      for (const shape of ['chair', 'boat'] as const) {
+        for (const [x, y] of [[0, 0], [40, 0], [90, 0], [45, 75], [180, 30], [270, 120]] as const) {
+          const doc = drawn(smi);
+          shaped(doc, shape);
+          if (x || y) turned(doc, x, y, 0);
+          expect(smilesOf(doc), `${smi} ${shape} ${x},${y}`).toBe(canonical(smi));
+        }
+      }
+    }
+  }, 60_000);
+
+  it('keeps the new side after dragging across a foreshortened alkene and turning again', () => {
+    // E and Z: IUPAC 2013 recommendations P-93.4.2.1 and OpenSMILES 3.9.
+    const doc = drawn('C/C=C/C1CCC(C)CC1');
+    turned(doc, 80, 40, 0);
+    const dbl = [...doc.bonds.values()].find((b) => b.order === 2)!;
+    const e = [dbl.a1, dbl.a2].find((id) => doc.neighbors(id).some((a) => doc.degree(a.id) === 1))!;
+    const f = e === dbl.a1 ? dbl.a2 : dbl.a1;
+    const me = doc.neighbors(e).find((a) => a.id !== f)!;
+    const p = doc.atoms.get(e)!, q = doc.atoms.get(f)!;
+    const l = Math.hypot(q.x - p.x, q.y - p.y);
+    const ux = (q.x - p.x) / l, uy = (q.y - p.y) / l;
+    const vx = me.x - p.x, vy = me.y - p.y, t = vx * ux + vy * uy;
+    doc.edit('Move', () => doc.moveAtoms([me.id], 2 * (t * ux - vx), 2 * (t * uy - vy)));
+    expect(doc.atoms.get(me.id)!.depth).toBeDefined();
+    // Reflection across the double bond interchanges E and Z (IUPAC P-93.4.2.1).
+    const want = canonical('C/C=C\\C1CCC(C)CC1');
+    expect(smilesOf(doc)).toBe(want);
+    turned(doc, 0, 30, 0);
+    expect(smilesOf(doc)).toBe(want);
+  });
+
   it('a group dragged across a double bond beside a chair changes its E or Z as the picture shows, and keeps it when turned (outside review of #795)', () => {
     // (E)-1-methyl-4-(prop-1-en-1-yl)cyclohexane on a chair, its alkene's methyl dragged across
     // the double bond's line in the page: it reads as the picture then shows, (Z) or (E), whatever

@@ -2,7 +2,7 @@
 
 import type { Doc } from '../model';
 import { implicitHydrogens } from './elements';
-import { sprout } from './chemgeom';
+import { atomAt, bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
 
 /** The atoms to work on: the ones given, or every atom when none are. */
 const scope = (doc: Doc, ids: Iterable<number>): number[] => {
@@ -138,7 +138,17 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     // (an H-Dot's or H-Dash's hydrogen, now drawn, takes its wedge or hashed wedge, pointing
     // from the carbon: the dot is a hydrogen toward the viewer, the dash one away)
     const look = a.hDot === 'dot' ? 'wedge' : a.hDot === 'dash' ? 'hashWedge' : 'solid';
-    for (let i = 0; i < n; i++) { sprout(doc, id, 1, i === 0 ? look : 'solid', 1); added++; }
+    if (!n) continue;
+    // Explicit H always creates a new atom. A nearby atom belongs to the existing drawing.
+    const L = bondLength(doc, a), style = lookFrom(doc, a);
+    for (let i = 0; i < n; i++) {
+      const d = sproutDir(doc, id);
+      const p = { x: a.x + L * d.x, y: a.y + L * d.y };
+      const length = atomAt(doc, p, L * MERGE_FRACTION) ? 0.65 * L : L;
+      const h = doc.addAtom(a.x + length * d.x, a.y + length * d.y, 1, style.atom);
+      doc.addBond(id, h.id, 1, i === 0 ? look : 'solid', style.bond);
+      added++;
+    }
     if (n && a.hDot) doc.updateAtom(id, { hDot: undefined });
   }
   return added;

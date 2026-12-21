@@ -20,6 +20,27 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 afterEach(() => { closeSmartGallery(); document.body.innerHTML = ''; });
 
 describe('the Smart Scheme gallery', () => {
+  it('offers one editable field for each distinct species in the Heck pair', () => {
+    void showSmartGallery(opts({ initialTab: 'cycles' }));
+    const card = [...document.querySelectorAll<HTMLElement>('.sg-card')].find((c) => c.querySelector('.sg-name')?.textContent === 'Neutral vs cationic Heck')!;
+    card.click();
+    expect(document.querySelectorAll('.sg-cust-station')).toHaveLength(9);
+    expect(document.querySelector('.sg-cust-station[data-loop="0"][data-station="0"]')).not.toBeNull();
+    expect(document.querySelector('.sg-cust-station[data-loop="1"][data-station="0"]')).toBeNull();
+  });
+
+  it('gives all thirteen selected species a station and a step', () => {
+    expect(blankCycle(13).loops[0].stations).toHaveLength(13);
+    expect(blankCycle(13).loops[0].steps).toHaveLength(13);
+  });
+
+  it('shows the halide released in the nickel cycle', () => {
+    // Decarboxylative arylation, Science 2014, 345, 437–440, doi:10.1126/science.1255525.
+    // Reduction of Ni(I)X to Ni(0) releases the halide introduced in oxidative addition.
+    const ni = CYCLE_PRESETS.find((p) => p.id === 'photoredox')!.spec.loops[0];
+    expect(ni.steps[ni.steps.length - 1].out).toBe('X^−');
+  });
+
   it('offers the six blank topologies and every ready-made cycle', async () => {
     void showSmartGallery(opts());
     const el = document.querySelector('.smart-gallery')!;

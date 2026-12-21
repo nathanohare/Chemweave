@@ -89,6 +89,12 @@ export function fitTurn(P: V3[], Q: V3[]): { R: M3; pc: V3; qc: V3; rms: number 
   return { R, pc: f.pc, qc: f.qc, rms: Math.sqrt(e / (P.length || 1)) };
 }
 
+/** Which face of a sheet is showing. Use the same tie-break when turning and reading an edge-on sheet. */
+export function sheetSide([x, y, z]: V3): number {
+  const tol = 1e-9 * Math.hypot(x, y, z);
+  return (Math.abs(z) > tol ? z : Math.abs(x) > tol ? x : y) < 0 ? -1 : 1;
+}
+
 /**
  * The unit normal of the plane a set of points lies in, facing the reader (z ≥ 0), from the
  * widest triangle of them; null when they lie along a line.
@@ -108,7 +114,7 @@ export function facingNormal(ps: V3[]): V3 | null {
     if (l > area) { area = l; best = n; }
   }
   if (!best || area < 1e-9 * (far * far || 1)) return null;
-  const l = len3(best), sgn = best[2] < 0 ? -1 : 1;
+  const l = len3(best), sgn = sheetSide(best);
   return [(sgn * best[0]) / l, (sgn * best[1]) / l, (sgn * best[2]) / l];
 }
 
@@ -294,7 +300,10 @@ export function cisTrans3d(p: V3, q: V3, r: V3, t: V3, clear = CIS_TRANS_CLEAR):
   const lu = Math.hypot(...u), lw = Math.hypot(...w);
   // (a neighbour in line with the bond, as one drawn straight on is: after a turn it is off the
   // line only by a rounding residue, which says nothing; review of #795)
-  if (!(lu > IN_LINE_SINE * du) || !(lw > IN_LINE_SINE * dw)) return '';
+  if (!(lu > 1e-6 * du) || !(lw > 1e-6 * dw)) return '';
   const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (lu * lw);
+  // A drag across a foreshortened bond can leave a long, shallow angle in the alkene's
+  // plane. Only accept such a shallow angle when the two sides agree on that plane.
+  if ((lu <= IN_LINE_SINE * du || lw <= IN_LINE_SINE * dw) && Math.abs(cos) < 1 - 1e-8) return '';
   return cos > clear ? 'c' : cos < -clear ? 't' : '';
 }
