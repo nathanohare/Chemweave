@@ -5,4 +5,7 @@ Fixed: Diagrams: Gantt charts and timelines with dates read ranges typed with a 
 Fixed: Diagrams: words typed into a dated timeline's list of undated lines are kept when dated lines stand between them.
 Fixed: Diagrams: a swimlane's name typed in its shape, or changed in PowerPoint or Word, now renames the lane instead of going back at the next change.
 Fixed: Diagrams: Gantt charts and timelines with dates read a range written the American way (Mar 14 – 20, 2026).
-Fixed: Diagrams: the time scale of a Gantt chart or a timeline with dates now marks the week, month or quarter of the first milestone too.
+Fixed: Diagrams: the time scale of a Gantt chart or a timeline with dates now marks the week, month or quarter of the first line too, also when the marks are further apart.
+Fixed: Diagrams: a date typed into a shape of a Gantt chart or a timeline with dates is no longer written a second time at the next change.
+Fixed: Diagrams: a Gantt chart's line without a place on its time scale shows all its words, so a row for "dr 20:1" no longer reads "dr 20".
+Fixed: Diagrams: a swimlane step typed with its lane's name in front no longer gets that name twice.

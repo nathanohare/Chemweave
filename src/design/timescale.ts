@@ -90,15 +90,15 @@ const countsTime = (word: string): boolean => {
   return STEP_WORDS.has(w) || (w.endsWith('s') && STEP_WORDS.has(w.slice(0, -1)));
 };
 
-/** A range from the words of its two ends; null when they don't read as one. */
-function readRange(first: string, last: string): When | null {
+/** A range from the words of its two ends; null when they don't read as one (`earlier`: as `earlierTaskLine` reads). */
+function readRange(first: string, last: string, earlier = false): When | null {
   let a = readPoint(first);
   if (!a) return null;
   let b = readPoint(last);
   if (!b) {
     // a day and a year after a month and day, the American way ("Mar 14 – 20, 2026")
     const m = /^(\d{1,2})(?:\s*,\s*|\s+)(\d{4})$/.exec(last.trim());
-    if (!m || !a.cal || a.day === undefined) return null;
+    if (earlier || !m || !a.cal || a.day === undefined) return null;
     const day = Number(m[1]), year = Number(m[2]);
     if (day < 1 || day > daysIn(year, a.month) || (a.year ?? year) > year || ((a.year ?? year) === year && day < a.day)) return null;
     return { a, b: { ...a, day, year } };
@@ -114,12 +114,12 @@ function readRange(first: string, last: string): When | null {
 }
 
 /** A when: its first point and, for a range, its last; null when it isn't one. */
-function readWhen(s: string): When | null {
+function readWhen(s: string, earlier = false): When | null {
   const bits = s.split(RANGE_JOIN);
   if (bits.length > 2) return null;
-  if (bits.length === 2) return readRange(bits[0], bits[1]);
+  if (bits.length === 2) return readRange(bits[0], bits[1], earlier);
   const a = readPoint(s);
-  return a ? { a } : readHyphened(s);
+  return a ? { a } : earlier ? null : readHyphened(s);
 }
 
 /**
@@ -147,6 +147,18 @@ export function parseTaskLine(text: string): { name: string; when: string } | nu
     const when = text.slice(i + 1).trim();
     if (when && readWhen(when)) return { name: text.slice(0, i).trim(), when };
     i = text.lastIndexOf(':', i - 1);
+  }
+  return null;
+}
+
+/**
+ * parseTaskLine as earlier versions read a line: no hyphen without spaces, no American range, and
+ * any number after a colon a step ("dr 20:1"). Their files' shapes show what this leaves of a line.
+ */
+export function earlierTaskLine(text: string): { name: string; when: string } | null {
+  for (let i = text.lastIndexOf(':'); i > 0; i = text.lastIndexOf(':', i - 1)) {
+    const when = text.slice(i + 1).trim();
+    if (when && readWhen(when, true)) return { name: text.slice(0, i).trim(), when };
   }
   return null;
 }
@@ -222,7 +234,22 @@ export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null
 
 const asDate = (day: number) => new Date(day * 86400000);
 
-/** Marks along the axis with their words: no more than `most`, at the finest even spacing that fits. */
+/**
+ * The axis as it is drawn, with its marks: when they are further apart than what the axis starts
+ * with (months over a first day of 14 March), it starts at the mark before, so that the first
+ * line has one at or before it.
+ */
+export function markedAxis(axis: TimeAxis, most: number): { axis: TimeAxis; marks: { at: number; text: string }[] } {
+  const t = asDate(axis.lo), y = t.getUTCFullYear(), m = t.getUTCMonth();
+  const starts = axis.unit === 'day' ? [axis.lo, dayOf(y, m, 1), dayOf(y, m - (m % 3), 1), dayOf(y, 0, 1)] : [];
+  for (const lo of starts) {
+    const from = { ...axis, lo }, marks = axisMarks(from, most);
+    if (marks[0]?.at === lo) return { axis: from, marks };
+  }
+  return { axis, marks: axisMarks(axis, most) };
+}
+
+/** Marks along the axis with their words, from its first whole step or date: no more than `most`, at the finest even spacing that fits. */
 export function axisMarks(axis: TimeAxis, most: number): { at: number; text: string }[] {
   const room = Math.max(2, Math.floor(most));
   if (axis.unit === 'step') {
@@ -230,7 +257,7 @@ export function axisMarks(axis: TimeAxis, most: number): { at: number; text: str
     let every = 1;
     for (let mag = 1; (hi - lo) / every > room; mag *= 10) every = [1, 2, 5, 10].map((k) => k * mag).find((k) => (hi - lo) / k <= room) ?? 10 * mag;
     const out: { at: number; text: string }[] = [];
-    for (let n = Math.ceil(axis.lo / every) * every; n < axis.hi && out.length <= room; n += every) out.push({ at: n, text: axis.stepWord ? `${axis.stepWord} ${n}` : String(n) });
+    for (let n = Math.ceil(axis.lo); n < axis.hi && out.length <= room; n += every) out.push({ at: n, text: axis.stepWord ? `${axis.stepWord} ${n}` : String(n) });
     return out;
   }
   // the finest of days, weeks, months, quarters and years that fits; years then thinned to round numbers
@@ -247,9 +274,9 @@ export function axisMarks(axis: TimeAxis, most: number): { at: number; text: str
   const y0 = asDate(axis.lo).getUTCFullYear(), y1 = asDate(axis.hi).getUTCFullYear();
   const every = [1, 2, 5, 10, 20, 50, 100].find((k) => (y1 - y0 + 1) / k <= room) ?? 100;
   const out: { at: number; text: string }[] = [];
-  for (let y = Math.ceil(y0 / every) * every; y <= y1; y += every) {
+  for (let y = dayOf(y0, 0, 1) < axis.lo ? y0 + 1 : y0; y <= y1; y += every) {
     const d = dayOf(y, 0, 1);
-    if (d >= axis.lo && d < axis.hi) out.push({ at: d, text: String(y) });
+    if (d < axis.hi) out.push({ at: d, text: String(y) });
   }
   return out;
 }

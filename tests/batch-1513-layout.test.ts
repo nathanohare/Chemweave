@@ -10,9 +10,9 @@ import { Deck } from '../src/deck/deck';
 import { writePptx } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import {
-  DIAGRAM_LAYOUTS, diagramParts, heldLines, newDiagram, putDiagram, refitDiagrams, retypedDiagram, textFromShapes, type DiagramData,
+  cleanDiagram, DIAGRAM_LAYOUTS, diagramParts, heldLines, newDiagram, putDiagram, refitDiagrams, retypedDiagram, textFromShapes, type DiagramData,
 } from '../src/design/diagrams';
-import { axisMarks, parseTaskLine, placeOnAxis } from '../src/design/timescale';
+import { axisMarks, markedAxis, parseTaskLine, placeOnAxis } from '../src/design/timescale';
 
 const said = (s: Pick<Shape, 'text'>): string => s.text?.runs.map((r) => r.text).join('') ?? '';
 const day = (y: number, m: number, d: number): number => Date.UTC(y, m - 1, d) / 86400000;
@@ -129,6 +129,110 @@ describe('words going back into the text', () => {
   });
 });
 
+describe('words read back from a shape are compared with what it was drawn to show', () => {
+  /** The diagram as an earlier version saved it: no words kept as drawn, and these words in its shapes. */
+  const earlier = (layout: string, text: string, shapes: Record<string, string>): Doc => {
+    const p = put(newDiagram(layout, text));
+    const f = p.frame();
+    p.doc.edit('Old file', () => {
+      p.doc.updateShape(p.id, { diagram: { ...f.diagram!, drawn: undefined } });
+      const named = f.frame!.shapes.map((x) => p.doc.shapes.get(x)!).filter((s) => s.name);
+      Object.entries(shapes).forEach(([name, words], i) => p.doc.updateShape(named[i].id, { name, text: { runs: [{ text: words }] } }));
+    });
+    return p.doc;
+  };
+  const textOf = (doc: Doc): string => textFromShapes(doc, [...doc.shapes.values()].find((s) => s.diagram)!);
+  const cell = (p: ReturnType<typeof put>, name: string): Shape => p.frame().frame!.shapes.map((x) => p.doc.shapes.get(x)!).find((s) => s.name === name)!;
+  const into = (p: ReturnType<typeof put>, name: string, now: string): string => {
+    p.doc.beforeCommit = (b) => refitDiagrams(p.doc, b, POINTS);
+    p.doc.edit('Type', () => p.doc.updateShape(cell(p, name).id, { text: { runs: [{ text: now }] } }));
+    return p.frame().diagram!.text;
+  };
+
+  it('a shape name with a number past any text is read as none, at once', () => {
+    for (const name of ['Item 9007199254740993', 'Items 99999999999999999999', 'Items 1,9007199254740993', 'Items 9007199254740992-9007199254740993']) expect(heldLines({ name }), name).toBeNull();
+  });
+
+  it('a file from an earlier version keeps its text, whichever dates that version read', async () => {
+    const text = 'Coupling: Apr-May 2026\nScreen: Week 2-5\nRun: 3 – 7 Mar 2026\nTalk: Mar 14 – 20, 2026\nAldol, dr 20:1';
+    // (an earlier version showed whole the ranges it couldn't read, and took ":1" for a step)
+    const was = { 'Item 1': 'Coupling: Apr-May 2026', 'Item 2': 'Screen: Week 2-5', 'Item 3': 'Run', 'Item 4': 'Talk: Mar 14 – 20, 2026', 'Item 5': 'Aldol, dr 20' };
+    const doc = earlier('gantt', text, was);
+    expect(textOf(doc)).toBe(text);
+    expect((await throughPptx(doc)).diagram!.text).toBe(text);
+    // words typed there replace what was shown, and only that
+    expect(textOf(earlier('gantt', text, { ...was, 'Item 3': 'Second run', 'Item 4': 'Talk: Mar 15 – 20, 2026' }))).toBe(text.replace('Run', 'Second run').replace('Mar 14', 'Mar 15'));
+    const typed = earlier('gantt', text, was), first = [...typed.shapes.values()].find((s) => s.name === 'Item 1')!;
+    typed.beforeCommit = (b) => refitDiagrams(typed, b, POINTS);
+    typed.edit('Type', () => typed.updateShape(first.id, { text: { runs: [{ text: 'Amination: May 2026' }] } }));
+    expect([...typed.shapes.values()].find((s) => s.diagram)!.diagram!.text).toBe(text.replace('Coupling: Apr-May 2026', 'Amination: May 2026'));
+  });
+
+  it('an earlier version\'s list of undated lines, named by its first and last, takes typed words', () => {
+    const text = 'Order solvent\nSynthesis: Jan – Jun 2026\nBook NMR';
+    expect(textOf(earlier('dated-timeline', text, { 'Item 2': 'Synthesis', 'Items 1-3': 'Order solvent\nBook HPLC' }))).toBe(text.replace('NMR', 'HPLC'));
+    // a paragraph added there doesn't go into the dated line
+    expect(textOf(earlier('dated-timeline', text, { 'Item 2': 'Synthesis', 'Items 1-3': 'Order solvent\nand gloves\nBook NMR' }))).toBe(text);
+  });
+
+  it('a date typed into a shape is written once, whatever is typed next', async () => {
+    for (const layout of ['gantt', 'dated-timeline']) {
+      const p = put(newDiagram(layout, 'Defense: Jun 2026\nOrder solvent'));
+      expect(into(p, 'Item 2', 'Order solvent: Mar 2026')).toBe('Defense: Jun 2026\nOrder solvent: Mar 2026');
+      expect(into(p, 'Item 1', 'Exam')).toBe('Exam: Jun 2026\nOrder solvent: Mar 2026');
+      // over a name whose date is kept beside it, the new date takes the old one's place
+      expect(into(p, 'Item 1', 'Exam: Jul 2026')).toBe('Exam: Jul 2026\nOrder solvent: Mar 2026');
+      expect((await throughPptx(p.doc)).diagram!.text).toBe('Exam: Jul 2026\nOrder solvent: Mar 2026');
+    }
+  });
+
+  it('words shown whole can lose their ending', () => {
+    const p = put(newDiagram('gantt', 'Synthesis: Jan – Mar 2026\nScreen: Week 3'));
+    expect(into(p, 'Item 2', 'Screen')).toBe('Synthesis: Jan – Mar 2026\nScreen');
+  });
+
+  it('a lane renamed to another\'s name leaves every other lane alone, saved and reopened too', async () => {
+    const p = put(newDiagram('swimlane', 'Alice: weigh\nBob: run\nCarol: check'));
+    expect(into(p, 'Lane 1', 'Bob')).toBe('Bob: weigh\nBob: run\nCarol: check');
+    expect((await throughPptx(p.doc)).diagram!.text).toBe('Bob: weigh\nBob: run\nCarol: check');
+    expect(into(p, 'Item 2', 'stir')).toBe('Bob: weigh\nBob: stir\nCarol: check');
+    // each cell still stands for the lines it was drawn beside
+    expect(into(p, 'Lane 2', 'Dan')).toBe('Bob: weigh\nDan: stir\nCarol: check');
+    expect(into(p, 'Lane 3', 'Erin')).toBe('Bob: weigh\nDan: stir\nErin: check');
+    expect((await throughPptx(p.doc)).diagram!.text).toBe('Bob: weigh\nDan: stir\nErin: check');
+  });
+
+  it('a lane named in a step\'s words is not written twice and renames no other', () => {
+    const p = put(newDiagram('swimlane', 'Weigh\nNMR: Run\nMS: Check'));
+    expect(into(p, 'Item 1', 'NMR: weigh')).toBe('NMR: weigh\nNMR: Run\nMS: Check');
+    expect(into(p, 'Item 3', 'Look')).toBe('NMR: weigh\nNMR: Run\nMS: Look');
+    expect(into(p, 'Item 2', 'NMR: Shim')).toBe('NMR: weigh\nNMR: Shim\nMS: Look');
+  });
+
+  it('a lane name cut to its longest is not cut through a letter', () => {
+    const p = put(newDiagram('swimlane', 'A: x\nB: y'));
+    const name = into(p, 'Lane 1', `a${'\u{1F9EA}'.repeat(25)}`).split(':')[0];
+    expect(name).toBe(`a${'\u{1F9EA}'.repeat(19)}`);
+  });
+
+  it('the words kept as drawn, from a damaged file, are read only when sound', () => {
+    const d = newDiagram('blocks', 'A\nB');
+    const good = { lines: [1], said: 'A' };
+    expect(cleanDiagram({ ...d, drawn: { 'Item 1': good, 'Item 2': { lines: ['2'], said: 'B' }, 'Item 3': null, constructor: good, 'Items 1-2': { lines: [1, 2] } } })!.drawn).toEqual({ 'Item 1': good });
+    for (const drawn of [null, 3, 'x', [], { 'Item 1': 4 }]) expect(cleanDiagram({ ...d, drawn })!.drawn).toBeUndefined();
+  });
+});
+
+describe('a Gantt chart', () => {
+  it('shows a line whole when its date has no place on the axis', () => {
+    for (const line of ['dr 20:1', 'Scale-up: Batch 2-5', 'Beta: Week 5-2', 'Screen: Week 3']) {
+      const words = diagramParts(newDiagram('gantt', `Synthesis: Jan – Mar 2026\n${line}`)).shapes.map(said);
+      expect(words).toContain(line);
+      expect(words).toContain('Synthesis');
+    }
+  });
+});
+
 describe('a diagram\'s size', () => {
   it('stays the same however often it is drawn again, in every layout with 1 to 8 items', () => {
     for (const l of DIAGRAM_LAYOUTS) for (let n = 1; n <= 8; n++) for (const kids of [false, true]) {
@@ -186,6 +290,13 @@ describe('a diagram\'s size', () => {
     expect(c.frame().x2).toBeCloseTo(right, 3);
   });
 
+  it('dragged longer, it never asks for less room than before', () => {
+    const p = put(newDiagram('process', null));
+    p.doc.beforeCommit = (b) => refitDiagrams(p.doc, b, POINTS);
+    p.doc.edit('Resize', () => p.doc.updateShape(p.id, { y2: p.frame().y2 + 100 }));
+    expect(p.frame().diagram!.h).toBe(180);
+  });
+
   it('comes back from a .pptx with the box it fills', async () => {
     const p = put(newDiagram('process', null));
     const f = await throughPptx(p.doc);
@@ -228,6 +339,12 @@ describe('date ranges', () => {
     expect(marks(['Mar 2026', 'Jun 2026'])).toEqual(['Mar 2026', 'Apr', 'May', 'Jun']);
     expect(marks(['Q1 2026', 'Q3 2026'], 4)).toEqual(['Q1 2026', 'Q2', 'Q3']);
     expect(marks(['Week 3'])).toEqual(['Week 3']);
+    // a scale coarser than the first line starts at the mark before it
+    const drawn = (whens: string[], most: number) => { const { axis, marks: all } = markedAxis(placeOnAxis(whens).axis!, most); expect(all[0].at).toBe(axis.lo); return all.map((m) => m.text); };
+    expect(drawn(['14 Mar 2026', 'Jun 2026'], 9)).toEqual(['Mar 2026', 'Apr', 'May', 'Jun']);
+    expect(drawn(['Feb 2026', 'Dec 2027'], 9)[0]).toBe('Q1 2026');
+    expect(drawn(['Jun 2024', 'Dec 2030'], 9)[0]).toBe('2024');
+    expect(drawn(['Week 1', 'Week 30'], 9)).toEqual(['Week 1', 'Week 6', 'Week 11', 'Week 16', 'Week 21', 'Week 26']);
     // a single day keeps a day on each side of it
     expect(marks(['14 Mar 2026'])).toEqual(['13 Mar', '14 Mar', '15 Mar']);
   });

@@ -53,7 +53,7 @@ import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, 
 import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
-import { cleanDiagram, regroupedDiagram, textFromShapes, withTyped } from '../design/diagrams';
+import { cleanDiagram, regroupedDiagram, typedInto } from '../design/diagrams';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -2105,8 +2105,8 @@ class Reader {
     const box = { x1: o.x, y1: o.y, x2: o.x + t.sx * fromEmuOr(ext.getAttribute('cx')), y2: o.y + t.sy * fromEmuOr(ext.getAttribute('cy')) };
     const frame: Frame = { atoms: [], captions: [], arrows, shapes, padX: 0, padY: 0, fit: true };
     const made = doc.addShape({ kind: 'geo', geo: 'rect', ...box, filled: false, lineWidth: 0, color: '#000000', name: 'Diagram', frame, diagram: regroupedDiagram(diagram, { w: box.x2 - box.x1, h: box.y2 - box.y1 }) });
-    const text = textFromShapes(doc, made);
-    if (text !== diagram.text) doc.updateShape(made.id, { diagram: withTyped(made.diagram!, text) });
+    const now = typedInto(doc, made);
+    if (now !== made.diagram) doc.updateShape(made.id, { diagram: now });
   }
 
   /** Tables, charts, and objects from other programs (ChemDraw) in PowerPoint. */
