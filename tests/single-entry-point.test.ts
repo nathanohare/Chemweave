@@ -106,6 +106,16 @@ export const RULES: EntryRule[] = [
     known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/molfile.ts': 1 },
     why: 'which atom of a label a bond joins, and whether a line from a metal is a lone pair given to it, was read one way by the writer and another by the reader and the H count (#1133, #1168)',
   },
+  {
+    use: 'cxLeftOutNote',
+    home: 'src/chem/reaction-io.ts',
+    raw: 'cxSmilesLeftOut',
+    scope: ['src/'],
+    owners: ['src/chem/reaction-io.ts'],
+    // (Paste joins the names into its own note with the query features a molfile drops)
+    known: { 'src/main.ts': 1 },
+    why: 'what a pasted or typed CXSMILES loses in a drawing is said by every path that draws one: several paths (typing a SMILES, Insert ▸ Structure from Name, the Assistant) each needed its own copy of the note',
+  },
 ];
 
 /**

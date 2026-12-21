@@ -51,9 +51,9 @@ import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '.
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
-import { placeSpecies, stepMembers } from '../chem/species';
+import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
-import { molfileToSave, queryNotes, writeMolFile } from './chem-formats';
+import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
 import { pictureScale } from '../document/picture-scale';
 
 /** Our own clipboard format: the drawing as CDXML text. */
@@ -608,13 +608,21 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
   return lines.join('\n');
 }
 
-/** The structures' SMILES in a drawing, or null (no structures, generic labels, no engine yet); a reaction scheme's reaction SMILES. */
-async function structureSmiles(part: Doc): Promise<string | null> {
+/**
+ * The structures' SMILES in a drawing, or null (no structures, generic labels, no engine yet); a
+ * reaction scheme's reaction SMILES. With the typed ions: the whole drawing's rule (drawingSpecies),
+ * so a salt's typed counterion (Na⁺ beside an acetate) is in it; `picked`, a selection's text boxes
+ * that are ions or set to Chemical. Other text read as chemistry, a compound number "IV", a name
+ * "EtOH" or a note "THF", is a label of the structure and stays out of the SMILES text.
+ */
+export async function structureSmiles(part: Doc, picked = false): Promise<string | null> {
   if (!smilesMaker || !part.atoms.size) return null;
   try {
     const rxn = await reactionSmilesOf(part).catch(() => null);
     if (rxn) return rxn;
-    const ex = smilesMolfile(part, part.atoms.keys());
+    const m = plainMeasure(part);
+    const species = picked ? placeSpecies(part, [...part.captions.values()].filter((c) => c.chem === true || !!captionSpecies(part, c, m)?.charge), m) : drawingSpecies(part, m);
+    const ex = smilesMolfile(part, part.atoms.keys(), species);
     return ex.generic.length || ex.repeatLeft ? null : (await smilesMaker(ex.molblock))?.trim() || null;
   } catch {
     return null;
@@ -784,7 +792,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // the structures as text too, after the pictures, so Word and PowerPoint still paste the picture:
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
-    const smiles = table ? null : await structureSmiles(part);
+    const smiles = table ? null : await structureSmiles(part, !!sel);
     const mdlct = table ? null : mdlctOf(part, !!sel);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
@@ -843,7 +851,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     }
     // the structures' SMILES as text (as ChemDraw's copy has), worked out while the clipboard waits
     if (!table && smilesMaker && part.atoms.size) {
-      formats['text/plain'] = structureSmiles(part).then((sm) => { lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
+      formats['text/plain'] = structureSmiles(part, !!sel).then((sm) => { lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
     }
     try {
       await navigator.clipboard.write([new ClipboardItem(formats)]);
