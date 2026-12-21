@@ -135,6 +135,7 @@ function relaxAt(m: Molecule, t: [number, number, number, number], moving: numbe
 export function scanTorsion(molblock: string, xyz: number[], t: [number, number, number, number], opts: ScanOptions): ScanResult | null {
   const start = moleculeAt(molblock, xyz);
   if (!start) return null;
+  noMmffCheck(start);
   const mol = describe(start);
   const moving = sideOf(mol, t[2], t[1]);
   if (!moving) return null;
@@ -157,6 +158,20 @@ export function scanTorsion(molblock: string, xyz: number[], t: [number, number,
   }
   const e0 = Math.min(...best.map((p) => p.raw));
   return { points: best.map((p) => ({ phi: p.phi, energy: p.raw - e0, xyz: p.xyz })), relaxed, method: 'MMFF94s+' };
+}
+
+/**
+ * Throws a readable reason when MMFF94s+ has no parameters for one of the molecule's atoms (boron
+ * and most metals: OpenChemLib then can't assign an atom type), in place of the force field's own
+ * message, so the scan says why it can't be made rather than giving its shapes another method's name.
+ */
+export function noMmffCheck(m: Molecule): void {
+  try {
+    new ForceFieldMMFF94(m, ForceFieldMMFF94.MMFF94SPLUS);
+  } catch (e) {
+    const atom = /\(([A-Z][a-z]?)\)/.exec(String((e as Error)?.message ?? e))?.[1];
+    throw new Error(`MMFF94s+ has no parameters for ${atom ? `its ${atom} atom` : 'one of its atoms'}, so this bond can't be scanned.`);
+  }
 }
 
 /**

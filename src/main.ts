@@ -126,7 +126,7 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -272,7 +272,7 @@ import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
-import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, freeBatchName, readBatchFile, releaseBatchName, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
+import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
@@ -3181,7 +3181,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
             const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, () => ended, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
             const e0 = Math.min(...es);
             points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
-            method = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
+            method = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''} at MMFF94s+ ${r.relaxed ? 'relaxed' : 'rigid'} scan shapes`;
           }
           const profile = fitProfile(points);
           const view = newmanView(m, xyz0, f, b, { drawn });
@@ -10599,7 +10599,7 @@ async function batchConvert(): Promise<void> {
       const bytes = typeof data === 'string' ? enc.encode(data) : data;
       if (folder) {
         // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
-        try { const name = await freeBatchName(it.name, format, used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE); } finally { releaseBatchName(folder, name); } }
+        try { await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { createNew: true }), fileThereAlready); }
         catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
       } else out.push({ stem: it.name, bytes });
       done++;
@@ -10610,7 +10610,7 @@ async function batchConvert(): Promise<void> {
   try {
     if (format === 'smi') {
       const text = lines.join('\n') + '\n';
-      if (folder) { smiName = await freeBatchName('converted', 'smi', used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(smiName) }, smiName, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }); } finally { releaseBatchName(folder, smiName); } }
+      if (folder) smiName = await writeNewBatchFile('converted', 'smi', used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { createNew: true }), fileThereAlready);
       else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
     } else if (!folder) {
       const zip: Record<string, Uint8Array> = {};

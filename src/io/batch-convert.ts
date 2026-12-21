@@ -128,6 +128,29 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
   throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
 }
 
+/**
+ * Write one converted file into `folder` under a free name (freeBatchName's), only as a new file
+ * (`write` saves with createNew): when the file system says one of that name is there already,
+ * which the name hold can't know when the folder is reached by two paths (a mapped drive and its
+ * network path, a symbolic link) or another window writes into it, the next name is tried.
+ * Returns the name written.
+ */
+export async function writeNewBatchFile(stem: string, ext: string, used: Set<string>, taken: (name: string) => Promise<boolean>, folder: string, write: (name: string) => Promise<void>, thereAlready: (e: unknown) => boolean): Promise<string> {
+  // bounded: 10000 names, as freeBatchName tries
+  for (let tries = 0; tries < 10000; tries++) {
+    const name = await freeBatchName(stem, ext, used, taken, folder);
+    try {
+      await write(name);
+      return name;
+    } catch (e) {
+      if (!thereAlready(e)) throw e;
+    } finally {
+      releaseBatchName(folder, name);
+    }
+  }
+  throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
+}
+
 /** Names freeBatchName has handed out whose files aren't written yet, by folder. */
 const claimed = new Set<string>();
 // (the folder as two spellings of it share it: C:\\Out and c:/out/ are one folder)

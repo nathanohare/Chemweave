@@ -58,10 +58,14 @@ fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String>
 /// Save a file the user chose. The text goes to a temporary file next to it first, so a
 /// failed save (full disk, lost network drive) never leaves a half-written drawing.
 #[tauri::command(async)]
-fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Result<(), String> {
+fn write_text_file(app: tauri::AppHandle, path: String, contents: String, create_new: Option<bool>) -> Result<(), String> {
     ai::guard_key_file(&app, &path)?;
     folders::not_through_project_link(std::path::Path::new(&path))?;
-    write_bytes(&path, contents.as_bytes())
+    if create_new == Some(true) {
+        write_bytes_new(&path, contents.as_bytes())
+    } else {
+        write_bytes(&path, contents.as_bytes())
+    }
 }
 
 /// Whether a file is there already (File > Save Workspace, so it doesn't write over one).
@@ -272,7 +276,11 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
     let path = percent_decode(raw)?;
     ai::guard_key_file(&app, &path)?;
     folders::not_through_project_link(std::path::Path::new(&path))?;
-    write_bytes(&path, bytes)
+    if request.headers().get("create-new").is_some_and(|v| v.as_bytes() == b"1") {
+        write_bytes_new(&path, bytes)
+    } else {
+        write_bytes(&path, bytes)
+    }
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -297,6 +305,33 @@ fn percent_decode(s: &str) -> Result<String, String> {
 /// one path must not write the same file).
 fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
     write_bytes_checked(path, bytes, cfg!(windows))
+}
+
+/// What a create-new save's error starts with when a file of that name is there already
+/// (src/io/files.ts FILE_THERE_ALREADY reads it, and the page picks another name).
+const FILE_THERE_ALREADY: &str = "A file of that name is there already: ";
+
+/// As write_bytes, but only as a new file: the name is taken first with a create-new open (the
+/// file system's own test, so a folder reached by two paths, a mapped drive and its network path
+/// or a symbolic link, or another window saving into it at the same moment, can't both have it),
+/// then written as write_bytes writes, over that empty file. Batch Convert's files into a folder.
+fn write_bytes_new(path: &str, bytes: &[u8]) -> Result<(), String> {
+    write_bytes_new_checked(path, bytes, cfg!(windows))
+}
+
+fn write_bytes_new_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
+    if refuse_devices && windows_device_path(path) {
+        return Err(format!("Could not save {path}: it is not an ordinary file (it may be a pipe or a device)."));
+    }
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(format!("{FILE_THERE_ALREADY}{path}")),
+        Err(e) => return Err(format!("Could not save {path}: {e}")),
+    }
+    write_bytes_checked(path, bytes, refuse_devices).inspect_err(|_| {
+        // (the empty file that held the name goes again, so a failed save leaves nothing behind)
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
@@ -748,6 +783,32 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.len(), 100_000);
         assert!(text.chars().all(|c| c == text.chars().next().unwrap()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_create_new_save_never_writes_over_a_file() {
+        let dir = std::env::temp_dir().join(format!("ci-save-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("aspirin.cdxml").to_string_lossy().into_owned();
+        super::write_bytes_new(&path, b"first").unwrap();
+        let e = super::write_bytes_new(&path, b"second").unwrap_err();
+        assert!(e.starts_with(super::FILE_THERE_ALREADY), "{e}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+        // (the same folder by a second path: a symbolic link to it, as a mapped drive and its network path are)
+        #[cfg(unix)]
+        {
+            let link = std::env::temp_dir().join(format!("ci-save-new-link-{}", std::process::id()));
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&dir, &link).unwrap();
+            let e = super::write_bytes_new(&link.join("aspirin.cdxml").to_string_lossy(), b"third").unwrap_err();
+            assert!(e.starts_with(super::FILE_THERE_ALREADY), "{e}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+            std::fs::remove_file(&link).unwrap();
+        }
+        // only the file written, no temporary file or name-holder left
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
