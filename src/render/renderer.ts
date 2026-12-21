@@ -2996,14 +2996,18 @@ export class Renderer {
           // pictures and copies: bands of colour, which every format can hold
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
           const bands: { poly: Vec[]; color: string; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0) : gradientBands(outline(), angle, from, to);
-          for (const b of bands) {
-            const p = this.makePath();
-            for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
-              p.moveTo(part[0].x, part[0].y);
-              for (const v of part.slice(1)) p.lineTo(v.x, v.y);
-              p.closePath();
+          // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
+          for (let i = 0; i < bands.length;) {
+            const p = this.makePath(), color = bands[i].color;
+            for (; i < bands.length && bands[i].color === color; i++) {
+              const b = bands[i];
+              for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
+                p.moveTo(part[0].x, part[0].y);
+                for (const v of part.slice(1)) p.lineTo(v.x, v.y);
+                p.closePath();
+              }
             }
-            ctx.fillStyle = alpha(b.color);
+            ctx.fillStyle = alpha(color);
             ctx.fill(p);
           }
         }
@@ -3083,7 +3087,8 @@ export class Renderer {
   /**
    * `owner` keeps the areas worked out (a dozen polygon clippings) for the next tile and paint:
    * kept by the look, and by the outline when it is given as points (a ring's follows its atoms);
-   * an outline given as a function is the owner's own, which is replaced when it changes.
+   * an outline given as a function is the owner's own (one shape's, with its holes), which is
+   * replaced when it changes.
    */
   private paintShadow(ctx: CanvasRenderingContext2D, polys: Vec[][] | (() => Vec[][]), look: ReturnType<typeof shadowLook>, cut: boolean, owner?: object): void {
     let paints: FxPaint[];
@@ -3091,7 +3096,7 @@ export class Renderer {
     const kept = owner ? shadowAreas.get(owner) : undefined;
     if (kept && kept.sig === sig) paints = kept.paints;
     else {
-      paints = shapeShadow(typeof polys === 'function' ? polys() : polys, look, cut);
+      paints = typeof polys === 'function' ? shapeShadow(polys(), look, cut) : shapeShadow(polys, look, cut, true);
       if (owner) shadowAreas.set(owner, { sig, paints });
     }
     ctx.save();

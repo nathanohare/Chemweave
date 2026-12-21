@@ -7,10 +7,10 @@ import polygonClipping from 'polygon-clipping';
 import type { Vec } from '../geom';
 import type { BevelKind, Shape } from '../model';
 import { clipHalf } from './fills';
-import { minus, moveMP, polysMP, regionOf, rgba, type FxPaint, type MP } from './highlight-fx';
+import { minus, moveMP, outlineArea, regionOf, rgba, type FxPaint, type MP } from './highlight-fx';
 
-/** Eight ways round, for growing and shrinking an outline. */
-const AROUND: Vec[] = Array.from({ length: 8 }, (_, i) => ({ x: Math.cos((i * Math.PI) / 4), y: Math.sin((i * Math.PI) / 4) }));
+/** Eight ways round, for growing and shrinking an outline, from `turn` (radians). */
+const around = (turn: number): Vec[] => Array.from({ length: 8 }, (_, i) => ({ x: Math.cos((i * Math.PI) / 4 + turn), y: Math.sin((i * Math.PI) / 4 + turn) }));
 
 /**
  * The area grown by `g` all round (or taken in, for `g` less than 0): the area moved eight ways
@@ -18,12 +18,14 @@ const AROUND: Vec[] = Array.from({ length: 8 }, (_, i) => ({ x: Math.cos((i * Ma
  */
 export function offsetArea(area: MP, g: number): MP {
   if (!area.length || Math.abs(g) < 1e-6) return area;
-  const moved = AROUND.map((d) => moveMP(area, { x: d.x * Math.abs(g), y: d.y * Math.abs(g) }));
-  try {
-    return g > 0 ? polygonClipping.union(area, ...moved) : polygonClipping.intersection(area, ...moved);
-  } catch {
-    return area;
+  // (now and then the clipping can't put a round outline's pieces together: the same a little further round works)
+  for (const turn of [0, 0.1, 0.23]) {
+    const moved = around(turn).map((d) => moveMP(area, { x: d.x * Math.abs(g), y: d.y * Math.abs(g) }));
+    try {
+      return g > 0 ? polygonClipping.union(area, ...moved) : polygonClipping.intersection(area, ...moved);
+    } catch { /* tried again */ }
   }
+  return area;
 }
 
 /** How a bevel of each kind lights up: the light and dark edges' strength, and how gently they fade inward (steps). */
@@ -60,7 +62,7 @@ export interface ShapeFxPaints { under: FxPaint[]; fill: FxPaint[] | null; over:
  */
 export function shapeFx(s: Shape, polys: Vec[][], colour: string): ShapeFxPaints {
   const out: ShapeFxPaints = { under: [], fill: null, over: [] };
-  const area = polysMP(polys);
+  const area = outlineArea(polys);
   if (!area.length) return out;
   const solid = 1 - Math.max(0, Math.min(1, s.transparency ?? 0));
 
@@ -70,7 +72,7 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string): ShapeFxPaints
     for (const p of polys) for (const v of p) { y1 = Math.min(y1, v.y); y2 = Math.max(y2, v.y); }
     const h = y2 - y1, base = y2 + (r.dist ?? 0);
     // the shape upside down below its bottom edge, fading out over `size` of its height
-    const flipped = polysMP(polys.map((p) => p.map((v) => ({ x: v.x, y: base + (y2 - v.y) })).reverse()));
+    const flipped = outlineArea(polys.map((p) => p.map((v) => ({ x: v.x, y: base + (y2 - v.y) })).reverse()));
     const n = 16, reach = h * Math.min(1, r.size);
     for (let i = 0; i < n; i++) {
       const a = base + (reach * i) / n, b = base + (reach * (i + 1)) / n + (i < n - 1 ? reach * 0.002 : 0);

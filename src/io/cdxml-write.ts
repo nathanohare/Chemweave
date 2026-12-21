@@ -2532,7 +2532,7 @@ class CdxmlWriter {
       // ChemDraw has no see-through colours: the shadow is the grey it looks on white
       const look = shadowLook(s, ringShadowSize(s, this.doc.style.bondLength));
       const polys = group ? group.map((r) => r.ring!.map((id) => this.doc.atoms.get(id)).filter((a): a is NonNullable<typeof a> => !!a)) : [ringPts];
-      for (const p of shapeShadow(polys, look, true)) {
+      for (const p of shapeShadow(polys, look, true, true)) {
         const { a } = parseColor(p.colour);
         for (const r of p.region) curves([...r.map((v, i): GeoStep => [i ? 'L' : 'M', v.x - b.x1, v.y - b.y1]), ['Z']], 'fill', mix('#ffffff', look.colour, a));
       }
