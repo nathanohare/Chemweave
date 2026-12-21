@@ -18564,7 +18564,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   // (a structure deleted while it was weighed or named gets no descriptors: they would be tied to nothing)
   const kept = frags.map((f) => new Set([...f].filter((id) => doc.atoms.has(id))));
   const gone = kept.filter((f) => !f.size).length;
-  if (gone === frags.length) { flash(`The structure${gone === 1 ? ' was' : 's were'} deleted while the masses were being worked out, so nothing was attached.`, 6000); return; }
+  if (gone === frags.length) { flash(`The structure${gone === 1 ? ' was' : 's were'} deleted while the masses were being calculated, so nothing was attached.`, 6000); return; }
   let undefinedOnly = false;
   doc.edit('Attach Descriptors', () => {
     kept.forEach((f, i) => {
