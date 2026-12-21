@@ -25,6 +25,7 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
+import { squareUp } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1237,18 +1238,37 @@ export class SiProject {
     await this.writeJson(join(s.folder, 'tables', `${String(table.id)}.json`), table);
   }
 
-  /** Save a mounted table editor's changes, taking the caption from disk unless it was edited. */
-  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string): Promise<void> {
+  /**
+   * Save a mounted table editor's changes, taking the caption from disk unless it was edited. With
+   * `base` (the table as the editor last read or saved it), what the editor left as it was is
+   * taken from disk too, so a change made elsewhere meanwhile (a column width dragged in the Live
+   * Preview) is kept, and put in `table` for the editor's next save. Gives what was saved.
+   */
+  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json): Promise<Json> {
     return this.exclusive(async () => {
       this.checkWritable();
       const current = await this.readTable(s, id);
       if (!current) throw new SiProjectError('This table is no longer in the project.');
       const next = { ...table };
       copyFloats(table, next);
+      if (base) {
+        const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+        // (squared up as the editor squares what it reads, so a file with short rows doesn't take back the editor's filled-in cells)
+        const disk = cloneJson(current);
+        squareUp(disk);
+        for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {
+          if (k === CAPTION_KEY || k === 'id' || !same(table[k], base[k]) || same(table[k], disk[k])) continue;
+          if (Object.hasOwn(disk, k)) next[k] = table[k] = cloneJson(disk[k] as Json);
+          else { delete next[k]; delete table[k]; }
+        }
+      }
       if (caption !== undefined) next[CAPTION_KEY] = caption;
       else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];
       else delete next[CAPTION_KEY];
+      // (a copy as written: the editor's cells can change while the file is written)
+      const written = cloneJson(next);
       await this.writeJson(join(s.folder, 'tables', `${id}.json`), next);
+      return written;
     });
   }
 
@@ -1548,8 +1568,9 @@ export class SiProject {
     this.checkThere(s, s.name);
     const text = await this.readSectionText(s);
     const lines = text.split('\n');
-    const mark = `!${kind}{${id}}`;
-    const at = lines.findIndex((l) => l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark));
+    // (its placements as the text is read and printed: "!align{center}  !table{…}", with two spaces, is no placement)
+    const placed = (l: string): boolean => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; };
+    const at = lines.findIndex(placed);
     const line = at >= 0 ? lines[at] : '';
     const align = /^!align\{([^}]*)\}/.exec(line)?.[1] ?? '';
     const figs = isObj(s.data.figures) ? s.data.figures : {};
@@ -1582,7 +1603,8 @@ export class SiProject {
           : edit && file === edit.original && !isPlain(edit) ? { edited: { rotate: edit.rotate, flip: edit.flip, crop: edit.crop } } : {}),
       });
     }
-    if (at >= 0) { lines.splice(at, 1); await this.writeSectionText(s, lines.join('\n')); }
+    // (every placement of it: one left behind would name a figure or table that is gone)
+    if (at >= 0) await this.writeSectionText(s, lines.filter((l) => !placed(l)).join('\n'));
     if (kind === 'figure' && Object.hasOwn(figs, id)) {
       const next = cloneJson(figs);
       delete next[id];

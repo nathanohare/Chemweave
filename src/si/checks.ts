@@ -405,7 +405,7 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
 // ---------------------------------------------------------------- the checks
 
 const NMR_RATIOS: Record<string, number> = { '13C': 0.2515, '19F': 0.9408, '31P': 0.4048, '11B': 0.3209, '15N': 0.1014, '29Si': 0.1987, '2H': 0.1535 };
-const MASS_TO_MG: Record<string, number> = { mg: 1, g: 1000, 'µg': 0.001, ug: 0.001 };
+const MASS_TO_MG: Record<string, number> = { mg: 1, g: 1000, kg: 1e6, 'µg': 0.001, ug: 0.001 };
 const AMOUNT_TO_MMOL: Record<string, number> = { mmol: 1, mol: 1000, 'µmol': 0.001, umol: 0.001 };
 
 const reportText = (r: Json): string => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
@@ -690,8 +690,10 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const y = obj(values.yield), s = keys.has('scale') ? obj(values.scale) : {};
     const pct = parseNumber(y.percent), mass = parseNumber(y.mass), scale = parseNumber(s.value);
     const massUnit = partText(y.mass_unit) || 'mg', scaleUnit = partText(s.unit) || 'mmol';
-    if (pct !== null && mass && scale) {
-      const expected = ((mass * (MASS_TO_MG[massUnit] ?? 1)) / (scale * (AMOUNT_TO_MMOL[scaleUnit] ?? 1) * info.mw)) * 100;
+    // (a unit it doesn't know is not checked, rather than taken as mg or mmol)
+    const toMg = Object.hasOwn(MASS_TO_MG, massUnit) ? MASS_TO_MG[massUnit] : null, toMmol = Object.hasOwn(AMOUNT_TO_MMOL, scaleUnit) ? AMOUNT_TO_MMOL[scaleUnit] : null;
+    if (pct !== null && mass && scale && toMg !== null && toMmol !== null) {
+      const expected = ((mass * toMg) / (scale * toMmol * info.mw)) * 100;
       if (Math.abs(expected - pct) > 1) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${expected.toFixed(1)}%, not ${pyG(pct)}%. (If the yield is based on a different reagent or stoichiometry, dismiss this warning.)`, 'yield', later(y, s, smiles)));
     }
   }
