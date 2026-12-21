@@ -26,13 +26,20 @@ vi.mock('../src/render/picture', async (orig) => ({
 
 import { Doc } from '../src/model';
 import { stereoTags } from '../src/chem/stereo';
-import { STEREO_LEFT_OUT, askStereo, setStereoEngine } from '../src/chem/off-screen-stereo';
 import { LiveStereo, type StereoRunner } from '../src/chem/live-stereo';
 import { copyDrawing, copyDrawingTold, setSmilesMaker, unpackFormats } from '../src/io/clipboard';
 
+// (found rather than imported, so on code without it the tests fail on what they check)
+type Engine = typeof import('../src/chem/off-screen-stereo');
+const found = import.meta.glob('../src/chem/off-screen-stereo.ts');
+let engine: Engine | null = null;
+const setStereoEngine = (r: StereoRunner | null) => engine?.setStereoEngine(r);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
-beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); setSmilesMaker(async () => 'x'); }, 30000);
+beforeAll(async () => {
+  engine = ((await Object.values(found)[0]?.()) as Engine | undefined) ?? null;
+  RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); setSmilesMaker(async () => 'x');
+}, 30000);
 afterEach(() => { setStereoEngine(null); writes.length = 0; });
 const run: StereoRunner = async (jobs) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip, undefined, j.generic));
 
@@ -46,7 +53,7 @@ function alanine(): { doc: Doc; live: LiveStereo; flip: () => void } {
     doc.addBond(c.id, me.id); wedge = doc.addBond(c.id, n.id, 1, 'wedge').id; doc.addBond(c.id, acid.id);
     doc.addBond(acid.id, o.id, 2); doc.addBond(acid.id, oh.id);
   });
-  const live = new LiveStereo(doc, askStereo ?? run);
+  const live = new LiveStereo(doc, engine?.askStereo ?? run);
   doc.stereo = live;
   return { doc, live, flip: () => doc.edit('flip', () => doc.updateBond(wedge, { display: 'hashWedge' })) };
 }
@@ -89,7 +96,7 @@ describe('a copy of the drawing in the window', () => {
 
   it('says when labels had to be left out', async () => {
     setStereoEngine(async () => { throw new Error('stopped'); });
-    expect((await copyDrawing(alanine().doc, null)).toLowerCase()).toContain(STEREO_LEFT_OUT.slice(0, -1).toLowerCase());
+    expect((await copyDrawing(alanine().doc, null)).toLowerCase()).toContain(engine!.STEREO_LEFT_OUT.slice(0, -1).toLowerCase());
     expect(writes).toHaveLength(1);
   });
 });
