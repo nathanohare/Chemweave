@@ -556,7 +556,8 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
 
 /**
  * Whether the drawn atom template atom `i` lands on (`at`: each one's drawn atom) has no room for a double
- * bond of the template's, with the template's bonds to it counted as single.
+ * bond of the template's (or for all of them, when it has two outside a ring, as a sulfone's S), with the
+ * template's other bonds to it counted as single.
  */
 export function noRoomForDouble(doc: Doc, t: Template, at: readonly (number | string)[], i: number, skip?: ReadonlySet<number>): boolean {
   const id = at[i];
@@ -565,8 +566,14 @@ export function noRoomForDouble(doc: Doc, t: Template, at: readonly (number | st
   let used = radicalElectrons(a);
   for (const bid of doc.adj.get(a.id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
   const drawn = (p: number | string, q: number | string) => typeof p === 'number' && typeof q === 'number' && !!doc.bondBetween(p, q);
-  for (const [p, q] of t.bonds) if ((p === i || q === i) && !skip?.has(p) && !skip?.has(q) && at[p] !== at[q] && !drawn(at[p], at[q])) used++;
-  return !takesBonds(a, Math.ceil(used - 1e-6) + 1);
+  const doubles: number[] = [];
+  t.bonds.forEach(([p, q, o], k) => {
+    if ((p !== i && q !== i) || skip?.has(p) || skip?.has(q) || at[p] === at[q] || drawn(at[p], at[q])) return;
+    used++;
+    if (o === 2) doubles.push(k);
+  });
+  const ring = doubles.length > 1 ? ringBonds(t) : [];
+  return !takesBonds(a, Math.ceil(used - 1e-6) + Math.max(1, doubles.filter((k) => !ring[k]).length));
 }
 
 /** Whether each of the template's bonds is in a ring. */

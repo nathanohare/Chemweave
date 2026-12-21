@@ -24,7 +24,10 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   if (!xs.length) return { labels: [], counts: [], width: 0 };
   const min = xs.reduce((a, b) => (b < a ? b : a), Infinity), max = xs.reduce((a, b) => (b > a ? b : a), -Infinity);
   const under = bins.underflow !== undefined && bins.underflow > min ? bins.underflow : undefined;
-  const over = bins.overflow !== undefined && bins.overflow < max ? bins.overflow : undefined;
+  // (an overflow value below the underflow one, or the same but for rounding, leaves nothing between them: every
+  // number not in the underflow bin is then past the underflow value)
+  const past = bins.overflow !== undefined && under !== undefined && bins.overflow - under <= 1e-9 * Math.max(Math.abs(under), Math.abs(bins.overflow)) ? under : bins.overflow;
+  const over = past !== undefined && past < max ? past : undefined;
   const lo = under ?? min, hi = over ?? max;
   let width = bins.width && bins.width > 0 ? bins.width : 0;
   if (!width && bins.count && bins.count > 0) width = (hi - lo) / Math.round(bins.count);

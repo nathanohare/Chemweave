@@ -22,7 +22,7 @@ Each save reads what is in the file first and merges it in, so two computers (or
 
 **Chemistry ▸ Compound Library ▸ Compound Library…** opens the list of your compounds: a picture of each, its number, name, formula, mass and the files it appears in.
 
-- **Add Selected** adds the structures selected in the drawing (or right-click a structure ▸ **Add to Compound Library**). The number under a structure comes with it. **Add by Name or SMILES…** adds one by name or SMILES. **Add Numbered from File** adds every numbered structure in the file showing. **Import SD File…** and **Export SD File…** move compounds to and from other programs.
+- **Add Selected** adds the structures selected in the drawing (or right-click a structure ▸ **Add to Compound Library**). The number under a structure comes with it. **Add by Name or SMILES…** adds one by its name, a SMILES string, a CAS RN or a pasted molfile. **Add Numbered from File** adds every numbered structure in the file showing. **Import SD File…** and **Export SD File…** move compounds to and from other programs.
 - A compound already in the library is not added twice; its number or name is filled in if it had none.
 - **Edit…** (or double-click a compound) changes its number, name, other names, CAS number, tags and notes, and lists the files it is in with an **Open** button for each.
 - **Contains Drawn Structure** shows only the compounds containing the structure selected in the drawing; **Show All** shows them all again. The tag list filters by tag.

@@ -161,8 +161,8 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
   }
   // the template's bonds, double bonds moved as placeTemplate moves them next to drawn ones
   const hasDouble = (id: number) => (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
-  const satisfied = (i: number) => land[i] !== null && hasDouble(land[i]!);
-  const orders = placedOrders(t, satisfied, (i) => satisfied(i) && noRoomForDouble(doc, t, ids, i));
+  const full = (i: number) => land[i] !== null && noRoomForDouble(doc, t, ids, i);
+  const orders = placedOrders(t, (i) => land[i] !== null && (hasDouble(land[i]!) || full(i)), full);
   let added = land.some((id) => id === null);
   t.bonds.forEach(([i, j], k) => {
     const a = ids[i], b = ids[j], o = orders[k];

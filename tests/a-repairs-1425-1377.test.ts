@@ -47,6 +47,31 @@ describe('electron count of a metal label with a typed charge', () => {
   });
 });
 
+describe('electron count of a metal label whose typed charge is not clear', () => {
+  const count = (label: string, charge = 0) => {
+    const d = new Doc();
+    const id = d.edit('Draw', () => d.addAtom(0, 0, 6, { label, charge }).id);
+    return countElectrons(d, id)[0];
+  };
+
+  // The digit before the sign may be the charge or a count: tetrachloroplatinate is [PtCl4]2−, Pt(II), not
+  // Pt with a charge of −1, and tetraamminecopper is [Cu(NH3)4]2+ (Greenwood & Earnshaw, ch. 27 and 28).
+  it.each(['PdCl42−', '[PtCl4]2−', 'Fe(CO)42−', '(PPh3)2Pd2+', 'Pd(PPh3)22+', 'Cu(bpy)22+', '[Cu(NH3)4]2+', '[Fe(CN)6]4-'])('leaves out the charge of %s and says so', (label) => {
+    const c = count(label);
+    expect(c).toMatchObject({ charge: 0, ligands: [] });
+    expect(c.notes.join(' ')).toContain('or its charge');
+    // (a charge set on the atom is counted as set)
+    expect(count(label, 2).charge).toBe(2);
+  });
+
+  it('still counts a sign on its own where the ligands are not read, and one with a space after it', () => {
+    // (no source needed: one sign is one charge)
+    expect(count('[Pd]+').charge).toBe(1);
+    // Au(I) as above
+    expect(count('AuCl2− ')).toMatchObject({ charge: -1, oxidation: 1, x: 2, notes: [] });
+  });
+});
+
 describe('a template double bond outside a ring', () => {
   const end = (id: string, el: string, order: number): Template => ({ id, name: id, group: 'own', attach: 0, atoms: [[0, 0, 'C'], [1, 0, el]], bonds: [[0, 1, order]] });
   const carbonyl = end('carbonyl', 'O', 2);
@@ -62,7 +87,7 @@ describe('a template double bond outside a ring', () => {
     const choice = { pl: freePlacement({ x: 0, y: 0 }, 20), existing: new Map([[0, c]]), noMerge: true };
     const signature = moleculeSignature(d, t, choice);
     d.edit('Place', () => { ids = placeTemplate(d, t, choice.pl, choice); });
-    return { order: d.bondBetween(ids[0], ids[1])?.order, signature };
+    return { order: d.bondBetween(ids[0], ids[1])?.order, sum: d.valenceSum(ids[0]), signature };
   };
 
   it('stays double beside a drawn double bond that leaves room for it', () => {
@@ -80,6 +105,19 @@ describe('a template double bond outside a ring', () => {
     // (no source needed: carbon has four bonds, and C=O beside three single bonds would make five)
     expect(placedOn(carbonyl, [1, 1, 1]).order).toBe(1);
     expect(placedOn(carbonyl, [2, 1]).order).toBe(1);
+  });
+
+  it('has the same order in the Tab choices as when it is placed, on a full atom with no double bond', () => {
+    // (no source needed: placed single, as above, so the same choice as a C-O single bond)
+    expect(placedOn(carbonyl, [1, 1, 1]).signature).toBe(placedOn(end('oxy', 'O', 1), [1, 1, 1]).signature);
+  });
+
+  it('is single when the atom has room for one of two double bonds and not for both', () => {
+    const dioxide: Template = { id: 'dioxide', name: 'dioxide', group: 'own', attach: 0, atoms: [[0, 0, 'S'], [1, 0, 'O'], [-0.5, 0.87, 'O']], bonds: [[0, 1, 2], [0, 2, 2]] };
+    // (no source needed: the highest normal valences are 5 for P, 6 for S and 4 for C)
+    for (const [orders, z, max] of [[[2], 15, 5], [[2, 1], 16, 6], [[1], 6, 4]] as const) expect(placedOn(dioxide, [...orders], z).sum, `on element ${z}`).toBeLessThanOrEqual(max);
+    // A sulfone's two S=O on a sulfide's S stay double: dimethyl sulfone, CS(C)(=O)=O, ChEMBL CHEMBL25028.
+    expect(placedOn(dioxide, [1, 1], 16)).toMatchObject({ order: 2, sum: 6 });
   });
 
   it('is not taken into the ring when the ring double bonds move', () => {
@@ -150,6 +188,68 @@ describe('sorting a selection wider than the filtered columns', () => {
     expect(shown()).toEqual(ROWS);
   }, SLOW);
 
+  it.each([
+    ['the right side', { c1: 0, c2: 1 }, { r1: 0, c1: 1, r2: 3, c2: 2 }, { r: 1, c: 1 }],
+    ['the left side', { c1: 1, c2: 2 }, { r1: 0, c1: 0, r2: 3, c2: 1 }, { r: 1, c: 1 }],
+    ['some rows only', { c1: 0, c2: 1 }, { r1: 1, c1: 1, r2: 2, c2: 2 }, { r: 1, c: 1 }],
+  ] as const)('keeps each record whole when the selection covers part of the filter: %s', async (_, cols, sel, at) => {
+    const { wb, mode, priv, shown } = sheet((s) => s.setFilter({ range: { r1: 0, ...cols, r2: 3 }, conditions: {} }));
+    mode.view.select(sel, at);
+    await priv.sort(true);
+    expect(shown()).toEqual([ROWS[0], ROWS[3], ROWS[2], ROWS[1]]);
+    wb.undo();
+    expect(shown()).toEqual(ROWS);
+  }, SLOW);
+
+  it.each(['a selection', 'one cell beside the filter'])('leaves a title over the headers and the headers in place, from %s', async (how) => {
+    stubBrowser();
+    const { wb, mode, priv } = rig(), s = wb.sheet;
+    const rows = [['Title', '', ''], ['a', 'b', 'c'], ...ROWS.slice(1)];
+    wb.edit('Data', () => {
+      rows.forEach((row, i) => row.forEach((v, c) => { if (v) s.setInput(i, c, v); }));
+      s.setFilter({ range: { r1: 1, c1: 0, r2: 4, c2: 1 }, conditions: {} });
+    });
+    if (how === 'a selection') mode.view.select({ r1: 0, c1: 0, r2: 4, c2: 2 }, { r: 4, c: 2 }); else mode.view.select({ r1: 4, c1: 2, r2: 4, c2: 2 });
+    await priv.sort(false);
+    expect(rows.map((row, i) => row.map((_, c) => s.cell(i, c)?.input ?? ''))).toEqual([rows[0], rows[1], ROWS[1], ROWS[3], ROWS[2]]);
+  }, SLOW);
+
+  it('keeps a table beside the filter whole when the selection reaches part of it', async () => {
+    const { mode, priv, s, shown } = sheet((x) => {
+      ['q', '1', '2', '3'].forEach((v, r) => x.setInput(r, 3, v));
+      x.setTables([newTable({ r1: 0, c1: 2, r2: 3, c2: 3 }, [])]);
+    });
+    mode.view.select({ r1: 0, c1: 0, r2: 3, c2: 2 });
+    await priv.sort(false);
+    expect(shown()).toEqual(SORTED);
+    expect([0, 1, 2, 3].map((r) => s.cell(r, 3)?.input)).toEqual(['q', '2', '3', '1']);
+  }, SLOW);
+
+  it('keeps a table whole when a selection from the cells beside it reaches part of it, with no filter', async () => {
+    const { mode, priv, s, shown } = sheet((x) => {
+      ['q', '1', '2', '3'].forEach((v, r) => x.setInput(r, 3, v));
+      x.setFilter(null);
+      x.setTables([newTable({ r1: 0, c1: 2, r2: 3, c2: 3 }, [])]);
+    });
+    mode.view.select({ r1: 0, c1: 0, r2: 3, c2: 2 });
+    await priv.sort(false);
+    expect(shown()).toEqual(SORTED);
+    expect([0, 1, 2, 3].map((r) => s.cell(r, 3)?.input)).toEqual(['q', '2', '3', '1']);
+  }, SLOW);
+
+  it('does not sort across a table whose header row is lower than the filter headers', async () => {
+    const { mode, priv, shown } = sheet((x) => x.setTables([newTable({ r1: 1, c1: 2, r2: 3, c2: 2 }, [])]));
+    mode.view.select({ r1: 0, c1: 0, r2: 3, c2: 2 });
+    await priv.sort(false);
+    expect(shown()).toEqual(ROWS);
+  }, SLOW);
+
+  it('gives the other table commands the filter headers from a selection that starts under them', () => {
+    const { mode, priv } = sheet();
+    mode.view.select({ r1: 2, c1: 0, r2: 3, c2: 2 });
+    expect(priv.tableAt()).toEqual({ data: { r1: 1, c1: 0, r2: 3, c2: 2 }, header: 0 });
+  }, SLOW);
+
   it('leaves the Total Row of a table beside the filter in place', async () => {
     const { mode, priv, shown } = sheet((s) => s.setTables([{ ...newTable({ r1: 0, c1: 2, r2: 3, c2: 2 }, []), totals: true }]));
     mode.view.select({ r1: 0, c1: 0, r2: 3, c2: 2 });
@@ -165,6 +265,14 @@ describe('histogram with nothing between or past its underflow and overflow valu
     expect(histogram(xs, { underflow: 5, overflow: 5 })).toMatchObject({ labels: ['≤ 5', '> 5'], counts: [3, 1] });
     expect(histogram(xs, { underflow: 9, width: 1 })).toMatchObject({ labels: ['≤ 9'], counts: [4] });
     expect(histogram(xs, { overflow: 0 })).toMatchObject({ labels: ['> 0'], counts: [4] });
+  });
+  it('takes values that differ only by rounding as the same, and labels crossed ones by what is counted', () => {
+    // (no source needed: counted by hand)
+    expect(histogram([0.1, 0.3, 0.3, 0.8], { underflow: 0.3, overflow: 0.1 + 0.2 })).toMatchObject({ labels: ['≤ 0.3', '> 0.3'], counts: [3, 1] });
+    expect(histogram([1, 5, 5, 8], { underflow: 7, overflow: 3 })).toMatchObject({ labels: ['≤ 7', '> 7'], counts: [3, 1] });
+    expect(histogram([1, 5, 5, 8], { underflow: 9, overflow: 3 })).toMatchObject({ labels: ['≤ 9'], counts: [4] });
+    // (every number is in a bin)
+    expect(histogram([0.1, 0.1 + 0.2, 0.8], { underflow: 0.3, overflow: 0.1 + 0.2 }).counts.reduce((a, b) => a + b, 0)).toBe(3);
   });
   it('still has one for the values at the smallest', () => {
     // (no source needed: counted by hand)

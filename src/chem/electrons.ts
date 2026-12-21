@@ -184,7 +184,12 @@ const MAX_LABEL_LIGANDS = 24;
  * its end, PdCl3−, is the metal's charge, not a ligand: countElectrons.)
  */
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
-  if (/[+\-−]\s*$/.test(label)) label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
+  label = label.trim();
+  if (/[+\-−]$/.test(label)) {
+    // (Pd(PPh3)22+ is not 22 phosphines: with two digits before the sign, which is the count isn't clear)
+    if (/\D\d{2,}[+\-−]$/.test(label)) return null;
+    label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
+  }
   if (!NICKNAMES[label]) label = metalFormula(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
@@ -231,6 +236,12 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
   }
   return { z, ligands, orders };
 }
+
+/**
+ * Whether a metal label ends in a digit and a sign that may be a charge of more than one or a count and a
+ * charge of one (PdCl42−, [PtCl4]2−, (PPh3)2Pd2+): one not read for its ligands. Fe3+ and PdCl3− are read.
+ */
+const unclearCharge = (label: string) => /\d[+\-−]\s*$/.test(label) && !metalLabelParts(label);
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
 const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se']);
@@ -472,8 +483,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       queue.push([n, m]);
     }
   }
-  // (a metal's own, or else the one typed in its label, PdCl3−)
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return !a ? 0 : isMetalId.has(id) ? ionCharge(a) : a.charge; };
+  // (a metal's own, or else the one typed in its label, PdCl3−, when it is clear)
+  const metalCharge = new Map(metals.map((m) => {
+    const a = doc.atoms.get(m)!;
+    return [m, a.charge || !a.label ? a.charge : unclearCharge(a.label) ? 0 : ionCharge({ ...a, label: a.label.trim() })];
+  }));
+  const chargeAt = (id: number) => metalCharge.get(id) ?? doc.atoms.get(id)?.charge ?? 0;
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -529,7 +544,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const lead = leadingMetal(a.label) ?? (head && !head.dummy && isMetal(head.z) ? head.z : null);
         if (lead === null) continue;
         z = lead;
-        notes.get(m)!.push(`The label ${a.label} isn't read for its ligands.`);
+        notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${!a.charge && unclearCharge(a.label) ? ' or its charge' : ''}.`);
       }
       metalZ.set(m, z);
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
