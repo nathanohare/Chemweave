@@ -328,7 +328,7 @@ const TOOLS: Tool[] = [
   {
     name: 'app_add_si_nmr',
     title: 'Add NMR peak reports to the open SI Project',
-    description: `Add NMR peak reports to compounds in the SI Project in front in Chemweave, as one Undo step for the person: to one compound ("compound" with "nucleus" and "text", or "reports"), or to many at once ("reports", each with its own "compound"). Each report's text is copied as it is, starting "1H NMR (400 MHz, CDCl3) δ …" (Chemweave formats it); "nucleus" is 1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn or 195Pt (read from the text when left out). An empty report of that nucleus is filled first; otherwise a new report is added, and a report with text is only replaced with "replace": true, when the chemist agreed. Every report is checked first: one with a problem saves none. ${LIVE_NOTE}`,
+    description: `Add NMR peak reports to compounds in the SI Project in front in Chemweave, as one Undo step for the person: to one compound ("compound" with "nucleus" and "text", or "reports"), or to many at once ("reports", each with its own "compound"). Each report's text is copied as it is, starting "1H NMR (400 MHz, CDCl3) δ …" (Chemweave formats it); "nucleus" is 1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn or 195Pt (read from the text when left out), and "label" an optional short label printed with the report, such as "major rotamer", so two reports of one nucleus can be told apart. An empty report of that nucleus is filled first; otherwise a new report is added, and a report with text is only replaced with "replace": true, when the chemist agreed. Every report is checked first: one with a problem saves none. ${LIVE_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -336,17 +336,18 @@ const TOOLS: Tool[] = [
         compound: { type: 'string', description: 'The compound (printed ID or internal id), for one report or for every report in "reports" that names none.' },
         nucleus: { type: 'string', description: 'For one report: its nucleus, such as "1H" or "13C".' },
         text: { type: 'string', description: 'For one report: its text.' },
+        label: { type: 'string', description: 'For one report: its label, printed in its heading ("major rotamer", "in DMSO-d6"); leave out for none, or to keep the one it has.' },
         id: { type: 'string', description: 'For one report: the id of the report to fill or replace ("r-3a4b5c6d", as app_read_si lists it), when the compound has more than one of that nucleus.' },
         reports: {
-          type: 'array', minItems: 1, description: 'Several reports: each {"compound", "nucleus", "text", "id"} ("compound" may be left out when given above; "id" only to fill or replace that report).',
-          items: { type: 'object', properties: { compound: { type: 'string' }, nucleus: { type: 'string' }, text: { type: 'string' }, id: { type: 'string' } }, required: ['text'] },
+          type: 'array', minItems: 1, description: 'Several reports: each {"compound", "nucleus", "text", "label", "id"} ("compound" may be left out when given above; "label" is optional; "id" only to fill or replace that report).',
+          items: { type: 'object', properties: { compound: { type: 'string' }, nucleus: { type: 'string' }, text: { type: 'string' }, label: { type: 'string' }, id: { type: 'string' } }, required: ['text'] },
         },
         replace: { type: 'boolean', description: 'Replace a report of that nucleus that has text, instead of adding another (default false). Only when the chemist agreed. With two or more of that nucleus, give the "id" of the one to replace.' },
       },
     },
     async run(args) {
-      const { compound, nucleus, text, reports, id } = args;
-      const got = await app({ op: 'si-add-nmr', ...tabArg(args), compound, nucleus, text, reports, ...(id !== undefined ? { id } : {}), replace: args.replace === true });
+      const { compound, nucleus, text, reports, id, label } = args;
+      const got = await app({ op: 'si-add-nmr', ...tabArg(args), compound, nucleus, text, reports, ...(label !== undefined ? { label } : {}), ...(id !== undefined ? { id } : {}), replace: args.replace === true });
       return String(got.done ?? 'Done.');
     },
   },
