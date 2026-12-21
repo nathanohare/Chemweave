@@ -93,3 +93,28 @@ describe('1506 ▸ data labels of horizontal bars past the axis maximum', () => 
     word(words, '15');
   });
 });
+
+describe('1506 ▸ long names on charts', () => {
+  const LONG = 'A very long compound name that goes on and on, well past the side of any chart of this size, recrystallized twice from ethanol';
+  const within = (words: Word[]) => { for (const w of words) { expect(w.left, w.t).toBeGreaterThanOrEqual(-0.5); expect(w.right, w.t).toBeLessThanOrEqual(W + 0.5); } };
+  it('category labels of bars are cut short to their room, and short ones are whole', () => {
+    const { words, plot } = drawn('bar', [{ ys: [1, 2] }], [LONG, 'Aspirin']);
+    within(words);
+    const cut = words.find((w) => w.t.startsWith('A very'))!;
+    expect(cut.t.endsWith('…')).toBe(true);
+    expect(cut.right).toBeLessThan(plot.x);
+    word(words, 'Aspirin');
+  });
+  it('category labels under columns and round a radar chart stay on the chart', () => {
+    within(drawn('column', [{ ys: [1, 2, 3] }], [LONG, 'B', 'C']).words);
+    within(drawn('radar', [{ ys: [1, 2, 3, 4] }], ['A', LONG, 'C', LONG]).words);
+  });
+  it('legend entries are cut short on the right, at the top and at the bottom', () => {
+    for (const legend of ['right', 'top', 'bottom'] as const) {
+      const { words } = drawn('column', [{ name: LONG, ys: [1] }, { name: 'Run 2', ys: [2] }], ['A'], { legend });
+      within(words);
+      expect(words.some((w) => w.t.startsWith('A very') && w.t.endsWith('…')), legend).toBe(true);
+      word(words, 'Run 2');
+    }
+  });
+});
