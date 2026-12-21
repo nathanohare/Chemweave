@@ -416,7 +416,7 @@ import { cappedText, proposalLeftOut, proposalTarget, readsDrawing, TEXT_CAP } f
 import type { AssistantBar } from './ui/assistant-bar';
 import { aiSettingsDialog } from './ui/ai-settings';
 import { freeSpace } from './editor/free-space';
-import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
+import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
@@ -9675,12 +9675,12 @@ async function importPicture(): Promise<void> {
 async function importPastedPicture(): Promise<void> {
   finishTyping();
   const from = focusTab();
-  let got: { bytes: Uint8Array; mime: string } | null = null;
+  let p: Pasted | null = null;
   try {
-    const p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard();
-    if (p.kind === 'picture') got = { bytes: p.bytes, mime: p.mime };
+    p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard();
   } catch { /* nothing readable */ }
-  if (!got) { flash('Copy a picture of a structure first (a screenshot works), then use this again.'); return; }
+  const got = pastedPictureToRead(p);
+  if (typeof got === 'string') { flash(got); return; }
   await readPictures([{ name: 'Pasted picture', ...got }], from);
 }
 
@@ -18554,6 +18554,8 @@ async function runAnalysis(force: boolean): Promise<void> {
     analysisSeq++;
     lastAnalysis = null;
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
+    // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
+    nmrPanel.attach(panel, []);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;
@@ -18567,6 +18569,9 @@ async function runAnalysis(force: boolean): Promise<void> {
   // (a numbered repeat group is drawn out in full here: the molecule is the one its label says)
   const groups = repeatGroups(doc);
   const exports = frags.map((f, i) => analysisExport(f, extras[i], groups));
+  // (the NMR Spectrum window lets go of the last selection's spectrum now, not once this one is
+  // analysed, nor never when the analysis fails)
+  nmrPanel.attach(panel, []);
   const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
   if (!res || stale()) return;
   const roundTrip = performance.now() - t0;

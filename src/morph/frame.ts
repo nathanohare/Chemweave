@@ -677,3 +677,10 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
 
   return { lines, texts, boxes, rings };
 }
+
+/** What Save PNG Frames says it saved: the frames it could make, and how many it could not. */
+export function framesSavedText(saved: number, total: number, file: string): string {
+  if (saved >= total) return `Saved ${total} frames in ${file}.`;
+  const missed = total - saved;
+  return `Saved ${saved} of ${total} frames in ${file}; ${missed} ${missed === 1 ? 'frame' : 'frames'} could not be made.`;
+}

@@ -213,7 +213,8 @@ export function pictureDpi(b: Uint8Array, mime: string): number | null {
     for (let i = 8; i + 12 <= b.length;) {
       const len = dv.getUint32(i);
       const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
-      if (type === 'pHYs' && len >= 9 && b[i + 16] === 1) return dv.getUint32(i + 8) * 0.0254;
+      // (a density of 0 says nothing, PNG 1.2 section 4.2.4.2: the picture is at 96 an inch, not infinitely big)
+      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const x = dv.getUint32(i + 8); return x > 0 ? x * 0.0254 : null; }
       if (type === 'IDAT' || type === 'IEND') break;
       i += 12 + len;
     }
