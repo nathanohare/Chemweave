@@ -25,6 +25,7 @@ import { unzipSync, Inflate } from 'fflate';
 import type { Peak } from './chem';
 import { guarded, notAfter } from '../regex-behind';
 import { withoutBom } from '../text/bom';
+import { guessCodePage } from '../text/code-page';
 
 export const HRMS_DIR = 'hrms';
 export const REPORTS_KEY = 'reports';
@@ -288,7 +289,7 @@ function readZip(content: Uint8Array, name: string): ReportData {
 export function decode(content: Uint8Array): string {
   if (content[0] === 0xff && content[1] === 0xfe) return new TextDecoder('utf-16le').decode(content.subarray(2));
   if (content[0] === 0xfe && content[1] === 0xff) return new TextDecoder('utf-16be').decode(content.subarray(2));
-  try { return withoutBom(new TextDecoder('utf-8', { fatal: true }).decode(content)); } catch { return new TextDecoder('latin1').decode(content); }
+  try { return withoutBom(new TextDecoder('utf-8', { fatal: true }).decode(content)); } catch { return new TextDecoder(guessCodePage(content)).decode(content); }
 }
 
 /** A file that isn't well-formed XML (named as Python's XML reader names it, for the message). */

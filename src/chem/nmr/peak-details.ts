@@ -139,6 +139,16 @@ export function plainSpaces(text: string): string {
   return text.replace(/[\s\u200b\u2060]/g, (c) => (c === '\n' || c === '\r' || c === '\t' ? c : ' '));
 }
 
+/**
+ * A report with every minus as "-", of the same length: the hyphens and minus signs, and an en dash or figure dash
+ * where a shift starts (at the start, after a comma, a semicolon, a colon, = or δ, or after a range's dash and a space,
+ * "–62.1 – –62.4"), which word processors type for a minus. Any other en dash is a range's, "7.40–7.28", and stays.
+ */
+export function plainMinus(text: string): string {
+  return text.replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
+    .replace(/(^|[,;:=]|δ[HC]?|\d\s{0,3}[‒–—-]\s{1,3})(\s{0,3})[‒–](?=\d)/g, '$1$2-');
+}
+
 /** A leading multiplicity glued to an atom count, as in "s3H" or "S3H". */
 export function compactMultiplicity(details: string): string {
   details = plainDigits(plainJSpaces(details));

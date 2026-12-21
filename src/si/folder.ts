@@ -1,6 +1,8 @@
 // Where an SI project's files are: a folder on this computer (the desktop app), or, for the
 // tests, a folder kept in memory. Paths inside it are relative and use "/".
 
+import { guessCodePage } from '../text/code-page';
+
 export interface SiFolder {
   /** The folder's own path or name, as shown to the person. */
   readonly where: string;
@@ -96,8 +98,8 @@ export function isTrashPath(rel: string): boolean {
 
 /**
  * Project text is UTF-8, but a file saved by another editor (Notepad's "ANSI", Windows-1252)
- * is still read rather than failing: bytes that aren't UTF-8 are read as Windows-1252, as
- * SI Assistant reads them.
+ * is still read rather than failing: bytes that aren't UTF-8 are read as Windows-1252, or the
+ * whole file as Windows-1251 when it is Cyrillic text with no UTF-8 character in it.
  */
 export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
@@ -107,7 +109,7 @@ export function decodeText(bytes: Uint8Array): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(body);
   } catch {
-    return decodeMixed(body);
+    return guessCodePage(body) === 'windows-1251' && !hasUtf8(body) ? new TextDecoder('windows-1251').decode(body) : decodeMixed(body);
   }
 }
 
@@ -124,6 +126,12 @@ function utf8Length(b: Uint8Array, i: number): number {
   if (c >= 0xf1 && c <= 0xf3) return cont(1) && cont(2) && cont(3) ? 4 : 0;
   if (c === 0xf4) return cont(1, 0x80, 0x8f) && cont(2) && cont(3) ? 4 : 0;
   return 0;
+}
+
+/** Whether any character past ASCII in it is UTF-8. */
+function hasUtf8(b: Uint8Array): boolean {
+  for (let i = 0; i < b.length; i++) if (b[i] >= 0x80 && utf8Length(b, i)) return true;
+  return false;
 }
 
 /** Text that is mostly UTF-8: only the bytes that are not are read as Windows-1252 (0xB0 → °), so a δ beside them stays a δ. */

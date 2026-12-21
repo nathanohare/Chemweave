@@ -17,7 +17,7 @@
 import { markFloat } from './pyjson';
 import { SYMBOLS } from '../chem/elements';
 import { after, notAfter } from '../regex-behind';
-import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces } from '../chem/nmr/peak-details';
+import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 import { bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences } from '../chem/nmr/frequency';
 import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
@@ -264,6 +264,8 @@ export const solventAssumption = (text: string): string | null => headerSolvent(
 
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
 export function dataPart(text: string): string {
+  // (every way a minus is typed, "–62.1" with an en dash too, as in Check NMR Data)
+  text = plainMinus(text);
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   text = text.replace(/\[[^\]]*\]/g, ' ');
   // (the header is no peak list, also with a δ in it: "13C NMR (δ, ppm, 101 MHz, DMSO, 25 °C): 170.5")
@@ -360,7 +362,7 @@ export function peaks(text: string): Peak[] {
   const data = dataPart(text);
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   let pos = 0, base = 0;
   for (;;) {
     pattern.lastIndex = pos;
@@ -530,8 +532,9 @@ const NUCLEUS_NAMES: Record<string, string> = { '1h': '1H', '¹h': '1H', h: '1H'
 
 /** A row as typed in the table: the solvent by its usual name, the nucleus as 1H or 13C, the shift a number (null when it isn't one: the row is left out). */
 export function impurityRowFrom(on: boolean, solvent: string, nucleus: string, shift: string, what: string): ImpurityRow | null {
-  const v = Number(shift.trim().replace('−', '-'));
-  if (!shift.trim() || !Number.isFinite(v)) return null;
+  // (a minus typed any way, an en dash too, and a decimal comma)
+  const t = plainMinus(shift.trim()).replace(/^(-?\d+),(\d+)$/, '$1.$2'), v = Number(t);
+  if (!t || !Number.isFinite(v)) return null;
   const n = nucleus.trim();
   return { solvent: canonicalSolvent(solvent) || solvent.trim(), nucleus: NUCLEUS_NAMES[n.toLowerCase().replace(/\s/g, '')] ?? n, shift: v, what, on };
 }

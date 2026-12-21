@@ -17,6 +17,7 @@
 import { cdxToCdxml } from '../io/cdx';
 import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
+import { plainMinus } from '../chem/nmr/peak-details';
 import { reportNucleus } from './fields';
 import { type ImportedCompound, type ImportPlan } from './si-import';
 import type { ImportedSpectrum } from './si-import-apply';
@@ -145,7 +146,7 @@ export function emfPeaks(data: Uint8Array): number[] {
   for (const col of columns) {
     const upward = col[0][2] === 900;
     const text = [...col].sort((a, b) => (upward ? b[1] - a[1] : a[1] - b[1])).map((c) => c[3]).join('');
-    const m = /^\s*(-?\d{1,3}\.\d{1,3})/.exec(text.replace(/−/g, '-'));
+    const m = /^\s*(-?\d{1,3}\.\d{1,3})/.exec(plainMinus(text.trim()));
     if (m) out.push(Number(m[1]));
   }
   return out;
@@ -201,7 +202,7 @@ export function bestByPeaks(peaks: number[], kind: string, compounds: ImportedCo
 function axisNumbers(texts: string[]): number[] {
   const out: number[] = [];
   for (let t of texts) {
-    t = t.trim().replace(/−/g, '-');
+    t = plainMinus(t.trim());
     if (/^-?\d{1,3}(?:\.\d{1,2})?$/.test(t)) out.push(Number(t));
   }
   return out;
