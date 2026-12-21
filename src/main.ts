@@ -365,6 +365,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
+import { siWasUnread } from './si/unread-link';
 import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
@@ -13341,7 +13342,10 @@ const siAccess: SiAccess = {
     siCompiled.set(link.path, { version, view });
     return view;
   },
-  reread: async (link) => { await rereadLinkedSi(link.path, true); },
+  reread: async (link) => {
+    if (await siWasUnread(siCompiled.get(link.path))) siBump(link.path);
+    await rereadLinkedSi(link.path, true);
+  },
   openCompound: (link, key) => {
     const tab = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path));
     if (tab) { openSiCompound(tab, key); return; }
