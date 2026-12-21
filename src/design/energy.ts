@@ -16,7 +16,7 @@ import { shapeBox } from '../objects';
 import { isInkId } from './geo';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
 import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
-import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
+import { hydrogensOn, qmBonds, qmCharges, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
@@ -1715,6 +1715,8 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
   // labels: everything but a carbon with bonds drawn
   const labelled = new Set<number>();
   const labelOf = new Map<number, number>();
+  // (a nitro group's or an azide's N⁺ and O⁻ or N⁻)
+  const charges = qmCharges(atoms, bonds);
   for (const i of idx) {
     const el = atoms[i].el;
     // a carbon is a corner unless only partial bonds reach it (a methyl coming in: CH3)
@@ -1730,7 +1732,8 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
     const before = !!hs && ((nbr.length === 1 && nbr[0].x > p.x + 0.2 * bl) || (nbr.length === 0 && /^(O|S|Se|F|Cl|Br|I)$/.test(el)));
     // an atom on its own (no bond, made, broken or whole) is an ion: F⁻ coming in, Cl⁻ leaving, Na⁺
     const lone = !nH && !bonds.some((b) => b.i === i || b.j === i);
-    const charge = lone && /^(F|Cl|Br|I)$/.test(el) ? '^−' : lone && /^(Li|Na|K|Rb|Cs)$/.test(el) ? '^+' : '';
+    const q = charges.get(i) ?? 0;
+    const charge = q < 0 || (lone && /^(F|Cl|Br|I)$/.test(el)) ? '^−' : q > 0 || (lone && /^(Li|Na|K|Rb|Cs)$/.test(el)) ? '^+' : '';
     const text = (before ? hs + el : el + hs) + charge;
     const c = doc.addCaption({ x: 0, y: 0, runs: chemRuns(text).map((run) => ({ ...run, size })), justify: 'left' });
     const b = m.captionBox(c);
