@@ -12,7 +12,7 @@ import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionO
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { FADE, tint } from '../colours';
+import { FADE, SHADE, tint } from '../colours';
 import { Vec, Rect, sub, add, mul, norm, perp, len, dot, exitParam, passParam, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
 import { atomMargin, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
@@ -20,7 +20,7 @@ import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type 
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
@@ -1128,7 +1128,7 @@ export class Renderer {
     const st = doc.style;
     for (const s of list) {
       // (all it paints: a tall shape's reflection reaches tiles far below its box)
-      const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s);
+      const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s, st.lineWidth);
       if (b.x2 < vis.x1 || b.x1 > vis.x2 || b.y2 < vis.y1 || b.y1 > vis.y2) continue;
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
     }
@@ -2040,7 +2040,7 @@ export class Renderer {
         const r = s.rounded ? Math.max(0, Math.min(s.radius ?? 6 * lw, w / 2, h / 2)) : 0;
         if (s.shadow) {
           // the shadow shows only where it sticks out, so anything under the box stays visible
-          const d = Math.max(0, s.shadowSize ?? 4 * lw);
+          const d = boxShadow(s, lw);
           ctx.save();
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
@@ -2066,7 +2066,7 @@ export class Renderer {
           ctx.save();
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
-          ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, s.shadowSize ?? 4 * lw);
+          ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, boxShadow(s, lw));
           ctx.fill();
           ctx.restore();
           ctx.beginPath();
@@ -2975,7 +2975,7 @@ export class Renderer {
       const alpha = (col: string) => (clear ? withAlpha(col, 1 - clear) : col);
       if (s.fill === 'shaded' || s.fill === 'gradient') {
         const shaded = s.fill === 'shaded';
-        const from = shaded ? tint(c, 0.85) : c, to = shaded ? c : s.fill2 ?? '#ffffff';
+        const from = shaded ? tint(c, SHADE) : c, to = shaded ? c : s.fill2 ?? '#ffffff';
         const radial = shaded ? s.kind === 'oval' : !!s.gradRadial;
         const angle = shaded ? 45 : s.gradAngle ?? 90;
         if (typeof ctx.createLinearGradient === 'function') {

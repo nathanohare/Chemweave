@@ -21668,7 +21668,7 @@ function pagesInUse(p: PageSetup): Set<string> {
   for (const c of doc.captions.values()) boxes.push(doc.captionExtent(c));
   for (const a of doc.arrows.values()) boxes.push(arrowBox(a));
   // (a shape as painted, turned too: a picture turned onto another page is printed there; #797, from #753)
-  for (const sh of doc.shapes.values()) boxes.push(paintedBox(sh));
+  for (const sh of doc.shapes.values()) boxes.push(paintedBox(sh, doc.style.lineWidth));
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused
   if (!set.size) set.add(pageKey(0, 0));
