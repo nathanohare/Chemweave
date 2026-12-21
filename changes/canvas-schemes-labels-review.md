@@ -3,6 +3,8 @@ Fixed: Canvas: Expand Label draws out SO2, S(O) and P(O)Ph labels between two gr
 Fixed: Canvas: Expand Label on a structure that is only a label, such as BINAP or DMAP, keeps its compound number and its place in the reaction step.
 Fixed: Canvas: Expand Label keeps the drawn atoms in the group the label was in.
 Fixed: Canvas: Expand Label on a colored ligand label on a metal draws the ligand in that color.
+Fixed: Canvas: Expand Label on a ligand label with a charge, such as acac with a − sign, keeps the charge.
+Fixed: Canvas: Expand Label on a ligand on a metal keeps the bond as it was drawn: its wedge, hashed wedge or dative arrow, and its color.
 Fixed: Canvas: Expand Text keeps the drawn structure in the text's reaction step, figure and group.
 Fixed: Canvas: Contract Label no longer deletes the bond from a metal to the middle of a ring when only the ring is selected. It says why it can't make the label instead.
 Fixed: Canvas: Number Compounds on some of the structures no longer gives an ID that another structure already has.

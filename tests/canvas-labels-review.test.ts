@@ -169,6 +169,36 @@ describe('Expand Label', () => {
     expect(doc.atoms.get(pd)!.color).toBeUndefined();
   });
 
+  it('keeps the charge of a ligand label, on its own or on a metal', () => {
+    const doc = new Doc();
+    const ids = doc.edit('a', () => expandLigand(doc, doc.addAtom(0, 0, 6, { label: 'acac', charge: -1 }).id)!);
+    // acetylacetonate, C5H7O2 with one - charge, PubChem CID 5460482
+    expect(smilesOf(doc, ids)).toBe(canon('CC(=O)/C=C(/C)[O-]'));
+    const on = new Doc();
+    const put = on.edit('b', () => {
+      const pd = on.addAtom(0, 0, 46), x = on.addAtom(30, 0, 6, { label: 'PPh3', charge: 1 });
+      on.addBond(pd.id, x.id);
+      return expandLigand(on, x.id)!;
+    });
+    expect(put.reduce((q, id) => q + on.atoms.get(id)!.charge, 0)).toBe(1);
+    expect(put.filter((id) => on.atoms.get(id)!.charge).map((id) => on.atoms.get(id)!.z)).toEqual([15]);
+  });
+
+  it('keeps the wedge, dative arrow, direction and color of the bond from a ligand to its metal', () => {
+    for (const display of ['wedge', 'hashWedge', 'dative', 'bold'] as const) for (const fromMetal of [true, false]) for (const label of ['PPh3', 'CO']) {
+      const doc = new Doc();
+      const { m, ids } = doc.edit('a', () => {
+        const m = doc.addAtom(0, 0, 46).id, x = doc.addAtom(30, 0, 6, { label }).id;
+        doc.addBond(fromMetal ? m : x, fromMetal ? x : m, 1, display, { color: '#0000ff' });
+        return { m, ids: expandLigand(doc, x)! };
+      });
+      const b = doc.bonds.get(doc.adj.get(m)![0])!;
+      expect([b.display, b.color, b.a1 === m], `${label} ${display}`).toEqual([display, '#0000ff', fromMetal]);
+      expect(ids).toContain(fromMetal ? b.a2 : b.a1);
+      expect(doc.adj.get(m)).toHaveLength(1);
+    }
+  });
+
   it('names each ion of a salt drawn out from one label in the reaction step', () => {
     const doc = new Doc();
     const { r } = doc.edit('a', () => {

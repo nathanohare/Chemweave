@@ -7,7 +7,7 @@ import { labelMarksGoTo } from './label-own-marks';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, diatomicOrder, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph, type StereoRef } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -387,6 +387,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     tookPlace(doc, a, placed);
     // (the name's atom-atom map number and atom number go to the ligand's donor atom)
     passNumbers(doc, a, placed[free.attach] ?? placed[0] ?? -1);
+    passCharge(doc, a, placed, placed[free.attach] ?? placed[0]);
     return placed;
   }
   const id = a && ligandTemplateFor(doc, a);
@@ -396,6 +397,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   const d = Math.max(1e-9, dist(a, m));
   const dir = { x: (a.x - m.x) / d, y: (a.y - m.y) / d };
   const at = { x: a.x, y: a.y };
+  const old = (doc.adj.get(a.id) ?? []).map((b) => doc.bonds.get(b)!).find((b) => b.a1 === m.id || b.a2 === m.id);
   doc.removeAtom(a.id);
   const L = doc.style.bondLength * (m.s ?? 1);
   const put = (t: Template): number[] => {
@@ -413,6 +415,8 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     const onMetal = t.hapto?.find(([h]) => h === t.attach)?.[1][0];
     const first = donors.length ? donors[0] : onMetal ?? t.atoms.findIndex((_, i) => i !== t.attach);
     passNumbers(doc, a, first >= 0 ? ids[first] ?? -1 : -1);
+    if (first >= 0 && ids[first] !== undefined) passCharge(doc, a, added, ids[first]);
+    if (old) passMetalBond(doc, old, a.id, m.id, donors.map((i) => ids[i]));
     if (donors.length === 1 && !t.hapto?.length) {
       const dn = doc.atoms.get(ids[donors[0]])!;
       const dx = at.x - dn.x, dy = at.y - dn.y;
@@ -425,6 +429,45 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   const whole = full && id ? FULL?.get(id) : undefined;
   if (whole) return put(whole);
   return put(base);
+}
+
+/**
+ * A ligand label's own charge (acac with a −) goes on its donor atom, or a negative one on the atom
+ * the molfile writer gives it (negativeChargeSite), so the drawn ligand is the ion the label was.
+ */
+function passCharge(doc: Doc, a: Atom, ids: readonly number[], head: number): void {
+  if (!a.charge) return;
+  const atoms = ids.map((id) => doc.atoms.get(id)!);
+  const at = atoms[negativeChargeSite(atoms, ids.map((id) => doc.valenceSum(id)), ids.indexOf(head), a.charge)];
+  doc.updateAtom(at.id, { charge: (at.charge ?? 0) + a.charge });
+}
+
+/**
+ * The bond a ligand's label hung from its metal by, passed on to the bonds of the ligand drawn in its
+ * place: a ligand with one donor (PPh3, CO) keeps the bond as it was drawn (a wedge, a dative arrow,
+ * its color and widths), a chelate its color and widths, as one bond's wedge doesn't say which way its others go.
+ */
+function passMetalBond(doc: Doc, old: Bond, label: number, metal: number, donors: readonly number[]): void {
+  // (the label's attach character goes with its characters; the metal's own stays)
+  const { id: _id, a1, a2, order, display, beginAttach, endAttach, ...rest } = old;
+  void _id; void a2;
+  for (const d of donors) {
+    const now = doc.bondBetween(metal, d);
+    if (!now) continue;
+    const { color, s, boldWidth, hashSpacing, marginWidth, bondLength, bondSpacing } = rest;
+    if (donors.length > 1) {
+      const look = { color, s, boldWidth, hashSpacing, marginWidth, bondLength, bondSpacing };
+      doc.updateBond(now.id, Object.fromEntries(Object.entries(look).filter(([, v]) => v !== undefined)));
+      continue;
+    }
+    // (a double line to a CO drawn C≡O has no room on its carbon)
+    const z = doc.atoms.get(d)!;
+    const fits = order <= 1 || doc.valenceSum(d) - now.order + order <= (maxValence(z.z, z.charge) ?? 0);
+    const mine = a1 === label ? endAttach : beginAttach;
+    doc.removeBond(now.id);
+    doc.addBond(a1 === label ? d : metal, a1 === label ? metal : d, fits ? order : 1, display,
+      { ...rest, ...(mine !== undefined ? a1 === label ? { endAttach: mine } : { beginAttach: mine } : {}) });
+  }
 }
 
 /** The atoms a label was drawn out as take its place in its group and in what names it (its compound number, its step, a frame). */
