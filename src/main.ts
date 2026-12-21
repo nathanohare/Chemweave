@@ -87,7 +87,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
@@ -3988,7 +3988,7 @@ async function structureToName(): Promise<void> {
   if (!frags.length) { flash(WHY.name); return; }
   if (!chem.ready) { flash(engineDownText()); return; }
   const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
-  let unreadable = '';
+  let unreadable = '', skipped = 0;
   const here = sameDrawing('The name');
   // a structure as it is named (nameSig: its atoms, bonds and stereochemistry with its grouped
   // counterions, their text, its stereo groups and chiral flag; not where it is), so one edited while
@@ -4010,11 +4010,11 @@ async function structureToName(): Promise<void> {
     const sig = sigOf(f);
     // (numbered repeat groups drawn out: CH3–[CH2]4–CH3 is named hexane, not the propane drawn)
     const ex = drawnOutMolfile(doc, salt.atoms, { species: placeSpecies(doc, salt.ions, m0), enhanced: true });
-    if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; continue; }
-    if (ex.repeatLeft) { unreadable = REPEAT_LEFT_NAME; continue; }
+    if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; skipped++; continue; }
+    if (ex.repeatLeft) { unreadable = REPEAT_LEFT_NAME; skipped++; continue; }
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
-    if (!smiles) { unreadable ||= 'That structure can\'t be read (check valences).'; continue; }
+    if (!smiles) { unreadable ||= 'That structure can\'t be read (check valences).'; skipped++; continue; }
     todo.push({ frag: f, smiles, molblock: ex.molblock, sig });
   }
   if (!todo.length) { flash(unreadable || WHY.name); return; }
@@ -4034,6 +4034,8 @@ async function structureToName(): Promise<void> {
   const edited = todo.filter((t, i) => states[i].kind === 'found' && !unchanged(t)).length;
   const none = states.find((s): s is Extract<NameState, { kind: 'none' }> => s.kind === 'none');
   if (!found.length) { flash(edited ? 'The structure was changed while it was being named, so no name was added. Try again.' : none?.message ?? 'No name found.', 6000); return; }
+  // (the chosen structures that were never sent to the namer are said too, with why)
+  const left = skipped ? ` ${skipped} other structure${skipped === 1 ? ' was' : 's were'} skipped: ${unreadable}` : '';
   const m = editor.measure();
   doc.edit(found.length > 1 ? 'Name Captions' : 'Name Caption', () => {
     for (const t of found) {
@@ -4043,7 +4045,8 @@ async function structureToName(): Promise<void> {
   });
   editor.changed();
   const missed = todo.length - found.length;
-  flash(missed ? `Named ${found.length} of ${todo.length} structures; the others have no name the namer could confirm${edited ? ', or were changed while they were being named' : ''}.` : 'Added the name under the structure; it follows it. Double-click to edit.');
+  const said = missed ? `Named ${found.length} of ${todo.length} structures; the others have no name the namer could confirm${edited ? ', or were changed while they were being named' : ''}.` : 'Added the name under the structure; it follows it. Double-click to edit.';
+  flash(said + left, ...(left ? [9000] : []));
 }
 
 /** Names the name reader can't read are looked up on PubChem (Edit ▸ Settings). */
@@ -18155,7 +18158,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: FragmentResult[]; frags: Set<number>[]; molblocks: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
+let lastAnalysis: { results: FragmentResult[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -18397,10 +18400,20 @@ $('#analysis-body').addEventListener('click', (e) => {
   const r = lastAnalysis.results[Number(n)], frag = lastAnalysis.frags[Number(n)];
   // (the results and structures are for the drawing as it was when they were worked out: nothing from them goes in the drawing once it has changed, before they are calculated again)
   if (!analysisCurrent(lastAnalysis, doc.contentsKey, doc.version, doc.restores)) { flash('The structure just changed, so the analysis is being calculated again. Try again in a moment.'); scheduleAnalysis(true); return; }
-  if (kind === 'formula') { if (frag) void attachDescriptors([frag]); return; }
+  // (a text box read as chemistry, DMAP or BF4−, has no atoms to tie a caption to: what is added goes under the text)
+  const texts = frag?.size ? [] : (lastAnalysis.texts[Number(n)] ?? []).map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c);
+  const underText = (label: string, runs: TextRun[], wrap?: number) => {
+    const m = editor.measure();
+    doc.edit(label, () => placeUnderText(doc, doc.addCaption({ x: 0, y: 0, runs, justify: 'left', ...(wrap ? { wrap } : {}) }), texts, m));
+    editor.changed();
+    flash('Added under the text. Double-click to edit.');
+  };
+  if (!frag || (!frag.size && !texts.length)) return;
+  if (kind === 'formula' && frag.size) { void attachDescriptors([frag]); return; }
   if (kind === 'cas') {
     const st = r?.smiles ? casStateOf(r.smiles) : null;
-    if (st?.kind !== 'found' || !frag) return;
+    if (st?.kind !== 'found') return;
+    if (texts.length) { underText('CAS Caption', casRuns(st.cas[0])); return; }
     const m = editor.measure();
     doc.edit('CAS Caption', () => {
       const c = doc.addCaption(lookCaption(doc, 'caption', frag, casRuns(st.cas[0]), {}, true));
@@ -18413,11 +18426,13 @@ $('#analysis-body').addEventListener('click', (e) => {
   if (kind === 'pcname' || kind === 'pccas' || kind === 'pchaz') {
     const st = r && pubchemStates.get(r.smiles);
     const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c) : null;
-    if (!runs || !frag) return;
+    if (!runs) return;
+    const step = kind === 'pcname' ? 'Name Caption' : kind === 'pccas' ? 'CAS Caption' : 'Hazards Caption';
+    if (texts.length) { underText(step, runs); return; }
     // tied to the structure like Add Caption's, so it follows it; edit or retype it like any text
     // (the structure stays selected, so the panel stays open for the other buttons)
     const m = editor.measure();
-    doc.edit(kind === 'pcname' ? 'Name Caption' : kind === 'pccas' ? 'CAS Caption' : 'Hazards Caption', () => {
+    doc.edit(step, () => {
       const c = doc.addCaption(lookCaption(doc, 'caption', frag, runs, {}, true));
       placeAttached(doc, c, m);
     });
@@ -18426,12 +18441,14 @@ $('#analysis-body').addEventListener('click', (e) => {
     return;
   }
   const runs = r && analysisRuns(kind as 'formula' | 'hrms' | 'ea', r, adductSel.value);
-  if (!runs || !frag) return;
+  if (!runs) return;
+  const what = kind === 'formula' ? 'Analysis Caption' : kind === 'hrms' ? 'HRMS Text' : 'Elemental Analysis Text';
+  if (texts.length) { underText(what, runs, kind === 'formula' ? undefined : doc.style.bondLength * 15); return; }
   // under the structure, lined up with its left edge
   const atoms = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a);
   if (!atoms.length) return;
   const x = Math.min(...atoms.map((a) => a.x)), y = Math.max(...atoms.map((a) => a.y)) + doc.style.bondLength * 1.2;
-  doc.edit(kind === 'formula' ? 'Analysis Caption' : kind === 'hrms' ? 'HRMS Text' : 'Elemental Analysis Text', () => {
+  doc.edit(what, () => {
     // long lines wrap to the structure's width (or about 15 bond lengths, if wider)
     const w = Math.max(Math.max(...atoms.map((a) => a.x)) - x, doc.style.bondLength * 15);
     doc.addCaption({ x, y, runs, justify: 'left', ...(kind === 'formula' ? {} : { wrap: w }) });
@@ -18544,11 +18561,15 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   if (here.left()) return;
   const names = show.includes('name') ? await Promise.all(weighedAll.map((w) => descriptorName(w.ex, w.r))) : [];
   if (here.left()) return;
+  // (a structure deleted while it was weighed or named gets no descriptors: they would be tied to nothing)
+  const kept = frags.map((f) => new Set([...f].filter((id) => doc.atoms.has(id))));
+  const gone = kept.filter((f) => !f.size).length;
+  if (gone === frags.length) { flash(`The structure${gone === 1 ? ' was' : 's were'} deleted while the masses were being worked out, so nothing was attached.`, 6000); return; }
   let undefinedOnly = false;
   doc.edit('Attach Descriptors', () => {
-    frags.forEach((f, i) => {
+    kept.forEach((f, i) => {
       const r = weighedAll[i].r;
-      if (!r) return;
+      if (!r || !f.size) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
       // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off)
@@ -18562,7 +18583,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   editor.clearSelection();
   for (const id of made) editor.sel.captions.add(id);
   editor.changed();
-  flash('Attached descriptors. They follow the structure and update when it changes. Choose what they show in the Style panel.', 7000);
+  flash(`Attached descriptors. They follow the structure and update when it changes. Choose what they show in the Style panel.${gone ? ` ${gone} structure${gone === 1 ? '' : 's'} deleted meanwhile ${gone === 1 ? 'was' : 'were'} left out.` : ''}`, 7000);
 }
 
 let descriptorBusy = false, descriptorAgain = false;
@@ -18621,7 +18642,8 @@ async function refreshDescriptors(): Promise<void> {
           continue;
         }
         descriptorFailed.get(drawing)?.delete(c.id);
-        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig, formulaFallback: fallback || undefined } }));
+        // (worked out from the drawing, not a change of the person's: what Undo took back can still be redone)
+        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig, formulaFallback: fallback || undefined } }), undefined, true);
         editor.changed();
       }
     } while (descriptorAgain);
@@ -18736,7 +18758,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     polymers.push(w.polymer);
   }
   if (stale()) return;
-  lastAnalysis = { results, frags, molblocks: exports.map((e) => e.molblock), shown: shownKey, version: shownVersion, restores: shownRestores };
+  lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
@@ -18819,7 +18841,9 @@ async function setStereoGroup(): Promise<void> {
       { value: 'or', label: 'or (OR): one form, not known which' },
       { value: 'none', label: 'None' },
     ] },
-    { name: 'group', label: 'Number', value: String(first && first.type !== 'abs' ? first.group ?? 1 : free(first?.type === 'or' ? 'or' : 'and')), type: 'number' },
+    { name: 'group', label: 'Number', value: String(first && first.type !== 'abs' ? first.group ?? 1 : free(first?.type === 'or' ? 'or' : 'and')), type: 'number',
+      // (another kind of group: its own next free number, or the center's own back again; 1 may be a group of that kind already)
+      follow: (v, changed) => (changed === 'type' && (v.type === 'and' || v.type === 'or') ? String(first?.type === v.type ? first.group ?? 1 : free(v.type)) : undefined) },
   ], { ok: 'Set', note: `${centres.length} stereocenter${centres.length === 1 ? '' : 's'}. Centers with the same group and number change together: &1 centers are a racemic pair, or1 centers are one unknown enantiomer.` });
   if (!got || here.left()) return;
   const type = got.type as 'abs' | 'and' | 'or' | 'none';
@@ -18937,7 +18961,8 @@ async function expandGeneric(): Promise<void> {
   const rLabels = sites.flatMap((s) => (s.kind === 'rgroup' ? [s.label] : []));
   // the R-Group Table's compounds, when it was last made for these same R groups
   // (matched by the R groups' names, each row's groups in the order of rLabels)
-  const tableRows = rowsForLabels(rGroupLast.rows, rGroupLast.labels, rLabels).filter((r) => r.values.every((v) => v));
+  // (each with its place in the table, blank rows counted too, so its number is the one the table shows)
+  const tableRows = rowsForLabels(rGroupLast.rows.map((r, at) => ({ ...r, at })), rGroupLast.labels, rLabels).filter((r) => r.values.every((v) => v));
   const useTable = rLabels.length > 0 && tableRows.length > 0;
   const tableCol = (label: string) => rLabels.indexOf(label);
   const fields: Field[] = [];
@@ -18983,15 +19008,15 @@ async function expandGeneric(): Promise<void> {
   if (raw.length && !rest.length) { flash('Nothing to expand: no combination of these positions fits the ring (each ring atom takes only as many groups as it has hydrogens). Change the positions and expand again.', 8000); return; }
   if (rest.length * (table ? tableRows.length : 1) > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
   if (table) {
-    const tableNums = rowNumbers(tableRows.length, got.prefix);
+    const tableNums = rowNumbers(rGroupLast.rows.length, got.prefix);
     const nums: string[] = [];
     picks = [];
-    tableRows.forEach((row, ri) => rest.forEach((o, oi) => {
+    tableRows.forEach((row) => rest.forEach((o, oi) => {
       const p: GenericPick = new Array(sites.length);
       rIdx.forEach((i) => { p[i] = row.values[tableCol((sites[i] as { label: string }).label)]; });
       otherIdx.forEach((i, k) => { p[i] = o[k]; });
       picks.push(p);
-      const n = row.number ?? tableNums[ri];
+      const n = row.number ?? tableNums[row.at];
       nums.push(rest.length > 1 ? n + '-' + (oi + 1) : n);
     }));
     numberOf = (k) => nums[k];
