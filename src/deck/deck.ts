@@ -13,6 +13,7 @@ import type { KeptParts } from '../io/kept-parts';
 import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
+import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
 import type { EnergyData } from '../design/energy';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
@@ -40,6 +41,8 @@ import { MASTER_PAGE, masterPageDoc, layoutPageDoc, masterBase, masterBoxes, rea
 export interface DeckSettings {
   show?: ShowSetup;
   customShows?: CustomShow[];
+  /** File > Print's settings, as PowerPoint keeps them (print-settings.ts). */
+  print?: DeckPrint;
   /** The drawing guides and grid (View > Guides, Grid and Guides). */
   view?: SlideView;
   /** The presentation's references, their citation style and how the slide lines look (see slide-refs.ts). */
