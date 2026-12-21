@@ -18,5 +18,5 @@ Fixed: Inserting a ready-made cycle with more structures selected than it has pl
 Fixed: Customizing two joined catalytic cycles shows a shared species once, so an edit to it is no longer lost.
 Fixed: Moving a species of a two-species cycle keeps its arrows running the same way round.
 Fixed: Patterned ring fills stay attached after a CDXML file is reopened when another atom lies on a corner of the ring.
-Fixed: Clean Up Structure is faster on very large single rings.
 Fixed: Comparing two files finds molecular orbital diagrams that differ only in their energies or dashed links.
+Changed: Clean Up Structure is faster on very large single rings.
