@@ -57,7 +57,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { countText, documentText, rangeText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -291,6 +291,8 @@ export const WRAPS: [WrapKind | 'inline', string, string][] = [
 ];
 
 const lookExtentOf = (o: DocObject) => lookExtent(lookOf(o));
+/** A figure's width with its frame and shadow, as it is lined up in the margins (the layout's). */
+const boxWidth = (o: DocObject | undefined, w: number): number => { const [l, , r] = lookExtent(lookOf(o)); return w + l + r; };
 
 /** A document tab's place while another tab shows: zoom and scroll, its view (View > Views), and the split pane's. */
 interface DocPlace {
@@ -3534,7 +3536,7 @@ export class DocumentMode {
         const obj = f.t.objects[picked];
         if (obj.kind === 'drawing') {
           // (from a left corner the figure's left edge moves: one lined up in the margins moves from where that put it, no longer lined up)
-          const fl = obj.float && other.left ? unaligned(obj.float, o.w, this.objectPage(picked)) : obj.float;
+          const fl = obj.float && other.left ? unaligned(obj.float, boxWidth(obj, o.w), this.objectPage(picked)) : obj.float;
           this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, scale0: pictureScale(obj.scale), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
@@ -3617,7 +3619,7 @@ export class DocumentMode {
         const fl = floatOf(obj);
         // (a group moves together; Alt-drag moves one of it on its own, as a Canvas label is)
         // (one lined up in the margins moves from where that put it)
-        const free = (x: number, g: Float): Float => unaligned(g, f.layout().sizes.get(x)?.w ?? 0, this.objectPage(x));
+        const free = (x: number, g: Float): Float => unaligned(g, boxWidth(f.t.objects[x], f.layout().sizes.get(x)?.w ?? 0), this.objectPage(x));
         if (fl) { this.dragging = { kind: 'move', id, from: p, float: free(id, fl), moved: false, others: e.altKey ? [] : groupOf(f.t, id).filter((x) => x !== id).map((x) => [x, free(x, floatOf(f.t.objects[x])!)]) }; s.setPointerCapture(e.pointerId); }
         // one in line with the text is dragged to another place in the text, as in Word
         else if (obj?.kind !== 'table' && !f.box) { this.dragging = { kind: 'inline', id, from: p, to: null }; s.setPointerCapture(e.pointerId); }
@@ -4080,12 +4082,14 @@ export class DocumentMode {
       if (!box.hf) box.recorded = false;
     };
     const there = (ed: DocFile['ed']): number | undefined => objectOffsets(ed.t.runs).get(id);
-    // (true only when it is gone: a document that refuses changes keeps it)
+    // (true only when it is gone: a document that refuses changes keeps it; with changes tracked
+    // its character stays, marked deleted, and that is gone too)
+    const gone = (ed: DocFile['ed']): boolean => !ed.t.runs.some((r) => r.obj === id && parseRev(r.rev)?.kind !== 'del');
     // in the box being typed in (a table cell, a text box, a note or a header)
     if (f.box) {
       const b = f.box;
       const at = there(b.ed);
-      if (at !== undefined) { del(b, at); return there(b.ed) === undefined; }
+      if (at !== undefined) { del(b, at); return gone(b.ed); }
     }
     // in the text
     const at = there(f.ed);
@@ -4093,7 +4097,7 @@ export class DocumentMode {
       this.stopBox();
       f.ed.select(at, at + 1);
       f.ed.replaceSelection([], undefined, label);
-      return there(f.ed) === undefined;
+      return gone(f.ed);
     }
     // in a table cell, a text box or a note: typed into, then taken out of its text
     const cell = cellHolding(f.t, id);
@@ -4106,7 +4110,7 @@ export class DocumentMode {
     // (a box opened for it that doesn't hold it after all is closed again)
     if (!box || inside === undefined) { if (box) this.stopBox(); return false; }
     del(box, inside);
-    return there(box.ed) === undefined;
+    return gone(box.ed);
   }
 
   /** A chart's data and settings (double-click it), in the chart pane beside the page; it keeps the size it is shown at. */
@@ -5996,21 +6000,24 @@ export class DocumentMode {
     }
     if (this.zoteroRunning) { this.host.flash('Zotero is still working on this document (finish in Zotero\'s window first).'); return; }
     this.zoteroRunning = true;
-    let first = true;
-    const kind = (): string | null => { const k = first ? 'Zotero' : null; first = false; return k; };
+    // (the command's changes are one step: each joins the step before only while that is still the
+    // command's own, so typing done while Zotero waits keeps a step of its own)
+    let step: object | undefined | false = false;
+    const kind = (): string | null => (step !== false && f.ed.lastStep === step ? null : 'Zotero');
+    const did = <T>(fn: () => T): T => { const got = fn(); step = f.ed.lastStep; return got; };
     const at = (id: number): number | undefined => objectOffsets(f.ed.t.runs).get(id);
     let docId = this.zoteroIds.get(f);
     if (!docId) { docId = `chem-illustrator-${Math.random().toString(36).slice(2, 12)}`; this.zoteroIds.set(f, docId); }
     const host: ZoteroHost = {
       docId,
       text: () => f.t,
-      change: (t) => f.ed.update(t, kind()),
+      change: (t) => did(() => f.ed.update(t, kind())),
       replaceObject: (id, runs) => {
         const i = at(id);
-        if (i === undefined) { const t = replaceInCells(f.t, id, runs); if (t) f.ed.update(t, kind()); return; }
+        if (i === undefined) { const t = replaceInCells(f.t, id, runs); if (t) did(() => f.ed.update(t, kind())); return; }
         const { anchor, focus } = f.ed;
         const shift = (x: number) => (x > i ? Math.max(i, x + rt.plainText(runs).length - 1) : x);
-        f.ed.replace(i, i + 1, runs, undefined, kind());
+        did(() => f.ed.replace(i, i + 1, runs, undefined, kind()));
         f.ed.select(shift(anchor), shift(focus));
       },
       picked: () => (this.file === f ? this.pickedField('cite')?.id ?? this.pickedField('bib')?.id ?? null : null),
@@ -6018,7 +6025,7 @@ export class DocumentMode {
       insert: (o, sup) => {
         // (the text typed in: the table cell's, when it is being typed in)
         const before = f.textEd.typingStyle();
-        const id = this.insertObject(o, kind(), { sup: (sup ?? citeSuper(formatOf(f.t))) || undefined, sub: undefined });
+        const id = did(() => this.insertObject(o, kind(), { sup: (sup ?? citeSuper(formatOf(f.t))) || undefined, sub: undefined }));
         f.textEd.setStyle({ sup: before.sup });
         return id;
       },
@@ -6027,8 +6034,8 @@ export class DocumentMode {
         if (i === undefined) return;
         const text = f.ed.text;
         const look = { ...f.ed.t.runs.find((r) => r.obj === id), obj: undefined, sup: undefined, text: '\n' };
-        if (i + 1 < text.length && text[i + 1] !== '\n') f.ed.replace(i + 1, i + 1, [look], undefined, kind());
-        if (i > 0 && text[i - 1] !== '\n') f.ed.replace(i, i, [look], undefined, kind());
+        if (i + 1 < text.length && text[i + 1] !== '\n') did(() => f.ed.replace(i + 1, i + 1, [look], undefined, kind()));
+        if (i > 0 && text[i - 1] !== '\n') did(() => f.ed.replace(i, i, [look], undefined, kind()));
       },
       select: (id) => { const i = at(id); if (i !== undefined && this.file === f) f.ed.select(i, i + 1); },
       choose: (text, labels) => choose('Zotero', text, labels, 0),
