@@ -1729,6 +1729,9 @@ export const SUBSTRUCTURE_FILTER_MARK = '(Chemweave substructure filter)';
  */
 const worksheetExt = (...exts: string[]): string => (exts.some(Boolean) ? `<extLst>${exts.join('')}</extLst>` : '');
 
+/** What Excel tests for "does not equal" to keep the cells that aren't blank ((Blanks) unticked): one space. */
+const NOT_BLANK = ' ';
+
 /** A filter condition as Excel writes it (a substructure as SUBSTRUCTURE_FILTER_MARK, which Excel can't test: the rows it hid stay hidden). */
 function filterColumnXml(colId: number, cond: Condition): string {
   // (attributes keep their tabs and line breaks: a filter on a cell of two lines still matches it)
@@ -1739,7 +1742,7 @@ function filterColumnXml(colId: number, cond: Condition): string {
       return `<filterColumn colId="${colId}"><filters${blank ? ' blank="1"' : ''}>${cond.allowed.filter((a) => a !== '').map((a) => `<filter val="${xmlAttr(a)}"/>`).join('')}</filters></filterColumn>`;
     }
     case 'compare': {
-      const one = (op: CompareOp, v: number | string) => `<customFilter${op === '=' ? '' : ` operator="${OPS[op]}"`} val="${val(v)}"/>`;
+      const one = (op: CompareOp, v: number | string) => `<customFilter${op === '=' ? '' : ` operator="${OPS[op]}"`} val="${op === '<>' && v === '' ? NOT_BLANK : val(v)}"/>`;
       const two = cond.join && cond.op2 && cond.value2 !== undefined ? one(cond.op2, cond.value2) : '';
       return `<filterColumn colId="${colId}"><customFilters${cond.join === 'and' && two ? ' and="1"' : ''}>${one(cond.op, cond.value)}${two}</customFilters></filterColumn>`;
     }
@@ -3468,8 +3471,10 @@ function readFilterColumn(fc: Element): Condition | null {
       const m = /^\*(.*)\*$/.exec(raw);
       const plain = m && op === '=' ? unescapeWildcards(m[1]) : null;
       if (plain !== null) return { op, value: raw, contains: plain };
+      // (only spaces are not the number 0)
+      if (op === '<>' && raw === NOT_BLANK) return { op, value: '' };
       const n = Number(raw);
-      return { op, value: raw !== '' && Number.isFinite(n) ? n : raw };
+      return { op, value: raw.trim() !== '' && Number.isFinite(n) ? n : raw };
     };
     if (!list.length) return null;
     const a = one(list[0]);

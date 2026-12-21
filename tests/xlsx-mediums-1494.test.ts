@@ -411,3 +411,39 @@ describe('1494 ▸ pictures and shapes turned about 90 or 270 degrees', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------- V11-36
+
+describe('1494 ▸ Excel\'s filter with (Blanks) unticked', () => {
+  const sheet = 'xl/worksheets/sheet1.xml';
+  /** A filtered sheet, saved without our part, with `custom` as its filter on column A (rows: 0, blank, 5, x). */
+  const filtered = async (custom: string) => {
+    const wb = new Workbook(['Data']);
+    put(wb.sheets[0], [['Mass', 'Run'], ['0', 'a'], ['', 'b'], ['5', 'c'], ['x', 'd']]);
+    wb.sheets[0].setFilter({ range: { r1: 0, c1: 0, r2: 4, c2: 1 }, conditions: {} });
+    const f = foreign(await saved(wb));
+    edit(f, sheet, (t) => t.replace(/<autoFilter ref="([^"]*)">?<?\/(?:autoFilter)?>/, `<autoFilter ref="$1"><filterColumn colId="0"><customFilters${custom.includes('><') ? ' and="1"' : ''}>${custom}</customFilters></filterColumn></autoFilter>`));
+    return f;
+  };
+  const hiddenRows = (wb: Workbook) => [...wb.sheets[0].hiddenRows.keys()].sort();
+
+  it('hides the blank rows, not those with 0, and is saved as Excel has it', async () => {
+    const { book } = await reopen(await filtered('<customFilter operator="notEqual" val=" "/>'));
+    const s = book.sheets[0];
+    book.edit('Reapply', () => s.applyFilter());
+    expect(hiddenRows(book)).toEqual([2]);
+    const f = await saved(book);
+    expect(text(f, sheet)).toContain('<customFilter operator="notEqual" val=" "/>');
+    const back = (await reopen(foreign(f))).book;
+    expect(back.sheets[0].filter?.conditions).toEqual(s.filter?.conditions);
+  });
+
+  it('with a second test, and beside a real "does not equal 0"', async () => {
+    const both = (await reopen(await filtered('<customFilter operator="notEqual" val=" "/><customFilter operator="notEqual" val="0"/>'))).book;
+    both.edit('Reapply', () => both.sheets[0].applyFilter());
+    expect(hiddenRows(both)).toEqual([1, 2]);
+    const zero = (await reopen(await filtered('<customFilter operator="notEqual" val="0"/>'))).book;
+    zero.edit('Reapply', () => zero.sheets[0].applyFilter());
+    expect(hiddenRows(zero)).toEqual([1]);
+  });
+});
