@@ -12,6 +12,7 @@ import { emptyTable } from '../src/table';
 import { tableCells } from '../src/editor/table-figs';
 import { shapeBox } from '../src/objects';
 import { ENERGY_DEFAULTS, energyPlotGeometry, plotFromBox, putEnergy } from '../src/design/energy';
+import { makeSmart, slotToHolder } from '../src/chem/smart-scheme';
 import { newDSplitPlate, plateFromBox, putPlate } from '../src/design/plates';
 
 /** An editor on a page with no canvas (a context that does nothing, text five points a character). */
@@ -425,5 +426,90 @@ describe('smaller canvas fixes', () => {
     expect(hints({ kind: 'shape', id, which: 'se', at: { x: 0, y: 0 } })).toEqual([]);
     ed.cropping = null;
     expect(hints({ kind: 'caption', id: 1, which: 'se', at: { x: 0, y: 0 } })).toEqual([]);
+  });
+});
+
+describe('Lock Structures', () => {
+  /** Ethane to text to propane, a step between each; as a Smart Scheme when asked. */
+  function scheme(smart: boolean, mids: 'text' | 'box' = 'text'): { doc: Doc; ed: any; id: number; text: number; box: number; where: () => string; said: () => number } {
+    const { doc, ed } = editor();
+    const L = doc.style.bondLength;
+    let id = 0, text = 0, box = 0;
+    const arrow = (x: number) => doc.addArrow({ tail: { x, y: 100 }, head: { x: x + 3 * L, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 }).id;
+    doc.edit('Draw', () => {
+      const [a] = chain(doc, 2, 100, 100);
+      const r1 = arrow(100 + 2 * L);
+      text = doc.addCaption({ x: 100 + 7 * L, y: 100, runs: [{ text: 'alkene' }], justify: 'center' }).id;
+      const r2 = arrow(100 + 10 * L);
+      const [b] = chain(doc, 3, 100 + 14 * L, 100);
+      doc.updateArrow(r1, { step: { reactants: ['a' + a], products: ['c' + text], above: [], below: [] } });
+      doc.updateArrow(r2, { step: { reactants: ['c' + text], products: ['a' + b], above: [], below: [] } });
+      if (smart) id = makeSmart(doc, ed.fullMeasure(), { atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), captions: new Set([text]), arrows: new Set([r1, r2]), shapes: new Set() }, { layout: 'line' })!;
+      if (mids === 'box') box = slotToHolder(doc, ed.fullMeasure(), id, 1)!;
+    });
+    // (off the line a layout gives, so laying it out again moves the structures)
+    doc.edit('Nudge', () => doc.moveAtoms([...doc.atoms.keys()].slice(2), 9, 14));
+    let n = 0;
+    ed.onSmartLocked = () => { n++; };
+    ed.structuresLocked = true;
+    return { doc, ed, id, text, box, where: () => JSON.stringify([...doc.atoms.values()].map((a) => [a.x, a.y])), said: () => n };
+  }
+
+  it('keeps Arrange Scheme from moving structures', () => {
+    const { doc, ed, where } = scheme(false);
+    const was = where(), top = doc.topStep;
+    expect(ed.arrangeScheme({ kind: 'down' })).toBe(false);
+    expect(where()).toBe(was);
+    expect(ed.arrangeHoldsStructures()).toBe(true);
+    expect(doc.topStep).toBe(top);
+    ed.structuresLocked = false;
+    expect(ed.arrangeScheme({ kind: 'down' })).toBe(true);
+    expect(where()).not.toBe(was);
+  });
+
+  it('still lets Arrange Scheme lay out a scheme of text alone', () => {
+    const { doc, ed } = editor();
+    doc.edit('Draw', () => {
+      const words = [100, 260].map((x) => doc.addCaption({ x, y: 100, runs: [{ text: 'alkene' }], justify: 'center' }).id);
+      doc.addArrow({ tail: { x: 130, y: 100 }, head: { x: 230, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, step: { reactants: ['c' + words[0]], products: ['c' + words[1]], above: [], below: [] } });
+    });
+    ed.structuresLocked = true;
+    expect(ed.arrangeHoldsStructures()).toBe(false);
+    expect(ed.arrangeScheme({ kind: 'down' })).toBe(true);
+  });
+
+  it('keeps Delete and Cut from taking a species out of a Smart Scheme with structures', () => {
+    const { doc, ed, text, where, said } = scheme(true);
+    const was = where();
+    sel(ed, { captions: [text] });
+    ed.deleteSelection();
+    expect(doc.captions.has(text)).toBe(true);
+    expect(where()).toBe(was);
+    expect(said()).toBe(1);
+    expect([...ed.sel.captions]).toEqual([text]);
+    // (what Cut asks before it copies anything)
+    expect(ed.speciesHeld()).toBe(true);
+    ed.structuresLocked = false;
+    expect(ed.speciesHeld()).toBe(false);
+    ed.deleteSelection();
+    expect(doc.captions.has(text)).toBe(false);
+  });
+
+  it("keeps a paste into a dashed species box from moving the scheme's structures", () => {
+    const { doc, ed, box, where, said } = scheme(true, 'box');
+    const was = where(), top = doc.topStep;
+    const drawing = new Doc();
+    drawing.edit('Draw', () => { chain(drawing, 2, 0, 0); });
+    expect(ed.fillSpeciesBox(box, drawing)).toBe(false);
+    expect(doc.shapes.has(box)).toBe(true);
+    expect(where()).toBe(was);
+    expect(doc.topStep).toBe(top);
+    expect(said()).toBe(1);
+    // (what Paste asks before it reads the clipboard's structure)
+    expect(ed.boxHeld(box)).toBe(true);
+    ed.structuresLocked = false;
+    expect(ed.boxHeld(box)).toBe(false);
+    expect(ed.fillSpeciesBox(box, drawing)).toBe(true);
+    expect(doc.atoms.size).toBe(7);
   });
 });

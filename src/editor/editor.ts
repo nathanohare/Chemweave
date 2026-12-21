@@ -75,7 +75,7 @@ import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type Ring
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
-import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
+import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
 import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
@@ -4836,11 +4836,17 @@ export class Editor {
     const id = [...s.shapes][0];
     return holderFrameOf(this.doc, id) !== null ? id : null;
   }
+  /** Is this dashed species box in a Smart Scheme whose structures Lock Structures holds (filling it lays the scheme out again)? */
+  boxHeld(holder: number): boolean {
+    const frame = holderFrameOf(this.doc, holder);
+    return frame !== null && this.keepsStructures(frame);
+  }
   /** Put a drawing in place of a dashed species box: it goes in the middle of the box and becomes that species (`keepGroups`: insertDrawing's). */
   fillSpeciesBox(holder: number, drawing: Doc, keepGroups = false): boolean {
     const sh = this.doc.shapes.get(holder);
     const frame = holderFrameOf(this.doc, holder);
     if (!sh || frame === null) return false;
+    if (this.boxHeld(holder)) { this.onSmartLocked(); return false; }
     let ok = false;
     this.doc.edit('Paste into Species', () => {
       const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 }, 'Paste', keepGroups);
@@ -6307,12 +6313,20 @@ export class Editor {
   private deleteSmartSpecies(tell = true): string | null {
     const plan = this.smartSpeciesPicked();
     if (!plan) return null;
+    // (the species left are laid out again: held as the list's × is by Lock Structures)
+    if (this.keepsStructures(plan.id)) { this.onSmartLocked(); return ''; }
     let got = { done: 0, kept: '' };
     this.doc.edit('Remove Species', () => { got = this.removeSpecies(this.doc, this.fullMeasure(), plan.id, plan.refs); });
     if (got.kept && tell) this.onNotice(got.kept, 6000);
     if (got.done) { this.sel = emptySel(); this.sel.shapes.add(plan.id); }
     this.changed();
     return got.kept;
+  }
+
+  /** Are whole species of a Smart Scheme selected that Lock Structures holds (Delete and Cut leave them)? */
+  speciesHeld(): boolean {
+    const plan = this.structuresLocked ? this.smartSpeciesPicked() : null;
+    return !!plan && this.keepsStructures(plan.id);
   }
 
   /**
@@ -7422,6 +7436,8 @@ export class Editor {
    */
   arrangeScheme(opts: ArrangeOptions): boolean | 'unchanged' {
     const m = this.fullMeasure();
+    // (a layout moves structures: none moves through Lock Structures; a scheme of text alone has none to move)
+    if (this.structuresLocked && this.arrangeHoldsStructures()) return false;
     const s = this.sel;
     const plan = planArrange(this.doc, m, { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows }, opts);
     if (!plan) return false;
@@ -7432,6 +7448,13 @@ export class Editor {
     for (const id of made) this.sel.arrows.add(id);
     this.changed();
     return true;
+  }
+
+  /** Does what Arrange Scheme would lay out (the selected scheme, else the whole drawing's) have a structure in it (what Lock Structures holds)? */
+  arrangeHoldsStructures(): boolean {
+    const s = this.sel;
+    const { nodes, links } = readScheme(this.doc, this.fullMeasure(), { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows });
+    return [...nodes.flatMap((n) => n.items), ...links.flatMap((l) => [...l.above, ...l.below, ...l.inside])].some((it) => it.atoms.length > 0);
   }
 
   /** The selected structures (any atom of one picks it all), in reading order: the species for a new catalytic cycle. */
