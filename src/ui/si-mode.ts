@@ -932,7 +932,19 @@ export class SiMode {
 
   private mentionTip: MentionTip;
 
-  constructor(private host: SiModeHost) {
+  private readonly host: SiModeHost;
+
+  constructor(app: SiModeHost) {
+    // (what a change left undone is said with the command's own message, not over it: sayLeftUndone)
+    this.host = Object.create(app, {
+      flash: {
+        value: (msg: string, ms?: number): void => {
+          const left = this.leftToSay;
+          this.leftToSay = '';
+          if (left) app.flash(`${msg} ${left}`, Math.max(ms ?? 0, 10000)); else app.flash(msg, ms);
+        }, writable: true, configurable: true,
+      },
+    }) as SiModeHost;
     const work = document.querySelector('#work')!;
     this.pane = el('div');
     this.pane.id = 'si-pane';
@@ -6250,6 +6262,7 @@ export class SiMode {
         this.sayLeftUndone(p);
       } catch (e) {
         failed = true;
+        p.leftUndone.length = 0;   // (of a step that failed: nothing to say with a later one)
         this.host.flash(e instanceof SiProjectError ? e.message : `Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
         // (a text box's save: the page is not drawn again from the folder, which would take away what was typed;
         // the text stays in its box, to be saved again when the box is left, or copied when the project is read-only now)
@@ -6281,16 +6294,21 @@ export class SiMode {
     return this.queued(p, async () => {
       if (p.revision !== rev) throw new SiProjectError(READ_AGAIN);
       const j = journalOf(p.folder);
-      const got = await (j ? j.step(label, f) : f());
+      let got: T;
+      // (what a step that failed left undone isn't said with a later one)
+      try { got = await (j ? j.step(label, f) : f()); } catch (e) { p.leftUndone.length = 0; throw e; }
       this.sayLeftUndone(p);
       return got;
     });
   }
 
-  /** Say what a change that was made left undone (SiProject.leftUndone), after what the command itself says. */
+  /** What a change that was made left undone, until it is said: with the command's own message, or alone when it has none. */
+  private leftToSay = '';
   private sayLeftUndone(p: SiProject): void {
     const left = p.leftUndone.splice(0);
-    if (left.length) setTimeout(() => this.host.flash([...new Set(left)].join(' '), 10000));
+    if (!left.length) return;
+    this.leftToSay = [...new Set(left)].join(' ');
+    setTimeout(() => { const say = this.leftToSay; this.leftToSay = ''; if (say) this.host.flash(say, 10000); });
   }
 
   /**
@@ -8009,6 +8027,7 @@ export class SiMode {
     const lib = await this.host.library();
     const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [r.authors[0], r.journal, r.year].filter(Boolean).join(', '), 'My Library has no references yet: add them in References ▸ My Library.');
     if (!picked.length) return;
+    let done = false;
     await this.act(async () => {
       const ids: string[] = [];
       for (const r of picked) {
@@ -8023,8 +8042,10 @@ export class SiMode {
         const refs = Array.isArray(v.refs) ? (v.refs as string[]) : [];
         await p.setValue(c, 'references', { ...v, refs: [...refs, ...ids.filter((i) => !refs.includes(i))] });
       }
+      done = true;
     });
-    if (!c) this.host.flash(`No compound is selected, so ${picked.length === 1 ? 'it was' : `${picked.length} were`} added to the project’s reference list only.`);
+    // (not when it could not be saved: act said why)
+    if (!c && done) this.host.flash(`No compound is selected, so ${picked.length === 1 ? 'it was' : `${picked.length} were`} added to the project’s reference list only.`);
   }
 }
 

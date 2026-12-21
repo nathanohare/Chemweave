@@ -598,8 +598,8 @@ export class SiRichBox {
       b.addEventListener('click', () => {
         const range = document.createRange();
         // (where the “@” was typed, not where the caret is now)
-        const len = node.textContent?.length ?? 0;
-        if (!node.isConnected || len < end) { this.closeMenu(); return; }
+        // (and only while what was typed is still there: the text can have changed under the menu)
+        if (!node.isConnected || (node.textContent ?? '').slice(end - m[0].length, end) !== m[0]) { this.closeMenu(); return; }
         range.setStart(node, end - m[0].length);
         range.setEnd(node, end);
         range.deleteContents();
