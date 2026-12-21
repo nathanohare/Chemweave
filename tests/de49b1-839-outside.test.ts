@@ -120,8 +120,9 @@ describe('an older project’s PDF figure caption, moved', () => {
   });
 });
 
-describe('a mention of a figure left out', () => {
-  it('is said in the notes, as the figure’s number prints with nothing to point at', async () => {
+describe('a mention of a figure whose picture is missing', () => {
+  // (the maintainer's decision of 2026-12-21: such a figure is printed, with its number and caption)
+  it('has the figure’s number to point at, over its caption, with “Picture missing” in its place', async () => {
     const f = exampleFolder();
     const p = await SiProject.open(f);
     const s = p.sections.find((x) => x.type === 'text' && x.folder.includes('reaction-optimizatio'))!;
@@ -129,8 +130,10 @@ describe('a mention of a figure left out', () => {
     await p.saveSection(s);
     await p.writeSectionText(s, `${(await p.readSectionText(s)).trimEnd()}\nAs @{f-0000abcd} shows.\n!figure{f-0000abcd} Structure of the product`);
     const got = await compileSi(await SiProject.open(f), host);
-    expect(plainText(got.doc.runs)).not.toContain('Structure of the product');
-    expect(got.notes.some((n) => /A mention points to Figure S\d+, which is left out/.test(n))).toBe(true);
+    const text = plainText(got.doc.runs);
+    const label = /As (Figure S\d+) shows/.exec(text)![1];
+    expect(text).toMatch(new RegExp(`Picture missing\\n${label}.*Structure of the product`));
+    expect(got.notes.some((n) => /A mention points to/.test(n))).toBe(false);
   });
 });
 
