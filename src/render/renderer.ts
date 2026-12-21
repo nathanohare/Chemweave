@@ -20,7 +20,7 @@ import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type 
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
@@ -2342,7 +2342,7 @@ export class Renderer {
     const marks = r.noGo || r.dipole;
     const elbowed = r.elbow && !r.equilibrium && !r.shaftSpacing;
     const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
-    const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
+    const route = !marks ? null : elbowed ? elbowRoute(r, doc && turnsIn(doc.shapes)) : bz ? sampleBez(bz) : null;
     const L = route ? polylineLength(route) : len(d);
     if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
@@ -2387,7 +2387,7 @@ export class Renderer {
 
   /** An elbow connector: square bends, with its heads along its first and last legs. */
   private elbowArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, doc?: Doc): void {
-    const pts = elbowRoute(r, doc && ((id) => doc.shapes.get(id)));
+    const pts = elbowRoute(r, doc && turnsIn(doc.shapes));
     if (pts.length < 2) return;
     const n = pts.length;
     const dirEnd = norm(sub(pts[n - 1], pts[n - 2])), dirStart = norm(sub(pts[0], pts[1]));

@@ -9,6 +9,7 @@ import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
+import { moveShapesRound, shapesRound } from './scheme-shapes';
 import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
@@ -887,10 +888,12 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
   doc.edit(label, () => {
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
+    const round = shapesRound(doc, items);
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
+      moveShapesRound(doc, round, it, d);
       if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));

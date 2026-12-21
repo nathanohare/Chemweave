@@ -3,7 +3,7 @@
 // the size needed nearest the middle of the window is found.
 
 import type { Doc } from '../model';
-import { arrowPoints } from '../objects';
+import { arrowPoints, turnsIn } from '../objects';
 import type { Rect, Vec } from '../geom';
 
 /**
@@ -43,7 +43,7 @@ export function freeSpace(doc: Doc, w: number, h: number, near: Vec, margin: num
   // each caption as the drawing's bounds measure it (the whole text, every line)
   for (const c of doc.captions.values()) fill(doc.captionExtent(c));
   for (const r of doc.arrows.values()) {
-    const pts = arrowPoints(r, 12, (id) => doc.shapes.get(id));
+    const pts = arrowPoints(r, 12, turnsIn(doc.shapes));
     for (const p of pts) dot(p, L / 3);
     // (a straight arrow is just its two ends: its shaft is marked too)
     for (let i = 1; i < pts.length; i++) along(pts[i - 1], pts[i]);

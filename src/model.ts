@@ -5,7 +5,7 @@
 import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect, boundSweep } from './geom';
 import { DocStyle, ACS_1996 } from './style';
-import { arrowPoints, gluePoint, paintedBox } from './objects';
+import { arrowPoints, ELBOW_STUB, gluePoint, paintedBox, turnsIn } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
@@ -2491,12 +2491,13 @@ export class Doc {
     } else if (kind === 'c') this.dirtyCaptions.push(e as Caption);
     else if (kind === 'r') {
       const r = e as Arrow;
-      const pad = r.sweep || r.bez ? Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y) * (r.bez ? 1.5 : 1) : r.headWidth + 2;
+      // (an elbow leaves each end by its stub before it bends, whichever way its shape is turned)
+      const pad = r.sweep || r.bez ? Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y) * (r.bez ? 1.5 : 1) : r.headWidth + 2 + (r.elbow ? ELBOW_STUB : 0);
       this.dirtyRects.push({ x1: Math.min(r.tail.x, r.head.x) - pad, y1: Math.min(r.tail.y, r.head.y) - pad, x2: Math.max(r.tail.x, r.head.x) + pad, y2: Math.max(r.tail.y, r.head.y) + pad });
       // an arc bent far round (past about 250°) reaches further from its chord than that: its own points too
-      if (r.sweep || r.bez || r.elbow) {
+      if (r.sweep || r.bez) {
         let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
-        for (const q of arrowPoints(r, 24, (s) => this.shapes.get(s))) { x1 = Math.min(x1, q.x); y1 = Math.min(y1, q.y); x2 = Math.max(x2, q.x); y2 = Math.max(y2, q.y); }
+        for (const q of arrowPoints(r, 24)) { x1 = Math.min(x1, q.x); y1 = Math.min(y1, q.y); x2 = Math.max(x2, q.x); y2 = Math.max(y2, q.y); }
         const m = (r.headWidth || 0) + (r.lineWidth ?? 1) + 4;
         if (x1 <= x2) this.dirtyRects.push({ x1: x1 - m, y1: y1 - m, x2: x2 + m, y2: y2 + m });
       }
@@ -3449,7 +3450,7 @@ export class Doc {
     const grow = (x: number, y: number) => { if (x < x1) x1 = x; if (y < y1) y1 = y; if (x > x2) x2 = x; if (y > y2) y2 = y; };
     for (const a of this.atoms.values()) grow(a.x, a.y);
     for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
-    for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12, (s) => this.shapes.get(s))) grow(p.x, p.y);
+    for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12, turnsIn(this.shapes))) grow(p.x, p.y);
     // (a shape as painted: turned, a bracket's other half, a shadow; #797, from #753)
     for (const s of this.shapes.values()) { const b = paintedBox(s); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     if (x1 === Infinity) return null;

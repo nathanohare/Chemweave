@@ -13,6 +13,7 @@ import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
 import { atomsOf, moveItemShape, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { moveShapesRound, shapesRound } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
 
 export { isNumberedList };
@@ -276,8 +277,8 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
-    const together = atomsOf(moving);
-    for (const it of moving) moveItem(doc, it, d, together);
+    const together = atomsOf(moving), round = shapesRound(doc, items);
+    for (const it of moving) { moveShapesRound(doc, round, it, d); moveItem(doc, it, d, together); }
   }
   lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }

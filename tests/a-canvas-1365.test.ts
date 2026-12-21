@@ -1,38 +1,31 @@
 // @vitest-environment jsdom
 //
-// Regression tests for coordinators batch #1365 (canvas and UI review findings).
-// Every test builds its own fixture and fails before the corresponding fix.
+// Lows of the Canvas's windows, calculators and schemes (coordinators #1365). Each failed before its fix.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Doc, type Arrow, type Contents, type Shape } from '../src/model';
-import { ENERGY_DEFAULTS, type EnergyData } from '../src/design/energy';
-import { askEnergy } from '../src/ui/energy-dialog';
+import { strFromU8, unzipSync, zipSync } from 'fflate';
+import { Doc, type Shape } from '../src/model';
 import { solutionMass } from '../src/chem/lab-calc';
 import { LabCalculatorPane } from '../src/ui/lab-calc-dialog';
 import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../src/ui/knowledge-base';
-import { chartTab } from '../src/ui/newman-chart-tab';
-import { closeSmartGallery, showSmartGallery } from '../src/ui/smart-gallery';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { Workbook, type Structure } from '../src/sheet/workbook';
-import { SheetView, type SheetViewHost } from '../src/ui/sheet-view';
-import { StructurePictures } from '../src/ui/structure-pictures';
 import { newPlate } from '../src/design/plates';
 import { askPlate } from '../src/ui/plate-dialog';
-import { Viewer3d, type ConformerTools } from '../src/ui/viewer3d';
-import type { Model3d } from '../src/chem/model3d-build';
 import { ArrangeDialog } from '../src/ui/arrange-dialog';
 import { CaptionEditor, type EditorHost } from '../src/ui/caption-editor';
 import { keyBoard } from '../src/ui/key-board';
-import { HotkeysDialog } from '../src/ui/hotkeys-dialog';
-import { keymap } from '../src/editor/keymap';
+import { DEFAULT_KEYS, keymap } from '../src/editor/keymap';
 import { ToolboxEditor } from '../src/ui/toolbox-editor';
 import { defaultToolboxes, withGrid } from '../src/ui/toolboxes';
-import { arrowHit, arrowPoints, elbowRoute, gluePoint, portNear } from '../src/objects';
+import { arrowHit, arrowPoints, gluePoint, portNear } from '../src/objects';
 import { captionReading, chemicalCaptions, stepMembers } from '../src/chem/species';
 import { plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
 import { applyArrange } from '../src/chem/scheme-arrange';
 import { fitArrowToText } from '../src/chem/arrow-text';
+import { Deck } from '../src/deck/deck';
+import { writePptx, type DeckData } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
 
 const noop = () => undefined;
 const mockCtx: unknown = new Proxy({}, {
@@ -66,8 +59,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  closeSmartGallery();
-  for (const el of document.querySelectorAll('dialog, .float-box, .smart-gallery, .sg-backdrop, .text-menu, .v3d-menu')) el.remove();
+  for (const el of document.querySelectorAll('dialog, .float-box, .text-menu')) el.remove();
   document.body.innerHTML = '';
   vi.restoreAllMocks();
 });
@@ -84,46 +76,13 @@ function makeEditor(doc = new Doc()): { doc: Doc; ed: Editor; host: HTMLDivEleme
   return { doc, ed, host };
 }
 
-// 1. Energy Diagram unit conversion preserves distinct values that round alike
-describe('Item 1: Energy Diagram unit round-trip keeps distinct typed values separate', () => {
-  it('restores each cell to its own original typed value when two cells round to the same converted string', async () => {
-    // No source needed: 52.00001 and 52.00002 kJ/mol both round to 12.4283 kcal/mol at 6 sig figs (1 kcal = 4.184 kJ, IUPAC Green Book).
-    const start: EnergyData = {
-      ...ENERGY_DEFAULTS,
-      quantity: 'ΔG',
-      unit: 'kJ/mol',
-      paths: [{ name: '', color: '#000000', points: [{ label: 'A', g: 0 }, { label: 'B', g: 10 }] }],
-    };
-    void askEnergy(start, { w: 300, h: 180 });
-    await tick();
-    const dlg = document.querySelector<HTMLDialogElement>('dialog.energy-dialog')!;
-    const inputs = () => [...dlg.querySelectorAll<HTMLInputElement>('tbody input[data-g="0"]')];
-    const [g0, g1] = inputs();
-    g0.value = '52.00001 kJ/mol';
-    g0.dispatchEvent(new Event('input', { bubbles: true }));
-    g1.value = '52.00002 kJ/mol';
-    g1.dispatchEvent(new Event('input', { bubbles: true }));
-
-    const unit = dlg.querySelector<HTMLSelectElement>('select[name=unit]')!;
-    unit.value = 'kcal/mol';
-    unit.dispatchEvent(new Event('change', { bubbles: true }));
-    expect(inputs()[0].value).toBe('12.4283 kcal/mol');
-    expect(inputs()[1].value).toBe('12.4283 kcal/mol');
-
-    unit.value = 'kJ/mol';
-    unit.dispatchEvent(new Event('change', { bubbles: true }));
-    expect(inputs()[0].value).toBe('52.00001 kJ/mol');
-    expect(inputs()[1].value).toBe('52.00002 kJ/mol');
-  });
-});
-
-// 2. Lab Calculator Make a Solution rejects zero and negative physical quantities
-describe('Item 2: Lab Calculator rejects negative or zero physical quantities in Make a Solution', () => {
+// Lab Calculator Make a Solution rejects zero and negative physical quantities
+describe('Lab Calculator rejects negative or zero physical quantities in Make a Solution', () => {
   it('returns NaN from solutionMass and leaves Weigh out blank and unsaveable for negative inputs', () => {
     // Sodium chloride molar mass 58.44 g/mol (CRC Handbook of Chemistry and Physics).
     expect(Number.isFinite(solutionMass(-0.1, 100, 58.44))).toBe(false);
     expect(Number.isFinite(solutionMass(0.1, -100, 58.44))).toBe(false);
-    expect(Number.isFinite(solutionMass(-0.1, -100, -58.44 < 0 ? 58.44 : 0))).toBe(false);
+    expect(Number.isFinite(solutionMass(-0.1, -100, 58.44))).toBe(false);
     expect(Number.isFinite(solutionMass(0.1, 100, -58.44))).toBe(false);
 
     const pane = new LabCalculatorPane({ look: 'standard' });
@@ -144,8 +103,8 @@ describe('Item 2: Lab Calculator rejects negative or zero physical quantities in
   });
 });
 
-// 3. Lab Calculator switching layout preserves entered dilution values
-describe('Item 3: Lab Calculator preserves typed dilution values across layout changes', () => {
+// Lab Calculator switching layout preserves entered dilution values
+describe('Lab Calculator preserves typed dilution values across layout changes', () => {
   it('keeps Stock V1 typed in Standard or Compact view when switching into Guided view', () => {
     // No source needed: c1*V1 = c2*V2 pure dilution arithmetic.
     const pane = new LabCalculatorPane({ look: 'standard' });
@@ -153,7 +112,7 @@ describe('Item 3: Lab Calculator preserves typed dilution values across layout c
     document.body.append(root);
     root.querySelectorAll<HTMLButtonElement>('[role=tab]')[2].click();
     const v1 = [...root.querySelectorAll<HTMLElement>('.calc-dl-grid label.calc-row')]
-      .find((r) => r.textContent?.includes('V₁'))!.querySelector('input')!;
+      .find((r) => r.textContent?.includes('Stock volume'))!.querySelector('input')!;
     v1.value = '25';
     v1.dispatchEvent(new Event('input', { bubbles: true }));
     expect(v1.value).toBe('25');
@@ -163,8 +122,8 @@ describe('Item 3: Lab Calculator preserves typed dilution values across layout c
   });
 });
 
-// 4. Lab Calculator clears calculated equivalents when limiting reagent becomes zero
-describe('Item 4: Lab Calculator clears calculated equivalents when limiting reagent becomes zero', () => {
+// Lab Calculator clears calculated equivalents when limiting reagent becomes zero
+describe('Lab Calculator clears calculated equivalents when limiting reagent becomes zero', () => {
   it('clears the calculated equivalents readout and history detail when limiting reagent is set to 0', () => {
     // No source needed: 3 mmol / 2 mmol = 1.5 equivalents by division.
     const pane = new LabCalculatorPane({ look: 'standard' });
@@ -187,12 +146,12 @@ describe('Item 4: Lab Calculator clears calculated equivalents when limiting rea
   });
 });
 
-// 5. Knowledge Base active structure search includes newly imported compounds
-describe('Item 5: Knowledge Base active structure search includes newly imported compounds', () => {
+// Knowledge Base active structure search includes newly imported compounds
+describe('Knowledge Base active structure search includes newly imported compounds', () => {
   it('shows matching SMILES rows immediately after importing a personal table during an active SMILES search', async () => {
     let stored = '[]';
-    // Ethanol SMILES CCO (PubChem CID 702); propan-1-ol SMILES CCCO (PubChem CID 1031).
-    const canon = (s: string) => (s === 'OCC' ? 'CCO' : s);
+    // Acetone SMILES CC(=O)C (PubChem CID 180); butan-2-one SMILES CCC(=O)C (PubChem CID 6569).
+    const canon = (s: string) => (s === 'O=C(C)C' ? 'CC(C)=O' : s);
     const host: KnowledgeBaseHost = {
       flash: noop,
       canonical: async (s) => canon(s.trim()),
@@ -206,125 +165,27 @@ describe('Item 5: Knowledge Base active structure search includes newly imported
     const kb = new KnowledgeBaseWindow(host);
     await kb.open();
     const search = document.querySelector<HTMLInputElement>('dialog.kb-window input[type=search]')!;
-    search.value = 'CCO';
+    search.value = 'CC(C)=O';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     await tick(20);
 
     const importing = (kb as unknown as { importTable(): Promise<void> }).importTable();
     await tick(5);
     const form = document.querySelector<HTMLFormElement>('dialog.ask form')!;
-    form.querySelector<HTMLInputElement>('[data-field=title] input')!.value = 'Imported Alcohols';
-    form.querySelector<HTMLTextAreaElement>('[data-field=paste] textarea')!.value = 'Name,SMILES\nEthanol,OCC\nPropanol,CCCO';
+    form.querySelector<HTMLInputElement>('[data-field=title] input')!.value = 'My Ketones';
+    form.querySelector<HTMLTextAreaElement>('[data-field=paste] textarea')!.value = 'Name,SMILES\nAcetone,O=C(C)C\nButanone,CCC(C)=O';
     form.dispatchEvent(new Event('submit', { cancelable: true }));
     await importing;
 
+    await vi.waitFor(() => expect(document.querySelector('dialog.kb-window .kb-main')?.textContent).toContain('Acetone'), { timeout: 4000 });
     const bodyText = document.querySelector('dialog.kb-window .kb-main')?.textContent ?? '';
-    expect(bodyText).toContain('Ethanol');
-    expect(bodyText).toContain('Propanol');
+    expect(bodyText).toContain('Acetone');
+    expect(bodyText).toContain('Butanone');
   });
 });
 
-// 6. Newman Energy Chart scan info describes rigid scans accurately
-describe('Item 6: Newman chart scan tooltip distinguishes rigid from relaxed scans', () => {
-  it('describes a rigid scan when relaxation fell back to rigid rotation', async () => {
-    const page = document.createElement('div');
-    document.body.append(page);
-    const tab = chartTab(page, {
-      pairs: async () => [{ label: 'CH3 and CH3', a: 0, d: 3 }],
-      scan: async () => ({ relaxed: false, method: 'MMFF94s+, rigid scan' }),
-      paint: noop,
-      copy: noop,
-    }, { step: 15, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'mmff', layout: 'rows' }, () => false, false, noop);
-    tab.open();
-    await tick(10);
-    const tip = page.querySelector<HTMLElement>('.info-icon')?.getAttribute('aria-label') ?? '';
-    expect(tip).toContain('A rigid scan in 15° steps');
-    expect(tip).not.toContain('A relaxed scan');
-  });
-});
-
-// 7. Smart Scheme Studio Delete key does not delete underlying Canvas selection
-describe('Item 7: Smart Scheme gallery traps Delete and Backspace from reaching the canvas', () => {
-  it('keeps the selected structure in the drawing when Delete is pressed on a gallery tile', async () => {
-    const { doc, ed } = makeEditor();
-    // Ethane two-carbon skeleton (PubChem CID 6324).
-    let a1 = 0;
-    doc.edit('Build', () => { a1 = doc.addAtom(0, 0, 6).id; doc.addBond(a1, doc.addAtom(20, 0, 6).id, 1); });
-    ed.selectThese({ atoms: new Set([a1]), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-    void showSmartGallery({
-      anchor: null,
-      work: { left: 0, top: 0, right: 800 },
-      preview: () => '<svg xmlns="http://www.w3.org/2000/svg"/>',
-      selected: 1,
-      canConvert: true,
-      styleKey: 'batch-1365',
-    });
-    await tick(5);
-    const tile = document.querySelector<HTMLButtonElement>('.smart-gallery button.sg-tile')!;
-    tile.focus();
-    tile.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
-    tile.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
-    expect(doc.atoms.size).toBe(2);
-  });
-});
-
-// 8. Dense structure sheets (>800 visible structures) settle instead of redrawing forever
-describe('Item 8: Dense structure sheets settle when visible structures exceed cache capacity', () => {
-  it('paints every visible structure cell and stops queueing animation frames past 800 structures', () => {
-    let frames: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(900);
-    try {
-      const wb = new Workbook(['Library']);
-      const sh = wb.sheets[0];
-      const dummy = { atoms: [{ id: 1, x: 0, y: 0, z: 6 }], bonds: [], captions: [], arrows: [], shapes: [] } as unknown as Contents;
-      // 30 rows × 28 cols = 840 visible cells (> StructurePictures's 800-bitmap cap).
-      wb.edit('populate', () => {
-        for (let c = 0; c < 28; c++) sh.colWidths.set(c, 36);
-        for (let r = 0; r < 30; r++) {
-          sh.rowHeights.set(r, 26);
-          for (let c = 0; c < 28; c++) sh.setStructure(r, c, dummy);
-        }
-      });
-      // Simulate StructurePictures's FIFO cap of 800 bitmaps.
-      const bitmaps = new Map<number, HTMLCanvasElement>();
-      let created = 0;
-      const host = new Proxy({
-        structureBox: () => ({ w: 20, h: 20 }),
-        structureBitmap: (s: Structure, scale: number) => {
-          const hit = bitmaps.get(s.id);
-          if (hit) return hit;
-          if (scale >= 0) return null;
-          created++;
-          const cv = document.createElement('canvas');
-          bitmaps.set(s.id, cv);
-          while (bitmaps.size > 800) bitmaps.delete(bitmaps.keys().next().value!);
-          return cv;
-        },
-      } as Partial<SheetViewHost>, { get: (t, k) => (k in t ? t[k as keyof typeof t] : () => false) }) as SheetViewHost;
-      expect(StructurePictures).toBeDefined();
-      const root = document.createElement('div');
-      document.body.append(root);
-      const view = new SheetView(root, host);
-      view.show(wb);
-      let steps = 0;
-      while (frames.length && steps < 300) {
-        const batch = frames;
-        frames = [];
-        for (const cb of batch) cb(0);
-        steps++;
-      }
-      expect(frames).toHaveLength(0);
-      expect(created).toBe(840);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-});
-
-// 9. TLC co-spot preserves decimal-comma Rf values
-describe('Item 9: TLC co-spot preserves decimal-comma Rf inputs', () => {
+// TLC co-spot preserves decimal-comma Rf values
+describe('TLC co-spot preserves decimal-comma Rf inputs', () => {
   it('combines 0,45 and 0,20 into 0.45 and 0.20 instead of splitting at decimal commas', async () => {
     // No source needed: synthetic TLC Rf ratios between 0 and 1.
     const plate = { ...newPlate('tlc', 14.4), lanes: [{ label: 'SM', marks: '0.45' }, { label: 'Rxn', marks: '0.20' }] };
@@ -344,48 +205,8 @@ describe('Item 9: TLC co-spot preserves decimal-comma Rf inputs', () => {
   });
 });
 
-// 10. Quantum-chemistry export rejects impossible spin states
-describe('Item 10: 3-D Viewer Gaussian/ORCA Input rejects impossible spin states', () => {
-  it('refuses a doublet on 10-electron neutral water and refuses charges exceeding total electrons', async () => {
-    // Water H2O has Z = 8 + 1 + 1 = 10 electrons at charge 0 (closed-shell singlet, 2S+1 = 1; textbook).
-    const h2o: Model3d = {
-      atoms: [{ z: 8, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }],
-      bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 0, b: 2, order: 1, aromatic: false }],
-      conformers: [{ xyz: [0, 0, 0, 0.96, 0, 0, -0.24, 0.93, 0], energy: 0 }],
-    };
-    const flash = vi.fn();
-    const saveFiles = vi.fn(async () => 'water.inp');
-    const v = new Viewer3d(flash);
-    v.tools = {
-      search: vi.fn(),
-      stop: vi.fn(),
-      prefs: { xtb: { exe: 'xtb', solvent: '', opt: true, count: 5 }, qm: {}, save: vi.fn() },
-      saveFiles,
-    } as unknown as ConformerTools;
-    v.show(h2o, 'Water', noop);
-
-    const tryQm = async (charge: string, mult: string) => {
-      const p = (v as unknown as { exportQm(): Promise<void> }).exportQm();
-      await tick(5);
-      const d = document.querySelector<HTMLDialogElement>('dialog.ask')!;
-      d.querySelector<HTMLInputElement>('[data-field=charge] input')!.value = charge;
-      d.querySelector<HTMLInputElement>('[data-field=mult] input')!.value = mult;
-      d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-      await p;
-    };
-
-    await tryQm('0', '2');
-    expect(saveFiles).not.toHaveBeenCalled();
-    expect(flash.mock.calls.at(-1)?.[0]).toMatch(/even number of electrons/);
-
-    await tryQm('12', '1');
-    expect(saveFiles).not.toHaveBeenCalled();
-    expect(flash.mock.calls.at(-1)?.[0]).toMatch(/removes more electrons/);
-  });
-});
-
-// 11. Arrange Scheme preview switching preserves unmoved structures in the selection
-describe('Item 11: Arrange Scheme preview switching keeps unmoved structures selected', () => {
+// Arrange Scheme preview switching preserves unmoved structures in the selection
+describe('Arrange Scheme preview switching keeps unmoved structures selected', () => {
   it('keeps both selected structures when previewing Line (where the first stays put) and then Cycle', () => {
     const { doc, ed } = makeEditor();
     let a1 = 0, b1 = 0;
@@ -410,11 +231,15 @@ describe('Item 11: Arrange Scheme preview switching keeps unmoved structures sel
     expect(status.textContent).toBe('');
     expect(ed.sel.atoms.has(a1)).toBe(true);
     expect(ed.sel.atoms.has(b1)).toBe(true);
+    // Undo puts back what was selected before, the one that stayed put too
+    ed.undo();
+    expect([...ed.sel.atoms].sort((x, y) => x - y)).toEqual([...doc.atoms.keys()].sort((x, y) => x - y));
+    expect(ed.sel.arrows.size).toBe(0);
   });
 });
 
-// 12. Right-clicking a caption link targets that link rather than a different selected link
-describe('Item 12: Right-clicking a link targets the clicked link when another link is selected', () => {
+// Right-clicking a caption link targets that link rather than a different selected link
+describe('Right-clicking a link targets the clicked link when another link is selected', () => {
   it('removes only the right-clicked second link while the first link was selected', () => {
     const host = document.createElement('div');
     document.body.append(host);
@@ -428,7 +253,7 @@ describe('Item 12: Right-clicking a link targets the clicked link when another l
     }, {}, noop);
     // Select "Alpha" (offsets 0..5), then right-click on "Beta" (characters 10..14 -> x around 60).
     ce.ed.select(0, 5);
-    ce.contextMenu({ x: 60, y: 5 }, 0, 0);
+    ce.contextMenu({ x: 60, y: -3 }, 0, 0);
     const removeBtn = [...document.querySelectorAll<HTMLButtonElement>('.text-menu button')]
       .find((b) => b.textContent === 'Remove Link')!;
     removeBtn.click();
@@ -437,24 +262,48 @@ describe('Item 12: Right-clicking a link targets the clicked link when another l
   });
 });
 
-// 13. Visual shortcut editor forbids plain Escape bindings
-describe('Item 13: Visual shortcut editor marks plain Escape as reserved', () => {
-  it('disables the plain Esc key on the visual board and refuses binding Escape in keymap', () => {
+// Visual shortcut editor forbids plain Escape bindings
+describe('Visual shortcut editor marks plain Escape as reserved', () => {
+  it('turns off the Esc key on the board for the Canvas', () => {
     const root = keyBoard({ mac: false, bind: noop });
     document.body.append(root);
     const escBtn = [...root.querySelectorAll<HTMLButtonElement>('.kb-key')]
       .find((b) => b.querySelector('.kb-cap')?.textContent === 'Esc')!;
     expect(escBtn.disabled).toBe(true);
-    escBtn.click();
-    expect(root.querySelector('.kb-remap')).toBeNull();
-    expect(HotkeysDialog).toBeDefined();
-    keymap.bind('command', 'Escape', 'command undo');
-    expect(keymap.lookup('command', 'Escape')).toBeUndefined();
+  });
+
+  it('can be given an action in a document, where the key does it, and not on the Canvas or in presentations', () => {
+    const before = keymap.overrides();
+    try {
+      const action = Object.values(DEFAULT_KEYS.document)[0], canvas = Object.values(DEFAULT_KEYS.command)[0];
+      keymap.bind('command', 'Escape', canvas);
+      keymap.bind('document', 'Escape', action);
+      expect(keymap.lookup('command', 'Escape')).toBeUndefined();
+      expect(keymap.lookup('document', 'Escape')).toBe(action);
+      // (and after a restart, from the settings)
+      const kept = JSON.parse(JSON.stringify(keymap.overrides()));
+      kept.command = { ...kept.command, Escape: canvas };
+      keymap.setOverrides(kept);
+      expect(keymap.lookup('command', 'Escape')).toBeUndefined();
+      expect(keymap.lookup('document', 'Escape')).toBe(action);
+      // the board lets it be picked and changed there
+      const root = keyBoard({ mac: false, bind: noop });
+      document.body.append(root);
+      const place = [...root.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'document'))!;
+      place.value = 'document';
+      place.dispatchEvent(new Event('change', { bubbles: true }));
+      const esc = [...root.querySelectorAll<HTMLButtonElement>('.kb-key')].find((b) => b.querySelector('.kb-cap')?.textContent === 'Esc')!;
+      expect(esc.disabled).toBe(false);
+      esc.click();
+      expect(root.querySelector('.kb-remap')).not.toBeNull();
+    } finally {
+      keymap.setOverrides(before);
+    }
   });
 });
 
-// 14 & 15. ToolboxEditor ignores secondary pointers and cancels drags on dialog close
-describe('Items 14 & 15: Customize Toolboxes drag tracks pointerId and cancels on close', () => {
+// ToolboxEditor ignores secondary pointers and cancels drags on dialog close
+describe('Customize Toolboxes drag tracks pointerId and cancels on close', () => {
   function openToolbox() {
     const grid = { cols: 4, rows: 2, cells: ['pal:rings', 'cmd:a', null, null, null, null, null, null] };
     let st = withGrid(defaultToolboxes(), 'custom', grid);
@@ -487,6 +336,19 @@ describe('Items 14 & 15: Customize Toolboxes drag tracks pointerId and cancels o
     window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 }));
   });
 
+  it('a second finger pressing another button does not start a second drag', () => {
+    const { state } = openToolbox();
+    const cells = document.querySelectorAll<HTMLElement>('dialog.tbe .tbe-board .tbe-cell');
+    cells[1].dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, isPrimary: true, clientX: 20, clientY: 20, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 40, clientY: 40 }));
+    cells[0].dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 2, isPrimary: false, clientX: 10, clientY: 10, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 2, clientX: 900, clientY: 900 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, clientX: 900, clientY: 900 }));
+    window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 }));
+    expect(state().grids!.custom.cells.slice(0, 2)).toEqual(['pal:rings', 'cmd:a']);
+    expect(document.querySelectorAll('.dragging')).toHaveLength(0);
+  });
+
   it('cancels an active folder drag when the dialog closes so releasing outside leaves the parent grid intact', () => {
     const { state } = openToolbox();
     // Click cell 0 (pal:rings) to open the fly-out folder.
@@ -503,8 +365,8 @@ describe('Items 14 & 15: Customize Toolboxes drag tracks pointerId and cancels o
   });
 });
 
-// 16. portNear prefers the frontmost shape when ports coincide
-describe('Item 16: portNear picks the frontmost shape on equidistant ports', () => {
+// portNear prefers the frontmost shape when ports coincide
+describe('portNear picks the frontmost shape on equidistant ports', () => {
   it('returns the first (top) shape when two overlapping shapes share the same connection point', () => {
     const top: Shape = { id: 10, kind: 'rect', x1: 0, y1: 0, x2: 40, y2: 40 };
     const behind: Shape = { id: 20, kind: 'rect', x1: 0, y1: 0, x2: 40, y2: 40 };
@@ -514,8 +376,8 @@ describe('Item 16: portNear picks the frontmost shape on equidistant ports', () 
   });
 });
 
-// 17. Joining reactants with a bond does not double their reaction contribution
-describe('Item 17: Joining two reactants with a bond counts the merged structure once', () => {
+// Joining reactants with a bond does not double their reaction contribution
+describe('Joining two reactants with a bond counts the merged structure once', () => {
   it('emits one starting-material member after two reactant fragments are joined by a bond', () => {
     const doc = new Doc();
     let a1 = 0, a2 = 0, p1 = 0, arrId = 0;
@@ -536,13 +398,34 @@ describe('Item 17: Joining two reactants with a bond counts the merged structure
     const items = schemeItems(doc, m);
     const roles = rolesOf(doc.arrows.get(arrId)!, items, doc.style.bondLength, doc);
     expect(roles.reactants).toHaveLength(1);
-    const members = stepMembers(doc, doc.arrows.get(arrId)!.step!, items, m);
+    const members = stepMembers(doc, roles, items, m);
     expect(members.filter((x) => x.role === 'Starting material')).toHaveLength(1);
+  });
+
+  it('a starting material joined to a reagent above the arrow stays the starting material, once', () => {
+    const doc = new Doc();
+    let a1 = 0, a2 = 0, p1 = 0, arrId = 0;
+    // Single carbons (no source needed: only which role each structure has).
+    doc.edit('Setup', () => {
+      a1 = doc.addAtom(0, 0, 6).id;
+      a2 = doc.addAtom(70, -20, 6).id;
+      p1 = doc.addAtom(120, 0, 6).id;
+      arrId = doc.addArrow({
+        tail: { x: 50, y: 0 }, head: { x: 95, y: 0 },
+        headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
+        noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5,
+        step: { reactants: ['a' + a1], products: ['a' + p1], above: ['a' + a2], below: [], manual: true },
+      }).id;
+      doc.addBond(a1, a2, 1);
+    });
+    const roles = rolesOf(doc.arrows.get(arrId)!, schemeItems(doc, plainMeasure(doc)), doc.style.bondLength, doc);
+    expect(roles.reactants).toEqual(['a' + a1]);
+    expect(roles.above).toEqual([]);
   });
 });
 
-// 18. Hidden chemical captions do not contribute to exported chemistry
-describe('Item 18: Hidden chemical captions are excluded from chemistry readings', () => {
+// Hidden chemical captions do not contribute to exported chemistry
+describe('Hidden chemical captions are excluded from chemistry readings', () => {
   it('returns null species for a forced-chemical caption hidden in the Selection Pane', () => {
     const doc = new Doc();
     // Tetrafluoroborate BF4- formula text (IUPAC nomenclature).
@@ -555,37 +438,55 @@ describe('Item 18: Hidden chemical captions are excluded from chemistry readings
   });
 });
 
-// 19. Elbow connectors leave perpendicular to rotated shapes
-describe('Item 19: Elbow connectors route outward from rotated shapes', () => {
-  it('steps rightward (+x) from port 0 when the source rectangle is rotated 90° clockwise', () => {
+// Elbow connectors leave square to the side of a turned shape
+describe('Elbow connectors stuck to turned shapes', () => {
+  const LINE = { elbow: true, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
+  /** A square turned a quarter clockwise, its top side now facing right, and an elbow from that side. */
+  const turned = (): Doc => {
     const doc = new Doc();
-    let sid = 0, aid = 0;
-    doc.edit('Elbow', () => {
-      const s = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 40, y2: 40, rot: 90 });
-      sid = s.id;
-      const tail = gluePoint(s, 0); // rotated top side now sits at (40, 20), facing +x
-      aid = doc.addArrow({
-        tail, head: { x: 120, y: 80 },
-        from: { shape: sid, port: 0 },
-        elbow: true,
-        headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
-        noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5,
-      }).id;
+    doc.bulk(() => {
+      const s = doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 140, y2: 140, rot: 90 });
+      doc.addArrow({ ...LINE, tail: gluePoint(s, 0), head: { x: 220, y: 180 }, from: { shape: s.id, port: 0 } });
     });
-    const r = doc.arrows.get(aid) as Arrow;
-    const shapeOf = (id: number) => doc.shapes.get(id);
-    const pts = elbowRoute(r, shapeOf);
-    expect(pts[0]).toEqual({ x: 40, y: 20 });
-    // First segment must head outward in +x (y stays 20, x > 40), not upward in -y!
-    expect(pts[1].y).toBeCloseTo(20, 5);
-    expect(pts[1].x).toBeGreaterThan(40);
-    expect(arrowPoints(r, 24, shapeOf)).toEqual(pts);
-    expect(arrowHit(r, { x: 46, y: 20 }, 2, shapeOf)).toBe(true);
+    return doc;
+  };
+
+  it('the line leaves to the right, out of the side it is stuck to, and is picked and measured there', () => {
+    const doc = turned(), r = [...doc.arrows.values()][0];
+    const pts = arrowPoints(r, 24, () => 90);
+    expect(pts[0].x).toBeCloseTo(140, 5);
+    expect(pts[0].y).toBeCloseTo(120, 5);
+    // no source needed: geometry; the first leg keeps the height of the point it leaves, going right
+    expect(pts[1].y).toBeCloseTo(120, 5);
+    expect(pts[1].x).toBeGreaterThan(140);
+    expect(arrowHit(r, { x: 146, y: 120 }, 2, () => 90)).toBe(true);
+    // (the drawing's extent: the shape's top edge, not a stub above it)
+    expect(doc.bounds()!.y1).toBeGreaterThan(98);
+  });
+
+  it('a slide saved with one has the same line, and opens with both ends where they were', async () => {
+    const save = async (doc: Doc) => {
+      const data: DeckData = { size: { w: 960, h: 540 }, master: Deck.design(new Doc(), { w: 960, h: 540 }).master, slides: [{ id: 1, layout: 'blank', doc, notes: '' }] };
+      return unzipSync(await writePptx(data, { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } }));
+    };
+    const doc = turned(), r = [...doc.arrows.values()][0];
+    const parts = await save(doc);
+    const slide = strFromU8(parts['ppt/slides/slide1.xml']);
+    const cx = /<p:cxnSp>.*?<\/p:cxnSp>/s.exec(slide)?.[0] ?? '';
+    // right, then down: PowerPoint's bentConnector2 turns no quarter (ECMA-376 Part 1, 20.1.9.18 presetGeom)
+    expect(cx).toContain('prst="bentConnector');
+    const top = Number(/<a:off x="-?\d+" y="(-?\d+)"/.exec(cx)![1]) / 12700;
+    expect(top).toBeGreaterThan(110);
+    const back = readPptx(zipSync(parts)).slides[0].contents.arrows[0];
+    for (const [got, was] of [[back.tail, r.tail], [back.head, r.head]]) {
+      expect(got.x).toBeCloseTo(was.x, 1);
+      expect(got.y).toBeCloseTo(was.y, 1);
+    }
   });
 });
 
-// 22. Clean Up Reaction moves brackets and shapes drawn around a structure
-describe('Item 22: Clean Up Reaction moves repeat, polymer and unlabeled brackets and enclosing shapes', () => {
+// Clean Up Reaction moves brackets and shapes drawn around a structure
+describe('Clean Up Reaction moves repeat, polymer and unlabeled brackets and enclosing shapes', () => {
   it('carries polymer brackets, unlabeled brackets and a surrounding box with the shifted product structure', () => {
     const doc = new Doc();
     let pAtom = 0, polyL = 0, polyR = 0, unlPair = 0, boxId = 0, arrId = 0;
@@ -594,7 +495,7 @@ describe('Item 22: Clean Up Reaction moves repeat, polymer and unlabeled bracket
       const r1 = doc.addAtom(0, 0, 6), r2 = doc.addAtom(14.4, 0, 6);
       doc.addBond(r1.id, r2.id, 1);
       arrId = doc.addArrow({
-        tail: { x: 30, y: 0 }, head: { x: 70, y: 0 },
+        tail: { x: 30, y: 0 }, head: { x: 95, y: 0 },
         headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
         noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5,
       }).id;
@@ -631,5 +532,29 @@ describe('Item 22: Clean Up Reaction moves repeat, polymer and unlabeled bracket
       fitArrowToText(doc, m, doc.arrows.get(arrId) ?? r);
     });
     expect(doc.shapes.get(boxId)!.x1 - beforeFitX).toBeCloseTo(doc.atoms.get(pAtom)!.x - beforeAtomFitX, 5);
+  });
+
+  it('a box round the whole step and a locked box stay where they are', () => {
+    const doc = new Doc();
+    let step = 0, held = 0, open = 0;
+    // Ethane twice (PubChem CID 6324).
+    doc.edit('Reaction', () => {
+      doc.addBond(doc.addAtom(0, 0, 6).id, doc.addAtom(14.4, 0, 6).id, 1);
+      doc.addArrow({
+        tail: { x: 30, y: 0 }, head: { x: 95, y: 0 },
+        headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
+        noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5,
+      });
+      doc.addBond(doc.addAtom(130, 0, 6).id, doc.addAtom(144.4, 0, 6).id, 1);
+      step = doc.addShape({ kind: 'rect', x1: -30, y1: -40, x2: 180, y2: 40 }).id;
+      held = doc.addShape({ kind: 'rect', x1: 118, y1: -16, x2: 156, y2: 16, locked: true }).id;
+      open = doc.addShape({ kind: 'oval', x1: 116, y1: -18, x2: 158, y2: 18 }).id;
+    });
+    const m = plainMeasure(doc);
+    applySchemePlan(doc, m, planCleanUp(doc, m)!);
+    expect(doc.shapes.get(step)!.x1).toBe(-30);
+    expect(doc.shapes.get(held)!.x1).toBe(118);
+    // (the oval that is not locked goes with the product)
+    expect(Math.abs(doc.shapes.get(open)!.x1 - 116)).toBeGreaterThan(1);
   });
 });

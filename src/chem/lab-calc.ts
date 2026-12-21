@@ -56,7 +56,7 @@ export function amounts(a: AmountInput): Amounts | null {
 /** Millimoles of a reagent used at these equivalents of a limiting reagent. */
 export const equivMmol = (limitingMmol: number, equiv: number): number => limitingMmol * equiv;
 
-/** Mass (mg) to weigh out for this volume (mL) of a solution at this molarity (M); NaN when any physical quantity is not positive. */
+/** Mass (mg) to weigh out for this volume (mL) of a solution at this molarity (M); NaN when any of them is zero or less, which is no solution. */
 export function solutionMass(molarity: number, volumeMl: number, mw: number, purity = 100): number {
   if (!ok(molarity) || !ok(volumeMl) || !ok(mw) || !ok(purity)) return NaN;
   return (molarity * volumeMl * mw) / (Math.min(purity, 100) / 100);

@@ -2980,7 +2980,7 @@ class Reader {
   private ourConnector(s: Part, el: Element, t: Xf, doc: Doc): boolean {
     const tag = this.tagsOf(s.path, kid(el, el.localName === 'sp' ? 'nvSpPr' : 'nvCxnSpPr', 'nvPr'))[TAG.connector];
     if (!tag) return false;
-    let saved: { a?: Omit<Arrow, 'id'>; pr?: unknown } | null;
+    let saved: { a?: Omit<Arrow, 'id'>; pr?: unknown; turns?: unknown } | null;
     try { saved = JSON.parse(tag); } catch { return false; }
     const a = saved?.a;
     if (!a || !a.tail || !a.head) return false;
@@ -3026,10 +3026,10 @@ class Reader {
       // turned a quarter when it sets off up or down and flipped to run from top left to bottom
       // right, or the route's box). A point is the frame's middle plus its place in the frame,
       // flipped, then turned about the middle (ECMA-376 Part 1, 20.1.7.6 xfrm); coordinators #231
-      const route = elbowRoute(a, (oldId) => {
-        const id = this.geoIds.get(oldId);
-        return id !== undefined ? doc.shapes.get(id) : undefined;
-      });
+      // (routed by its shapes' turns as written, not as they are now; a file from before those were kept has it routed as if they were upright)
+      const turns = Array.isArray(saved?.turns) ? saved.turns : [];
+      const turnWas = (k: number): number => (typeof turns[k] === 'number' ? turns[k] : 0);
+      const route = elbowRoute(a, (id) => turnWas(id === a.from?.shape ? 0 : 1));
       const bent = bentConnector(route);
       const rb = pointsBox(route);
       const old = (bent ? boxOf(fragment(bent.frame), IDENTITY) : null) ?? { x1: rb.x1, y1: rb.y1, x2: rb.x2, y2: rb.y2, rot: 0, flipH: false, flipV: false };

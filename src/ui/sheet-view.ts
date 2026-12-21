@@ -260,8 +260,7 @@ export class SheetView {
   private hoverTip = '';
   private measureCtx: CanvasRenderingContext2D;
   /** Pictures still to be made: drawn in the next frames, a few at a time. */
-  private waitingPictures: { st: Structure; scale: number; paint: (bmp: CanvasImageSource) => void }[] = [];
-  private pictureFillQueued = false;
+  private pendingPictures = false;
   /** Point mode: a reference put in a formula by clicking, replaced as the pointer moves. */
   private pointRef: { start: number; end: number } | null = null;
   /** The chart picked (by its id), on the sheet showing. */
@@ -850,7 +849,7 @@ export class SheetView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, vw, vh);
-    this.waitingPictures = [];
+    this.pendingPictures = false;
     let budget = { n: 6 };
     const regions = this.regions();
     for (const g of regions) {
@@ -867,7 +866,7 @@ export class SheetView {
     this.drawCharts(vw, vh);
     this.drawObjects(vw, vh);
     this.drawHeaders(regions);
-    if (this.bare) { this.waitingPictures = []; this.host.drawn?.(); return; }
+    if (this.bare) { this.host.drawn?.(); return; }
     const { FH, FW, SH, SW, x0, y0 } = this.frozen();
     ctx.strokeStyle = '#9aa3b5';
     ctx.lineWidth = 1;
@@ -894,38 +893,8 @@ export class SheetView {
     this.placePrompt();
     if (this.editing) this.placeInput();
     this.host.drawn?.();
-    if (this.waitingPictures.length) this.queuePictureFill();
+    if (this.pendingPictures) this.render();
     budget = { n: 0 };
-  }
-
-  private queuePictureFill(): void {
-    if (this.pictureFillQueued || this.queued) return;
-    this.pictureFillQueued = true;
-    requestAnimationFrame(() => {
-      this.pictureFillQueued = false;
-      if (this.queued) return;
-      this.fillWaitingPictures();
-    });
-  }
-
-  /** Fill waiting structure cells directly onto the canvas so sheets bigger than the bitmap cache settle. */
-  private fillWaitingPictures(): void {
-    if (!this.sheet || this.scroller.hidden || !this.scroller.clientWidth || !this.scroller.clientHeight) {
-      this.waitingPictures = [];
-      return;
-    }
-    let budget = 6;
-    while (this.waitingPictures.length && budget > 0) {
-      const w = this.waitingPictures.shift()!;
-      let bmp = this.host.structureBitmap(w.st, w.scale);
-      if (!bmp) {
-        bmp = this.host.structureBitmap(w.st, -w.scale);
-        if (bmp) budget--;
-      }
-      if (bmp) w.paint(bmp);
-    }
-    this.host.drawn?.();
-    if (this.waitingPictures.length) this.queuePictureFill();
   }
 
   // ---------------------------------------------------------------- charts
@@ -1654,7 +1623,7 @@ export class SheetView {
           if (sp) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
         }
         contents.push(() => {
-        if (cell?.structure) this.drawStructure(cell.structure, x, y, w, h, style, budget, g, rr, cc);
+        if (cell?.structure) this.drawStructure(cell.structure, x, y, w, h, style, budget);
         else if (look?.hideValue) { /* only the bar or icon shows */ }
         else if (v !== undefined && v !== null && v !== '' && c > spillUntil) {
           // a compound (Data > Data Types): its mark before the name, as Excel marks its data types
@@ -2033,14 +2002,10 @@ export class SheetView {
     return x >= rect.x + rect.w - size - 3 && y >= rect.y + rect.h - size - 2 ? h.c : null;
   }
 
-  private drawStructure(
-    st: Structure, x: number, y: number, w: number, h: number,
-    style: CellStyle | undefined, budget: { n: number }, g: Region, rr: number, cc: number,
-  ): void {
+  private drawStructure(st: Structure, x: number, y: number, w: number, h: number, style: CellStyle | undefined, budget: { n: number }): void {
     const p = structurePlace(this.host.structureBox(st), { x, y, w, h }, style?.align, style?.valign, this.zoom);
     if (p.k <= 0) return;
     const { x: dx, y: dy, w: dw, h: dh } = p;
-    const sheet = this.sheet;
     const scale = p.k * (window.devicePixelRatio || 1);
     let pic = this.host.structureBitmap(st, scale);
     let tried = false;
@@ -2055,40 +2020,7 @@ export class SheetView {
       // tried again every frame, and gives its turn back (failing costs nothing) so it can't keep
       // the pictures after it from being made
       if (tried) budget.n++;
-      else {
-        this.waitingPictures.push({
-          st,
-          scale,
-          paint: (bmp) => {
-            if (this.sheet !== sheet) return;
-            const ctx = this.ctx, dpr = window.devicePixelRatio || 1;
-            ctx.save();
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.beginPath();
-            ctx.rect(g.x, g.y, g.w, g.h);
-            ctx.clip();
-            ctx.beginPath();
-            ctx.rect(dx, dy, dw, dh);
-            ctx.clip();
-            ctx.fillStyle = style?.fill ?? '#ffffff';
-            ctx.fillRect(dx, dy, dw, dh);
-            const s = this.sheet;
-            if (s) {
-              const look = s.condLook(rr, cc);
-              if (look?.bar) this.drawDataBar(look.bar, x, y, w, h);
-              if (look?.icon) this.drawIcon(look.icon.set, look.icon.level, x + 3 * this.zoom, y + h / 2, Math.min(14 * this.zoom, h - 4));
-              const sp = s.sparklines.length ? sparklineAt(s.sparklines, rr, cc) : null;
-              if (sp) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
-            }
-            ctx.drawImage(bmp, dx, dy, dw, dh);
-            if (!this.bare) this.drawSelection(g);
-            const vw = this.scroller.clientWidth, vh = this.scroller.clientHeight;
-            this.drawCharts(vw, vh);
-            this.drawObjects(vw, vh);
-            ctx.restore();
-          },
-        });
-      }
+      else this.pendingPictures = true;
       this.ctx.fillStyle = '#f3f4f6';
       this.ctx.fillRect(dx, dy, dw, dh);
     }

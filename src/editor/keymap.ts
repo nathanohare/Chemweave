@@ -427,6 +427,16 @@ export type KeyOverrides = Partial<Record<KeyContext, Record<string, string | nu
 
 const CTX_IDS = CONTEXTS.map((c) => c.id);
 
+/**
+ * Whether a key can't be given an action in a place: Esc on the Canvas and in presentations always
+ * ends what is under way or clears the selection before any action's key is looked up. (In a
+ * document or a spreadsheet it can have one.)
+ */
+export const keyReserved = (ctx: KeyContext, chord: string): boolean => chord === 'Escape' && ['atom', 'bond', 'space', 'command', 'slides'].includes(ctx);
+
+/** Said of a reserved key. */
+export const RESERVED_KEY = 'Esc always cancels a drag, closes a menu or window, or clears the selection, so it can\'t have another action here.';
+
 export class Keymap {
   private maps = {} as Record<KeyContext, Map<string, string>>;
   private changes: KeyOverrides = {};
@@ -458,7 +468,7 @@ export class Keymap {
    * before, if it was something else, so the window can say that action lost its key.
    */
   bind(ctx: KeyContext, chord: string, action: string | null): string | undefined {
-    if (chord === 'Escape') return undefined;
+    if (keyReserved(ctx, chord)) return undefined;
     const before = this.maps[ctx].get(chord);
     const def = DEFAULT_KEYS[ctx][chord];
     const ch = (this.changes[ctx] ??= {});
@@ -511,7 +521,7 @@ export class Keymap {
       if (!src || typeof src !== 'object') continue;
       const ch: Record<string, string | null> = {};
       for (const [k, v] of Object.entries(src)) {
-        if (!k || k === 'Escape') continue;
+        if (!k || keyReserved(ctx, k)) continue;
         if (v === null) { if (k in DEFAULT_KEYS[ctx]) ch[k] = null; }
         else if (typeof v === 'string' && validAction(ctx, v)) ch[k] = v;
       }

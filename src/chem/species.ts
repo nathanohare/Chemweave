@@ -481,7 +481,7 @@ export type CaptionReading =
 
 /** Whether a text box is one that may hold a species: one line, not a placeholder, not tied to a structure. */
 function mayHold(c: Caption): boolean {
-  return !c.ph && !c.attach && !isHidden(c) && c.runs.length > 0 && !(c.paras && c.paras.length > 1);
+  return !c.ph && !c.attach && !c.hidden && c.runs.length > 0 && !(c.paras && c.paras.length > 1);
 }
 
 interface Memo {
@@ -544,7 +544,8 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   let r: CaptionReading;
   const forced = c.chem !== undefined;
   if (c.chem === false) r = { species: null, why: 'plain', forced };
-  // (a hidden text box, or the text of a hidden figure, isn't drawn: not read as chemistry either)
+  // (a hidden text box, even one set to Chemical, or the text of a hidden figure, an energy diagram's or a
+  // Newman projection's, isn't drawn: not read either, figureHeld)
   else if (isHidden(c) || figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
   else if (!forced && !mayHold(c)) r = { species: null, why: 'tied', forced };
   else if (!forced && s.arrowText.has(c.id)) r = { species: null, why: 'arrow', forced };
@@ -747,14 +748,10 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
     ...[...roles.above, ...roles.below].map((ref) => ({ role: 'Reagent' as const, ref })),
     ...roles.products.map((ref) => ({ role: 'Product' as const, ref })),
   ];
-  const seen = new Set<string>();
   const out: StepMember[] = [];
   for (const w of wanted) {
     const it = find(w.ref);
     if (!it || it.plus) continue;
-    const key = `${w.role}:${it.ref}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
     const cap = it.caption !== undefined ? doc.captions.get(it.caption) : undefined;
     // (a Results line under the arrow, a yield or ee, is never read as a compound: it comes back
     // as text with the conditions, as the Reaction Table and Copy As show it)

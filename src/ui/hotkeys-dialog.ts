@@ -5,7 +5,7 @@
 import { showDialog } from './dialog-host';
 import { addInfo, foldIntoInfo, infoFromAttrs } from './info-tip';
 import { keyBoard } from './key-board';
-import { keymap, CONTEXTS, KeyContext, DEFAULT_KEYS, actionsFor, actionName, displayChord, chordOf, parseAction } from '../editor/keymap';
+import { keymap, CONTEXTS, KeyContext, DEFAULT_KEYS, actionsFor, actionName, displayChord, chordOf, parseAction, keyReserved, RESERVED_KEY } from '../editor/keymap';
 import { Doc } from '../model';
 import { Renderer } from '../render/renderer';
 import { Editor } from '../editor/editor';
@@ -508,7 +508,7 @@ export class HotkeysDialog {
 
   /** Give `action` the key; returns what to tell the person. */
   private assign(ctx: KeyContext, action: string, chord: string): string {
-    if (chord === 'Escape') return 'Escape is reserved to cancel a drag, close a menu or window, or clear the selection.';
+    if (keyReserved(ctx, chord)) return RESERVED_KEY;
     const shown = displayChord(chord, this.opts.mac);
     const before = keymap.lookup(ctx, chord);
     if (before === action) return `${shown} already does “${actionName(action)}”.`;

@@ -570,6 +570,16 @@ export class TextEditing {
   }
 
   /**
+   * A link right-clicked at `place`: the caret goes into it, so Edit Link and Remove Link act on that
+   * one and not on another link selected or beside it. A selection already in it stays.
+   */
+  goIntoLink(span: LinkSpan, place: Place): void {
+    if (!this.collapsed && this.linkHere()?.start === span.start) return;
+    const at = place.offset;
+    this.setCaret(at > span.start && at <= span.end ? place : Math.max(span.start + 1, Math.min(at, span.end)));
+  }
+
+  /**
    * Insert > Link: the selection (or the link the caret is in, when nothing is selected) links
    * to `link`, its text replaced by `text` when that is given and different. With nothing
    * selected and no link here, `text` (or the address) is typed at the caret as the link.

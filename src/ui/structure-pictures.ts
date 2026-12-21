@@ -13,15 +13,26 @@ const KEEP = 400;
 /**
  * Bitmaps used this recently (ms) are not let go to stay under KEEP, so a screenful of more than KEEP
  * pictures shown again and again isn't made over and over (a cyclic scan over a smaller LRU misses
- * every time); past twice KEEP the oldest go whatever their use, so the memory held stays bounded.
+ * every time); past MAX_PIXELS the oldest go whatever their use, so the memory held stays bounded.
  */
 const RECENT = 400;
+/**
+ * The most the bitmaps hold together, in pixels (4 bytes each), a small one counted as SMALLEST. It is
+ * more than twice a 4K screen (3840 × 2160) covered with pictures, so what is on screen always fits: when it
+ * didn't, the grid let go of one picture for each it made and went on drawing for good.
+ */
+const MAX_PIXELS = 36_000_000;
+const SMALLEST = 4096;
+const weight = (c: HTMLCanvasElement): number => Math.max(SMALLEST, c.width * c.height);
+/** Drawings recorded at most, and how long (ms) one just used stays past that, as for the bitmaps. */
+const KEEP_RECORDED = KEEP * 4, RECENT_RECORDED = 4000;
 /** Sizes are rounded up to steps of this ratio. */
 const STEP = 1.25;
 
 export class StructurePictures {
-  private recorded = new Map<number, { doc: Doc; pic: Picture | null }>();
+  private recorded = new Map<number, { doc: Doc; pic: Picture | null; used: number }>();
   private bitmaps = new Map<string, { canvas: HTMLCanvasElement; used: number }>();
+  private pixels = 0;
 
   constructor(private style: () => DocStyle) {}
 
@@ -37,11 +48,20 @@ export class StructurePictures {
   private record(s: Structure): { doc: Doc; pic: Picture | null } {
     this.fresh();
     let r = this.recorded.get(s.id);
-    if (!r) {
-      const doc = structureDoc(s.contents, this.style());
-      r = { doc, pic: recordPicture(doc, 1.5) };
+    const now = Date.now();
+    if (r) {
+      r.used = now;
+      this.recorded.delete(s.id);
       this.recorded.set(s.id, r);
-      if (this.recorded.size > KEEP * 4) this.recorded.delete(this.recorded.keys().next().value as number);
+      return r;
+    }
+    const doc = structureDoc(s.contents, this.style());
+    r = { doc, pic: recordPicture(doc, 1.5), used: now };
+    this.recorded.set(s.id, r);
+    while (this.recorded.size > KEEP_RECORDED) {
+      const [oldest, v] = this.recorded.entries().next().value as [number, { used: number }];
+      if (now - v.used < RECENT_RECORDED && this.recorded.size <= KEEP_RECORDED * 5) break;
+      this.recorded.delete(oldest);
     }
     return r;
   }
@@ -76,10 +96,12 @@ export class StructurePictures {
     const { canvas } = pictureCanvas(r.doc, r.pic, step * 72);
     const now = Date.now();
     this.bitmaps.set(key, { canvas, used: now });
+    this.pixels += weight(canvas);
     while (this.bitmaps.size > KEEP) {
-      const [oldest, v] = this.bitmaps.entries().next().value as [string, { used: number }];
-      if (now - v.used < RECENT && this.bitmaps.size <= KEEP * 2) break;
+      const [oldest, v] = this.bitmaps.entries().next().value as [string, { canvas: HTMLCanvasElement; used: number }];
+      if (now - v.used < RECENT && this.pixels <= MAX_PIXELS) break;
       this.bitmaps.delete(oldest);
+      this.pixels -= weight(v.canvas);
     }
     return canvas;
   }
@@ -101,5 +123,6 @@ export class StructurePictures {
   clear(): void {
     this.recorded.clear();
     this.bitmaps.clear();
+    this.pixels = 0;
   }
 }

@@ -6,10 +6,10 @@
 // A role is named by a reference: 'a12' is the structure holding atom 12, 'c5' caption 5 and
 // 's7' shape 7 (a picture, say).
 
-import { DATA_FRAME_KINDS, applyBase, type Arrow, type ArrowKind, type Atom, type Caption, type Doc, type Shape, type StepRoles } from '../model';
+import { applyBase, type Arrow, type ArrowKind, type Atom, type Caption, type Doc, type StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { dot, norm, sub, turnedCorners } from '../geom';
-import { arrowBox, boxOf, shapeBox } from '../objects';
+import { arrowBox, boxOf } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
@@ -18,8 +18,6 @@ import { arialWidth } from '../text-metrics';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
 import { SCHEME_LIMITS } from '../style';
-import { isOrbitalPart } from './orbitals';
-import { bracketRegions, inPolygon } from './polymer';
 import { shiftPin } from './pins';
 
 export type Role = 'reactants' | 'products' | 'above' | 'below';
@@ -90,90 +88,6 @@ export function atomsShiftedBy(find: (ref: string) => Item | undefined, shifts: 
   const out = new Set<number>();
   for (const [ref, e] of shifts) if (Math.hypot(e.x - d.x, e.y - d.y) < 1e-9) for (const id of find(ref)?.atoms ?? []) out.add(id);
   return out;
-}
-
-/**
- * Brackets (repeat, polymer or unlabeled) and non-frame shapes drawn solely round a single
- * structure item, keyed by that item's `ref`, so Clean Up Reaction and Arrange Scheme carry them
- * with the structure instead of leaving them behind.
- */
-export function structureShapes(doc: Doc, items: readonly Item[]): Map<string, number[]> {
-  const structs = items.filter((it) => it.atoms.length > 0);
-  if (!structs.length) return new Map();
-  const ownerOf = new Map<number, string>();
-  for (const st of structs) for (const a of st.atoms) ownerOf.set(a, st.ref);
-  const dataShapes = new Set<number>();
-  for (const f of doc.shapes.values()) {
-    if (f.frame && !f.smart && DATA_FRAME_KINDS.some((k) => f[k] !== undefined)) {
-      for (const id of f.frame.shapes) dataShapes.add(id);
-    }
-  }
-  const excluded = (s: Shape): boolean =>
-    isHidden(s) || dataShapes.has(s.id) || !!s.frame || !!s.holder || !!s.madeLabels
-    || DATA_FRAME_KINDS.some((k) => s[k] !== undefined)
-    || s.kind === 'picture' || s.kind === 'table' || s.kind === 'ring' || s.kind === 'symbol' || s.kind === 'line'
-    || !!s.pin || isOrbitalPart(s);
-  const otherPoints: Vec[] = [];
-  for (const r of doc.arrows.values()) {
-    if (isHidden(r) || r.pin?.tail || r.pin?.head) continue;
-    otherPoints.push(r.tail, r.head, { x: (r.tail.x + r.head.x) / 2, y: (r.tail.y + r.head.y) / 2 });
-  }
-  for (const it of items) {
-    if (it.shape !== undefined || it.plus) {
-      otherPoints.push({ x: (it.box.x1 + it.box.x2) / 2, y: (it.box.y1 + it.box.y2) / 2 });
-    }
-  }
-  const inRect = (p: Vec, b: Rect, pad = 0): boolean =>
-    p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad;
-  const out = new Map<string, number[]>();
-  const claimed = new Set<number>();
-  const add = (ref: string, id: number) => {
-    if (claimed.has(id)) return;
-    claimed.add(id);
-    const list = out.get(ref);
-    if (list) list.push(id); else out.set(ref, [id]);
-  };
-  for (const br of bracketRegions(doc)) {
-    if (br.shapes.some(excluded)) continue;
-    const owners = new Set<string>();
-    for (const a of br.inner) { const ref = ownerOf.get(a); if (ref) owners.add(ref); }
-    if (owners.size !== 1 || otherPoints.some((p) => inPolygon(p, br.poly))) continue;
-    const [ref] = owners;
-    for (const s of br.shapes) add(ref, s.id);
-  }
-  for (const s of doc.shapes.values()) {
-    if (s.kind === 'bracket' || excluded(s) || claimed.has(s.id)) continue;
-    const sb = shapeBox(s);
-    if (sb.x2 - sb.x1 < 1 || sb.y2 - sb.y1 < 1 || otherPoints.some((p) => inRect(p, sb))) continue;
-    const owners = new Set<string>();
-    for (const at of doc.atoms.values()) {
-      const ref = ownerOf.get(at.id);
-      if (ref && inRect(at, sb, 1)) owners.add(ref);
-    }
-    if (owners.size === 1) add([...owners][0], s.id);
-  }
-  return out;
-}
-
-/** Move a scheme item by `d`, carrying any brackets or shapes drawn round a structure item once. */
-export function moveSchemeItem(
-  doc: Doc, it: Item, d: Vec,
-  ownedShapes?: ReadonlyMap<string, readonly number[]>, movedShapes?: Set<number>,
-): void {
-  if (it.atoms.length) {
-    doc.moveAtoms(it.atoms, d.x, d.y);
-    for (const id of ownedShapes?.get(it.ref) ?? []) {
-      if (movedShapes?.has(id)) continue;
-      movedShapes?.add(id);
-      moveItemShape(doc, id, d);
-    }
-  } else if (it.caption !== undefined) {
-    const c = doc.captions.get(it.caption);
-    if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
-  } else if (it.shape !== undefined && !movedShapes?.has(it.shape)) {
-    movedShapes?.add(it.shape);
-    moveItemShape(doc, it.shape, d);
-  }
 }
 
 const isPlus = (t: string) => t === '+' || t === '＋';
@@ -344,26 +258,6 @@ export function interpretArrow(r: Arrow, items: Item[], bond: number): StepRoles
 /** Is this a step with something on both sides of the arrow? */
 export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.reactants.length > 0 && s.products.length > 0;
 
-/** Drop duplicate refs within each role when two stored atom refs were later joined into one structure. */
-function dedupRoles(st: StepRoles, find: (ref: string) => Item | undefined): StepRoles {
-  const uniq = (refs: string[]) => {
-    const seen = new Set<Item | string>();
-    const out: string[] = [];
-    for (const ref of refs) {
-      const k = find(ref) ?? ref;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      out.push(ref);
-    }
-    return out.length === refs.length ? refs : out;
-  };
-  const reactants = uniq(st.reactants), products = uniq(st.products);
-  const above = uniq(st.above), below = uniq(st.below);
-  const plusses = st.plusses ? uniq(st.plusses) : undefined;
-  if (reactants === st.reactants && products === st.products && above === st.above && below === st.below && plusses === st.plusses) return st;
-  return { ...st, reactants, products, above, below, ...(plusses ? { plusses } : {}) };
-}
-
 /**
  * The roles an arrow has: those stored with it (from a file, Clean Up Reaction or set by hand), or
  * worked out. Roles chosen by hand are kept as they are. Otherwise each straight arrow is its own
@@ -376,16 +270,37 @@ function dedupRoles(st: StepRoles, find: (ref: string) => Item | undefined): Ste
  * opened from a file, then a reagent typed in) is counted too.
  */
 export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRoles {
+  const roles = rolesAsStored(r, items, bond, doc);
+  return r.step ? eachOnce(roles, itemFinder(items)) : roles;
+}
+
+/**
+ * Roles with each thing named once: two starting materials joined by a bond since are one structure,
+ * which both their stored references now name (and one joined to a reagent stays the starting material).
+ */
+function eachOnce(st: StepRoles, find: (ref: string) => Item | undefined): StepRoles {
+  const once = (refs: string[], but: readonly string[] = []) => {
+    const seen = new Set<Item | string>(but.map((ref) => find(ref) ?? ref));
+    const kept = refs.filter((ref) => { const it = find(ref) ?? ref; return !seen.has(it) && !!seen.add(it); });
+    return kept.length === refs.length ? refs : kept;
+  };
+  const reactants = once(st.reactants), products = once(st.products);
+  const above = once(st.above, [...reactants, ...products]), below = once(st.below, [...reactants, ...products, ...above]);
+  return reactants === st.reactants && products === st.products && above === st.above && below === st.below ? st : { ...st, reactants, products, above, below };
+}
+
+/** rolesOf, before things two references name are made one. */
+function rolesAsStored(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRoles {
   const st = r.step;
   if (!st) return interpretArrow(r, items, bond);
-  const find = itemFinder(items);
-  if (st.manual) return dedupRoles(st, find);
+  if (st.manual) return st;
   const straight = !r.sweep && !r.bez?.length;
   const hasText = items.some((it) => it.caption !== undefined);
-  if (!straight && !hasText) return dedupRoles(st, find);
+  if (!straight && !hasText) return st;
   const now = interpretArrow(r, items, bond);
   let out = st;
   if (straight) {
+    const find = itemFinder(items);
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)
     const real = (refs: string[]) => refs.filter((ref) => ref[0] !== 'r');
     const keep = (refs0: string[], before: boolean) => {
@@ -438,7 +353,7 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
       return refs.filter((ref) => ref === shared || !theirs.has(find(ref) ?? ref));
     };
     const more = mine(newIn, true), after = mine(newOut, false);
-    if (!up.length && !down.length && !more.length && !after.length) return dedupRoles(out, find);
+    if (!up.length && !down.length && !more.length && !after.length) return out;
     // (a + sign next to another step's species, not to one of this step's, stays out too)
     const kept = [...out.reactants, ...out.products, ...more, ...after].map(find).filter((x): x is Item => !!x);
     const dropped = [...newIn, ...newOut].filter((ref) => !more.includes(ref) && !after.includes(ref)).map(find).filter((x): x is Item => !!x);
@@ -447,17 +362,17 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
     const near = (p: Item, xs: Item[]) => Math.min(...xs.map((x) => gap(p, x)));
     const ours = (ref: string) => { const p = find(ref); return !p || !dropped.length || near(p, kept) < near(p, dropped); };
     const plus = more.length || after.length ? added(now.plusses ?? []).filter(ours) : [];
-    return dedupRoles({
+    return {
       ...out,
       reactants: [...out.reactants, ...more], products: [...out.products, ...after],
       above: [...out.above, ...up], below: [...out.below, ...down],
       ...(plus.length ? { plusses: [...(out.plusses ?? []), ...plus] } : {}),
-    }, find);
+    };
   }
   const known = new Set([...out.reactants, ...out.products, ...out.above, ...out.below, ...(out.plusses ?? []), ...(out.inside ?? [])]);
   const added = (refs: string[]) => refs.filter((ref) => ref[0] === 'c' && !known.has(ref));
   const above = added(now.above), below = added(now.below);
-  return dedupRoles(above.length || below.length ? { ...out, above: [...out.above, ...above], below: [...out.below, ...below] } : out, find);
+  return above.length || below.length ? { ...out, above: [...out.above, ...above], below: [...out.below, ...below] } : out;
 }
 
 /**

@@ -69,8 +69,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     type Lane = { label: string; labelRich?: PlateLane['labelRich']; spots: SpotRow[]; ladder?: boolean };
     const toRows = (ls: PlateLane[]): Lane[] => ls.map((l) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), spots: spotRows(l.marks), ...(l.ladder ? { ladder: true } : {}) }));
     let tl = toRows(lanes);
-    const cleanSpots = (spots: SpotRow[]): SpotRow[] => spots.map((s) => ({ ...s, rf: s.rf.trim().replace(/^(\d+),(\d+)$/, '$1.$2') }));
-    const read = () => { lanes = tl.map((l) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), marks: spotText(cleanSpots(l.spots)), ...(l.ladder ? { ladder: true } : {}) })); };
+    const read = () => { lanes = tl.map((l) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), marks: spotText(l.spots), ...(l.ladder ? { ladder: true } : {}) })); };
     const draw = () => { body.innerHTML = ''; drawSpots(); };
     const mark = tlc ? 'spot' : 'band';
     let menu: HTMLElement | null = null;
@@ -220,25 +219,16 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     });
     form.querySelector('[data-act=co]')?.addEventListener('click', () => {
       // the co-spot of the last two lanes: every spot of both, once
-      const expand = (s: SpotRow): SpotRow[] => {
-        const trimmed = s.rf.trim();
-        if (!trimmed) return [];
-        const single = trimmed.replace(/^(\d+),(\d+)$/, '$1.$2');
-        return single !== trimmed ? [{ ...s, rf: single }] : spotRows(spotText([s]));
-      };
-      const a = (tl[tl.length - 2]?.spots ?? []).flatMap(expand);
-      const b = (tl[tl.length - 1]?.spots ?? []).flatMap(expand);
-      const seen = new Set<string>();
-      const spots = [...a, ...b].filter((s) => {
-        const key = Number.isFinite(Number(s.rf)) ? String(Number(s.rf)) : s.rf;
-        if (!s.rf || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      tl.splice(Math.max(0, tl.length - 1), 0, { label: 'co', spots });
       read();
+      // (read as the plate reads them, so a decimal comma, "0,45", stays one spot)
+      const seen = new Set<string>();
+      const spots = lanes.slice(-2).flatMap((l) => spotRows(l.marks)).filter((r) => {
+        const at = Number.isFinite(Number(r.rf)) ? String(Number(r.rf)) : r.rf;
+        return !seen.has(at) && seen.add(at);
+      });
+      lanes.splice(Math.max(0, lanes.length - 1), 0, { label: 'co', marks: spotText(spots) });
+      tl = toRows(lanes);
       draw();
-      redraw();
     });
     const ladderSel = form.querySelector<HTMLSelectElement>('select[name=ladder]');
     const ladderNote = el('p', { className: 'muted small plate-ladder-note' });

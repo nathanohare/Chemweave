@@ -512,6 +512,11 @@ export class KnowledgeBaseWindow {
     return [...found, ...this.findIn(t, full, filters).filter((m) => !seen.has(m.row))];
   }
 
+  /** Whether what is typed is searched for as a structure. */
+  private isStructure(q: string): boolean {
+    return (q !== '' && q === this.structureText) || looksLikeSmiles(q);
+  }
+
   private searchChanged(): void {
     const q = this.search.value.trim();
     const token = ++this.searchToken;
@@ -519,7 +524,7 @@ export class KnowledgeBaseWindow {
     this.containing = null;
     this.lookingInside = false;
     this.casCid = null;
-    const structure = (q !== '' && q === this.structureText) || looksLikeSmiles(q);
+    const structure = this.isStructure(q);
     if (structure) void this.smilesSearch(q, token);
     if (isCas(q)) void this.casSearch(q, token);
     // (a structure moves to a table once its matches are in: its SMILES as words would match another table's)
@@ -549,50 +554,27 @@ export class KnowledgeBaseWindow {
 
   /**
    * A SMILES typed: match rows whose structure is the same compound (canonical SMILES equal), then
-   * the rows whose structure contains it (a substructure search, shown when it comes back).
+   * the rows whose structure contains it (a substructure search, shown when it comes back). `stay`
+   * keeps the table showing, whatever is found in it.
    */
-  private async smilesSearch(q: string, token: number): Promise<void> {
+  private async smilesSearch(q: string, token: number, stay = false): Promise<void> {
     const c = await this.host.canonical(q);
     if (token !== this.searchToken) return;
     // not a structure after all: words, found as words
-    if (!c) { this.showFound(); return; }
+    if (!c) { this.showFound(stay); return; }
     for (const t of this.tables) for (const r of t.rows) if ((t.canonicalSmiles || CANONICAL_ROWS.has(r)) && typeof r.smiles === 'string') this.canon.set(r.smiles, r.smiles);
     await this.canonicalRows();
     if (token !== this.searchToken) return;
     this.queryCanon = c;
     this.lookingInside = !!this.host.contains;
-    this.showFound();
+    this.showFound(stay);
     if (!this.host.contains) return;
     const all = [...new Set(this.tables.flatMap((t) => t.rows.map((r) => r.smiles)).filter((s): s is string => typeof s === 'string'))];
     const hits = await this.host.contains(c, all).catch(() => null);
     if (token !== this.searchToken) return;
     this.lookingInside = false;
     this.containing = new Set((hits ?? []).map((i) => all[i]));
-    this.showFound();
-  }
-
-  /** Refresh an active structure search after importing a personal table, staying on the imported table. */
-  private async refreshImportedStructureSearch(q: string): Promise<void> {
-    const token = ++this.searchToken;
-    const c = this.queryCanon ?? await this.host.canonical(q);
-    if (token !== this.searchToken || !c) return;
-    for (const t of this.tables) {
-      for (const r of t.rows) {
-        if ((t.canonicalSmiles || CANONICAL_ROWS.has(r)) && typeof r.smiles === 'string') this.canon.set(r.smiles, r.smiles);
-      }
-    }
-    await this.canonicalRows();
-    if (token !== this.searchToken) return;
-    this.queryCanon = c;
-    this.lookingInside = !!this.host.contains;
-    this.matchMemo.clear();
-    if (!this.host.contains) return;
-    const all = [...new Set(this.tables.flatMap((t) => t.rows.map((r) => r.smiles)).filter((s): s is string => typeof s === 'string'))];
-    const hits = await this.host.contains(c, all).catch(() => null);
-    if (token !== this.searchToken) return;
-    this.lookingInside = false;
-    this.containing = new Set((hits ?? []).map((i) => all[i]));
-    this.matchMemo.clear();
+    this.showFound(stay);
   }
 
   /** The pass that works out every row's canonical SMILES (one at a time, shared by every search that wants it). */
@@ -611,9 +593,9 @@ export class KnowledgeBaseWindow {
     return this.canonPass;
   }
 
-  /** Show what a search found, moving to a table with matches when the one showing has none. */
-  private showFound(): void {
-    this.jumpToMatches();
+  /** Show what a search found, moving to a table with matches when the one showing has none (unless it is to `stay`). */
+  private showFound(stay = false): void {
+    if (!stay) this.jumpToMatches();
     this.showList();
     this.showTable();
   }
@@ -1251,16 +1233,14 @@ export class KnowledgeBaseWindow {
     const t = parseUserTable(text, name || 'My table', id);
     if (!t) { this.host.flash('That table couldn\'t be read: the first line should name the columns, separated by tabs or commas.'); return; }
     if (!(await this.saveImported((kept) => [...kept.filter((x) => x.id !== t.id), { ...t, personal: true }]))) return;
-    this.matchMemo.clear();
     this.current = this.tables.find((x) => x.id === t.id) ?? this.tables[0];
     this.picked = {};
     this.sort = null;
-    const q = this.search.value.trim();
-    if (q && (this.queryCanon !== null || q === this.structureText || looksLikeSmiles(q))) {
-      await this.refreshImportedStructureSearch(q);
-    }
     this.showList();
     this.showTable();
+    // (a structure searched for is looked for in the new rows too, with the new table still showing)
+    const q = this.search.value.trim();
+    if (this.isStructure(q)) void this.smilesSearch(q, ++this.searchToken, true);
     this.host.flash(`Imported ${t.rows.length} rows into ${prettyChem(t.title)}.`);
   }
 
@@ -1270,7 +1250,6 @@ export class KnowledgeBaseWindow {
     const ok = await ask('Remove Table', [], { ok: 'Remove', note: `Remove ${prettyChem(t.title)} (${t.rows.length} rows) from this computer? The file it came from is not changed.` });
     if (!ok) return;
     if (!(await this.saveImported((kept) => kept.filter((x) => x.id !== t.id)))) return;
-    this.matchMemo.clear();
     this.tables = this.tables.filter((x) => x !== t && x.id !== t.id);
     this.current = this.tables[0];
     // (the removed table's filters and sort mean nothing to the one now showing)

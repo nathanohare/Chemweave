@@ -112,7 +112,8 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
   return best ? { other: best.other, spine: spineOf(best.other) } : null;
 }
 
-function inside(p: Vec, poly: Vec[]): boolean {
+/** Whether a point is inside a region given by its corners. */
+export function inRegion(p: Vec, poly: Vec[]): boolean {
   let c = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[i], b = poly[j];
@@ -126,45 +127,25 @@ function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
   return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
 }
 
-export function inPolygon(p: Vec, poly: Vec[]): boolean {
-  return inside(p, poly);
+/** The region between two facing brackets, from their spines: the four ends in order round it (the spines run opposite ways when facing). */
+function regionOf(a: [Vec, Vec], b: [Vec, Vec]): Vec[] {
+  const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
+  return sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
 }
 
-/** Every bracket pair (labeled or not) or lone bracket in the drawing, with its enclosed region and atoms. */
-export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[]; inner: number[] }[] {
-  const out: { shapes: Shape[]; poly: Vec[]; inner: number[] }[] = [];
-  const seen = new Set<number>();
-  for (const s of doc.shapes.values()) {
-    if (s.kind !== 'bracket' || seen.has(s.id)) continue;
-    let pr: { other: Shape; spine: [Vec, Vec] } | null = null;
-    if (s.bracketPair !== undefined && !s.pair) {
-      for (const o of doc.shapes.values()) {
-        if (o.id !== s.id && o.kind === 'bracket' && o.bracketPair === s.bracketPair) {
-          pr = { other: o, spine: spineOf(o) };
-          break;
-        }
-      }
-    }
-    pr ??= partner(doc, s);
-    const a = spineOf(s);
-    let poly: Vec[];
-    let shapes: Shape[];
-    if (pr) {
-      seen.add(s.id);
-      seen.add(pr.other.id);
-      const b = pr.spine;
-      const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
-      poly = sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
-      shapes = pr.other.id === s.id ? [s] : [s, pr.other];
-    } else {
-      seen.add(s.id);
-      const lip = lipDirection(s);
-      const reach = Math.max(Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y), doc.style.bondLength * 2);
-      poly = [a[0], a[1], add(a[1], mul(lip, reach)), add(a[0], mul(lip, reach))];
-      shapes = [s];
-    }
-    const inner = [...doc.atoms.values()].filter((at) => inside(at, poly)).map((at) => at.id);
-    out.push({ shapes, poly, inner });
+/** Every pair of facing brackets in the drawing, labeled or not, with the region between them. */
+export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[] }[] {
+  const brackets = [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
+  const out: { shapes: Shape[]; poly: Vec[] }[] = [];
+  const done = new Set<number>();
+  for (const s of brackets) {
+    if (done.has(s.id)) continue;
+    // (drawn as a pair with the bracket tool: its own other half, whatever else faces it)
+    const half = s.pair || s.bracketPair === undefined ? undefined : brackets.find((o) => o !== s && o.bracketPair === s.bracketPair);
+    const pr = half ? { other: half, spine: spineOf(half) } : partner(doc, s);
+    if (!pr || (pr.other !== s && done.has(pr.other.id))) continue;
+    for (const x of [s, pr.other]) done.add(x.id);
+    out.push({ shapes: [...new Set([s, pr.other])], poly: regionOf(spineOf(s), pr.spine) });
   }
   return out;
 }
@@ -177,10 +158,8 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
     const pr = partner(doc, s);
     if (!pr) continue;
     const a = spineOf(s), b = pr.spine;
-    // the four ends in order round the region (the spines run opposite ways when facing)
-    const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
-    const poly = sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
-    const inner = [...doc.atoms.values()].filter((at) => inside(at, poly)).map((at) => at.id);
+    const poly = regionOf(a, b);
+    const inner = [...doc.atoms.values()].filter((at) => inRegion(at, poly)).map((at) => at.id);
     const inSet = new Set(inner);
     const crossing: RepeatGroup['crossing'] = [];
     const seen = new Set<number>();

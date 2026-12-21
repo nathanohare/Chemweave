@@ -389,7 +389,7 @@ import type { ArrowKind, OleMark, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
 import type { PreflightPane } from './ui/preflight-pane';
-import { arrowBox, paintedBox, shapeBox } from './objects';
+import { arrowBox, paintedBox, shapeBox, turnsIn } from './objects';
 import { SlideComparePane } from './ui/slide-compare';
 import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templateChem } from './ui/file-templates';
 import { unitPrefs } from './sheet/template-units';
@@ -3190,7 +3190,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
           const profile = fitProfile(points);
           const view = newmanView(m, xyz0, f, b, { drawn });
           const centres = newmanCentres(srcDoc, readMolfile(ex.molblock), ex.map, f, b, (mi) => atomRs(mi));
-          return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, relaxed: r.relaxed, ...(centres ? { centres } : {}) };
+          return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, ...(centres ? { centres } : {}) };
         })();
         scans.set(key, p);
         p.catch(() => scans.delete(key));
@@ -3240,7 +3240,6 @@ interface ChartScan {
   back: NewmanGroup[];
   phi0: number;
   method: string;
-  relaxed?: boolean;
   centres?: [NewmanCentre, NewmanCentre];
 }
 
@@ -21667,7 +21666,7 @@ function pagesInUse(p: PageSetup): Set<string> {
   for (const a of doc.atoms.values()) boxes.push({ x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r });
   // (a text box as tall as its lines, an arrow as far as it curves: what reaches onto a page is printed there)
   for (const c of doc.captions.values()) boxes.push(doc.captionExtent(c));
-  for (const a of doc.arrows.values()) boxes.push(arrowBox(a, (id) => doc.shapes.get(id)));
+  for (const a of doc.arrows.values()) boxes.push(arrowBox(a, turnsIn(doc.shapes)));
   // (a shape as painted, turned too: a picture turned onto another page is printed there; #797, from #753)
   for (const sh of doc.shapes.values()) boxes.push(paintedBox(sh));
   const set = usedPages(p, boxes);

@@ -12,7 +12,7 @@ import { Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge }
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { arrowPoints, isCurved } from '../objects';
+import { arrowPoints, isCurved, turnsIn } from '../objects';
 import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
 import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolAtom, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
@@ -726,6 +726,6 @@ export function boxOf(doc: Doc, atoms: Iterable<number>, arrows: Iterable<number
   let b: Rect | null = null;
   const grow = (p: Vec) => { b = b ? { x1: Math.min(b.x1, p.x), y1: Math.min(b.y1, p.y), x2: Math.max(b.x2, p.x), y2: Math.max(b.y2, p.y) } : { x1: p.x, y1: p.y, x2: p.x, y2: p.y }; };
   for (const id of atoms) { const a = doc.atoms.get(id); if (a) grow(a); }
-  for (const id of arrows) { const r = doc.arrows.get(id); if (r) for (const p of arrowPoints(r, 12, (s) => doc.shapes.get(s))) grow(p); }
+  for (const id of arrows) { const r = doc.arrows.get(id); if (r) for (const p of arrowPoints(r, 12, turnsIn(doc.shapes))) grow(p); }
   return b;
 }
