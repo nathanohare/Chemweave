@@ -13,7 +13,7 @@ import type { Measure, Selection } from '../editor/arrange';
 import { readSlots } from '../chem/smart-scheme';
 import type { Scope } from '../chem/scheme-arrange';
 import { newAnim, partHolds, slideParts, targetOf, type Anim, type Part, type Side } from './animation';
-import { cameraAnim, clampZoom, keyRect, slideShaped, type CanvasData, type Keyframe } from './canvas';
+import { cameraAnim, clampZoom, slideShaped, type CanvasData, type Keyframe } from './canvas';
 import { arrowPoints } from '../objects';
 
 export interface AutoStepsOptions {
@@ -177,8 +177,8 @@ export function stepAnims(doc: Doc, pieces: StepPiece[], o: AutoStepsOptions, wa
       // (the steps are the route now: a detour off the old one is not a detour of it)
       const { detour: _detour, spot, ...kept } = was ?? {};
       // (a spotlight is a place on the canvas: one not in the keyframe's new window would leave the whole step dimmed)
-      const r = keyRect(key, canvas.size), e = 0.5;
-      const lit = spot && spot.x1 >= r.x1 - e && spot.y1 >= r.y1 - e && spot.x2 <= r.x2 + e && spot.y2 <= r.y2 + e;
+      const e = 0.5, right = key.x + canvas.size.w * key.zoom, foot = key.y + canvas.size.h * key.zoom;
+      const lit = spot && spot.x1 >= key.x - e && spot.y1 >= key.y - e && spot.x2 <= right + e && spot.y2 <= foot + e;
       keys.push(was ? { ...(kept as Keyframe), x: key.x, y: key.y, zoom: key.zoom, ...(lit ? { spot } : {}) } : key);
     }
   }
