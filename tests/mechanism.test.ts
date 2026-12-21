@@ -55,12 +55,15 @@ describe('electron-pushing arrows', () => {
     const r = pushArrow(doc, plainMeasure(doc), { kind: 'bond', id: co }, { kind: 'atom', id: o })!;
     expect(r.small).toBe(true);
     expect(Math.abs(r.sweep)).toBeGreaterThan(Math.PI * 0.75);
-    // from the middle of the π bond as drawn (a C=O to an end atom is drawn centred), to beside the O
-    expect(dist(r.tail, { x: 150, y: (100 + 85.6) / 2 })).toBeLessThan(1e-6);
+    // from just beside the middle of the part of the C=O that shows (its O's label covers the other end), to beside the O
+    const label = plainMeasure(doc).atomBoxes(doc.atoms.get(o)!);
+    expect(r.tail.y).toBeCloseTo((100 + Math.max(...label.map((b) => b.y2))) / 2, 1);
+    expect(Math.abs(r.tail.x - 150)).toBeGreaterThan(doubleBondGap(doc.style) / 2);
+    expect(Math.abs(r.tail.x - 150)).toBeLessThan(0.25 * L);
     expect(dist(r.head, doc.atoms.get(o)!)).toBeGreaterThan(0.2 * L);
   });
 
-  it('starts a π bond\'s arrow half way between its two lines when the second line is drawn to one side', () => {
+  it('starts a π bond\'s arrow just outside the middle of its two lines when the second line is drawn to one side', () => {
     // cyclohexene: the second line of the C=C is inside the ring
     const doc = new Doc();
     const L = doc.style.bondLength;
@@ -74,7 +77,11 @@ describe('electron-pushing arrows', () => {
     expect(dist(mid, plain)).toBeCloseTo(doubleBondGap(doc.style) / 2, 6);
     expect(dist(mid, { x: 150, y: 100 })).toBeLessThan(dist(plain, { x: 150, y: 100 }));
     const r = pushArrow(doc, m, { kind: 'bond', id: cc }, { kind: 'atom', id: e })!;
-    expect(dist(r.tail, mid)).toBeLessThan(1e-6);
+    // on the outside, where the electrophile is: clear of the lines, level with their middle
+    expect(dist(r.tail, mid)).toBeGreaterThan(doubleBondGap(doc.style) / 2);
+    expect(dist(r.tail, mid)).toBeLessThan(0.25 * L);
+    const along = norm(sub(doc.atoms.get(ids[1])!, doc.atoms.get(ids[0])!));
+    expect(Math.abs(dot(sub(r.tail, mid), along))).toBeLessThan(1e-6);
   });
 
   it('sets an arrow off straight from its lone pair and brings its head in clear of the bonds (methoxide onto acetone)', () => {

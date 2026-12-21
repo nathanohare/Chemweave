@@ -5,7 +5,7 @@
 
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
-import { perp, norm, sub, add, mul } from '../geom';
+import { perp, norm, sub, add, mul, crosses } from '../geom';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 
@@ -119,11 +119,6 @@ function inside(p: Vec, poly: Vec[]): boolean {
     if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
   }
   return c;
-}
-
-function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
-  const cr = (o: Vec, p: Vec, q: Vec) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
-  return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
 }
 
 /** Every labeled repeat group in the drawing. */

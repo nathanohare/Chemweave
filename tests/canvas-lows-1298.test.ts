@@ -461,7 +461,7 @@ describe('Draw Next Intermediate ▸ the lone pair an arrow starts from is found
         arrowGaps.start = drawnWith;
         const h = hydroxide();
         ({ doc, o, L } = h);
-        pushTo(doc, { kind: 'atom', id: h.o }, { kind: 'atom', id: h.c });
+        pushTo(doc, { kind: 'pair', id: h.bar }, { kind: 'atom', id: h.c });
         pushTo(doc, { kind: 'bond', id: doc.bondBetween(h.c, h.br)!.id }, { kind: 'atom', id: h.br });
       } finally { arrowGaps.start = was; }
       // (read with the setting back to Automatic, as after Settings was changed or in another session)

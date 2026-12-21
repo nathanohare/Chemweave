@@ -28,8 +28,14 @@ interface Frame { o: Vec; u: Vec; v: Vec; s: number; hand: number }
 
 const cross = (a: Vec, b: Vec) => a.x * b.y - a.y * b.x;
 
-/** The frame a pin's atoms make now; null if one of them is gone. */
-function frameOf(doc: Doc, ref: number[]): Frame | null {
+/** Which side of the line from `o` along `u` a point is on: 1, −1, or 0 when it is on the line (a nitrile's, an alkyne's or CO₂'s atoms), where the sign is only rounding. */
+const sideOfLine = (o: Vec, u: Vec, p: Vec): number => {
+  const d = sub(p, o), c = cross(u, d);
+  return Math.abs(c) <= 0.02 * len(d) ? 0 : Math.sign(c);
+};
+
+/** The frame a pin's atoms make now (three in a line have no side of their own, so it keeps the side `hand` they had); null if one of them is gone. */
+function frameOf(doc: Doc, ref: number[], hand0 = 1): Frame | null {
   const [a0, a1, a2] = ref.map((id) => doc.atoms.get(id));
   if (!a0 || ref.slice(1).some((id) => !doc.atoms.has(id))) return null;
   let u = { x: 1, y: 0 }, s = 1;
@@ -39,8 +45,30 @@ function frameOf(doc: Doc, ref: number[]): Frame | null {
     if (s < 1e-6) return null;
     u = mul(d, 1 / s);
   }
-  const hand = a2 && cross(u, sub(a2, a0)) < 0 ? -1 : 1;
+  const hand = a2 ? sideOfLine(a0, u, a2) || hand0 : 1;
   return { o: a0, u, v: mul(perp(u), hand), s, hand };
+}
+
+/**
+ * The atom that tells a mirror image apart for a frame from atom `a` toward `b`: the nearest one by
+ * bonds (a's own neighbours first, then b's, then theirs) that isn't in line with them. None where
+ * the whole structure is one straight line, which looks the same in a mirror.
+ */
+function offLine(doc: Doc, a: number, b: number): number | undefined {
+  const o = doc.atoms.get(a)!, d = sub(doc.atoms.get(b)!, o), l = len(d);
+  const seen = new Set([a, b]);
+  let ring = [a, b];
+  while (ring.length) {
+    const next: number[] = [];
+    for (const id of ring) for (const n of doc.neighbors(id).map((x) => x.id).sort((x, y) => x - y)) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      if (l > 1e-6 && sideOfLine(o, mul(d, 1 / l), doc.atoms.get(n)!)) return n;
+      next.push(n);
+    }
+    ring = next;
+  }
+  return undefined;
 }
 
 /** The atoms that frame a point on an atom, a bond or a gap: its own, then one for direction and one for handedness. */
@@ -50,12 +78,12 @@ function refsFor(doc: Doc, on: Pin['on'], atoms: number[]): number[] {
     const [id] = atoms;
     const ns = nbrs(id, []);
     if (!ns.length) return [id];
-    // an end atom (the O of C=O): its neighbour's other neighbour tells a mirror image apart
-    const third = ns[1] ?? nbrs(ns[0], [id])[0];
+    // (an end atom, the O of C=O: its neighbour's other neighbour tells a mirror image apart)
+    const third = offLine(doc, id, ns[0]);
     return third === undefined ? [id, ns[0]] : [id, ns[0], third];
   }
   const [a1, a2] = atoms;
-  const third = nbrs(a1, [a2])[0] ?? nbrs(a2, [a1])[0];
+  const third = offLine(doc, a1, a2);
   return third === undefined ? [a1, a2] : [a1, a2, third];
 }
 
@@ -117,7 +145,7 @@ export function pointShape(s: Pick<Shape, 'kind' | 'x1' | 'y1' | 'x2' | 'y2'>, a
 
 /** Where a pin holds its point now (null when its atoms are gone). */
 export function pinPoint(doc: Doc, pin: Pin): Vec | null {
-  const f = frameOf(doc, pin.ref);
+  const f = frameOf(doc, pin.ref, pin.hand);
   return f && placed(f, pin);
 }
 
@@ -128,7 +156,7 @@ export function pinPoint(doc: Doc, pin: Pin): Vec | null {
  */
 export function repinned(doc: Doc, s: Shape): Partial<Shape> {
   const pin = s.pin;
-  const f = pin && frameOf(doc, pin.ref);
+  const f = pin && frameOf(doc, pin.ref, pin.hand);
   if (!pin || !f) return {};
   const at = placed(f, pin);
   const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
@@ -161,7 +189,7 @@ function settle(doc: Doc, pin: Pin, now: Vec, reach = REACH, axis: Vec | null = 
   if (!centre) return { pin: undefined };
   // moved by hand: still on what it was stuck to, it holds there; taken away, it comes loose
   if (dist(now, pin.was) > EPS) return { pin: dist(now, centre) <= reach * L ? makePin(doc, pin.on, pinAtoms(pin), now, axis) ?? undefined : undefined };
-  const f = frameOf(doc, pin.ref);
+  const f = frameOf(doc, pin.ref, pin.hand);
   // an atom that framed it is gone (but not the ones it is on): framed afresh where it is
   if (!f) return { pin: makePin(doc, pin.on, pinAtoms(pin), now, axis) ?? undefined };
   const at = placed(f, pin);

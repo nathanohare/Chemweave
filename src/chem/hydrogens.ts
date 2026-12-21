@@ -1,6 +1,6 @@
 // Showing and hiding hydrogens: terminal methyls written out (CH3 or Me), and H atoms drawn as atoms.
 
-import type { Doc } from '../model';
+import type { Doc, Pin } from '../model';
 import { implicitHydrogens } from './elements';
 import { sprout } from './chemgeom';
 
@@ -109,6 +109,11 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
   // take the point and its hapto bond with it)
   const inPoint = new Set<number>();
   for (const a of doc.atoms.values()) for (const m of a.multi ?? []) inPoint.add(m);
+  // (nor one an arrow or symbol is stuck to, on the H or its bond: the C–H an elimination's arrows start and end on)
+  const held = new Set<number>();
+  const hold = (pin: Pin | undefined) => { if (pin) for (const id of pin.ref.slice(0, pin.on === 'atom' ? 1 : 2)) held.add(id); };
+  for (const r of doc.arrows.values()) { hold(r.pin?.tail); hold(r.pin?.head); }
+  for (const s of doc.shapes.values()) hold(s.pin);
   for (const id of scope(doc, ids)) {
     const a = doc.atoms.get(id)!;
     // an H itself, or the H atoms on a selected atom
@@ -116,7 +121,7 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
     for (const h of hs) {
       const ha = doc.atoms.get(h)!;
       if (ha.label && ha.label !== 'H') continue;
-      if (ha.charge || ha.isotope || ha.color || ha.mapNo || inPoint.has(h) || doc.degree(h) !== 1) continue;
+      if (ha.charge || ha.isotope || ha.color || ha.mapNo || inPoint.has(h) || held.has(h) || doc.degree(h) !== 1) continue;
       const bid = [...(doc.adj.get(h) ?? [])][0];
       const b = doc.bonds.get(bid)!;
       if (b.order !== 1 || b.display !== 'solid') continue;

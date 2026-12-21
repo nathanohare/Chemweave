@@ -19,7 +19,7 @@ import { canvasWithLoupe, type Span } from './gap-loupe';
 import type { Measure } from '../editor/arrange';
 import { applyCharge } from '../editor/editor';
 import { drawCursorAids, hintLines, type CursorAidPrefs } from '../editor/cursor-aids';
-import { arrowGaps, pushArrow, SMALL_HEAD, symbolSpot } from '../chem/mechanism';
+import { arrowGaps, arrowRules, pairBox, pushArrow, SMALL_HEAD, symbolSpot } from '../chem/mechanism';
 import { writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
 import { plainMeasure } from '../chem/reaction';
 
@@ -595,7 +595,7 @@ export function cursorAidSwatch(look: CursorAidPrefs['look']): HTMLElement {
  * oxygen) with its curved arrows drawn with the gaps given, in points, or the usual ones for null
  * (Settings ▸ Drawing).
  */
-export function mechanismPreview(gaps: { start: number | null; end: number | null }, style?: DocStyle, w = 232, /** The gap box in use ('startGap' or 'endGap'): shown in a magnifier. */ focus?: string): HTMLElement {
+export function mechanismPreview(gaps: { start: number | null; end: number | null; fromMinus?: boolean }, style?: DocStyle, w = 232, /** The gap box in use ('startGap' or 'endGap'): shown in a magnifier. */ focus?: string): HTMLElement {
   const box = document.createElement('div');
   const doc = mechanismDoc(gaps, style);
   box.append(canvasWithLoupe(doc, w, Math.round(w * 0.5), 6, 3, focus === 'startGap' || focus === 'endGap' ? mechanismSpan(doc, focus, focus === 'startGap' ? gaps.start : gaps.end) : null));
@@ -610,7 +610,13 @@ function mechanismSpan(doc: Doc, which: 'startGap' | 'endGap', value: number | n
   const r = arrows[which === 'startGap' ? 0 : 1];
   if (!a || !r) return null;
   const end = which === 'startGap' ? r.tail : r.head;
-  const edge = nearestOnBoxes(measureOf(doc).atomBoxes(a), end) ?? a;
+  // (a tail is off the lone pair's dots where one is drawn)
+  const pair = which === 'startGap' ? [...doc.shapes.values()][0] : undefined;
+  const dots = pair && [{ x: pair.x1, y: pair.y1 }, { x: pair.x2, y: pair.y2 }];
+  const mid = dots && { x: (dots[0].x + dots[1].x) / 2, y: (dots[0].y + dots[1].y) / 2 };
+  const off = mid && Math.hypot(end.x - mid.x, end.y - mid.y);
+  const reach = dots && Math.hypot(dots[1].x - dots[0].x, dots[1].y - dots[0].y) / 2;
+  const edge = mid && off && reach !== undefined ? { x: mid.x + (end.x - mid.x) * reach / off, y: mid.y + (end.y - mid.y) * reach / off } : nearestOnBoxes(measureOf(doc).atomBoxes(a), end) ?? a;
   const measured = Math.hypot(end.x - edge.x, end.y - edge.y);
   return { from: edge, to: end, label: `${(value ?? measured).toFixed(1)} pt` };
 }
@@ -724,12 +730,14 @@ export function schemeSpan(doc: Doc, key: string, scheme: Partial<SchemePrefs>):
 }
 
 /** The drawing mechanismPreview shows: hydroxide, acetone and the two curved arrows, drawn with these gaps. */
-export function mechanismDoc(gaps: { start: number | null; end: number | null }, style?: DocStyle): Doc {
+export function mechanismDoc(gaps: { start: number | null; end: number | null; fromMinus?: boolean }, style?: DocStyle): Doc {
   const doc = new Doc();
   if (style) doc.style = { ...style };
   const L = doc.style.bondLength;
   const was = { ...arrowGaps };
-  Object.assign(arrowGaps, gaps);
+  const minus = arrowRules.fromMinus;
+  Object.assign(arrowGaps, { start: gaps.start, end: gaps.end });
+  arrowRules.fromMinus = !!gaps.fromMinus;
   try {
     doc.bulk(() => {
       const c = doc.addAtom(0, 0), o = doc.addAtom(0, -L, 8);
@@ -740,8 +748,9 @@ export function mechanismDoc(gaps: { start: number | null; end: number | null },
       const m = measureOf(doc);
       const lw = doc.style.arrowWidth ?? doc.style.lineWidth;
       for (const [from, to] of [[{ kind: 'atom', id: oh.id }, { kind: 'atom', id: c.id }], [{ kind: 'bond', id: co.id }, { kind: 'atom', id: o.id }]] as const) {
-        const push = pushArrow(doc, m, from, to);
+        const push = pushArrow(doc, m, from, to, { addPair: true, fishhook: false });
         if (!push) continue;
+        if (push.pair) doc.addShape({ kind: 'symbol', symbol: 'LonePair', ...pairBox(push.pair.at, push.pair.dir) });
         doc.addArrow({
           tail: push.tail, head: push.head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false,
           sweep: push.bez ? 0 : push.sweep, ...(push.bez ? { bez: push.bez } : {}),
@@ -750,6 +759,6 @@ export function mechanismDoc(gaps: { start: number | null; end: number | null },
         });
       }
     });
-  } finally { Object.assign(arrowGaps, was); }
+  } finally { Object.assign(arrowGaps, was); arrowRules.fromMinus = minus; }
   return doc;
 }

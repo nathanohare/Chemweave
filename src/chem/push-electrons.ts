@@ -8,14 +8,14 @@
 // bonds), so they don't depend on how the arrows look.
 
 import type { Arrow, Atom, Doc, Shape } from '../model';
-import { Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
+import { Doc as Drawing, isWedge, outsideValence, turnedOverWedge } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
-import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
-import { groupNumber } from './electrons';
-import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolAtom, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
+import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
+import { electronsOf, OCTET } from './atom-electrons';
+import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAtom, symbolPin, symbolSpot, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
@@ -65,20 +65,10 @@ export function isPushArrow(r: Arrow): boolean {
 
 /** What an arrow's end is on: what it is stuck to, else what lies under it. */
 export function arrowEnd(doc: Doc, m: Measure, r: Arrow, which: 'tail' | 'head'): PushEnd {
-  const pin = r.pin?.[which];
-  if (pin && pin.ref.slice(0, pin.on === 'atom' ? 1 : 2).every((id) => doc.atoms.has(id))) {
-    if (pin.on === 'atom') return { kind: 'atom', id: pin.ref[0] };
-    const [a1, a2] = pin.ref;
-    const b = doc.bondBetween(a1, a2);
-    return b ? { kind: 'bond', id: b.id } : { kind: 'gap', a1, a2 };
-  }
-  const p = r[which];
-  const e = pushEndAt(doc, m, p, which);
-  if (which === 'head') return headEnd(doc, e, p);
-  const t = tailEnd(doc, e, p);
+  const t = drawnEnd(doc, m, r, which);
   if (t.kind !== 'pair') return t;
   const o = pairOwner(doc, doc.shapes.get(t.id)!);
-  return o === null ? { kind: 'point', p } : { kind: 'atom', id: o };
+  return o === null ? { kind: 'point', p: r[which] } : { kind: 'atom', id: o };
 }
 
 const NAMES: Record<number, string> = { 1: 'hydrogen', 5: 'boron', 6: 'carbon', 7: 'nitrogen', 8: 'oxygen', 9: 'fluorine', 14: 'silicon', 15: 'phosphorus', 16: 'sulfur', 17: 'chlorine', 35: 'bromine', 53: 'iodine' };
@@ -91,50 +81,10 @@ function atomWord(a: Atom): string {
   return `this ${SYMBOLS[a.z] ?? '?'}${sign}`;
 }
 
-/** Valence electrons of a main-group element (null for the rest). */
-function valenceElectrons(z: number): number | null {
-  if (z === 1) return 1;
-  const g = groupNumber(z);
-  if (g === null) return null;
-  return g <= 2 ? g : g >= 13 ? g - 10 : null;
-}
-
 /** Si and Ge: in an aromatic ring, held to four neighbors as B to F are (productDrawing). */
 const HEAVY_GROUP_14 = new Set([14, 32]);
 /** The message of an atom that would go past its octet (readPushes). */
 const PAST_OCTET = /: more than an octet\./;
-
-/** B, C, N, O and F: atoms that can't go past an octet. */
-const OCTET = new Set([5, 6, 7, 8, 9]);
-
-interface Electrons { v: number; h: number; bonds: number; nb: number }
-
-/**
- * An atom's electrons as drawn: valence electrons, hydrogens, bonds and non-bonding electrons
- * (lone pairs and unpaired ones). Null where they can't be told simply: a label, a metal or an
- * atom bonded to one, a ring's middle, a point of attachment.
- */
-function electronsOf(doc: Doc, id: number): Electrons | null {
-  const a = doc.atoms.get(id);
-  if (!a || a.label || a.multi || a.attach || isMetalAtom(a)) return null;
-  const v = valenceElectrons(a.z);
-  if (v === null) return null;
-  const orders: number[] = [];
-  for (const bid of doc.adj.get(id) ?? []) {
-    const b = doc.bonds.get(bid)!;
-    if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) return null;
-    orders.push(b.order);
-  }
-  let bonds = valenceOfBonds(orders, a.z);
-  const h = hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
-  // Pair the remaining electrons, apart from a radical's one. The default already includes
-  // a double bond for non-donors, so the alternative for those atoms is one fewer bond.
-  const unpaired = a.radical === 'doublet' ? 1 : 0;
-  if (orders.includes(1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) {
-    bonds += LONE_PAIR_DONORS.has(a.z) ? 1 : -1;
-  }
-  return { v, h, bonds, nb: v - a.charge - bonds - h };
-}
 
 /** The arrows among these that push electrons, in the order they were drawn. */
 export function pushArrowsOf(doc: Doc, ids: Iterable<number>): Arrow[] {
@@ -233,7 +183,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const who = atomWord(a), Who = who[0].toUpperCase() + who.slice(1);
     if (nb < 0) {
       let text: string;
-      if (e.nb === 0) text = `${Who} has no lone pair to give. Arrows start at electrons: a lone pair, a negative charge or a bond.`;
+      if (e.nb === 0) text = `${Who} has no lone pair to give. Arrows start at electrons: a lone pair${arrowRules.fromMinus ? ', a negative charge' : ''} or a bond.`;
       else if (e.nb === 1 && dnA < -1) text = `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.`;
       else text = `More arrows start at ${who} than it has lone pairs for.`;
       // a backwards arrow: from where electrons are wanted to where they are
@@ -278,15 +228,23 @@ export function pushedAtoms(reading: PushReading): Set<number> {
   return out;
 }
 
-/** The drawn lone pairs, radical dots and circled charges on each atom. */
+/** Signs that show an atom's charge when they are drawn beside it: its sign moved off its label, or a radical ion's dot and sign. */
+const PLAIN_SIGNS = new Set(['Plus', 'Minus', 'RadicalCation', 'RadicalAnion']);
+const CIRCLED = new Set(['CirclePlus', 'CircleMinus']);
+const showsCharge = (s: Shape): boolean => PLAIN_SIGNS.has(s.symbol ?? '') || CIRCLED.has(s.symbol ?? '');
+
+/** The drawn lone pairs, radical dots and charge signs on each atom. */
 function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
   const out = new Map<number, Shape[]>();
   for (const s of doc.shapes.values()) {
-    if (!isAtomSymbol(s) || s.hidden || s.ole?.hidden) continue;
+    const sign = s.kind === 'symbol' && PLAIN_SIGNS.has(s.symbol ?? '');
+    if ((!isAtomSymbol(s) && !sign) || s.hidden || s.ole?.hidden) continue;
     // (the atom it sits on, its pin first, even one of a locked figure, which is drawn and keeps its own symbols in the
     // next drawing; a symbol on a locked atom is still no visible neighbour's, as the nearest drawn atom is the locked one)
     const o = symbolAtom(doc, s).id;
     if (o === null || !atoms.has(o)) continue;
+    // (a plain + near an atom may be a scheme's: it is the atom's when it stands in for the sign of its label, or is stuck to it)
+    if (sign && !doc.atoms.get(o)!.hideCharge && s.pin?.on !== 'atom') continue;
     out.set(o, [...(out.get(o) ?? []), s]);
   }
   return out;
@@ -335,6 +293,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const a = doc.atoms.get(id)!;
       const copy = structuredClone(a);
       delete copy.grp; delete copy.grpName; delete copy.xyz; delete copy.alt;
+      // (a charge whose sign isn't drawn again, as one hidden in the Layers panel, is shown in the label)
+      if (copy.hideCharge && !symbols.get(id)?.some(showsCharge)) delete copy.hideCharge;
       if (copy.multi) copy.multi = copy.multi.filter((x) => atoms.has(x));
       out.addAtom(a.x, a.y, a.z, copy);
     }
@@ -347,8 +307,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     for (const [id, x] of reading.after) {
       const a = out.atoms.get(id)!;
       const patch: Partial<Atom> = { charge: x.charge, radical: x.radical };
-      // a circled charge stays circled only while there is still a charge of one to circle
-      if (a.hideCharge && (x.charge !== a.charge || Math.abs(x.charge) !== 1)) patch.hideCharge = Math.abs(x.charge) === 1 ? a.hideCharge : undefined;
+      // a circled charge stays circled only while there is still a charge of one to circle; one shown by
+      // a plain sign or a radical ion's goes back into the label
+      if (a.hideCharge && (Math.abs(x.charge) !== 1 || !symbols.get(id)?.some((s) => CIRCLED.has(s.symbol ?? '')))) patch.hideCharge = undefined;
       if (x.charge !== a.charge) delete a.stereoLabel;
       out.updateAtom(id, patch);
     }

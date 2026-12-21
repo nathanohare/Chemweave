@@ -491,8 +491,8 @@ describe('Curved arrows ▸ dragging one end leaves the other, drawn at a gap, a
       doc.addBond(a2, doc.addAtom(100 + 2 * L + 0.87 * L, 100 + 0.5 * L, 6).id, 1);
       // a radical dot of the first carbon, within 0.3 bond lengths of the gap's middle
       doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: 100 + 1.25 * L, y1: 100, x2: 100 + 1.25 * L, y2: 100 });
-      // another atom to drag the tail to
-      target = doc.addAtom(100 + L, 100 - 3 * L, 6).id;
+      // another atom, with lone pairs, to drag the tail to
+      target = doc.addAtom(100 + L, 100 - 3 * L, 8).id;
       doc.addBond(target, doc.addAtom(100 + 1.87 * L, 100 - 3.5 * L, 6).id, 1);
       r = doc.addArrow({ ...ARROW, tail: { x: 100 + L, y: 100 + 3 * L }, head: { x: 100 + L, y: 100 }, sweep: 1 }).id;
     });
@@ -501,9 +501,9 @@ describe('Curved arrows ▸ dragging one end leaves the other, drawn at a gap, a
     expect(pushEndAt(doc, m, { x: 100 + L, y: 100 }, 'head')).toEqual({ kind: 'gap', a1, a2 });
     const ed = editor(doc);
     const t = doc.atoms.get(target)!;
-    const patch = (ed as unknown as { snapPushEnd: (r: unknown, w: string, p: unknown) => { pin?: { head?: { on: string } } } | null }).snapPushEnd(doc.arrows.get(r)!, 'tail', { x: t.x, y: t.y });
+    const patch = (ed as unknown as { snapPushEnd: (r: unknown, w: string, p: unknown) => { patch: { pin?: { head?: { on: string } } } } | null }).snapPushEnd(doc.arrows.get(r)!, 'tail', { x: t.x, y: t.y });
     expect(patch).not.toBeNull();
     // the head stays pinned to the gap (the bond forming there), not to the atom the dot belongs to
-    expect(patch!.pin?.head?.on).toBe('gap');
+    expect(patch!.patch.pin?.head?.on).toBe('gap');
   });
 });
