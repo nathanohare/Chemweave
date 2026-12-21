@@ -6,6 +6,8 @@
 // (no ignore-case flag, which would make the lookahead refuse every spelling); other files write the same
 // token in their own literals, since a pattern is never built from text (docs/developers.md).
 
+import { endsInDeuterated, findSolvent } from './solvents';
+
 /** A frequency with its unit, after no digit or point: "400 MHz", "125.75 MHz", "125,75 MHZ", "(CDCl3,400 MHz)". [1] before it, [2] the number as written. */
 export const FREQUENCY = /(^|[^\d.])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz](?![a-z])/;
 
@@ -182,7 +184,8 @@ export function referenceAt(part: string, outside = false): number {
       if (CAPILLARY_LINK.has(before[k].word.toLowerCase())) return (before[k + 1] ?? before[k]).start;
       // ("with" or "using" joins the capillary to the sample: what is before it is the sample's, "water with a PTFE
       // capillary of D2O"; outside review of PR #1315)
-      if (k > 0 && /^(?:with|using)$/i.test(before[k].word)) return before[k].start;
+      // (straight before "capillary" too, "CDCl3 with capillary of D3PO4")
+      if (/^(?:with|using)$/i.test(before[k].word)) return before[k].start;
     }
     return before[0].start;
   }
@@ -262,7 +265,7 @@ function trimmedEnd(part: string, lo: number, end: number): number {
   // bounded: each turn takes a word off the end, so at most one turn for every few characters of the stretch
   for (;;) {
     while (end > lo && /[\s(\[,;:+&/]/.test(part[end - 1])) end--;
-    const link = /(?:^|[^A-Za-z-])(with|in|using|and|a|an|the|as|inside|within|containing|sealed|flame-sealed|coaxial|insert)$/i.exec(part.slice(Math.max(lo, end - 14), end));
+    const link = /(?:^|[^A-Za-z-])(with|in|using|and|a|an|the|as|inside|within|containing|sealed|flame-sealed|coaxial|insert|relative|to|vs\.?|versus|against|at)$/i.exec(part.slice(Math.max(lo, end - 14), end));
     if (!link) break;
     end -= link[1].length;
     if (link[1].toLowerCase() === 'as') end = referenceNameStart(part, lo, end);
@@ -270,26 +273,34 @@ function trimmedEnd(part: string, lo: number, end: number): number {
   return Math.max(lo, end);
 }
 /** Where the name of the compound that ends at `end` (before "as internal standard") starts: walked back over its
- *  words and closed brackets, "dimethyl sulfone", "C6D6 (0.05%)", to a sign, an open bracket or a linking word, never
- *  before `lo`. Each step takes off one word or one bracket, so the walk is linear. */
+ *  words and closed brackets, "dimethyl sulfone", "C6D6 (0.05%)", to a sign, an open bracket or a linking word ("CDCl3
+ *  relative to TMS as"), or to a deuterated solvent that is not the name's own last word, the sample's, "CDCl3 TMS as",
+ *  never before `lo`. Each step takes off one word or one bracket, so the walk is linear. */
 function referenceNameStart(part: string, lo: number, end: number): number {
+  // (words: how many whole words of the name were taken; glued: the last one goes on in a bracket, "(CD3)" of "(CD3)2CO")
+  let words = 0, glued = false;
   // bounded: every turn moves `end` back by one word or bracket at least, or stops
   for (;;) {
     let at = end;
     while (at > lo && /\s/.test(part[at - 1])) at--;
     if (at <= lo) return lo;
+    // (the name's own last word is taken whatever it is: "C6D6 as internal standard")
+    if (words && endsInDeuterated(part.slice(Math.max(lo, at - 40), at))) return end;
     if (CLOSES(part[at - 1])) {
       // (a closed bracket of the name, "(0.05%)", back to its own open bracket)
       let depth = 0, i = at - 1;
       for (; i >= lo; i--) { if (CLOSES(part[i])) depth++; else if (OPENS(part[i]) && --depth === 0) break; }
       if (i < lo) return end;
       end = i;
+      if (glued) { words++; glued = false; }
       continue;
     }
     let start = at;
     while (start > lo && !/[\s,;+&/()[\]]/.test(part[start - 1])) start--;
-    if (start === at || /^(?:with|in|using|and|containing|plus|of)$/i.test(part.slice(start, at))) return end;
+    if (start === at || /^(?:with|in|using|and|containing|plus|of|relative|to|vs\.?|versus|against|at)$/i.test(part.slice(start, at))) return end;
     end = start;
+    glued = CLOSES(part[start - 1] ?? '');
+    if (!glued) words++;
   }
 }
 const OPENS = (ch: string) => ch === '(' || ch === '[';
@@ -410,13 +421,33 @@ const NAMES_COMPOUND = /(?:^|[^A-Za-z])(?:compound|cmpd|product|entry|sample|iso
  *  "16 scans", "5 mm", "8 Hz"), or a count of signals ("4 signals", "2 peaks"; outside review of PR #1290); a bare C,
  *  "25 C", is bareCelsius. */
 const UNIT_AFTER = /^(?:\s{0,3}-?\s{0,3}(?:[°º˚℃]|deg(?:rees?)?\s{0,3}C(?![A-Za-z])|K(?![A-Za-z])|m?M(?![A-Za-z])|m?mol(?![A-Za-z])|m?g(?![A-Za-z])|m?L(?![A-Za-z])|µL|mm(?![A-Za-z])|atm(?![A-Za-z])|wt\s{0,3}%|%|h(?![A-Za-z])|min(?![A-Za-z])|scans?(?![A-Za-z])|(?:signals?|peaks?|lines?|resonances?|carbons?)(?![A-Za-z])|equiv|[Hh][Zz]))/;
-/** A bare C after a number, "25 C" (after a space, before no letter, digit, brace, "=", "(" or "-": "13C", "170 C=O" and
- *  "128 C-2" are none). */
-const BARE_C = /^\s{1,3}C(?![A-Za-z\d{=(-])/;
+/** A bare C after a number, "25 C" (after a space, before no letter, digit, brace, "=", "≡", "(" or "-", nor any other dash
+ *  with a letter or digit after it: "13C", "170 C=O", "128 C-2" and "159.8 C–O" are none; but the C of a range of
+ *  temperatures, "25 C–30 C", is one). */
+const BARE_C = /^\s{1,3}C(?![A-Za-z\d{=≡(-]|[‐‑‒–—−](?!\d{1,3}(?:[.,]\d)?\s{0,3}°?\s?C(?![A-Za-z\d]))[A-Za-z\d])/;
 /** A carbon's label after its shift: "C", "Cq", "CH", "CH2", "CH3", "CD3". */
-const CARBON_LABEL = /^\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-])/;
+const CARBON_LABEL = /^\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=≡(‐‑‒–—−-])/;
 /** A shift with a carbon's label just before, and the separator after it: "128 CH, ", "170.5 C;", "60 CH2\n". */
 const LABELLED_BEFORE = /(?:^|[^\w.])[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}$/;
+/** A decimal shift with a label of any kind just before, and the separator or "and" after it, read by labelJustBefore: [1] the
+ *  label written after a space, "55.3 OCH3, ", "128.4 CH and "; [2] the label in brackets, "14.2 (CH3), ". */
+const LABEL_BEFORE = /(?:^|[^\w.])[-−]?\d{1,5}[.,]\d{1,6}(?:\s{1,3}([A-Za-z][\w₀-₉=≡‐‑‒–−'′-]{0,14})|\s{0,3}\(([^()]{1,24})\))\s{0,3}(?:[,;\n]\s{0,3}(?:and\s{1,3})?|(?:and|&)\s{1,3})$/;
+/** A label that names a carbon: a formula's or a position's capital C ("OCH3", "C-4", "CO2H", "C=O"), or a group's name. */
+const NAMES_CARBON = /C(?![a-z])|C(?:q|quat|ipso|ar)|^(?:[NOS]|Si|Ar|t-?|i-?|n-?)?(?:Me|Et|Pr|Bu|Ph|Bn|Ar)(?:[‐‑‒–−-]?\d)?$/;
+/** Above this a bare-C decimal after a shift with its label in brackets is a carbon's shift: a probe goes no higher than
+ *  about 150 °C, and a carbonyl's or an ipso carbon's shift often does. */
+const HOTTEST_PROBE = 150;
+/** Whether the item just before a decimal with a bare C, `value`, shows that the C is the shift's label: a shift with its
+ *  own carbon label after a space ("55.3 OCH3, 159.8 C", "128.4 CH and 170.5 C"), or with one in brackets when the
+ *  value is too high for a temperature ("60.5 (CH2), 170.5 C", never "60.5 (CH2), 25.0 C"). A solvent's name, "0.6 CDCl3,
+ *  25.0 C", is no label. */
+function labelJustBefore(before: string, value: number): boolean {
+  const m = LABEL_BEFORE.exec(before);
+  if (!m) return false;
+  const label = m[1] ?? m[2].trim();
+  if (!NAMES_CARBON.test(label) || findSolvent(label) || /^(?:CHCl3|CH2Cl2|CH3CN|CH3OH|CCl4|CS2)$/i.test(label)) return false;
+  return m[1] !== undefined || value > HOTTEST_PROBE;
+}
 /** A whole-number shift just before, with a carbon's label or none, and the separator after it: "14, ", "21 CH3; ". */
 const WHOLE_BEFORE = /(?:^|[^\w.,])[-−]?\d{1,5}(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3}[,;\n]\s{0,3}$/;
 /** The next item of a list: a separator and a number, read whole ("100.61", never "100.6" of it). */
@@ -428,17 +459,17 @@ const MHZ_AFTER = /^\s{0,3}-?\s{0,3}[Mm][Hh][Zz]/;
  *  "128 CH, 60 C", "60, 21, 14, 171 C"), with a bracket of details after it ("171 C (C=O)"), or with one of the list
  *  after it ("170 C, 128 CH", "170 C, 128.4"; a decimal with a unit after it, "25 C, 3.5 h", "25 C, 0.1 M", or a
  *  frequency, "25 C, 100.61 MHz", is none); a labeled decimal before it, "14.19 CH3; 25 C", makes it no shift. A decimal
- *  is a shift with its label after a labeled shift ("60.49 CH2, 171.36 C") or before any shift of the list that is no
+ *  is a shift with its label after a labeled shift ("60.49 CH2, 171.36 C"; any label that names a carbon, labelJustBefore) or before any shift of the list that is no
  *  condition ("170.5 C, 128.4"), and a temperature otherwise ("171.36, 60.49, 25.0 C") (outside review of PRs #1282 and
  *  #1290). */
 function bareCelsius(text: string, start: number, end: number): boolean {
-  const c = BARE_C.exec(text.slice(end, end + 8));
+  const c = BARE_C.exec(text.slice(end, end + 20));
   if (!c) return false;
   const after = end + c[0].length;
   if (/^\s{0,3}\(/.test(text.slice(after, after + 4))) return false;
   const before = text.slice(Math.max(0, start - 40), start);
   const decimal = /[.,]/.test(text.slice(start, end));
-  if (decimal ? LABELLED_BEFORE.test(before) : WHOLE_BEFORE.test(before)) return false;
+  if (decimal ? LABELLED_BEFORE.test(before) || labelJustBefore(before, Number(text.slice(start, end).replace('−', '-').replace(',', '.'))) : WHOLE_BEFORE.test(before)) return false;
   const rest = text.slice(after, after + 40);
   const next = NEXT_NUMBER.exec(rest);
   if (!next) return true;

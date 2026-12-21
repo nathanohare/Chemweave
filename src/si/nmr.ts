@@ -88,7 +88,8 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // a peak's bracket stays closed: withoutOutsideReferences; outside review of PR #1290)
   // (and a compound named as the standard, "C6D6 as internal standard", is no solvent of the sample, though what follows
   // it may be, "TMS as internal standard in CDCl3"; outside review of PR #1315)
-  const rest = withoutOutsideReferences(lit < 0 ? t : t.slice(0, lit)).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
+  // (nor one named as the external one, "CDCl3 as external reference": its name goes with the reference)
+  const rest = withoutOutsideReferences((lit < 0 ? t : t.slice(0, lit)).replace(/[^\s,;()[\]]{1,40}\s{1,3}as\s{1,3}(?:an?\s{1,3})?(?=external\s{1,3}(?:standard|reference))/gi, ' ')).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
     .replace(/[^\s,;()[\]]{1,40}\s{1,3}as\s{1,3}(?:an?\s{1,3})?internal\s{1,3}(?:standard|reference)/gi, ' ');
   return preferredSolvent(where) ?? preferredSolvent(rest, false);
 }
@@ -372,6 +373,8 @@ export function peaks(text: string): Peak[] {
     // (counted from the end of a bracket never closed, whose "(" would otherwise hide every later peak)
     const before = data.slice(base, m.index);
     if (before.split('(').length - 1 > before.split(')').length - 1) continue;
+    // (the number of a label after a shift, "113.8 C-3", "128.4 H–2", is no shift, as Check NMR Data reads it)
+    if (/^\d{1,3}$/.test(m[1]) && /[A-Z][-‐‑‒–−]$/.test(data.slice(Math.max(0, m.index - 2), m.index))) continue;
     // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
     // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
     if (!data.startsWith('(', mEnd) && isCondition(data, m.index, m.index + m[0].trimEnd().length)) continue;

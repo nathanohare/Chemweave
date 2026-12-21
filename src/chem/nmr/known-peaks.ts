@@ -6,7 +6,7 @@ import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../k
 import type { CheckNucleus, KnownPeak } from './check';
 import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
-import { columnNames, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
+import { columnNames, endsInDeuterated, findSolvent, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
 
@@ -251,8 +251,32 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   // (not a reference's, "acetone, locked on CDCl3", "acetone (external reference CDCl3)")
   const named = early ? preferredSolvent(headerParts(`${early.before},${early.after}`).map((x) => withoutReference(x)).join(' ')) : null;
   if (named) return { solvent: named.name, written: named.written, plain: !looksDeuterated(named.written), note: null };
+  // (else, in a 1H or 13C report, a deuterated solvent named as the standard itself, "(400 MHz, CDCl3 as internal
+  // standard)": the sample is in it, as nothing else is named)
+  const own = !label || label[1] === '1H' || label[1] === '13C';
+  const asStandard = own ? solventAsStandard(early ? `${early.before},${early.after}` : '') ?? solventAsStandard(pre.slice(start)) : null;
+  if (asStandard) return asStandard;
   const late = heads.find((h) => h.late);
-  return late ? headerSolventOf(late.before, late.after, true, protiated) : null;
+  if (!late) return null;
+  return headerSolventOf(late.before, late.after, true, protiated) ?? (own ? solventAsStandard(`${late.before},${late.after}`) : null);
+}
+/** A deuterated solvent named as the internal standard or reference, "CDCl3 as internal standard", "residual CD3OD as an
+ *  internal reference"; not "as external reference", kept outside the sample. */
+const AS_STANDARD = /\s(?:solvent\s{1,3})?(?:(?:peak|signal|resonance)\s{1,3})?as\s{1,3}(?:an?\s{1,3}|the\s{1,3})?(?:(?:internal|int\.?)\s{1,3}(?:standard|std|reference|ref)|standard|reference)(?![A-Za-z])/i;
+/** A solvent with no deuterium written in the header beside the standard, "H2O, CD3OD as internal standard": the sample's. */
+const PROTIATED_BESIDE = /(?:^|[^A-Za-z\d])(?:H2O|water|CH3OH|CHCl3|CH2Cl2|CH3CN|(?:CH3)2SO|ethanol|EtOH|DMF|hexanes?|Et2O|ether)(?![A-Za-z\d])/i;
+/** The deuterated solvent a header names only as its own standard (AS_STANDARD), or null. */
+function solventAsStandard(header: string): HeaderSolvent | null {
+  const at = header.search(AS_STANDARD);
+  if (at < 0) return null;
+  const upTo = header.slice(0, at);
+  if (!endsInDeuterated(upTo) || PROTIATED_BESIDE.test(header)) return null;
+  const last = headerParts(upTo).pop()!;
+  // (the last solvent named before "as": "10% D2O/CD3OD as internal standard")
+  let found: ReturnType<typeof findSolvent> = null;
+  // bounded: each turn starts after the solvent found before
+  for (let from = 0; from < last.length;) { const f = findSolvent(last.slice(from)); if (!f) break; found = f; from += Math.max(f.end, 1); }
+  return found ? { solvent: found.name, written: found.written, plain: false, note: null } : null;
 }
 /** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
  *  with its plain name). */

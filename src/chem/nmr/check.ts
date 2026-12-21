@@ -303,6 +303,13 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCondition, as the SI Project reads
       // them; outside review of PR #1282)
       if (!m[3] && isCondition(body, m.index, m.index + m[0].length)) { run = false; continue; }
+      // (a whole number with a letter straight after it, "2C", is no shift, as the SI Project reads it: it is the count of
+      // the shift just before it, "130.1 2C", "130.1, 2C", "130.1 CH, 2C")
+      if (!m[3] && m[2] === undefined && !m[1].includes('.') && /^[A-Za-z]/.test(body.slice(re.lastIndex, re.lastIndex + 1))) {
+        const count = COUNT_AFTER.exec(body.slice(m.index, m.index + 12)), last = out.peaks[out.peaks.length - 1];
+        if (count && last && COUNT_GAP.test(body.slice(runEnd, m.index))) { last.n ??= Number(count[1]); runEnd = re.lastIndex = m.index + count[0].length; }
+        continue;
+      }
       if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
@@ -315,9 +322,12 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   }
   return out;
 }
+/** A count of carbons written with no bracket, "2C" or "2CH"; and what may stand between it and its shift: a carbon's label and a comma. */
+const COUNT_AFTER = /^(\d{1,3})C(?:q|H[23]?)?(?![A-Za-z\d=≡(-])/;
+const COUNT_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;
 /** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
  *  outside review of PR #1282), a comma, semicolon or line break, and a short label ("CH"). */
-const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
+const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=≡(‐‑‒–—−-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
 
 /**
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label
