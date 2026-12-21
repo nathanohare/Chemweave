@@ -13,7 +13,7 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
-import { defaultAdduct, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
+import { defaultAdduct, eiIonization, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
 import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
@@ -583,8 +583,11 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const f: Fp = salt === null ? base : (() => { let got: string | null = null; return () => (got ??= fp(base(), salt)); })();
     const old: Fp = salt === null ? later(smiles, value, tol) : '';
     if (unreadable !== null) out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
-    const [, problem] = compoundHrms(project, c, facts);
-    if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
+    const [hrms, problem] = compoundHrms(project, c, facts);
+    // (EI gives the radical ion: an [M+H]+ in the Adduct box is most often the one new pages used to come with)
+    const eiHint = hrms && outOfTolerance(hrms) && eiIonization(partText(value.ionization)) && partText(value.adduct).trim() === '[M+H]+'
+      ? ` The ionization is EI, which gives ${chem.adductDisplay(defaultAdduct(partText(value.ionization).trim()))}: clear the Adduct box to use it.` : '';
+    if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem + eiHint, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
     const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
     if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {

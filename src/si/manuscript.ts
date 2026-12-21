@@ -537,6 +537,8 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
         if (!/\d/.test(text) && !(col === 'yield' && isQuant(text)) && !(col === 'ee' && isRacemic(text))) continue;
         const mine = si[col]?.trim() ?? '';
         const at = valueAt(cell, c, col, tid, r, k);
+        // (a racemic compound's ee box is left empty: nothing to compare, as the Manuscript Check has it)
+        if (!mine && col === 'ee' && isRacemic(text)) continue;
         if (!mine) { out.push({ level: 'problem', key, id, what: col, manuscript: text, si: 'empty', where, message: `${id}: ${where} gives ${label(col)} ${text}, but the SI's ${label(col)} is empty.` }); continue; }
         const agree = col === 'yield' ? agreeYield(text, mine) : col === 'ee' ? sameEe(text, mine) : sameDr(text, mine);
         if (!agree) out.push({ level: 'problem', key, id, what: col, manuscript: text, si: mine, where, message: `${id}: ${label(col)} ${withPct(text, col)} here, ${withPct(mine, col)} in the SI.`, ...(at ? { at } : {}) });

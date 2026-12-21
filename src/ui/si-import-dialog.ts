@@ -12,7 +12,7 @@ import type { ImportedCompound, ImportedGP, ImportPlan } from '../si/si-import';
 import type { ReadResult, Para } from '../si/si-import-read';
 import { outline, type ImportedCover, type ImportedFigure, type ImportedSection } from '../si/si-import-text';
 import type { ImportedReference } from '../si/si-import-refs';
-import { PRINT_AS_IMPORTED, PRINT_FROM_FIELDS, type ApplyResult, type ImportedSpectrum, type PrintMode } from '../si/si-import-apply';
+import { pictureUnread, PRINT_AS_IMPORTED, PRINT_FROM_FIELDS, type ApplyResult, type ImportedSpectrum, type PrintMode } from '../si/si-import-apply';
 import { addInfo } from './info-tip';
 import { PICTURE_MIME } from './si-picture';
 import { askChoice } from './ask';
@@ -350,15 +350,16 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       idBox.classList.add('si-imp-id');
       row(f, 'ID', idBox);
       row(f, 'Name', lineBox(c.name, (v) => { c.name = v.trim(); title(); }, 'Name'));
-      if (c.structure || c.picture_pdf) {
+      if (c.structure || c.picture_pdf || c.structure_picture) {
         const pic = el('div', 'si-imp-thumb', '…');
         const note = el('span', 'muted', c.structure_note || 'found');
         if (c.structure) {
           const svg = host.pictureOf(c.structure);
           if (svg) pic.innerHTML = svg; else pic.textContent = '(can’t be drawn)';
           void host.analyze(c.structure).then((a) => { if (a?.formula) note.textContent = `${a.formula}, ${note.textContent}`; });
-        } else void drawPicture(pic, c.picture_pdf!, c.picture_ext || '.pdf', urls);
-        if (c.structure_picture) note.textContent += ' (with ChemDraw’s picture)';
+        } else if (c.picture_pdf) void drawPicture(pic, c.picture_pdf, c.picture_ext || '.pdf', urls);
+        else { void drawPicture(pic, c.structure_picture!, '.emf', urls); note.textContent = 'only its picture'; }
+        if (c.structure && c.structure_picture) note.textContent += ' (with ChemDraw’s picture)';
         const side = el('span', 'si-imp-side');
         side.append(note, check('Import this structure', c.use_structure, (on) => { c.use_structure = on; }));
         row(f, 'Structure', pair(pic, side));
@@ -775,8 +776,11 @@ export function importSummary(result: ApplyResult, plan: ImportPlan): string[] {
   if (kept.length) {
     const got = withStructure ? `${withStructure} of ${kept.length} compound(s) got their structure from the SI’s ChemDraw drawings` : '';
     const pics = withPicture ? `${withPicture} got a picture of their structure cut out of the PDF (paste the structure itself from ChemDraw for its formula and masses)` : '';
-    const missing = kept.length - withStructure - withPicture;
-    lines.push([got, pics].filter(Boolean).join('; ') + (missing ? `${got || pics ? '; ' : ''}${missing} have no structure yet: paste them from ChemDraw.` : '.'));
+    // (a drawing with an element list: only its picture came in)
+    const listed = kept.filter((c) => c.structure_picture && !c.picture_pdf && !c.structure && c.use_structure && !result.notes.includes(pictureUnread(c))).length;
+    const drawn = listed ? `${listed} got only the picture of their ChemDraw drawing, which has an element list` : '';
+    const missing = kept.length - withStructure - withPicture - listed;
+    lines.push([got, pics, drawn].filter(Boolean).join('; ') + (missing ? `${got || pics || drawn ? '; ' : ''}${missing} have no structure yet: paste them from ChemDraw.` : '.'));
   }
   if (result.spectra) lines.push(`${result.spectra} spectra attached to their compounds.`);
   const other = [...(result.general ? ['the text block'] : []), ...(result.sections.length ? [`${result.sections.length} section(s)`] : []), ...(result.figures || result.tables ? [`${result.figures} figure(s) and ${result.tables} table(s)`] : [])];

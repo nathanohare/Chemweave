@@ -171,12 +171,18 @@ function labelRules(settings: Json): Record<LabelKind, { word: string; prefix: s
   return out;
 }
 
+/** A figure's, table's or scheme's key in objectLabelSets' maps by kind. */
+export const labelKey = (kind: LabelKind, id: string): string => `${kind}:${id}`;
+
 class Labels {
   private counters: Record<LabelKind, number> = { figure: 0, table: 0, scheme: 0 };
   readonly byId = new Map<string, string>();
   /** The numbered label each object would get without a typed one ("Table S3"). */
   readonly autoById = new Map<string, string>();
   readonly byPlace = new Map<string, string>();
+  /** The same two by kind and id (labelKey): an older project's figure and table can share an id. */
+  readonly byKind = new Map<string, string>();
+  readonly autoByKind = new Map<string, string>();
   constructor(private rules: ReturnType<typeof labelRules>) {}
   add(kind: LabelKind, id: string, owner: string, index: number, custom: string): void {
     const rule = this.rules[kind];
@@ -185,6 +191,8 @@ class Labels {
     const auto = rule.word ? `${rule.word} ${number}` : number;
     const label = custom.trim() || auto;
     if (id && !this.byId.has(id)) { this.byId.set(id, label); this.autoById.set(id, auto); }
+    const key = labelKey(kind, id);
+    if (id && !this.byKind.has(key)) { this.byKind.set(key, label); this.autoByKind.set(key, auto); }
     this.byPlace.set(`${owner}#${index}`, label);
   }
   at(owner: string, index: number): string { return this.byPlace.get(`${owner}#${index}`) ?? ''; }
@@ -245,6 +253,12 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
 /** A compound's structure picture (not a PDF) as it prints on its spectra's structure boxes, for the Spectra page to show it at the same size; null when it isn't one. */
 export function structurePicture(name: string, bytes: Uint8Array): Extract<DocObject, { kind: 'picture' }> | null {
   return pictureObject(name, bytes, STRUCTURE_MAX);
+}
+
+/** The size a structure picture prints at there: its own, or the most a structure box leaves room for. */
+export function structureFit(own: { w: number; h: number }): { w: number; h: number } {
+  const k = Math.min(1, STRUCTURE_MAX.w / own.w, STRUCTURE_MAX.h / own.h);
+  return { w: own.w * k, h: own.h * k };
 }
 
 // ---------------------------------------------------------------- the compiler
@@ -656,7 +670,7 @@ class Compiler {
   private caption(label: string, runs: Run[], where: string, ps: ParaStyle, target?: { key: string; kind: 'table' | 'figure' | 'scheme' }): void {
     const body = this.chemistry(runs);
     const mark = target?.key ? siMark(target.key) : '';
-    if (target?.key && label) this.targets.push({ key: target.key, kind: target.kind, label, caption: plainOf(body), mark });
+    if (target?.key && label) this.targets.push({ key: target.key, kind: target.kind, label, caption: plainOf(this.resolve(body, where)), mark });
     const look = this.captionLook;
     const own: ParaStyle = { ...ps, align: ps.align ?? look.align ?? 'center' };
     if (look.spaceAfter !== undefined) delete own.spaceAfter;
@@ -1230,7 +1244,7 @@ class Compiler {
   }
 
   /** A picture file's first picture (a PDF's first page) fitted to `room`; null when it can't be used (said in the notes). */
-  private async firstPicture(rel: string, room: { w: number; h: number }, where: string, undrawn?: UndrawnPlace): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
+  private async firstPicture(rel: string, room: { w: number; h: number }, where: string, undrawn?: UndrawnPlace, onlyFirst = 'floats beside the text (In Line with Text prints them all)'): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
     const bytes = await this.p.folder.readBytes(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
     if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; omitted.`); return null; }
@@ -1238,7 +1252,7 @@ class Compiler {
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
-    if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first floats beside the text (In Line with Text prints them all).`);
+    if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first ${onlyFirst}.`);
     return pic;
   }
 
@@ -1462,7 +1476,7 @@ class Compiler {
     if (!contents) {
       const file = str(dict(valuesOf(c).structure).image_override);
       if (file) {
-        if (!this.boxPictures.has(c.id)) this.boxPictures.set(c.id, await this.firstPicture(joinPath(c.folder, file), STRUCTURE_MAX, `${displayId(this.report, c.id)} ▸ Spectra`, { owner: c.id, field: 'structure', file }));
+        if (!this.boxPictures.has(c.id)) this.boxPictures.set(c.id, await this.firstPicture(joinPath(c.folder, file), STRUCTURE_MAX, `${displayId(this.report, c.id)} ▸ Spectra`, { owner: c.id, field: 'structure', file }, 'is on its spectra pages'));
         pic = this.boxPictures.get(c.id) ?? null;
       }
     }
@@ -1878,11 +1892,11 @@ export async function objectLabels(p: SiProject): Promise<Map<string, string>> {
   return (await objectLabelSets(p)).labels;
 }
 
-/** Every table's, figure's and scheme's label (`labels`: as it prints, a typed one included; `auto`: the numbered one it gets without a typed one). */
-export async function objectLabelSets(p: SiProject): Promise<{ labels: Map<string, string>; auto: Map<string, string> }> {
+/** Every table's, figure's and scheme's label (`labels`: as it prints, a typed one included; `auto`: the numbered one it gets without a typed one), by id, and by kind and id (labelKey). */
+export async function objectLabelSets(p: SiProject): Promise<{ labels: Map<string, string>; auto: Map<string, string>; byKind: Map<string, string>; autoByKind: Map<string, string> }> {
   const c = new Compiler(p, { contentsOf: () => null, sizeOf: () => null, facts: async (m) => m.map(() => null) }, new Set());
   await c.prepare();
-  return { labels: c.labels.byId, auto: c.labels.autoById };
+  return { labels: c.labels.byId, auto: c.labels.autoById, byKind: c.labels.byKind, autoByKind: c.labels.autoByKind };
 }
 
 /** Re-anchor formats against the same printed text, with just the lifted captions given new sources. */

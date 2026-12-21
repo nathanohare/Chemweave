@@ -200,7 +200,9 @@ export function merge(t: Json, b: Span): void {
   }
   const first = cellAt(t, b.r, b.c) ?? {};
   // (its look is the first cell's, with the lines of the block's bottom and right edges from the cells there)
-  const bottom = cellAt(t, b.r + b.rows - 1, b.c), right = cellAt(t, b.r, b.c + b.cols - 1);
+  // (a cell there a merged one covers: that merged one's, whose edge it is)
+  const showing = (r: number, c: number): Json | null => { const o = ownerOf(t, r, c); return o ? cellAt(t, o.r, o.c) : null; };
+  const bottom = showing(b.r + b.rows - 1, b.c), right = showing(b.r, b.c + b.cols - 1);
   const look = formatOn(first, ['top', 'left']) ?? {};
   const edges: Json = { ...dict(look.borders) };
   for (const [side, from] of [['bottom', b.rows > 1 ? bottom : first], ['right', b.cols > 1 ? right : first]] as const) {
@@ -259,6 +261,14 @@ export function footnotesOf(t: Json): string[] {
   return Array.isArray(t.footnotes) ? (t.footnotes as unknown[]).map((x) => (typeof x === 'string' ? x : '')) : [];
 }
 
+/** A paragraph without the spaces at its start and end. */
+function trimmed(p: Paragraph): Paragraph {
+  const runs = p.runs.map((r) => ({ ...r }));
+  while (runs.length && !(runs[0].text = runs[0].text.trimStart())) runs.shift();
+  while (runs.length && !(runs[runs.length - 1].text = runs[runs.length - 1].text.trimEnd())) runs.pop();
+  return { ...p, runs };
+}
+
 /**
  * Pasted cells (from Excel, Word or a sheet) as SI cells: their bold, italics, sub- and
  * superscripts kept, and their merges across and down (a cell a merge covers is null).
@@ -271,7 +281,8 @@ export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic
       if (cell.covered) { out.push(null as unknown as Json); continue; }
       const runs: Run[] = cell.runs.map((x) => ({ text: x.text.replace(/\s*\n\s*/g, ' '), ...(x.bold ? { bold: true } : {}), ...(x.italic ? { italic: true } : {}), ...(x.underline ? { underline: true } : {}), ...(x.sub ? { valign: 'sub' as const } : x.sup ? { valign: 'super' as const } : {}) }));
       const p: Paragraph = { runs };
-      const text = writeMarkup([p]).trim();
+      // (its spaces at either end go before it is written: "  ## x" is text, which writeMarkup escapes only where a heading would start)
+      const text = writeMarkup([trimmed(p)]).trim();
       const span = Math.max(1, Math.round(cell.span ?? 1)), down = Math.max(1, Math.round(cell.rowSpan ?? 1));
       out.push({ text, ...(span > 1 ? { colspan: span } : {}), ...(down > 1 ? { rowspan: down } : {}) });
       // (the cells a span covers: marked covered where the paste gave them, else made here)
