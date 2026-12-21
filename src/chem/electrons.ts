@@ -238,10 +238,11 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
 }
 
 /**
- * Whether a metal label ends in a digit and a sign that may be a charge of more than one or a count and a
- * charge of one (PdCl42−, [PtCl4]2−, (PPh3)2Pd2+): one not read for its ligands. Fe3+ and PdCl3− are read.
+ * Whether a metal has only a typed charge, and one that may be a charge of more than one or a count and a
+ * charge of one (PdCl42−, [PtCl4]2−, (PPh3)2Pd2+): a label not read for its ligands that ends in a digit and
+ * a sign. Fe3+ and PdCl3− are read.
  */
-const unclearCharge = (label: string) => /\d[+\-−]\s*$/.test(label) && !metalLabelParts(label);
+const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /\d[+\-−]\s*$/.test(a.label) && !metalLabelParts(a.label);
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
 const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se']);
@@ -486,7 +487,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (a metal's own, or else the one typed in its label, PdCl3−, when it is clear)
   const metalCharge = new Map(metals.map((m) => {
     const a = doc.atoms.get(m)!;
-    return [m, a.charge || !a.label ? a.charge : unclearCharge(a.label) ? 0 : ionCharge({ ...a, label: a.label.trim() })];
+    return [m, unclearCharge(a) ? 0 : ionCharge(a.label ? { ...a, label: a.label.trim() } : a)];
   }));
   const chargeAt = (id: number) => metalCharge.get(id) ?? doc.atoms.get(id)?.charge ?? 0;
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
@@ -544,7 +545,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const lead = leadingMetal(a.label) ?? (head && !head.dummy && isMetal(head.z) ? head.z : null);
         if (lead === null) continue;
         z = lead;
-        notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${!a.charge && unclearCharge(a.label) ? ' or its charge' : ''}.`);
+        notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${unclearCharge(a) ? ' or its charge' : ''}.`);
       }
       metalZ.set(m, z);
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;

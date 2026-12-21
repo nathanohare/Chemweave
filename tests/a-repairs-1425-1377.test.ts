@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Follow-ups to batches #1425 and #1377: second-pass findings that still happened after both merged.
+// Follow-ups to two merged batches of fixes: second-pass findings that still happened after them.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
@@ -118,6 +118,21 @@ describe('a template double bond outside a ring', () => {
     for (const [orders, z, max] of [[[2], 15, 5], [[2, 1], 16, 6], [[1], 6, 4]] as const) expect(placedOn(dioxide, [...orders], z).sum, `on element ${z}`).toBeLessThanOrEqual(max);
     // A sulfone's two S=O on a sulfide's S stay double: dimethyl sulfone, CS(C)(=O)=O, ChEMBL CHEMBL25028.
     expect(placedOn(dioxide, [1, 1], 16)).toMatchObject({ order: 2, sum: 6 });
+  });
+
+  it('moves with a ring closed through the drawing', () => {
+    // Hexa-1,3,5-triene put by its ends on a drawn C=C closes a benzene ring (no source needed: each carbon
+    // of a benzene has one double bond, Kekulé).
+    const p = [0, 1, 2, 3, 4, 5].map((k) => [Math.cos((k * Math.PI) / 3), Math.sin((k * Math.PI) / 3), 'C'] as [number, number, string]);
+    const triene: Template = { id: 'triene', name: 'triene', group: 'own', attach: 0, atoms: p, bonds: [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2]] };
+    const d = new Doc();
+    let ids: number[] = [];
+    d.edit('Draw', () => {
+      const a = d.addAtom(20, 0).id, b = d.addAtom(10, -17.32).id;
+      d.addBond(a, b, 2);
+      ids = placeTemplate(d, triene, freePlacement({ x: 0, y: 0 }, 20), { existing: new Map([[0, a], [5, b]]), noMerge: true });
+    });
+    for (const id of ids) expect(d.adj.get(id)!.filter((x) => d.bonds.get(x)!.order === 2)).toHaveLength(1);
   });
 
   it('is not taken into the ring when the ring double bonds move', () => {

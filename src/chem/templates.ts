@@ -483,7 +483,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   const hasDouble = (id: number) => (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
   // (worked out before the template's bonds are made)
   const full = new Set(t.atoms.flatMap((_, i) => (shared.has(ids[i]) && noRoomForDouble(doc, t, ids, i, skip) ? [i] : [])));
-  const orders = placedOrders(t, (i) => shared.has(ids[i]) && (hasDouble(ids[i]) || full.has(i)), (i) => full.has(i));
+  const orders = placedOrders(t, (i) => shared.has(ids[i]) && (hasDouble(ids[i]) || full.has(i)), (i) => full.has(i), () => drawnLinks(doc, t, ids.map((id) => (shared.has(id) ? id : null))));
   const added: number[] = [];
   t.bonds.forEach(([i, j, , display], k) => {
     const a = ids[i], b = ids[j], o = orders[k];
@@ -576,8 +576,20 @@ export function noRoomForDouble(doc: Doc, t: Template, at: readonly (number | st
   return !takesBonds(a, Math.ceil(used - 1e-6) + Math.max(1, doubles.filter((k) => !ring[k]).length));
 }
 
-/** Whether each of the template's bonds is in a ring. */
-const ringBonds = (t: Template): boolean[] => inRing(t.atoms.length, t.bonds.map(([a, b]) => [a, b]));
+/** Whether each of the template's bonds is in a ring, its own or one it closes through the drawing (`links`). */
+const ringBonds = (t: Template, links: [number, number][] = []): boolean[] => inRing(t.atoms.length, [...t.bonds.map(([a, b]): [number, number] => [a, b]), ...links]).slice(0, t.bonds.length);
+
+/** The pairs of template atoms that the drawing joins without a bond of the template's (`at`: the drawn atom each lands on). */
+export function drawnLinks(doc: Doc, t: Template, at: readonly (number | null)[]): [number, number][] {
+  const on = at.flatMap((id, i) => (id === null ? [] : [[i, id] as const]));
+  const out: [number, number][] = [];
+  on.forEach(([i, a], k) => {
+    if (k + 1 === on.length) return;
+    const frag = doc.fragmentOf(a);
+    for (const [j, b] of on.slice(k + 1)) if (a !== b && frag.has(b) && !t.bonds.some(([p, q]) => (p === i && q === j) || (p === j && q === i))) out.push([i, j]);
+  });
+  return out;
+}
 
 /**
  * The order each of the template's bonds is drawn with. A ring's double bonds move round it, off the
@@ -585,9 +597,9 @@ const ringBonds = (t: Template): boolean[] => inRing(t.atoms.length, t.bonds.map
  * outside a ring (a carbonyl's, a vinyl's) can't move: it stays, also beside a drawn double bond
  * (C=O put on the carbon of a C=O gives O=C=O), and is single only on an atom with no room for it (`full`).
  */
-export function placedOrders(t: Template, satisfied: (i: number) => boolean, full: (i: number) => boolean): number[] {
+export function placedOrders(t: Template, satisfied: (i: number) => boolean, full: (i: number) => boolean, links: () => [number, number][]): number[] {
   if (!t.atoms.some((_, i) => satisfied(i))) return t.bonds.map((b) => b[2]);
-  const ring = ringBonds(t);
+  const ring = ringBonds(t, links());
   const doubles = rematch(t, satisfied, ring);
   return t.bonds.map(([i, j, o, display], k) => {
     if (!ring[k]) return o === 2 && (full(i) || full(j)) ? 1 : o;
