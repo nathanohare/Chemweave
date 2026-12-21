@@ -3513,7 +3513,7 @@ export class Workbook {
           dependents[dep].push(i);
           indeg[i]++;
         }
-        for (let col = c1; col <= Math.min(c2, s.lastCol); col++) {
+        for (let col = c1; col <= Math.min(c2, readTo[si]); col++) {
           const k = si * READER_COLS + col;
           let list = readers.get(k);
           if (!list) readers.set(k, (list = []));
@@ -3574,7 +3574,7 @@ export class Workbook {
     queue.forEach((i, k) => { rank[i] = k; });
     this.graph = {
       sheets: [...this.sheets], nodes, dependents, readers, loop: done.map((x) => !x), order: queue, rank, volatile, dynamic,
-      bounds: this.sheets.map((s) => ({ lastRow: s.lastRow, lastCol: s.lastCol, lastData: s.lastDataRow })),
+      bounds: this.sheets.map((s, i) => ({ lastRow: s.lastRow, lastCol: readTo[i], lastData: s.lastDataRow })),
     };
     this.settleVolatile(this.graph);
   }
@@ -3671,6 +3671,9 @@ export class Workbook {
     if (!g || g.sheets.length !== this.sheets.length || g.sheets.some((s, i) => s !== this.sheets[i])) return false;
     const typed: { s: Sheet; si: number; key: number; cell: Cell | undefined }[] = [];
     this.spillsMoved = false;
+    // as far across as the cells held and the arrays spilled last time (they spill again below;
+    // one that comes out wider is worked out in another pass, which reaches it)
+    const readTo = this.sheets.map((s) => { let c = s.lastCol; for (const R of lastSpills.get(s)?.values() ?? []) c = Math.max(c, R.c2); return c; });
     // worked out once (a filter changes thousands of hidden rows at a time)
     let subtotals: boolean | undefined;
     for (const c of changes) {
