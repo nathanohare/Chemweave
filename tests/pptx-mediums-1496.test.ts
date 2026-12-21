@@ -511,6 +511,30 @@ describe('black, not-bold and theme-colored text in the cells of a styled PowerP
     expect(plain.bold).toBeUndefined();
   });
 
+  it('gives a cell\'s text the style\'s dark color, not the light one a dark deck\'s text has', async () => {
+    // (the style's text is dk1 itself, which the color map (19.3.1.6 clrMap) doesn't change: only tx1 is light here)
+    const got = readPptx(deck(() => head('', '', ''), { bg1: 'dk1', tx1: 'lt1' }));
+    expect(shown(tableOf(got), 1, 0)[0].color ?? '#000000').toBe('#000000');
+    expect(shown(tableOf(got), 0, 0)[0].color).toBe('#ffffff');
+    const again = readPptx(withSlide(await saveAgain(got), (x) => x.replace('<a:t>4</a:t>', '<a:t>5</a:t>')));
+    expect(shown(tableOf(again), 1, 0)[0].color ?? '#000000').toBe('#000000');
+    // a table with no style has the deck's own text color, light here
+    const none = tableXml('{2D5ABB26-0587-4C30-8999-92F81FD0307C}', '', plainRows());
+    expect(tableOf(readPptx(deck(() => none, { bg1: 'dk1', tx1: 'lt1' }))).rows[1][0].runs[0].color).toBe('#ffffff');
+  });
+
+  it('leaves a header\'s link in its text\'s color to the style, white', async () => {
+    // (hlinkClr val="tx": the link has its text's color, as PowerPoint 2019 writes)
+    const link = '<a:hlinkClick xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="" action="ppaction://hlinkshowjump?jump=nextslide"><a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst></a:hlinkClick>';
+    const got = readPptx(deck(() => head('', link, '')));
+    const a = shown(tableOf(got), 0, 0)[0];
+    expect(a).toMatchObject({ link: '#next', underline: true, color: '#ffffff' });
+    const again = readPptx(withSlide(await saveAgain(got), (x) => x.replace('<a:t>4</a:t>', '<a:t>5</a:t>')));
+    expect(shown(tableOf(again), 0, 0)[0]).toMatchObject({ link: '#next', underline: true, color: '#ffffff' });
+    // (one with a color of its own keeps it)
+    expect(shown(tableOf(readPptx(deck(() => head('', solid('FFC000') + link, '')))), 0, 0)[0].color?.toLowerCase()).toBe('#ffc000');
+  });
+
   it('reads an older file\'s header, whose text was written black, as its style\'s', async () => {
     // (files saved before this wrote every cell's text without a color as black, and their tag has no `tc`)
     const saved = await saveTable({ cols: [60, 60], rows: [[{ runs: [{ text: 'A' }] }, { runs: [{ text: 'B' }] }], [{ runs: [{ text: '1' }] }, { runs: [{ text: '2' }] }]], head: 1, lines: 'acs', style: 'pp-medium2-1' });

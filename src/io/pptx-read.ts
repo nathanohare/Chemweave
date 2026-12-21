@@ -4293,7 +4293,8 @@ class Reader {
       endLine(kid(p, 'endParaRPr'));
     });
     // (a blank line's size is that of the '\n' that starts it; a blank first line's, which none starts, that of the text's
-    // first character, the '\n' after it, where that starts a line with text)
+    // first character, the '\n' after it, where that starts a line with text: with two blank lines first, that '\n' has the
+    // second's size, and the first has it too)
     lineAt.forEach((l) => {
       if (l.size === undefined) return;
       const nl = l.nl ?? (lineAt[1]?.size === undefined ? lineAt[1]?.nl : undefined);
