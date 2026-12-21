@@ -16,7 +16,7 @@ import {
 import { colourButton } from './colour-picker';
 import type { Contents, Doc } from '../model';
 import {
-  fromRows, moveDiagramBlock, readRow, rowIcon, rowLane, rowsOf, rowWithParts, rowWithWords,
+  fromRows, joinRows, moveDiagramBlock, readRow, rowIcon, rowLane, rowsOf, rowWithParts, rowWithWords,
   setRowFlowKind, setRowIcon, settleRow, sliceParts, usesHierarchy, withoutIcons,
   type DiagramRow, type FlowNodeKind, type RowParts,
 } from '../design/diagram-rows';
@@ -877,12 +877,14 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const [a, b] = f.selection() ?? [len, len];
       const row = rows[i];
       if (e.key === 'Enter' && !e.shiftKey) {
-        const leftRow = rowWithWords(row, nameOfParts(sliceParts(parts, 0, a)), row.level, layout);
-        const rightWords = nameOfParts(sliceParts(parts, b, len));
-        const lane = layout === 'swimlane' && row.level === 0 ? rowLane(leftRow).lane : '';
-        const rightRow = rowWithParts({ level: row.level, label: '' }, { words: rightWords.label, wordsRich: rightWords.rich, lane }, layout);
         const curStruct = rowStructs[i] ?? null;
-        const atStart = a === 0 && b === 0 && len > 0;
+        // (at the start of the words a blank item goes above, and the item moves down with all that is its own)
+        const atStart = a === 0 && b < len;
+        const own = rowWithWords(row, nameOfParts(atStart ? sliceParts(parts, b, len) : sliceParts(parts, 0, a)), row.level, layout);
+        const lane = layout === 'swimlane' && row.level === 0 ? rowLane(own).lane : '';
+        const words = nameOfParts(atStart ? [] : sliceParts(parts, b, len));
+        const added = rowWithParts({ level: row.level, label: '' }, { words: words.label, wordsRich: words.rich, lane }, layout);
+        const [leftRow, rightRow] = atStart ? [added, own] : [own, added];
         // (an item that pushes one with a structure out of the diagram, a Matrix's fifth item, isn't
         // added: that structure would be lost on Save)
         const nextStructs = [...rowStructs.slice(0, i), ...(atStart ? [null, curStruct] : [curStruct, null]), ...rowStructs.slice(i + 1)];
@@ -926,7 +928,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         }
         const prev = fields[i - 1].parts() as LabelPart[];
         const at = prev.reduce((x, p) => x + p.text.length, 0);
-        const merged = rowWithWords(rows[i - 1], nameOfParts([...prev, ...parts]), rows[i - 1].level, layout);
+        const merged = joinRows(rows[i - 1], row, layout);
         const mergedStruct = rowStructs[i - 1] ?? rowStructs[i] ?? null;
         // (nor one with a structure joined to an item where it would be lost, a Block list's sub-item)
         if (loses([...rows.slice(0, i - 1), merged, ...rows.slice(i + 1)], [...rowStructs.slice(0, i - 1), mergedStruct, ...rowStructs.slice(i + 1)])) return true;
@@ -1183,6 +1185,13 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         sections.push({ cat, head, grid, items: secItems });
       }
       searchIn.addEventListener('input', filterLayouts);
+      // Enter chooses the first layout found; it doesn't insert the diagram
+      searchIn.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        e.preventDefault();
+        const first = searchIn.value.trim() ? sections.flatMap((s) => s.items).find((it) => !it.btn.hidden) : undefined;
+        if (first && first.id !== layout) chooseLayout(first.id);
+      });
     }
 
     const view = $<HTMLDivElement>('.dg-preview');

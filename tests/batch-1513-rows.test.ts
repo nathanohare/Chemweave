@@ -3,10 +3,15 @@
 // The Diagram window's cards and the Canvas's outline pane: what is typed is kept as it is typed,
 // one input event for each character, as a person types it.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { POINTS } from '../src/editor/arrange';
+import { plainMeasure } from '../src/chem/reaction';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { ENERGY_DEFAULTS } from '../src/design/energy';
+import { newDSplitPlate } from '../src/design/plates';
 import { diagramParts, newDiagram, putDiagram, type DiagramData } from '../src/design/diagrams';
 import { fromRows, rowFlowKind, rowsOf, setRowFlowKind } from '../src/design/diagram-rows';
 import { askDiagram } from '../src/ui/diagram-dialog';
@@ -14,8 +19,9 @@ import { DiagramPane } from '../src/ui/diagram-pane';
 
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
 HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
+window.requestAnimationFrame = () => 0; // (no canvas here to draw the page on)
 
-afterEach(() => { document.body.replaceChildren(); });
+afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); });
 
 const TAB = '\t';
 
@@ -252,6 +258,238 @@ describe('an icon typed in square brackets', () => {
     // and typing on from there keeps it
     typeBox(inputs()[0], 'Route');
     expect(doc.shapes.get(id)!.diagram!.text).toBe('[flask] Route\nAnalysis');
+  });
+});
+
+describe('Enter at the start of an item', () => {
+  it('leaves the date, icon, shape and lane with the words that move down', async () => {
+    const cases: [string, string, string][] = [
+      ['gantt', 'Synthesis: Jan – Mar 2026', '\nSynthesis: Jan – Mar 2026'],
+      ['dated-timeline', 'Exam: Apr 2026', '\nExam: Apr 2026'],
+      ['icon-list', '[flask] Synthesis', '\n[flask] Synthesis'],
+      ['flowchart', 'Pure?', '\nPure?'],
+      ['swimlane', 'Facility: Pure?', 'Facility:\nFacility: Pure?'],
+    ];
+    for (const [layout, line, want] of cases) {
+      const w = open(layout, line);
+      w.words(0).focus();
+      document.getSelection()!.collapse(w.words(0), 0);
+      w.key(0, 'Enter');
+      expect(w.words(0).textContent, layout).toBe('');
+      w.typeWords(0, 'Order');
+      expect((await w.save()).text, layout).toBe(want.replace(/^(Facility:)?/, (m) => (m ? `${m} Order` : 'Order')));
+    }
+  });
+
+  it('is taken back by Backspace, with nothing lost', async () => {
+    for (const [layout, line] of [['gantt', 'Synthesis: Jan – Mar 2026'], ['icon-list', '[flask] [Pd] catalyst'], ['flowchart', 'Pure?'], ['swimlane', 'Facility: Pure?']]) {
+      const w = open(layout, line);
+      w.words(0).focus();
+      document.getSelection()!.collapse(w.words(0), 0);
+      w.key(0, 'Enter');
+      document.getSelection()!.collapse(w.words(1), 0);
+      w.key(1, 'Backspace');
+      expect((await w.save()).text, layout).toBe(line);
+    }
+  });
+});
+
+describe('Backspace joining an item to the one above', () => {
+  const join = async (layout: string, text: string) => {
+    const w = open(layout, text);
+    w.words(1).focus();
+    document.getSelection()!.collapse(w.words(1), 0);
+    w.key(1, 'Backspace');
+    return (await w.save()).text;
+  };
+  it('keeps the lower item\'s date, lane or icon when the upper one has none', async () => {
+    expect(await join('gantt', 'Route\nscouting: Mar 2026')).toBe('Routescouting: Mar 2026');
+    expect(await join('swimlane', 'Run\nFacility: NMR')).toBe('Facility: RunNMR');
+    expect(await join('icon-list', 'Work-up\n[flask] drying')).toBe('[flask] Work-updrying');
+  });
+  it('keeps the upper item\'s own when it has one', async () => {
+    expect(await join('gantt', 'Route: Jan 2026\nscouting: Mar 2026')).toBe('Routescouting: Jan 2026');
+    expect(await join('swimlane', 'Student: Run\nFacility: NMR')).toBe('Student: RunNMR');
+    expect(await join('icon-list', '[atom] Work-up\n[flask] drying')).toBe('[atom] Work-updrying');
+  });
+});
+
+describe('Enter in the box that filters the layouts', () => {
+  it('chooses the first layout found and leaves the window open', () => {
+    void askDiagram(null, { preview: () => '', scale: 1 });
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.diagram-studio')!;
+    const box = dlg.querySelector<HTMLInputElement>('.dg-search')!;
+    const chosen = () => dlg.querySelector<HTMLElement>('.dg-layout.on')!.dataset.layout;
+    const enter = () => {
+      const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      box.dispatchEvent(e);
+      return e.defaultPrevented; // (a browser submits the form when it isn't)
+    };
+    const was = chosen();
+    expect(enter()).toBe(true);
+    expect(chosen()).toBe(was);
+    typeBox(box, 'venn');
+    expect(enter()).toBe(true);
+    expect(chosen()).toBe('venn');
+    typeBox(box, 'no such layout');
+    expect(enter()).toBe(true);
+    expect(chosen()).toBe('venn');
+    expect(dlg.isConnected).toBe(true);
+  });
+});
+
+describe('typing in the quick controls beside a figure', () => {
+  /** The pane beside a figure, both on the program's own editor, with a clock the test moves. */
+  function beside(put: (ed: Editor) => void) {
+    document.body.replaceChildren();
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    ed.paused = true;
+    const m = plainMeasure(doc);
+    Object.assign(ed, { measure: () => m, fullMeasure: () => m });
+    put(ed);
+    const id = [...doc.shapes.values()].find((s) => s.diagram || s.energy || s.plate)!.id;
+    const at = { x: 300, y: 200 };
+    const pane = new DiagramPane({
+      doc: () => doc, shown: () => true, selected: () => id, screenRect: (r) => r, area: () => ({ x1: 0, y1: 0, x2: 900, y2: 700 }),
+      edit: () => {}, restyleNewman: () => {},
+      restyleEnergy: (t, patch, onto) => ed.putEnergyDiagram({ ...doc.shapes.get(t)!.energy!, ...patch }, at, t, undefined, onto),
+      restylePlate: (t, patch, onto) => ed.putPlateAt({ ...doc.shapes.get(t)!.plate!, ...patch }, at, t, undefined, onto),
+      restyleDiagram: (t, patch, structures, onto) => { ed.putDiagramAt({ ...doc.shapes.get(t)!.diagram!, ...patch }, at, t, undefined, structures, onto); },
+    });
+    ed.onChange = () => pane.refresh();
+    pane.refresh();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const field = (name: string) => document.querySelector<HTMLInputElement>(`input[data-dp-field="${name}"]`)!;
+    /** One input event for each character, a tenth of a second apart, after what the field holds. */
+    const type = (name: string, text: string) => {
+      if (document.activeElement !== field(name)) field(name).focus();
+      for (const c of text) {
+        now += 100;
+        field(name).value += c;
+        field(name).dispatchEvent(new Event('input'));
+      }
+    };
+    /** How many steps Undo takes to have nothing left but the figure itself. */
+    const steps = () => { let n = 0; while (doc.undoLabel.startsWith('Change') || doc.undoLabel.startsWith('Edit')) { ed.undo(); n++; } return n; };
+    return { doc, ed, pane, field, type, steps, shape: () => doc.shapes.get(id)!, wait: (ms: number) => { now += ms; } };
+  }
+  const diagram = (text = 'Step\nEnd') => beside((ed) => { ed.putDiagramAt(newDiagram('process', text), { x: 300, y: 200 }); });
+  const energy = () => beside((ed) => ed.putEnergyDiagram({
+    ...structuredClone(ENERGY_DEFAULTS), quantity: 'ΔG', unit: 'kcal/mol', w: 280, h: 180,
+    paths: [{ name: '', color: '#000000', points: [{ label: 'A', g: 0 }, { label: 'TS', g: 1 }, { label: 'B', g: -2 }] }],
+  }, { x: 300, y: 200 }));
+
+  it('is one step for an item of a diagram, taken back and done again whole', () => {
+    const w = diagram();
+    w.type('dg-row-0', ' one');
+    expect(w.shape().diagram!.text).toBe('Step one\nEnd');
+    w.ed.undo();
+    expect(w.shape().diagram!.text).toBe('Step\nEnd');
+    expect(w.field('dg-row-0').value).toBe('Step');
+    w.ed.redo();
+    expect(w.shape().diagram!.text).toBe('Step one\nEnd');
+    expect(w.field('dg-row-0').value).toBe('Step one');
+    expect(w.steps()).toBe(1);
+  });
+
+  it('is one step for a species, an energy, an axis label and a metal ion', () => {
+    const e = energy();
+    e.type('en-label-0', 'bcd');
+    expect(e.shape().energy!.paths[0].points[0].label).toBe('Abcd');
+    expect(e.steps()).toBe(1);
+    e.type('en-val-1', '2.5');
+    expect(e.shape().energy!.paths[0].points[1].g).toBe(12.5);
+    expect(e.steps()).toBe(1);
+    e.pane.el.querySelector<HTMLButtonElement>('.dp-gear')!.click();
+    e.type('yLabel', 'Energy');
+    // (Enter with nothing changed adds nothing)
+    e.wait(5000);
+    e.field('yLabel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(e.shape().energy!.look!.yTitle).toBe('Energy');
+    expect(e.steps()).toBe(1);
+    expect(e.shape().energy!.look?.yTitle).toBeUndefined();
+
+    const p = beside((ed) => ed.putPlateAt(newDSplitPlate(ACS_1996.bondLength), { x: 300, y: 200 }));
+    const was = p.shape().plate!.mo!.dsplit!.ion;
+    p.field('ion').focus();
+    p.field('ion').value = '';
+    for (const text of ['Fe2+', 'Fe3+']) {
+      p.wait(100);
+      p.field('ion').value = text;
+      p.field('ion').dispatchEvent(new Event('input'));
+    }
+    expect(p.shape().plate!.mo!.dsplit!.ion).toBe('Fe^{3+}');
+    expect(p.steps()).toBe(1);
+    expect(p.shape().plate!.mo!.dsplit!.ion).toBe(was);
+  });
+
+  it('goes on from the words Undo brought back, not the ones it took away', () => {
+    const w = diagram();
+    w.type('dg-row-0', 's');
+    w.ed.undo();
+    expect([document.activeElement, w.field('dg-row-0').value]).toEqual([w.field('dg-row-0'), 'Step']);
+    w.type('dg-row-0', ' b');
+    expect(w.shape().diagram!.text).toBe('Step b\nEnd');
+  });
+
+  it('starts another step in another field, and in the same one entered again', () => {
+    const w = diagram();
+    w.type('dg-row-0', ' a');
+    w.type('dg-row-1', ' b');
+    w.type('dg-row-0', ' c');
+    expect(w.shape().diagram!.text).toBe('Step a c\nEnd b');
+    const texts = [1, 2, 3].map(() => { w.ed.undo(); return w.shape().diagram!.text; });
+    expect(texts).toEqual(['Step a\nEnd b', 'Step a\nEnd', 'Step\nEnd']);
+
+    const again = diagram();
+    again.type('dg-row-0', ' a');
+    again.field('dg-row-0').blur();
+    again.type('dg-row-0', ' b');
+    expect(again.steps()).toBe(2);
+  });
+
+  it('starts another step after a pause', () => {
+    const w = diagram();
+    w.type('dg-row-0', ' a');
+    w.wait(600);
+    w.type('dg-row-0', ' b');
+    w.ed.undo();
+    expect(w.shape().diagram!.text).toBe('Step a\nEnd');
+    expect(w.steps()).toBe(1);
+  });
+
+  it('starts another step after an Undo, an Undo and Redo, or another change', () => {
+    const w = diagram();
+    w.type('dg-row-0', ' a');
+    w.ed.undo();
+    w.type('dg-row-0', ' b');
+    expect(w.shape().diagram!.text).toBe('Step b\nEnd');
+    expect(w.doc.canRedo()).toBe(false);
+    expect(w.steps()).toBe(1);
+
+    const r = diagram();
+    r.type('dg-row-0', ' a');
+    r.ed.undo();
+    r.ed.redo();
+    r.type('dg-row-0', ' b');
+    r.ed.undo();
+    expect(r.shape().diagram!.text).toBe('Step a\nEnd');
+
+    const o = diagram();
+    o.type('dg-row-0', ' a');
+    o.doc.edit('Add Atom', () => { o.doc.addAtom(10, 10, 6); });
+    o.ed.changed();
+    o.type('dg-row-0', ' b');
+    o.ed.undo();
+    expect([o.shape().diagram!.text, o.doc.atoms.size]).toEqual(['Step a\nEnd', 1]);
+    o.ed.undo();
+    expect([o.shape().diagram!.text, o.doc.atoms.size]).toEqual(['Step a\nEnd', 0]);
   });
 });
 

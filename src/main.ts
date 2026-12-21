@@ -20082,13 +20082,13 @@ stylePanel.diagram = {
 };
 stylePanel.plate = {
   edit: (id) => void plateFigure(null, id),
-  restyle: (id, patch) => {
+  restyle: (id, patch, onto) => {
     const d = doc.shapes.get(id)?.plate;
     if (!d) return;
     // the level shown in the Side Panel stays only while it is still that level (new atoms fill in other levels)
     const a = editor.moActive?.frame === id ? editor.moActive.level : null, was = a !== null ? d.mo?.levels[a] : undefined, now = a !== null ? (patch.mo ?? d.mo)?.levels[a] : undefined;
     if (a !== null && (!was || !now || was.label !== now.label || was.column !== now.column)) editor.moActive = null;
-    editor.putPlateAt({ ...d, ...patch }, pasteCentre(), id);
+    editor.putPlateAt({ ...d, ...patch }, pasteCentre(), id, undefined, onto);
   },
   moLevel: (id) => (editor.moActive?.frame === id && doc.shapes.get(id)?.plate?.mo?.levels[editor.moActive.level] ? editor.moActive.level : null),
   moRename: (id, level) => renameMo(id, { level }),
@@ -20107,7 +20107,7 @@ stylePanel.orbital = {
 };
 stylePanel.energy = {
   edit: (id) => void energyDiagram(id),
-  restyle: (id, patch) => { const d = doc.shapes.get(id)?.energy; if (d) editor.putEnergyDiagram({ ...d, ...patch }, pasteCentre(), id); },
+  restyle: (id, patch, onto) => { const d = doc.shapes.get(id)?.energy; if (d) editor.putEnergyDiagram({ ...d, ...patch }, pasteCentre(), id, undefined, onto); },
 };
 stylePanel.ringFill = () => void command('fill-rings');
 stylePanel.focalPick = () => startFocalPick();
@@ -22380,12 +22380,12 @@ diagramPane = new DiagramPane({
     else if (sh.torsion) void editTorsion(id);
     else if (sh.diagram) void smartDiagram(id);
   },
-  restyleEnergy: (id, patch) => stylePanel.energy?.restyle(id, patch),
-  restylePlate: (id, patch) => stylePanel.plate?.restyle(id, patch),
+  restyleEnergy: (id, patch, onto) => stylePanel.energy?.restyle(id, patch, onto),
+  restylePlate: (id, patch, onto) => stylePanel.plate?.restyle(id, patch, onto),
   restyleNewman: (id, patch) => stylePanel.newman?.look(id, patch),
-  restyleDiagram: (id, patch, structures) => {
+  restyleDiagram: (id, patch, structures, onto) => {
     const d = doc.shapes.get(id)?.diagram;
-    if (d) editor.putDiagramAt({ ...d, ...patch }, pasteCentre(), id, undefined, structures);
+    if (d) editor.putDiagramAt({ ...d, ...patch }, pasteCentre(), id, undefined, structures, onto);
   },
   editDiagramStructure: (frameId, line) => {
     void (async () => {

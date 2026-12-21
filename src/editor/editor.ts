@@ -5385,12 +5385,17 @@ export class Editor {
     putPlate(this.doc, this.fullMeasure(), { ...d, lanes: d.lanes.map((l, i) => (i === sp.lane ? { ...l, marks } : l)) }, sp.at, sp.frame);
   }
 
-  /** Insert ▸ TLC Plate or Gel: draw one with its middle at `at` (or draw plate `id` again), and select it. */
-  putPlateAt(d: PlateData, at: Vec, id?: number, page?: { w: number; h: number }): void {
+  /** One undo step; with `onto`, joined to that step while it is still the newest (typing going on in a field beside a figure). */
+  private editOnto(label: string, fn: () => void, onto?: object): void {
+    if (onto) this.doc.amend(label, fn, onto); else this.doc.edit(label, fn);
+  }
+
+  /** Insert ▸ TLC Plate or Gel: draw one with its middle at `at` (or draw plate `id` again), and select it. `onto`: see editOnto. */
+  putPlateAt(d: PlateData, at: Vec, id?: number, page?: { w: number; h: number }, onto?: object): void {
     const m = this.fullMeasure();
     let frame = id;
     const what = d.kind === 'tlc' ? 'TLC Plate' : d.kind === 'gel' ? 'Gel' : d.kind === 'crystal' ? 'Crystal Structure' : d.mo?.dsplit ? 'd-Orbital Splitting' : 'MO Diagram';
-    this.doc.edit(id === undefined ? what : `Edit ${what}`, () => {
+    this.editOnto(id === undefined ? what : `Edit ${what}`, () => {
       const s = id !== undefined ? this.doc.shapes.get(id) : undefined;
       const corner = s?.plate ? plateFromBox(shapeBox(s), s.plate, this.doc.style.bondLength).at : { x: at.x - d.w / 2, y: at.y - d.h / 2 };
       frame = putPlate(this.doc, m, d, corner, id);
@@ -5399,7 +5404,7 @@ export class Editor {
         this.sel.shapes.add(frame);
         this.moveClear(page);
       }
-    });
+    }, onto);
     if (frame !== undefined) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
   }
@@ -5411,13 +5416,13 @@ export class Editor {
     return null;
   }
 
-  /** Insert ▸ Diagram: draw one with its middle at `at` (or draw diagram `id` again with new text or look), and select it. */
-  putDiagramAt(d: DiagramData, at: Vec, id?: number, page?: { w: number; h: number }, structures?: Record<string, Contents>): number | undefined {
+  /** Insert ▸ Diagram: draw one with its middle at `at` (or draw diagram `id` again with new text or look), and select it. `onto`: see editOnto. */
+  putDiagramAt(d: DiagramData, at: Vec, id?: number, page?: { w: number; h: number }, structures?: Record<string, Contents>, onto?: object): number | undefined {
     const m = this.fullMeasure();
     let frame = id;
     // a new diagram put over structures already drawn neither replaces them nor takes them along as it moves clear
     const had = id === undefined ? new Set(this.doc.atoms.keys()) : undefined;
-    this.doc.edit(id === undefined ? 'Diagram' : 'Change Diagram', () => {
+    this.editOnto(id === undefined ? 'Diagram' : 'Change Diagram', () => {
       const s = id !== undefined ? this.doc.shapes.get(id) : undefined;
       const corner = s ? { x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2) } : { x: at.x - d.w / 2, y: at.y - d.h / 2 };
       if (id !== undefined && s && structures) {
@@ -5434,7 +5439,7 @@ export class Editor {
         this.sel.shapes.add(frame);
         this.moveClear(page, had);
       }
-    });
+    }, onto);
     if (frame !== undefined) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
     return frame;
@@ -5465,10 +5470,10 @@ export class Editor {
     return { doc: tmp, box: shapeBox(tmp.shapes.get(id)!) };
   }
 
-  putEnergyDiagram(d: EnergyData, at: Vec, id?: number, page?: { w: number; h: number }): void {
+  putEnergyDiagram(d: EnergyData, at: Vec, id?: number, page?: { w: number; h: number }, onto?: object): void {
     const m = this.fullMeasure();
     let frame = id;
-    this.doc.edit(id === undefined ? 'Energy Diagram' : 'Edit Energy Diagram', () => {
+    this.editOnto(id === undefined ? 'Energy Diagram' : 'Edit Energy Diagram', () => {
       const s = id !== undefined ? this.doc.shapes.get(id) : undefined;
       const L = this.doc.style.bondLength;
       const corner = s ? plotFromBox(shapeBox(s), s.energy!, L).at : { x: at.x - d.w / 2, y: at.y - d.h / 2 };
@@ -5478,7 +5483,7 @@ export class Editor {
         this.sel.shapes.add(frame);
         this.moveClear(page);
       }
-    });
+    }, onto);
     if (frame !== undefined) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
   }

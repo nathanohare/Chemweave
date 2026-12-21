@@ -430,6 +430,25 @@ export function rowWithWords(row: DiagramRow, words: { label: string; rich?: Lab
   return { level, label: made.label, ...(made.rich ? { rich: made.rich } : {}) };
 }
 
+/**
+ * Two items made one (Backspace at the start of the lower one): the words of both, and what stands
+ * beside the upper one's; where it has no lane, date, icon or shape of its own, the lower one's.
+ */
+export function joinRows(upper: DiagramRow, lower: DiagramRow, layout: string): DiagramRow {
+  const read = (r: DiagramRow): RowParts => settleRow(r, layout).parts ?? readRow(r, layout);
+  const up = read(upper), low = read(lower);
+  const both = labelFromParts([...labelParts(up.words, up.wordsRich), ...labelParts(low.words, low.wordsRich)].filter((p) => p.text));
+  return rowWithParts(upper, {
+    words: both.label,
+    wordsRich: both.rich,
+    icon: up.icon ?? low.icon,
+    tag: up.words ? up.tag : low.tag,
+    lane: up.lane.trim() ? up.lane : low.lane,
+    date: up.date.trim() ? up.date : low.date,
+    kind: up.kind === 'decision' ? up.kind : low.kind,
+  }, layout);
+}
+
 // ---------------------------------------------------------------- block reordering & mirroring
 
 function cloneRow(r: DiagramRow): DiagramRow {

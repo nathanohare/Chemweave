@@ -9,3 +9,8 @@ Fixed: Diagrams: in the icon list, an icon typed in square brackets in the Diagr
 Fixed: Canvas: in the outline beside a selected icon list, an icon typed in square brackets is used instead of thrown away.
 Fixed: Diagrams: Tab and Shift+Tab move on from an item that can go no further down or up, so the keyboard is no longer held in the outline.
 Fixed: Diagrams: in the Diagram window, the Structure and Remove buttons of an item with a lane, icon or date box are no longer cut off at the edge of the outline.
+Fixed: Canvas: text typed in one box of the quick controls beside a selected diagram, energy diagram or d-orbital splitting diagram is taken back with one Undo, not one for each letter; another box, or a pause, starts another step.
+Fixed: Canvas: after Undo with the cursor in a box of the quick controls, the box shows the words Undo brought back, so typing on no longer puts the undone words back.
+Fixed: Diagrams: pressing Enter in the box that filters the layouts chooses the first layout found, and no longer inserts the diagram.
+Fixed: Diagrams: Enter at the start of an item leaves its date, icon and step shape with its words, not with the new blank item above.
+Fixed: Diagrams: Backspace at the start of an item, joining it to the one above, keeps its date, lane, icon or decision shape when the one above has none.

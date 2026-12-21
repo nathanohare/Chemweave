@@ -35,13 +35,17 @@ export interface DiagramPaneHooks {
   screenRect(r: Rect): Rect;
   area(): Rect;
   edit(id: number): void;
-  restyleEnergy(id: number, patch: Partial<EnergyData>): void;
-  restylePlate(id: number, patch: Partial<PlateData>): void;
+  // (onto: the undo step the change belongs to, more typing in one field; left out, a step of its own)
+  restyleEnergy(id: number, patch: Partial<EnergyData>, onto?: object): void;
+  restylePlate(id: number, patch: Partial<PlateData>, onto?: object): void;
   restyleNewman(id: number, patch: Partial<NonNullable<Shape['newman']>['look']>): void;
-  restyleDiagram(id: number, patch: Partial<DiagramData>, structures?: Record<string, Contents>): void;
+  restyleDiagram(id: number, patch: Partial<DiagramData>, structures?: Record<string, Contents>, onto?: object): void;
   editDiagramStructure?(frameId: number, lineOneBased: number): void;
   thumbStructure?(contents: Contents, canvas: HTMLCanvasElement): void;
 }
+
+/** Typing in a field that goes on after this long (ms) is an undo step of its own, as in the speaker notes. */
+const TYPING_PAUSE = 500;
 
 type Opt<T extends string = string> = [T, string];
 
@@ -207,6 +211,12 @@ export class DiagramPane {
   private energyPathIdx = 0;
   private settingsFly: HTMLDivElement | null = null;
   private closeFlyListeners: (() => void) | null = null;
+  /** The typing going on: its field, the undo step it made, and the drawing just after its last change. */
+  private typing: { field: string; doc: Doc; key: object; step: object; version: number; at: number } | null = null;
+  /** A change typed here is being made (the pane is drawn again in it: the field typed in stays as typed). */
+  private putting = false;
+  /** The drawing's newest undo step when the pane last looked: another one, and the field with the caret is out of date. */
+  private seenStep: object | undefined;
 
   constructor(private hooks: DiagramPaneHooks) {
     this.el = document.createElement('div');
@@ -216,7 +226,37 @@ export class DiagramPane {
     this.el.setAttribute('aria-label', 'Diagram Quick Controls');
     this.el.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.el.addEventListener('focusin', this.endTyping);
     popupHost().append(this.el);
+  }
+
+  /** Another field entered (or this one again): what is typed next is a step of its own. */
+  private readonly endTyping = (): void => { if (!this.putting) this.typing = null; };
+
+  /**
+   * Make a change typed in `field` (its data-dp-field). Typing that goes on in one field is one undo
+   * step: `put` is given the step to join, or nothing after a pause, an Undo or Redo, or any other
+   * change to the drawing (its version is then not the one this typing left).
+   */
+  private typed(field: string, put: (onto?: object) => void): void {
+    const doc = this.hooks.doc(), t = this.typing, was = doc.lastStep();
+    const joins = !!t && t.field === field && t.doc === doc && t.key === doc.contentsKey && t.step === was
+      && t.version === doc.version && performance.now() - t.at < TYPING_PAUSE;
+    this.putting = true;
+    try { put(joins ? t.step : undefined); } finally { this.putting = false; }
+    const step = doc.lastStep();
+    this.typing = step && (joins || step !== was) ? { field, doc, key: doc.contentsKey, step, version: doc.version, at: performance.now() } : null;
+    this.seenStep = step;
+  }
+
+  /** Read a text field at each key; the browser's own Undo in it (Ctrl+Z) is not more typing. */
+  private onTyped(inp: HTMLInputElement, commit: () => void): void {
+    inp.addEventListener('input', (e) => {
+      const history = /^history/.test((e as InputEvent).inputType ?? '');
+      if (history) this.typing = null;
+      commit();
+      if (history) this.typing = null;
+    });
   }
 
   get isFolded(): boolean { return this.folded; }
@@ -289,6 +329,7 @@ export class DiagramPane {
     fly.setAttribute('role', 'dialog');
     fly.setAttribute('aria-label', 'Energy Diagram Settings');
     fly.addEventListener('pointerdown', (e) => e.stopPropagation());
+    fly.addEventListener('focusin', this.endTyping);
     fly.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
 
     const addFlySelect = <T extends string>(field: string, label: string, opts: Opt<T>[], onChange: (v: T) => void): HTMLSelectElement => {
@@ -331,7 +372,7 @@ export class DiagramPane {
       inp.dataset.dpField = field;
       inp.placeholder = placeholder;
       inp.setAttribute('aria-label', label);
-      inp.addEventListener('input', () => onCommit(inp.value));
+      this.onTyped(inp, () => onCommit(inp.value));
       inp.addEventListener('change', () => onCommit(inp.value));
       inp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
@@ -344,14 +385,16 @@ export class DiagramPane {
       return inp;
     };
 
-    const patchLook = (lkPatch: Partial<EnergyLook>): void => {
+    const patchLook = (field: string, lkPatch: Partial<EnergyLook>): void => {
       const cur = this.hooks.doc().shapes.get(id)?.energy;
       if (!cur) return;
       const nextLook: EnergyLook = { ...cur.look, ...lkPatch };
       for (const k of Object.keys(nextLook) as (keyof EnergyLook)[]) {
         if (nextLook[k] === undefined || nextLook[k] === '') delete nextLook[k];
       }
-      this.hooks.restyleEnergy(id, { look: Object.keys(nextLook).length ? nextLook : undefined });
+      // (Enter, or the field left, with nothing changed)
+      if (JSON.stringify(nextLook) === JSON.stringify(cur.look ?? {})) return;
+      this.typed(field, (onto) => this.hooks.restyleEnergy(id, { look: Object.keys(nextLook).length ? nextLook : undefined }, onto));
     };
 
     addFlySelect('style', 'Joined By', [['levels', 'Levels'], ['curve', 'Smooth curve']], (v) => {
@@ -370,8 +413,8 @@ export class DiagramPane {
     addFlyCheck('barrier', 'Largest Barrier', (v) => this.hooks.restyleEnergy(id, { barrier: v }));
     addFlyCheck('overall', 'Overall Change', (v) => this.hooks.restyleEnergy(id, { overall: v }));
     addFlyCheck('axis', 'Axes', (v) => this.hooks.restyleEnergy(id, { axis: v }));
-    addFlyText('yLabel', 'Y-Axis Label', 'ΔG (kcal mol⁻¹)', (v) => patchLook({ yTitle: v.trim() || undefined }));
-    addFlyText('xLabel', 'X-Axis Label', 'Reaction coordinate', (v) => patchLook({ xTitle: v.trim() || undefined }));
+    addFlyText('yLabel', 'Y-Axis Label', 'ΔG (kcal mol⁻¹)', (v) => patchLook('yLabel', { yTitle: v.trim() || undefined }));
+    addFlyText('xLabel', 'X-Axis Label', 'Reaction coordinate', (v) => patchLook('xLabel', { xTitle: v.trim() || undefined }));
 
     this.settingsFly = fly;
     popupHost().append(fly);
@@ -458,7 +501,14 @@ export class DiagramPane {
       ? active!.dataset.dpField ?? ''
       : null;
 
-    if (this.shownId === id && focusedField !== null && nextStruct === this.structKey) {
+    // (an Undo, a Redo or another step while the caret is in a text field: the field takes the drawing's
+    // text, or its old words would go back into the drawing with the next key)
+    const step = doc.lastStep(), stale = !this.putting && step !== this.seenStep;
+    this.seenStep = step;
+    const outdated = stale && this.shownId === id && inPaneOrFly && active instanceof HTMLInputElement && active.type === 'text';
+    if (outdated) { this.syncValues(sh, null); this.drawnKey = ''; }
+
+    if (!outdated && this.shownId === id && focusedField !== null && nextStruct === this.structKey) {
       if (key !== this.drawnKey) {
         this.drawnKey = key;
         this.syncValues(sh, active!);
@@ -765,10 +815,10 @@ export class DiagramPane {
         if (!m?.dsplit) return;
         const next = setDSplit(m, { ion: inp.value });
         if (next.dsplit!.ion !== m.dsplit.ion || next.dsplit!.d !== m.dsplit.d) {
-          this.hooks.restylePlate(id, { mo: next });
+          this.typed('ion', (onto) => this.hooks.restylePlate(id, { mo: next }, onto));
         }
       };
-      inp.addEventListener('input', () => {
+      this.onTyped(inp, () => {
         if (ionD(inp.value) !== null) commitIon();
       });
       inp.addEventListener('change', commitIon);
@@ -941,9 +991,9 @@ export class DiagramPane {
             points[k] = { ...rest, label: lblIn.value, ...(nextRich ? { rich: nextRich } : {}) };
             return { ...p, points };
           });
-          this.hooks.restyleEnergy(id, { paths });
+          this.typed(`en-label-${k}`, (onto) => this.hooks.restyleEnergy(id, { paths }, onto));
         };
-        lblIn.addEventListener('input', commitLabel);
+        this.onTyped(lblIn, commitLabel);
         lblIn.addEventListener('change', commitLabel);
         lblIn.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') { e.preventDefault(); commitLabel(); }
@@ -985,9 +1035,9 @@ export class DiagramPane {
             points[k] = { ...rest, g: parsed.value };
             return { ...p, points };
           });
-          this.hooks.restyleEnergy(id, { paths });
+          this.typed(`en-val-${k}`, (onto) => this.hooks.restyleEnergy(id, { paths }, onto));
         };
-        valIn.addEventListener('input', () => commitEnergy(false));
+        this.onTyped(valIn, () => commitEnergy(false));
         valIn.addEventListener('change', () => commitEnergy(true));
         valIn.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') { e.preventDefault(); commitEnergy(true); }
@@ -1139,11 +1189,11 @@ export class DiagramPane {
           curRows[i] = applyOutlineRowText(curRows[i], inp.value, cur.layout, held);
           const next = fromRows(curRows, cur.layout);
           if (next.text !== cur.text || JSON.stringify(next.rich) !== JSON.stringify(cur.rich)) {
-            this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich });
+            this.typed(`dg-row-${i}`, (onto) => this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich }, undefined, onto));
           }
         };
 
-        inp.addEventListener('input', commitText);
+        this.onTyped(inp, commitText);
         inp.addEventListener('change', commitText);
         inp.addEventListener('focus', readHeld);
         // (left: an icon typed in brackets is the item's icon now, not its words; not when only the window loses the focus)
