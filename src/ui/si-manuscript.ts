@@ -86,15 +86,15 @@ export class SiManuscriptPage {
     this.el.addEventListener('dragleave', () => this.el.classList.remove('si-drop'));
     this.el.addEventListener('drop', (e) => {
       this.el.classList.remove('si-drop');
-      const files = [...(e.dataTransfer?.files ?? [])];
-      if (!files.length) return;
+      const dropped = [...(e.dataTransfer?.files ?? [])];
+      if (!dropped.length) return;
       // (the window's own drop handler opens files as documents: not for files added here)
       e.preventDefault();
       markFilesTaken(e);
       // (what can't be added is said before any of it is read: a large file of another kind is not loaded for nothing)
-      const ok = this.addable(files);
-      if (!ok.length) return;
-      void readDropped(ok).then(({ got, failed }) => {
+      const files = this.addable(dropped);
+      if (!files.length) return;
+      void readDropped(files).then(({ got, failed }) => {
         // (the files that could be read are added; the others are named in one message)
         const why = dropFailureMessage(failed);
         if (why) this.host.flash(why, 8000);

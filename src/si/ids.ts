@@ -3,6 +3,8 @@
 // Internal IDs never change, unlike the compound IDs printed in the SI ("3g"): folder names
 // and cross-references (mentions, citations) are built from them.
 
+import { trimEndWhere } from '../text/space-runs';
+
 /** A new internal ID such as "s-7f3a2c91": a letter for the kind, then eight hex digits. */
 export function newId(prefix: string): string {
   const b = new Uint8Array(4);
@@ -89,7 +91,7 @@ export function fitStem(stem: string, tail: string): string {
     cut += ch;
   }
   // (a cut can end in a space or dot, or leave a device name, "aux    …": made safe again, one longer at most)
-  cut = cut.replace(/[ .]+$/, '') || 'file';
+  cut = trimEndWhere(cut, (c) => c === ' ' || c === '.') || 'file';
   return avoidDeviceName(cut);
 }
 
