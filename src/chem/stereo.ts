@@ -13,7 +13,7 @@ import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
-import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
+import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelSpec, layoutLabel, labelLook, type MiniGraph } from './labels';
 import { doubleBondGap, wedgeWidth } from '../style';
 import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, mapPad } from '../render/atom-marks';
 
@@ -104,13 +104,10 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   // bond meets another of its characters, is told by its text as before.
   const nodes = read.map((r) => `${r.z}|${r.label}|${r.charge}|${r.iso}|${r.hIso?.join(',') ?? -1}`);
   ids.forEach((id, i) => {
-    if (!read[i].label || nb[i].length !== 1) return;
+    if (!read[i].label) return;
     const a = doc.atoms.get(id)!;
-    const bid = (doc.adj.get(id) ?? []).find((k) => { const b = doc.bonds.get(k)!; return !outsideValence(b) && index.has(b.a1 === id ? b.a2 : b.a1); });
-    const join = bid === undefined ? undefined : doc.bonds.get(bid)!;
-    if (!join || (join.a1 === id ? join.beginAttach : join.endAttach)) return;
-    const g = atomLabelGraph(a, 1);
-    if (!g || g.atoms.some((m) => m.dummy) || g.bonds.some((b) => b.order === 9)) return;
+    const g = labelReadAsGroup(doc, id, (n) => index.has(n));
+    if (!g) return;
     // (a phenyl written with 1.5 bonds made alternating, as a drawn one is)
     const bonds = labelKekule(g);
     const ext = nb[i][0][1];
@@ -128,12 +125,6 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
   });
   const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  let cls = relabel(nodes.map((n, i) => `${n}|${nb[i].length}`));
-  for (;;) {
-    const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
-    if (new Set(next).size === new Set(cls).size) break;
-    cls = next;
-  }
   // ring bonds: all but the bridges (Tarjan), and each atom's ring system
   const order = new Array<number>(nb.length).fill(-1), low = new Array<number>(nb.length).fill(0);
   const bridge = new Set<string>();
@@ -160,6 +151,17 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     }
   }
   const inRing = (i: number, j: number) => !bridge.has(`${i},${j}`);
+  // (a single, double or aromatic bond in a ring is one kind: it may be either in another Kekulé
+  // form, so a phenyl drawn with aromatic bonds and one with alternating bonds, or a naphthyl in
+  // any of its three Kekulé forms, are alike; the atoms' own hydrogens and bond counts still tell
+  // a CH=CH arm from a CH2CH2 one, as groupForm in labels.ts does)
+  const bondKey = (i: number, j: number, o: number) => ((o === 1 || o === 2 || o === 1.5) && inRing(i, j) ? 'r' : String(o));
+  let cls = relabel(nodes.map((n, i) => `${n}|${nb[i].length}`));
+  for (;;) {
+    const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${bondKey(i, j, o)}:${cls[j]}`).sort().join(';')}`));
+    if (new Set(next).size === new Set(cls).size) break;
+    cls = next;
+  }
   const system = nb.map((_, i) => i);
   const find = (i: number): number => { while (system[i] !== i) { system[i] = system[system[i]]; i = system[i]; } return i; };
   nb.forEach((list, i) => { for (const [j] of list) if (inRing(i, j)) system[find(i)] = find(j); });
@@ -208,6 +210,23 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     out.add(ids[i]);
   }
   return out;
+}
+
+/**
+ * The atoms an abbreviation stands for, as possibleStereocentres reads it to tell it from other
+ * groups: a label on one bond to the atoms `inside` (Et, Ph, OMe, CO2Me), joined at its first
+ * character. Null for a label it tells by its text: one with an R group in it (OR, CO2R), a
+ * coordination bond, or a bond that meets a later character, or one on more than one bond.
+ */
+export function labelReadAsGroup(doc: Doc, id: number, inside: (atom: number) => boolean): MiniGraph | null {
+  const a = doc.atoms.get(id);
+  if (!a?.label) return null;
+  const joins = (doc.adj.get(id) ?? []).filter((k) => { const b = doc.bonds.get(k)!; return !outsideValence(b) && inside(b.a1 === id ? b.a2 : b.a1); });
+  if (joins.length !== 1) return null;
+  const join = doc.bonds.get(joins[0])!;
+  if (join.a1 === id ? join.beginAttach : join.endAttach) return null;
+  const g = atomLabelGraph(a, 1);
+  return !g || g.atoms.some((m) => m.dummy) || g.bonds.some((b) => b.order === 9) ? null : g;
 }
 
 /**
