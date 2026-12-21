@@ -202,6 +202,19 @@ it('keeps each row together when sorting beside a table with a Total Row', async
   expect([s.value(3, 0), s.value(3, 1)]).toEqual(['Total', 11]);
 }, SLOW);
 
+it('keeps a table header of numbers in place when sorting beside the table', async () => {
+  const { wb, mode, priv } = rig();
+  const s = wb.sheet;
+  // the table in B:C is headed by years (numbers, not bold), with labels beside it in A
+  wb.edit('Table', () => {
+    [['Name', '2024', '2025'], ['zeta', '8', '1'], ['alpha', '3', '2'], ['Total', '11', '3']].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, v)));
+    s.setTables([{ ...newTable({ r1: 0, c1: 1, r2: 3, c2: 2 }, []), totals: true }]);
+  });
+  mode.view.selectCell(1, 0);
+  await priv.sort(false);
+  expect([0, 1, 2].map((r) => [0, 1, 2].map((c) => s.value(r, c)))).toEqual([['Name', 2024, 2025], ['alpha', 3, 2], ['zeta', 8, 1]]);
+}, SLOW);
+
 it('freezes the header of a formatted table without records and says there is nothing to sort', async () => {
   const { wb, mode, priv, flashes } = rig(), s = wb.sheet;
   wb.edit('Empty table', () => {

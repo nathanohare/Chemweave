@@ -263,8 +263,11 @@ const isSubtotalRow = (s: Sheet, r: number, R: Range) => {
   for (let c = R.c1; c <= R.c2; c++) {
     const cell = s.cell(r, c);
     if (!/^=\s*SUBTOTAL\s*\(/i.test(cell?.input ?? '')) {
-      const v = s.values.get(keyOf(r, c));
-      if (typeof v === 'string' && SUBTOTAL_LABEL.test(v.trim())) label = true;
+      // (the label as typed, not its shown value: within one edit the values are worked out
+      // again only at its end, so once rows are deleted or put in they no longer line up with the
+      // cells, #371; and not trimmed at the start: a blank group's label is " Total")
+      const text = cell?.input;
+      if (text && !text.startsWith('=') && SUBTOTAL_LABEL.test(text.trimEnd())) label = true;
       continue;
     }
     if (cell!.subtotal) return true;

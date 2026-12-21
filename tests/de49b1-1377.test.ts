@@ -130,3 +130,55 @@ it('sorts a table formatted to the foot of the sheet by its few records, without
   expect(sparse.sheet.value(4, 1)).toBe('keep');
   expect(sparse.sheet.value(999, 0)).toBe(7);
 });
+
+// Review round: the cases the reviews found.
+
+it('replaces subtotals from a file without ending a group at a typed SUBTOTAL that moved up', () => {
+  // (Excel's subtotals carry no mark; a row of data with its own SUBTOTAL comes up where one was)
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    [['Group', 'Amount', 'Check'], ['a', '1'], ['a Total', '=SUBTOTAL(9,B2:B2)'], ['b', '10', '=SUBTOTAL(9,B2:B2)'], ['b', '5'],
+      ['b Total', '=SUBTOTAL(9,B4:B5)'], ['Grand Total', '=SUBTOTAL(9,B2:B5)']].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, v)));
+  });
+  const out = wb.edit('Replace', () => addSubtotals(s, { r1: 0, c1: 0, r2: 6, c2: 2 }, { by: 0, fn: 9, cols: [1], replace: true }));
+  if (typeof out === 'string') throw new Error(out);
+  const rows = Array.from({ length: out.r2 + 1 }, (_, r) => [s.value(r, 0), s.value(r, 1)]);
+  expect(rows).toEqual([['Group', 'Amount'], ['a', 1], ['a Total', 1], ['b', 10], ['b', 5], ['b Total', 15], ['Grand Total', 16]]);
+  expect(s.cell(3, 2)?.input).toBe('=SUBTOTAL(9,B2:B2)');
+});
+
+it('takes away the subtotal row of a blank group from a file', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    [['Group', 'Amount'], ['', '1'], ['', '2'], [' Total', '=SUBTOTAL(9,B2:B3)'], ['Grand Total', '=SUBTOTAL(9,B2:B4)']].forEach((row, r) => row.forEach((v, c) => { if (v) s.setInput(r, c, v); }));
+  });
+  const out = wb.edit('Remove All', () => removeSubtotals(s, { r1: 0, c1: 0, r2: 4, c2: 1 }));
+  expect(out.r2).toBe(2);
+  expect(s.lastRow).toBe(2);
+});
+
+it('still drops a LINEST column that is constant but for subtraction noise', () => {
+  // 1.0001 - 1 and 2.0001 - 2 differ from 0.0001 by rounding only: the column doesn't vary
+  const fit = leastSquares([1, 2, 3, 4], [[1.0001 - 1], [0.0001], [2.0001 - 2], [0.0001]], true)!;
+  expect(fit.coef[0]).toBe(0);
+  expect(fit.intercept).toBeCloseTo(2.5, 12);
+});
+
+it('settles a short spill chain in a few whole recalculations, and a long one in no more than eight', () => {
+  const L = (c: number) => String.fromCharCode(65 + c);
+  // a chain of N arrays, each spilling only once the one before it does, after A6 changes
+  const chain = (N: number) => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.build(() => {
+      s.setInput(5, 0, '1');
+      s.setInput(0, N + 1, `=${L(N)}2`);
+      for (let c = N; c > 0; c--) s.setInput(0, c, `=IF(${L(c - 1)}2=2,SEQUENCE(2),0)`);
+      s.setInput(0, 0, '=SEQUENCE(A6)');
+    });
+    const passes = vi.spyOn(wb as unknown as { recalcOnce: () => void }, 'recalcOnce');
+    wb.edit('Grow', () => s.setInput(5, 0, '2'));
+    return { passes: passes.mock.calls.length, end: s.value(0, N + 1) };
+  };
+  expect(chain(5).end).toBe(2);
+  expect(chain(20).passes).toBeLessThanOrEqual(8);
+});

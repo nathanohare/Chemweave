@@ -1609,7 +1609,9 @@ export class SheetMode {
       if (region.r2 > t.range.r2 || region.r1 === t.range.r2) return null;
       region = { ...region, r2: t.range.r2 - 1 };
     }
-    const head = this.hasHeader(s, region);
+    // (a block that starts at a table's top row has the table's header row, or none, as the table
+    // says, not as the cells look: a header of years, or not bold, is still a header)
+    const head = t && region.r1 === t.range.r1 ? !!t.header : this.hasHeader(s, region);
     return { data: { ...region, r1: head ? region.r1 + 1 : region.r1 }, header: head ? region.r1 : null };
   }
 

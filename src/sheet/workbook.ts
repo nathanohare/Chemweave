@@ -2661,9 +2661,11 @@ const VOLATILE_PASSES = 4;
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
  * spilling only when the one before it does), so one more than there are arrays, at least 3, and
- * never more than 64 (where a chain that long goes on, a later edit works it out further).
+ * never more than 8: each time works out the whole workbook again, so a layout that keeps moving
+ * (an array whose size changes every time) costs that many on every edit. A chain longer than
+ * that is worked out further by later edits.
  */
-const spillPasses = (arrays: number): number => Math.min(64, Math.max(3, arrays + 2));
+const spillPasses = (arrays: number): number => Math.min(8, Math.max(3, arrays + 2));
 
 const GONE = Symbol('gone');
 
