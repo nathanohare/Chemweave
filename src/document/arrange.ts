@@ -3,7 +3,7 @@
 // Rotate and Flip, Group, Bring Forward and Send Backward, and the Selection Pane's names and
 // hidden figures.
 
-import { floatOf, objectOffsets, type DocObject, type DocText, type Float, type PageSetup } from './document';
+import { floatOf, objectOffsets, withFloat, type DocObject, type DocText, type Float, type PageSetup } from './document';
 
 /** Position's nine places, as Word's gallery has them: row (top, middle, bottom) then column (left, centre, right). */
 export type PositionPlace = `${'top' | 'middle' | 'bottom'}-${'left' | 'center' | 'right'}`;
@@ -132,6 +132,18 @@ export function grouped(t: DocText, ids: number[]): DocText {
   let g = 1;
   while (used.has(g) && !all.some((id) => floatOf(t.objects[id])?.group === g)) g++;
   return withFloats(t, all.map((id) => [id, { group: g }]));
+}
+
+/**
+ * In Line with Text: a floating figure back in its line, with its group (a group's text boxes
+ * always float; one left on its own is in no group).
+ */
+export function inLine(t: DocText, id: number): DocText {
+  const ids = groupOf(t, id);
+  const boxes = ids.filter((x) => t.objects[x]?.kind === 'textbox');
+  const objects = { ...t.objects };
+  for (const x of ids) if (!boxes.includes(x) && floatOf(objects[x])) objects[x] = withFloat(objects[x], undefined);
+  return withFloats({ ...t, objects }, boxes.length === 1 ? [[boxes[0], { group: undefined }]] : []);
 }
 
 /** Ungroup the group a figure is in. */

@@ -5,10 +5,11 @@
 
 import { addInfo, setInfo } from './info-tip';
 import type { Justify } from '../model';
+import { unaligned } from '../document/arrange';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
-  A4, COL_GAP, LETTER, FLOAT_GAP, defaultStyles, floatOf, modifyStyle, setParaStyle, styleOf,
+  A4, COL_GAP, LETTER, FLOAT_GAP, defaultStyles, floatOf, lookExtent, lookOf, modifyStyle, setParaStyle, styleOf,
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type HfZones, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
@@ -220,7 +221,7 @@ export class DocPanel {
       const cur = id !== null ? floatOf(f?.t.objects[id]) : undefined;
       if (id !== null && cur) this.host.setFloat(id, { ...cur, ...patch });
     };
-    this.row(s, 'Across (in)', this.input('fig-x', (v) => { const n = parseLength(v, 'in'); if (n !== null) fl({ x: n }); }), 'From the left of the margin (or of the page)');
+    this.row(s, 'Across (in)', this.input('fig-x', (v) => { const n = parseLength(v, 'in'); if (n !== null) fl({ x: n, align: undefined }); }), 'From the left of the margin (or of the page)');
     this.row(s, '… from', this.select('fig-xfrom', [['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('x', v)));
     this.row(s, 'Down (in)', this.input('fig-y', (v) => { const n = parseLength(v, 'in'); if (n !== null) fl({ y: n }); }), 'From the top of its paragraph (it moves with that text), of the margin, or of the page');
     this.row(s, '… from', this.select('fig-yfrom', [['para', 'Paragraph'], ['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('y', v)));
@@ -261,8 +262,9 @@ export class DocPanel {
     const pg = lay.pages[placed.page]?.setup ?? f.t.page;
     const pageTop = lay.pages[placed.page]?.top ?? 0;
     if (axis === 'x') {
-      const abs = cur.xFrom === 'page' ? cur.x : cur.x + pg.left;
-      this.host.setFloat(id, { ...cur, xFrom: from === 'page' ? 'page' : undefined, x: from === 'page' ? abs : abs - pg.left });
+      const at = this.across(f, id, cur);
+      const abs = cur.xFrom === 'page' ? at.x : at.x + pg.left;
+      this.host.setFloat(id, { ...at, xFrom: from === 'page' ? 'page' : undefined, x: from === 'page' ? abs : abs - pg.left });
       return;
     }
     const at = [...lay.paraTops.entries()].find(([, t]) => t.page === placed.page);
@@ -281,6 +283,16 @@ export class DocPanel {
       const top = para !== null ? lay.paraTops[para] : null;
       this.host.setFloat(id, { ...cur, yFrom: undefined, y: at0 - (top ? top.y - pageTop : pg.top) });
     }
+  }
+
+  /** A floating figure's place with its `x` where it is shown: one lined up in the margins or on the page keeps an old one. */
+  private across(f: DocFile, id: number, fl: Float): Float {
+    if (!fl.align) return fl;
+    const lay = f.layout();
+    const placed = lay.objects.find((o) => o.id === id);
+    const [l, , r] = lookExtent(lookOf(f.t.objects[id]));
+    const page = (placed ? lay.pages[placed.page]?.setup : undefined) ?? f.t.page;
+    return unaligned(fl, (lay.sizes.get(id)?.w ?? 0) + l + r, page);
   }
 
   /** The paragraph a floating figure belongs to (where its character is). */
@@ -517,7 +529,7 @@ export class DocPanel {
       put('fig-wrap', fl?.wrap ?? 'inline');
       if (isBox) { put('fig-width', showLength(o.w, 'in')); put('fig-fill', o.fill ?? '#ffffff'); }
       if (fl) {
-        put('fig-x', showLength(fl.x, 'in'));
+        put('fig-x', showLength(this.across(f, id, fl).x, 'in'));
         put('fig-xfrom', fl.xFrom ?? 'margin');
         put('fig-y', showLength(fl.y, 'in'));
         put('fig-yfrom', fl.yFrom ?? 'para');
