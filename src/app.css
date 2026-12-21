@@ -4847,10 +4847,10 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 /* --muted is a deeper gray on the ribbon's gray: the light theme's #5f687b is only 2.8:1 on #b4b8bf;
    #363d4b keeps the same hue at 5.5:1 (4.7:1 on the hover fill) for group names, captions and ▾ */
 :root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #b4b8bf; --accent-soft: #a5aab3; --line: #969ba4; --muted: #363d4b; }
-/* the accent and the Color by Type hues a shade deeper on the ribbon's darker gray, so icons and
-   accent marks keep 3:1 on it and on the hover fill (each mode's own color is 2.7 to 2.8:1 there;
-   at 70% with black, Canvas teal is 4.1:1 and 3.5:1, Presentation orange 3.8:1 and 3.2:1; amber at 60%) */
-:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --accent: color-mix(in srgb, var(--mode-accent, #0d7287) 70%, #000); --ic-acc: var(--accent); --hue-blue: color-mix(in srgb, #1f6fd1 70%, #000); --hue-green: color-mix(in srgb, #18834a 70%, #000); --hue-red: color-mix(in srgb, #c8352e 70%, #000); --hue-amber: color-mix(in srgb, #c27c0e 60%, #000); --hue-purple: color-mix(in srgb, #7b47c4 70%, #000); --hue-teal: color-mix(in srgb, #0f8a8a 70%, #000); }
+/* (the ribbon keeps each mode's own accent and the Color by Type hues as they are, the maintainer's pick of
+   2026-12-21: deepened with black from 2026-12-01 they read as muddy. Most icons have an
+   ink outline, which is 3:1 or more on the ribbon and its hover fill; the few drawn only in the accent (Symbol, Equation,
+   small Canvas icons, flyout check marks) are under 3:1 in some modes, accepted with that pick; a pressed button's words and drawing take the text color, below) */
 /* disabled or idle ribbon controls stay legible (#434956, 4.55:1 on #b4b8bf) in flat slate instead of washing out with opacity */
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) { opacity: 1; color: #434956; }
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) .ci-ic { --ic-ink: #434956; --ic-acc: #434956; --ic-paper: transparent; }
@@ -4869,6 +4869,12 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
    light-theme accent on the gray fill is under 3:1 (Presentation View ▸ Normal 2.7:1) */
 :root[data-gray] .ribbon button[aria-pressed='true'], :root[data-theme='dark'] .ribbon button[aria-pressed='true'] { color: var(--text); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .ribbon button[aria-pressed='true'] { color: var(--text); } }
+/* on Dark Gray a pressed ribbon button's drawing is outlined in the text color (the accent alone is about 2.4:1 on the
+   pressed fill), and the keyboard focus ring there is the text color too, so both keep 3:1; the accent parts stay bright */
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel button[aria-pressed='true'] .ci-ic { --ic-ink: var(--text); }
+:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button, select, input):focus-visible { outline-color: var(--text); }
+/* (the Insert ▸ Diagrams cards draw their focus as a border instead of an outline) */
+:root[data-gray] .ribbon .cr-tpl-pane button.cr-tpl:focus-visible { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
 /* muted words on the darker gray fill (--bg #b4b8bf): keycaps, atomic numbers, slide numbers, the
    add-sheet + (#5f687b is 2.8:1 there; #434956 is 4.5:1) */
 :root[data-gray] :is(.kb-cap, .pt-cell small, .sh-tab-add, .sl-num) { color: #434956; }
