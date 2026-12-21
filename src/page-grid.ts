@@ -193,7 +193,12 @@ export function printLimitNote(e: Extent, used: Set<string>, skipEmpty: boolean)
     }
   }
   const num = (v: number) => v.toLocaleString('en-US');
-  return n > MAX_PRINT_PAGES ? `Only the first ${num(MAX_PRINT_PAGES)} of the drawing's ${num(n)} ${skipEmpty ? 'pages in use' : 'pages'} are printed.` : null;
+  return n > MAX_PRINT_PAGES ? `Only the first ${num(MAX_PRINT_PAGES)} of the drawing's ${num(n)} ${skipEmpty ? 'pages in use' : 'pages'} are printed` : null;
+}
+
+/** The pages a drawing on pages prints, with what the Print screen says when some of those asked for are left out. */
+export function printedPages(e: Extent, used: Set<string>, skipEmpty: boolean): { list: { c: number; r: number }[]; note: string | null } {
+  return { list: pagesToPrint(e, used, skipEmpty), note: printLimitNote(e, used, skipEmpty) };
 }
 
 /** The fixed edges after ticking or unticking one: a newly fixed edge is fixed where the grid's edge is now. */

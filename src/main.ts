@@ -71,7 +71,7 @@ import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
 import { pageTotals, paragraphPages } from './document/doc-file';
-import { reviewAuthor, setReviewAuthor } from './document/revisions';
+import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
@@ -207,7 +207,7 @@ import { Backstage, addFileTabs } from './ui/backstage';
 import { fileViewSections, MNEMONIC_SECTIONS, renderFileSection, sectionShows, type FileSectionSpec } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
-import { defaultHandout, handoutLayout, handoutPageSvg, notesPageSize, notesPageSvg, type HandoutSetup } from './deck/notes-pages';
+import { commentPagesSvg, defaultHandout, handoutLayout, handoutPageSvg, notesPageSize, notesPageSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
 import { OutlineView } from './ui/outline-view';
 import { pasteChoices } from './ui/paste-options';
 import { NotesPageView, editHandoutMaster, editNotesMaster } from './ui/notes-page-view';
@@ -234,8 +234,12 @@ import { chartBoxPng } from './render/chart-box-paint';
 import { cropPagesForSvg, cropPicturesForSvg, itemsToSvg } from './render/svg';
 import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
-import { PAPERS, defaultPaper, orient, placeIn, inside, placeSvg, pageSvg } from './print-layout';
+import { PAPERS, defaultPaper, placeSvg } from './print-layout';
 import { printPages } from './ui/print';
+import { openPrintScreen, type PrintSource } from './ui/print-screen';
+import { defaultOptions } from './print-job';
+import { deckPrintOf, printOptionsOf } from './deck/print-settings';
+import { slideOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
 import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
@@ -407,7 +411,7 @@ import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
 import { type OrientPrefs, DEFAULT_ORIENT } from './orientation-prefs';
-import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, printLimitNote, fixedCount, crossesWalls, clampMove, insetWalls, wrapPieces } from './page-grid';
+import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, printedPages, fixedCount, crossesWalls, clampMove, insetWalls, wrapPieces } from './page-grid';
 import { paintPages, GRAY_ROOM_EXTRA } from './ui/page-grid-view';
 import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
@@ -10811,74 +10815,123 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
 
 // ---------------------------------------------------------------- printing
 
-/** The choices made in the Print window, kept while the app is open. */
-const printChoices = { paper: defaultPaper(navigator.language) as string, orient: 'auto', size: 'actual', handout: '1', frame: 'true', sheet: 'all', layout: 'pages', skip: 'true' };
-const PAPER_OPTIONS = Object.entries(PAPERS).map(([value, p]) => ({ value, label: p.name }));
-
 const pageSvgOf = (p: PdfPage) => {
   const x = p.origin?.x ?? 0, y = p.origin?.y ?? 0;
   return itemsToSvg(p.items, { x1: x, y1: y, x2: x + p.w, y2: y + p.h });
 };
 
-/** File > Print (Ctrl+P): asks how, for drawings, slides and sheets, then opens the system's Print dialog. */
+const missedNote = (missed: number) => (missed ? `${missed === 1 ? 'one cropped picture could not be read or cut and is' : `${missed} cropped pictures could not be read or cut and are`} left out` : '');
+
+/**
+ * File > Print (Ctrl+P) and Print Preview: the Print screen for the tab in front, its choices down
+ * the left and the pages as they will print on the right (src/ui/print-screen.ts).
+ */
 async function printNow(): Promise<void> {
   finishTab();
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
   if (ws.active.mode === 'sheet') await loadSheetMode();
   // (a canvas live beside another tab in split screen, once clicked, is the one printed: focusTab)
-  const tab = focusTab(), deck = tab.deck;
+  const tab = focusTab();
   if (!sheetActive()) {
     await fxPicturesReady(tabPictures(tab));
     if (focusTab() !== tab) return;
   }
-  if (sheetActive()) {
-    const area = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
-    const v = await ask('Print', [
-      { name: 'sheet', label: 'Print', value: printChoices.sheet, options: [
-        { value: 'all', label: area ? 'The print area' : 'The whole sheet' },
-        ...(area ? [{ value: 'used', label: 'The whole sheet (ignore the print area)' }] : []),
-        { value: 'sel', label: 'The selected cells' },
-      ] },
-    ], { ok: 'Print…', note: 'Paper, orientation, margins, scaling, titles, headers and footers are in File ▸ Print (Page Setup… has them all). Copies and the printer are chosen in the next window: set its paper to match.' });
-    if (!v) return;
-    Object.assign(printChoices, v);
-    // (cropped pictures cut down to the part shown, as below for the other modes)
-    const how = { selection: v.sheet === 'sel', ignoreArea: v.sheet === 'used' };
-    const cut = await sheetMode.printedObjects(how, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
-    if (focusTab() !== tab) return;
-    // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
-    if (sheetMode.view.sheet !== cut.sheet) { flash('Nothing was printed: the sheet changed while its pictures were made ready. Print again.', 8000); return; }
-    const got = sheetMode.printedSheet({ ...how, file: tab.name, cut });
-    if (!got) { flash('There is nothing in this sheet to print.'); return; }
-    printPages({ pages: got.pages, w: got.w, h: got.h });
-    if (cut.missed) flash(`${cut.missed === 1 ? 'One cropped picture could not be read or cut and was' : `${cut.missed} cropped pictures could not be read or cut and were`} left out of the printout.`, 8000);
-    return;
-  }
+  const src = printSource(tab);
+  if (!src) return;
+  openPrintScreen(src, {
+    print: (what, device) => {
+      // (the tab gone to or closed meanwhile: nothing printed for it)
+      if (focusTab() !== tab) return;
+      printPages(what, device);
+    },
+    flash,
+  });
+}
+
+/** How the pages of a tab are made for the Print screen, by its mode. */
+function printSource(tab: Tab): PrintSource | null {
+  const deck = tab.deck;
   // cropped pictures cut down to the part shown, as Export to PDF has them: under a clip the cropped-away
   // part would still be in a PDF printed from here for anyone to take out (one that can't be read is left out)
-  let missed = 0;
-  const cut = async (lists: Item[][]): Promise<Item[][]> => {
+  const cut = async (lists: Item[][]): Promise<{ lists: Item[][]; missed: number }> => {
     const pages = lists.map((items) => ({ items }));
-    missed += await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
-    return pages.map((p) => p.items);
+    const missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+    return { lists: pages.map((p) => p.items), missed };
   };
-  const print = (what: { pages: string[]; w: number; h: number }, note: string | null = null) => {
-    // (the tab gone to or closed while its pictures were cut: nothing printed for it)
-    if (focusTab() !== tab) return;
-    printPages(what);
-    const said = [...(note ? [note] : []), ...(missed ? [`${missed === 1 ? 'One cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out of the printout.`] : [])];
-    if (said.length) flash(said.join(' '), 8000);
-  };
+  if (sheetActive()) {
+    const page = sheetMode.page;
+    const hasArea = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
+    return {
+      mode: 'sheet', title: tab.name,
+      sheet: {
+        setup: () => page.setup,
+        set: (label, patch) => page.set(label, patch),
+        marginPreset: () => page.marginPreset(),
+        margins: (k) => page.margins(k),
+        customMargins: () => page.pageSetupWindow('margins'),
+        scalingNow: () => page.scalingNow(),
+        scaling: (how) => page.scaling(how),
+        customScaling: () => page.scaleWindow(),
+        titles: () => page.printTitles(),
+        hasArea,
+        sheets: sheetMode.view.wb?.sheets.length ?? 1,
+      },
+      pageSetup: () => page.pageSetupWindow(),
+      makeKey: (o) => `${o.sheetWhat}|${JSON.stringify(page.setup ?? {})}`,
+      make: async (o) => {
+        if (o.sheetWhat === 'workbook') {
+          // every sheet with something on it, each as its own page setup has it
+          const wb = sheetMode.view.wb, pages: { html: string; w: number; h: number }[] = [];
+          let missed = 0;
+          // (page numbers go on from sheet to sheet, as Excel prints a workbook)
+          const total = wb ? wb.sheets.reduce((n, _s, i) => n + sheetMode.printedCount(i), 0) : 0;
+          for (let i = 0; wb && i < wb.sheets.length; i++) {
+            const one = { sheet: i, selection: false, ignoreArea: false };
+            const objects = await sheetMode.printedObjects(one, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+            // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
+            if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
+            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: { from: pages.length + 1, total } });
+            if (!got) continue;
+            missed += objects.missed;
+            pages.push(...got.pages.map((html) => ({ html, w: got.w, h: got.h })));
+          }
+          return pages.length ? { pages, note: missedNote(missed) } : { error: 'There is nothing in this workbook to print.' };
+        }
+        const how = { selection: o.sheetWhat === 'selection', ignoreArea: o.sheetWhat === 'used' };
+        const objects = await sheetMode.printedObjects(how, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+        // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
+        if (sheetMode.view.sheet !== objects.sheet) return { error: 'The sheet changed while its pictures were made ready.' };
+        const got = sheetMode.printedSheet({ ...how, file: tab.name, cut: objects });
+        if (!got) return { error: how.selection ? 'There are no cells selected to print.' : 'There is nothing in this sheet to print.' };
+        return { pages: got.pages.map((html) => ({ html, w: got.w, h: got.h })), note: missedNote(objects.missed) };
+      },
+    };
+  }
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
-    // the pages as laid out on screen
     if (figures.takeLoadingSeen()) docMode?.fontsChanged();
-    const pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
-    if (!pages.length) return;
-    missed += await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
-    print({ pages: pages.map(pageSvgOf), w: pages[0].w, h: pages[0].h });
-    return;
+    const picked = docMode?.file === docFile ? docMode.selectionAsDoc() : null;
+    return {
+      mode: 'document', title: tab.name,
+      hasChanges: hasChangesAnywhere(docFile.t),
+      // (Page Setup is a panel beside the document, so the Print screen closes for it)
+      pageSetup: () => { docMode.run('box-page'); }, pageSetupLeaves: true,
+      hasSelection: !!picked,
+      makeKey: (o) => `${o.markup}|${o.which === 'selection'}`,
+      make: async (o) => {
+        // every change marked, whatever Review shows on screen (its Show Markup choices kept), or as
+        // they'd be with every change accepted (Print Markup off)
+        const review: ReviewView = o.markup ? { ...docFile.review, mode: 'all' } : { mode: 'none' };
+        const only = o.which === 'selection' ? picked : null;
+        const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic);
+        if (!pages.length) return { error: 'There is nothing in this document to print.' };
+        const missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+        let current = 0;
+        try { current = docMode?.view.currentPage() ?? 0; } catch { /* the first page */ }
+        return { pages: pages.map((p) => ({ html: pageSvgOf(p), w: p.w, h: p.h })), current, note: missedNote(missed) };
+      },
+    };
   }
   if (deck) {
     // (a canvas slide as its first keyframe; full-page slides print each keyframe)
@@ -10886,80 +10939,114 @@ async function printNow(): Promise<void> {
     const split = new Map<number, ReturnType<typeof slidePages>>();
     const pagesOf = (i: number) => { let p = split.get(i); if (!p) { p = slidePages(deck, i); split.set(i, p); } return p; };
     // (each slide's picture, its keyframe k: those of a printout cut together, each picture read once)
-    const slides = async (list: [number, number][]) => (await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc); })))
-      .map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }));
-    if (tab.mode === 'design') { print({ pages: await slides([[deck.index, 0]]), w: deck.size.w, h: deck.size.h }); return; }
+    const slides = async (list: [number, number][]) => {
+      const got = await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc); }));
+      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h })), missed: got.missed };
+    };
+    const W = deck.size.w, H = deck.size.h;
+    if (tab.mode === 'design') {
+      return {
+        mode: 'design', title: tab.name,
+        makeKey: () => '',
+        make: async () => {
+          const got = await slides(deck.slides.map((_s, i): [number, number] => [i, 0]));
+          return { pages: got.svgs.map((html) => ({ html, w: W, h: H })), current: deck.index, note: missedNote(got.missed) };
+        },
+      };
+    }
     const m = deck.master;
-    const v = await ask('Print', [
-      { name: 'handout', label: 'Layout', value: printChoices.handout, options: [
-        { value: '1', label: 'Full page slides' }, { value: 'notes', label: 'Notes Pages (as the Notes Master sets them)' },
-        { value: 'master', label: `Handouts as the Handout Master sets them (${(m.handout ?? defaultHandout()).perPage} a page)` },
-        { value: '2', label: 'Handouts: 2 slides per page' }, { value: '3', label: 'Handouts: 3 slides per page, with lines for notes' },
-        { value: '4', label: 'Handouts: 4 slides per page' }, { value: '6', label: 'Handouts: 6 slides per page' }, { value: '9', label: 'Handouts: 9 slides per page' },
-      ] },
-      { name: 'paper', label: 'Paper (handouts)', value: printChoices.paper, options: PAPER_OPTIONS },
-      { name: 'frame', label: 'Frame the slides (handouts)', value: printChoices.frame, type: 'checkbox' },
-    ], { ok: 'Print…', note: 'Full-page slides print at the slide\'s shape and notes pages at 7.5 × 10 in, scaled to the paper in the next window. Handouts and notes use the header and footer from Insert ▸ Header & Footer ▸ Notes and Handouts.' });
-    if (!v) return;
-    Object.assign(printChoices, v);
-    if (v.handout === '1') { print({ pages: await slides(deck.slides.flatMap((_, i) => pagesOf(i).map((_p, k): [number, number] => [i, k]))), w: deck.size.w, h: deck.size.h }); return; }
-    const firsts = await slides(deck.slides.map((_, i): [number, number] => [i, 0]));
-    if (v.handout === 'notes') {
-      const size = notesPageSize(m.notesPage);
-      const pages = deck.slides.map((s, i) => notesPageSvg(m, deck.size, firsts[i], s.notes, i + 1, (t, k) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial'), placeSvg));
-      print({ pages, w: size.w, h: size.h });
-      return;
-    }
-    const setup: HandoutSetup = v.handout === 'master' ? { ...(m.handout ?? defaultHandout()) } : { ...(m.handout ?? defaultHandout()), perPage: Number(v.handout) as HandoutSetup['perPage'] };
-    setup.frame = v.frame === 'true';
-    const paper = PAPERS[v.paper] ?? PAPERS.letter;
-    const pages: string[] = [];
-    for (let first = 0, page = 1; first < deck.slides.length; first += setup.perPage, page++) {
-      const svgs = firsts.slice(first, first + setup.perPage);
-      pages.push(handoutPageSvg(m, deck.size, setup, svgs, page, placeSvg, paper));
-    }
-    const L = handoutLayout(deck.size, setup, paper);
-    print({ pages, w: L.page.w, h: L.page.h });
-    return;
+    const measure = (t: string, k: number) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial');
+    const commentsOf = (i: number) => deck.slides[i].comments ?? [];
+    const chosen = deck === ws.active.deck ? [...new Set(pickedSlides())].filter((i) => i >= 0 && i < deck.slides.length).sort((a, b) => a - b) : [];
+    return {
+      mode: 'slides', title: tab.name,
+      slides: { count: deck.slides.length, current: deck.index, hidden: deck.slides.filter((x) => x.hidden).length, comments: deck.slides.reduce((n, x) => n + (x.comments?.length ?? 0), 0), selected: chosen },
+      // the settings saved with the presentation, as PowerPoint keeps them
+      fileOptions: deck.settings.print ? printOptionsOf(deck.settings.print, (m.handout ?? defaultHandout()).perPage) : undefined,
+      keep: (o) => {
+        const print = deckPrintOf(o, (m.handout ?? defaultHandout()).perPage);
+        // (nothing saved, and nothing changed from PowerPoint's own: the presentation isn't marked changed for it)
+        if (deck.settings.print || JSON.stringify(print) !== JSON.stringify(deckPrintOf(defaultOptions('slides'), 6))) deck.setSettings({ ...deck.settings, print }, 'Print Settings');
+      },
+      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.paper}|${o.which}`,
+      make: async (o, picked = []) => {
+        // hidden slides only when asked for (or the current slide, printed by itself)
+        const list = o.which === 'current' || o.hiddenSlides ? picked : picked.filter((i) => !deck.slides[i]?.hidden);
+        if (!list.length) return { error: picked.length ? 'The slides selected are all hidden: turn on Print Hidden Slides to print them.' : 'There are no slides to print.' };
+        const withComments = (o.slideLayout === '1' || o.slideLayout === 'notes') && o.markup;
+        if (o.slideLayout === '1') {
+          const keyed = list.flatMap((i) => pagesOf(i).map((_p, k): [number, number] => [i, k]));
+          const got = await slides(keyed);
+          const pages: { html: string; w: number; h: number }[] = [];
+          keyed.forEach(([i, k], j) => {
+            pages.push({ html: o.frame ? got.svgs[j].replace(/<\/svg>$/, `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" fill="none" stroke="#000000" stroke-width="1"/></svg>`) : got.svgs[j], w: W, h: H });
+            // a slide's comments after its last keyframe
+            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: W, h: H });
+          });
+          return { pages, note: missedNote(got.missed) };
+        }
+        // the outline and handouts are laid out on the paper chosen (the usual paper here when none is)
+        const paper = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
+        if (o.slideLayout === 'outline') {
+          const font = m.bodyFont || 'Arial';
+          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + 1, ...slideOutline(deck.docOf(i)) })), (t, k) => measureText(t, k, font), font);
+          return { pages: pages.map((html) => ({ html, w: paper.w, h: paper.h })) };
+        }
+        const got = await slides(list.map((i): [number, number] => [i, 0]));
+        const firsts = got.svgs;
+        if (o.slideLayout === 'notes') {
+          const size = notesPageSize(m.notesPage);
+          const pages: { html: string; w: number; h: number }[] = [];
+          list.forEach((i, j) => {
+            pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + 1, measure, placeSvg), w: size.w, h: size.h });
+            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: size.w, h: size.h });
+          });
+          return { pages, note: missedNote(got.missed) };
+        }
+        const setup: HandoutSetup = o.slideLayout === 'master' ? { ...(m.handout ?? defaultHandout()) } : { ...(m.handout ?? defaultHandout()), perPage: Number(o.slideLayout) as HandoutSetup['perPage'] };
+        setup.frame = o.frame;
+        const L = handoutLayout(deck.size, setup, paper);
+        const pages: { html: string; w: number; h: number }[] = [];
+        for (let first = 0, page = 1; first < firsts.length; first += setup.perPage, page++) {
+          pages.push({ html: handoutPageSvg(m, deck.size, setup, firsts.slice(first, first + setup.perPage), page, placeSvg, paper), w: L.page.w, h: L.page.h });
+        }
+        return { pages, note: missedNote(got.missed) };
+      },
+    };
   }
-  const pic = recordPicture(doc, 4);
-  if (!pic) { flash('There is nothing to print yet.'); return; }
-  // a drawing on pages: one sheet for each page of its grid, as ChemDraw prints
-  const pg = !deck ? doc.page : null;
-  if (pg) {
-    const v = await ask('Print', [
-      { name: 'layout', label: 'Print', value: printChoices.layout, options: [{ value: 'pages', label: 'One sheet for each page, at actual size' }, { value: 'one', label: 'The whole drawing on one sheet' }] },
-      { name: 'skip', label: 'Skip blank pages', type: 'checkbox', value: String(printChoices.skip !== 'false') },
-    ], { ok: 'Next', note: 'The paper and its size are in File ▸ Page Setup.' });
-    if (!v) return;
-    Object.assign(printChoices, v);
-    if (v.layout === 'pages') {
-      const e = pageExtent(pg, doc.bounds());
-      const list = pagesToPrint(e, pagesInUse(pg), v.skip === 'true');
-      const cutNote = printLimitNote(e, pagesInUse(pg), v.skip === 'true');
-      if (!list.length) { flash('There is nothing on the pages to print.'); return; }
-      // the paper: the page with its half-inch margins (a named paper at its true size)
-      const sheet = pg.name ? SHEETS[pg.name] : undefined;
-      const [W, H] = sheet ? (pg.w > pg.h ? [sheet.h, sheet.w] : [sheet.w, sheet.h]) : [pg.w + 72, pg.h + 72];
-      const mx = (W - pg.w) / 2, my = (H - pg.h) / 2;
-      const [items] = await cut([pic.items]);
-      const pages = list.map(({ c, r }) => pageSvg(W, H, [placeSvg(itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }), { x: mx, y: my, w: pg.w, h: pg.h })]));
-      print({ pages, w: W, h: H }, cutNote);
-      return;
-    }
-  }
-  const v = await ask('Print', [
-    { name: 'paper', label: 'Paper', value: printChoices.paper, options: PAPER_OPTIONS },
-    { name: 'orient', label: 'Orientation', value: printChoices.orient, options: [{ value: 'auto', label: 'To suit the drawing' }, { value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
-    { name: 'size', label: 'Size', value: printChoices.size, options: [{ value: 'actual', label: 'Actual size (smaller only if it would not fit)' }, { value: 'fit', label: 'As large as fits the page' }] },
-  ], { ok: 'Print…', note: 'The drawing is centered on the page with half-inch margins. Copies and the printer are chosen in the next window.' });
-  if (!v) return;
-  Object.assign(printChoices, v);
-  const b = pic.box, w = b.x2 - b.x1, h = b.y2 - b.y1;
-  const page = orient(PAPERS[v.paper] ?? PAPERS.letter, v.orient as 'auto', w, h);
-  const at = placeIn(w, h, inside(page, 36), v.size as 'actual');
-  const [items] = await cut([pic.items]);
-  print({ pages: [pageSvg(page.w, page.h, [placeSvg(itemsToSvg(items, b), at)])], w: page.w, h: page.h });
+  const canvasDoc = doc;
+  if (!recordPicture(canvasDoc, 4)) { flash('There is nothing to print yet.'); return null; }
+  // what is selected, as a drawing of its own (Print Selection)
+  const chosen = editor.hasSelection() ? embedDrawingOf(canvasDoc, chemistrySelection(canvasDoc, editor.sel, true)) : null;
+  return {
+    mode: 'drawing', title: tab.name,
+    // a drawing on pages: one sheet for each page of its grid, as ChemDraw prints
+    get pageGrid() { return !!canvasDoc.page; },
+    hasSelection: !!chosen && !!recordPicture(chosen, 4),
+    pageSetup: () => pageSetup(),
+    makeKey: (o) => `${o.which === 'selection'}|${o.canvasLayout}|${o.skipBlank}|${JSON.stringify(canvasDoc.page ?? null)}`,
+    make: async (o) => {
+      const only = o.which === 'selection' ? chosen : null;
+      const pic = recordPicture(only ?? canvasDoc, 4);
+      if (!pic) return { error: 'There is nothing to print yet.' };
+      const { lists: [items], missed } = await cut([pic.items]);
+      const pg = canvasDoc.page;
+      if (pg && !only && o.canvasLayout === 'pages') {
+        const e = pageExtent(pg, canvasDoc.bounds());
+        const { list, note: limit } = printedPages(e, pagesInUse(pg), o.skipBlank);
+        if (!list.length) return { error: 'There is nothing on the pages to print.' };
+        // the paper: the page's named paper at its true size, else the page with half-inch margins
+        const sheet = pg.name ? SHEETS[pg.name] : undefined;
+        const setupPaper = sheet ? (pg.w > pg.h ? { w: sheet.h, h: sheet.w } : { w: sheet.w, h: sheet.h }) : { w: pg.w + 72, h: pg.h + 72 };
+        // the page in the middle of the window (Print Current Page)
+        const v = renderer.visibleRect(0), at = pageKey(Math.floor((v.x1 + v.x2) / 2 / pg.w), Math.floor((v.y1 + v.y2) / 2 / pg.h));
+        const current = Math.max(0, list.findIndex(({ c, r }) => pageKey(c, r) === at));
+        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }), w: pg.w, h: pg.h })), setupPaper, note: [limit, missedNote(missed)].filter(Boolean).join('; ') };
+      }
+      const b = pic.box;
+      return { pages: [{ html: itemsToSvg(items, b), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed) };
+    },
+  };
 }
 
 /**
