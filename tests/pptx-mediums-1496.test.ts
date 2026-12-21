@@ -13,6 +13,8 @@ import { Doc, type Shape, type TableData } from '../src/model';
 import { defaultMaster } from '../src/deck/deck';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { readDocx } from '../src/io/docx';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { layoutTable } from '../src/table';
@@ -189,5 +191,37 @@ describe('a slide background picture with corrections or a new color', () => {
   it('says when it has one that isn\'t kept, and takes damaged ones without failing', () => {
     expect(read('<a:hsl hue="0" sat="50000" lum="0"/>').warnings.some((w) => /background picture/.test(w))).toBe(true);
     expect(read('<a:lum bright="x"/><a:duotone/>').slides[0].background).toMatchObject({ kind: 'picture' });
+  });
+});
+
+describe('a table cell set to No Fill in PowerPoint', () => {
+  // 21.1.3.17 tcPr: an a:noFill of its own is over the table style's fill
+  it('stays without a fill in a default-style table, here and saved', async () => {
+    const got = readPptx(deck(() => tableXml(MEDIUM2_1, ' firstRow="1" bandRow="1"', plainRows({ t: r('A'), pr: '<a:noFill/>' }))));
+    const t = tableOf(got);
+    expect(t.style).toBe('pp-medium2-1');
+    expect(fillShown(t, 0, 0)).toBeUndefined();
+    expect(fillShown(t, 0, 1)).toBe('#4472c4');
+    const saved = await saveAgain(got);
+    expect(/<a:tcPr[^>]*>(?:(?!<\/a:tcPr>).)*<a:noFill\/><\/a:tcPr>/.test(slideOf(saved))).toBe(true);
+    expect(fillShown(tableOf(readPptx(saved)), 0, 0)).toBeUndefined();
+    // (and with its words changed in PowerPoint)
+    const edited = tableOf(readPptx(withSlide(saved, (x) => x.replace('<a:t>4</a:t>', '<a:t>5</a:t>'))));
+    expect(edited.rows[2][1].runs[0].text).toBe('5');
+    expect(fillShown(edited, 0, 0)).toBeUndefined();
+    expect(fillShown(edited, 0, 1)).toBe('#4472c4');
+  });
+
+  it('is no mark on a cell its style leaves unfilled', () => {
+    const t = tableOf(readPptx(deck(() => tableXml('{5940675A-B579-460E-94D1-54222C63F5DA}', '', plainRows({ t: r('A'), pr: '<a:noFill/>' })))));
+    expect(t.rows[0][0].noFill).toBeUndefined();
+  });
+
+  it('stays so in a ChemDraw file saved here', () => {
+    const doc = new Doc();
+    doc.edit('table', () => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: 100, y2: 40, table: { cols: [50, 50], rows: [[{ runs: [{ text: 'A' }], noFill: true }, { runs: [{ text: 'B' }] }], [{ runs: [{ text: '1' }] }, { runs: [{ text: '2' }] }]], head: 1, lines: 'acs', style: 'pp-medium2-1' } }); });
+    const back = [...readCdxml(writeCdxml(doc)).doc.shapes.values()].find((s) => s.kind === 'table')!.table!;
+    expect(back.style).toBe('pp-medium2-1');
+    expect(back.rows.map((row) => row.map((c) => !!c.noFill))).toEqual([[true, false], [false, false]]);
   });
 });

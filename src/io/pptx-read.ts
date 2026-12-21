@@ -418,11 +418,12 @@ function columnAligns(rows: TableCell[][], m: number): Justify[] | null {
 }
 
 function unstyle(t: TableData): TableData {
-  if (!slideCellLook(t, 0, 0)) return t;
   const rows = t.rows.map((row, r) => row.map((cell, c) => {
     const look = slideCellLook(t, r, c);
     const out: TableCell = { ...cell, runs: unstyledRuns(cell.runs, look) };
     if (out.fill && look?.fill && out.fill.toLowerCase() === look.fill.toLowerCase()) delete out.fill;
+    // (a cell with no fill in a style that gives it none, or in no style, says nothing more by it)
+    if (out.noFill && !look?.fill) delete out.noFill;
     return out;
   }));
   return { ...t, rows };
@@ -3335,6 +3336,8 @@ class Reader {
         if (down > 1) cell.rowSpan = down;
         const fill = this.color(kid(tcPr, 'solidFill'));
         if (fill) cell.fill = fill;
+        // (No Fill of its own, over the table style's: only where the style gives one, unstyle below)
+        else if (kid(tcPr, 'noFill')) cell.noFill = true;
         // (a cell's fill of another kind, which a:tcPr can hold, is left out, and said)
         else if (kid(tcPr, 'blipFill')) this.warnings.add(CELL_PIC_FILL_WARNING);
         else if (kid(tcPr, 'gradFill') || kid(tcPr, 'pattFill')) this.warnings.add(CELL_FILL_WARNING);
@@ -3377,6 +3380,7 @@ class Reader {
         read = baked.table;
         if (!lines) color = baked.line;
       }
+      read = unstyle(read);
       if (lines) {
         read = { ...read, ...linesFromBorders(borders) };
         // (the cells' line width, kept: PowerPoint's 2 pt borders stay 2 pt)
@@ -3519,7 +3523,7 @@ class Reader {
         }
       }
       const out: TableCell = { ...cell };
-      if (fill && out.fill === undefined) out.fill = fill;
+      if (fill && out.fill === undefined && !out.noFill) out.fill = fill;
       if (color || bold) out.runs = cell.runs.map((x) => ({ ...x, ...(color && x.color === undefined ? { color } : {}), ...(bold && x.bold === undefined ? { bold: true } : {}) }));
       return out;
     }));

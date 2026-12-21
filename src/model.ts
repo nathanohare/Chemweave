@@ -1743,6 +1743,8 @@ export interface TableCell {
   rowSpan?: number;
   /** The cell's background colour (Word's shading; on slides, over the table style's own). */
   fill?: string;
+  /** Slides and drawings: the cell shows no fill where its table style gives one (PowerPoint's Shading ▸ No Fill). */
+  noFill?: true;
   /** Documents: where the text sits up and down in a cell taller than it (top when left out). */
   valign?: 'center' | 'bottom';
   /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */

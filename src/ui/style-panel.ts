@@ -1355,8 +1355,8 @@ export class StylePanel {
         ['Split Cells', 'Split a joined cell back into single cells', spanOf(t, cell.r, cell.c) > 1 || rowSpanOf(t, cell.r, cell.c) > 1 ? () => set('Split Cell', splitCell(t, cell.r, cell.c), cell) : null],
       ]);
       const own = t.rows[cell.r][cell.c]?.fill;
-      this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
-        undefined, slideCellLook(t, cell.r, cell.c)?.fill);
+      this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, noFill: _n, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
+        undefined, t.rows[cell.r][cell.c]?.noFill ? undefined : slideCellLook(t, cell.r, cell.c)?.fill);
     }
     const size = t.size ?? this.doc.style.captionSize;
     this.number('Text size (pt)', round(size, 10), 0.5, 1, 200, (v) => set('Table Text Size', resizeTableText(t, v)),

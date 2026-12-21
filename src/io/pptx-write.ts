@@ -2351,7 +2351,8 @@ function tableStyleOf(t: TableData): { styleId: string; flags: string } {
 /** The fill a table cell is saved with (its own, else its style's), for each place in the grid. */
 function cellFill(t: TableData, r: number, c: number): string | undefined {
   const o = coveringCell(t, r, c);
-  return t.rows[o.r][o.c]?.fill ?? slideCellLook(t, o.r, o.c)?.fill;
+  const own = t.rows[o.r][o.c];
+  return own?.fill ?? (own?.noFill ? undefined : slideCellLook(t, o.r, o.c)?.fill);
 }
 
 /**

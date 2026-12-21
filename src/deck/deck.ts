@@ -1225,7 +1225,7 @@ const tableKey = (t: TableData | undefined) => t ? [
   t.rowH?.map((h) => (h ? [+h.h.toFixed(1), !!h.exact] : null)) ?? [],
   t.cols.map((_, i) => t.align?.[i] ?? (i === 0 ? 'left' : 'center')),
   t.head, t.size === undefined ? '' : num(t.size),
-  t.rows.map((row) => row.map((c) => [runsKey(c.runs), c.span ?? 1, c.rowSpan ?? 1, colorKey(c.fill), borderKey(c.borders), c.align ?? '', c.valign ?? '', marginsKey(c.pad)])),
+  t.rows.map((row) => row.map((c) => [runsKey(c.runs), c.span ?? 1, c.rowSpan ?? 1, c.noFill ? 'none' : colorKey(c.fill), borderKey(c.borders), c.align ?? '', c.valign ?? '', marginsKey(c.pad)])),
   runsKey(t.title), runsKey(t.notes),
   t.lines, num(t.lineW), t.style ?? '',
   [t.look?.header ?? true, !!t.look?.total, t.look?.bandRows ?? true, !!t.look?.firstCol, !!t.look?.lastCol, !!t.look?.bandCols],

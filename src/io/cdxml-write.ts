@@ -2718,18 +2718,21 @@ class CdxmlWriter {
     const figs: [number, number, number, number][] = [];
     const rowSpans: [number, number, number][] = [];
     const fills: [number, number, string][] = [];
+    const noFills: [number, number][] = [];
     t.rows.forEach((row, r) => row.forEach((cell, c) => {
       if ((cell.span ?? 1) > 1) spans.push([r, c, cell.span!]);
       if (cell.align) aligns.push([r, c, cell.align]);
       if (cell.fig) figs.push([r, c, cell.fig.w, cell.fig.h]);
       if ((cell.rowSpan ?? 1) > 1) rowSpans.push([r, c, cell.rowSpan!]);
       if (cell.fill) fills.push([r, c, cell.fill]);
+      else if (cell.noFill) noFills.push([r, c]);
     }));
     if (spans.length) tag.spans = spans;
     if (aligns.length) tag.cellAlign = aligns;
     if (figs.length) tag.figs = figs;
     if (rowSpans.length) tag.rowSpans = rowSpans;
     if (fills.length) tag.fills = fills;
+    if (noFills.length) tag.noFills = noFills;
     if (t.style) tag.style = t.style;
     if (t.look) tag.look = t.look;
     table.appendChild(this.el('objecttag', { TagType: 'String', Name: TABLE_TAG, Value: JSON.stringify(tag), Visible: 'no' }));
