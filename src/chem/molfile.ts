@@ -949,6 +949,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     };
     return { bonds, solve };
   };
+  // (the bare N and P ends of the chains written out: their valence is written as their bonds alone, so no reader adds a hydrogen)
+  const bareEnds = new Set<number>();
   for (const id of centres) {
     const c = doc.atoms.get(id);
     // (a variable attachment says where a group may be, not a π-system bonded through its middle)
@@ -1014,7 +1016,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       return (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2;
     };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
-    const tries = [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter(chalcogenEnd), ...listed.filter((m) => !plain(m) && carbon(m))];
+    // (an end drawn as the bare N or P, stated to have no hydrogen: the anion only where nothing else can be)
+    const bare = (m: number) => {
+      const x = doc.atoms.get(m)!;
+      return [7, 15, 33, 51].includes(x.z) && ends.includes(m) && x.label === SYMBOLS[x.z] && !(x.fileLabel && x.hByRule) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5;
+    };
+    const tries = [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter(chalcogenEnd), ...listed.filter((m) => !plain(m) && carbon(m)), ...listed.filter(bare)];
     let anion: number | undefined, doubles: Set<number> | null = null;
     let sys: NonNullable<(typeof systems)[number]> | null = null;
     for (const s of systems) {
@@ -1048,6 +1055,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       charged.set(metals[0], (charged.get(metals[0]) ?? 0) + 1);
     }
     for (const bid of sys.bonds) kekule.set(bid, doubles.has(bid) ? 2 : 1);
+    for (const m of ends) if (bare(m)) bareEnds.add(m);
   }
   // (the bonds of the η⁵ rings and η³ chains written out above)
   const hapticWritten = new Set(kekule.keys());
@@ -1333,11 +1341,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a group label that writes no hydrogens on its first atom, CMe at an allyl's end, takes the anion's valence)
     const typedH = hv === undefined ? null : g.atoms.length > 1
       ? (g.atoms[0].hCount === undefined ? null : g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? (b.order === 1.5 ? 1 : b.order) : 0), 0) + g.atoms[0].hCount)
-      : a.label !== SYMBOLS[a.z] ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+      : a.label !== SYMBOLS[a.z] || bareEnds.has(id) ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
     // (another atom of an η-bonded chain or ring written out above, labelled with its hydrogens, CH or
     // CH2: the bonds as written out plus those hydrogens, not its drawn bonds', which the written-out
     // double bond may have changed)
-    const inHapto = hv === undefined && g.atoms.length === 1 && a.label !== SYMBOLS[a.z] && (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
+    const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
     const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
     const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's

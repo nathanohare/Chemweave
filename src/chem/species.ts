@@ -545,7 +545,8 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   const forced = c.chem !== undefined;
   if (c.chem === false) r = { species: null, why: 'plain', forced };
   // (the text of a hidden figure, an energy diagram's or a Newman projection's, isn't drawn: not read either, figureHeld)
-  else if (figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
+  // (nor one hidden in the Selection Pane, or with its ChemDraw object, set to Chemical or not)
+  else if (isHidden(c) || figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
   else if (!forced && !mayHold(c)) r = { species: null, why: 'tied', forced };
   else if (!forced && s.arrowText.has(c.id)) r = { species: null, why: 'arrow', forced };
   else {

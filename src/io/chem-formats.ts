@@ -33,7 +33,7 @@ import { statedHLabel } from '../chem/hydrogen-count';
 import { bondsByAtomIndex, molProgramLine, needsV3000, numberedRGroup, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
 // (first written here: the readers that import it from here still can)
 export { repeatsToWrite };
-import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
+import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { nextRecord, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, captionReading, captionSpecies, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
 import type { Measure } from '../editor/arrange';
@@ -317,9 +317,9 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     // the old charge column: 1 = +3, 2 = +2, 3 = +1, 4 = doublet radical, 5 = −1, 6 = −2, 7 = −3
     if (ccc >= 1 && ccc <= 7 && ccc !== 4) a.charge = 4 - ccc;
     if (ccc === 4) a.rad = 2;
-    // (hhh, the hydrogens a query asks for plus one, and bbb, the stereo care box: query fields, 0 on
-    // an ordinary atom; BIOVIA CTfile Formats 2020, V2000 atom block)
-    if (parseInt(l.slice(42, 45), 10) > 0 || parseInt(l.slice(45, 48), 10) > 0) a.query = true;
+    // (hhh, the hydrogens a query asks for plus one, bbb, the stereo care box, and HHH, no hydrogens
+    // allowed: query fields, 0 on an ordinary atom; BIOVIA CTfile Formats 2020, V2000 atom block)
+    if ([42, 45, 51].some((at) => parseInt(l.slice(at, at + 3), 10) > 0)) a.query = true;
     // the mass difference (columns 35 and 36: -3 to 4 from the most abundant isotope's mass number); any M  ISO line below
     // drops them all, as M  CHG does the charge column
     const dm = v2000LineMass(l);
@@ -1108,7 +1108,8 @@ export function readRxnFile(text: string): FScene | null {
     // (the COUNTS line: reactants, products and, optionally, agents; BIOVIA CTfile Formats, V3000 RXN)
     let want: [number, number, number | null] | null = null;
     for (let i = head + 1; i < lines.length; i++) {
-      if (nextRecord(lines[i])) break;
+      // (past the header's name, program and comment lines, free text that can start with $RXN)
+      if (i > head + 3 && nextRecord(lines[i])) break;
       const w = v30Words(lines[i]);
       if (w === null) continue;
       const c = /^COUNTS\s+(\d+)\s+(\d+)(?:\s+(\d+))?/.exec(w);
@@ -1149,7 +1150,8 @@ export function readRxnFile(text: string): FScene | null {
       k++;
       i = got.end;
     }
-    if (k !== nr + np + na) return null;
+    // (with no agent count, any more than the reactants and products are agents, as in the V3000 branch)
+    if (na === null ? k < nr + np : k !== nr + np + na) return null;
   }
   // (every program's molecules are kept where they stand, as this program's are, unless the file
   // gives them no usable places: the maintainer, 2026-11-23, F7b Needs Owner 1)
@@ -2726,7 +2728,7 @@ const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment
  * Hapto and variable attachment bonds are kept (as molfile multicentre bonds) only with
  * `multicentres`; otherwise left out (a hapto complex then in the engine's ionic form) and counted in `multicentreLeft`.
  */
-export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; ionicLeftInStep: number; partialLeftInStep: number; quadrupleLeftInStep: number; numberedLeft: number; numberedLeftInStep: number; textLeft?: string[] } {
+export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; ionicLeftInStep: number; partialLeftInStep: number; quadrupleLeftInStep: number; numberedLeft: number; numberedLeftInStep: number; hiddenText: number; textLeft?: string[] } {
   let multicentreLeft = 0, quadrupleLeft = 0, ionicLeft = 0, partialLeft = 0;
   // (those of the first step's structures apart, for an RXN file, which holds only them)
   let ionicLeftInStep = 0, partialLeftInStep = 0, quadrupleLeftInStep = 0;
@@ -2755,7 +2757,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     const mol = readMolfile(ex.molblock, { keepSup: true });
     return mol ? { ...mol, ...(role ? { role } : {}) } : null;
   };
-  const step = steps[0];
+  // (the first step that shows; a hidden one only where none does)
+  const step = steps.find((x) => !arrowHidden(doc, x.arrow)) ?? steps[0];
   if (step) {
     const put = (refs: string[], role: FRole) => {
       for (const r of refs) {
@@ -2846,16 +2849,18 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
       }
     }
   }
+  let hiddenText = 0;
   for (const it of items) {
-    // (not a hidden note or +: these formats can't hide text, so it would show)
-    if (it.caption === undefined || it.hidden || used.has(it.caption)) continue;
+    if (it.caption === undefined || used.has(it.caption)) continue;
+    // (not a hidden note or +: these formats can't hide text, so it would show; counted, and said with the save)
+    if (it.hidden) { hiddenText++; continue; }
     const c = doc.captions.get(it.caption)!;
     const cx = (it.box.x1 + it.box.x2) / 2 / L, cy = -(it.box.y1 + it.box.y2) / 2 / L;
     if (it.plus) scene.pluses.push({ x: cx, y: cy });
     else scene.texts.push({ x: cx, y: cy, text: plainText(c.runs).trim() });
   }
   if (grown.length) moveClearOfGrown(scene, grown);
-  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, ionicLeftInStep, partialLeftInStep, quadrupleLeftInStep, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size, ...(textLeft.length ? { textLeft } : {}) };
+  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, ionicLeftInStep, partialLeftInStep, quadrupleLeftInStep, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size, hiddenText, ...(textLeft.length ? { textLeft } : {}) };
 }
 
 /** The box round these points (file units), or null for none. */
@@ -3061,6 +3066,9 @@ export function writeSdfFile(doc: Doc, o: CtabOptions = {}): WrittenChem {
   return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...numberedLeftNote(left.numberedLeft), ...textLeftNote(left.textLeft)] };
 }
 
+/** Hidden text left out of a Marvin or Ketcher file, which can't hide text. */
+const hiddenTextNote = (n: number) => (n ? [`${n} hidden text box${n === 1 ? ' was' : 'es were'} left out (this file type can't hide text)`] : []);
+
 /** Text marked as chemistry that couldn't be read as a structure, left out of an SD file, which holds structures only. */
 const textLeftNote = (t: string[] | undefined) => (t?.length ? [`text set to Chemical that can't be read as a structure was left out: ${t.map((x) => `"${x.length > 40 ? x.slice(0, 40) + '…' : x}"`).join(', ')}`] : []);
 
@@ -3249,7 +3257,7 @@ export function writeMrvFile(doc: Doc): WrittenChem {
     out.push(`  <MTextBox id="o${oid++}" fontScale="10.0" halign="CENTER" valign="TOP" autoSize="true"><Field name="text"><![CDATA[${t.text.replace(/]]>/g, ']]]]><![CDATA[>')}]]></Field><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y - h / 2)}"/><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y - h / 2)}"/></MTextBox>`);
   }
   out.push('</MDocument>', '</cml>');
-  const notes = [...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft),
+  const notes = [...hiddenTextNote(got.hiddenText), ...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft),
     ...(plainKinds ? [`${plainKinds} retrosynthetic, equilibrium or resonance arrow${plainKinds === 1 ? ' is' : 's are'} saved as ${plainKinds === 1 ? 'a plain arrow' : 'plain arrows'}: a Marvin document keeps the kind only for the reaction's own arrow`] : [])];
   return { text: out.join('\n') + '\n', unknown: got.unknown, ...(notes.length ? { notes } : {}) };
 }
@@ -3345,7 +3353,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
     const x1 = +fx(t.x - w / 2), y1 = +fx(t.y + h / 2), x2 = +fx(t.x + w / 2), y2 = +fx(t.y - h / 2);
     nodes.push({ type: 'text', data: { content, position: { x: x1, y: y1, z: 0 }, pos: [{ x: x1, y: y1, z: 0 }, { x: x1, y: y2, z: 0 }, { x: x2, y: y2, z: 0 }, { x: x2, y: y1, z: 0 }] } });
   }
-  const notes = [...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft)];
+  const notes = [...hiddenTextNote(got.hiddenText), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft)];
   if (rLabels) notes.push(`${rLabels === 1 ? 'A numbered R group (R1) with a charge, isotope, radical, map number or stereo group was' : `${rLabels} numbered R groups (R1) with a charge, isotope, radical, map number or stereo group were`} saved as ${rLabels === 1 ? 'a label' : 'labels'}, since a Ketcher R group has no place for these: Ketcher shows ${rLabels === 1 ? 'it' : 'them'} as ${rLabels === 1 ? 'an abbreviation' : 'abbreviations'}.`);
   return { text: JSON.stringify({ root: { nodes }, ...out }, null, 2) + '\n', unknown: got.unknown, ...(notes.length ? { notes } : {}) };
 }

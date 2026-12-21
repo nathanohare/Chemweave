@@ -69,7 +69,7 @@ export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = 
 }
 
 /** Whether an arrow is not drawn: hidden in the Selection Pane, or part of a hidden figure. */
-const arrowHidden = (doc: Doc, r: Arrow): boolean => isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id);
+export const arrowHidden = (doc: Doc, r: Arrow): boolean => isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id);
 
 const drawnMemo = new WeakMap<Item[], Item[]>();
 /**

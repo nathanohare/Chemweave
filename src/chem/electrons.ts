@@ -232,8 +232,10 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
 /**
  * A label with its metal written last (Cl2Pd, Br2Ni, (Ph3P)2Pd, MePd), read as metalLabelParts reads
  * it metal first, or null. Only where what comes before splits into whole ligands either way round:
- * halogens, H, abbreviations and groups in brackets. Ph3PAu and MeOPd, written from the far end of
- * the ligand in, would come apart (P and Ph, Me and O), so they aren't read.
+ * halogens and H, or one abbreviation, and groups in brackets. Ph3PAu and MeOPd, written from the far
+ * end of the ligand in, would come apart (P and Ph, Me and O), and an abbreviation beside a halogen or
+ * another abbreviation can be one ligand (PhINi iodobenzene's I, ClPhPd a chlorophenyl), so they
+ * aren't read.
  */
 function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
   const text = metalFormula(label.trim());
@@ -243,7 +245,9 @@ function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
   const parts = metalLabelParts(last[2] + last[1]);
   const bracketed = new Set([...last[1].matchAll(/\(([^()]+)\)/g)].map((m) => m[1]));
   const whole = (name: string) => WHOLE_LIGANDS.has(name) || bracketed.has(name) || !!NICKNAMES[name];
-  return parts && isMetal(parts.z) && parts.ligands.length && parts.ligands.every(whole) ? parts : null;
+  if (!parts || !isMetal(parts.z) || !parts.ligands.length || !parts.ligands.every(whole)) return null;
+  const open = new Set(metalLabelParts(last[2] + last[1].replace(/\([^()]+\)\d*/g, ''))?.ligands);
+  return open.size > 1 && [...open].some((name) => !WHOLE_LIGANDS.has(name)) ? null : parts;
 }
 const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
 

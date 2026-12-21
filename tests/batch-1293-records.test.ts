@@ -35,8 +35,10 @@ describe('reaction records', () => {
   it.each([false, true])('rejects uncounted molecules, V3000 %s', (v3000) => {
     const m = v3000 ? one : v2;
     const write = v3000 ? rxnBlockV3000 : rxnBlock;
-    const valid = write({ reactants: [m], products: [m, m], agents: [] });
-    const bad = valid.replace(v3000 ? 'COUNTS 1 2' : '  1  2', v3000 ? 'COUNTS 1 1' : '  1  1');
+    // (V2000 has no reactant and product blocks, so only a stated agent count tells an extra product from an agent)
+    const valid = write({ reactants: [m], products: [m, m], agents: [] }).replace('\n  1  2\n', '\n  1  2  0\n');
+    const bad = valid.replace(v3000 ? 'COUNTS 1 2' : '\n  1  2  0\n', v3000 ? 'COUNTS 1 1' : '\n  1  1  0\n');
+    expect(bad).not.toBe(valid);
     expect(readRxnFile(valid)?.mols).toHaveLength(3);
     expect(parseRxn(bad)).toBeNull();
     expect(readRxnFile(bad)).toBeNull();
@@ -48,6 +50,25 @@ describe('reaction records', () => {
     for (const file of [text + text, text + '$RFMT\n' + text]) {
       expect(readRxnFile(file)?.mols.map((x) => x.role)).toEqual(['reactant', 'product']);
       expect(parseRxn(file)?.products).toHaveLength(1);
+    }
+  });
+
+  it.each([false, true])('opens molecules past the counts as agents where no agent count is given, V3000 %s', (v3000) => {
+    const m = v3000 ? one : v2;
+    const full = (v3000 ? rxnBlockV3000 : rxnBlock)({ reactants: [m], products: [m], agents: [m] });
+    const file = full.replace(v3000 ? 'COUNTS 1 1 1' : '\n  1  1  1\n', v3000 ? 'COUNTS 1 1' : '\n  1  1\n');
+    expect(file).not.toBe(full);
+    expect(readRxnFile(file)?.mols.map((x) => x.role)).toEqual(['reactant', 'product', 'agent']);
+    const parts = parseRxn(file);
+    expect([parts?.reactants.length, parts?.products.length, parts?.agents.length]).toEqual([1, 1, 1]);
+  });
+
+  it.each(['$RXN of the day', '$MFMT', '$RFMT 2'])('opens a reaction named %s', (name) => {
+    for (const v3000 of [false, true]) {
+      const m = v3000 ? one : v2;
+      const file = (v3000 ? rxnBlockV3000 : rxnBlock)({ reactants: [m], products: [m], agents: [] }, name);
+      expect(readRxnFile(file)?.mols, `V3000 ${v3000}`).toHaveLength(2);
+      expect(parseRxn(file)?.products, `V3000 ${v3000}`).toHaveLength(1);
     }
   });
 
@@ -82,6 +103,12 @@ describe('queries before abbreviation contraction', () => {
     const text = v2.replace(/\nM  END\n$/, '\nM  SUB  1   1   2\nM  UNS  1   1   1\nM  RBC  1   1  -1\nM  END\n');
     expect(countQueries(readMolfile(text)!, {})).toEqual({ queryProps: 1 });
     expect(countQueries(readMolfile(v2)!, {})).toEqual({});
+  });
+
+  it.each([[42, 'hhh'], [45, 'bbb'], [51, 'HHH']])('counts the V2000 atom query field at column %s (%s)', (at) => {
+    // BIOVIA CTfile Formats 2020, V2000 atom block
+    const atom = v2.split('\n')[4], asked = atom.slice(0, at) + '  1' + atom.slice(at + 3);
+    expect(countQueries(readMolfile(v2.replace(atom, asked))!, {})).toEqual({ queryProps: 1 });
   });
 });
 

@@ -370,6 +370,7 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
   const counts = v30Words(lines[at + 4] ?? '');
   if (!counts?.startsWith('COUNTS ')) return null;
   const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
+  // (no agent count: any agents are kept, as readRxnFile has it)
   if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
   const ours = lines[at + 2]?.trim() === 'Chemweave';
@@ -403,18 +404,18 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
     }
   }
   // (every species the counts line names: a file cut short is not read as a smaller reaction)
-  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || parts.agents.length !== (n[2] || 0)) return null;
+  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || (n[2] !== undefined && parts.agents.length !== n[2])) return null;
   return parts;
 }
 
 /** Whether a line starts another reaction of a file that holds several, one after another or as an RD file's records: only the first is read. */
 export const nextRecord = (line: string): boolean => /^\s*\$(?:RXN|RFMT|MFMT)\b/.test(line);
 
-/** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional. */
-export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number } | null {
+/** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional: null when it is left blank. */
+export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number | null } | null {
   const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
-  const na = parseInt(counts.slice(6, 9), 10) || 0;
-  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || na < 0) return null;
+  const na = counts.slice(6, 9).trim() ? parseInt(counts.slice(6, 9), 10) || 0 : null;
+  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || (na ?? 0) < 0) return null;
   return { nr, np, na };
 }
 
@@ -440,7 +441,7 @@ export function parseRxn(text: string): ReactionParts<string> | null {
     i++;
   }
   // (every species the counts line names, agents too: a file cut short is not read as a smaller reaction)
-  // (nor one with more than it names, as the V3000 reader has it)
-  if (mols.length !== nr + np + na) return null;
-  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np, nr + np + na) };
+  // (nor one with more than it names, as the V3000 reader has it; with no agent count, any more are agents)
+  if (na === null ? mols.length < nr + np : mols.length !== nr + np + na) return null;
+  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np) };
 }

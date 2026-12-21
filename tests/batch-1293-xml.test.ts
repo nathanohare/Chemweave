@@ -30,6 +30,20 @@ it('writes the stored group for each occurrence of the same abbreviation', () =>
   expect(groups.map((g) => g.querySelector('n[Element]')?.getAttribute('Element'))).toEqual(['8', '7']);
 });
 
+it('writes an NH label kept with its own group as a nitrogen, and one kept with another group as that group', () => {
+  const d = new Doc();
+  d.bulk(() => {
+    for (const [y, group] of [[0, 'N'], [60, 'O']] as const) {
+      const a = d.addAtom(0, y).id, b = d.addAtom(20, y, 7, { label: 'NH', group }).id, c = d.addAtom(40, y).id;
+      d.addBond(a, b); d.addBond(b, c);
+    }
+  });
+  // IUPAC periodic table, nitrogen 7 and oxygen 8.
+  const file = xml(writeCdxml(d));
+  expect(file.querySelectorAll('page > fragment > n[Element="7"]')).toHaveLength(1);
+  expect([...file.querySelectorAll('n > fragment n[Element]')].map((n) => n.getAttribute('Element'))).toContain('8');
+});
+
 it('renumbers each reference list in a copied abbreviation', () => {
   const inner = '<fragment id="500" ConnectionOrder="501 502"><n id="501" p="0 0" BondOrdering="503"/>'
     + '<n id="502" p="20 0" NodeType="ExternalConnectionPoint"/>'
