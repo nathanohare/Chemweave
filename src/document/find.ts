@@ -7,7 +7,7 @@ import * as rt from '../richtext';
 import { OBJECT_CHAR } from './document';
 import { parseRev, revText, trackedReplace, type Revisable } from './revisions';
 import { fitParas, paraCount } from '../text/paragraphs';
-import { scriptsRegExp } from '../text/plain-scripts';
+import { letterPlace, scriptsRegExp } from '../text/plain-scripts';
 
 export interface FindOptions {
   /** Capitals and small letters must match. */
@@ -41,6 +41,14 @@ export function plainQuery(q: string): string {
   });
 }
 
+/** The character before `i`, whole (an astral letter is two code units). */
+const charBefore = (text: string, i: number): string | undefined => {
+  if (i <= 0) return undefined;
+  const pair = i > 1 ? text.codePointAt(i - 2)! : 0;
+  return pair > 0xffff ? String.fromCodePoint(pair) : text[i - 1];
+};
+const charAt = (text: string, i: number): string | undefined => (i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : undefined);
+
 const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
 
 /** Every place the words are found, in order (never across a paragraph's end, a figure or a field). */
@@ -57,12 +65,14 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
     // the 'u' flag a search from inside one starts at the same character, the same match for ever)
     re.lastIndex = a + ((hay.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
     if (m[0].includes('\n') || m[0].includes(OBJECT_CHAR)) continue;
-    if (opts.wholeWord && (wordChar(text[a - 1]) || wordChar(text[b]))) continue;
+    if (opts.wholeWord && (wordChar(charBefore(text, a)) || wordChar(charAt(text, b)))) continue;
     if (!opts.overlapping && out.length && a < out[out.length - 1][1]) continue;
     out.push([a, b]);
   }
   return out;
 }
+
+type Place = 'base' | 'sub' | 'sup';
 
 /**
  * The places whose characters sit where the search's own subscript and superscript characters
@@ -70,48 +80,51 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
  * formula style (superoxide, as it is usually written); this drops those. A search with no
  * subscript or superscript character is left alone: CH2Cl2 is found however its 2s look.
  */
-const paraRest = (full: string, from: number): string => {
-  const end = full.indexOf('\n', from);
-  return full.slice(from, end < 0 ? full.length : end);
-};
-
 export function matchingScripts(runs: readonly TextRun[], query: string, hits: [number, number][]): [number, number][] {
   const qs = [...query];
-  const want = qs.map((c) => (SUPS.includes(c) || c === '⁺' || c === '⁻' ? 'sup' : SUBS.includes(c) || c === '₊' || c === '₋' ? 'sub' : null));
+  const want = qs.map((c): Place | null => (SUPS.includes(c) || c === '⁺' || c === '⁻' ? 'sup' : SUBS.includes(c) || c === '₊' || c === '₋' ? 'sub' : letterPlace(c)));
   if (!want.some(Boolean) || !hits.length) return hits;
   const full = runs.map((r) => r.text).join('');
   const starts: number[] = [];
   let at = 0;
   for (const r of runs) { starts.push(at); at += r.text.length; }
-  const shown = new Map<number, ('base' | 'sub' | 'sup')[]>();
-  // where each character of run k is shown: its own sub or sup, else formula style's place, else on the line
-  const placesOf = (k: number): ('base' | 'sub' | 'sup')[] => {
-    let p = shown.get(k);
-    if (p) return p;
-    const r = runs[k], o = starts[k];
-    if (r.sub || r.sup) p = new Array(r.text.length).fill(r.sub ? 'sub' : 'sup');
-    else if (!r.formula) p = new Array(r.text.length).fill('base');
-    else {
-      const parts = r.text.includes('\n') ? rt.formulaRunParts(runs, k)
-        : rt.formulaParts(r.text, full.slice(full.lastIndexOf('\n', o - 1) + 1, o), paraRest(full, o + r.text.length));
-      p = parts.flatMap((x) => new Array(x.text.length).fill(x.pos));
+  // formula style reads a whole paragraph: worked out once for each, however many runs it has
+  let para: { from: number; to: number; places: Place[] } | null = null;
+  const formulaPlace = (i: number): Place => {
+    if (!para || i < para.from || i >= para.to) {
+      const from = full.lastIndexOf('\n', i - 1) + 1, end = full.indexOf('\n', i);
+      const to = end < 0 ? full.length : end;
+      const places: Place[] = [];
+      for (const p of rt.formulaParts(full.slice(from, to))) for (let k = 0; k < p.text.length; k++) places.push(p.pos);
+      para = { from, to, places };
     }
-    shown.set(k, p!);
-    return p!;
+    return para.places[i - para.from];
   };
   const runAt = (i: number): number => {
     let lo = 0, hi = starts.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= i) lo = mid; else hi = mid - 1; }
     return lo;
   };
+  // where a character is shown: its own sub or sup, else formula style's place, else on the line
+  const placeOf = (i: number): Place => {
+    const r = runs[runAt(i)];
+    return r.sub ? 'sub' : r.sup ? 'sup' : r.formula ? formulaPlace(i) : 'base';
+  };
   return hits.filter(([a]) => {
-    let t = a;
+    let t = a, digitOnLine = false;
     for (let j = 0; j < qs.length; t += qs[j].length, j++) {
       const w = want[j];
+      if (!w) { digitOnLine = false; continue; }
+      const c = full[t] ?? '', letter = /[a-z]/i.test(c), sign = /[+\-−\u2011–⁺⁻₊₋]/.test(c);
       // (a subscript or superscript character in the text is already the right one: findAll saw to that)
-      if (!w || !/[0-9+\-−]/.test(full[t] ?? '')) continue;
-      const k = runAt(t), place = placesOf(k)[t - starts[k]];
-      if (place && place !== 'base' && place !== w) return false;
+      const place = letter || /[0-9+\-−\u2011–]/.test(c) ? placeOf(t) : w;
+      if (place !== 'base' && place !== w) return false;
+      // (plain digits and signs are found, as O2- typed on a keyboard is; a plain letter would be found in
+      // every word, and an en dash on the line is a range)
+      if (place === 'base' && (letter || c === '–')) return false;
+      // a raised sign after a digit left on the line: the digit is a count, not the charge's (O2⁻ isn't O²⁻)
+      if (sign && place === 'sup' && digitOnLine) return false;
+      digitOnLine = w === 'sup' && !sign && !letter && place === 'base';
     }
     return true;
   });
