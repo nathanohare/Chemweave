@@ -69,14 +69,27 @@ describe('Dark Gray muted text', () => {
     expect(ribbon['--panel']).toBe(root['--rb-surface']);
   });
   it('the ribbon keeps each mode\'s own accent and hues (the maintainer\'s pick, 2026-12-21), and icons stay legible by their ink', () => {
-    // no rule on the ribbon's gray deepens the accent or the Color by Type hues (they were mixed 70% with black from 2026-12-01)
-    expect(css).not.toContain(':root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --accent');
-    expect(css).not.toMatch(/:root\[data-gray\][^{]*rb-panel[^{]*\{[^}]*--(accent|ic-acc|hue-[a-z]+):[^};]*#000\)/);
-    // the icons' ink (app.css --ic-ink, 80% of the light text #1d2330 over the panel) carries each drawing's shape:
-    // 3:1 or more (WCAG 2.1 1.4.11) on the ribbon and on its hover fill
+    // no Dark Gray rule on the ribbon's panel redefines the accent or the Color by Type hues (they were mixed 70% with
+    // black from 2026-12-01): whatever the value, black, a hex or a mix, it would deepen them again
+    const onRibbon = [...css.matchAll(/(:root\[data-gray\][^{}]*\.rb-panel[^{}]*)\{([^}]*)\}/g)];
+    expect(onRibbon.length).toBeGreaterThan(0);
+    // (rules for the panel itself, or a button or icon on it; grayed commands keep their own slate)
+    for (const [, sel, body] of onRibbon.filter(([, sel]) => !/cant-run|disabled|rb-idle/.test(sel))) expect(body, sel).not.toMatch(/--(accent|ic-acc|hue-[a-z]+)\s*:/);
+    // known gap, accepted: the accent parts themselves are about 2.4 to 2.8:1 on the ribbon gray for the teal, orange and
+    // green modes. The icons' ink carries each drawing's shape instead: app.css --ic-ink is resolved on :root,
+    // 80% of the light text #1d2330 over the root panel (#ffffff), and is 3:1 or more (WCAG 2.1 1.4.11) on the ribbon and its hover fill
     expect(css).toContain('--ic-ink: color-mix(in srgb, var(--text) 80%, var(--panel));');
-    const mix80 = (a: string, b: string) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * 0.8 + parseInt(b.slice(i, i + 2), 16) * 0.2).toString(16).padStart(2, '0')).join('');
-    for (const bg of [ribbon['--panel'], ribbon['--accent-soft']]) expect(ratio(mix80('#1d2330', bg), bg), bg).toBeGreaterThanOrEqual(3);
+    expect(rule(':root')['--panel']).toBe('#ffffff');
+    const ink = '#' + [1, 3, 5].map((i) => Math.round(parseInt('#1d2330'.slice(i, i + 2), 16) * 0.8 + 255 * 0.2).toString(16).padStart(2, '0')).join('');
+    for (const bg of [ribbon['--panel'], ribbon['--accent-soft']]) expect(ratio(ink, bg), bg).toBeGreaterThanOrEqual(3);
+  });
+  it('a pressed ribbon button\'s drawing and the focus ring take the text color on Dark Gray, 3:1 or more on the pressed fill', () => {
+    expect(rule(":root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel button[aria-pressed='true'] .ci-ic")['--ic-ink']).toBe('var(--text)');
+    expect(rule(':root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button, select, input):focus-visible')['outline-color']).toBe('var(--text)');
+    // the ribbon's text is the light theme's #1d2330 (:root --text)
+    expect(rule(':root')['--text']).toBe('#1d2330');
+    expect(ratio('#1d2330', ribbon['--accent-soft'])).toBeGreaterThanOrEqual(3);
+    expect(ratio('#1d2330', ribbon['--panel'])).toBeGreaterThanOrEqual(3);
   });
   it('a pressed ribbon button\'s words take the text color in the dark themes', () => {
     expect(css).toContain(":root[data-gray] .ribbon button[aria-pressed='true'], :root[data-theme='dark'] .ribbon button[aria-pressed='true'] { color: var(--text); }");
