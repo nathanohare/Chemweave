@@ -8,7 +8,7 @@ import type { Justify } from '../model';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
-  A4, COL_GAP, LETTER, FLOAT_GAP, defaultStyles, floatOf, modifyStyle, setParaStyle, styleOf,
+  A4, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, PAGE_NO_ROOM, defaultStyles, pageFits, floatOf, modifyStyle, setParaStyle, styleOf,
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type HfZones, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
@@ -19,6 +19,7 @@ export interface DocPanelHost {
   file(): DocFile | null;
   run(cmd: string): boolean;
   focus(): void;
+  flash?(message: string, ms?: number): void;
   /** Make a change while a header or footer may be typed in: it is finished first (so it doesn't put back what was there when typing began), then typing goes on there. */
   hfChange?(change: () => void): void;
   editFigure(id: number): void;
@@ -33,9 +34,6 @@ export interface DocPanelHost {
   setFill(id: number, fill: string | undefined): void;
 }
 
-
-/** The least width and height of a page, in points (0.1 in, Word's least paper size). */
-const MIN_PAPER = 7.2;
 const PLACES: [NumberPlace, string][] = [
   ['none', 'None'], ['footer-center', 'Bottom, center'], ['footer-right', 'Bottom, right'], ['footer-left', 'Bottom, left'],
   ['header-right', 'Top, right'], ['header-center', 'Top, center'], ['header-left', 'Top, left'],
@@ -411,7 +409,15 @@ export class DocPanel {
     this.secNote(s);
     this.row(s, 'Apply to', this.select('pg-apply', [['section', 'This section'], ['all', 'Whole document']], () => {}), 'With section breaks, each section has its own paper, margins and columns');
     const all = () => (this.fields.get('pg-apply') as HTMLSelectElement | undefined)?.value === 'all';
-    const page = (patch: Partial<PageSetup>) => this.changeSec('Page Setup', (x) => ({ page: { ...x.page, ...patch } }), all());
+    const page = (patch: Partial<PageSetup>) => {
+      const f = this.host.file();
+      if (!f) return;
+      const secs = sectionsOf(f.t);
+      if ((all() ? secs : [this.section(f.t, secs)]).some((x) => !pageFits(x.page, { ...x.page, ...patch }))) refuse(PAGE_NO_ROOM);
+      else this.changeSec('Page Setup', (x) => ({ page: { ...x.page, ...patch } }), all());
+    };
+    // (the boxes go back to what the page has)
+    const refuse = (why: string) => { this.host.flash?.(why, 6000); this.update(); };
     this.row(s, 'Paper', this.select('pg-size', [['letter', 'Letter (8.5 × 11 in)'], ['a4', 'A4 (21 × 29.7 cm)'], ['custom', 'Other size']], (v) => {
       const f = this.host.file();
       if (!f) return;
@@ -429,8 +435,13 @@ export class DocPanel {
       if ((v === 'landscape') !== (w > h)) page({ w: h, h: w });
     }));
     const len = (key: keyof PageSetup, label: string, title?: string) =>
-      // (a page at least 0.1 in wide and high, Word's own least paper size: at 0 nothing can be laid out on it)
-      this.row(s, label, this.input('pg-' + key, (v) => { const n = parseLength(v, 'in'); if (n !== null && n >= (key === 'w' || key === 'h' ? MIN_PAPER : 0)) page({ [key]: n }); }), title);
+      this.row(s, label, this.input('pg-' + key, (v) => {
+        const n = parseLength(v, 'in');
+        const paper = key === 'w' || key === 'h';
+        if (n === null || n < 0) return;
+        if (paper && (n < MIN_PAPER || n > MAX_PAPER)) refuse('A page can be 0.1 in to 22 in wide and high.');
+        else page({ [key]: n });
+      }), title);
     len('w', 'Width (in)');
     len('h', 'Height (in)');
     len('top', 'Top margin (in)');

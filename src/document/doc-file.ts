@@ -3,7 +3,7 @@
 // Undo history and place.
 
 import type { Measure, TextFrame } from '../text/layout';
-import { TextEditing, type ChangeKind } from '../text/editing';
+import { TextEditing, type ChangeKind, type RichText } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
 import { cellMargins } from './table-styles';
 import { DocLayouter, boxTextTop, movedLayout, type DocLayout } from './doc-layout';
@@ -54,8 +54,14 @@ interface Box {
   /** The document with the box's text as `x` (null when the box has gone). */
   made: (x: { runs: TextRun[]; paras: ParaStyle[] }) => DocText | null;
   /** The box's text as the session started. */
-  start: unknown;
+  start: RichText;
+  /** The step of the document's Undo the last change went into, and the session's first one. */
   step?: object;
+  first?: object;
+  /** The box's text after the last change recorded. */
+  last?: RichText;
+  /** The next change goes in the step just made, whatever it is (joinBox). */
+  joining?: boolean;
   /** A header or footer: the document before it was typed into. */
   before?: DocText;
 }
@@ -269,13 +275,39 @@ export class DocFile {
     ed.refused = () => this.onRefused();
   }
 
-  /** A change typed into a text box, note, cell or header goes back into the document: the session's first as a step of Undo, the rest added to it. */
+  /**
+   * A change typed into a text box, note, cell or header goes back into the document: the session's
+   * first as a step of Undo, the rest added to it. After another step of the document (a figure
+   * resized, a chart changed) it is a step of its own again, so each is taken back by itself.
+   */
   private record(box: Box, t: DocText, label: string): void {
-    const was = this.t;
-    this.ed.update(t, box.recorded ? null : label);
-    if (box.recorded || this.t === was) return;
+    const was = this.t, before = this.ed.lastStep;
+    const joins = box.recorded && (!!box.joining || before === box.step);
+    this.ed.update(t, joins ? null : label);
+    if (this.t === was) return;
+    const last = box.last ?? box.start;
+    box.last = box.ed.t;
+    // (nothing changed after all: no step was made, and the one before is another command's)
+    if (!joins && this.ed.lastStep === before) return;
+    // the box's own Undo stops where this step starts: the one in between is the document's to take back
+    if (!joins && box.step && !box.hf) { box.ed.undoOnlyTo(last); box.start = last; }
     box.recorded = true;
     box.step = this.ed.lastStep;
+    box.first ??= box.step;
+  }
+
+  /** Change the box's text as part of the document's step just made (a figure put in the document, then its place in the box). */
+  joinBox(change: () => void): void {
+    const b = this.box;
+    if (!b) { change(); return; }
+    b.recorded = b.joining = true;
+    try { change(); } finally { b.joining = false; }
+  }
+
+  /** Another step of the document was made since the box's last change: Undo takes that one back first. */
+  get stepOverBox(): boolean {
+    const b = this.box;
+    return !!b?.step && !b.hf && (!b.recorded || this.ed.lastStep !== b.step);
   }
 
   /**
@@ -322,7 +354,7 @@ export class DocFile {
       return changeSection(this.t, section, { hf: { ...cur, bodies: { ...cur.bodies, [key]: { runs: rt.normalizeRuns(x.runs), paras: storedParas(x.paras) } } } });
     };
     this.guardBox(ed, made);
-    const box: Box = { id: -1, hf: { page, kind, key, section }, ed, recorded: plain, made, start: ed.t, before, ...(plain ? { step: this.ed.lastStep } : {}) };
+    const box: Box = { id: -1, hf: { page, kind, key, section }, ed, recorded: plain, made, start: ed.t, before, ...(plain ? { step: this.ed.lastStep, first: this.ed.lastStep } : {}) };
     ed.onChange = (k) => {
       if (k === 'text') {
         const t = made(ed.t);
@@ -360,7 +392,7 @@ export class DocFile {
    * one never typed into is left to Redo as it was opened, so Redo opens it again.
    */
   private endHf(b: Box, at: HfPlace, forUndo = false): void {
-    if (b.recorded && b.before && b.ed.t === b.start && this.ed.lastStep === b.step) {
+    if (b.recorded && b.before && b.ed.t === b.start && this.ed.lastStep === b.first) {
       // (what was typed and undone there can still be brought back by Redo, as in Word)
       const ahead = b.ed.redoneText;
       const t = ahead ? b.made(ahead as { runs: TextRun[]; paras: ParaStyle[] }) : forUndo ? this.t : null;

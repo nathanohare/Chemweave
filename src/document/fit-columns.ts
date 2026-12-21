@@ -83,13 +83,15 @@ let measurer: DocLayouter | null = null;
 const measured = new Map<string, CellWidthRange>();
 /** How many fonts had loaded when the cells were measured: more since, and they are measured afresh. */
 let fontsSeen = -1;
+/** And figures.loadTick then: a drawing measured while its picture loaded is measured again. */
+let picturesSeen = -1;
 
 /** The ranges of a document's tables with the document's own measuring (what the SI compiles use: CompileHost.cellWidths); cells measured before are taken as they were. */
 export function measuredCellWidths(t: DocText, tables: readonly TableData[]): (CellWidthRange | null)[][][] {
   measurer ??= new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
   let fonts = 0;
   try { if (typeof document !== 'undefined' && document.fonts) document.fonts.forEach((f) => { if (f.status === 'loaded') fonts++; }); } catch { /* (no font list: kept) */ }
-  if (fonts !== fontsSeen || measured.size > 20000) { fontsSeen = fonts; measured.clear(); measurer.clear(); }
+  if (fonts !== fontsSeen || figures.loadTick !== picturesSeen || measured.size > 20000) { fontsSeen = fonts; picturesSeen = figures.loadTick; measured.clear(); measurer.clear(); }
   const fields = fieldTexts(t);
   return tables.map((tb) => cellWidthRanges(measurer!, t, tb, measured, fields));
 }

@@ -684,15 +684,19 @@ export class ReferencesDialog {
     if (!this.d) return;
     const holders = this.host.holders();
     if (!holders.some((h) => h.key === this.group)) this.group = this.host.current() ?? holders[0]?.key ?? null;
-    const known = new Set(holders.flatMap((h) => h.refs().map((r) => rowKey(h.key, r.id))));
-    for (const k of [...this.selected]) if (!known.has(k)) this.selected.delete(k);
+    const q = this.search.value.trim().toLowerCase();
+    const listed = (g: RefHolder, r: Reference): boolean => (!q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q)) && (g.shows?.(r) ?? true);
+    // (a row the search or a collection or tag filter hides is let go: Delete, Copy To and Open PDF act only on rows that can be seen)
+    if (this.selected.size) {
+      const shown = new Set(holders.flatMap((h) => h.refs().filter((r) => listed(h, r)).map((r) => rowKey(h.key, r.id))));
+      for (const k of [...this.selected]) if (!shown.has(k)) this.selected.delete(k);
+    }
     this.chrome(holders);
     const cur = this.host.current();
-    const q = this.search.value.trim().toLowerCase();
     const rows: HTMLTableRowElement[] = [];
     for (const g of holders) {
       const all = g.refs();
-      const refs = all.filter((r) => (!q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q)) && (g.shows?.(r) ?? true));
+      const refs = all.filter((r) => listed(g, r));
       const fold = this.folded.has(g.key) && !q;
       const hidden = all.length - all.filter((r) => g.shows?.(r) ?? true).length;
       const head = el('tr', { className: 'refs-group' + (g.key === this.group ? ' current' : '') },

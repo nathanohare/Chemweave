@@ -842,6 +842,17 @@ export class TextEditing {
     return true;
   }
 
+  /**
+   * Undo here goes back to `t` (the text before the last change) and no further: what was done
+   * before it is taken back another way (a document's box, whose document has a step in between).
+   */
+  undoOnlyTo(t: RichText): void {
+    const last = this.undoStack[this.undoStack.length - 1];
+    const n = rt.plainText(t.runs).length;
+    const at = Math.max(0, Math.min(n, this.focus - (this.text.length - n)));
+    this.undoStack = [last?.t === t ? last : { t, anchor: at, focus: at, upstream: false }];
+  }
+
   /** The furthest text Redo would bring back (before any of it is redone), if any. */
   get redoneText(): RichText | undefined { return this.redoStack[0]?.t; }
 

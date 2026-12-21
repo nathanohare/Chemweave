@@ -204,6 +204,74 @@ export function newReferences(existing: Reference[], found: Reference[]): Refere
   return out;
 }
 
+/** Whether two references kept under one id with no DOI are one paper whose title was corrected: the same first author and year, and nothing else that says otherwise. */
+function titleCorrected(a: Reference, b: Reference): boolean {
+  if (doiKey(a) || doiKey(b) || a.type !== b.type || !a.year.trim() || a.year.trim() !== b.year.trim()) return false;
+  const who = (r: Reference) => surname(r.authors[0] ?? '').toLowerCase();
+  if (!who(a) || who(a) !== who(b)) return false;
+  const same = (k: 'journal' | 'volume' | 'pages') => { const x = a[k].trim().toLowerCase(), y = b[k].trim().toLowerCase(); return !x || !y || x === y; };
+  return same('journal') && same('volume') && same('pages');
+}
+
+/**
+ * Two lists of references as one: `base`, then those only `other` has (with a new id when theirs is
+ * taken). Matched by their details, never by id alone, as two documents can use one id for different
+ * papers: findDuplicate, or the same id with the same title. `versions`: the lists are two versions
+ * of one document, so one id with a corrected title is the same paper too. Gives `other`'s ids
+ * mapped to the result's.
+ */
+export function joinReferences(base: Reference[], other: Reference[], versions = false): { refs: Reference[]; map: Map<string, string> } {
+  const refs = [...base];
+  const map = new Map<string, string>();
+  const byId = new Map(base.map((r) => [r.id, r]));
+  for (const r of other) {
+    const kept = byId.get(r.id);
+    const same = findDuplicate(refs, r) ?? (kept && (kept.title === r.title || (versions && titleCorrected(kept, r))) ? kept : null);
+    if (same) { map.set(r.id, same.id); continue; }
+    const ref = byId.has(r.id) ? { ...r, id: newRefId(byId.keys()) } : r;
+    refs.push(ref);
+    byId.set(ref.id, ref);
+    map.set(r.id, ref.id);
+  }
+  return { refs, map };
+}
+
+/** Citations and bibliographies (`objects`) naming their references by the ids `map` gives. */
+export function withRefIds<O extends Citing['objects']>(objects: O, map: Map<string, string>): O {
+  if (![...map].some(([a, b]) => a !== b)) return objects;
+  const id = (x: string) => map.get(x) ?? x;
+  const ids = (s: string) => s.split(' ').map(id).join(' ');
+  const out = { ...objects } as Citing['objects'];
+  for (const [k, o] of Object.entries(objects)) {
+    if (!o.refs && !o.live) continue;
+    out[Number(k)] = {
+      ...o,
+      ...(o.refs ? { refs: o.refs.map(id) } : {}),
+      ...(o.live ? { live: { ...o.live, ...(o.live.for !== undefined ? { for: ids(o.live.for) } : {}), ...(o.live.all !== undefined ? { all: ids(o.live.all) } : {}) } } : {}),
+    };
+  }
+  return out as O;
+}
+
+/**
+ * What was copied in another document, its citations naming the references as this one (whose list
+ * is `here`) has them: the same paper by its details, not whatever paper has the same id here. One
+ * this document lacks keeps its id, or gets a new one when that is taken, and so does one cited
+ * there but no longer in that document's list.
+ */
+export function refsAsHere<C extends { objects: Citing['objects']; references?: Reference[] }>(own: C, here: Reference[] | undefined): C {
+  const list = here ?? [];
+  const { map, refs } = joinReferences(list, own.references ?? []);
+  const taken = new Set([...refs.map((r) => r.id), ...map.keys()]);
+  for (const o of Object.values(own.objects)) for (const id of o.refs ?? []) {
+    if (map.has(id) || !list.some((r) => r.id === id)) continue;
+    const free = newRefId(taken);
+    taken.add(free);
+    map.set(id, free);
+  }
+  return { ...own, objects: withRefIds(own.objects, map), ...(own.references ? { references: own.references.map((r) => ({ ...r, id: map.get(r.id) ?? r.id })) } : {}) };
+}
+
 // ---------------------------------------------------------------- Crossref
 
 type Json = Record<string, unknown>;

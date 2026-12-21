@@ -17,7 +17,7 @@ import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import { innerObjects, nextObjectId, type DocObject, type DocText } from './document';
 import { countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
-import { findDuplicate, forgetShownText, newRefId, normaliseDoi, type Reference } from './references';
+import { forgetShownText, joinReferences, normaliseDoi, type Reference } from './references';
 
 export type CompareLevel = 'word' | 'char';
 
@@ -221,23 +221,6 @@ function tidy(ops: Op[]): Op[] {
 const acceptedText = (t: DocText): DocText => (countChanges(t) ? decideEverywhere(t, true) : t);
 
 /**
- * The result's references: the base document's, then those only the other one has (with a new
- * id if theirs is taken). Gives the other document's reference ids mapped to the result's.
- */
-function joinReferences(base: Reference[], other: Reference[]): { refs: Reference[]; map: Map<string, string> } {
-  const refs = [...base];
-  const map = new Map<string, string>();
-  for (const r of other) {
-    const same = findDuplicate(refs, r) ?? refs.find((x) => x.id === r.id && x.title === r.title);
-    if (same) { map.set(r.id, same.id); continue; }
-    const id = refs.some((x) => x.id === r.id) ? newRefId(refs.map((x) => x.id)) : r.id;
-    refs.push({ ...r, id });
-    map.set(r.id, id);
-  }
-  return { refs, map };
-}
-
-/**
  * The runs `base` with the tracked insertions and deletions of `other` put on the characters that
  * have none in `base` (the two hold the same characters: they matched but for their tracked changes).
  * The same array when nothing is taken, or when they don't line up.
@@ -366,6 +349,13 @@ class Builder {
   }
 }
 
+/** A document with the details the result has for its references, so a citation of one that was corrected still matches its own. */
+function refsJoined(t: DocText, refs: Reference[], map: Map<string, string>): DocText {
+  if (!t.references?.length) return t;
+  const byId = new Map(refs.map((r) => [r.id, r]));
+  return { ...t, references: t.references.map((r) => ({ ...(byId.get(map.get(r.id) ?? r.id) ?? r), id: r.id })) };
+}
+
 /**
  * Review > Compare: the revised document, with what changed since the original marked as
  * tracked changes by `author`. Both are compared as they read with their own tracked changes
@@ -374,13 +364,13 @@ class Builder {
 export function compareDocuments(original: DocText, revised: DocText, opts: CompareOptions): { doc: DocText; changes: number } {
   const level = opts.level ?? 'word';
   const B = acceptedText(revised);
-  const { refs, map } = joinReferences(B.references ?? [], original.references ?? []);
+  const { refs, map } = joinReferences(B.references ?? [], original.references ?? [], true);
   // (the original's citations and bibliographies brought over no longer show a reference manager's
   // kept text of a reference the revised copy changed: the result has the revised copy's details)
   // (compared as they are, so a bibliography both show alike still matches)
   const A0 = acceptedText(original), A = forgetShownText(A0, refs);
   const ca = cellsOf(A0, 0), cb = cellsOf(B, 1);
-  const ta = tokensOf(ca, objectKeys(A0), level), tb = tokensOf(cb, objectKeys(B), level);
+  const ta = tokensOf(ca, objectKeys(refsJoined(A0, refs, map)), level), tb = tokensOf(cb, objectKeys(B), level);
   const ops = tidy(tokenDiff(ta, tb));
   const out = new Builder(B, A, map, 1);
   const who = { author: opts.author, date: opts.date ?? revisionDate() };
@@ -425,13 +415,13 @@ const gapText = (g: Cell[], keys: [Map<number, string>, Map<number, string>]) =>
  */
 export function combineDocuments(original: DocText, revised0: DocText, opts: CompareOptions): { doc: DocText; changes: number } {
   const level = opts.level ?? 'word';
-  const { refs, map } = joinReferences(original.references ?? [], revised0.references ?? []);
+  const { refs, map } = joinReferences(original.references ?? [], revised0.references ?? [], true);
   // (as in Compare: the revised copy's citations brought over don't show a reference manager's kept
   // text of a reference the original has other details for)
   const revised = forgetShownText(revised0, refs);
   const ca = cellsOf(original, 0), cb = cellsOf(revised0, 1);
   const so = slotsOf(ca), sr = slotsOf(cb);
-  const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original), objectKeys(revised0)];
+  const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original), objectKeys(refsJoined(revised0, refs, map))];
   const ta = tokensOf(so.base, keys[0], level), tb = tokensOf(sr.base, keys[1], level);
   const ops = tidy(tokenDiff(ta, tb));
   const out = new Builder(original, revised, map, 0);

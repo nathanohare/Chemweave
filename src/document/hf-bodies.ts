@@ -28,7 +28,36 @@ export function hfKeyFor(hf: HeaderFooter, kind: 'header' | 'footer', starts: bo
  * that is only without its number (Number the First Page off), as such a page shows it here.
  */
 export function withoutPageFields(body: HfBody, objects: Record<number, DocObject | undefined>): HfBody {
-  return { ...body, runs: body.runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); }) };
+  return { ...body, runs: noPageRuns(body.runs, objects) };
+}
+
+const noPageRuns = (runs: TextRun[], objects: Record<number, DocObject | undefined>): TextRun[] =>
+  runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); });
+
+/**
+ * The document with the page number fields taken out of the tables of a header or footer `body` too
+ * (and of tables in their cells), for a file writer to write that first page's from; the same
+ * document when they have none.
+ */
+export function tablesWithoutPageFields<T extends Pick<DocText, 'objects'>>(t: T, body: HfBody): T {
+  let objects: DocText['objects'] | null = null;
+  const seen = new Set<number>();
+  const todo = body.runs.flatMap((r) => (r.obj !== undefined ? [r.obj] : []));
+  for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+    const o = t.objects[id];
+    if (seen.has(id) || o?.kind !== 'table') continue;
+    seen.add(id);
+    let any = false;
+    const rows = o.table.rows.map((row) => row.map((c) => {
+      for (const r of c.runs) if (r.obj !== undefined) todo.push(r.obj);
+      const runs = noPageRuns(c.runs, t.objects);
+      if (runs.length === c.runs.length) return c;
+      any = true;
+      return { ...c, runs };
+    }));
+    if (any) { objects ??= { ...t.objects }; objects[id] = { ...o, table: { ...o.table, rows } }; }
+  }
+  return objects ? { ...t, objects } : t;
 }
 
 /** Header or footer, whichever page it is for. */
