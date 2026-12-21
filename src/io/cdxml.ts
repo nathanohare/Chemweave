@@ -485,6 +485,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       return;
     }
     const nodeIds = new Map<string, number>();
+    const labelLeads = new Map<number, number>();
     const pendingMulti: { id: number; key: string; ids: string[]; x: number; y: number; el: Element }[] = [];
     const variables: { id: number; x: number; y: number; ring: number[] | null }[] = [];
     for (const n of kids(frag)) {
@@ -657,7 +658,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           // and cleaned, ChemDraw turns it round
           atom.cdxInner = { label: txt, type, xml: '' };
         }
-        const look = labelLookOf(runs, txt, chargelessSpan(shown, atom.charge).from);
+        // (the characters bonds meet are counted in the text as written, its charge in front too)
+        const { from: lead } = chargelessSpan(shown, atom.charge);
+        if (lead) labelLeads.set(id, lead);
+        const look = labelLookOf(runs, txt, lead);
         if (look.supDigits !== undefined) atom.supDigits = look.supDigits;
         if (look.marks) atom.labelMarks = look.marks;
         // (ChemDraw draws the text's size, whatever the node's LabelSize says)
@@ -736,7 +740,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       // while ChemDraw's words are still the ones written beside it
       const look = bondLookOf(kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === BOND_LOOK_TAG)?.getAttribute('Value'));
       // (a partial bond in one of the looks whose word takes the place of the order)
-      if (look.partial && (ord === 'dative' || (ord === '1' && disp === 'Dash'))) order = PARTIAL;
+      // (only while the word written for the look stands: made another kind of bond in ChemDraw, it is that kind)
+      if (look.partial && (look.display ? ord === '1' && disp === 'Dash' : ord === 'dative')) order = PARTIAL;
       if (look.display && look.display !== 'solid' && ord === '1' && disp === (look.display === 'wavyWedge' ? 'Wavy' : 'Dash')) display = look.display;
       // (a wedge written only for other programs, for a chair's configuration: plain here, coordinators #388)
       // (only while the file still has the word written: a wedge another program put there is its own)
@@ -766,7 +771,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (b.getAttribute('ShowBondStereo') === 'yes') extra.showStereo = true;
       // the label characters the bond meets (counted from 0; 0 is the default), with their atoms
       const ba = num(b, 'BeginAttach', 0), ea = num(b, 'EndAttach', 0);
-      const [at1, at2] = swap ? [ea, ba] : [ba, ea];
+      const at1 = (swap ? ea : ba) - (labelLeads.get(a1) ?? 0), at2 = (swap ? ba : ea) - (labelLeads.get(a2) ?? 0);
       if (at1 > 0) extra.beginAttach = at1;
       if (at2 > 0) extra.endAttach = at2;
       // a bond crossing others: the higher Z is in front
@@ -1264,7 +1269,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const k of ['headStyle', 'tailStyle', 'headType', 'line', 'headLength', 'headWidth'] as const) if (lookOk(k, look[k])) (arrow as Record<string, unknown>)[k] = look[k];
     // (what a ChemDraw curve has no attribute for: the head's notch, a bold line's width and a dashed one's spacing)
     const more = look as { headCenter?: unknown; boldWidth?: unknown; hashSpacing?: unknown };
-    if (lookOk('headLength', more.headCenter) && (more.headCenter as number) <= 1 && arrow.headType === 'solid') arrow.headCenter = more.headCenter as number;
+    if (typeof more.headCenter === 'number' && more.headCenter >= 0 && more.headCenter <= 1 && arrow.headType === 'solid') arrow.headCenter = more.headCenter;
     if (arrow.line === 'bold' && lookOk('headLength', more.boldWidth)) arrow.boldWidth = more.boldWidth as number;
     if (arrow.line === 'dashed' && lookOk('headLength', more.hashSpacing)) arrow.hashSpacing = Math.max(0.1, more.hashSpacing as number);
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
@@ -1888,11 +1893,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     if (movedVariable) (stats.notes ??= []).push(`${movedVariable === 1 ? 'A variable attachment is' : `${movedVariable} variable attachments are`} shown at the middle of ${movedVariable === 1 ? 'its atoms' : 'their atoms'}, which is where this program keeps ${movedVariable === 1 ? 'it' : 'them'}; the file has ${movedVariable === 1 ? 'it' : 'them'} somewhere else.`);
     // (an object from a CDX file of a kind not known here, wherever it is: once, with what it holds of its own kind)
-    for (const e of Array.from(root.getElementsByTagName(CDX_OBJECT))) {
-      let p = e.parentElement;
-      while (p && p.nodeName !== 'table' && !(p.nodeName === CDX_OBJECT && cdxObjectName(p))) p = p.parentElement;
-      const name = cdxObjectName(e);
-      if (name && p?.nodeName !== CDX_OBJECT) skip(p ? `${name} in a table cell` : name);
+    // (one walk over the file with what each element is in, not a climb from each of them: a crafted file nests thousands)
+    if (root.getElementsByTagName(CDX_OBJECT).length) {
+      const todo: [Element, 'object' | 'table' | null][] = [[root, null]];
+      while (todo.length) { // bounded: each element of the file is taken once
+        const [e, within] = todo.pop()!;
+        const name = e.nodeName === CDX_OBJECT ? cdxObjectName(e) : '';
+        if (name && within !== 'object') skip(within ? `${name} in a table cell` : name);
+        const now = name ? 'object' : e.nodeName === 'table' ? 'table' : within;
+        for (let c = e.lastElementChild; c; c = c.previousElementSibling) todo.push([c, now]);
+      }
     }
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
     if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} Chemweave has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
@@ -3021,7 +3031,7 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
  * Where a label's text is without its atom's own charge, written at its end or in front ("N+", "O2−",
  * "Fe+2", "Ca++", "+H3N"): the characters from `from` up to `to`. The whole text when it shows no such charge.
  */
-function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
+export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
   const n = Math.abs(charge), signs = charge > 0 ? '+' : '-−';

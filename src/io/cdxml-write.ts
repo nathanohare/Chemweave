@@ -33,7 +33,7 @@ import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, POSITION_ATTRS } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
@@ -200,6 +200,8 @@ class CdxmlWriter {
   private colortable!: Element;
   private fonttable!: Element;
   private fontIds = new Map<string, string>();
+  /** Each font's name (lower case) by its id: a file can list one name under several. */
+  private fontNames = new Map<string, string>();
   private measure: Measure;
   /** Spots for stereo labels and atom numbers (made when first needed). */
   private placerMade: StereoPlacer | null = null;
@@ -321,6 +323,7 @@ class CdxmlWriter {
     for (const f of kids(this.fonttable)) {
       const name = (f.getAttribute('name') ?? '').toLowerCase();
       if (!this.fontIds.has(name)) this.fontIds.set(name, f.getAttribute('id') ?? '');
+      this.fontNames.set(f.getAttribute('id') ?? '', name);
     }
   }
 
@@ -373,7 +376,7 @@ class CdxmlWriter {
         const v = Number(e.getAttribute(name) ?? NaN);
         // (an equilibrium arrow's two shafts stay three line widths apart)
         if (!Number.isFinite(v) || (name === 'ArrowShaftSpacing' && equilibrium)) continue;
-        e.setAttribute(name, String(Math.round(v * k)));
+        e.setAttribute(name, String(Math.min(32767, Math.round(v * k)))); // (a CDX file holds them in 16 bits)
         this.changed = true;
       }
       // our tag on a curve says which head was written beside it: still that head
@@ -442,6 +445,7 @@ class CdxmlWriter {
     this.fonttable = this.root.appendChild(this.x.createElement('fonttable'));
     this.fonttable.appendChild(this.el('font', { id: '3', charset: 'iso-8859-1', name: 'Arial' }));
     this.fontIds.set('arial', '3');
+    this.fontNames.set('3', 'arial');
     this.root.setAttribute('LabelFont', this.fontId(st.labelFont || 'Arial'));
     this.root.setAttribute('CaptionFont', this.fontId(st.captionFont || 'Arial'));
     this.page = this.root.appendChild(this.el('page', { id: '' }));
@@ -630,10 +634,11 @@ class CdxmlWriter {
     let id = this.fontIds.get(key);
     if (id) return id;
     let max = 2;
-    for (const v of this.fontIds.values()) max = Math.max(max, Number(v) || 0);
+    for (const v of this.fontNames.keys()) max = Math.max(max, Number(v) || 0);
     id = String(max + 1);
     this.fonttable.appendChild(this.el('font', { id, charset: isSymbolFont(name) ? 'Unknown' : 'iso-8859-1', name }));
     this.fontIds.set(key, id);
+    this.fontNames.set(id, key);
     return id;
   }
 
@@ -647,6 +652,8 @@ class CdxmlWriter {
 
   /** Puts `to` in the place of the element an entity was read from, and finds it as that entity's from now on. */
   private replaceSource(kind: Kind, id: number, from: Element, to: Element): void {
+    // (what a CDX file had inside it that this program doesn't know goes with it)
+    for (const c of kids(from)) if (c.nodeName === CDX_OBJECT) to.appendChild(c);
     from.parentNode?.replaceChild(to, from);
     const o = this.doc.source?.ord.get(kind + id);
     if (o !== undefined && this.all[o] === from) this.all[o] = to;
@@ -988,8 +995,7 @@ class CdxmlWriter {
       if (n.hasAttribute('LabelSize')) put(n, 'LabelSize', f2(size));
     }
     if (fonted && !a.font?.trim()) {
-      const names = new Map([...this.fontIds].map(([name, id]) => [id, name]));
-      const old = (id: string | null) => id !== null && names.get(id) === oldFont;
+      const old = (id: string | null) => id !== null && this.fontNames.get(id) === oldFont;
       for (const r of runs) if (old(r.getAttribute('font'))) put(r, 'font', this.fontId(newFont));
       if (old(n.getAttribute('LabelFont'))) put(n, 'LabelFont', this.fontId(newFont));
     }
@@ -1001,7 +1007,11 @@ class CdxmlWriter {
         put(e, k, String(bold ? f | 1 : f & ~1));
       }
     }
-    if (done && !this.turnLabel(n, t, a)) this.placeLabel(t, a);
+    if (done) {
+      if (!this.turnLabel(n, t, a)) this.placeLabel(t, a);
+      // (its group's tag names the text it goes with)
+      else if (a.group) this.atomGroup(n, a);
+    }
     return done;
   }
 
@@ -1452,7 +1462,7 @@ class CdxmlWriter {
     const italicUnder = (keepBits | (a.face ?? this.doc.style.labelFace ?? 0)) & 6;
     // the label's own font, else the drawing's (the file's font is kept while it is one of those)
     const want = a.font?.trim() || this.doc.style.labelFont || 'Arial';
-    const keptName = keepFont ? [...this.fontIds].find(([, id]) => id === keepFont)?.[0] : undefined;
+    const keptName = keepFont ? this.fontNames.get(keepFont) : undefined;
     const font = keepFont && (keptName === undefined || keptName === want.toLowerCase() || (!a.font && isSymbolFont(keptName))) ? keepFont : this.fontId(want);
     for (const r of runs) {
       const s = this.el('s', { font, size: f2(size).replace(/\.00$/, ''), color: color ?? '0', face: (faceOf(r) ?? 0) | italicUnder | (bold ? 1 : 0) });
@@ -2011,7 +2021,12 @@ class CdxmlWriter {
       // (an automatic label, such as HO, unchanged since it was read and still on this bond keeps
       // the file's own index)
       if (!label && a && oa && oa.label === label && oa.z === a.z && fileIdx.has(atom)) return fileIdx.get(atom) ?? null;
-      return i && i > 0 && label && i < [...label].length ? String(i) : null;
+      if (!label) return null;
+      // (counted in the text as the file has it, a charge in front too: +H3N)
+      const n = a && this.source('a', atom, ['n']), t = n && this.child(n, 't');
+      const lead = t ? chargelessSpan(t.textContent ?? '', a.charge).from : 0;
+      if (i && i > 0 && i < [...label].length) return String(i + lead);
+      return lead && fileIdx.get(atom) ? String(lead) : null;
     };
     let changed = false;
     // (an element left as the file had it from a wedge's wide end has B at our a2)
@@ -3773,7 +3788,8 @@ class CdxmlWriter {
     };
     for (const list of members.values()) {
       const outer = outerOf(list[0]);
-      const kept = !!outer && list.every((e) => outerOf(e) === outer) && (() => {
+      const outers = new Set(list.map(outerOf));
+      const kept = !!outer && outers.size === 1 && (() => {
         const ls = leaves(outer).filter((k) => wanted.has(k));
         return ls.length === new Set(list).size && ls.every((k) => list.includes(k));
       })();
@@ -3801,7 +3817,7 @@ class CdxmlWriter {
         if (e.nodeName === 'arrow') for (const old of this.legacyOf(e)) into.appendChild(old);
       }
       // what the old group held that isn't shown here goes with its members, once none of them is left in it
-      if (outer) { const rest = leaves(outer); if (!rest.some((k) => wanted.has(k))) for (const k of rest) g.appendChild(k); }
+      for (const old of outers) if (old) { const rest = leaves(old); if (!rest.some((k) => wanted.has(k))) for (const k of rest) g.appendChild(k); }
       this.changed = true;
     }
   }

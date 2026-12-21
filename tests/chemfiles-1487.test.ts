@@ -7,9 +7,10 @@
 
 import { describe, it, expect } from 'vitest';
 import { Doc, PARTIAL } from '../src/model';
-import { readCdxml, skippedText } from '../src/io/cdxml';
+import { BOND_LOOK_TAG, readCdxml, skippedText } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { cdxToCdxml, cdxmlToCdx } from '../src/io/cdx';
+import { cdxToCdxml, cdxmlToCdx, MAX_CDX_DEPTH, withoutCdxOnly } from '../src/io/cdx';
+import { writeDrawing } from '../src/cli/ops';
 import { applyStyle } from '../src/drawing-styles';
 import { ACS_1996 } from '../src/style';
 import { emptyTable, layoutTable } from '../src/table';
@@ -371,5 +372,103 @@ describe('from the reviews', () => {
     const none: string[] = [];
     writeCdxml(read(file(ETHANE)), { notes: none });
     expect(none).toEqual([]);
+  });
+});
+
+describe('from the outside reviews', () => {
+  const two = (n1: string, b = '') => file(`<fragment id="2">${n1}<n id="11" p="130 100"/><b id="12" B="10" E="11"${b}/></fragment>`);
+  const lab = (runs: string, attrs = '') => `<n id="10" p="100 100" ${attrs}><t p="96 104" BoundingBox="96 95 120 104">${runs}</t></n>`;
+  const run = (text: string, font = 3) => `<s font="${font}" size="10" face="96">${text}</s>`;
+  const kept = (tag: string, inner = '', data = '') => `<ChemIllustratorCdxObject id="40" CdxTag="${tag}" CdxData="${data}">${inner}</ChemIllustratorCdxObject>`;
+
+  it('the character a bond meets is counted without a charge written in front of the label, and saved with it', () => {
+    const d = read(two(lab(run('+Me3NCH2'), 'Charge="1" NodeType="Fragment"'), ' BeginAttach="4"'));
+    expect(d.atoms.get(10)!.label).toBe('Me3NCH2');
+    expect(d.bonds.get(12)!.beginAttach).toBe(3); // the N
+    d.edit('Color', () => { d.updateBond(12, { color: '#ff0000' }); d.moveAtoms(new Set([10, 11]), 3, 0); });
+    expect(xmlOf(writeCdxml(d)).querySelector('b')!.getAttribute('BeginAttach')).toBe('4');
+    // the first character after the charge
+    const first = read(two(lab(run('+Me3NCH2'), 'Charge="1" NodeType="Fragment"'), ' BeginAttach="1"'));
+    first.edit('Color', () => { first.updateBond(12, { color: '#ff0000' }); });
+    expect(xmlOf(writeCdxml(first)).querySelector('b')!.getAttribute('BeginAttach')).toBe('1');
+  });
+
+  it('a kept CDX object given the tag of a known one, or damaged, is left out and what it holds is not', () => {
+    const inner = '<graphic id="41" GraphicType="Line" BoundingBox="100 100 50 50"/>';
+    for (const [tag, data] of [['8006', ''], ['8023', '0102']]) {
+      const notes: string[] = [];
+      const back = cdxToCdxml(cdxmlToCdx(file(kept(tag, inner, data)), notes));
+      expect(notes.join()).toContain('left out');
+      expect(back).toContain('<graphic');
+      expect(back).not.toContain('ChemIllustratorCdxObject');
+      expect(xmlOf(back).querySelectorAll('t')).toHaveLength(0);
+    }
+  });
+
+  it('a kept CDX object inside another is counted once when a CDXML file leaves them out', () => {
+    const notes: string[] = [];
+    withoutCdxOnly(file(kept('8023', kept('8024')) + kept('8023')), notes);
+    expect(notes.join()).toContain('2 objects');
+  });
+
+  it('a stale atom number tag doesn\'t hide that the number lost a character', () => {
+    const numbered = (shown: string) => two(`<n id="10" p="100 100" AtomNumber="2′"><objecttag Name="number" TagType="Unknown"><t p="100 90"><s font="3" size="8">${shown}</s></t></objecttag></n>`);
+    const lost = (shown: string) => { const notes: string[] = []; cdxmlToCdx(numbered(shown), notes); return notes.join(); };
+    expect(lost('2′')).toBe('');
+    expect(lost('3')).toContain('atom number');
+  });
+
+  it('sizes past what a CDX file holds stop there instead of turning negative', () => {
+    const wide = cdxToCdxml(cdxmlToCdx(file('<t id="20" p="100 100" BoundingBox="100 90 200 110" WordWrapWidth="40000.5"><s font="3" size="10">Wide</s></t>')));
+    expect(Number(xmlOf(wide).querySelector('t')!.getAttribute('WordWrapWidth'))).toBeGreaterThan(30000);
+    const d = read(file('<arrow id="30" Head3D="200 100 0" Tail3D="100 100 0" ArrowheadHead="Full" HeadSize="9000" ArrowheadWidth="2250"/>'));
+    d.edit('Style', () => applyStyle(d, { ...d.style, lineWidth: 0.1 }, 'restyle'));
+    expect(Number(xmlOf(writeCdxml(d)).querySelector('arrow')!.getAttribute('HeadSize'))).toBeLessThanOrEqual(32767);
+  });
+
+  it('a curved arrow\'s head center of 0 is kept', () => {
+    const d = new Doc();
+    d.edit('Arrow', () => { const r = d.addArrow({ tail: { x: 100, y: 100 }, head: { x: 200, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 3, headCenter: 0, color: '#000000', bez: [{ x: 0.3, y: 0.3 }, { x: 0.7, y: -0.3 }] } as never); void r; });
+    expect([...again(d).arrows.values()][0].headCenter).toBe(0);
+  });
+
+  it('a partial bond\'s tag is let go when its bond is another kind now', () => {
+    const tagged = (order: string, json: string) => read(two('<n id="10" p="100 100"/>', order).replace('/></fragment>', `><objecttag TagType="String" Name="${BOND_LOOK_TAG}" Value="${json.replace(/"/g, '&quot;')}"/></b></fragment>`)).bonds.get(12)!.order;
+    expect(tagged(' Order="dative"', '{"order":0.5}')).toBe(PARTIAL);
+    expect(tagged(' Display="Dash"', '{"order":0.5}')).toBe(1);
+    expect(tagged(' Order="dative"', '{"display":"hydrogen","order":0.5}')).toBe(1);
+  });
+
+  it('a label in a font the file lists twice takes the new font', () => {
+    const d = read(two(lab(run('OMe', 5), 'NodeType="Nickname"')).replace('</fonttable>', '<font id="5" charset="iso-8859-1" name="Arial"/></fonttable>'));
+    d.edit('Style', () => applyStyle(d, { ...d.style, labelFont: 'Times New Roman' }, 'restyle'));
+    expect(xmlOf(writeCdxml(d)).querySelector('n[id="10"] s')!.getAttribute('font')).toBe('4');
+  });
+
+  it('regrouping things from two groups takes along what neither showed', () => {
+    const cap = (id: number, x: number) => `<t id="${id}" p="${x} 100" BoundingBox="${x} 90 ${x + 20} 102"><s font="3" size="10">A${id}</s></t>`;
+    const src = file(`<group id="5">${cap(20, 50)}${cap(21, 80)}${kept('8023')}</group><group id="6">${cap(22, 150)}${cap(23, 180)}<ChemIllustratorCdxObject id="42" CdxTag="8024" CdxData=""/></group>`);
+    const d = read(src);
+    d.edit('Group', () => { for (const id of [20, 21, 22, 23]) d.updateCaption(id, { grp: 77, grpPath: undefined }); });
+    const x = xmlOf(writeCdxml(d, { cdx: true }));
+    expect(x.querySelectorAll('group')).toHaveLength(1);
+    expect(x.querySelectorAll('group ChemIllustratorCdxObject')).toHaveLength(2);
+  });
+
+  it('an arrow written afresh keeps the unknown CDX object inside it', () => {
+    const d = read(file(`<arrow id="30" Head3D="200 100 0" Tail3D="100 100 0" ArrowheadHead="Full">${kept('8023')}</arrow>`));
+    const id = [...d.arrows.keys()][0];
+    d.edit('Bend', () => d.updateArrow(id, { bez: [{ x: 0.3, y: 0.3 }, { x: 0.7, y: -0.3 }] }));
+    expect(xmlOf(writeCdxml(d, { cdx: true })).querySelectorAll('curve ChemIllustratorCdxObject')).toHaveLength(1);
+  });
+
+  it('the command line says what a CDXML file leaves out', async () => {
+    const d = read(file(kept('8023') + '<t id="20" p="100 100" BoundingBox="100 90 120 102"><s font="3" size="10">A</s></t>'));
+    expect((await writeDrawing({ name: 'a', doc: d } as never, 'cdxml')).notes.join()).toContain('left out');
+  });
+
+  it('a text box as deep as a CDX file goes is still saved', () => {
+    const deep = (n: number) => file('<group>'.repeat(n) + '<t p="1 1" WordWrapWidth="50.5"><s font="3" size="10">a</s></t>' + '</group>'.repeat(n));
+    expect(cdxToCdxml(cdxmlToCdx(deep(MAX_CDX_DEPTH - 2)))).toContain('<t');
   });
 });
