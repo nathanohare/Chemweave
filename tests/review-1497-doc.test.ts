@@ -28,12 +28,12 @@ function patched(bytes: Uint8Array, pair: number, table: (at: (more: number[]) =
   return writeCfb([['WordDocument', new Uint8Array(wd)], ['1Table', new Uint8Array(tb)]]);
 }
 
-/** Sections starting at these places, each with its sprmSBkc (null for no properties at all), and where the last ends. */
-const withSections = (bytes: Uint8Array, secs: { cp: number; bkc: number | null }[], end: number): Uint8Array => patched(bytes, 6, (at) => {
+/** Sections starting at these places, each with its sprmSBkc (null for no properties at all) and other sprms, and where the last ends. */
+const withSections = (bytes: Uint8Array, secs: { cp: number; bkc: number | null; more?: number[] }[], end: number): Uint8Array => patched(bytes, 6, (at) => {
   const b = new Buf();
   for (const s of secs) b.u32(s.cp);
   b.u32(end);
-  for (const s of secs) b.u16(0).u32(s.bkc === null ? 0xffffffff : at(new Buf().u16(3).bytes(sprm(0x3009, s.bkc)).b)).u16(0).u32(0);
+  for (const s of secs) b.u16(0).u32(s.bkc === null ? 0xffffffff : at(new Buf().u16(3 + (s.more?.length ?? 0)).bytes(sprm(0x3009, s.bkc)).bytes(s.more ?? []).b)).u16(0).u32(0);
   return b.b;
 });
 
@@ -67,6 +67,38 @@ describe('.doc sections (V08-11)', () => {
     const bytes = makeDoc([{ text: 'One\x0c', pap: item }, { text: 'Two\r', pap: item }], [], undefined, {}, [{ nfc: 0 }]);
     const { doc } = readDoc(withSections(bytes, [{ cp: 0, bkc: null }, { cp: 4, bkc: 0 }], 8));
     expect(listMarkers(doc.paras)).toEqual(['1.', '2.']);
+  });
+
+  it('a section that starts a new column (sprmSBkc 1) breaks the column, not the page', () => {
+    const { doc } = readDoc(withSections(makeDoc(paras), [{ cp: 0, bkc: null }, { cp: 6, bkc: 1 }, { cp: 11, bkc: 0 }], 16));
+    expect(doc.paras.map((p) => [!!p.pageBreak, !!p.colBreak])).toEqual([[false, false], [false, true], [false, false]]);
+  });
+
+  // sprmSCcolumns 0x500B (one less than the columns) and sprmSDxaColumns 0x900C (twips between them): [MS-DOC] 2.6.4
+  const cols = (n: number, gap = 720) => [...sprm(0x500b, n - 1, 0), ...sprm(0x900c, gap & 0xff, gap >> 8)];
+
+  it('a continuous section in two columns under a title in one opens so', () => {
+    const { doc } = readDoc(withSections(makeDoc(paras), [{ cp: 0, bkc: null }, { cp: 6, bkc: 0, more: cols(2, 360) }, { cp: 11, bkc: 0 }], 16));
+    expect(doc.page.cols ?? 1).toBe(1);
+    expect(doc.paras.map((p) => [p.section?.kind, p.section?.page?.cols, p.section?.page?.colGap])).toEqual([[undefined, undefined, undefined], ['continuous', 2, 18], ['continuous', undefined, undefined]]);
+    expect(doc.paras.some((p) => p.pageBreak)).toBe(false);
+  });
+
+  it('columns of the first section are the document\'s, and a section with the same ones needs no break of its own', () => {
+    const { doc, warnings } = readDoc(withSections(makeDoc(paras), [{ cp: 0, bkc: 0, more: cols(3) }, { cp: 6, bkc: 0, more: cols(3) }, { cp: 11, bkc: 3, more: cols(1) }], 16));
+    expect(doc.page.cols).toBe(3);
+    expect(doc.paras.map((p) => p.section?.kind)).toEqual([undefined, undefined, 'evenPage']);
+    expect(doc.paras[2].pageBreak).toBeUndefined();
+    expect(warnings).toEqual([]);
+  });
+
+  it('a section with more columns than there can be here is one column, and says so', () => {
+    const { doc, warnings } = readDoc(withSections(makeDoc(paras), [{ cp: 0, bkc: null }, { cp: 6, bkc: 0, more: sprm(0x500b, 0xff, 0xff) }], 16));
+    expect(doc.paras.some((p) => p.section)).toBe(false);
+    expect(warnings).toEqual([]);
+    const five = readDoc(withSections(makeDoc(paras), [{ cp: 0, bkc: null }, { cp: 6, bkc: 0, more: cols(5) }], 16));
+    expect(five.doc.paras.some((p) => p.section)).toBe(false);
+    expect(five.warnings.join()).toMatch(/more than four columns/);
   });
 });
 
@@ -131,6 +163,48 @@ describe('.doc merged cells (V08-16)', () => {
     expect(t.rows.every((r) => r.length === t.cols.length)).toBe(true);
     // (while a header cell in a table that fits is merged as it should be)
     expect(shape(readDoc(makeDoc([...cells('Conditions', 'Yield'), rowEnd([0, 3600, 5400]), ...cells('1', '2', '3'), rowEnd([0, 1800, 3600, 5400])])).doc)[0][2]).toBe('Yield');
+  });
+
+  it('edges up to 3 pt apart in different rows are one column line, unless a row has a cell that narrow', () => {
+    const { doc } = readDoc(makeDoc([
+      ...cells('a', 'b', 'c'), rowEnd([0, 1800, 3600, 5400]),
+      ...cells('d', 'e', 'f'), rowEnd([-30, 1840, 3560, 5450]),
+      ...cells('g', 'h', 'i'), rowEnd([20, 1790, 3620, 5395]),
+      { text: 'After\r' },
+    ]));
+    expect(shape(doc)).toEqual([['a', 'b', 'c'], ['d', 'e', 'f'], ['g', 'h', 'i']]);
+    // (a cell 2 pt wide, a colored bar say, keeps its column)
+    const bar = readDoc(makeDoc([...cells('a', '', 'c'), rowEnd([0, 1800, 1840, 5400]), ...cells('d', 'e'), rowEnd([0, 1800, 5400]), { text: 'After\r' }])).doc;
+    expect(shape(bar)).toEqual([['a', '', 'c'], ['d', 'e>2', '']]);
+  });
+
+  it('says so when text under merged cells is left out, once', () => {
+    const { doc, warnings } = readDoc(makeDoc([
+      ...cells('A', 'lost', 'C'), rowEnd([0, 1000, 2000, 3000], [2, 1, 3 << 5]),
+      ...cells('d', 'e', 'lost too'), rowEnd([0, 1000, 2000, 3000], [0, 0, 1 << 5]),
+      { text: 'After\r' },
+    ]));
+    expect(shape(doc)).toEqual([['A>2', '', 'Cv2'], ['d', 'e', '']]);
+    expect(warnings).toEqual(['Text hidden under merged table cells was left out.']);
+    // (nothing under them: nothing to say)
+    expect(readDoc(makeDoc([...cells('A', '', 'C'), rowEnd([0, 1000, 2000, 3000], [2, 1]), { text: 'After\r' }])).warnings).toEqual([]);
+  });
+
+  /** Rows of 20 cells an inch wide, each row `off` twips further in than the one before. */
+  const stepped = (rows: number, off: number) => makeDoc(Array.from({ length: rows }, (_, n) => [
+    { text: Array.from({ length: 20 }, (_, k) => `${n}.${k}\x07`).join(''), pap: inTable }, rowEnd(Array.from({ length: 21 }, (_, k) => n * off + k * 1440)),
+  ]).flat());
+
+  it('takes edges further apart as one where a table would have too many columns, and says so where that is not enough', () => {
+    const near = readDoc(stepped(4, 100));
+    expect(tableOf(near.doc).cols.length).toBeLessThanOrEqual(63);
+    expect(near.warnings).toEqual([]);
+    // (each cell a column's width or more from the left of the one before it, as it was)
+    expect(tableOf(near.doc).rows.map((r) => r.filter((c) => rt.plainText(c.runs)).length)).toEqual([20, 20, 20, 20]);
+    const more = [...Array.from({ length: 4 }, (_, n) => [{ text: 'x\x07'.repeat(20), pap: inTable }, rowEnd(Array.from({ length: 21 }, (_, k) => n * 6000 + k * 300))]).flat()];
+    const far = readDoc(makeDoc(more));
+    expect(tableOf(far.doc).rows.flat().filter((c) => rt.plainText(c.runs)).length).toBe(80);
+    expect(far.warnings).toEqual(['Some table columns could not be lined up as they were: check the tables.']);
   });
 
   it('opens rows whose edges are damaged (going back, or all the same) with their text in order', () => {
@@ -199,6 +273,14 @@ describe('.doc symbols (V08-18)', () => {
   it('a symbol of another symbol font keeps that font and its character', () => {
     const { doc } = readDoc(withFonts(makeDoc([{ text: 'ok (\r', runs: [[3, 4, symbol(3, 0xf0fc)]] }]), FONTS));
     expect(doc.runs.find((r) => r.text.includes('\uf0fc'))?.font).toBe('Wingdings');
+  });
+
+  it('a symbol of an ordinary font is the character it is there', () => {
+    const { doc } = readDoc(withFonts(makeDoc([{ text: '5 ( 1\r', runs: [[2, 3, symbol(1, 0xb1)]] }]), FONTS));
+    expect(lines(doc)[0]).toBe('5 ± 1');
+    expect(doc.runs.find((r) => r.text.includes('±'))?.font).toBe('Arial');
+    // (while one of a symbol font given by its place in that font alone is at its code there)
+    expect(lines(readDoc(withFonts(makeDoc([{ text: 'ok (\r', runs: [[3, 4, symbol(3, 0xfc)]] }]), FONTS)).doc)[0]).toBe('ok \uf0fc');
   });
 
   it('reads symbols in footnotes and table cells', () => {

@@ -5,8 +5,9 @@
 
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
-import { newDocument, runStyleOf, type DocObject, type DocText } from '../src/document/document';
+import { floatOf, newDocument, runStyleOf, type DocObject, type DocText } from '../src/document/document';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
+import { floatingIds, stackOrder } from '../src/document/arrange';
 import * as rt from '../src/richtext';
 import { listMarkers, ownSchemeId, LIST_SCHEMES } from '../src/text/paragraphs';
 import type { ParaStyle, TextRun } from '../src/model';
@@ -51,12 +52,12 @@ describe('ODT floating pictures (V09-23)', () => {
     expect(frame).toContain('text:anchor-type="paragraph"');
     expect(frame).toContain('svg:x="300pt" svg:y="12pt"');
     const style = /draw:style-name="([^"]+)"/.exec(frame)![1];
-    expect(content.split('<style:style ').find((x) => x.startsWith(`style:name="${style}"`))).toContain('style:wrap="parallel"');
+    expect(content.split('<style:style ').find((x) => x.startsWith(`style:name="${style}"`))).toContain('style:wrap="biggest"');
     expect(objectOf(await again(t), 'picture').float).toMatchObject({ wrap: 'square', x: 300, y: 12, name: 'Setup', gap: 5 });
   });
 
   it('keeps each wrap, a side for the text, and a place lined up at the right margin or from the page', async () => {
-    for (const f of [{ wrap: 'topBottom' }, { wrap: 'behind' }, { wrap: 'front' }, { wrap: 'square', side: 'left' }, { align: 'right' }, { xFrom: 'page', yFrom: 'page', x: 20, y: 30 }, { yFrom: 'margin', y: 40 }] as const) {
+    for (const f of [{ wrap: 'topBottom' }, { wrap: 'behind' }, { wrap: 'front' }, { wrap: 'square', side: 'left' }, { wrap: 'square', side: 'bothSides' }, { align: 'right' }, { xFrom: 'page', yFrom: 'page', x: 20, y: 30 }, { yFrom: 'margin', y: 40 }] as const) {
       expect(objectOf(await again(float(f)), 'picture').float).toMatchObject(f);
     }
   });
@@ -69,6 +70,31 @@ describe('ODT floating pictures (V09-23)', () => {
     // (while one anchored to its paragraph in another program's file floats: 19.874 text:anchor-type)
     const other = odt('<text:p><draw:frame text:anchor-type="char" svg:width="50pt" svg:height="40pt" svg:x="9pt" svg:y="8pt"><draw:image xlink:href="Pictures/a.png"/></draw:frame>x</text:p>');
     expect(objectOf(readOdt(other).doc, 'picture').float).toMatchObject({ x: 9, y: 8 });
+  });
+
+  it('a picture that floats in a table cell, header, note or text box is in the line there', () => {
+    const pic = (at: string) => `<text:p><draw:frame draw:name="Logo" text:anchor-type="${at}" svg:x="300pt" svg:y="200pt" svg:width="50pt" svg:height="40pt"><draw:image xlink:href="Pictures/a.png"/></draw:frame>x</text:p>`;
+    const table = `<table:table><table:table-column/><table:table-row><table:table-cell>${pic('paragraph')}</table:table-cell></table:table-row></table:table>`;
+    const note = `<text:p>x<text:note text:note-class="footnote"><text:note-body>${pic('char')}</text:note-body></text:note></text:p>`;
+    const box = `<text:p><draw:frame text:anchor-type="as-char" svg:width="90pt"><draw:text-box>${pic('paragraph')}</draw:text-box></draw:frame></text:p>`;
+    for (const [body, more] of [[table, {}], [note, {}], [box, {}], ['<text:p>x</text:p>', { master: `<style:master-page style:name="Standard"><style:header>${pic('paragraph')}</style:header></style:master-page>` }]] as [string, Parts][]) {
+      const p = objectOf(readOdt(odt(body, more)).doc, 'picture');
+      expect(p.float).toBeUndefined();
+      expect(p).toMatchObject({ w: 50, h: 40, wordPr: { name: 'Logo' } });
+    }
+    expect(objectOf(readOdt(odt(pic('paragraph'))).doc, 'picture').float).toMatchObject({ x: 300, y: 200 });
+  });
+
+  it('keeps which figure is over which, where it is not the order of the text', async () => {
+    const o = (z?: number): DocObject => ({ kind: 'picture', src: `data:image/png;base64,${PNG64}`, w: 100, h: 60, float: { wrap: 'front', x: 0, y: 0, ...(z !== undefined ? { z } : {}) } });
+    const t = (...zs: (number | undefined)[]) => doc([...zs.map((_, i) => ({ ...N, obj: i + 1, text: '￼' })), { ...N, text: 'x' }], [{}], Object.fromEntries(zs.map((z, i) => [i + 1, o(z)])));
+    for (const zs of [[2, 0, 1], [5, undefined, -3], [undefined, undefined, undefined]]) {
+      const was = t(...zs), back = await again(was);
+      const place = (d: DocText) => { const ids = floatingIds(d); return stackOrder(d).map((id) => ids.indexOf(id)); };
+      expect(place(back)).toEqual(place(was));
+      // (none kept where it is the text's order)
+      if (zs.every((z) => z === undefined)) expect(floatingIds(back).map((id) => floatOf(back.objects[id])?.z)).toEqual(zs);
+    }
   });
 
   it('reads a picture centered between the margins at its place, and damaged places within a page\'s size', () => {
@@ -171,6 +197,33 @@ describe('ODT tab stops, borders and shading (V09-30)', () => {
     expect((await again(t)).paras.map((p) => [p.rtl, p.align])).toEqual([[true, undefined], [true, 'right']]);
   });
 
+  it('a right-to-left paragraph\'s indents and borders are at their own sides', async () => {
+    // (the start indent is fo:margin-left there too, as LibreOffice 24.2 lays such a paragraph out; its borders are the page's left and right)
+    const p: ParaStyle = { rtl: true, indent: 40, indentRight: 12, border: { right: line } };
+    const { content } = await parts(doc([{ ...N, text: 'x' }], [p]));
+    // (the right border and its room, 1 + 4 pt, are inside the start's margin)
+    expect(content).toContain('fo:margin-left="35pt" fo:margin-right="12pt"');
+    expect((await again(doc([{ ...N, text: 'x' }], [p]))).paras[0]).toMatchObject(p);
+  });
+
+  it('a line only between paragraphs is drawn between them', async () => {
+    const between = { between: line };
+    const t = doc([{ ...N, text: 'a\nb\nc\nd' }], [{ border: between }, { border: between }, { border: between }, {}]);
+    const back = await again(t);
+    expect(back.paras.map((p) => p.border?.top)).toEqual([undefined, line, line, undefined]);
+    expect(back.paras.some((p) => p.border?.bottom)).toBe(false);
+    // (the same in a table cell)
+    const cell = doc([{ ...N, obj: 1, text: '￼' }], [{}], { 1: { kind: 'table', table: { cols: [50], head: 0, lines: 'grid', rows: [[{ runs: [{ text: 'a\nb' }], paras: [{ border: between }, { border: between }] }]] } } });
+    expect(objectOf(await again(cell), 'table').table.rows[0][0].paras?.map((p) => p.border?.top)).toEqual([undefined, line]);
+  });
+
+  it('keeps damaged indents, spaces and tab stops within a page\'s size', () => {
+    const far = 'fo:margin-left="1000000in" fo:margin-right="-1000000in" fo:text-indent="1000000in" fo:margin-top="1000000in" fo:margin-bottom="1000000in"';
+    const auto = para('P', `<style:paragraph-properties ${far}><style:tab-stops><style:tab-stop style:position="1000000in"/></style:tab-stops></style:paragraph-properties>`);
+    const p = readOdt(odt('<text:p text:style-name="P">x</text:p>', { auto })).doc.paras[0];
+    for (const v of [p.indent, p.indentRight, p.firstLine, p.spaceBefore, p.spaceAfter, p.tabs?.[0].pos]) expect(Math.abs(v!)).toBeLessThanOrEqual(2 * 1584);
+  });
+
   it('a style without a border takes its parent\'s away, and a side can have its own', () => {
     const auto = para('B', '<style:paragraph-properties fo:border="1pt solid #112233" fo:background-color="#ffff00"/>') + para('NB', '<style:paragraph-properties fo:border="none" fo:background-color="transparent"/>', 'style:parent-style-name="B"') + para('S', '<style:paragraph-properties fo:border-top="none"/>', 'style:parent-style-name="B"');
     const { doc: d } = readOdt(odt(['B', 'NB', 'S'].map((s) => `<text:p text:style-name="${s}">x</text:p>`).join(''), { auto }));
@@ -206,6 +259,28 @@ describe('ODT list numbers and bullets (V09-31)', () => {
     const paras: ParaStyle[] = [{ list: 'bullet', bullet: '★' }, { list: 'bullet' }, { list: 'number' }, { list: 'number', cont: true }, { list: 'number' }, { list: 'number', scheme: own }];
     const t = doc([{ ...N, text: paras.map((_, i) => `p${i}`).join('\n') }], paras);
     expect(listMarkers((await again(t)).paras)).toEqual(['★', '•', '1.', null, '2.', '§I']);
+  });
+
+  it('keeps a list\'s other levels where one label has a character the list can\'t hold', () => {
+    const styles = '<text:list-style style:name="P"><text:list-level-style-number text:level="1" style:num-prefix="|" style:num-suffix="|" style:num-format="A"/><text:list-level-style-number text:level="2" style:num-suffix="&#9;)" style:num-format="I"/></text:list-style>';
+    const { doc: d } = readOdt(odt(list('P', item('one', list('P', item('sub')))), { styles }));
+    expect(listMarkers(d.paras)).toEqual(['¦A¦', 'I )']);
+  });
+
+  it('a list paragraph keeps its own indent past its level\'s', async () => {
+    const back = await again(doc([{ ...N, text: 'a\nb\nc' }], [{ list: 'number' }, { list: 'number', indent: 20 }, { list: 'bullet', level: 1, indent: 9 }]));
+    expect(back.paras.map((p) => p.indent)).toEqual([undefined, 20, 9]);
+    // (a paragraph no further in than its level, as another program's list styles have, has none)
+    const styles = '<text:list-style style:name="E"><text:list-level-style-number text:level="1" style:num-format="1"><style:list-level-properties><style:list-level-label-alignment fo:margin-left="36pt"/></style:list-level-properties></text:list-level-style-number></text:list-style>';
+    for (const m of ['36pt', '10pt']) expect(readOdt(odt('<text:list text:style-name="E"><text:list-item><text:p text:style-name="Q">x</text:p></text:list-item></text:list>', { styles, auto: para('Q', `<style:paragraph-properties fo:margin-left="${m}"/>`) })).doc.paras[0].indent).toBeUndefined();
+  });
+
+  it('a label with levels joined otherwise than ODF can say keeps its own number, without what joined them', async () => {
+    const own = (text: string) => ownSchemeId(LIST_SCHEMES[0].levels.map((l, i) => (i === 1 ? { fmt: 'decimal' as const, text } : l)))!;
+    for (const [text, shown] of [['%1-%2)', '1)'], ['(%1-%2)', '(1)'], ['Part %1, step %2:', 'Part , step 1:'], ['%1.%2.', '1.1.']]) {
+      const t = doc([{ ...N, text: 'a\nb' }], [0, 1].map((level) => ({ list: 'number' as const, level, scheme: own(text) })));
+      expect(listMarkers((await again(t)).paras)[1]).toBe(shown);
+    }
   });
 
   it('a level with no number has none, and its paragraph keeps the level\'s indent', () => {
@@ -282,6 +357,23 @@ describe('ODT header and footer space (V09-39)', () => {
     expect(styles).toMatch(/<style:page-layout-properties [^>]*fo:margin-top="30pt" fo:margin-bottom="25pt"/);
     expect(styles).toContain('<style:header-style><style:header-footer-properties fo:min-height="60pt"/></style:header-style><style:footer-style><style:header-footer-properties fo:min-height="55pt"/></style:footer-style></style:page-layout>');
     expect((await again(t)).page).toMatchObject({ top: 90, header: 30, bottom: 80, footer: 25 });
+  });
+
+  it('a header only on the first page, or only on even pages, comes with an empty one for the others', async () => {
+    // (style:header-left and style:header-first stand only after a style:header: ODF 1.3 schema, style:master-page)
+    for (const [hf, tag] of [[{ firstPage: true, first: { header: ['Cover', '', ''], footer: ['', '', ''] } }, 'first'], [{ oddEven: true, even: { header: ['Even', '', ''], footer: ['', '', ''] } }, 'left']] as const) {
+      const t = doc([{ ...N, text: 'x' }], [{}], {}, { page, hf: { ...newDocument().hf, ...structuredClone(hf) as Partial<DocText['hf']>, numbers: 'none' } });
+      const { styles } = await parts(t);
+      expect(styles).toMatch(new RegExp(`<style:header><text:p/></style:header><style:header-${tag}>`));
+      // (with nothing in any footer there is none)
+      expect(styles).not.toContain('<style:footer');
+      const back = await again(t);
+      expect(back.hf).toMatchObject(hf);
+      expect(back.page).toMatchObject({ top: 90, header: 30, bottom: 80 });
+    }
+    // (even pages that have nothing of their own are still said to differ)
+    const none = { ...newDocument().hf, numbers: 'none' as const, oddEven: true, even: { header: ['', '', ''] as [string, string, string], footer: ['', '', ''] as [string, string, string] } };
+    expect((await again(doc([{ ...N, text: 'x' }], [{}], {}, { page, hf: none }))).hf.oddEven).toBe(true);
   });
 
   it('a page with a footer alone has only the footer\'s area', async () => {

@@ -7,7 +7,7 @@
 
 import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
-import type { DocObject, DocText } from '../document/document';
+import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
@@ -310,8 +310,48 @@ function keepUsedMarks(t: DocText): void {
   }
 }
 
-/** Cell edges this near (twips) are the same column line: Word's own rows differ by a few. */
-const EDGE_NEAR = 15;
+/** Cell edges this near (twips) are the same column line, unless a row has a cell that narrow: rows of a Word table differ by a few points where someone dragged a line. */
+const EDGE_NEAR = 60;
+/** The same where the table would have too many columns: taken further apart, up to this. */
+const EDGE_FAR = 960;
+/** How far apart a row's own edges are kept at least (twips). */
+const EDGE_STEP = 20;
+
+/** Said when text in cells merged into others is left out, as Word doesn't show it. */
+const HIDDEN_CELLS_NOTE = 'Text hidden under merged table cells was left out.';
+/** Said when a table's rows have too many different cell edges for one set of columns. */
+const UNALIGNED_NOTE = 'Some table columns could not be lined up as they were: check the tables.';
+
+/**
+ * The column lines that rows' cell edges make, those up to `near` apart taken as one, but never two of the same row's
+ * (that row has a cell between them); and which line each edge of each row is on.
+ */
+function columnLines(rows: { edges: number[] }[], near: number): { lines: number[]; at: number[][] } {
+  const all = rows.flatMap((r, row) => r.edges.map((x, k) => ({ x, row, k }))).sort((a, b) => a.x - b.x);
+  const lines: number[] = [];
+  const at = rows.map((r) => new Array<number>(r.edges.length));
+  // (the edges at one place go together, unless one of their rows is on the line already)
+  for (let i = 0; i < all.length;) {
+    let to = i + 1;
+    while (to < all.length && all[to].x === all[i].x) to++;
+    let line = lines.length - 1;
+    let joins = line >= 0 && all[i].x - lines[line] <= near;
+    for (let j = i; joins && j < to; j++) { const { row, k } = all[j]; if (k > 0 && at[row][k - 1] === line) joins = false; }
+    if (!joins) { lines.push(all[i].x); line++; }
+    for (let j = i; j < to; j++) at[all[j].row][all[j].k] = line;
+    i = to;
+  }
+  return { lines, at };
+}
+
+/** Whether a cell has anything in it. */
+const hasContent = (c: TableCell): boolean => c.runs.some((r) => r.obj !== undefined || r.text.trim());
+
+/** A section: how it starts (sprmSBkc) and its columns. */
+interface Section { kind: number; page: { cols?: number; colGap?: number } }
+
+/** Fonts whose characters are signs of their own, at their codes there (U+F020 to U+F0FF). */
+const SIGN_FONTS = /^(symbol|wingdings( [23])?|webdings|marlett|mt extra|(itc )?zapf ?dingbats|monotype sorts|ms (outlook|reference (specialty|1|2))|bookshelf symbol.*)$/i;
 
 /** An empty cell. */
 const emptyCell = (): TableCell => ({ runs: [{ text: '' }] });
@@ -332,38 +372,35 @@ function mergedAcross(flags: number[]): boolean[] {
  * A table's rows on one set of columns. Each row of a Word table has cell edges of its own ([MS-DOC] 2.9.321): the
  * columns are between all the edges of all the rows, and a cell over several of them is merged across them. A row that
  * starts further in, or ends sooner, than the others has an empty cell there. Rows with more edges between them than a
- * table here may have columns go by their cells' places in the row instead, so no text is lost.
+ * table here may have columns have edges further apart taken as one; where that isn't enough, cells go by their places
+ * in the row instead, so no text is lost, and `warn` is told. It is told too of text under merged cells, left out.
  */
-function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number): { cols: number[]; rows: TableCell[][] } {
+function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, warn: (note: string) => void): { cols: number[]; rows: TableCell[][] } {
   // (a row that doesn't say, in a damaged file, has the edges of the row with the most, and an inch for each cell past them)
   const widest = rows.reduce<number[]>((a, r) => (r.def && r.def.edges.length > a.length ? r.def.edges : a), [0]);
   const placed = rows.map((r) => {
     const given = (r.def?.edges.length ?? 0) > 1 ? r.def!.edges : widest;
-    // (each past the one before, by more than edges taken as one are apart)
+    // (each past the one before, in a damaged file too)
     const edges = [given[0]];
-    for (let k = 1; k <= r.cells.length; k++) edges.push(Math.max(edges[k - 1] + EDGE_NEAR + 5, given[k] ?? edges[k - 1] + 1440));
+    for (let k = 1; k <= r.cells.length; k++) edges.push(Math.max(edges[k - 1] + EDGE_STEP, given[k] ?? edges[k - 1] + 1440));
     return { ...r, edges };
   });
-  // every edge, those near one another as one
-  const all = [...new Set(placed.flatMap((r) => r.edges))].sort((a, b) => a - b);
-  const lines: number[] = [];
-  const lineOf = new Map<number, number>();
-  for (const x of all) {
-    if (!lines.length || x - lines[lines.length - 1] > EDGE_NEAR) lines.push(x);
-    lineOf.set(x, lines.length - 1);
-  }
+  let near = EDGE_NEAR;
+  let { lines, at: lineAt } = columnLines(placed, near);
+  while (lines.length - 1 > most && near < EDGE_FAR) ({ lines, at: lineAt } = columnLines(placed, near *= 2));
   const fits = lines.length - 1 <= most;
+  if (!fits) warn(UNALIGNED_NOTE);
   const n = fits ? Math.max(1, lines.length - 1) : maxOf(placed.map((r) => r.cells.length));
   const cols = fits ? Array.from({ length: n }, (_, k) => ((lines[k + 1] ?? lines[k] + 1440) - lines[k]) / 20)
     : Array.from({ length: n }, (_, k) => (widest[k + 1] === undefined ? 72 : Math.max(12, (widest[k + 1] - widest[k]) / 20)));
   const out: TableCell[][] = [];
   // the cells the row above has that reach down (merged down, or a merge's start), by their first column
   let above = new Map<number, { cell: TableCell; span: number }>();
-  for (const r of placed) {
+  placed.forEach((r, row) => {
     const line = Array.from({ length: n }, emptyCell);
     const across = mergedAcross(r.def?.across ?? []);
     const reach = new Map<number, { cell: TableCell; span: number }>();
-    const at = (k: number) => (fits ? lineOf.get(r.edges[k])! : k);
+    const at = (k: number) => (fits ? lineAt[row][k] : k);
     for (let k = 0; k < r.cells.length;) {
       let to = k + 1;
       while (to < r.cells.length && across[to]) to++;
@@ -371,7 +408,9 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number):
       const down = r.def?.down[k] ?? 0;
       const up = down === 1 ? above.get(from) : undefined;
       // (a merged cell's own contents are not shown in Word: 2.9.342 VerticalMergeFlag)
-      if (up && up.span === span) { up.cell.rowSpan = (up.cell.rowSpan ?? 1) + 1; reach.set(from, up); }
+      const joined = !!up && up.span === span;
+      if (r.cells.slice(joined ? k : k + 1, to).some(hasContent)) warn(HIDDEN_CELLS_NOTE);
+      if (joined) { up.cell.rowSpan = (up.cell.rowSpan ?? 1) + 1; reach.set(from, up); }
       else {
         const cell = span > 1 ? { ...r.cells[k], span } : r.cells[k];
         line[from] = cell;
@@ -389,7 +428,7 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number):
     }
     above = reach;
     out.push(line);
-  }
+  });
   return { cols, rows: out };
 }
 
@@ -399,6 +438,8 @@ class DocReader {
   private warnings = new Set<string>();
   private b = new DocBuilder();
   private fonts: string[] = [];
+  /** The fonts (by index) the file says are symbol fonts. */
+  private signFonts = new Set<number>();
   /** Each style's built-in identifier (sti: 1 to 9 the headings), by its index. */
   private sti: number[] = [];
   /** Each style's own character formatting and the style it is based on, by its index. */
@@ -462,31 +503,41 @@ class DocReader {
     const notes = this.footnotes(fcLcb(2), fcLcb(3), ccpText, ccpFtn, chars, chp, pap);
     // (SttbfBkmk, PlcfBkf: FibRgFcLcb97 entries 21 and 22, [MS-DOC] 2.5.6, as the example of a bookmark there shows them at 0x142 and 0x14A)
     this.text(chars.slice(0, ccpText), chp, pap, notes, this.bookmarks(fcLcb(21), fcLcb(22), ccpText), this.sections(fcLcb(6)));
-    const doc = this.b.finish();
+    const first = this.firstPage;
+    const doc = this.b.finish(first ? { page: { ...this.b.doc.page, ...first } } : {});
     keepUsedMarks(doc);
     return { doc, warnings: [...this.warnings] };
   }
 
   /**
-   * How each section after the first starts (sprmSBkc, 0x3009: 0 on the same page, 1 a new column, 2 a new page, as one
+   * How each section starts (sprmSBkc, 0x3009: 0 on the same page, 1 a new column, 2 a new page, as one
    * that doesn't say, 3 and 4 an even or odd page), by the character it starts at: PlcfSed ([MS-DOC] 2.8.26, FibRgFcLcb97
    * entry 6: the places, one more than there are sections, then a Sed of 12 bytes for each, its fcSepx at 2) and the Sepx
    * (2.9.245: its size in two bytes, then its sprms) each Sed gives the place of in the WordDocument stream, or -1 for none.
+   * With its columns: how many (sprmSCcolumns, 0x500B: one less than there are) and the space between them (sprmSDxaColumns,
+   * 0x900C, half an inch when not given), as docx-read's w:cols.
    */
-  private sections({ fc, lcb }: { fc: number; lcb: number }): Map<number, number> {
-    const out = new Map<number, number>();
+  private sections({ fc, lcb }: { fc: number; lcb: number }): Map<number, Section> {
+    const out = new Map<number, Section>();
     const n = Math.floor((Math.min(lcb, Math.max(0, this.tbl.length - fc)) - 4) / 16);
     // (a damaged file can put every section's properties over the same bytes: no more read in all than the stream holds)
     let budget = this.wd.length;
-    for (let i = 1; i < n; i++) {
-      let kind = 2;
+    for (let i = 0; i < n; i++) {
+      let kind = 2, count = 1, gap = COL_GAP;
       const at = this.u32(this.tbl, fc + 4 * (n + 1) + 12 * i + 2);
       const cb = at !== 0xffffffff && at + 2 <= this.wd.length ? Math.min(this.u16(this.wd, at), this.wd.length - at - 2) : 0;
       if (cb <= budget) {
         budget -= cb;
-        for (const [s, op] of sprms(this.wd, at + 2, at + 2 + cb)) if (s === 0x3009) kind = this.wd[op];
+        for (const [s, op] of sprms(this.wd, at + 2, at + 2 + cb)) {
+          if (s === 0x3009) kind = this.wd[op];
+          else if (s === 0x500b) count = this.u16(this.wd, op) + 1;
+          else if (s === 0x900c) gap = this.u16(this.wd, op) / 20;
+        }
       }
-      out.set(this.u32(this.tbl, fc + 4 * i), kind);
+      // (Word has at most 44: more is a damaged count, and is one column)
+      const cols = count > 44 ? 1 : count;
+      if (cols > 4) this.warnings.add('Sections with more than four columns are shown as one column.');
+      out.set(this.u32(this.tbl, fc + 4 * i), { kind, page: cols > 1 && cols <= 4 ? { cols, ...(Math.abs(gap - COL_GAP) > 0.5 ? { colGap: gap } : {}) } : {} });
     }
     return out;
   }
@@ -669,6 +720,8 @@ class DocReader {
         if (!c) break;
         name += String.fromCharCode(c);
       }
+      // ([MS-DOC] FFN: its chs, the character set, after the ffid and the weight; 2 is SYMBOL_CHARSET)
+      if (t[at + 4] === 2) this.signFonts.add(this.fonts.length);
       this.fonts.push(name);
       at += 1 + cb;
     }
@@ -895,6 +948,9 @@ class DocReader {
     return out;
   }
 
+  /** The first section's columns, when it has more than one. */
+  private firstPage: Section['page'] | null = null;
+
   /** Pictures and drawn shapes left out (in the text and the notes). */
   private pictures = 0;
   private looks = new WeakMap<Chp, rt.RunStyle>();
@@ -922,7 +978,9 @@ class DocReader {
       if (!sym) return { text: ch, look: this.look(c) };
       // (no character at all, or a control one, is none)
       if (code < 0x20) return { text: '', look: this.look(c) };
-      return { text: String.fromCharCode(font && code <= 0xff ? code + 0xf000 : code), look: font ? { ...this.look(c), font } : this.look(c) };
+      // (a character of an ordinary font is itself)
+      const own = !!font && (SIGN_FONTS.test(font.trim()) || this.signFonts.has(sym.font));
+      return { text: String.fromCharCode(own && code <= 0xff ? code + 0xf000 : code), look: font ? { ...this.look(c), font } : this.look(c) };
     }
     let look = this.symbolLooks.get(c);
     if (!look) {
@@ -969,7 +1027,19 @@ class DocReader {
     return out;
   }
 
-  private text(chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], notes: Map<number, DocObject>, bookmarks: Map<number, string[]>, sections: Map<number, number>): void {
+  private text(chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], notes: Map<number, DocObject>, bookmarks: Map<number, string[]>, sections: Map<number, Section>): void {
+    // the columns of the section being read (the first one's are the document's)
+    let columns = sections.get(0)?.page ?? {};
+    if (columns.cols) this.firstPage = columns;
+    /** The next paragraph starts a section: a new page, a new column or neither, or, where the columns change, a section here too. */
+    const startSection = (s: Section) => {
+      const same = s.page.cols === columns.cols && s.page.colGap === columns.colGap;
+      columns = s.page;
+      if (same) { if (s.kind === 1) this.b.pendingColumn = true; else if (s.kind !== 0) this.b.pendingBreak = true; return; }
+      // (one that starts a new column, where the columns change, starts a page, as docx-read has it)
+      const kind: SectionBreak['kind'] = s.kind === 0 ? 'continuous' : s.kind === 3 ? 'evenPage' : s.kind === 4 ? 'oddPage' : 'nextPage';
+      this.b.pendingSection = { kind, page: { ...this.b.doc.page, ...s.page } };
+    };
     // fields: their codes are left out, what they show kept (a link's text links)
     const fields = new FieldStack();
     let row: TableCell[] = [];
@@ -988,7 +1058,7 @@ class DocReader {
       // widest, so one damaged row can't make every row huge)
       const most = tableColumnLimit(false, 0);
       if (rows.some((r) => r.cells.length > most)) this.warnings.add(wideTableNote(most));
-      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most), head: 0, lines: 'grid' };
+      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most, (note) => this.warnings.add(note)), head: 0, lines: 'grid' };
       this.b.table({ kind: 'table', table });
       // (a table ends a numbered list: what follows it counts again)
       this.counter.step({});
@@ -1110,7 +1180,7 @@ class DocReader {
         }
         // (a page break, or a section's end, [MS-DOC] 2.8.26 PlcfSed: where the next section goes on without a new page,
         // continuous, only the paragraph ends; and a section's end is its last paragraph's, never the middle of one)
-        else if (code === 0x0c) { const ends = sections.get(cp + 1); if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = ends === undefined && this.withStyleList(at).list && done.list ? done : null; } lineOf = null; if (ends !== 0) this.b.pendingBreak = true; continue; }
+        else if (code === 0x0c) { const ends = sections.get(cp + 1); if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = ends === undefined && this.withStyleList(at).list && done.list ? done : null; } lineOf = null; if (ends) startSection(ends); else this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;

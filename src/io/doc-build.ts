@@ -4,7 +4,7 @@
 
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
-import { OBJECT_CHAR, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle } from '../document/document';
+import { OBJECT_CHAR, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
 
 /** Style ids for headings by level, and the title (as Word's and ours are). */
 export const headingId = (level: number): string => `Heading${Math.max(1, Math.min(9, Math.round(level)))}`;
@@ -30,6 +30,10 @@ export class DocBuilder {
   private open = false;
   /** Something before the next paragraph (a page break read before its text). */
   pendingBreak = false;
+  /** The next paragraph starts a new column. */
+  pendingColumn = false;
+  /** The next paragraph starts this section. */
+  pendingSection: SectionBreak | null = null;
   /** Characters put in so far (each paragraph's end and object counts one): where the next text starts. */
   length = 0;
 
@@ -72,6 +76,8 @@ export class DocBuilder {
   endPara(ps: ParaStyle, rev?: string): void {
     const p = { ...ps };
     if (this.pendingBreak) { p.pageBreak = true; this.pendingBreak = false; }
+    if (this.pendingColumn) { p.colBreak = true; this.pendingColumn = false; }
+    if (this.pendingSection) { p.section = this.pendingSection; this.pendingSection = null; }
     this.paras.push(p);
     // (the line break takes the look of the text before it, not its link, tracked change, comment,
     // content control or field: a paragraph mark after deleted text is not deleted with it)

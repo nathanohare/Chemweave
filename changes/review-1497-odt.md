@@ -11,3 +11,6 @@ Fixed: Document: lists in OpenDocument files (.odt) keep their number formats, s
 Fixed: Document: OpenDocument files (.odt) open in their own default font, size and spacing, so documents from LibreOffice no longer turn into 11 pt Times New Roman.
 Fixed: Document: text made regular, or set back to automatic color, in a bold, italic or colored heading stays so in OpenDocument files (.odt).
 Fixed: Document: the space for headers and footers is saved and read as OpenDocument files (.odt) measure it, so pages break where they did.
+Fixed: Document: the columns of an old Word file (.doc), such as a two-column body under a one-column title, are kept when it is opened.
+Fixed: Document: a header or footer only on the first page, or only on even pages, now shows in LibreOffice when the document is saved as OpenDocument (.odt).
+Fixed: Document: list paragraphs indented further than their level keep that indent in OpenDocument files (.odt).
