@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -50,6 +50,28 @@ static APPROVED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// Bumped by Stop (xtb_stop): an xtb started before it is ended, not left to run to the end.
 static STOP: AtomicU32 = AtomicU32::new(0);
+
+/// Set when the app is closing (see `close`): an xtb started after that is ended at once.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// How many xtb runs (each with its folder) are not finished and cleaned up yet.
+static RUNNING: AtomicU32 = AtomicU32::new(0);
+
+/// Counts a run in RUNNING for as long as it is held, however the run ends.
+struct Running;
+
+impl Running {
+    fn begin() -> Self {
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// Whether a program path names xtb itself (so no other program can be run through this).
 fn is_xtb(exe: &str) -> bool {
@@ -177,19 +199,23 @@ fn too_long(limit: Duration) -> String {
     }
 }
 
-/// Runs a command to the end (or the time limit, or Stop), returning its standard output.
+/// Runs a command to the end (or the time limit, or Stop, or the app closing), returning its
+/// standard output.
 fn run_to_end(mut c: Command, limit: Duration) -> Result<String, String> {
+    let _running = Running::begin();
     let stop_at = STOP.load(Ordering::SeqCst);
     let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("xtb could not be started: {e}"))?;
     // both outputs are read as they come: a pipe nobody reads fills (about 64 KB) and xtb then
     // waits on it until the time limit
     fn read_all<R: std::io::Read + Send + 'static>(from: Option<R>) -> std::thread::JoinHandle<String> {
         std::thread::spawn(move || {
-            let mut s = String::new();
+            let mut b = Vec::new();
             if let Some(mut o) = from {
-                let _ = o.read_to_string(&mut s);
+                let _ = o.read_to_end(&mut b);
             }
-            s
+            // (xtb may write a path or a host name in the computer's own code page, which isn't always
+            // UTF-8: such a letter is replaced by U+FFFD, and the rest is kept)
+            String::from_utf8_lossy(&b).into_owned()
         })
     }
     let reader = read_all(child.stdout.take());
@@ -210,7 +236,7 @@ fn run_to_end(mut c: Command, limit: Duration) -> Result<String, String> {
                 return Ok(text);
             }
             Ok(None) => {
-                if STOP.load(Ordering::SeqCst) != stop_at {
+                if STOP.load(Ordering::SeqCst) != stop_at || CLOSING.load(Ordering::SeqCst) {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("stopped".into());
@@ -253,6 +279,33 @@ pub fn xtb_stop() {
     STOP.fetch_add(1, Ordering::SeqCst);
 }
 
+/// Ends any xtb running now and waits until each is gone and its folder removed, `limit` at most.
+fn stop_and_wait(limit: Duration) {
+    STOP.fetch_add(1, Ordering::SeqCst);
+    let start = Instant::now();
+    while RUNNING.load(Ordering::SeqCst) > 0 && start.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The app is closing: a program it started would go on without it, on every core, and leave its
+/// folder behind. (A few seconds at most: a run waiting for an answer in a window can't end now.)
+pub fn close() {
+    CLOSING.store(true, Ordering::SeqCst);
+    stop_and_wait(Duration::from_secs(3));
+}
+
+/// Does `work` in a new private folder under the system's temporary folder, removed afterwards.
+fn in_own_folder<T>(work: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    let _running = Running::begin();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let dir: PathBuf = std::env::temp_dir().join(format!("chem-illustrator-xtb-{}-{}-{stamp}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    make_private_dir(&dir).map_err(|e| format!("Could not make a private folder for xtb: {e}"))?;
+    let result = work(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
 /// One conformer through xtb: optimised (or a single point) at GFN2-xTB.
 #[tauri::command]
 pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, String> {
@@ -269,13 +322,10 @@ pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, St
     }
     tauri::async_runtime::spawn_blocking(move || {
         confirm_path(&app, &job.exe)?;
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir: PathBuf = std::env::temp_dir().join(format!("chem-illustrator-xtb-{}-{}-{stamp}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        make_private_dir(&dir).map_err(|e| format!("Could not make a private folder for xtb: {e}"))?;
-        let result = (|| {
+        in_own_folder(|dir| {
             write_input(&dir.join("input.xyz"), &job.xyz).map_err(|e| e.to_string())?;
             let mut c = command(&job.exe);
-            c.current_dir(&dir).arg("input.xyz").args(["--gfn", "2", "--chrg", &job.charge.to_string(), "--uhf", &job.uhf.to_string()]);
+            c.current_dir(dir).arg("input.xyz").args(["--gfn", "2", "--chrg", &job.charge.to_string(), "--uhf", &job.uhf.to_string()]);
             if job.opt {
                 c.args(["--opt", "normal"]);
             }
@@ -289,14 +339,14 @@ pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, St
             let out = run_to_end(c, LIMIT)?;
             let energy = parse_energy(&out).ok_or_else(|| "xtb finished without an energy.".to_string())?;
             let xyz = if job.opt {
-                std::fs::read_to_string(dir.join("xtbopt.xyz")).map_err(|_| "xtb finished without an optimized geometry.".to_string())?
+                // (read as the outputs are: its comment line is xtb's own text)
+                let b = std::fs::read(dir.join("xtbopt.xyz")).map_err(|_| "xtb finished without an optimized geometry.".to_string())?;
+                String::from_utf8_lossy(&b).into_owned()
             } else {
                 job.xyz.clone()
             };
             Ok(XtbResult { xyz, energy })
-        })();
-        let _ = std::fs::remove_dir_all(&dir);
-        result
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -305,6 +355,14 @@ pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Held by each test that runs a program: Stop ends every run there is, another test's too.
+    #[cfg(unix)]
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    #[cfg(unix)]
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     #[test]
     fn only_xtb_runs() {
@@ -327,6 +385,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stop_ends_a_run() {
+        let _alone = alone();
         let t = std::thread::spawn(|| {
             let mut c = Command::new("sleep");
             c.arg("30");
@@ -342,12 +401,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_program_that_does_not_answer_the_version_check_is_not_blamed_on_a_conformer() {
+        let _alone = alone();
         let run = || {
             let mut c = Command::new("sleep");
             c.arg("30");
             run_to_end(c, Duration::from_millis(300))
         };
-        let got = match run() { Err(e) if e == "stopped" => run(), r => r };
+        let got = run();
         assert_eq!(got, Err("That program didn't answer, so it was stopped.".to_string()));
         assert!(too_long(LIMIT).contains("15 minutes"));
     }
@@ -355,6 +415,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn much_error_output_does_not_stall_a_run() {
+        let _alone = alone();
         // 200 KB on stderr, more than a pipe holds; an unread pipe left this waiting for the limit
         let run = || {
             let mut c = Command::new("sh");
@@ -362,8 +423,7 @@ mod tests {
             run_to_end(c, Duration::from_secs(10))
         };
         let start = Instant::now();
-        // (Stop pressed by the test above, running at the same time, ends a run too: once more then)
-        let got = match run() { Err(e) if e == "stopped" => run(), r => r };
+        let got = run();
         assert_eq!(got.map(|s| s.trim().to_string()), Ok("done".to_string()));
         assert!(start.elapsed() < Duration::from_secs(5));
     }
@@ -371,25 +431,76 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_run_says_what_xtb_wrote_to_its_error_output() {
+        let _alone = alone();
         let run = || {
             let mut c = Command::new("sh");
             c.args(["-c", "echo normal output; echo 'abnormal termination of xtb' >&2; exit 1"]);
             run_to_end(c, Duration::from_secs(10))
         };
-        let got = match run() { Err(e) if e == "stopped" => run(), r => r };
+        let got = run();
         assert_eq!(got, Err("xtb stopped with an error: abnormal termination of xtb".to_string()));
     }
 
     #[cfg(unix)]
     #[test]
     fn a_failed_run_is_a_failure_even_with_an_energy_printed() {
+        let _alone = alone();
         let run = || {
             let mut c = Command::new("sh");
             c.args(["-c", "echo '  | TOTAL ENERGY             -5.070544440612 Eh   |'; echo 'FAILED TO CONVERGE' >&2; exit 128"]);
             run_to_end(c, Duration::from_secs(10))
         };
-        let got = match run() { Err(e) if e == "stopped" => run(), r => r };
+        let got = run();
         assert_eq!(got, Err("xtb stopped with an error: FAILED TO CONVERGE".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_the_app_ends_a_run_and_removes_its_folder() {
+        let _alone = alone();
+        let (tell, told) = std::sync::mpsc::channel();
+        let t = std::thread::spawn(move || {
+            in_own_folder(|dir| {
+                let mut c = Command::new("sh");
+                // (the shell becomes the sleep, so the number written is the running program's)
+                c.current_dir(dir).args(["-c", "echo $$ > pid; exec sleep 30"]);
+                tell.send(dir.to_path_buf()).unwrap();
+                run_to_end(c, Duration::from_secs(60))
+            })
+        });
+        let dir = told.recv().unwrap();
+        let start = Instant::now();
+        let pid = loop {
+            let text = std::fs::read_to_string(dir.join("pid")).unwrap_or_default();
+            if text.ends_with('\n') {
+                break text.trim().parse::<i32>().unwrap();
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "the program never started");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let alive = || unsafe { libc::kill(pid, 0) } == 0;
+        assert!(alive() && dir.exists());
+        // (what close() does; its flag is for good, so it is not set in a test)
+        stop_and_wait(Duration::from_secs(20));
+        assert!(!alive(), "xtb still runs after the app closed");
+        assert!(!dir.exists(), "its folder is still there");
+        assert_eq!(t.join().unwrap(), Err("stopped".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_that_is_not_utf8_keeps_the_energy_and_the_reason() {
+        let _alone = alone();
+        // \351 is an accented e in Latin-1 and Windows-1252, and no UTF-8 on its own
+        let run = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            run_to_end(c, Duration::from_secs(10))
+        };
+        let out = run(r"printf 'program call: caf\351/xtb\n | TOTAL ENERGY   -5.07 Eh  |\n'").unwrap();
+        assert_eq!(parse_energy(&out), Some(-5.07));
+        let err = run(r"printf 'caf\351: abnormal termination of xtb\n' >&2; exit 1").unwrap_err();
+        assert!(err.contains("abnormal termination of xtb"), "{err}");
     }
 
     #[test]

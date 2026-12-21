@@ -11,3 +11,5 @@ Fixed: NMR Spectrum window: a solvent chosen there is predicted and shown also w
 Fixed: Analysis panel, NMR: folding one structure's NMR section leaves the shifts and hover marks of the other selected structures on the drawing.
 Fixed: Analysis panel, NMR: the SI text of a compound with no predicted ¹H or ¹³C signals (hexafluorobenzene has no ¹H signals) leaves that nucleus out instead of writing an empty shift list.
 Fixed: NMR Spectrum window: the MHz list follows the frequency chosen in NMR Settings.
+Fixed: Desktop app: quitting during xTB Refine ends the running xtb program and removes its temporary folder, instead of leaving it on every core of the computer.
+Fixed: Desktop app: xTB Refine works when xtb writes a letter that isn't UTF-8 (an accent in its folder's name on Windows), instead of saying "xtb finished without an energy", and a failed run still gives its reason.
