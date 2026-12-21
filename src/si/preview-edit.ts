@@ -22,11 +22,11 @@ export type EditKind =
   /** It runs over more than one source (a field and the text after it): refused. */
   | { kind: 'across' };
 
-/** Sources whose stored value is the markup text format (escaped when typed into). */
+/** Sources whose stored value is the markup text format (escaped when typed into). Not a compound's name, whose only markup is its italics (markupOf). */
 export function markupSrc(src: string): boolean {
   const s = parseSrc(src);
   if (!s) return false;
-  return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 's' && s.field === 'caption') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references' || s.field === 'name'));
+  return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 's' && s.field === 'caption') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references'));
 }
 
 /**

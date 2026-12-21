@@ -460,13 +460,11 @@ function autoValues(c: SiCompound): Set<string> {
 }
 
 const SCALE = /^\s*(\d*[.,]?\d+)\s*(mmol|[µμu]mol|mol)\s*\.?\s*$/i;
-const TO_MMOL: Record<string, number> = { mmol: 1, 'µmol': 0.001, mol: 1000 };
 function parseScale(text: string): [string, string] | null {
   const m = SCALE.exec(text);
   if (!m) return null;
-  const u = m[2].toLowerCase().replace('μ', 'µ');
+  const u = unitKey(m[2].toLowerCase());
   const unit = u === 'umol' ? 'µmol' : u;
-  if (!(unit in TO_MMOL)) return null;
   let n = m[1].replace(',', '.');
   if (n.startsWith('.')) n = '0' + n;
   return [n, unit];

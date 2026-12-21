@@ -72,6 +72,8 @@ export interface ReportData {
   readable: boolean;
   profile: boolean;
   scans: number;
+  /** Every intensity in its spectra is 0 or below. */
+  noIntensity?: boolean;
 }
 
 export const r6 = (v: number): number => Math.round(v * 1e6) / 1e6;
@@ -130,6 +132,9 @@ function kindName(name: string): string {
 export function summary(d: ReportData): string {
   if (!d.readable) return d.message;
   const n = d.mz.length;
+  // (spectra that gave no peak: every intensity in them is 0 or below, or they are too short or otherwise have no top to pick)
+  if (!n && d.scans && d.noIntensity) return `${d.kind}: ${d.scans === 1 ? 'its spectrum has' : `its ${d.scans} spectra have`} no peak with any intensity, so no m/z values could be read from it.`;
+  if (!n && d.scans) return `${d.kind}: no peaks could be found in its ${d.scans === 1 ? 'spectrum' : `${d.scans} spectra`}, so no m/z values could be read from it.`;
   if (!n) return `${d.kind}: no m/z values found in it.`;
   let what = `${n} m/z value${n !== 1 ? 's' : ''}`;
   if (d.scans) {
@@ -365,9 +370,15 @@ export function centroid(mz: number[], intensity: number[], minRel = MIN_REL_INT
   return [ox, oy];
 }
 
+/** The m/z values scanPeaks gives for a spectrum whose every intensity is 0 or below (told from one that only gave no peak). */
+const NO_INTENSITY: number[] = [];
+
 /** One spectrum's peaks: centroided when it is profile data (null: decided by looking), small ones dropped. */
 function scanPeaks(mzIn: ArrayLike<number>, intIn: ArrayLike<number>, profile: boolean | null): [number[], number[], boolean] {
   const n = Math.min(mzIn.length, intIn.length);
+  let some = false;
+  for (let i = 0; i < n && !some; i++) some = !(intIn[i] <= 0);
+  if (n && !some) return [NO_INTENSITY, [], profile === true];
   let mz: number[] = [], inten: number[] = [];
   for (let i = 0; i < n; i++) if (Number.isFinite(mzIn[i]) && Number.isFinite(intIn[i]) && mzIn[i] > 0) { mz.push(mzIn[i]); inten.push(intIn[i]); }
   if (!mz.length) return [mz, inten, false];
@@ -415,7 +426,7 @@ export function mergePeaks(scans: [number[], number[]][], ppm = MERGE_PPM): [num
 
 function spectraResult(kind: string, scans: [number[], number[]][], profiles: boolean[]): ReportData {
   const [mz, inten] = mergePeaks(scans);
-  return data(kind, { mz, intensity: inten, scans: scans.length, profile: profiles.some(Boolean) });
+  return data(kind, { mz, intensity: inten, scans: scans.length, profile: profiles.some(Boolean), ...(scans.length && scans.every(([m]) => m === NO_INTENSITY) ? { noIntensity: true } : {}) });
 }
 
 function base64Bytes(text: string): Uint8Array {

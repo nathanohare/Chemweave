@@ -19,7 +19,7 @@ import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TableData
 import { plainText, type RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
-import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { believableDpi, dataUrl, imageSize, pictureMime } from '../render/images';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
 import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
@@ -215,7 +215,7 @@ function textObjects(text: string): TextObject[] {
 
 // ---------------------------------------------------------------- pictures
 
-/** Dots per inch a PNG or JPEG says it was made at (null when it doesn't say). */
+/** Dots per inch a PNG or JPEG says it was made at (null when it doesn't say, or says one no picture has). */
 export function pictureDpi(b: Uint8Array, mime: string): number | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (mime === 'image/png') {
@@ -223,15 +223,15 @@ export function pictureDpi(b: Uint8Array, mime: string): number | null {
       const len = dv.getUint32(i);
       const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
       // (a density of 0 says nothing, PNG 1.2 section 4.2.4.2: the picture is at 96 an inch, not infinitely big)
-      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const ppm = dv.getUint32(i + 8); return ppm > 0 ? ppm * 0.0254 : null; }
+      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const ppm = dv.getUint32(i + 8); return believableDpi(ppm * 0.0254); }
       if (type === 'IDAT' || type === 'IEND') break;
       i += 12 + len;
     }
   }
   if (mime === 'image/jpeg' && b.length > 18 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
     const unit = b[13], x = dv.getUint16(14);
-    if (unit === 1 && x > 1) return x;
-    if (unit === 2 && x > 1) return x * 2.54;
+    if (unit === 1) return believableDpi(x);
+    if (unit === 2) return believableDpi(x * 2.54);
   }
   return null;
 }

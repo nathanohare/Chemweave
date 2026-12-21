@@ -248,6 +248,52 @@ fn seg_name(n: &str) -> String {
     if crate::windows_device_path(&t) { tidy(&fit_name(format!("_{t}"))) } else { t }
 }
 
+/// The folders at the project's top that Chemweave puts its own files in, and leaves out of its
+/// copies by those very names (build/ from a saved file, snapshots/ from a snapshot).
+const OWN_FOLDERS: &[&str] = &["build", "snapshots"];
+
+/// Which of OWN_FOLDERS a zip holds at its project's top, and how deep that top is (0, or 1 for a zip
+/// of the folder), from its entries as names and whether each is a folder. On a disk that doesn't
+/// tell case apart, a Build/ of the person's own beside build/ would be unpacked into it and lost
+/// with it at the next save, so `unpack` gives it a name of its own (own_folder_name).
+fn own_folders_in<'a>(entries: impl Iterator<Item = (&'a [String], bool)> + Clone) -> (Vec<String>, Vec<&'static str>) {
+    let project = |n: &String| n.eq_ignore_ascii_case(PROJECT_FILE);
+    let mut tops: std::collections::BTreeMap<String, &'a String> = std::collections::BTreeMap::new();
+    let mut at_top = false;
+    for (parts, is_dir) in entries.clone() {
+        match parts {
+            [f] if !is_dir && project(f) => at_top = true,
+            [top, f] if !is_dir && project(f) => {
+                tops.entry(top.to_lowercase()).or_insert(top);
+            }
+            _ => {}
+        }
+    }
+    let root: Vec<String> = if !at_top && tops.len() == 1 { tops.into_keys().collect() } else { Vec::new() };
+    let own = OWN_FOLDERS
+        .iter()
+        .copied()
+        .filter(|own| {
+            entries.clone().any(|(parts, is_dir)| {
+                parts.get(root.len()).is_some_and(|n| n == own) && (is_dir || parts.len() > root.len() + 1) && under_root(parts, &root)
+            })
+        })
+        .collect();
+    (root, own)
+}
+
+/// Whether a zipped path starts with the project's own folder `root` (in lower case).
+fn under_root(parts: &[String], root: &[String]) -> bool {
+    parts.len() >= root.len() && root.iter().zip(parts).all(|(r, p)| p.to_lowercase() == *r)
+}
+
+/// The name a folder at the project's top gets when it is one of `own` in other letter case (Build/
+/// beside build/): with "_" in front, as other names that can't be kept get. None for any other folder.
+fn own_folder_name(parts: &[String], depth: usize, root: &[String], own: &[&str]) -> Option<String> {
+    let name = &parts[depth];
+    (depth == root.len() && under_root(parts, root) && own.iter().any(|o| name != o && name.eq_ignore_ascii_case(o))).then(|| format!("_{name}"))
+}
+
 /// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
 /// project's own folder is in it: `into` itself, or the one folder inside that holds the
 /// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
@@ -257,7 +303,9 @@ fn seg_name(n: &str) -> String {
 /// under a name it can (windows_safe_name): writing it as it is would write to the device, or
 /// fail, and leaving it out would lose it at the next save, which packs the folder again. (The
 /// zip library's own check of names leaves all of these out on Windows, so its names are read
-/// here instead, with the same "..", root and drive checks.)
+/// here instead, with the same "..", root and drive checks.) Where names in any letter case are one
+/// file, a Build/ or Snapshots/ beside the build/ or snapshots/ in the zip is renamed too
+/// (own_folder_name).
 pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>), String> {
     let mut renamed: Vec<String> = Vec::new();
     // (only an ordinary file, links followed: a pipe or a device dropped or opened in its place is refused, not waited on)
@@ -375,6 +423,15 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     let fit: fn(String) -> String = if rename_devices { fit_name } else { fit_disk };
     // (a name as it is unpacked: made safe on Windows; elsewhere only cut when the disk can't hold it)
     let seg = |n: &str| if rename_devices { seg_name(n) } else { fit_disk(n.to_string()) };
+    let (root_key, own) = if case_insensitive { own_folders_in(planned.iter().map(|p| (p.parts.as_slice(), p.is_dir))) } else { (Vec::new(), Vec::new()) };
+    // (a folder's or a file's name as it is unpacked, before it is told apart from the others there)
+    let want = |parts: &[String], depth: usize, is_seg_dir: bool| -> String {
+        let raw = &parts[depth];
+        if let Some(n) = is_seg_dir.then(|| own_folder_name(parts, depth, &root_key, &own)).flatten() {
+            return n;
+        }
+        seg(raw)
+    };
     let mut active: Vec<usize> = (0..planned.len()).collect();
     let mut depth = 0usize;
     while !active.is_empty() {
@@ -382,7 +439,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             let p = &planned[idx];
             let raw = &p.parts[depth];
             let is_seg_dir = p.is_dir || depth + 1 < p.parts.len();
-            let unchanged = seg(raw) == *raw;
+            let unchanged = want(&p.parts, depth, is_seg_dir) == *raw;
             if unchanged {
                 let child_key = join_key(&p.mapped_key, raw);
                 reserved.insert(child_key.clone());
@@ -398,7 +455,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             }
             let raw = planned[idx].parts[depth].clone();
             let parent_key = planned[idx].mapped_key.clone();
-            let n = seg(&raw);
+            let n = want(&planned[idx].parts, depth, true);
             let chosen = if n == raw {
                 n
             } else {
@@ -1677,6 +1734,74 @@ mod tests {
         // (an empty folder entry renamed is said too)
         assert!(root.join("_AUX").is_dir());
         assert!(renamed.contains(&"AUX/ → _AUX/".to_string()), "{renamed:?}");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A project file of these files (each holding its own name) and folder entries (ending in "/").
+    fn zip_of(file: &Path, names: &[&str]) {
+        let mut z = ZipWriter::new(std::fs::File::create(file).unwrap());
+        for name in names {
+            if name.ends_with('/') {
+                z.add_directory(*name, SimpleFileOptions::default()).unwrap();
+            } else {
+                z.start_file(*name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+        }
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn a_build_folder_of_the_persons_own_beside_build_is_kept_through_open_and_save() {
+        // (as Windows opens it, where Build/ and build/ are one folder: Build/'s files, unpacked into
+        // build/, were left out with it at the next save)
+        let base = tmp("own-build");
+        let cases: [(&str, &[&str], &str); 4] = [
+            ("files", &["project.json", "build/undo.json", "Build/notes.txt"], "Build/notes.txt → _Build/notes.txt"),
+            ("theirs-first", &["Build/notes.txt", "build/undo.json", "project.json"], "Build/notes.txt → _Build/notes.txt"),
+            // (a zip tool's entry for an empty build/ makes the folder too)
+            ("empty", &["project.json", "build/", "Build/", "Build/notes.txt"], "Build/notes.txt → _Build/notes.txt"),
+            // (a zip of the project's folder)
+            ("nested", &["My SI/project.json", "My SI/build/undo.json", "My SI/Build/notes.txt"], "My SI/Build/notes.txt → My SI/_Build/notes.txt"),
+        ];
+        for (tag, names, note) in cases {
+            let file = base.join(format!("{tag}.chemsi"));
+            zip_of(&file, names);
+            let (root, renamed) = unpack(&file, &base.join(tag), true).unwrap();
+            assert_eq!(renamed, vec![note.to_string()], "{tag}");
+            let saved = base.join(format!("{tag} saved.chemsi"));
+            pack_working(&root, &saved, &[]).unwrap();
+            let mut zip = ZipArchive::new(std::fs::File::open(&saved).unwrap()).unwrap();
+            let got: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+            assert_eq!(got, vec!["_Build/notes.txt", "project.json"], "{tag}");
+        }
+        // (two of the person's own, and a _Build/ there already: none merged with another's files lost)
+        let file = base.join("three.chemsi");
+        zip_of(&file, &["project.json", "build/undo.json", "Build/a.txt", "BUILD/a.txt", "_build/a.txt", "Snapshots/mine.zip", "snapshots/x.zip"]);
+        let (root, _) = unpack(&file, &base.join("three"), true).unwrap();
+        let mut held: Vec<Vec<u8>> = files_of(&root, &[], None).unwrap().into_iter().map(|(_, p)| std::fs::read(p).unwrap()).collect();
+        held.sort();
+        assert_eq!(held, [&b"BUILD/a.txt"[..], b"Build/a.txt", b"Snapshots/mine.zip", b"_build/a.txt", b"project.json", b"snapshots/x.zip"]);
+        assert!(root.join("_Snapshots/mine.zip").is_file());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_build_folder_alone_or_deeper_in_the_project_keeps_its_name() {
+        let base = tmp("own-build-alone");
+        let file = base.join("p.chemsi");
+        zip_of(&file, &["project.json", "Build/notes.txt", "sections/build/a.txt", "sections/Build/b.txt", "Snapshots/mine.zip"]);
+        let (root, renamed) = unpack(&file, &base.join("open"), true).unwrap();
+        assert_eq!(renamed, Vec::<String>::new());
+        assert!(root.join("Build/notes.txt").is_file() && root.join("sections/Build/b.txt").is_file());
+        // (a disk that tells case apart keeps both by their own names)
+        let file = base.join("both.chemsi");
+        zip_of(&file, &["project.json", "build/undo.json", "Build/notes.txt"]);
+        if !dir_is_case_insensitive(&base) {
+            let (root, renamed) = unpack(&file, &base.join("both"), false).unwrap();
+            assert_eq!(renamed, Vec::<String>::new());
+            assert!(root.join("Build/notes.txt").is_file());
+        }
         std::fs::remove_dir_all(&base).unwrap();
     }
 

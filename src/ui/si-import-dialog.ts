@@ -61,6 +61,13 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
 /** Stored text without its formatting marks. */
 const plainMarkup = (text: string): string => parseMarkup(text || '').map((p) => p.runs.map((r) => r.text).join('')).join('\n');
 
+/** A line of a section's text as the review shows it: plain, with a figure or table it places by its label ("[Figure S1: …]"), aligned or not. */
+export function lineForReview(line: string, figures: ReadonlyMap<string, ImportedFigure>): string {
+  const p = parseMarkup(line)[0];
+  const fig = figures.get(p?.figure ?? p?.table ?? '');
+  return fig ? `[${fig.label || (p.figure !== undefined ? 'figure' : 'table')}: ${plainMarkup(line).trim()}]` : plainMarkup(line);
+}
+
 /** A text box about as tall as its text (2 to `max` lines). */
 function textBox(value: string, onInput: ((v: string) => void) | null, max = 8, label = ''): HTMLTextAreaElement {
   const t = el('textarea', 'si-imp-text');
@@ -395,15 +402,6 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       for (const s of spectraOf(c)) spectrumRow(f, s);
       row(f, 'As printed', textBox(c.original, null, 10, 'As printed'));
       return f;
-    }
-
-    function lineForReview(line: string, figures: Map<string, ImportedFigure>): string {
-      const m = /^!(figure|table)\{(\w+)\}\s*(.*)$/.exec(line);
-      if (m && figures.has(m[2])) {
-        const fig = figures.get(m[2])!;
-        return `[${fig.label || m[1]}: ${plainMarkup(m[3])}]`;
-      }
-      return plainMarkup(line);
     }
 
     function sectionPage(s: ImportedSection): HTMLElement {
