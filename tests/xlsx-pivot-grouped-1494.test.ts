@@ -83,7 +83,8 @@ describe('PivotTables with grouped dates or a calculated field', () => {
     expect(dom(p[T1]).getElementsByTagName('rowItems').length).toBe(1);
     // the parts name each other, and the workbook the cache
     const rid = cache.documentElement.getAttributeNS(R, 'id');
-    expect(p['xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels']).toMatch(new RegExp(`Id="${rid}"[^>]*pivotCacheRecords1\\.xml`));
+    const rel = [...dom(p['xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels']).getElementsByTagName('Relationship')].find((r) => r.getAttribute('Id') === rid);
+    expect(rel?.getAttribute('Target')).toBe('pivotCacheRecords1.xml');
     const id = /<pivotCache cacheId="(\d+)"/.exec(p['xl/workbook.xml'])![1];
     expect(dom(p[T1]).documentElement.getAttribute('cacheId')).toBe(id);
   });
