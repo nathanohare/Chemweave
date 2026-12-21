@@ -11,7 +11,9 @@
 
 import { chemRuns } from '../text/chemtext';
 import { labelFromParts, labelParts, type LabelPart } from './energy';
-import { DIAGRAM_BY_ID, laneSplit, lineParts, readsIcons, shownText, type DiagramData } from './diagrams';
+import type { Contents } from '../model';
+import { DIAGRAM_BY_ID, diagramStructureLines, laneSplit, lineParts, readsIcons, shownText, type DiagramData } from './diagrams';
+import { ICON_PREFIX, iconInfo, iconsLoaded } from './icons';
 import { parseTaskLine } from './timescale';
 import { minOf } from '../io/min-max';
 
@@ -46,7 +48,8 @@ export function usesHierarchy(layout: string): boolean {
 }
 
 const TERMINAL_RE = /^(start|begin|end|finish|stop|done)$/i;
-const ICON_ROW_RE = /^((?:[•\-*–·▪◦]\s+)?)\[([a-z0-9-]+)\]\s*/i;
+// (the same names as diagrams.ts reads: [Pd] and [PdCl2] are words)
+const ICON_ROW_RE = /^((?:[•\-*–·▪◦]\s+)?)\[(?![A-Z].?\]|[^\]]*[a-z][A-Z])([A-Za-z0-9-]+)\]\s*/;
 
 const plain = (ps: { text: string }[]) => ps.map((p) => p.text).join('');
 
@@ -264,12 +267,6 @@ function withLane(level: number, words: string, wordsRich: LabelPart[] | undefin
   return composeRow(level, !clean ? '' : words ? `${clean}: ` : `${clean}:`, words, '', wordsRich);
 }
 
-/** Set or clear `Lane: ` on a whole `swimlane` row, in place of the lane it names, keeping `row.rich` on its words. */
-export function setRowLane(row: DiagramRow, lane: string): DiagramRow {
-  const cur = rowLane(row);
-  return withLane(row.level, cur.words, cur.wordsRich, lane);
-}
-
 const isDatedLayout = (layout: string): boolean => layout === 'dated-timeline' || layout === 'gantt';
 
 /** Split a `dated-timeline` or `gantt` row into its trailing `: date` / range and clean task/milestone words. */
@@ -297,13 +294,6 @@ export function rowDate(row: DiagramRow, layout: string): { date: string; words:
 function withDate(level: number, words: string, wordsRich: LabelPart[] | undefined, date: string): DiagramRow {
   const clean = date.trim();
   return composeRow(level, '', words, clean ? `: ${clean}` : '', wordsRich);
-}
-
-/** Set or clear `: date` on a whole `dated-timeline` or `gantt` row, in place of its date, keeping `row.rich` on its words. */
-export function setRowDate(row: DiagramRow, layout: string, date: string): DiagramRow {
-  if (!isDatedLayout(layout)) return cloneRow(row);
-  const cur = rowDate(row, layout);
-  return withDate(row.level, cur.words, cur.wordsRich, date);
 }
 
 /** Recognize flowchart / swimlane node kind (`step`, `decision` ending in `?`, or `terminal` Start/End) and clean words. */
@@ -390,9 +380,10 @@ function rowOfParts(p: RowParts, level: number, layout: string): DiagramRow {
   const beside = readsBeside(layout, level);
   let row: DiagramRow;
   if (beside === 'icon') {
-    // (an icon newly typed in front of the words wins over the one chosen before)
+    // (an icon newly typed in front of the words wins over the one chosen before, if there is an icon of that name)
     const typed = typedTag(p.words);
-    row = withIcon(level, p.words, p.wordsRich, typed && typed !== p.tag ? null : p.icon);
+    const wins = typed && typed !== p.tag && (!p.icon || !iconsLoaded() || iconInfo(ICON_PREFIX + typed));
+    row = withIcon(level, p.words, p.wordsRich, wins ? null : p.icon);
   } else if (beside === 'date') {
     row = withDate(level, p.words, p.wordsRich, p.date);
   } else {
@@ -433,10 +424,24 @@ export function rowWithWords(row: DiagramRow, words: { label: string; rich?: Lab
 /**
  * Two items made one (Backspace at the start of the lower one): the words of both, and what stands
  * beside the upper one's; where it has no lane, date, icon or shape of its own, the lower one's.
+ * A lane or date with no box to go to stays in the words, so nothing on show is lost.
  */
 export function joinRows(upper: DiagramRow, lower: DiagramRow, layout: string): DiagramRow {
   const read = (r: DiagramRow): RowParts => settleRow(r, layout).parts ?? readRow(r, layout);
-  const up = read(upper), low = read(lower);
+  const here = readsBeside(layout, upper.level), there = readsBeside(layout, lower.level);
+  const whole: DiagramRow = { level: upper.level, label: lower.label, ...(lower.rich ? { rich: lower.rich } : {}) };
+  const up = read(upper);
+  let low = read(here === there ? lower : whole);
+  if (!here && there) {
+    // (a line under an item has no boxes: the lower item's line goes in whole, without its icon, which isn't drawn there)
+    const own = read(lower);
+    low = there === 'icon' || (there === 'lane' && !own.words) ? own : low;
+  } else {
+    // the lane or date the lower one's own words name, when the upper one has its own
+    const shown = here === there ? lower.parts : { words: whole.label, wordsRich: whole.rich, lane: '', date: '' };
+    const kept = here === 'lane' ? up.lane.trim() && low.lane && !shown?.lane.trim() : here === 'date' && up.date.trim() && low.date && !shown?.date.trim();
+    if (shown && kept) low = { ...low, words: shown.words, wordsRich: shown.wordsRich };
+  }
   const both = labelFromParts([...labelParts(up.words, up.wordsRich), ...labelParts(low.words, low.wordsRich)].filter((p) => p.text));
   return rowWithParts(upper, {
     words: both.label,
@@ -447,6 +452,35 @@ export function joinRows(upper: DiagramRow, lower: DiagramRow, layout: string): 
     date: up.date.trim() ? up.date : low.date,
     kind: up.kind === 'decision' ? up.kind : low.kind,
   }, layout);
+}
+
+// ---------------------------------------------------------------- structures held in items
+
+/**
+ * The structures `rows` keep in `layout`, holding `structs` (one for each row): a Block list's
+ * sub-item, or an item past a Matrix's four, has no shape to hold one.
+ */
+export function keptStructures(rows: DiagramRow[], structs: (Contents | null | undefined)[], layout: string): Set<Contents> {
+  const eff = rows.map((r, k) => (!r.label.trim() && structs[k]?.atoms.length ? { ...r, label: '[]' } : r));
+  const valid = diagramStructureLines({ layout, text: fromRows(eff, layout).text });
+  const kept = new Set<Contents>();
+  let n = 0;
+  eff.forEach((r, k) => {
+    if (!('\t'.repeat(Math.max(0, r.level)) + r.label).trim()) return;
+    n++;
+    const st = structs[k];
+    if (st?.atoms.length && valid.has(n)) kept.add(st);
+  });
+  return kept;
+}
+
+/**
+ * Whether changing the rows from `before` to `after` loses a structure kept until then (by which
+ * are kept, not how many: a change that keeps one in place of another loses one too).
+ */
+export function losesStructure(before: DiagramRow[], had: (Contents | null | undefined)[], after: DiagramRow[], has: (Contents | null | undefined)[], layout: string): boolean {
+  const kept = keptStructures(after, has, layout);
+  return [...keptStructures(before, had, layout)].some((st) => !kept.has(st));
 }
 
 // ---------------------------------------------------------------- block reordering & mirroring

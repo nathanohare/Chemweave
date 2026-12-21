@@ -4,7 +4,7 @@
 // one input event for each character, as a person types it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Doc } from '../src/model';
+import { Doc, type Contents } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { POINTS } from '../src/editor/arrange';
 import { plainMeasure } from '../src/chem/reaction';
@@ -12,8 +12,10 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { ENERGY_DEFAULTS } from '../src/design/energy';
 import { newDSplitPlate } from '../src/design/plates';
-import { diagramParts, newDiagram, putDiagram, type DiagramData } from '../src/design/diagrams';
-import { fromRows, rowFlowKind, rowsOf, setRowFlowKind } from '../src/design/diagram-rows';
+import { applyDiagramStructures, DIAGRAM_LAYOUTS, diagramParts, diagramStructureLines, newDiagram, putDiagram, readDiagramStructures, type DiagramData } from '../src/design/diagrams';
+import { fromRows, joinRows, rowFlowKind, rowsOf, setRowFlowKind } from '../src/design/diagram-rows';
+import { setIconData } from '../src/design/icons';
+import { parseTaskLine } from '../src/design/timescale';
 import { askDiagram } from '../src/ui/diagram-dialog';
 import { DiagramPane } from '../src/ui/diagram-pane';
 
@@ -25,8 +27,18 @@ afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); });
 
 const TAB = '\t';
 
-function open(layout: string, text: string, rich?: DiagramData['rich']) {
-  const pending = askDiagram({ ...newDiagram(layout, text), ...(rich ? { rich } : {}) }, { preview: () => '', scale: 1 });
+/** A ring of six carbons, to hold in an item. */
+function ring(): Contents {
+  const d = new Doc();
+  d.edit('Ring', () => {
+    const ids = [0, 1, 2, 3, 4, 5].map((k) => d.addAtom(14 * Math.cos(k * Math.PI / 3), 14 * Math.sin(k * Math.PI / 3), 6).id);
+    ids.forEach((a, k) => d.addBond(a, ids[(k + 1) % 6], 1));
+  });
+  return d.contents();
+}
+
+function open(layout: string, text: string, rich?: DiagramData['rich'], structures?: Record<string, Contents>) {
+  const pending = askDiagram({ ...newDiagram(layout, text), ...(rich ? { rich } : {}) }, { preview: () => '', scale: 1, ...(structures ? { structures } : {}) });
   const dlg = document.querySelector<HTMLDialogElement>('dialog.diagram-studio')!;
   const words = (i: number) => dlg.querySelectorAll<HTMLElement>('.dg-row')[i];
   const chip = (i: number, kind: 'lane' | 'date') => dlg.querySelectorAll('.dg-card')[i].querySelector<HTMLInputElement>(`.dg-${kind}-chip`)!;
@@ -163,6 +175,19 @@ describe('a date or ratio typed in an item', () => {
   });
 });
 
+describe('a number after a colon, written close', () => {
+  it('is a date or a step after something counted, or when it is a year', () => {
+    for (const [line, name, when] of [
+      ['Phase 2:2026', 'Phase 2', '2026'], ['Q1:2026', 'Q1', '2026'], ['Review Q1:2026', 'Review Q1', '2026'], ['Task 1:5', 'Task 1', '5'],
+      ['Step 2:10', 'Step 2', '10'], ['Week1:3', 'Week1', '3'], ['Aim 1.2:5', 'Aim 1.2', '5'], ['Batch 3:12', 'Batch 3', '12'], ['Route 2:2026', 'Route 2', '2026'], ['Launch:2026', 'Launch', '2026'],
+    ]) expect(parseTaskLine(line), line).toEqual({ name, when });
+  });
+  it('is part of the name when the two are a ratio or a time', () => {
+    for (const line of ['Ligand 3:1', '3:1', 'dr 20:1', 'er 95:5', 'S/C 1:1000', 'Mix 1.5:1', 'Multitask 3:1', 'Meeting: 10:30']) expect(parseTaskLine(line), line).toBeNull();
+    expect(parseTaskLine('Ligand 3:1: Mar 2026')).toEqual({ name: 'Ligand 3:1', when: 'Mar 2026' });
+  });
+});
+
 describe('lines under an item', () => {
   it('can be made with Tab in a chevron process, a timeline and a bending process', async () => {
     for (const layout of ['chevrons', 'timeline', 'arch', 'arrow-circles', 'honeycomb']) {
@@ -205,9 +230,136 @@ describe('the Tab key', () => {
   });
 });
 
+describe('an item that holds a structure', () => {
+  it('stays where it is in the Diagram window when indenting it would lose the structure, and Tab moves on', () => {
+    const w = open('chevrons', 'One\nTwo\nThree', undefined, { 2: ring() });
+    const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    w.words(1).dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
+    expect(w.dlg.querySelector('.dg-struct-note')!.textContent).toMatch(/lose a structure/);
+    expect(w.dlg.querySelectorAll<HTMLElement>('.dg-card')[1].dataset.level).toBe('0');
+  });
+
+  it('keeps it in the quick controls of every layout, whether Tab, the indent button or the outdent button is used', () => {
+    let refused = 0;
+    for (const l of DIAGRAM_LAYOUTS) {
+      for (const text of ['One\nTwo\nThree', `One\n${TAB}Two\nThree\nFour\nFive`]) {
+        const lines = [...diagramStructureLines({ layout: l.id, text })];
+        for (const line of lines) {
+          // (the buttons and the keys do the same: the longer outline takes the keys only)
+          for (const how of text.includes(TAB) ? ['Tab', 'Shift+Tab'] : ['Tab', 'indent', 'outdent']) {
+            const w = withStructures(l.id, text, [line]);
+            const what = `${l.id} ${JSON.stringify(text)} line ${line} ${how}`;
+            expect(w.held(), what).toEqual([String(line)]);
+            // (the row moved: the one with the structure, or the one before it)
+            for (const row of new Set([line - 1, 1])) {
+              const was = w.text(), told = w.notices.length;
+              if (how.endsWith('Tab')) w.input(row).dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: how !== 'Tab', bubbles: true, cancelable: true }));
+              else w.pane.el.querySelectorAll<HTMLButtonElement>(`[data-dp-act="${how}"]`)[row].click();
+              expect(w.held(), what).toEqual([String(line)]);
+              if (w.notices.length > told) { refused++; expect(w.text(), what).toBe(was); }
+            }
+          }
+        }
+      }
+    }
+    expect(refused).toBeGreaterThan(17);
+  }, 60000);
+
+  it('keeps it while its swimlane step is typed again in the quick controls', () => {
+    const w = withStructures('swimlane', 'Student: Run\nFacility: NMR\nStudent: Read', [2]);
+    const type = (text: string) => { w.input(1).value = text; w.input(1).dispatchEvent(new Event('input')); expect(w.held(), text).toEqual(['2']); };
+    w.input(1).focus();
+    for (const text of ['Facility: ', 'Facility:', 'Office:', 'Office: H', 'Office: HRMS']) type(text);
+    expect([w.text(), w.notices.length]).toEqual(['Student: Run\nOffice: HRMS\nStudent: Read', 0]);
+    type('Office:');
+    w.input(1).dispatchEvent(new Event('change'));
+    w.input(1).blur();
+    expect([w.input(1).value, w.notices.length]).toEqual(['Office: HRMS', 1]);
+  });
+
+  it('lets Tab go on to the next control when it stays', () => {
+    const w = withStructures('process', 'One\nTwo\nThree', [2]);
+    const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    w.input(1).dispatchEvent(e);
+    expect([e.defaultPrevented, w.text(), w.notices.length]).toEqual([false, 'One\nTwo\nThree', 1]);
+  });
+});
+
+/** The quick controls beside a diagram whose items `lines` hold a ring each. */
+function withStructures(layout: string, text: string, lines: number[]) {
+  document.body.replaceChildren();
+  const doc = new Doc();
+  doc.style = { ...ACS_1996 };
+  let id = 0;
+  doc.edit('Put', () => {
+    id = putDiagram(doc, POINTS, newDiagram(layout, text), { x: 100, y: 100 });
+    applyDiagramStructures(doc, id, Object.fromEntries(lines.map((n) => [String(n), ring()])), POINTS);
+  });
+  const notices: string[] = [];
+  const pane = new DiagramPane({
+    doc: () => doc, shown: () => true, selected: () => id, screenRect: (r) => r, area: () => ({ x1: 0, y1: 0, x2: 900, y2: 700 }),
+    edit: () => {}, restyleEnergy: () => {}, restylePlate: () => {}, restyleNewman: () => {}, notice: (t) => notices.push(t),
+    restyleDiagram: (t, patch, structures) => {
+      const cur = doc.shapes.get(t)!.diagram!;
+      doc.edit('Restyle', () => {
+        if (structures) applyDiagramStructures(doc, t, structures, POINTS, { diagram: { ...cur, ...patch } });
+        else putDiagram(doc, POINTS, { ...cur, ...patch }, { x: 100, y: 100 }, t);
+      });
+      pane.refresh();
+    },
+  });
+  pane.refresh();
+  return {
+    doc, pane, notices, text: () => doc.shapes.get(id)!.diagram!.text, held: () => Object.keys(readDiagramStructures(doc, id)),
+    input: (i: number) => pane.el.querySelectorAll<HTMLInputElement>('.dp-outline-input')[i],
+  };
+}
+
+describe('Enter in the lane or date box', () => {
+  it('goes to the item\'s words, and does not insert or apply the diagram', () => {
+    for (const [layout, line, kind] of [['gantt', 'Task', 'date'], ['swimlane', 'Student: Run', 'lane']] as const) {
+      const w = open(layout, line);
+      typeBox(w.chip(0, kind), 'Mar 2026');
+      const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      w.chip(0, kind).dispatchEvent(e);
+      expect(e.defaultPrevented, layout).toBe(true); // (a browser submits the form when it isn't)
+      expect(document.activeElement, layout).toBe(w.words(0));
+      expect([w.dlg.isConnected, w.chip(0, kind).value]).toEqual([true, 'Mar 2026']);
+      w.dlg.remove();
+    }
+  });
+});
+
+describe('a new swimlane item, which starts in the lane of the one before', () => {
+  it('takes another lane of the diagram typed in front of its words', async () => {
+    const w = open('swimlane', 'Student: Weigh\nFacility: Run');
+    w.key(1, 'Enter');
+    w.typeWords(2, 'Student: Submit sample');
+    expect(w.chip(2, 'lane').value).toBe('Student');
+    w.key(2, 'Enter');
+    expect([w.words(2).textContent, w.chip(2, 'lane').value]).toEqual(['Submit sample', 'Student']);
+    // (a word that is no lane of the diagram stays, and so does one after a lane typed by hand)
+    w.typeWords(3, 'TLC: one spot');
+    w.dlg.querySelector<HTMLButtonElement>('[data-act="add-row"]')!.click();
+    typeBox(w.chip(4, 'lane'), 'Office');
+    w.typeWords(4, 'Student: form');
+    expect((await w.save()).text).toBe('Student: Weigh\nFacility: Run\nStudent: Submit sample\nStudent: TLC: one spot\nOffice: Student: form');
+  });
+  it('takes the lanes of an outline pasted in it', async () => {
+    const w = open('swimlane', 'Facility: Run');
+    w.typeWords(0, '');
+    w.key(0, 'Enter');
+    const e = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { getData: () => 'Office: File\nOffice: Send' } });
+    w.words(1).dispatchEvent(e);
+    expect((await w.save()).text).toBe('Facility: Run\nOffice: File\nOffice: Send');
+  });
+});
+
 describe('a step typed as (Start)', () => {
   it('is an ordinary step in the card, as it is drawn', () => {
-    const geo = (label: string) => diagramParts(newDiagram('swimlane', `Student: ${label}`)).shapes.filter((s) => s.name).map((s) => s.geo);
+    const geo = (label: string) => diagramParts(newDiagram('swimlane', `Student: ${label}`)).shapes.filter((s) => s.name?.startsWith('Item')).map((s) => s.geo);
     expect(geo('(Start)')).toEqual(['roundRect']);
     expect(rowFlowKind({ level: 0, label: '(Start)' })).toEqual({ kind: 'step', words: '(Start)' });
     expect(geo('Start')).toEqual(['fcTerminator']);
@@ -227,6 +379,33 @@ describe('an icon typed in square brackets', () => {
       expect(w.words(0).textContent).toBe('Synthesis');
       expect((await w.save()).text).toBe('[flask] Synthesis');
     }
+  });
+
+  it('is no metal or formula in brackets, which stays in the words, in the drawing too', async () => {
+    for (const words of ['[Pd] catalyst', '[M]-H complex', '[PdCl2] in water']) {
+      const w = open('icon-list', 'Work-up');
+      w.typeWords(0, words, true);
+      w.dlg.querySelector<HTMLButtonElement>('[data-act="add-row"]')!.focus();
+      expect([w.words(0).textContent, w.button(0, 'icon').dataset.icon]).toEqual([words, undefined]);
+      expect((await w.save()).text).toBe(words);
+      const said = diagramParts(newDiagram('icon-list', words)).shapes.map((s) => (s.text?.runs ?? []).map((r) => r.text).join(''));
+      expect(said).toContain(words);
+    }
+    // (an icon's name still can start with a capital)
+    const w = open('icon-list', 'Work-up');
+    w.typeWords(0, '[Flask] Synthesis', true);
+    expect(w.button(0, 'icon').dataset.icon).toBe('flask');
+  });
+
+  it('does not take the place of the one chosen when there is no icon of that name', async () => {
+    // (two made-up icons stand in for the set, which is big to load here)
+    setIconData({ set: 'test', version: '1', groups: ['Lab'], icons: [['beaker', [0], '', 'M0 0H24V24H0Z'], ['flask', [0], '', 'M0 0H24V24H0Z']] });
+    const w = open('icon-list', '[beaker] catalyst');
+    w.typeWords(0, '[nosuchicon] reduction', true);
+    expect((await w.save()).text).toBe('[beaker] [nosuchicon] reduction');
+    const v = open('icon-list', '[beaker] catalyst');
+    v.typeWords(0, '[Pd] on carbon', true);
+    expect((await v.save()).text).toBe('[beaker] [Pd] on carbon');
   });
 
   it('is not made of brackets the item\'s words already began with', async () => {
@@ -311,6 +490,36 @@ describe('Backspace joining an item to the one above', () => {
     expect(await join('gantt', 'Route: Jan 2026\nscouting: Mar 2026')).toBe('Routescouting: Jan 2026');
     expect(await join('swimlane', 'Student: Run\nFacility: NMR')).toBe('Student: RunNMR');
     expect(await join('icon-list', '[atom] Work-up\n[flask] drying')).toBe('[atom] Work-updrying');
+  });
+});
+
+describe('Backspace joining items', () => {
+  const join = (layout: string, upper: string, lower: string) => {
+    const [a, b] = rowsOf({ layout, text: `${upper}\n${lower}` });
+    return fromRows([joinRows(a, b, layout)], layout).text;
+  };
+  it('gives the same after the lower one was indented', async () => {
+    expect(join('icon-list', 'Work-up', `${TAB}[flask] drying`)).toBe('[flask] Work-updrying');
+    expect(join('icon-list', '[atom] Work-up', `${TAB}[flask] drying`)).toBe('[atom] Work-updrying');
+    expect(join('swimlane', 'Run', `${TAB}Facility: NMR`)).toBe('Facility: RunNMR');
+  });
+  it('keeps the lower one\'s date or lane among the words of a line under an item, which has no box for it', () => {
+    expect(join('dated-timeline', `${TAB}note `, 'Synthesis: Mar 2026')).toBe(`${TAB}note Synthesis: Mar 2026`);
+    expect(join('swimlane', `${TAB}note `, 'Facility: Pure?')).toBe(`${TAB}note Facility: Pure?`);
+    expect(join('swimlane', `${TAB}note`, 'Facility:')).toBe(`${TAB}note`);
+    expect(join('icon-list', `${TAB}note `, '[flask] drying')).toBe(`${TAB}note drying`);
+    expect(join('blocks', `${TAB}note`, '[]')).toBe(`${TAB}note`);
+  });
+  it('keeps words just typed before a colon when the upper one has its lane or date', async () => {
+    for (const [layout, first, typed, want] of [
+      ['swimlane', 'Facility: Run', 'Check: pure', 'Facility: RunCheck: pure'], ['gantt', 'Route: Jan 2026', 'Step: Mar 2026', 'RouteStep: Mar 2026: Jan 2026'],
+    ]) {
+      const w = open(layout, `${first}\nx`);
+      w.typeWords(1, typed, true);
+      document.getSelection()!.collapse(w.words(1), 0);
+      w.key(1, 'Backspace');
+      expect((await w.save()).text).toBe(want);
+    }
   });
 });
 
@@ -454,14 +663,16 @@ describe('typing in the quick controls beside a figure', () => {
     expect(again.steps()).toBe(2);
   });
 
-  it('starts another step after a pause', () => {
+  it('is one step until the box is left or Enter pressed, however slowly it is typed', () => {
     const w = diagram();
+    for (const c of ' purification') { w.wait(3000); w.type('dg-row-0', c); }
+    expect(w.shape().diagram!.text).toBe('Step purification\nEnd');
+    expect(w.steps()).toBe(1);
     w.type('dg-row-0', ' a');
-    w.wait(600);
+    w.field('dg-row-0').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     w.type('dg-row-0', ' b');
     w.ed.undo();
     expect(w.shape().diagram!.text).toBe('Step a\nEnd');
-    expect(w.steps()).toBe(1);
   });
 
   it('starts another step after an Undo, an Undo and Redo, or another change', () => {

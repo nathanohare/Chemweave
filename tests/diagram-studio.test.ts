@@ -11,7 +11,7 @@ import {
 } from '../src/design/diagrams';
 import {
   fromRows, mirrorDiagramRows, moveDiagramBlock, rowDate, rowFlowKind, rowIcon, rowLane, rowsOf,
-  setRowDate, setRowFlowKind, setRowIcon, setRowLane, usesHierarchy, type DiagramRow,
+  rowWithParts, setRowFlowKind, setRowIcon, usesHierarchy, type DiagramRow,
 } from '../src/design/diagram-rows';
 import { askDiagram } from '../src/ui/diagram-dialog';
 
@@ -99,7 +99,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
       wordsRich: [{ text: 'Submit', italic: true }, { text: ' sample' }],
     });
 
-    const moved = setRowLane(r0, 'Analytical Lab');
+    const moved = rowWithParts(r0, { lane: 'Analytical Lab' }, 'swimlane');
     expect(moved.label).toBe('Analytical Lab: Submit sample');
     expect(rowLane(moved)).toEqual({
       lane: 'Analytical Lab',
@@ -107,7 +107,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
       wordsRich: [{ text: 'Submit', italic: true }, { text: ' sample' }],
     });
 
-    const unlaned = setRowLane(moved, '');
+    const unlaned = rowWithParts(moved, { lane: '' }, 'swimlane');
     expect(unlaned.label).toBe('Submit sample');
     expect(fromRows([unlaned], 'swimlane').rich).toEqual({
       1: [{ text: 'Submit', italic: true }, { text: ' sample' }],
@@ -129,7 +129,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
     // In a non-dated layout, colons are kept as plain text
     expect(rowDate(r0, 'process').date).toBe('');
 
-    const reDated = setRowDate(r0, 'gantt', 'Apr – Jun 2026');
+    const reDated = rowWithParts(r0, { date: 'Apr – Jun 2026' }, 'gantt');
     expect(reDated.label).toBe('Mix at 2:1: Apr – Jun 2026');
     expect(rowDate(reDated, 'gantt')).toEqual({
       date: 'Apr – Jun 2026',
@@ -137,7 +137,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
       wordsRich: [{ text: 'Mix at 2:1', bold: true }],
     });
 
-    const undated = setRowDate(reDated, 'gantt', '');
+    const undated = rowWithParts(reDated, { date: '' }, 'gantt');
     expect(undated.label).toBe('Mix at 2:1');
     expect(undated.rich).toEqual([{ text: 'Mix at 2:1', bold: true }]);
   });

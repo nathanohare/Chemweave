@@ -22405,6 +22405,7 @@ diagramPane = new DiagramPane({
     })();
   },
   thumbStructure: (c, canvas) => energyStructureHooks.thumb(c, canvas),
+  notice: (text) => flash(text, 6000),
 });
 // Auto-Animate Steps offered when a scheme of two steps or more (or a Smart Scheme) is selected on a slide
 const buildHint = new BuildHint({

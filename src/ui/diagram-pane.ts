@@ -15,7 +15,7 @@ import {
   DIAGRAM_BY_ID, diagramStructureLines, readDiagramStructures, type DiagramData,
 } from '../design/diagrams';
 import {
-  fromRows, readRow, rowIcon, rowLane, rowsOf, rowWithParts, usesHierarchy, type DiagramRow, type RowParts,
+  fromRows, losesStructure, readRow, rowIcon, rowLane, rowsOf, rowWithParts, usesHierarchy, type DiagramRow, type RowParts,
 } from '../design/diagram-rows';
 import {
   MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS,
@@ -42,10 +42,9 @@ export interface DiagramPaneHooks {
   restyleDiagram(id: number, patch: Partial<DiagramData>, structures?: Record<string, Contents>, onto?: object): void;
   editDiagramStructure?(frameId: number, lineOneBased: number): void;
   thumbStructure?(contents: Contents, canvas: HTMLCanvasElement): void;
+  /** Say why a change wasn't made. */
+  notice?(text: string): void;
 }
-
-/** Typing in a field that goes on after this long (ms) is an undo step of its own, as in the speaker notes. */
-const TYPING_PAUSE = 500;
 
 type Opt<T extends string = string> = [T, string];
 
@@ -202,6 +201,8 @@ function applyOutlineRowText(prev: DiagramRow, rawText: string, layout: string, 
   };
 }
 
+const LOSES = 'That would lose a structure. Remove the structure first.';
+
 export class DiagramPane {
   readonly el: HTMLDivElement;
   private shownId: number | null = null;
@@ -212,7 +213,7 @@ export class DiagramPane {
   private settingsFly: HTMLDivElement | null = null;
   private closeFlyListeners: (() => void) | null = null;
   /** The typing going on: its field, the undo step it made, and the drawing just after its last change. */
-  private typing: { field: string; doc: Doc; key: object; step: object; version: number; at: number } | null = null;
+  private typing: { field: string; doc: Doc; key: object; step: object; version: number } | null = null;
   /** A change typed here is being made (the pane is drawn again in it: the field typed in stays as typed). */
   private putting = false;
   /** The drawing's newest undo step when the pane last looked: another one, and the field with the caret is out of date. */
@@ -224,7 +225,7 @@ export class DiagramPane {
     this.el.hidden = true;
     this.el.setAttribute('role', 'region');
     this.el.setAttribute('aria-label', 'Diagram Quick Controls');
-    this.el.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
+    this.el.addEventListener('keydown', this.onKey);
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.el.addEventListener('focusin', this.endTyping);
     popupHost().append(this.el);
@@ -233,19 +234,26 @@ export class DiagramPane {
   /** Another field entered (or this one again): what is typed next is a step of its own. */
   private readonly endTyping = (): void => { if (!this.putting) this.typing = null; };
 
+  /** Keys stay here, but for Escape; Enter (its field has made its change by now) finishes the typing. */
+  private readonly onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Enter' && !e.isComposing) this.typing = null;
+    if (e.key !== 'Escape') e.stopPropagation();
+  };
+
   /**
    * Make a change typed in `field` (its data-dp-field). Typing that goes on in one field is one undo
-   * step: `put` is given the step to join, or nothing after a pause, an Undo or Redo, or any other
-   * change to the drawing (its version is then not the one this typing left).
+   * step until the field is left, however slowly (as text typed on the page and in the Side Panel is):
+   * `put` is given the step to join, or nothing after Enter, an Undo or Redo, or any other change to
+   * the drawing (its version is then not the one this typing left).
    */
   private typed(field: string, put: (onto?: object) => void): void {
     const doc = this.hooks.doc(), t = this.typing, was = doc.lastStep();
     const joins = !!t && t.field === field && t.doc === doc && t.key === doc.contentsKey && t.step === was
-      && t.version === doc.version && performance.now() - t.at < TYPING_PAUSE;
+      && t.version === doc.version;
     this.putting = true;
     try { put(joins ? t.step : undefined); } finally { this.putting = false; }
     const step = doc.lastStep();
-    this.typing = step && (joins || step !== was) ? { field, doc, key: doc.contentsKey, step, version: doc.version, at: performance.now() } : null;
+    this.typing = step && (joins || step !== was) ? { field, doc, key: doc.contentsKey, step, version: doc.version } : null;
     this.seenStep = step;
   }
 
@@ -330,7 +338,7 @@ export class DiagramPane {
     fly.setAttribute('aria-label', 'Energy Diagram Settings');
     fly.addEventListener('pointerdown', (e) => e.stopPropagation());
     fly.addEventListener('focusin', this.endTyping);
-    fly.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
+    fly.addEventListener('keydown', this.onKey);
 
     const addFlySelect = <T extends string>(field: string, label: string, opts: Opt<T>[], onChange: (v: T) => void): HTMLSelectElement => {
       const row = document.createElement('label');
@@ -1124,21 +1132,27 @@ export class DiagramPane {
         rowEl.dataset.level = String(shownLevel);
         rowEl.style.marginLeft = hier && row.level > 0 ? `${row.level * 12}px` : '0px';
 
-        const changeLevel = (delta: number) => {
+        /** Move the item a level down or up; false when it stays, as it would lose a structure (the Diagram window does the same). */
+        const changeLevel = (delta: number): boolean => {
           const cur = this.hooks.doc().shapes.get(id)?.diagram;
-          if (!cur || !usesHierarchy(cur.layout)) return;
+          if (!cur || !usesHierarchy(cur.layout)) return true;
           const curRows = rowsOf(cur);
-          if (i >= curRows.length) return;
+          if (i >= curRows.length) return true;
           const nextLevel = Math.max(0, curRows[i].level + delta);
-          if (nextLevel === curRows[i].level) return;
-          curRows[i] = { ...curRows[i], level: nextLevel };
-          const next = fromRows(curRows, cur.layout);
-          // the attached structures go along (the lines keep their numbers), so one on a row that becomes a sub-bullet
-          // with no shape of its own is taken out in the same step, as the Diagram window does, rather than left stranded
+          if (nextLevel === curRows[i].level) return true;
           const held = readDiagramStructures(this.hooks.doc(), id);
+          const structs = curRows.map((_, k) => held[String(k + 1)]);
+          const moved = curRows.map((r, k) => (k === i ? { ...r, level: nextLevel } : r));
+          if (losesStructure(curRows, structs, moved, structs, cur.layout)) {
+            this.hooks.notice?.(LOSES);
+            return false;
+          }
+          const next = fromRows(moved, cur.layout);
+          // the attached structures go along (the lines keep their numbers)
           this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich }, Object.keys(held).length ? held : undefined);
           this.refresh();
           this.el.querySelector<HTMLInputElement>(`input[data-dp-field="dg-row-${i}"]`)?.focus();
+          return true;
         };
 
         if (hier) {
@@ -1181,20 +1195,29 @@ export class DiagramPane {
           if (now) held = readRow(now, d0.layout);
           return now ?? null;
         };
-        const commitText = () => {
+        /** Put the box's words in the drawing; false when they'd lose the item's structure (a swimlane's "Lane:" with no step yet), and the drawing waits for more. `done`: the box is left. */
+        const commitText = (done = false): boolean => {
           const cur = this.hooks.doc().shapes.get(id)?.diagram;
-          if (!cur) return;
+          if (!cur) return true;
           const curRows = rowsOf(cur);
-          if (i >= curRows.length) return;
-          curRows[i] = applyOutlineRowText(curRows[i], inp.value, cur.layout, held);
-          const next = fromRows(curRows, cur.layout);
+          if (i >= curRows.length) return true;
+          const nextRows = curRows.slice();
+          nextRows[i] = applyOutlineRowText(curRows[i], inp.value, cur.layout, held);
+          const holds = readDiagramStructures(this.hooks.doc(), id);
+          const structs = curRows.map((_, k) => holds[String(k + 1)]);
+          if (losesStructure(curRows, structs, nextRows, structs, cur.layout)) {
+            if (done) this.hooks.notice?.(LOSES);
+            return false;
+          }
+          const next = fromRows(nextRows, cur.layout);
           if (next.text !== cur.text || JSON.stringify(next.rich) !== JSON.stringify(cur.rich)) {
             this.typed(`dg-row-${i}`, (onto) => this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich }, undefined, onto));
           }
+          return true;
         };
 
-        this.onTyped(inp, commitText);
-        inp.addEventListener('change', commitText);
+        this.onTyped(inp, () => { commitText(); });
+        inp.addEventListener('change', () => { commitText(true); });
         inp.addEventListener('focus', readHeld);
         // (left: an icon typed in brackets is the item's icon now, not its words; not when only the window loses the focus)
         inp.addEventListener('blur', () => {
@@ -1205,7 +1228,7 @@ export class DiagramPane {
         inp.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
-            commitText();
+            commitText(true);
             return;
           }
           if (e.key === 'Tab') {
@@ -1214,9 +1237,7 @@ export class DiagramPane {
               const cur = this.hooks.doc().shapes.get(id)?.diagram;
               const levels = cur ? rowsOf(cur).map((r) => r.level) : [];
               if (e.shiftKey ? !levels[i] : (levels[i] ?? 0) > (levels[i - 1] ?? -1)) return;
-              e.preventDefault();
-              commitText();
-              changeLevel(e.shiftKey ? -1 : 1);
+              if (commitText() && changeLevel(e.shiftKey ? -1 : 1)) e.preventDefault();
               return;
             }
             const nextIdx = i + (e.shiftKey ? -1 : 1);

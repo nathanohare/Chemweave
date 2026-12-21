@@ -38,6 +38,16 @@ function monthNamed(word: string): number {
   return MONTH_NAMES.findIndex((name) => name.startsWith(w));
 }
 
+/**
+ * Whether a line ends in a ratio written close ("Ligand 3:1"), which is part of its name and not step 1.
+ * After something counted ("Phase 2:2026", "Q1:2026", "Task 1:5"), or before a year, it is a when.
+ */
+function endsInRatio(line: string): boolean {
+  const m = /(?:^|[^\d.])\d+(?:\.\d+)*:(\d+(?:\.\d+)?)\s*$/.exec(line);
+  if (!m || /^(?:19|20)\d\d$/.test(m[1])) return false;
+  return !/(?:^|[^\p{L}])(?:q|wk|exp|expt|(?:task|phase|step|stage|week|day|month|quarter|year|run|round|batch|cycle|sprint|session|aim|goal|objective|milestone|part|section|chapter|module|unit|item|activity|experiment|trial|visit|period|shift|lecture|class|project|package)s?)\s?$/iu.test(line.slice(0, m.index + (/^\d/.test(m[0]) ? 0 : 1)));
+}
+
 /** One point, or null when the words aren't one. */
 function readPoint(raw: string): Point | null {
   const s = raw.replace(/,/g, ' ').trim().replace(/\s+/g, ' ');
@@ -95,11 +105,11 @@ function readWhen(s: string): { a: Point; b?: Point } | null {
 
 /** "What: when" split at the last colon whose rest is a when (null when no colon is). */
 export function parseTaskLine(text: string): { name: string; when: string } | null {
-  let i = text.lastIndexOf(':');
+  const last = text.lastIndexOf(':'), ratio = endsInRatio(text);
+  let i = last;
   while (i > 0) {
     const when = text.slice(i + 1).trim();
-    // (a ratio written close, "Ligand 3:1", is part of the name, not step 1)
-    if (when && !/\d:\d+(?:\.\d+)?\s*$/.test(text.slice(i - 1)) && readWhen(when)) return { name: text.slice(0, i).trim(), when };
+    if (when && !(ratio && i === last) && readWhen(when)) return { name: text.slice(0, i).trim(), when };
     i = text.lastIndexOf(':', i - 1);
   }
   return null;

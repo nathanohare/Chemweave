@@ -17,7 +17,7 @@ import { colourButton } from './colour-picker';
 import type { Contents, Doc } from '../model';
 import {
   fromRows, joinRows, moveDiagramBlock, readRow, rowIcon, rowLane, rowsOf, rowWithParts, rowWithWords,
-  setRowFlowKind, setRowIcon, settleRow, sliceParts, usesHierarchy, withoutIcons,
+  keptStructures, losesStructure, setRowFlowKind, setRowIcon, settleRow, sliceParts, usesHierarchy, withoutIcons,
   type DiagramRow, type FlowNodeKind, type RowParts,
 } from '../design/diagram-rows';
 import { labelFromParts, labelParts, type LabelPart } from '../design/energy';
@@ -225,6 +225,17 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     let openPop: { el: HTMLElement; close: () => void } | null = null;
     // Remember each item's last non-terminal step words (by its key) so cycling Step -> Decision -> Start/End -> Step restores them
     const savedStepWords = new Map<number, RichName>();
+    // Items (by key) whose lane was filled in from the item before, not typed: a lane of the diagram typed in front of their words replaces it
+    const laneGiven = new Set<number>();
+    const laneOf = (r: DiagramRow): string => (r.level === 0 ? (r.parts ?? readRow(r, layout)).lane.trim() : '');
+    /** Item k with its pieces read again (settleRow), for its card drawn or just left. */
+    const settled = (k: number, row: DiagramRow = rows[k]): DiagramRow => {
+      const r = settleRow(row, layout), key = rowKeys[k];
+      if (layout !== 'swimlane' || !laneGiven.has(key) || !r.parts?.words.trim()) return r;
+      const typed = rowLane({ level: r.level, label: r.parts.words, ...(r.parts.wordsRich ? { rich: r.parts.wordsRich } : {}) });
+      if (!typed.lane || !rows.some((o, j) => j !== k && laneOf(o) === typed.lane)) return r;
+      return settleRow(rowWithParts(r, { lane: '' }, layout), layout);
+    };
 
     const showStructColumn = (): boolean =>
       Boolean(isEditing || o.structureHooks || o.structures || rowStructs.some((s) => s?.atoms.length));
@@ -242,21 +253,6 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const effectiveRows = (): DiagramRow[] =>
       rows.map((r, idx) => (!r.label.trim() && rowStructs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
 
-    /** The structures the rows `rs`, holding `structs`, keep on Save (a Block list's sub-item keeps none). */
-    const keptSet = (rs: DiagramRow[], structs: (Contents | null | undefined)[]): Set<Contents> => {
-      const eff = rs.map((r, idx) => (!r.label.trim() && structs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
-      const valid = diagramStructureLines({ layout, text: fromRows(eff, layout).text });
-      let n = 0;
-      const kept = new Set<Contents>();
-      eff.forEach((r, idx) => {
-        const line = '\t'.repeat(Math.max(0, r.level)) + r.label;
-        if (!line.trim()) return;
-        n++;
-        const st = structs[idx];
-        if (st?.atoms.length && valid.has(n)) kept.add(st);
-      });
-      return kept;
-    };
     /**
      * Would these rows lose a structure on Save that the rows now keep? Then the change is not made
      * and the window says why (an item indented into a Block list's sub-item, or joined to one;
@@ -265,10 +261,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const LOSES = 'That would lose a structure on Save. Remove the structure first.';
     const UNSHOWN = 'An item with a structure isn\'t shown in this layout, or is a sub-item, which keeps none, so its structure would be lost. Move the item up or outdent it, or remove its structure first.';
     const loses = (rs: DiagramRow[], structs: (Contents | null | undefined)[], before: DiagramRow[] = rows, beforeStructs: (Contents | null | undefined)[] = rowStructs): boolean => {
-      // (by which structures are kept, not how many: a change that keeps one in place of another loses one too;
-      // `before`: the rows as they were, for a change already made to `rows`)
-      const after = keptSet(rs, structs);
-      if ([...keptSet(before, beforeStructs)].every((st) => after.has(st))) return false;
+      // (`before`: the rows as they were, for a change already made to `rows`)
+      if (!losesStructure(before, beforeStructs, rs, structs, layout)) return false;
       setStructError(LOSES);
       return true;
     };
@@ -569,7 +563,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       while (rowKeys.length < rows.length) rowKeys.push(newKey());
       if (rowKeys.length > rows.length) rowKeys.length = rows.length;
 
-      rows = rows.map((r) => settleRow(r, layout));
+      rows = rows.map((_, k) => settled(k));
 
       const hier = usesHierarchy(layout);
       const withStructs = showStructColumn();
@@ -694,7 +688,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         // words are typed, an empty one shows the lane, date, icon or shape the drawing reads in them.
         const chipSync: ((p: RowParts) => void)[] = [];
         const syncChips = (): void => {
-          const p = settleRow(rows[i], layout).parts;
+          const p = settled(i).parts;
           if (p) for (const f of chipSync) f(p);
         };
         const p0 = row.parts ?? readRow(row, layout);
@@ -707,8 +701,15 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           box.setAttribute('aria-label', label);
           box.addEventListener('input', () => {
             rows[i] = rowWithParts(rows[i], { [key]: box.value }, layout);
-            if (key === 'lane') syncLaneDatalist();
+            if (key === 'lane') { laneGiven.delete(rowKeys[i]); syncLaneDatalist(); }
             edited();
+          });
+          // (Enter goes to the item's words; it doesn't insert the diagram)
+          box.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' || e.isComposing) return;
+            e.preventDefault();
+            fields[i].el.focus();
+            fields[i].select(fields[i].text().length);
           });
           box.addEventListener('blur', () => { if (document.activeElement !== box) settle(); });
           chipSync.push((p) => { if (document.activeElement !== box && box.value !== p[key]) box.value = p[key]; });
@@ -761,7 +762,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           chipSync.push(showKind);
 
           flowChip.addEventListener('click', () => {
-            const cur = settleRow(rows[i], layout);
+            const cur = settled(i);
             const now = readRow(cur, layout), key = rowKeys[i];
             if (now.kind !== 'terminal' && now.words.trim()) savedStepWords.set(key, cardWordsOf(cur, layout));
             const nextKind = FLOW_CYCLE[(FLOW_CYCLE.indexOf(now.kind) + 1) % FLOW_CYCLE.length];
@@ -787,8 +788,9 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         /** Leaving a box: a lane, date, icon or ? typed among the words goes to its own place in the card. */
         const settle = (): void => {
           if (fields[i] !== f) return; // (the cards were drawn again)
-          const was = cardWordsOf(rows[i], layout);
-          rows[i] = settleRow(rows[i], layout);
+          const was = cardWordsOf(rows[i], layout), line = rows[i].label;
+          rows[i] = settled(i);
+          if (rows[i].label !== line) later();
           const now = cardWordsOf(rows[i], layout);
           if (JSON.stringify(now) !== JSON.stringify(was)) f.setParts(labelParts(now.label, now.rich));
           syncChips();
@@ -881,7 +883,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         // (at the start of the words a blank item goes above, and the item moves down with all that is its own)
         const atStart = a === 0 && b < len;
         const own = rowWithWords(row, nameOfParts(atStart ? sliceParts(parts, b, len) : sliceParts(parts, 0, a)), row.level, layout);
-        const lane = layout === 'swimlane' && row.level === 0 ? rowLane(own).lane : '';
+        const lane = layout === 'swimlane' && row.level === 0 ? laneOf(settled(i, own)) : '';
         const words = nameOfParts(atStart ? [] : sliceParts(parts, b, len));
         const added = rowWithParts({ level: row.level, label: '' }, { words: words.label, wordsRich: words.rich, lane }, layout);
         const [leftRow, rightRow] = atStart ? [added, own] : [own, added];
@@ -890,9 +892,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         const nextStructs = [...rowStructs.slice(0, i), ...(atStart ? [null, curStruct] : [curStruct, null]), ...rowStructs.slice(i + 1)];
         if (loses([...rows.slice(0, i), leftRow, rightRow, ...rows.slice(i + 1)], nextStructs)) return true;
         rows.splice(i, 1, leftRow, rightRow);
-        const curKey = rowKeys[i];
-        if (atStart) { rowStructs.splice(i, 1, null, curStruct); rowKeys.splice(i, 1, newKey(), curKey); }
-        else { rowStructs.splice(i, 1, curStruct, null); rowKeys.splice(i, 1, curKey, newKey()); }
+        const curKey = rowKeys[i], addedKey = newKey();
+        if (lane) laneGiven.add(addedKey);
+        if (atStart) { rowStructs.splice(i, 1, null, curStruct); rowKeys.splice(i, 1, addedKey, curKey); }
+        else { rowStructs.splice(i, 1, curStruct, null); rowKeys.splice(i, 1, curKey, addedKey); }
         showRows({ i: i + 1, at: 0 });
         edited();
         return true;
@@ -912,8 +915,9 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         const nextLevel = Math.max(0, row.level + (e.shiftKey ? -1 : 1));
         const moved = rowWithWords(row, nameOfParts(parts), nextLevel, layout);
         // (an item with a structure that would stop holding one, a Block list's sub-item, stays: its
-        // structure would be lost on Save; coordinators #932, from #955)
-        if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return true;
+        // structure would be lost on Save; coordinators #932, from #955. The window says so, and the
+        // key moves on, so the keyboard isn't held here)
+        if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return false;
         rows[i] = moved;
         showRows({ i, at: a });
         edited();
@@ -961,6 +965,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       e.preventDefault();
       const [first, ...more] = t.split(/\r?\n/);
       const was = rows[i];
+      // (an outline pasted in a new item names its own lane)
+      if (laneGiven.has(rowKeys[i]) && !cardWordsOf(was, layout).label.trim() && rowLane({ level: 0, label: first.trim() }).lane) rows[i] = rowWithParts(was, { lane: '' }, layout);
       fields[i].insert(first);
       rows[i] = rowWithWords(rows[i], nameOfParts(fields[i].parts() as LabelPart[]), rows[i].level, layout);
       const hier = usesHierarchy(layout);
@@ -988,11 +994,12 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     form.querySelector('[data-act="add-row"]')!.addEventListener('click', () => {
       const last = rows[rows.length - 1];
       const nextLevel = usesHierarchy(layout) && last ? last.level : 0;
-      const lane = layout === 'swimlane' && nextLevel === 0 && last ? rowLane(last).lane : '';
+      const lane = layout === 'swimlane' && nextLevel === 0 && last ? laneOf(settled(rows.length - 1)) : '';
       const nextRow = rowWithParts({ level: nextLevel, label: '' }, { lane }, layout);
       rows.push(nextRow);
       rowStructs.push(null);
       rowKeys.push(newKey());
+      if (lane) laneGiven.add(lastKey);
       edited();
       showRows({ i: rows.length - 1, at: 0 });
       draw();
@@ -1306,12 +1313,13 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      rows = rows.map((_, k) => settled(k));
       const out = data();
       if (!out.text.trim()) { fields[0]?.el.focus(); return; }
       // (an item that holds a structure but that the diagram doesn't show, past a Matrix's four after
       // typing or a change of layout, would lose its structure: nothing is applied until it is moved
       // up or its structure removed)
-      const kept = keptSet(rows, rowStructs);
+      const kept = keptStructures(rows, rowStructs, layout);
       const lost = rowStructs.findIndex((st) => !!st?.atoms.length && !kept.has(st));
       if (lost >= 0) {
         setStructError(UNSHOWN);
