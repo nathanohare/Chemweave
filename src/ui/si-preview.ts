@@ -314,6 +314,7 @@ export class SiPreview {
    * (said) when it doesn't come in time.
    */
   async ready(): Promise<boolean> {
+    while (this.formatting) await this.formatting;
     if (this.dirty.size || this.fresh.size) await this.writeNow();
     if (this.shownGen >= this.editGen || !this.file) return true;
     const ok = await new Promise<boolean>((done) => {
@@ -893,9 +894,16 @@ export class SiPreview {
     const ta = this.ta, v = this.view;
     ta.addEventListener('keydown', (e) => this.onKey(e));
     ta.addEventListener('beforeinput', (e) => this.beforeInput(e));
-    ta.addEventListener('compositionstart', () => this.file?.ed.compositionStart());
-    ta.addEventListener('compositionupdate', (e) => this.file?.ed.compositionUpdate(e.data ?? ''));
-    ta.addEventListener('compositionend', (e) => { this.file?.ed.compositionEnd(e.data ?? ''); this.syncInput(); this.showWaiting(); });
+    // (an input method's typing, as typing is: not over a structure picked, and off a structure's place)
+    let refused = false;
+    ta.addEventListener('compositionstart', () => {
+      refused = !!this.pickedStructure;
+      if (refused) { this.api.flash(PICKED_TYPING); return; }
+      this.offAnchor();
+      this.file?.ed.compositionStart();
+    });
+    ta.addEventListener('compositionupdate', (e) => { if (!refused) this.file?.ed.compositionUpdate(e.data ?? ''); });
+    ta.addEventListener('compositionend', (e) => { if (!refused) this.file?.ed.compositionEnd(e.data ?? ''); refused = false; this.syncInput(); this.showWaiting(); });
     ta.addEventListener('copy', (e) => this.copy(e, false));
     ta.addEventListener('cut', (e) => { if (this.pickedStructure) { e.preventDefault(); this.api.flash(PICKED_TYPING); return; } this.copy(e, true); });
     ta.addEventListener('paste', (e) => {
@@ -1128,6 +1136,9 @@ export class SiPreview {
   /** Pick a compound's structure or a figure: its page chosen in the list, its handles shown, its Picture Format tab. */
   private pickStructure(ref: SiStructureRef): void {
     this.pickedStructure = ref.key;
+    // (the text selected before is no longer shown as selected, so no command acts on it)
+    const ed = this.file?.ed;
+    if (ed && !ed.collapsed) ed.setCaret(ed.focus);
     const at = this.objectOffset(ref.obj);
     const b = at === null ? null : blockAt(this.blocks, at);
     if (b && b.node !== this.focusNode) this.api.pick(b.node);
@@ -1294,13 +1305,16 @@ export class SiPreview {
     const run = (f: () => void): void => { e.preventDefault(); e.stopPropagation(); f(); };
     const ctrl = e.ctrlKey || e.metaKey;
     const shift = e.shiftKey;
-    const word = /mac/i.test(navigator.platform) ? e.altKey : e.ctrlKey;
-    const moves: Record<string, Parameters<typeof ed.move>[0]> = { ArrowLeft: word ? 'wordLeft' : 'left', ArrowRight: word ? 'wordRight' : 'right', ArrowUp: 'up', ArrowDown: 'down', Home: e.ctrlKey ? 'textStart' : 'lineStart', End: e.ctrlKey ? 'textEnd' : 'lineEnd' };
+    // (on a Mac, Option goes by words and ⌘ to the ends of the line and the text, as in Document mode)
+    const mac = /mac|iphone|ipad/i.test(navigator.platform);
+    const word = mac ? e.altKey : e.ctrlKey;
+    const option = mac && e.altKey && !ctrl;
+    const moves: Record<string, Parameters<typeof ed.move>[0]> = mac && e.metaKey ? { ArrowLeft: 'lineStart', ArrowRight: 'lineEnd', ArrowUp: 'textStart', ArrowDown: 'textEnd' } : { ArrowLeft: word ? 'wordLeft' : 'left', ArrowRight: word ? 'wordRight' : 'right', ArrowUp: 'up', ArrowDown: 'down', Home: e.ctrlKey ? 'textStart' : 'lineStart', End: e.ctrlKey ? 'textEnd' : 'lineEnd' };
     // a structure or figure picked: Escape lets it go, the arrows go on from it; it can't be deleted
     // or typed over here (its page has it), and nothing is typed, pasted or cut at the caret hidden meanwhile
     if (this.colDrag && e.key === 'Escape') return run(() => this.endColDrag(false));
     if (this.brush && e.key === 'Escape' && !ctrl) return run(() => this.stopPainting());
-    if (this.pickedStructure && !e.altKey) {
+    if (this.pickedStructure && (!e.altKey || option)) {
       const k = e.key.toLowerCase();
       if (e.key === 'Escape' && !ctrl) return run(() => this.unpickStructure());
       if (e.key === 'Delete' || e.key === 'Backspace') return run(() => this.api.flash(this.pickedStructure?.startsWith('f:') ? 'Edit or delete this figure on its section page (click it there for Picture Format); here you can adjust its placement (Picture Format).' : 'Double-click a compound’s structure to edit it; here you can adjust its placement (Picture Format).'));
@@ -1308,7 +1322,9 @@ export class SiPreview {
       if (moves[e.key]) return run(() => { const at = this.pickedAt(); this.unpickStructure(); if (at !== null) ed.setCaret(at); ed.move(moves[e.key], shift); });
       if (ctrl && k === 'a') this.unpickStructure();
     }
-    if (moves[e.key] && !e.altKey) return run(() => { this.unpickStructure(); ed.move(moves[e.key], shift); });
+    if (moves[e.key] && (!e.altKey || (option && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')))) return run(() => { this.unpickStructure(); ed.move(moves[e.key], shift); });
+    if (option && e.key === 'Backspace') return run(() => ed.backspace(true));
+    if (option && e.key === 'Delete') return run(() => ed.deleteForward(true));
     if (!ctrl && !e.altKey) {
       switch (e.key) {
         case 'Enter': return run(() => { this.offAnchor(); ed.enter(shift); });
@@ -1329,10 +1345,10 @@ export class SiPreview {
       if (k === 'delete') return run(() => ed.deleteForward(true));
       if (k === 'b' || k === 'i' || k === 'u') {
         const key = k === 'b' ? 'bold' : k === 'i' ? 'italic' : 'underline';
-        return run(() => void this.format({ [key]: !this.selectionHas(key) }, k === 'b' ? 'Bold' : k === 'i' ? 'Italic' : 'Underline'));
+        return run(() => void this.toggleLook(key, k === 'b' ? 'Bold' : k === 'i' ? 'Italic' : 'Underline'));
       }
       if (k === ' ' && !shift) return run(() => void this.format('clear', 'Clear All Formatting'));
-      if ((k === '=' || k === '+') && !e.altKey) { const key = shift || k === '+' ? 'sup' : 'sub'; return run(() => void this.format({ [key]: !this.selectionHas(key) }, key === 'sup' ? 'Superscript' : 'Subscript')); }
+      if ((k === '=' || k === '+') && !e.altKey) { const key = shift || k === '+' ? 'sup' : 'sub'; return run(() => void this.toggleLook(key, key === 'sup' ? 'Superscript' : 'Subscript')); }
       if (k === 'v') this.plainPasteAt = shift ? performance.now() : -Infinity;
       if (k === 'c' || k === 'x' || k === 'v') { e.stopPropagation(); return; }
     }
@@ -1351,6 +1367,8 @@ export class SiPreview {
     else if (t === 'insertLineBreak' || t === 'insertParagraph') ed.enter(t === 'insertLineBreak');
     else if (t === 'deleteContentBackward') ed.backspace();
     else if (t === 'deleteContentForward') ed.deleteForward();
+    else if (t === 'deleteWordBackward') ed.backspace(true);
+    else if (t === 'deleteWordForward') ed.deleteForward(true);
   }
 
   private copy(e: ClipboardEvent, cut: boolean): void {
@@ -1863,11 +1881,26 @@ export class SiPreview {
     return this.formatRanges([{ s: this.file.ed.start, e: this.file.ed.end, look }], what);
   }
 
+  /** Ctrl+B, Ctrl+I and the like: the look put on the selection, or taken off where it has it, worked out from the text as last formatted. */
+  private async toggleLook(key: 'bold' | 'italic' | 'underline' | 'sub' | 'sup', what: string): Promise<void> {
+    if (await this.ready()) await this.format({ [key]: !this.selectionHas(key) }, what);
+  }
+
   /**
    * Format stretches [s, e) of the preview's text, each with its own look, all worked out from
    * the text as it is now and written at once: one step of Undo, named `what`.
    */
-  private async formatRanges(list: readonly { s: number; e: number; look: FormatLook | 'clear' | 'unlink' }[], what = 'Format'): Promise<boolean> {
+  private formatRanges(list: readonly { s: number; e: number; look: FormatLook | 'clear' | 'unlink' }[], what = 'Format'): Promise<boolean> {
+    const run = this.formatRangesNow(list, what);
+    const done = run.then(() => {}, () => {}).then(() => { if (this.formatting === done) this.formatting = null; });
+    this.formatting = done;
+    return run;
+  }
+
+  /** Formatting being written: a command that works from the look shown waits for it (ready()). */
+  private formatting: Promise<void> | null = null;
+
+  private async formatRangesNow(list: readonly { s: number; e: number; look: FormatLook | 'clear' | 'unlink' }[], what: string): Promise<boolean> {
     if (!this.file) return false;
     if (!this.editable) { this.api.flash(this.why); return false; }
     // (typing not yet written goes first: what is formatted is what is stored)
@@ -1969,8 +2002,8 @@ export class SiPreview {
     // (the fields' stored text has changed: typing next starts from it, and a compile started before
     // isn't shown; the printed text is as it was, as formatting doesn't change the words)
     for (const x of fields) this.written.set(x.src, { printed: printedNow.get(x.src)!, raw: x.text });
-    if (fields.length) this.bumpWritten(gen0);
-    // (the compile that follows the write shows it)
+    // (the formatting file alone changed too: the look shown is an earlier one until the compile that follows the write)
+    this.bumpWritten(gen0);
     return true;
   }
 

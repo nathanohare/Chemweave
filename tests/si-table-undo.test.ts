@@ -126,3 +126,53 @@ describe('SI table commands and Undo', () => {
     expect(cellFormat((await read(o))[0][0]).fill).toBeUndefined();
   });
 });
+
+describe('SI table layout commands and Undo', () => {
+  it('each is a step of its own, named for it, and leaves what was typed just before it', async () => {
+    const commands: [string, string][] = [
+      ['row-above', 'Insert Row Above'], ['row-below', 'Insert Row Below'], ['col-left', 'Insert Column Left'], ['col-right', 'Insert Column Right'],
+      ['del-rows', 'Delete Rows'], ['del-cols', 'Delete Columns'], ['align-center', 'Center'],
+    ];
+    for (const [cmd, label] of commands) {
+      const o = await open();
+      const { e } = await editor(o);
+      const box = e.el.querySelector<HTMLElement>('td[data-r="1"][data-c="0"] .si-rich')!;
+      box.textContent = 'typed';
+      box.dispatchEvent(new Event('input'));
+      await e.command(cmd);
+      expect(await o.j.undo(), cmd).toBe(label);
+      expect((await read(o))[1][0].text, cmd).toBe('typed');
+    }
+  });
+
+  it('Insert Row three times at once is three steps', async () => {
+    const o = await open();
+    const { e } = await editor(o);
+    // (as the SI page's: the project's changes one after another)
+    let queue: Promise<unknown> = Promise.resolve();
+    (e as unknown as { host: SiTableHost }).host.step = ((label: string, f: () => Promise<void>) => (queue = queue.then(() => o.j.step(label, f)))) as never;
+    const n = (await read(o)).length;
+    await Promise.all([1, 2, 3].map(() => e.command('row-below')));
+    expect((await read(o)).length).toBe(n + 3);
+    await o.j.undo();
+    expect((await read(o)).length).toBe(n + 2);
+  });
+
+  it('Header Rows, and a compound’s structure with its ID, are one step each', async () => {
+    const o = await open();
+    const { e } = await editor(o);
+    await e.setHeaderRows(2);
+    expect(o.j.history(false)).toBe('Header Rows');
+    const before = JSON.stringify(await read(o));
+    const files = (await o.p.folder.list(`${o.s.folder}/images`).catch(() => [])).length;
+    const host = (e as unknown as { host: Record<string, unknown> }).host;
+    Object.assign(host, { pickCompound: async () => ({ id: o.p.compounds[0].id, mol: 'mol' }), contentsOf: () => ({}), drawingFiles: async () => ({ svg: '<svg/>', cdxml: '<CDXML/>' }) });
+    await e.command('compound');
+    expect(JSON.stringify(await read(o))).toContain('images/');
+    expect(await o.j.undo()).toBe('Compound');
+    expect(JSON.stringify(await read(o))).toBe(before);
+    // (its picture goes with it: nothing else to take back before the command before)
+    expect((await o.p.folder.list(`${o.s.folder}/images`).catch(() => [])).length).toBe(files);
+    expect(o.j.history(false)).toBe('Header Rows');
+  });
+});
