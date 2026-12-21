@@ -15,7 +15,7 @@ import { fixedOptionText } from './ui/fixed-options';
 import './old-webkit';
 // the menus made from the command list, before anything looks for their items
 import { pctToSlider, sliderToPct } from './ui/zoom-slider';
-import { hideWithTips, infoFromAttrs, infoTipsOnOpen, tipShowing, upgradeInfoIcons } from './ui/info-tip';
+import { hideWithTips, infoFromAttrs, infoTipsOnOpen, showingBeside, upgradeInfoIcons } from './ui/info-tip';
 import { focusedTab, canvasFocused } from './ui/focus-tab';
 import { boxLendsTab } from './ui/drawing-box';
 import { editorPausedAfterShow, showSlideViewButtons } from './ui/slide-view-buttons';
@@ -15348,7 +15348,7 @@ window.addEventListener('keydown', (e) => {
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
   // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
   if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
-    && !tipShowing() && !document.querySelector('.context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
+    && !showingBeside(null) && !showingBeside(null, '.context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
     e.preventDefault(); e.stopImmediatePropagation();
     backstage.close();
     return;
