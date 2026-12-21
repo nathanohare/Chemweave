@@ -22,7 +22,8 @@ import { DocComments } from '../src/ui/doc-comments';
 import { Ruler } from '../src/ui/ruler';
 import { SiPreview } from '../src/ui/si-preview';
 import { setReviewAuthor } from '../src/document/revisions';
-import { siField, type SiTarget, type SiView } from '../src/si/manuscript';
+import { siField, type SiView } from '../src/si/manuscript';
+import type { SiTarget } from '../src/si/compile-doc';
 import type { TableData, TextRun } from '../src/model';
 import * as rt from '../src/richtext';
 
