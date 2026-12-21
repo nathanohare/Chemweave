@@ -4,7 +4,7 @@
 // say (solid data bars, Automatic limits, star icons) goes in the worksheet's extLst (MS-XLSX), and what
 // Excel's file can't say at all (our own table colours) is kept in this program's part of the file.
 
-import { xml, xmlAttr, hex6, kid, kids } from './ooxml';
+import { xml, xmlAttr, hex6, kid, kids, onOff } from './ooxml';
 import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
 import { newCondFormat } from '../sheet/conditional';
@@ -261,12 +261,10 @@ function readIconSet(is: Element | null): CfRule | null {
   const set = BACK_ICONS[is?.getAttribute('iconSet') ?? '3TrafficLights1'];
   const vos = kids(is, 'cfvo');
   // (custom="1", MS-XLSX x14:iconSet: each icon chosen by itself, from any set)
-  const on = (name: string) => { const v = is?.getAttribute(name); return v === '1' || v === 'true'; };
-  if (!set || vos.length !== 3 || on('custom')) return null;
+  if (!set || vos.length !== 3 || onOff(is?.getAttribute('custom'))) return null;
   const low = readCfvo(vos[1]), high = readCfvo(vos[2]);
   if (!low || !high) return null;
-  const shown = is?.getAttribute('showValue');
-  return { kind: 'icons', set, limits: [low, high], ...(on('reverse') ? { reverse: true } : {}), ...(shown === '0' || shown === 'false' ? { iconOnly: true } : {}) };
+  return { kind: 'icons', set, limits: [low, high], ...(onOff(is?.getAttribute('reverse')) ? { reverse: true } : {}), ...(!onOff(is?.getAttribute('showValue'), true) ? { iconOnly: true } : {}) };
 }
 
 /** The ranges of a list of them (A1:A5 C1:C5). */
@@ -319,9 +317,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           const limit = (i: number) => { const v = vos[i] ? readCfvo(vos[i]) : undefined; return vos14.length === 2 && (!v || v.type === 'min' || v.type === 'max') ? readCfvo(vos14[i]) : v; };
           const min = limit(0), max = limit(1);
           if (min === null || max === null) break;
-          // (an xsd:boolean: "0" or "false")
-          const g = db14?.getAttribute('gradient');
-          rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: g !== '0' && g !== 'false',
+          rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: onOff(db14?.getAttribute('gradient'), true),
             ...(min && min.type !== 'auto' ? { min } : {}), ...(max && max.type !== 'auto' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
           break;
         }

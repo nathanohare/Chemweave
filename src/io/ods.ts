@@ -600,8 +600,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         }
       }
     });
-    const names = tables.flatMap((t, si) => readNames(t, renamed, book.sheets[si]));
-    names.push(...readNames(sheet, renamed));
+    const names = [...tables.flatMap((t, si) => readNames(t, renamed, book.sheets[si])), ...readNames(sheet, renamed)];
     const usable = names.filter((n) => !unusableName(n.name));
     lostNames = names.length - usable.length;
     if (usable.length) book.setNames(usable);

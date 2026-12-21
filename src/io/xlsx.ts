@@ -3332,7 +3332,9 @@ function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: num
   // (off the sheet's top or left edge, which the turned box can be though its anchor is not: before the first cell)
   const move = (i: number, off: number, by: number, size: (i: number) => number, count: number) => {
     off += by;
+    // bounded: a row or column each step, back to the sheet's first
     while (off < 0 && i > 0) off += size(--i);
+    // bounded: a row or column each step, on to the sheet's last
     while (i < count - 1 && off >= size(i)) off -= size(i++);
     return { i, off };
   };
