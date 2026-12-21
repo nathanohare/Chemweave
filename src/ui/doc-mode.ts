@@ -45,7 +45,7 @@ import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
 import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
-import { pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
@@ -317,7 +317,6 @@ const VIEW_COMMANDS: Record<string, DocViewKind> = {
 const OWN_KIND = 'chem-illustrator-document';
 
 /** Said when Keep Text Only meets a drawing with no text. */
-const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 
 /**
  * The figures and fields a header or footer, a note or a text box takes back when its own text is

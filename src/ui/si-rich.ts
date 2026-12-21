@@ -6,7 +6,7 @@
 // "@" offers the project's compounds to mention.
 
 import { startsAsCdxml } from '../io/cdxml-sniff';
-import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 import { popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
@@ -296,7 +296,7 @@ export class SiRichBox {
       }
       // (after a drawing copied here that the browser would not put on the clipboard, never paste older clipboard text)
       if (refused) {
-        this.host.refused?.('There is no text to paste: the drawing copied last has none.');
+        this.host.refused?.(NO_TEXT_IN_DRAWING);
         return;
       }
       const left = { out: false };

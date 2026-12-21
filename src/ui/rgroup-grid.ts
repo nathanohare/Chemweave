@@ -3,6 +3,7 @@
 // lines. Cells pasted from Excel (tabs and new lines) fill the grid from the cell pasted into.
 
 import { addInfo } from './info-tip';
+import { copyWasRefused } from '../io/clipboard';
 import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
 
 export interface RGroupRow { number?: string; values: string[] }
@@ -73,6 +74,8 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   table.addEventListener('input', renumber);
   // paste a block of cells: fill across and down from the cell pasted into, adding rows as needed
   table.addEventListener('paste', (e) => {
+    // (after a refused copy of a drawing the text on the clipboard is older than the copy: the window says so instead)
+    if (copyWasRefused()) return;
     const t = e.target as HTMLElement;
     const text = e.clipboardData?.getData('text/plain') ?? '';
     // (a row that starts or ends with an empty cell has a tab at that end, which still makes it cells)

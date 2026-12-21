@@ -117,7 +117,7 @@ import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
-  nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
+  nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused, NO_TEXT_IN_DRAWING } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
@@ -952,7 +952,7 @@ function pasteOptions(r: DOMRect, mode: 'drawing' | 'slides' | 'design' = 'drawi
 async function pasteTextOnly(): Promise<void> {
   // (after a drawing copied here that the browser would not put on the clipboard, that drawing is what Paste means:
   // the older text still on the clipboard is not pasted in its place)
-  if (refusedCopyDrawing()) { flash('There is no text to paste: the drawing copied last has none.'); return; }
+  if (refusedCopyDrawing()) { flash(NO_TEXT_IN_DRAWING); return; }
   let text = '';
   try { text = await readClipboardText(); } catch (err) { flash('Could not read the clipboard: ' + String(err)); return; }
   if (!text.trim()) { flash('There is no text on the clipboard to paste.'); return; }
@@ -1587,6 +1587,12 @@ window.addEventListener('paste', (e) => {
   // itself: not into the drawing hidden behind it as well, review F019)
   const to = pasteTarget({ typing: isTyping(e.target), inDialog: !!(e.target as HTMLElement | null)?.closest?.('dialog'), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
+    // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
+    if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
+      e.preventDefault();
+      if (modalWindowOpen()) sayInTopWindow(NO_TEXT_IN_DRAWING); else flash(NO_TEXT_IN_DRAWING);
+      return;
+    }
     // (a text box here, and a drawing copied as an object for Word, which has no plain text: its SMILES typed in)
     const field = e.target as HTMLElement | null;
     // (a box that pastes only text says so, data-paste-text-only, as a rich field does: a picture there is no reason to leave it empty)
@@ -5030,9 +5036,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Structure > Clean Up Structure. Pressed again on the same structures, it steps through other ways of laying them out. */
 async function cleanUpStructures(): Promise<void> {
   // (the engine's layouts are for the drawing showing when it was asked: review F319)
-  const here = sameDrawing('The clean-up', 'done');
+  const here = sameDrawing('The clean-up', 'done'), picked = sameSelection();
   const seeds = await engineLayouts();
-  if (here.left()) return;
+  if (here.left() || picked.changed()) return;
   const r = editor.cleanUp(seeds);
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond.', 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
@@ -5056,9 +5062,9 @@ async function smartClean(): Promise<void> {
   // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so)
   if (editor.structuresLocked && !s.atoms.size) { flash(LOCKED_WHY, 6000); return; }
   if (!editor.schemeInContext()) { await cleanUpStructures(); return; }
-  const here = sameDrawing('The clean-up', 'done');
+  const here = sameDrawing('The clean-up', 'done'), picked = sameSelection();
   const seeds = await engineLayouts();
-  if (here.left()) return;
+  if (here.left() || picked.changed()) return;
   const r = editor.smartCleanScheme(seeds);
   if (!r) flash('Nothing to clean up: the structures and the scheme are already tidy.');
   else if (r === 'tidied') flash('Scheme tidied. Smart Clean again to fit each arrow to its own text.', 4000);
@@ -5074,9 +5080,9 @@ function setKindOfArrows(kind: ArrowKind): void {
 /** Structure > Clean Up Options…: every way Clean Up can lay out the picked structures, to choose from. */
 async function cleanUpChoices(): Promise<void> {
   finishTyping();
-  const here = sameDrawing('The clean-up', 'done');
+  const here = sameDrawing('The clean-up', 'done'), picked = sameSelection();
   const seeds = await engineLayouts();
-  if (here.left()) return;
+  if (here.left() || picked.changed()) return;
   const { frags, options } = editor.cleanUpChoices(seeds);
   if (!options.length) { flash('Draw or select a structure first.'); return; }
   const labels = options.map((o) => o[0].label);
@@ -5501,12 +5507,15 @@ async function expandLabel(full = false): Promise<void> {
     if (!list.length) return;
   } else if (!list.length) { flash(WHY.expand, 6000); return; }
   const failed: string[] = [];
-  let n = 0;
+  // (what a label is now, to tell one retyped, recharged or bonded anew while the engine worked: it is left as it is)
+  const asItIs = (id: number): string | null => { const a = doc.atoms.get(id); return a ? JSON.stringify([a.z, a.label, a.group, a.charge, a.isotope, doc.degree(id)]) : null; };
+  let n = 0, changed = 0;
   const all = new Set(made);
   // a text box drawn out is a step already: the rounds after it join that step
   let join = made.length > 0;
   for (let round = 0; round < (full ? 5 : 1) && list.length; round++) {
     const mbs = new Map<number, string>();
+    const was = new Map(list.map((x) => [x.id, asItIs(x.id)]));
     for (const x of list) {
       if (x.template) continue;
       const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)) : null;
@@ -5514,7 +5523,9 @@ async function expandLabel(full = false): Promise<void> {
       if (mb) mbs.set(x.id, mb);
       else failed.push(doc.atoms.get(x.id)?.label ?? '');
     }
-    const got = editor.expandLabels(list, mbs, join, full);
+    const same = list.filter((x) => asItIs(x.id) === was.get(x.id));
+    changed += list.length - same.length;
+    const got = same.length ? editor.expandLabels(same, mbs, join, full) : 0;
     if (!got) break;
     n += got;
     join = true;
@@ -5523,8 +5534,11 @@ async function expandLabel(full = false): Promise<void> {
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
   if (failed.length) flash(`Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}`, 6000);
+  else if (changed) flash(CHANGED_MEANWHILE, 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
 }
+/** What Expand Label says of labels and text changed or deleted while the engine drew them. */
+const CHANGED_MEANWHILE = 'Labels changed in the meantime were left as they are: use Expand Label again to expand them.';
 
 /**
  * Expand Label on text boxes read as chemistry (DMAP, BF4⁻): each drawn as its structure, where
@@ -5533,7 +5547,7 @@ async function expandLabel(full = false): Promise<void> {
  */
 async function expandText(caps: Caption[], full = false): Promise<number[]> {
   const m = editor.measure();
-  const drawn: { id: number; mb?: string; lig?: Template; x: number; y: number }[] = [];
+  let drawn: { id: number; mb?: string; lig?: Template; x: number; y: number }[] = [];
   const failed: string[] = [];
   const here = sameDrawing('The expanded structure');
   for (const c of caps) {
@@ -5548,6 +5562,10 @@ async function expandText(caps: Caption[], full = false): Promise<number[]> {
     if (mb) drawn.push({ id: c.id, mb, ...at });
     else failed.push(plainText(c.runs).trim());
   }
+  // (text retyped, or deleted, while the engine worked is not drawn over with what it said before)
+  const total = drawn.length;
+  drawn = drawn.filter((d) => doc.captions.get(d.id)?.runs === caps.find((c) => c.id === d.id)!.runs);
+  if (drawn.length < total) flash(CHANGED_MEANWHILE, 6000);
   const made: number[] = [];
   if (drawn.length) {
     doc.edit('Expand Text', () => {
@@ -5583,10 +5601,13 @@ async function contractLabel(): Promise<void> {
   if ('error' in g) { flash(g.error, 6000); return; }
   const lost = groupStereoLoss(doc, editor.sel.atoms);
   if (lost) { flash(lost, 6000); return; }
-  const here = sameDrawing('Contracting the label', 'done');
+  const here = sameDrawing('Contracting the label', 'done'), picked = sameSelection('Contracting the label');
   // when the selection is a group the program already has a name for (Ph, TBS, Boc), offer that name
   const found = await builtInNamesFor(g.smiles);
-  if (here.left()) return; // (review F319)
+  if (here.left() || picked.changed()) return; // (review F319)
+  // (the names found are this group's: not given to one redrawn while they were looked up)
+  const now = selectedGroup(doc, editor.sel.atoms);
+  if ('error' in now || now.smiles !== g.smiles) { flash('Contracting the label was not done: the group changed in the meantime. Try again.', 6000); return; }
   // (null: the names couldn't be checked, the engine being down or failing; none are offered, and a built-in name typed is not refused as another group's)
   const same = found ?? [];
   const got = await ask('Contract Label', [{ name: 'name', label: 'Label', value: same[0] ?? '' }],
@@ -5863,7 +5884,7 @@ async function pasteSmiles(): Promise<void> {
     flash('Could not read the clipboard: ' + String(err));
     return;
   }
-  if (!text) { flash(copyWasRefused() ? 'There is no text to paste: the drawing copied last has none.' : 'The clipboard has no text on it.'); return; }
+  if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
   await pasteChemistry(text);
 }
 
@@ -6178,6 +6199,23 @@ function sameDrawing(what = 'The result', done = 'added', everyTime = false): { 
       if (doc.contentsKey === key) return false;
       // (said once for a command; `everyTime` for a window whose button can be pressed again and again)
       if (!told || everyTime) { told = true; flash(`${what} was not ${done}: another drawing is showing now. Go back to it and try again.`, 6000); }
+      return true;
+    },
+  };
+}
+
+/**
+ * For a command that works on the selection after a wait (the chemistry engine at work): `changed()` says, once
+ * the wait is over, whether something else is selected now, and tells the person, so the command isn't run on
+ * structures that weren't picked for it (with nothing selected, on every one).
+ */
+function sameSelection(what = 'The clean-up'): { changed: () => boolean } {
+  const key = () => JSON.stringify([editor.sel.atoms, editor.sel.bonds, editor.sel.captions, editor.sel.arrows, editor.sel.shapes].map((s) => [...s].sort((a, b) => a - b)));
+  const was = key();
+  return {
+    changed: () => {
+      if (key() === was) return false;
+      flash(`${what} was not done: the selection changed in the meantime. Select the structures and try again.`, 6000);
       return true;
     },
   };
@@ -11598,6 +11636,8 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
 function finishCellStructure(keep: boolean): void {
   const e = cellEdit;
   if (!e) return;
+  // (a letter just written with the Sketch tool is read into the structure it was written on)
+  editor.sketcher.flush();
   editor.closeCaption();
   // (a freeform still being drawn ends in this drawing, not in the one that comes back)
   editor.finishUnfinished();
@@ -11764,7 +11804,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
       flash('Could not read the clipboard: ' + String(err));
       return;
     }
-    if (!text) { flash(copyWasRefused() ? 'There is no text to paste: the drawing copied last has none.' : 'The clipboard has no text on it.'); return; }
+    if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
     await sheetMode.structureFromText(text);
   },
   'copy-mol': () => {
@@ -13735,7 +13775,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
       flash('Could not read the clipboard: ' + String(err));
       return;
     }
-    if (!text) { flash(copyWasRefused() ? 'There is no text to paste: the drawing copied last has none.' : 'The clipboard has no text on it.'); return; }
+    if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
     if (!file || docMode?.file !== file || !docActive() || ws.active !== tab) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }

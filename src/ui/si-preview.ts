@@ -10,7 +10,7 @@
 //     where no field is is the person's own (custom-text.ts), kept in its place and flagged.
 
 import { BRUSH, IBEAM } from '../editor/cursors';
-import { nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, nativeText, pasteLacksText } from '../io/clipboard';
 import { fitParas, paraAt, paraCount, paraRange } from '../text/paragraphs';
 import { DocView, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type TextMarks } from './doc-view';
 import { DocFind } from './doc-find';
@@ -904,7 +904,7 @@ export class SiPreview {
       const plain = performance.now() - this.plainPasteAt < 1000;
       this.plainPasteAt = -Infinity;
       if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
-      if (this.api.copyRefused?.()) { this.api.flash('There is no text to paste: the drawing copied last has none.'); return; }
+      if (this.api.copyRefused?.()) { this.api.flash(NO_TEXT_IN_DRAWING); return; }
       this.offAnchor();
       // (an object character pasted as a letter would be an equation's place with no equation: left out)
       const t = (e.clipboardData?.getData('text/plain') ?? '').replace(/\uFFFC/g, '');
