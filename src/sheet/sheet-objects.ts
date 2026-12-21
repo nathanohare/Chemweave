@@ -7,6 +7,7 @@ import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { fromDataUrl, showableSrc } from '../render/images';
 import { picturePart, pictureTypeOf, dibAsBmp } from '../io/picture-parts';
+import { xmlChars } from '../io/xml';
 import { shapeDef } from '../render/picture-fx';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
@@ -218,7 +219,7 @@ export const NO_PICTURE = '#f0f1f4';
 /** A shape (with its text) or picture as SVG, at its own size (for printing and pictures). */
 export function objectSvg(o: SheetObject): string {
   const look = objectLook(o);
-  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const esc = (t: string) => xmlChars(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const parts: string[] = [];
   // (a file's colors only when they are colors, so none ends the attribute)
   const fill = safeColor(look.fill) ?? 'none', line = safeColor(look.line) ?? 'none';

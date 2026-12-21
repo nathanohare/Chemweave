@@ -273,17 +273,24 @@ const symbolChar = (c: number): string => {
 
 // ---------------------------------------------------------------- the player
 
+/**
+ * How deep metafiles inside metafiles are drawn (an EMF+ picture can hold one). Each level's SVG goes inside the next as base64,
+ * a third longer every time, so a small file of many levels would grow without end. A picture pasted into a picture and pasted again is
+ * three deep; what lies deeper is left out.
+ */
+const DEEPEST = 3;
+
 /** An EMF file as an SVG picture, or null when it isn't one or holds nothing that can be drawn. */
-export function emfToSvg(bytes: Uint8Array): EmfSvg | null {
+export function emfToSvg(bytes: Uint8Array, depth = 0): EmfSvg | null {
   // a damaged picture (a record shorter than its contents) is no picture, rather than a failed paste or open
   try {
-    return readEmf(bytes);
+    return readEmf(bytes, depth);
   } catch {
     return null;
   }
 }
 
-function readEmf(bytes: Uint8Array): EmfSvg | null {
+function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   if (bytes.length < 88) return null;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) !== 1 || dv.getUint32(40, true) !== 0x464d4520) return null;
@@ -292,11 +299,12 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   // (the record's size counts the description and pixel format kept after the header's own fields, so the fields end where
   // the first of those begins: [MS-EMF] 2.3.4.2, how a reader tells which of the three headers it has)
   let headerSize = u32(4);
-  const recordSize = headerSize, nDescription = u32(60), offDescription = u32(64);
-  if (nDescription && offDescription >= 88 && offDescription + nDescription * 2 <= recordSize) headerSize = offDescription;
+  // (wherever an offset points inside the record, even one with nothing said to be there or a length that is too long)
+  const recordSize = headerSize, offDescription = u32(64);
+  if (offDescription >= 88 && offDescription < recordSize) headerSize = offDescription;
   if (headerSize >= 100 && bytes.length >= 100) {
-    const cbFormat = u32(88), offFormat = u32(92);
-    if (cbFormat && offFormat >= 100 && offFormat + cbFormat <= recordSize) headerSize = Math.min(headerSize, offFormat);
+    const offFormat = u32(92);
+    if (offFormat >= 100 && offFormat < recordSize) headerSize = Math.min(headerSize, offFormat);
   }
 
   // the reference device: pixels per millimetre, from its size (in micrometres when given)
@@ -606,7 +614,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     letters([i32(at), i32(at + 4)], codes, wide, options, [i32(at + 20), i32(at + 24), i32(at + 28), i32(at + 32)], dx);
     return codes.length;
   };
-  /** EMR_SMALLTEXTOUT ([MS-EMF] 2.3.5.37): text with no advances; its rectangle is there unless ETO_NO_RECT, its characters one byte each with ETO_SMALL_CHARS (the low bytes of UTF-16). */
+  /** EMR_SMALLTEXTOUT ([MS-EMF] 2.3.5.37): text with no advances; its rectangle is there unless ETO_NO_RECT, its characters one byte each with ETO_SMALL_CHARS: the low bytes of UTF-16, the high ones 0 (2.1.11), so not Windows-1252 (0x80 is U+0080, no euro sign). */
   const smallText = (o: number) => {
     if (o + 36 > recEnd) return;
     const n = u32(o + 16), options = u32(o + 20), bare = (options & 0x100) !== 0, small = (options & 0x200) !== 0;
@@ -1010,7 +1018,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   flush();
   if (openClip) body.push('</g>');
   if (!drawn && plus.length) {
-    const got = playEmfPlus(plus, [fx, fy, fw, fh], { png: rgbaToPng, base64, metafile: (b) => emfToSvg(b) }, clipIds);
+    const got = playEmfPlus(plus, [fx, fy, fw, fh], { png: rgbaToPng, base64, metafile: (b) => (depth < DEEPEST ? emfToSvg(b, depth + 1) : null) }, clipIds);
     defs.push(...got.defs);
     body.push(...got.body);
     drawn += got.images;

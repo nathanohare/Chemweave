@@ -3,12 +3,21 @@
 // exported picture as on screen; notes pages with long text without spaces.
 import { describe, expect, it } from 'vitest';
 import { unzlibSync } from 'fflate';
+import { JSDOM } from 'jsdom';
 import { Doc, type Shape } from '../src/model';
-import { notesLines } from '../src/deck/notes-pages';
+import { commentPagesSvg, frameSvg, notesLayout, notesLines } from '../src/deck/notes-pages';
+import { timingXml, type Anim } from '../src/deck/animation';
 import { setIconData } from '../src/design/icons';
+import { crystalSvg, defaultView } from '../src/design/xray';
+import { writeMrvFile } from '../src/io/chem-formats';
+import { cdObjectPicture } from '../src/io/chemdraw-objects';
+import { tableStyleXml } from '../src/io/docx-table-styles';
+import { writePdf } from '../src/io/pdf';
 import { emfToSvg } from '../src/render/emf-read';
+import { itemsToEmf } from '../src/render/emf';
 import { itemsToEps } from '../src/render/eps';
 import { recordPicture, pictureSvg } from '../src/render/picture';
+import { objectSvg } from '../src/sheet/sheet-objects';
 import { flatten, parseColor, VectorContext, type Item } from '../src/render/vector';
 
 // ---------------------------------------------------------------- metafiles built here
@@ -86,7 +95,16 @@ describe('EMF: the header\'s description', () => {
     const r = emfToSvg(cat(header(cat(ints(0, 0, 0, 100000, 50000), utf16(words)), [0, 0], words.length, 108), box, EOF))!;
     expect(r.svg).toContain('viewBox="0 0 1000 1000"');
   });
+  it('counts by where it starts, whatever its length says, and so does the pixel format', () => {
+    // (the device's size in micrometers would be read from the words)
+    const words = 'Origin\0A line chart\0\0', at = (tail: Uint8Array, n: number, off: number) => emfToSvg(cat(header(tail, [0, 0], n, off), box, EOF))!.svg;
+    for (const n of [0, 0x7fffffff]) expect(at(utf16(words), n, 88)).toContain('viewBox="0 0 1000 500"');
+    // (cbPixelFormat, offPixelFormat, bOpenGL, then the format's own bytes)
+    for (const n of [0, 0x7fffffff]) expect(at(cat(ints(n, 100, 0), utf16(words)), 0, 0)).toContain('viewBox="0 0 1000 500"');
+  });
   it('that points outside the record is ignored', () => {
+    // (then the size in micrometers, half as deep as the one in millimeters, is read)
+    expect(emfToSvg(cat(header(ints(0, 0, 0, 100000, 50000), [0, 0], 4, 5000), box, EOF))!.svg).toContain('viewBox="0 0 1000 1000"');
     const r = emfToSvg(cat(header(ints(0, 0, 0, 100000, 100000), [0, 0], 0x7fffffff, 90), box, EOF))!;
     expect(r.svg).toContain('viewBox="0 0 1000 500"');
   });
@@ -140,6 +158,22 @@ describe('EMF+: a metafile inside a picture', () => {
     expect(svg).toMatch(/<image x="300" y="200" width="1000" height="500"/);
     // no source rectangle: the whole of it
     expect(nested([300, 200], [0, 0, 0, 0])).toBe(svg);
+  });
+  it('is drawn three deep, not without end', () => {
+    // (each level's picture goes inside the next as base64, a third longer each time)
+    const within = (levels: number) => {
+      let file = emf(rec(43, ints(0, 0, 100, 100)));
+      for (let i = 0; i < levels; i++) {
+        const stream = cat(plus(0x4001, 1, ints(0xdbc01002, 1, 96, 96)), plus(0x4008, 0x0501, cat(ints(0xdbc01002, 2, 3, file.length), file)), plus(0x401a, 1, cat(ints(0, 2), floats(0, 0, 1000, 500, 10, 20, 200, 100))));
+        file = emf(rec(70, ints(stream.length + 4, 0x2b464d45), stream));
+      }
+      return file;
+    };
+    expect(emfToSvg(within(3))?.svg).toContain('<image');
+    expect(within(32).length).toBeLessThan(10000);
+    expect(emfToSvg(within(32))?.svg.length ?? 0).toBeLessThan(10000);
+    // the rest of a picture with one too deep in it is still drawn
+    expect(emfToSvg(cat(header(ints(0, 0, 0, 100000, 100000)), rec(43, ints(0, 0, 100, 100)), within(32).subarray(108)))?.svg).toContain('M0 0L100 0');
   });
 });
 
@@ -253,6 +287,31 @@ describe('sharp corners in an SVG file', () => {
   });
 });
 
+describe('a corner limit set for drawing', () => {
+  // (a bond's: past 4 half line widths the screen cuts a corner off flat)
+  const bond = (miter?: number, join: CanvasLineJoin = 'miter'): Item => ({ kind: 'path', segs: [{ k: 'M', x: 0, y: 0 }, { k: 'L', x: 50, y: 5 }, { k: 'L', x: 0, y: 10 }], stroke: { color: '#000000', width: 2, cap: 'butt', join, ...(miter ? { miter } : {}) } });
+  const box = { x1: 0, y1: 0, x2: 60, y2: 20 }, items = [bond(4), bond(), bond(4, 'round')];
+  it('is written in PDF, for that line only', async () => {
+    // (M: miter limit, PDF 32000-1:2008, 8.4.4; Q takes it back)
+    const file = await writePdf([{ w: 60, h: 20, items }], { image: async () => null }), at = new TextDecoder('latin1').decode(file).search(/stream\r?\n/);
+    const from = file.indexOf(10, at) + 1, latin = (b: Uint8Array) => new TextDecoder('latin1').decode(b);
+    const drawing = latin(unzlibSync(file.subarray(from, from + latin(file.subarray(from)).indexOf('endstream'))));
+    expect(drawing.match(/ j[^\n]*/g)).toEqual([' j 4 M', ' j', ' j']);
+  });
+  it('is written in EPS, for that line only', async () => {
+    const eps = await itemsToEps(items, box, async () => null);
+    expect(eps).toContain('/ml /setmiterlimit load def');
+    expect(eps.split('\n').filter((l) => l.endsWith(' S') || l.endsWith(' ml')).map((l) => l.match(/[\d.]+ ml/g))).toEqual([['4 ml', '10 ml'], null, null]);
+  });
+  it('is written in EMF, for that line only', () => {
+    // (EMR_SETMITERLIMIT, 58: [MS-EMF] 2.3.11.21; 64: EMR_STROKEPATH)
+    const bytes = itemsToEmf(items, box), dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), got: string[] = [];
+    for (let o = 0; o < bytes.length; o += dv.getUint32(o + 4, true)) { const t = dv.getUint32(o, true); if (t === 58) got.push(`limit ${dv.getUint32(o + 8, true)}`); if (t === 64) got.push('line'); }
+    expect(got).toEqual(['limit 4', 'line', 'limit 10', 'line', 'line']);
+    expect(emfToSvg(bytes)!.svg.match(/stroke-miterlimit="\d+"/g)).toEqual(['stroke-miterlimit="4"', 'stroke-miterlimit="10"']);
+  });
+});
+
 // ---------------------------------------------------------------- notes pages
 
 describe('long text without spaces on a notes page', () => {
@@ -277,6 +336,20 @@ describe('long text without spaces on a notes page', () => {
     notesLines('漢'.repeat(100000), box, 10, (s, size) => { read += s.length; return measure(s, size); });
     expect(read).toBeLessThan(5e6);
   });
+  it('is not worked out past the bottom of the box', () => {
+    // (39 lines of 12 letters fit)
+    for (const [t, w] of [['漢'.repeat(1e6), 60], ['漢'.repeat(4e5), 1], ['word '.repeat(2e5), 60], ['a\n'.repeat(5e5), 60]] as const) {
+      let read = 0;
+      const got = notesLines(t, { ...box, w }, 10, (s, size) => { read += s.length; return measure(s, size); });
+      expect(got.length).toBe(Math.floor((500 - 10) / 12.5) + 1);
+      expect(read).toBeLessThan(2e4);
+    }
+  });
+  it('goes on over as many comment pages as it needs, none of it lost', () => {
+    const pages = commentPagesSvg({ w: 540, h: 720 }, 1, [{ author: 'Researcher', date: '', text: '漢'.repeat(20000) }], measure);
+    expect(pages.length).toBeGreaterThan(5);
+    expect(pages.join('').split('漢').length - 1).toBe(20000);
+  });
 });
 
 // ---------------------------------------------------------------- characters XML can't hold
@@ -289,6 +362,23 @@ describe('text with a control character in an SVG file', () => {
     const svg = pictureSvg(recordPicture(doc)!);
     expect(svg).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/);
     expect(shown(svg).join('')).toMatch(/one two/);
+  });
+  const BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/, text = 'one\u000Btwo\u0001\uFFFE';
+  it('is left out of notes pages, crystal structures, sheet pictures, chemistry files and motion paths too', () => {
+    const page = frameSvg(notesLayout({ w: 960, h: 540 }), { header: text, date: '', footer: '', number: '1' });
+    expect(page).toContain('>one two</text>');
+    const cd = new (new JSDOM('').window.DOMParser)().parseFromString('<spectrum BoundingBox="0 0 200 100" Class="NMR" XLow="0" XSpacing="1" XAxisLabel="shift">1 2 3</spectrum>', 'text/xml').documentElement;
+    cd.setAttribute('XAxisLabel', text);
+    const spectrum = cdObjectPicture(cd, { lineWidth: 1, color: () => undefined })!;
+    const sheet = objectSvg({ id: 1, kind: 'picture', x: 0, y: 0, w: 10, h: 10, src: `data:image/png;base64,AAAA${text}` } as unknown as Parameters<typeof objectSvg>[0]);
+    const doc = new Doc();
+    doc.bulk(() => doc.addCaption({ x: 0, y: 0, runs: [{ text }], justify: 'left' }));
+    const crystal = crystalSvg({ name: 'x', atoms: [{ label: text, el: 'C', xyz: [0, 0, 0], u: [0.04, 0.04, 0.04, 0, 0, 0], mol: 0 }], bonds: [], view: { ...defaultView(), style: 'ball' } }, 100, 100);
+    expect(crystal).toContain('>one two</text>');
+    const style = tableStyleXml({ id: 'x', name: text, group: 'Custom', parts: {} });
+    const motion = timingXml([{ target: { kind: 'shape', id: 1 }, effect: 'path', path: 'M 0 0 L 1 1\u0001 E', start: 'click', dur: 1, delay: 0 } as unknown as Anim], () => [2]);
+    expect(motion).toContain('path="M 0 0 L 1 1 E"');
+    for (const out of [page, spectrum.svg, sheet, motion, crystal, style, writeMrvFile(doc).text]) expect(out).not.toMatch(BAD);
   });
   it('keeps the places of the letters after it in a metafile', () => {
     const dx = [5, 6, 7], text = 'a\u0001b';

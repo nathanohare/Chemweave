@@ -4,6 +4,7 @@
 // the masters as PowerPoint's own notes master and handout master parts.
 
 import type { Master, NotesHF, SlideSize } from './deck';
+import { xmlChars } from '../io/xml';
 import { dateText, notesFooterShown, notesHeaderShown, safeDateFormat } from './deck';
 
 /** Notes Master: the page's way up, how much of it the slide's picture takes, and the notes' type. */
@@ -84,7 +85,7 @@ export function pageTexts(hf: NotesHF | undefined, page: number, now = new Date(
   };
 }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 /** The header, date, footer and number as SVG text in a page's frame. */
 export function frameSvg(f: PageFrame, t: ReturnType<typeof pageTexts>, font = 'Arial'): string {
@@ -108,7 +109,9 @@ function fitting(w: string, width: number, size: number, measure: (s: string, si
   if (characters === undefined) characters = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
   const head = w.slice(0, lo + 64);
   let end = 0;
-  for (const c of characters ? Array.from(characters.segment(head), (g) => g.segment) : Array.from(head)) {
+  // (looked at one by one, only as far as the line goes)
+  for (const g of characters ? characters.segment(head) : head) {
+    const c = typeof g === 'string' ? g : g.segment;
     if (end && end + c.length > lo) break;
     end += c.length;
   }
@@ -117,21 +120,24 @@ function fitting(w: string, width: number, size: number, measure: (s: string, si
 
 /**
  * The notes as lines of text in the notes box, wrapped to its width (`measure` gives a text's
- * width at a size). Lines past the bottom are left off.
+ * width at a size). Lines past the bottom are left off, and nothing is worked out for them.
  */
 export function notesLines(text: string, box: Box, size: number, measure: (s: string, size: number) => number): { text: string; y: number }[] {
   const out: { text: string; y: number }[] = [];
   const lead = size * 1.25;
   let y = box.y + size;
+  const full = () => y > box.y + box.h;
   for (const para of text.split('\n')) {
+    if (full()) break;
     const words = para.split(/(\s+)/);
     let line = '';
-    const push = () => { if (y <= box.y + box.h) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
+    const push = () => { if (!full()) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
     if (!para.trim()) { push(); continue; }
     for (let w of words) {
+      if (full()) return out;
       if (line && measure(line + w, size) > box.w && w.trim()) push();
       // a piece wider than the box (Chinese or Japanese, a long web address) is broken between characters
-      if (!line && w.trim()) for (let n = fitting(w, box.w, size, measure); n < w.length; n = fitting(w, box.w, size, measure)) { line = w.slice(0, n); w = w.slice(n); push(); }
+      if (!line && w.trim()) for (let n = fitting(w, box.w, size, measure); n < w.length && !full(); n = fitting(w, box.w, size, measure)) { line = w.slice(0, n); w = w.slice(n); push(); }
       line += line || w.trim() ? w : '';
     }
     if (line) push();

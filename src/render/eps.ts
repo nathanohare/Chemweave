@@ -98,7 +98,9 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
       else {
         const st = it.stroke!;
         const cap = { butt: 0, round: 1, square: 2 }[st.cap] ?? 0, join = { miter: 0, round: 1, bevel: 2 }[st.join] ?? 0;
-        body.push(`${paint.v} rg ${num(st.width)} w ${cap} J ${join} j np ${pathOps(it.segs)} S`);
+        // (a corner's own limit, then PostScript's 10 again, as the next path isn't in a gsave of its own)
+        const own = st.join === 'miter' && st.miter;
+        body.push(`${paint.v} rg ${num(st.width)} w ${cap} J ${join} j${own ? ` ${num(Math.max(1, own))} ml` : ''} np ${pathOps(it.segs)} S${own ? ' 10 ml' : ''}`);
       }
     } else if (it.kind === 'text') {
       const paint = colour(it.color);
@@ -183,7 +185,7 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
     '%%BeginProlog',
     '/ci_eps 20 dict def ci_eps begin',
     '/m /moveto load def /l /lineto load def /c /curveto load def /h /closepath load def /np /newpath load def',
-    '/f /fill load def /S /stroke load def /w /setlinewidth load def /J /setlinecap load def /j /setlinejoin load def',
+    '/f /fill load def /S /stroke load def /w /setlinewidth load def /J /setlinecap load def /j /setlinejoin load def /ml /setmiterlimit load def',
     '/rg /setrgbcolor load def /sf { scalefont setfont } bind def',
     'end',
     '%%EndProlog',

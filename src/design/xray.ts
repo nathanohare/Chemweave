@@ -15,6 +15,7 @@ import type { Doc, Shape } from '../model';
 import type { Measure } from '../editor/arrange';
 import type { Vec } from '../geom';
 import { COVALENT, eigSym3, ident3, MAX_ATOMS, mmul, mT, mvec, sub3, type M3, type V3 } from '../chem/crystal';
+import { xmlChars } from '../io/xml';
 import { inkId } from './geo';
 import { VectorContext, type Item } from '../render/vector';
 
@@ -741,7 +742,7 @@ function fittedShapes(c: CrystalSpec, w: number, h: number): XShape[] {
 }
 
 const svgNum = (x: number) => String(Math.round(x * 100) / 100);
-const svgEsc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const svgEsc = (t: string) => xmlChars(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * The structure as one SVG picture, `w` × `h` points (one point to one unit), drawn as the

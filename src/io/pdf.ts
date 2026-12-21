@@ -557,7 +557,7 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
         if (it.fill) ops.push(`${paint.v} rg`, pathOps(it.segs), 'f');
         else {
           const st = it.stroke!;
-          ops.push(`${paint.v} RG`, `${num(st.width)} w ${CAP[st.cap] ?? 0} J ${JOIN[st.join] ?? 0} j`, pathOps(it.segs), 'S');
+          ops.push(`${paint.v} RG`, `${num(st.width)} w ${CAP[st.cap] ?? 0} J ${JOIN[st.join] ?? 0} j${st.join === 'miter' && st.miter ? ` ${num(Math.max(1, st.miter))} M` : ''}`, pathOps(it.segs), 'S');
         }
         ops.push('Q');
       } else if (it.kind === 'text') {
