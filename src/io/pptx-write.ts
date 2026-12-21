@@ -54,6 +54,7 @@ import { applyColorMods } from './dml-color';
 import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
+import { printPrXml } from '../deck/print-settings';
 import {
   Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
@@ -1023,7 +1024,7 @@ class Writer {
         pkg.relate(path, REL.notesSlide, `../notesSlides/notesSlide${i + 1}.xml`);
       }
     }
-    pkg.add('ppt/presProps.xml', `${HEAD}<p:presentationPr ${XMLNS}>${showPrXml(deck.settings?.show, deck.settings?.customShows ?? [])}</p:presentationPr>`, CT.presProps);
+    pkg.add('ppt/presProps.xml', `${HEAD}<p:presentationPr ${XMLNS}>${printPrXml(deck.settings?.print)}${showPrXml(deck.settings?.show, deck.settings?.customShows ?? [])}</p:presentationPr>`, CT.presProps);
     pkg.relate(P, REL.presProps, 'presProps.xml');
     // the guides and grid, where PowerPoint keeps them
     pkg.add('ppt/viewProps.xml', `${HEAD}${viewPropsXml(deck.settings?.view, XMLNS)}`, CT.viewProps);
