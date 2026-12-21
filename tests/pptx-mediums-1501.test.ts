@@ -271,3 +271,17 @@ describe('Set Up Show', () => {
     expect(readPptx(await save([{ id: 1, layout: 'blank', doc: textDoc('One'), notes: '' }])).settings?.show?.noNarration).toBeUndefined();
   });
 });
+
+// ---------------------------------------------------------------- a slide read in part
+
+describe('a slide read in part', () => {
+  const readFaulty = (bytes: Uint8Array) => { fault.on = true; try { return readPptx(bytes); } finally { fault.on = false; } };
+
+  it('keeps its animations when the failure comes after they were read', async () => {
+    const doc = textDoc('One');
+    const id = [...doc.captions.keys()][0];
+    const got = readFaulty(await save([{ id: 1, layout: 'blank', doc, notes: '', anims: [newAnim({ kind: 'caption', id }, 'wipe')] } as SlideData]));
+    expect(got.warnings).toContain('Part of slide 1 could not be read; what was read of it came in, but not its background.');
+    expect(got.slides[0].anims?.map((a) => [a.effect, a.target.id])).toEqual([['wipe', id]]);
+  });
+});

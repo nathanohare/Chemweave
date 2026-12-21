@@ -1487,7 +1487,6 @@ class Reader {
       });
     }
     let anims = targets ? readTiming(root, (spid) => targets.get(spid) ?? null, warn, (id) => paraLines(doc, id)) : [];
-    this.spidTargets = null;
     const comments = this.comments(path);
     const lay: LayoutId = hasLayout(this.masterOut, id) ? id : 'title-content';
     const { background, hideGraphics, hidden } = { ...this.slideShows(s, layout, lay), ...this.slideFlags(root) };
@@ -1506,6 +1505,8 @@ class Reader {
       ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
       ...(comments.length ? { comments } : {}), ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
     };
+    // (kept until here: a slide that fails after its animations were read has them read again, slideOrWhatWasRead)
+    this.spidTargets = null;
     // and its structure pictures, by what they show, last of all (so a slide that fails before
     // this adds none; one that fails in it takes back what it added)
     const undo: (() => void)[] = [];
