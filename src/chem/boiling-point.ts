@@ -46,8 +46,9 @@ export interface BoilingPoint { c: number; estimate: boolean; from?: { c: number
 /** A temperature or a range of them with its unit, on text tidied by `tidy`: "118 °C", "-42 to -41 °C", "388 K". */
 const TEMPERATURE = /([-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?)(?: ?(?:to|[-–−]) ?[-−]?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))?(?: ?°| ?deg(?:rees?)?\.?)? ?([CFK])(?![A-Za-z])/g;
 /** A pressure or a range of them: "10 mm Hg", "10-12 Torr", "1.5e-3 mbar". */
-const PRESSURE = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|[uµμ]m ?Hg|microns?(?: ?Hg)?|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|bar|psia?|mm(?! ?[a-z]))(?![A-Za-z])/i;
-const PRESSURES = new RegExp(PRESSURE.source, 'gi');
+const PRESSURES = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|[uµμ]m ?Hg|microns?(?: ?Hg)?|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|bar|psia?|mm(?! ?[a-z]))(?![A-Za-z])/gi;
+/** The first pressure in a text, or null. */
+const pressureIn = (text: string): RegExpExecArray | null => text.matchAll(PRESSURES).next().value ?? null;
 /** A pressure in mmHg written against "bp" as its subscript, "bp10 118 °C", "b.p.12: 98 °C", at the end of the text before the temperature. */
 const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?) ?[:=,]? ?$/i;
 /** Said to be under vacuum, or a pressure in a form not read here: the value beside it isn't an ordinary boiling point. */
@@ -102,12 +103,12 @@ function readings(text: string): Reading[] {
     // Is each pressure written before its temperature ("760 mm Hg: 245 °C, 10 mm Hg: 118 °C") or after
     // it? Before, when every temperature has one before it and none follows the last: the text between two
     // temperatures reads the same either way.
-    const first = found.length > 0 && found.every((f) => PRESSURE.test(f.before)) && !PRESSURE.test(found[found.length - 1].own);
+    const first = found.length > 0 && found.every((f) => pressureIn(f.before)) && !pressureIn(found[found.length - 1].own);
     found.forEach(({ m, c, before, own }, k) => {
       const ahead = [...before.matchAll(PRESSURES)], sub = BP_SUBSCRIPT.exec(before);
       // (of two between one temperature and the next, "118 °C at 10 mm Hg, 760 mm Hg: 245 °C", the first is the earlier one's)
       const lead = first || k === 0 || ahead.length > 1 ? ahead[ahead.length - 1] : undefined;
-      const after = first ? null : PRESSURE.exec(own), p = after ?? lead;
+      const after = first ? null : pressureIn(own), p = after ?? lead;
       let mmHg: number | null = null, pressure = '';
       if (p) {
         const text = after ? own : before, lo = toNum(p[1]), hi = p[2] === undefined ? lo : toNum(p[2]);

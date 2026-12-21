@@ -346,7 +346,7 @@ export class Viewer3d {
       const de = c.energy !== null && e0 !== null ? c.energy - e0 : null;
       const pop = c.population === undefined ? '' : c.population >= 0.995 ? '>99%' : c.population < 0.005 ? '<1%' : `${Math.round(c.population * 100)}%`;
       for (const t of [String(i + 1), de === null ? '' : `${i ? '+' : ''}${de.toFixed(2)}`, pop]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); }
-      if ((c.degeneracy ?? 1) > 1) tr.title = `Stands for ${c.degeneracy} equivalent forms (worked out from its symmetry), counted in its population`;
+      if ((c.degeneracy ?? 1) > 1) tr.title = `Stands for ${c.degeneracy} equivalent forms (calculated from its symmetry), counted in its population`;
       tr.addEventListener('click', () => this.pick(i));
       body.append(tr);
     });

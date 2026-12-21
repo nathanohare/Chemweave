@@ -266,6 +266,7 @@ describe('short labels in Newman projections', () => {
     expect(label('Oc1ccc(Cl)cc1')).toBe('OAr');
   });
   it('writes R for a ring without a short name and Ar for an aromatic one', () => {
+    // no source needed: each SMILES is a ring written out atom by atom, and its label says only which kind it is
     const want: Record<string, string> = {
       'C1CC1': 'R', 'OC1CCCC1': 'OR', 'N1CCCCC1': 'R', 'CC1CC1': 'CH2R', 'C(=O)c1ccc(C)cc1': 'COAr', 'C(=O)Oc1ccc(C)cc1': 'CO2Ar', 'C(=O)C1CC1': 'COR',
       'c1ccccn1': 'Ar', 'Oc1cccnc1': 'OAr', 'c1ccco1': 'Ar', 'c1ccc2ccccc2c1': 'Ar', 'c1cccc2ccccc12': 'Ar', 'C1=CC(=O)C=CC1=O': 'R',
