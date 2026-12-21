@@ -1,14 +1,23 @@
+// @vitest-environment jsdom
+//
 // Review > Compare and Combine, references, citation styles, contents, the index and equations:
 // the faults an outside review of Document mode found (#1505).
 
 import { describe, it, expect } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
 import { compareDocuments, combineDocuments, type CompareOptions } from '../src/document/compare';
 import { newDocument, OBJECT_CHAR, type DocObject, type DocText } from '../src/document/document';
 import type { CommentThread } from '../src/document/comments';
 import { DocFile } from '../src/document/doc-file';
 import { docHolder } from '../src/ui/ref-holders';
 import { authorList, bibliography, blankRef, citationTexts, formatReference, fromCrossref, parseBibtex, piecesText, shortLabel, type Reference } from '../src/document/references';
-import { changesIn, decide } from '../src/document/revisions';
+import { DocLayouter } from '../src/document/doc-layout';
+import { authorities, listLines, markAuthority, type ListItem } from '../src/document/index-toa';
+import { layoutMath, mathProblems, mathText, ommlToTex, toOmml } from '../src/document/math';
+import { changesIn, decide, shownOnly, trackFormatting } from '../src/document/revisions';
+import { tocEntries } from '../src/document/toc';
+import { writeDocx } from '../src/io/docx';
+import { writeRtf } from '../src/io/rtf';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -261,5 +270,122 @@ describe('changing the citation style', () => {
     expect(citationTexts(file.t).get(1)).toBe('{1}');
     h.setStyle('acs', { cite: 'square' });
     expect(citationTexts(file.t).get(1)).toBe('[1]');
+  });
+});
+
+describe('fields in a heading, in the table of contents', () => {
+  const withToc = (): DocText => {
+    const t = doc([
+      { text: OBJECT_CHAR, obj: 1 }, { text: '\nAldehyde (' }, { text: OBJECT_CHAR, obj: 2 }, { text: 'a)' }, { text: OBJECT_CHAR, obj: 3 }, { text: OBJECT_CHAR, obj: 9, rev: 'del|Researcher|2026-10-20T10:00:00Z' }, { text: OBJECT_CHAR, obj: 6 },
+      { text: '\nReduction of ' }, { text: OBJECT_CHAR, obj: 4 }, { text: 'a to ' }, { text: OBJECT_CHAR, obj: 5 }, { text: ', ' }, { text: OBJECT_CHAR, obj: 7 }, { text: '\nBody' },
+    ], { objects: {
+      1: { kind: 'toc', levels: 3 }, 2: { kind: 'seq', name: 'Compound' }, 3: { kind: 'note', runs: [{ text: 'A note.' }] }, 4: { kind: 'ref', target: 2 }, 5: { kind: 'seq', name: 'Compound' },
+      6: { kind: 'math', tex: 'x' }, 7: { kind: 'si', what: 'label', key: 'k', text: 'Table S1' }, 9: { kind: 'seq', name: 'Compound' },
+    } });
+    return { ...t, paras: [{}, { style: 'Heading1' }, { style: 'Heading2' }, {}] };
+  };
+  const NAMES = ['Aldehyde (1a)', 'Reduction of 1a to 3, Table S1'];
+
+  it('are listed as they show in the text, without figures, note marks and deleted text', () => {
+    expect(tocEntries(withToc()).map((e) => e.text)).toEqual(NAMES);
+    const t = doc([{ text: OBJECT_CHAR, obj: 1 }], { objects: { 1: { kind: 'seq', name: 'Figure', hidden: true } }, paras: [{ style: 'Heading1' }] });
+    expect(tocEntries({ ...t, paras: [{ style: 'Heading1' }] })).toEqual([]);
+  });
+
+  it('are in the contents on the page and in a saved Word and RTF file', async () => {
+    const t = withToc();
+    const lay = new DocLayouter({ measure: (s, size) => s.length * size * 0.5, drawingSize: () => ({ w: 10, h: 10 }) }).layout(t);
+    const lines = lay.text.lines.map((l) => l.pieces.map((p) => p.text).join(''));
+    for (const n of NAMES) expect(lines.some((l) => l.includes(`${n}..`) && l.includes('...'))).toBe(true);
+    const bytes = await writeDocx(t, { async picture() { return { png: new Uint8Array(), w: 1, h: 1 }; }, async svgToPng() { return new Uint8Array(); } });
+    const xml = strFromU8(unzipSync(bytes)['word/document.xml']).replace(/<[^>]*>/g, '');
+    for (const n of NAMES) expect(xml).toContain(n);
+    const rtf = await writeRtf(t, { async picture() { return { png: new Uint8Array(), w: 1, h: 1 }; } } as never);
+    expect(new TextDecoder().decode(rtf as never)).toContain(NAMES[1]);
+  });
+});
+
+describe('Mark Citation with Mark All', () => {
+  const cited = { short: 'Brown', long: 'B. v. Board of Education, 347 U.S. 483 (1954)', cat: 1 };
+
+  it('marks the citation selected too, which may not hold the short form', () => {
+    const t = text('See B. v. Board of Education, 347 U.S. 483 (1954).\nNothing here.\nAs held in Brown.');
+    const { t: got, count } = markAuthority(t, 0, cited, true);
+    expect(count).toBe(2);
+    expect(authorities(got)).toEqual([{ ...cited, paras: [0, 2] }]);
+    expect(got.paras[0].ta?.[0].long).toBe(cited.long);
+    // (found nowhere: the one selected is still marked, once)
+    expect(markAuthority(t, 0, { ...cited, short: 'Smith' }, true).count).toBe(1);
+    expect(markAuthority(got, 0, cited, true).count).toBe(0);
+    expect(markAuthority(t, 2, cited, true).count).toBe(1);
+  });
+});
+
+describe('an index with its page numbers at the right', () => {
+  it('keeps the bold and italic of each page, and the italic See', () => {
+    const items: ListItem[] = [
+      { level: 1, text: 'Aldol', pages: [{ label: '2' }, { label: '3', bold: true }, { label: '5', italic: true }], see: 'See Enolates', paras: [0] },
+      { level: 1, text: 'Ylide', pages: [{ label: 'passim', italic: true }], paras: [0] },
+      { level: 1, text: 'Zinc', pages: [], see: 'See Metals', paras: [0] },
+    ];
+    const lines = listLines(items, newDocument().styles.Normal, 1, 400, (s, size) => s.length * size * 0.5, '', true);
+    const right = lines.map((l) => l.pieces.filter((p) => p.decor && !p.text.startsWith('.')));
+    expect(right.map((ps) => ps.map((p) => [p.text, p.style.trim()]))).toEqual([
+      [['2, ', ''], ['3', 'bold'], [', ', ''], ['5', 'italic'], ['; ', ''], ['See', 'italic'], [' Enolates', '']],
+      [['passim', 'italic']],
+      [['See', 'italic'], [' Metals', '']],
+    ]);
+    // each after the one before, the last ending at the right edge
+    for (const ps of right) {
+      ps.slice(1).forEach((p, i) => expect(p.x).toBeCloseTo(ps[i].x + ps[i].w, 6));
+      expect(ps[ps.length - 1].x + ps[ps.length - 1].w).toBeCloseTo(400, 6);
+    }
+  });
+});
+
+describe('named brackets after \\left and \\right', () => {
+  const measure = (s: string, size: number) => s.length * size * 0.5;
+  const box = (tex: string) => layoutMath(tex, 12, 'serif', measure);
+  const paths = (tex: string) => box(tex).items.filter((i) => i.k === 'path').length;
+  const texts = (tex: string) => box(tex).items.flatMap((i) => (i.k === 'text' ? [i.s] : []));
+  const ends = (tex: string) => /<m:begChr m:val="(.*?)"\/><m:endChr m:val="(.*?)"\/>/.exec(toOmml(tex))!.slice(1);
+
+  it('are drawn, and saved as Word\'s own brackets', () => {
+    for (const [tex, open, close] of [['\\left\\lfloor x \\right\\rfloor', '⌊', '⌋'], ['\\left\\lceil x \\right\\rceil', '⌈', '⌉'], ['\\left\\lvert x \\right\\rvert', '|', '|'], ['\\left\\lbrack x \\right\\rbrack', '[', ']'], ['\\left< x \\right>', '⟨', '⟩']]) {
+      expect(ends(tex)).toEqual([open, close]);
+      expect(paths(tex)).toBe(2);
+    }
+    expect(paths('\\left\\Vert x \\right\\rVert')).toBe(4);
+    expect(mathProblems('\\left\\lfloor x \\right\\rceil').unknown).toEqual([]);
+  });
+
+  it('are kept, and drawn, when read from a Word file', () => {
+    const omml = (a: string, b: string) => new DOMParser().parseFromString(`<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:d><m:dPr><m:begChr m:val="${a}"/><m:endChr m:val="${b}"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:oMath>`, 'application/xml').documentElement;
+    for (const [a, b] of [['⌊', '⌋'], ['⌈', '⌉'], ['⟦', '⟧'], ['/', '\\'], ['{', '|'], ['', '⟩']]) {
+      const tex = ommlToTex(omml(a, b));
+      expect(ends(tex)).toEqual([a, b]);
+      const drawn = paths(tex) + texts(tex).filter((s) => s === a || s === b).length;
+      expect(drawn).toBe(a ? 2 : 1);
+    }
+  });
+
+  it('are shown as typed when not known', () => {
+    expect(texts('\\left\\lwhat x \\right)').join('')).toBe('\\lwhatx');
+    expect(ends('\\left( x \\right\\rwhat')).toEqual(['(', '']);
+    expect(mathText('\\left( x \\right\\rwhat')).toBe('(x\\rwhat');
+    expect(mathText('\\left. x \\right|')).toBe('x|');
+  });
+});
+
+describe('copying in the Original view', () => {
+  it('gives the words the look they had before it was changed', () => {
+    const was: TextRun[] = [{ text: 'crude product' }];
+    const runs = trackFormatting(was, rt.applyStyle(was, 0, 5, { bold: true }), 0, 5, { author: 'Researcher', date: opts.date! });
+    const t = { runs, paras: [{}] };
+    expect(shownOnly(t, { mode: 'original' }).runs).toEqual(was);
+    const added = { runs: [...runs, { text: ' (dry)', rev: 'ins|Researcher|2026-10-20T10:00:00Z' }], paras: [{}] };
+    expect(shownOnly(added, { mode: 'original' }).runs).toEqual(was);
+    // (the other views show the new look)
+    for (const mode of ['all', 'simple', 'none'] as const) expect(shownOnly(t, { mode }).runs[0].bold).toBe(true);
   });
 });

@@ -474,7 +474,7 @@ export class DocLayouter {
     let lay = this.layoutOnce(t, only);
     for (let pass = 0; (hasToc || paged) && pass < 3; pass++) {
       const now = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
-      const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocEntries(t, o.levels) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
+      const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocEntries(t, o.levels, lay.fields) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
       const settled = heads.every((e) => this.tocPages[e.para] === now[e.para]) && marked.every((p) => this.tocPages[p] === now[p]) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length));
       if (settled) break;
       this.tocPages = now;
@@ -586,7 +586,7 @@ export class DocLayouter {
     const entries = hasBib ? bibliography(t) : [];
     // the contents' headings, for each depth asked for, and their page numbers from the last layout
     const tocs = new Map<number, TocEntry[]>();
-    for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocEntries(t, o.levels));
+    for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocEntries(t, o.levels, fields));
     // the tables of figures' captions, for each label asked for
     const tofs = new Map<string, TocEntry[]>();
     for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(t, o.name, fields));

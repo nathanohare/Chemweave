@@ -57,6 +57,13 @@ const BIG: Record<string, string> = { sum: '∑', prod: '∏', int: '∫', iint:
 const FUNCTIONS = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'arcsin', 'arccos', 'arctan', 'ln', 'log', 'lg', 'exp', 'lim', 'max', 'min', 'det', 'deg', 'arg', 'dim', 'gcd', 'Pr']);
 const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde' };
 const SPACES: Record<string, number> = { ',': 3 / 18, ':': 4 / 18, '>': 4 / 18, ';': 5 / 18, '!': -3 / 18, quad: 1, qquad: 2, ' ': 0.25 };
+/** The brackets named after \left and \right (elsewhere such a name is shown as typed). */
+const BRACKETS: Record<string, string> = {
+  '{': '{', '}': '}', '|': '‖', langle: '⟨', rangle: '⟩', lfloor: '⌊', rfloor: '⌋', lceil: '⌈', rceil: '⌉', vert: '|', lvert: '|', rvert: '|', Vert: '‖', lVert: '‖', rVert: '‖',
+  lbrack: '[', rbrack: ']', lbrace: '{', rbrace: '}', backslash: '\\', uparrow: '↑', downarrow: '↓',
+};
+/** Each bracket's LaTeX, the first name above for it (( ) [ ] | / are themselves). */
+const BRACKET_OF = new Map(Object.entries(BRACKETS).filter(([, v]) => !'[]|'.includes(v)).reverse().map(([k, v]) => [v, /^[a-z]/i.test(k) ? `\\${k} ` : `\\${k}`]));
 const LONG_ARROWS: Record<string, string> = { xrightarrow: '→', xleftarrow: '←', xrightleftharpoons: '⇌', xleftrightarrow: '↔', xLeftrightarrow: '⇔', xRightarrow: '⇒' };
 /** Characters that are operators or relations when typed as they are. */
 const OP_CHARS = new Set([...'+−-=<>×÷±∓⋅≤≥≠≈∼≡∝→←↔⇌⇋⇒⇐⇔⟶↑↓∈∗']);
@@ -389,7 +396,11 @@ class Reader {
         const body = this.row((x) => x.k === 'cmd' && x.v === 'right');
         let close = '';
         if (this.peek()?.k === 'cmd') { this.i++; close = this.delimiter(); }
-        return { t: 'delim', open, close, body };
+        // (a bracket that is not known is no bracket: its name is shown as typed)
+        const isName = (s: string) => s.length > 1 && s[0] === '\\';
+        const typed = (s: string): MathNode[] => (isName(s) ? [{ t: 'sym', s, style: 'up' }] : []);
+        if (!isName(open) && !isName(close)) return { t: 'delim', open, close, body };
+        return { t: 'delim', open: isName(open) ? '' : open, close: isName(close) ? '' : close, body: { t: 'row', kids: [...typed(open), body, ...typed(close)] } };
       }
       case 'right': return { t: 'row', kids: [] };
       // unknown: shown as typed
@@ -397,14 +408,14 @@ class Reader {
     }
   }
 
-  /** The bracket after \left or \right ('.' for none). */
+  /** The bracket after \left or \right ('.' for none), or a name that is no bracket's with its backslash. */
   delimiter(): string {
     const t = this.toks[this.i++];
     if (!t) return '';
     if (t.k === 'lbr') return '[';
     if (t.k === 'rbr') return ']';
-    if (t.k === 'ch') return t.v === '.' ? '' : t.v;
-    if (t.k === 'cmd') return t.v === '{' ? '{' : t.v === '}' ? '}' : t.v === '|' ? '‖' : t.v === 'langle' ? '⟨' : t.v === 'rangle' ? '⟩' : '';
+    if (t.k === 'ch') return t.v === '.' ? '' : t.v === '<' ? '⟨' : t.v === '>' ? '⟩' : t.v;
+    if (t.k === 'cmd') return Object.hasOwn(BRACKETS, t.v) ? BRACKETS[t.v] : `\\${t.v}`;
     return '';
   }
 }
@@ -628,8 +639,8 @@ export class MathLayout {
     return { w: lead + sign + body.w + 0.12 * size, ascent, descent: bottom + th, items };
   }
 
-  /** A bracket drawn to span from `top` to `bottom` (y down), `w` wide, at x. */
-  private bracket(ch: string, x: number, top: number, bottom: number, w: number, th: number): MathItem[] {
+  /** A bracket drawn to span from `top` to `bottom` (y down), `w` wide, at x; null for a character with no drawing of its own. */
+  private bracket(ch: string, x: number, top: number, bottom: number, w: number, th: number): MathItem[] | null {
     const mid = (top + bottom) / 2;
     switch (ch) {
       case '(': case ')': {
@@ -640,6 +651,14 @@ export class MathLayout {
         const out = ch === '[' ? x + w * 0.3 : x + w * 0.7, inn = ch === '[' ? x + w * 0.85 : x + w * 0.15;
         return [{ k: 'path', d: [['M', inn, top], ['L', out, top], ['L', out, bottom], ['L', inn, bottom]], width: th * 1.2 }];
       }
+      // the square brackets without their top (floor) or bottom (ceiling)
+      case '⌊': case '⌋': case '⌈': case '⌉': {
+        const left = ch === '⌊' || ch === '⌈', floor = ch === '⌊' || ch === '⌋';
+        const out = left ? x + w * 0.3 : x + w * 0.7, inn = left ? x + w * 0.85 : x + w * 0.15;
+        return [{ k: 'path', d: floor ? [['M', out, top], ['L', out, bottom], ['L', inn, bottom]] : [['M', inn, top], ['L', out, top], ['L', out, bottom]], width: th * 1.2 }];
+      }
+      case '/': return [{ k: 'path', d: [['M', x + w * 0.9, top], ['L', x + w * 0.1, bottom]], width: th * 1.2 }];
+      case '\\': return [{ k: 'path', d: [['M', x + w * 0.1, top], ['L', x + w * 0.9, bottom]], width: th * 1.2 }];
       case '{': case '}': {
         const out = ch === '{' ? x + w * 0.15 : x + w * 0.85, inn = ch === '{' ? x + w * 0.85 : x + w * 0.15, c = (inn + out) / 2;
         return [{ k: 'path', d: [['M', inn, top], ['Q', c, top, c, top + (mid - top) * 0.4], ['L', c, mid - (mid - top) * 0.25], ['Q', c, mid, out, mid], ['Q', c, mid, c, mid + (bottom - mid) * 0.25], ['L', c, bottom - (bottom - mid) * 0.4], ['Q', c, bottom, inn, bottom]], width: th * 1.2 }];
@@ -652,8 +671,19 @@ export class MathLayout {
         const out = ch === '⟨' ? x + w * 0.2 : x + w * 0.8, inn = ch === '⟨' ? x + w * 0.8 : x + w * 0.2;
         return [{ k: 'path', d: [['M', inn, top], ['L', out, mid], ['L', inn, bottom]], width: th * 1.2 }];
       }
-      default: return [];
+      default: return null;
     }
+  }
+
+  /** What stands on one side of a \left…\right: a bracket as tall as what is in it, or any other character from the font, about as tall. */
+  private side(ch: string, top: number, bottom: number, size: number): MathBox {
+    if (!ch) return empty();
+    // (brackets get wider as they get taller)
+    const w = Math.min(0.5 * size, 0.3 * size + 0.04 * (bottom - top));
+    const drawn = this.bracket(ch, 0, top, bottom, w, this.rule(size));
+    if (drawn) return { w, ascent: -top, descent: bottom, items: drawn };
+    const b = this.text(ch, Math.max(size, Math.min(2.5 * size, (bottom - top) / 0.94)), false);
+    return { ...b, items: shift(b, 0, (top + bottom + b.ascent - b.descent) / 2) };
   }
 
   /** A matrix: its entries in columns, each centred in its column, the whole centred on the axis. */
@@ -687,14 +717,13 @@ export class MathLayout {
     const th = this.rule(size);
     const top = -Math.max(body.ascent, 0.75 * size) - 0.05 * size;
     const bottom = Math.max(body.descent, 0.22 * size) + 0.05 * size;
-    // the brackets are as tall as what is in them, and get wider as they get taller
-    const bw = Math.min(0.5 * size, 0.3 * size + 0.04 * (bottom - top));
+    const open = this.side(n.open, top, bottom, size), close = this.side(n.close, top, bottom, size);
     const items: MathItem[] = [];
     let x = 0;
-    if (n.open) { items.push(...this.bracket(n.open, 0, top, bottom, bw, th)); x = bw + 0.04 * size; }
+    if (n.open) { items.push(...open.items); x = open.w + 0.04 * size; }
     items.push(...shift(body, x, 0));
     x += body.w;
-    if (n.close) { items.push(...this.bracket(n.close, x + 0.04 * size, top, bottom, bw, th)); x += bw + 0.08 * size; }
+    if (n.close) { items.push(...shift(close, x + 0.04 * size, 0)); x += close.w + 0.08 * size; }
     return { w: x, ascent: -top + th, descent: bottom + th, items };
   }
 
@@ -1059,7 +1088,7 @@ function texElAt(e: Element): string {
       const beg = val(pr, 'begChr') ?? '(', end = val(pr, 'endChr') ?? ')';
       const sep = val(pr, 'sepChr') ?? '|';
       const inner = kidsOf(e).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k))).join(texChars(sep));
-      const side = (c: string) => (c === '' ? '.' : c === '{' || c === '}' ? `\\${c}` : c === '‖' ? '\\|' : c === '⟨' ? '\\langle ' : c === '⟩' ? '\\rangle ' : c);
+      const side = (c: string) => (c === '' ? '.' : BRACKET_OF.get(c) ?? c);
       return `\\left${side(beg)}${inner}\\right${side(end)}`;
     }
     case 'nary': {
@@ -1155,8 +1184,8 @@ export function mathProblems(src: string): { unknown: string[]; braces: boolean 
     const t = toks[i];
     if (bracket) {
       bracket = false;
-      // (\langle and \rangle are known only here: elsewhere the reader shows them as typed)
-      if (t.k === 'cmd' && !known.has(t.v) && t.v !== 'langle' && t.v !== 'rangle') unknown.add(`\\${shown(t.v)}`);
+      // (\langle, \lfloor and the rest are known only here: elsewhere the reader shows them as typed)
+      if (t.k === 'cmd' && !known.has(t.v) && !Object.hasOwn(BRACKETS, t.v)) unknown.add(`\\${shown(t.v)}`);
       continue;
     }
     if (t.k === 'cmd' && t.v === 'left') { lefts.push(depth); bracket = true; continue; }

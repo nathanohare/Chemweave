@@ -347,7 +347,7 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
 /** The headings (Heading 1 to 9) starting on each page, for the PDF's outline. */
 function headingsByPage(t: DocText, lay: DocLayout): Map<number, PdfHeading[]> {
   const out = new Map<number, PdfHeading[]>();
-  for (const e of tocEntries(t, 9)) {
+  for (const e of tocEntries(t, 9, lay.fields)) {
     const top = lay.paraTops[e.para];
     const page = top ? lay.pages[top.page] : undefined;
     if (!top || !page) continue;

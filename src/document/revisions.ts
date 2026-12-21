@@ -541,9 +541,10 @@ export const reviewers = (runs: TextRun[]): string[] => [...authorColours(runs).
 /**
  * The text as a markup view shows it (for copying it to other programs): what the view hides
  * taken out, and the paragraphs a hidden paragraph mark joins taking the first one's style, as
- * cutting that text would.
+ * cutting that text would; in Original, with the look each word had before its formatting was changed.
  */
 export function shownOnly<T extends Revisable>(t: T, view: ReviewView): T {
+  if (view.mode === 'original' && t.runs.some((r) => r.fmt)) t = { ...t, runs: rt.normalizeRuns(t.runs.map((r) => { const f = parseFmt(r.fmt); return f ? revertFmt(r, f.old) : r; })) };
   if (!t.runs.some((r) => r.rev)) return t;
   const text = rt.plainText(t.runs);
   const out: TextRun[] = [];

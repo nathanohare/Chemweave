@@ -199,9 +199,22 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
   if (!items.length) {
     return layoutText({ runs: [{ ...base, italic: true, color: '#8a8f98', text: empty }], paras: [{ line }], justify: 'left', wrap, boxes: true }, st.size, measure).lines;
   }
-  const pageText = (it: ListItem) => it.pages.map((p) => p.label).join(', ');
-  const labels = items.map((it) => (right && it.level ? [pageText(it), it.see ?? ''].filter(Boolean).join('; ') : ''));
-  const numW = right ? Math.max(0, ...labels.map((l) => measure(l, st.size, family, l === 'passim' ? 'italic ' : ''))) : 0;
+  // a cross-reference's See is in italics
+  const seeRuns = (see: string): TextRun[] => { const first = see.split(/\s+/)[0]; return [{ ...base, italic: true, text: first }, { ...base, text: see.slice(first.length) }]; };
+  const pageRuns = (it: ListItem): TextRun[] => it.pages.flatMap((p, i) => [...(i ? [{ ...base, text: ', ' }] : []), { ...base, text: p.label, ...(p.bold ? { bold: true } : {}), ...(p.italic ? { italic: true } : {}) }]);
+  // what stands at the right of an entry, in pieces of one look each: its pages, each as it was marked, and its cross-reference
+  type Piece = { text: string; style: string; w: number };
+  const labels = items.map((it): Piece[] => {
+    if (!right || !it.level) return [];
+    const pages = pageRuns(it), see = it.see ? seeRuns(it.see) : [];
+    return rt.normalizeRuns([...pages, ...(pages.length && see.length ? [{ ...base, text: '; ' }] : []), ...see].filter((r) => r.text)).map((r) => {
+      // (as the layout writes a run's style for measuring)
+      const style = `${r.italic ? 'italic ' : ''}${r.bold ? 'bold ' : ''}`;
+      return { text: r.text, style, w: measure(r.text, st.size, family, style) };
+    });
+  });
+  const widthOf = (label: Piece[]) => label.reduce((w, p) => w + p.w, 0);
+  const numW = labels.reduce((w, l) => Math.max(w, widthOf(l)), 0);
   const keep = right ? numW + 2 * st.size : 0;
   const runs: TextRun[] = [];
   const paras: ParaStyle[] = [];
@@ -214,8 +227,8 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
     }
     runs.push({ ...base, text: it.text });
     if (!right) {
-      it.pages.forEach((p) => runs.push({ ...base, text: ', ' }, { ...base, text: p.label, ...(p.bold ? { bold: true } : {}), ...(p.italic ? { italic: true } : {}) }));
-      if (it.see) runs.push({ ...base, text: '. ' }, { ...base, italic: true, text: it.see.split(/\s+/)[0] }, { ...base, text: it.see.slice(it.see.split(/\s+/)[0].length) });
+      if (it.pages.length) runs.push({ ...base, text: ', ' }, ...pageRuns(it));
+      if (it.see) runs.push({ ...base, text: '. ' }, ...seeRuns(it.see));
     }
     const indent = (it.level - 1) * INDEX_INDENT + INDEX_INDENT;
     paras.push({ line, indent, firstLine: -INDEX_INDENT, indentRight: keep || undefined });
@@ -227,10 +240,8 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
   const lines = lay.lines.map((l) => ({ ...l, pieces: [...l.pieces] }));
   for (const l of lines) {
     if (!l.last || !items[l.para]?.level) continue;
-    const label = labels[l.para] ?? '';
-    const style = label === 'passim' ? 'italic ' : '';
-    const w = measure(label, st.size, family, style);
-    const numX = wrap - w;
+    const label = labels[l.para] ?? [];
+    const numX = wrap - widthOf(label);
     const from = l.x + l.width + 0.4 * st.size;
     const to = numX - 0.3 * st.size;
     const n = unitW > 0 ? Math.floor((to - from) / unitW) : 0;
@@ -240,7 +251,8 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
       const dw = measure(dots, st.size, family, '');
       l.pieces.push(piece(dots, to - dw, dw));
     }
-    if (label) l.pieces.push(piece(label, numX, w, style));
+    let x = numX;
+    for (const p of label) { l.pieces.push(piece(p.text, x, p.w, p.style)); x += p.w; }
     l.width = wrap - l.x;
   }
   return lines;
@@ -273,13 +285,13 @@ export function markIndex(t: DocText, para: number, m: IndexMark, all = false, f
   return { t: { ...t, paras }, count };
 }
 
-/** Mark a citation for the table of authorities (Mark All: wherever its short form comes up). */
+/** Mark a citation for the table of authorities (Mark All: in the paragraph given, whose full citation may not hold the short form, and wherever the short form comes up). */
 export function markAuthority(t: DocText, para: number, m: AuthorityMark, all = false, find = m.short): { t: DocText; count: number } {
   const n = paraCount(rt.plainText(t.runs));
   const paras = fitParas(t.paras, n);
   const first = !authorities(t).some((a) => key(a.short) === key(m.short));
   const targets = all ? paragraphsWith(t, find) : [para];
-  if (!targets.includes(para) && !all) targets.push(para);
+  if (!targets.includes(para)) targets.unshift(para);
   let count = 0;
   for (const p of targets) {
     const have = paras[p].ta ?? [];
