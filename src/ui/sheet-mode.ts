@@ -1625,12 +1625,9 @@ export class SheetMode {
       region = { ...region, r2: t.range.r2 - 1 };
     }
     // (a block that starts at a table's top row has the table's header row, or none, as the table
-    // says, not as the cells look: a header of years, or not bold, is still a header; so too the row
-    // of a filter's buttons, and no row under it)
-    const f = s.filter?.range;
-    const head = t && region.r1 === t.range.r1 ? !!t.header
-      : f && region.r1 === f.r1 && rangesOverlap(f, region) ? true
-        : wide ? false : this.hasHeader(s, region);
+    // says, not as the cells look: a header of years, or not bold, is still a header; under
+    // a filter's own headers there is no other header row)
+    const head = t && region.r1 === t.range.r1 ? !!t.header : (!wide || region.r1 === s.filter!.range.r1) && this.hasHeader(s, region);
     return { data: { ...region, r1: head ? region.r1 + 1 : region.r1 }, header: head ? region.r1 : null };
   }
 
