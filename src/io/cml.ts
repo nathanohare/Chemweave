@@ -349,7 +349,7 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
 /** Bonds' median length (for scaling between this app's points and Chem4Word's units). */
 function medianBond(c: Contents): number {
   const at = new Map(c.atoms.map((a) => [a.id, a]));
-  const lens = c.bonds.map((b) => { const p = at.get(b.a1), q = at.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0; }).filter((l) => l > 0).sort((a, b) => a - b);
+  const lens = c.bonds.map((b) => { const p = at.get(b.a1), q = at.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0).sort((a, b) => a - b);
   return lens.length ? lens[Math.floor(lens.length / 2)] : 0;
 }
 
@@ -653,7 +653,10 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       // (a dashed partial bond's dashes are its order's, as writeCml's sigBonds has them: no look of its own)
       const order = orderValue(cmlOrder(b));
       const kind = own && (SIG_KINDS as readonly string[]).includes(own) && !(own === 'dash' && order === PARTIAL) ? own : '';
-      return { a, b: z, order: orderOut(order), stereo: ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks };
+      // (a chair's plain bond written as the wedge its shape shows, c4w:display="solid" beside it, is
+      // plain, as readCml reads it and writeCml's sigBonds has it, so a re-saved chair keeps its names)
+      const chairWedge = own === 'solid' && (mark === 'W' || mark === 'H') && order === 1;
+      return { a, b: z, order: orderOut(order), stereo: !chairWedge && ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks };
     }) : [];
     const at = new Map(atoms.map((a) => [a.key, a]));
     for (const b of bonds) { const p = at.get(b.a), q = at.get(b.b); if (p && q && p !== q) { const l = Math.hypot(p.x - q.x, p.y - q.y); if (l > 0) lengths.push(l); } }
@@ -807,6 +810,10 @@ function chairWedges(c: Contents): Map<number, { display: Bond['display']; a1: n
   try {
     const d = new Doc();
     d.restoreContents(c);
+    // (at the drawing's own bond length, the middle of its bonds', as the chair was drawn: a Word
+    // drawing's contents carry no style, and the default's tolerances would misread one drawn larger)
+    const ls = c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0).sort((x, y) => x - y);
+    if (ls.length) d.style = { ...d.style, bondLength: ls[ls.length >> 1] };
     const seen = new Set<number>();
     for (const a of d.atoms.values()) {
       if (seen.has(a.id) || a.multi || d.degree(a.id) < 3) continue;

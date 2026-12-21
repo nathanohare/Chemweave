@@ -1303,6 +1303,17 @@ class CdxmlWriter {
     }
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
       .filter((b) => !outsideValence(b) && !donations.has(b.id) && !joins.get(b.id)?.dative).map((b) => b.order));
+    // (a hand-drawn dative, hydrogen or ionic bond meeting a later atom of the label joins that atom
+    // too, taking none of its valence, as the molfile writer's endOf joins it)
+    if (!a.group) {
+      for (const bid of this.doc.adj.get(a.id) ?? []) {
+        const b = this.doc.bonds.get(bid)!;
+        const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+        if (!at || !outsideValence(b) || donations.has(b.id)) continue;
+        const { k } = labelJoinAt(label, ext, at, 0, otherIsMetal(this.doc, b, a.id));
+        if (k) joins.set(b.id, { k, dative: false });
+      }
+    }
     const g = labelGraph(label, ext);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
@@ -1419,7 +1430,10 @@ class CdxmlWriter {
   /** The atoms an abbreviation stands for, joined to the outside through connection points. */
   private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>, joins: ReadonlyMap<number, { k: number; dative: boolean }> = new Map()): Element {
     const doc = this.doc;
-    const donors = new Set(g.bonds.filter((b) => b.order === 9).map((b) => b.a));
+    // (an atom giving a metal its lone pair, inside the label or by a line to it (joins), states its
+    // hydrogens, as ChemDraw would otherwise count the dative bond against them: the NH2 of a
+    // H2NCH2CH2NH2 chelate)
+    const donors = new Set([...g.bonds.filter((b) => b.order === 9).map((b) => b.a), ...[...joins.values()].filter((j) => j.dative).map((j) => j.k)]);
     const f = this.el('fragment', { id: this.id() });
     const neighbors = doc.neighbors(a.id);
     let away = { x: 0, y: 0 };

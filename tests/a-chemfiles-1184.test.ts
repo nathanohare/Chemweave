@@ -25,6 +25,7 @@ import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { drawnDepthWedges, stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { readCml, writeCml } from '../src/io/cml';
+import { labelSpec } from '../src/chem/labels';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -99,6 +100,37 @@ describe('an unlabelled tin saved as a molfile', () => {
   });
 });
 
+describe('tin saved as a CML (Chem4Word) file', () => {
+  const contents = (d: Doc) => ({ atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [], arrows: [], shapes: [] });
+  it('opens again as a plain Sn, a stannyl radical too', () => {
+    // (stannane SnH4, methylstannane CH3SnH3 and the stannyl radical SnH3•: Greenwood and Earnshaw, ch. 10)
+    for (const [bonded, radical] of [[false, false], [true, false], [false, true]] as const) {
+      const d = new Doc();
+      d.edit('d', () => {
+        const sn = d.addAtom(100, 100, 50, radical ? { radical: 'doublet' } : {});
+        if (bonded) d.addBond(d.addAtom(80, 100, 6).id, sn.id);
+      });
+      const back = readCml(writeCml(contents(d), 'g'))!;
+      expect(back.atoms.find((a) => a.z === 50)!.label ?? null).toBeNull();
+    }
+  });
+  it('a typed SnH4 or SnH3 label opens again showing the same hydrogens, as a typed SiH3 or OH does', () => {
+    for (const [label, bonded, z, h] of [['SnH4', false, 50, 4], ['SnH3', true, 50, 3], ['SiH3', true, 14, 3]] as const) {
+      const d = new Doc();
+      d.edit('d', () => {
+        const x = d.addAtom(100, 100, z, { label });
+        if (bonded) d.addBond(d.addAtom(80, 100, 6).id, x.id);
+      });
+      for (const back of [sceneToDoc(readScene('mol', writeMolFile(d).text)!, d.style).doc, (() => { const b = new Doc(); b.restoreContents(readCml(writeCml(contents(d), 'g'))!); return b; })()]) {
+        const x = [...back.atoms.values()].find((a) => a.z === z)!;
+        // (the label the rule shows for it: its element and as many hydrogens)
+        const spec = labelSpec(x.z, x.label ?? null, x.charge, x.isotope ?? 0, back.valenceSum(x.id), back.degree(x.id))!;
+        expect(x.label ? x.label : `${spec.tokens[0].text}H${spec.hCount}`).toBe(label);
+      }
+    }
+  });
+});
+
 describe('a labelled atom with an isotope saved to CDXML', () => {
   it('puts the isotope and radical on the label\'s first inner atom', () => {
     const d = new Doc();
@@ -127,13 +159,47 @@ describe('a metal\'s line to a later atom of a label saved to CDXML', () => {
       // (the second line meets the label's N, its 7th character)
       d.addBond(pt.id, l.id, 1, 'solid', { endAttach: 6 });
     });
-    const { ns, bs, byId } = innerOf(writeCdxml(d));
+    const xml = writeCdxml(d);
+    const { ns, bs, byId } = innerOf(xml);
     const points = ns.filter((n) => n.getAttribute('NodeType') === 'ExternalConnectionPoint').map((n) => n.getAttribute('id'));
     expect(points).toHaveLength(2);
     const toPoint = bs.filter((b) => points.includes(b.getAttribute('B')) || points.includes(b.getAttribute('E')));
     const inner = (b: Element) => byId.get(points.includes(b.getAttribute('B')) ? b.getAttribute('E')! : b.getAttribute('B')!)!;
     // one line to the first carbon, an ordinary bond; the other a dative bond from the N
     expect(toPoint.map((b) => [inner(b).getAttribute('Element'), b.getAttribute('Order')])).toEqual([[null, null], ['7', 'dative']]);
+    // (both lines from the label to the Pt are kept, each its own bond, outside the label too)
+    const label = [...parse(xml).getElementsByTagName('n')].find((n) => n.getAttribute('NodeType') === 'Fragment')!;
+    const outer = [...label.parentElement!.children].filter((e) => e.nodeName === 'b' && [e.getAttribute('B'), e.getAttribute('E')].includes(label.getAttribute('id')));
+    expect(outer).toHaveLength(2);
+    expect(new Set(outer.map((b) => b.getAttribute('id'))).size).toBe(2);
+  });
+
+  it('states the hydrogens of both N of an H2NCH2CH2NH2 chelate on Pt', () => {
+    // (ethylenediamine, H2NCH2CH2NH2, binds by both N, each keeping its two H: Miessler, ch. 9)
+    const d = new Doc();
+    d.edit('d', () => {
+      const pt = d.addAtom(0, 0, 78), l = d.addAtom(20, 0, 7, { label: 'NH2CH2CH2NH2' });
+      d.addBond(pt.id, l.id, 1, 'solid');
+      // (the second line meets the label's last N, its 10th character)
+      d.addBond(pt.id, l.id, 1, 'solid', { endAttach: 9 });
+    });
+    const { ns } = innerOf(writeCdxml(d));
+    const nitrogens = ns.filter((n) => n.getAttribute('Element') === '7');
+    expect(nitrogens.map((n) => n.getAttribute('NumHydrogens'))).toEqual(['2', '2']);
+  });
+
+  it('joins a dative bond drawn by hand to a later atom of a label to that atom', () => {
+    const d = new Doc();
+    d.edit('d', () => {
+      const pt = d.addAtom(0, 0, 78), l = d.addAtom(20, 0, 6, { label: 'CH2CH2NH2' });
+      d.addBond(pt.id, l.id, 1, 'solid');
+      // (drawn with the Dative Bond tool to the label's N, its 7th character)
+      d.addBond(pt.id, l.id, 1, 'dative', { endAttach: 6 });
+    });
+    const { ns, bs, byId } = innerOf(writeCdxml(d));
+    const points = ns.filter((n) => n.getAttribute('NodeType') === 'ExternalConnectionPoint').map((n) => n.getAttribute('id'));
+    const joined = points.map((p) => { const b = bs.find((x) => x.getAttribute('B') === p || x.getAttribute('E') === p)!; return byId.get(b.getAttribute('B') === p ? b.getAttribute('E')! : b.getAttribute('B')!)!.getAttribute('Element'); });
+    expect(joined).toEqual([null, '7']);
   });
 
   it('writes a CH2Cl\'s line from Pt at the Cl as a dative bond from the Cl', () => {
@@ -273,5 +339,27 @@ describe('a chair in a Chem4Word structure (Word)', () => {
       const back = readCml(writeCml(c, 'guid-1'))!;
       expect(back.bonds.every((b) => b.display === 'solid')).toBe(true);
     }
+  });
+
+  it('keeps Chem4Word\'s name when saved again, as written and as read back', () => {
+    // (trans-1,2-dimethylcyclohexane, OpenSMILES 3.8; its name is IUPAC's, P-93.5.1.1)
+    const doc = drawn('C[C@@H]1CCCC[C@H]1C');
+    shaped(doc, 'chair');
+    const c = { atoms: [...doc.atoms.values()], bonds: [...doc.bonds.values()], captions: [], arrows: [], shapes: [] };
+    const old = writeCml(c, 'g').replace('<cml:molecule id="m1">', '<cml:molecule id="m1"><cml:name>trans-1,2-dimethylcyclohexane</cml:name>');
+    expect(writeCml(c, 'g', old)).toContain('trans-1,2-dimethylcyclohexane');
+    // (as a Word file opened again gives it: read from that CML, then saved)
+    expect(writeCml(readCml(old)!, 'g', old)).toContain('trans-1,2-dimethylcyclohexane');
+  });
+
+  it('is written with its wedges when drawn at another bond length', () => {
+    const smi = 'C[C@@H]1CCCC[C@H]1C';
+    const doc = drawn(smi);
+    shaped(doc, 'chair');
+    for (const a of doc.atoms.values()) delete a.depth;
+    // (the drawing three times as large, as a Word drawing's contents carry no style)
+    const c = { atoms: [...doc.atoms.values()].map((a) => ({ ...a, x: a.x * 3, y: a.y * 3 })), bonds: [...doc.bonds.values()], captions: [], arrows: [], shapes: [] };
+    const cml = new DOMParser().parseFromString(writeCml(c, 'g'), 'text/xml');
+    expect(cml.getElementsByTagName('cml:bondStereo').length).toBeGreaterThan(0);
   });
 });
