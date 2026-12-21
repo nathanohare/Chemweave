@@ -221,7 +221,7 @@ export interface Chart {
 export interface Bins {
   /** The width of each bin. */
   width?: number;
-  /** The number of bins (used when no width is set). */
+  /** The number of bins, the overflow and underflow bins included (used when no width is set). */
   count?: number;
   /** Everything above this goes in one last bin ("> 90"). */
   overflow?: number;
