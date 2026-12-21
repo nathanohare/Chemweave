@@ -391,6 +391,15 @@ describe('the room for a structure in a table saved here', () => {
     expect(got.rows[1][0].fig).toEqual(fig);
   });
 
+  it('is kept when a row is added or deleted there', async () => {
+    const row = (x: string, text: string) => [...x.matchAll(/<a:tr .*?<\/a:tr>/g)].map((m) => m[0]).find((tr) => tr.includes(`<a:t>${text}</a:t>`))!;
+    const saved = await saveTable(t);
+    const added = tableOf(readPptx(withSlide(saved, (x) => { const tr = row(x, 'product'); return x.replace(tr, tr + tr.replace('>product<', '>new<').replace('>yield<', '>7<')); })));
+    expect(added.rows.map((x) => x[0].fig)).toEqual([undefined, undefined, fig]);
+    const deleted = tableOf(readPptx(withSlide(saved, (x) => x.replace(row(x, 'product'), ''))));
+    expect(deleted.rows.map((x) => x[0].fig)).toEqual([fig]);
+  });
+
   it('is kept when a cell\'s fill is changed there', async () => {
     const got = tableOf(readPptx(withSlide(await saveTable(t), (x) => x.replace(/<a:noFill\/><\/a:tcPr>/, `${solid('FFFF00')}</a:tcPr>`))));
     expect(got.rows[0][0].fill?.toLowerCase()).toBe('#ffff00');

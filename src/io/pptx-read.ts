@@ -3582,9 +3582,9 @@ class Reader {
       return out.some(Boolean) ? out : undefined;
     };
     // the room kept in a cell for a structure, which PowerPoint has no place for: as saved, cell by cell, while the
-    // table has its rows and columns
-    const withFigs = (tb: TableData): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((c, k) => {
-      const fig = saved?.table.rows[r]?.[k]?.fig;
+    // table has its columns (`was`: the saved row each row is, where rows were added or deleted)
+    const withFigs = (tb: TableData, was?: (number | undefined)[]): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((c, k) => {
+      const fig = saved?.table.rows[was ? was[r] ?? -1 : r]?.[k]?.fig;
       const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10_000;
       return fig && !c.fig && sound(fig.w) && sound(fig.h) ? { ...c, fig: { w: fig.w, h: fig.h } } : c;
     })) });
@@ -3629,6 +3629,17 @@ class Reader {
     // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
     // row at least as tall as PowerPoint has it, as a row's height is in PowerPoint (a:tr h, its
     // least height, 21.1.3.18; the maintainer, matching Office)
+    // (a row of ours with the words it was saved with, in the order they were, is that row: it keeps its structures' room)
+    if (saved && saved.table.cols.length === m && Array.isArray(saved.plain)) {
+      const words = saved.plain.map((row) => JSON.stringify(row));
+      let next = 0;
+      read = withFigs(read, rows.map((row) => {
+        const k = words.indexOf(JSON.stringify(row.map((c) => c.runs.map((r) => r.text).join(''))), next);
+        if (k < 0) return undefined;
+        next = k + 1;
+        return k;
+      }));
+    }
     const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
     this.tables.push({ key: saved ? String(saved.key) : null, table: least ? { ...read, rowH: least } : read, frame, color, ...shown });
   }
