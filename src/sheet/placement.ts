@@ -10,8 +10,11 @@ export interface InTheWay { what: 'dashboard' | 'merge' | 'table' | 'pivot' | 'd
 /** The first thing in the way of a block, or null. `own`: what the results replace (their own table or PivotTable, and the cells it filled last). */
 export function inTheWay(s: Sheet, R: Range, own: { table?: number; pivot?: number; last?: Range } = {}): InTheWay | null {
   if (s.dashboard) return { what: 'dashboard' };
-  // (a merge or table reaching into the last report was there with it, and is not newly in the way)
-  const meets = (a: Range) => rangesOverlap(a, R) && !(own.last && rangesOverlap(a, own.last));
+  // (where the last report already was is not newly in the way; a merge or table reaching out of it is, once the
+  // report grows over the rest of it)
+  const last = own.last;
+  const meets = (a: Range) => rangesOverlap(a, R)
+    && !(last && Math.max(a.r1, R.r1) >= last.r1 && Math.min(a.r2, R.r2) <= last.r2 && Math.max(a.c1, R.c1) >= last.c1 && Math.min(a.c2, R.c2) <= last.c2);
   const table = s.tables.find((t) => t.id !== own.table && meets(t.range));
   if (table) return { what: 'table', name: table.name, at: table.range };
   const pivot = s.pivots.find((p) => p.id !== own.pivot && p.last && rangesOverlap(p.last, R));

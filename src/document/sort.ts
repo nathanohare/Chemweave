@@ -63,7 +63,7 @@ export function dateValue(s: string): number | null {
   const ymd = /(\d{4})\/(\d{1,2})\/(\d{1,2})/.exec(t);
   if (ymd) return utcAt(+ymd[1], +ymd[2] - 1, +ymd[3]);
   const us = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(t);
-  if (us) { const y = us[3].length === 2 ? 2000 + +us[3] : +us[3]; return utcAt(y, +us[1] - 1, +us[2]); }
+  if (us) { const y = us[3].length < 4 && +us[3] < 100 ? 2000 + +us[3] : +us[3]; return utcAt(y, +us[1] - 1, +us[2]); }
   // 22 Oct 2026, 22 October 2026, 22-Oct-2026
   const dmy = /\b(\d{1,2})[ -]([A-Za-z]{3,9})\.?,?[ -](\d{4})\b/.exec(t);
   if (dmy && monthOf(dmy[2]) >= 0 && +dmy[1] >= 1 && +dmy[1] <= 31) return utcAt(+dmy[3], monthOf(dmy[2]), +dmy[1]);

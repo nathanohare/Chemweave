@@ -74,6 +74,8 @@ export function argSlots(args: readonly FnArg[], given: readonly string[]): ArgS
   // before those (LET(x) is a name still being typed, not the calculation)
   const rest = given.length - pre.length;
   let mid = Math.max(Math.min(k, rest), rest - post.length, 0);
+  // (a LAMBDA given one argument has no parameters: it is the calculation)
+  if (k === 1 && post.length && rest === post.length) mid = 0;
   // the arguments after the group take the last ones only when the rest make whole turns (LET(x, 1,
   // y, 2) is two names and values still waiting for the calculation, not a calculation of 2)
   if (post.length && k > 1 && mid % k !== 0 && rest % k === 0) mid = rest;
@@ -96,10 +98,9 @@ export function slotLabel(s: Pick<ArgSlot, 'arg' | 'n'>): string {
  * (CHOOSE(3, "a", , "c")).
  */
 export function slotsText(name: string, slots: readonly ArgSlot[]): string {
-  // (a LAMBDA's parameters may all be left out, and an empty one is no name: only those filled in are written)
-  if (name.toUpperCase() === 'LAMBDA') return callText(name, slots.filter((s) => !s.arg.repeats || s.value.trim()).map((s) => s.value));
   const filled = (n: number) => slots.some((o) => o.arg.repeats && o.n === n && o.value.trim());
-  const lastFilled = Math.max(1, ...slots.filter((o) => o.arg.repeats && filled(o.n)).map((o) => o.n));
+  // (a LAMBDA may have no parameters at all; an empty first argument would be read as one with no name)
+  const lastFilled = Math.max(name.toUpperCase() === 'LAMBDA' ? 0 : 1, ...slots.filter((o) => o.arg.repeats && filled(o.n)).map((o) => o.n));
   return callText(name, slots.filter((s) => !(s.arg.repeats && s.n > lastFilled)).map((s) => s.value));
 }
 

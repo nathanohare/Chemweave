@@ -198,7 +198,7 @@ export class SheetData {
     const matchCase = check('Match case', !!o.matchCase);
     const whole = check('Match entire cell contents', !!o.whole);
     const opts = el('details', 'sd-find-opts');
-    opts.append(withInfo(el('summary', undefined, 'Options'), 'Wildcards: ? matches any single character, * matches any sequence of characters; put ~ before either to match it literally. Find also matches subscript and superscript digits (m2 finds m²); Replace changes only exactly what is typed.'), row('Within', within), row('Search', order), row('Look in', lookIn), matchCase.row, whole.row);
+    opts.append(withInfo(el('summary', undefined, 'Options'), 'Wildcards: ? matches any single character, * matches any sequence of characters; put ~ before either to match it literally. Find also matches superscripts and subscripts typed plainly (m2 finds m², Cl- finds Cl⁻), and takes a minus sign (−) and a hyphen as the same; Replace changes only exactly what is typed.'), row('Within', within), row('Search', order), row('Look in', lookIn), matchCase.row, whole.row);
     const status = el('p', 'muted small sd-find-status');
     const list = el('div', 'sd-find-list');
     const buttons = el('p', 'ask-buttons');

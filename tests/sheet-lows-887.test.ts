@@ -25,7 +25,8 @@ import type { Contents } from '../src/model';
 import type { Tab } from '../src/workspace';
 import { Workbook } from '../src/sheet/workbook';
 import { newTable } from '../src/sheet/table-styles';
-import { newDashboard, type Dashboard, type GalleryTile, type TextTile } from '../src/sheet/dashboard';
+import { newDashboard, type Dashboard, type GalleryTile, type TableTile, type TextTile } from '../src/sheet/dashboard';
+import { tileBox } from '../src/io/xlsx-dashboard';
 import { findCells, findMatcher, unmatchedCriterion } from '../src/sheet/data-tools';
 import { placeProblem, writePivot } from '../src/sheet/pivot-sheet';
 import { newPivotId, valueNames, type PivotTable } from '../src/sheet/pivot';
@@ -34,6 +35,7 @@ import { readDate } from '../src/sheet/validation';
 import { functionHelp } from '../src/sheet/fn-help';
 import { argSlots, slotsText } from '../src/ui/sheet-formulas-ui';
 import { ToolWindow } from '../src/ui/tool-window';
+import { SheetPivots } from '../src/ui/sheet-pivot-ui';
 import { closeOutside } from '../src/ui/popup-menu';
 import { stoichiometryBook } from '../src/chem/stoichiometry';
 import { dateValue } from '../src/document/sort';
@@ -132,6 +134,98 @@ describe('tool windows after another tab is shown', () => {
     g.wb.undo();
     expect(g.wb.sheets[0].outline?.summaryAbove).toBeUndefined();
   });
+
+  it('Outline Settings bring the panel and ribbon up to date', async () => {
+    const g = rig(['One', 'Two']);
+    const asks = vi.spyOn(g.priv, 'schedulePanel');
+    for (const other of [false, true]) {
+      g.priv.outline.settings();
+      const w = ToolWindow.open!;
+      if (other) g.mode.view.goSheet(1);
+      settleFrames();
+      asks.mockClear();
+      await submit(w.d);
+      expect(asks, other ? 'another sheet' : 'its own sheet').toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    ['Goal Seek', (g: Rig) => g.priv.analysis.goalSeekWindow()],
+    ['Data Analysis', (g: Rig) => g.priv.analysis.openTool('Descriptive Statistics')],
+    ['Outline Settings', (g: Rig) => g.priv.outline.settings()],
+    ['Add View', (g: Rig) => g.priv.views.addView()],
+  ])('%s does nothing to a workbook it was not opened on, and says why', async (_name, open) => {
+    const g = rig();
+    fill(g.wb, [['1', '=A1*2'], ['2'], ['3']]);
+    open(g);
+    const w = ToolWindow.open!, before = g.wb.undoLabel;
+    const other = new Workbook(['Other']);
+    fill(other, [['1', '=A1*2'], ['2'], ['3']]);
+    showTab(g, other);
+    const boxes = [...w.d.querySelectorAll<HTMLInputElement>('input:not([type=checkbox]):not([type=radio])')];
+    ['$B$1', '10', '$A$1'].forEach((v, i) => { if (boxes[i]) boxes[i].value = v; });
+    const steps = other.undoLabel;
+    await submit(w.d);
+    expect(ToolWindow.open).toBe(w);
+    expect(w.d.querySelector('.tool-error')!.textContent).toContain('opened for another workbook');
+    expect([g.wb.undoLabel, other.undoLabel]).toEqual([before, steps]);
+    expect(other.sheets).toHaveLength(1);
+  });
+
+  const solved = async (isOpen: (wb: Workbook) => boolean = () => true) => {
+    const g = rig(['Sheet1'], { isOpen: isOpen as never });
+    fill(g.wb, [['1', '=(A1-3)^2']]);
+    g.priv.analysis.solverWindow();
+    const w = ToolWindow.open!;
+    w.d.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].checked = true;
+    const boxes = [...w.d.querySelectorAll<HTMLInputElement>('input.ref-box')];
+    boxes[0].value = '$B$1';
+    boxes[1].value = '$A$1';
+    await submit(w.d);
+    for (let i = 0; i < 100 && ToolWindow.open?.d.querySelector('h2')?.textContent !== 'Solver Results'; i++) await wait(10);
+    return { g, results: ToolWindow.open! };
+  };
+
+  it('Solver Results closed while another workbook shows keeps the model in its own', async () => {
+    const { g, results } = await solved();
+    const other = new Workbook(['Other']);
+    showTab(g, other);
+    results.close();
+    expect(g.wb.sheets[0].cell(0, 0)?.input).toBe('1');
+    expect(g.wb.names.some((n) => n.name.toLowerCase() === 'solver_opt')).toBe(true);
+    expect(other.names).toEqual([]);
+    expect(other.canUndo()).toBe(false);
+  });
+
+  it('Solver Results says so when the model has no workbook to be kept in', async () => {
+    let open = true;
+    const { g, results } = await solved(() => open);
+    open = false;
+    showTab(g, null);
+    results.close();
+    expect(g.flashes.at(-1)).toContain('The Solver model was not kept');
+  });
+
+  it('PivotTable Fields says why a change is not made while another workbook shows', () => {
+    const wb = new Workbook(['Data']), other = new Workbook(['Data']);
+    fill(wb, RUNS);
+    let kept: PivotTable | string = '';
+    wb.edit('pivot', () => { kept = writePivot(wb.sheet, pivot()); });
+    const view = { wb, get sheet() { return this.wb.sheet; }, sel: { active: { r: 0, c: 4 }, range: R(0, 4, 0, 4) }, place: () => undefined, commitEdit() {}, refresh() {}, focus() {} };
+    const ui = new SheetPivots({ view: view as never, flash: () => undefined });
+    ui.fieldsWindow(wb.sheet, (kept as unknown as PivotTable).id);
+    const w = ToolWindow.open!, steps = wb.undoLabel;
+    const box = w.d.querySelector<HTMLInputElement>('.pivot-field input')!;
+    view.wb = other;
+    box.click();
+    expect(w.d.querySelector('.tool-error')!.textContent).toContain('opened for another workbook');
+    expect(wb.undoLabel).toBe(steps);
+    // back on its own workbook, the window shows the PivotTable as it is
+    view.wb = wb;
+    ui.workbookChanged();
+    expect(w.d.querySelector<HTMLElement>('.tool-error')!.hidden).toBe(true);
+    expect(w.d.querySelector<HTMLInputElement>('.pivot-field input')!.checked).toBe(true);
+  });
 });
 
 const pivot = (over: Partial<PivotTable> = {}): PivotTable => ({
@@ -182,6 +276,33 @@ describe('results are kept off dashboards, tables and merged cells', () => {
     expect(await write(0, 0, 4)).toBeNull();
     expect(g.wb.sheets[0].value(0, 5)).toBe(2);
   });
+
+  it('is looked at again after the Overwrite question', async () => {
+    const g = rig();
+    fill(g.wb, [['old']], 0, 0, 4);
+    asked.next = [{}];
+    const done = g.priv.analysis.write({ cells: [['Mean', 2]], styles: [] }, { sheet: g.wb.sheet, at: { row: 0, col: 4 } }, 'Descriptive Statistics');
+    // (a table loaded there while the question was open)
+    g.wb.edit('table', () => g.wb.sheet.setTables([{ ...newTable(R(0, 4, 2, 5), []), name: 'Loaded' }]));
+    expect(await done).toContain('a table (Loaded)');
+    expect(g.wb.sheet.value(0, 4)).toBe('old');
+  });
+
+  it('a PivotTable refresh that is refused says what is in the way', async () => {
+    const g = rig(['Data']);
+    fill(g.wb, RUNS);
+    g.wb.edit('pivot', () => { writePivot(g.wb.sheet, pivot()); });
+    const last = g.wb.sheet.pivots[0].last!;
+    g.wb.edit('more', () => { g.wb.sheet.merge(R(last.r2 + 1, 4, last.r2 + 1, 5)); g.wb.sheet.setInput(3, 0, 'DCM'); });
+    g.mode.view.selectCell(0, 4);
+    for (const refresh of ['refresh', 'refreshAll']) {
+      g.flashes.length = 0;
+      g.priv.pivots[refresh]();
+      await wait();
+      expect(g.flashes.at(-1), refresh).toContain('would overlap merged cells');
+    }
+    expect(g.wb.sheet.pivots[0].last).toEqual(last);
+  });
 });
 
 describe('Function Arguments', () => {
@@ -195,6 +316,17 @@ describe('Function Arguments', () => {
     expect(wb.sheet.value(0, 0)).toBe(6);
     // with parameters, as before
     expect(slotsText('LAMBDA', argSlots(h.args, ['x', 'x*2']))).toBe('LAMBDA(x, x*2)');
+  });
+
+  it('opens a LAMBDA with no parameters with its calculation in the calculation box', () => {
+    const slots = argSlots(functionHelp().get('LAMBDA')!.args, ['2*3']);
+    expect(slots.map((s) => [s.arg.name, s.value])).toEqual([['parameter', ''], ['calculation', '2*3']]);
+    expect(slotsText('LAMBDA', slots)).toBe('LAMBDA(2*3)');
+  });
+
+  it('keeps an empty parameter between filled ones, so the others stay in their places', () => {
+    const args = functionHelp().get('LAMBDA')!.args;
+    expect(slotsText('LAMBDA', argSlots(args, ['x', '', 'z', 'x+z']))).toBe('LAMBDA(x, , z, x+z)');
   });
 });
 
@@ -287,6 +419,42 @@ describe('dashboard tile sizes', () => {
     picked = tiles[1];
     expect([text('0'), text('-5'), text('24'), text('')]).toEqual([4, 4, 24, undefined]);
   });
+
+  const page = (tiles: unknown[], more: Partial<Dashboard> = {}) => {
+    const g = rig(['Data', 'Dash']);
+    fill(g.wb, RUNS);
+    g.wb.edit('dash', () => g.wb.sheets[1].setDashboard({ ...newDashboard(), tiles: tiles as never, ...more }));
+    g.mode.view.goSheet(1);
+    settleFrames();
+    return g;
+  };
+  const rowsOf = (over: Partial<TableTile>): TableTile => ({ id: 1, kind: 'table', x: 0, y: 0, w: 4, h: 4, source: { range: '=Data!$A$1:$B$4' }, ...over });
+
+  it('Most Rows and Gap of a file are kept to values that show the rows', () => {
+    const g = page([rowsOf({ maxRows: -1 })], { gap: -40 });
+    expect(document.querySelectorAll('.dash-table tbody tr')).toHaveLength(1);
+    expect(document.querySelector('.dash-tile')!.textContent).toContain('2 more rows not shown');
+    expect(document.querySelector<HTMLElement>('.dash-tile')!.style.left).toBe('0px');
+    expect(tileBox(g.wb.sheets[1].dashboard!, rowsOf({})).x).toBe(0);
+    const box = (label: string) => g.priv.dashUi.panel().find((el: HTMLElement) => el.firstElementChild?.textContent === label).querySelector('input') as HTMLInputElement;
+    expect(box('Gap').value).toBe('0');
+    g.mode.view.dash.pick(1);
+    expect(box('Most rows').value).toBe('1');
+    const rows = box('Most rows');
+    rows.value = '-5';
+    rows.dispatchEvent(new Event('change'));
+    expect((g.wb.sheets[1].dashboard!.tiles[0] as TableTile).maxRows).toBe(1);
+  });
+
+  it('Add Text keeps its size in the same limits, and the panel shows the size used', async () => {
+    const g = page([{ id: 1, kind: 'text', x: 0, y: 0, w: 3, h: 3, text: 'Notes', size: -20 }]);
+    g.mode.view.dash.pick(1);
+    const sizes = g.priv.dashUi.panel().filter((el: HTMLElement) => el.firstElementChild?.textContent === 'Size') as HTMLElement[];
+    expect(sizes.at(-1)!.querySelector('input')!.value).toBe('4');
+    asked.next = [{ text: 'Yields', size: '99999', bold: 'false' }];
+    await g.priv.dashUi.addTile('text');
+    expect((g.wb.sheets[1].dashboard!.tiles.at(-1) as TextTile).size).toBe(400);
+  });
 });
 
 describe('PivotTable value names', () => {
@@ -359,6 +527,19 @@ describe('Advanced Filter', () => {
     expect(unmatchedCriterion(wb.sheet, { list, criteria: R(0, 3, 1, 5) })).toBeNull();
     fill(wb, [['THF']], 0, 1, 5);
     expect(unmatchedCriterion(wb.sheet, { list, criteria: R(0, 3, 1, 5) })).toEqual({ row: 0, col: 5, heading: '' });
+  });
+
+  it('takes a formula of its own that spills into the criteria, but not a misspelled heading that is spilled', () => {
+    const wb = new Workbook(['Sheet1']), list = R(0, 0, 3, 1);
+    fill(wb, RUNS);
+    fill(wb, [['Above', 'Yield'], ['=B2:B3>65', '']], 0, 0, 3);
+    wb.settle();
+    expect(wb.sheet.spillOwner.size).toBe(1);
+    expect(unmatchedCriterion(wb.sheet, { list, criteria: R(0, 3, 2, 4) })).toBeNull();
+    fill(wb, [['Yeild'], ['70']], 0, 5, 7);
+    fill(wb, [['=H6:H7']], 0, 0, 6);
+    wb.settle();
+    expect(unmatchedCriterion(wb.sheet, { list, criteria: R(0, 6, 1, 6) })).toEqual({ row: 0, col: 6, heading: 'Yeild' });
   });
 });
 
@@ -439,7 +620,9 @@ describe('Header and Footer', () => {
     const done = g.priv.page.headerFooter() as Promise<void>;
     const d = document.querySelector<HTMLDialogElement>('dialog.ask')!;
     const groups = [...d.querySelectorAll('.ask-group')];
-    expect(groups.map((x) => x.querySelector('.ask-name')!.textContent)).toEqual(['Header', 'Footer', 'First page header', 'First page footer']);
+    expect(groups.map((x) => x.querySelector('.ask-name')!.textContent)).toEqual(['Header', 'Footer', 'First Page Header', 'First Page Footer']);
+    // a name is dimmed with its boxes
+    expect(groups.map((x) => x.classList.contains('ask-off'))).toEqual([false, false, true, true]);
     expect([...groups[0].querySelectorAll('.ask-row .ask-name')].map((x) => x.textContent)).toEqual(['Left', 'Center', 'Right']);
     const center = groups[0].querySelectorAll('input')[1];
     expect(center.getAttribute('aria-label')).toBe('Header: Center');
@@ -460,6 +643,7 @@ describe('dates of years 0 to 99', () => {
     expect(dateValue('January 31, 0050')).toBe(y50);
     // two digits are this century's, as before
     expect(dateValue('1/31/26')).toBe(Date.UTC(2026, 0, 31));
+    expect(dateValue('1/31/026')).toBe(Date.UTC(2026, 0, 31));
   });
 
   it('are no date for Data Validation, whose dates start in 1900', () => {

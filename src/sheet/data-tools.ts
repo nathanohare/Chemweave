@@ -1181,7 +1181,8 @@ export interface AdvancedFilter {
 
 /**
  * The first test of the criteria under a heading that is no column of the list (a misspelled one, or none), or null.
- * It would test nothing, and every row would pass; only a formula may stand under a heading of its own.
+ * It would test nothing, and every row would pass; only a formula may stand under a heading of its own, with the cells
+ * it spills into (a block that spills its headings too is read as if it were typed).
  */
 export function unmatchedCriterion(s: Sheet, f: Pick<AdvancedFilter, 'list' | 'criteria'>): { row: number; col: number; heading: string } | null {
   const L = f.list, C = f.criteria;
@@ -1193,7 +1194,8 @@ export function unmatchedCriterion(s: Sheet, f: Pick<AdvancedFilter, 'list' | 'c
     if (heads.has(heading.toLowerCase())) continue;
     for (let cr = C.r1 + 1; cr <= Math.min(C.r2, Math.max(s.lastRow, s.lastDataRow)); cr++) {
       const input = s.effectiveInput(cr, cc);
-      if (input ? !input.startsWith('=') : input === undefined && s.spillOwner.has(keyOf(cr, cc))) return { row: C.r1, col: cc, heading };
+      const owner = input === undefined ? s.spillOwner.get(keyOf(cr, cc)) : undefined;
+      if (input ? !input.startsWith('=') : owner !== undefined && rowOf(owner) <= C.r1) return { row: C.r1, col: cc, heading };
     }
   }
   return null;

@@ -1080,6 +1080,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 .ask-row.ask-off > :is(.ask-name, input, select, textarea) { opacity: 0.55; cursor: default; }
 /* (a row built without the ask-name class, as the spreadsheet tool windows build theirs: its label dims too) */
 .ask-row.ask-off > span:first-child { opacity: 0.55; }
+.ask-group.ask-off > .ask-name { opacity: 0.55; cursor: default; }
 .ask-form:has(> .para-border-preview) > .ask-row:is([data-field='top'], [data-field='bottom'], [data-field='left'], [data-field='right'], [data-field='between']) { grid-column: 1; }
 .para-border-preview {
   grid-column: 2; grid-row: 2 / span 5; justify-self: center;

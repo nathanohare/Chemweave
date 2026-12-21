@@ -12,7 +12,7 @@ import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
 import { safeColor } from '../render/css-string';
-import { cardWidth, textSize } from '../sheet/tile-sizes';
+import { cardWidth, tableRows, textSize, tileGap } from '../sheet/tile-sizes';
 import { dragPress } from './drag-press';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
@@ -113,7 +113,7 @@ export class DashboardView {
   /** The grid's measures at the width showing. */
   private grid(d: Dashboard): { colW: number; rowH: number; gap: number } {
     const z = this.host.zoom;
-    const gap = d.gap * z;
+    const gap = tileGap(d.gap) * z;
     const width = Math.max(320, this.el.clientWidth - 2);
     return { colW: (width - gap * (d.cols + 1)) / d.cols, rowH: d.rowH * z, gap };
   }
@@ -295,7 +295,7 @@ export class DashboardView {
       });
       rows = keyed.map((x) => x.r);
     }
-    const max = t.maxRows ?? 200;
+    const max = tableRows(t.maxRows);
     const table = document.createElement('table');
     table.className = 'dash-table';
     const thead = table.createTHead().insertRow();

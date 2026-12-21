@@ -113,6 +113,9 @@ export class SheetPivots {
     if (wouldCover(s, pt, R) && !quiet) {
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });
       if (!ok) return false;
+      // (looked at again after the question: the sheet may change while it is open)
+      const now = placeProblem(s, pt, R);
+      if (now) { this.host.flash(now, 6000); return false; }
     }
     this.view.commitEdit();
     this.wb.edit(label, () => writePivot(s, pt), this.view.place());
@@ -122,6 +125,9 @@ export class SheetPivots {
   }
 
   private change(label: string, fn: (pt: PivotTable) => PivotTable): void {
+    const away = this.fieldsWin?.guard?.();
+    // (the window is made again from the PivotTable the next time its workbook shows)
+    if (away) { this.fieldsWin!.error(away); this.shown = null; return; }
     const c = this.current();
     // (a change that is refused or answered Cancel leaves the PivotTable as it was, so the window shows it so)
     if (c) void this.apply(c.sheet, fn(c.pt), label).then((ok) => { if (!ok && this.fieldsWin && ToolWindow.open === this.fieldsWin) this.renderFields(); });
@@ -284,6 +290,7 @@ export class SheetPivots {
     if (old) { old.onClose = null; this.fieldsWin = null; }
     const w = new ToolWindow('PivotTable Fields', 'pivot-fields');
     w.home = s;
+    w.bind(() => this.view.wb, s.wb, s);
     this.fieldsWin = w;
     // Field List is off until asked for again only when the person closed the window (Close or
     // Escape), not when another window, or Clear PivotTable, took its place
@@ -298,6 +305,7 @@ export class SheetPivots {
     const w = this.fieldsWin, c = this.current();
     if (!w) return;
     w.body.replaceChildren();
+    w.error(null);
     this.shown = c?.pt ?? null;
     if (!c) { w.note('This PivotTable no longer exists.'); return; }
     const { sheet, pt } = c;

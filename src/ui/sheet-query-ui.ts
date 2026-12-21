@@ -833,6 +833,9 @@ export class SheetQueries {
         const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Continue', note });
         if (!ok) return false;
         if (this.wb !== wb) return moved;
+        // (looked at again after the question: the sheet may change while it is open)
+        const now = loadProblem(target.sheet, R, own);
+        if (now) return now;
       }
     }
     const connectionOnly = target.kind === 'none';

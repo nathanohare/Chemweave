@@ -27,6 +27,8 @@ export interface AnalysisUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): void;
+  /** One undoable change to a given sheet, showing or not; false when it was deleted or its workbook closed. */
+  editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range, keepTyping?: boolean): boolean;
   flash(msg: string, ms?: number): void;
 }
 
@@ -560,12 +562,25 @@ export class SheetAnalysis {
     if (!fitsOnSheet(R)) return 'sheet' in target ? 'The output does not fit on the sheet: choose a cell further up or to the left.' : 'The output is larger than a sheet.';
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
-      const way = inTheWay(target.sheet, R);
-      if (way) return inTheWayText(way, 'The output');
+      // (looked at again after the question: the workbook may change while it is open)
+      const blocked = (): string | null => {
+        const away = ToolWindow.open?.guard?.();
+        if (away) return away;
+        if (!target.sheet.wb.sheets.includes(target.sheet)) return 'The output sheet is no longer in the workbook. Choose another output range.';
+        const way = inTheWay(target.sheet, R);
+        return way && inTheWayText(way, 'The output');
+      };
+      const no = blocked();
+      if (no) return no;
       const busy = calculatedIn(target.sheet, R) || target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
-          .then((ok) => { if (!ok) return 'Choose another output range.'; go(); return null; });
+          .then((ok) => {
+            if (!ok) return 'Choose another output range.';
+            const now = blocked();
+            if (!now) go();
+            return now;
+          });
       }
     }
     go();
@@ -860,18 +875,20 @@ export class SheetAnalysis {
   /** The sheet's defined names with the Solver model in them, or null when they are as they are. */
   private solverNames(s: Sheet, mm: SolverModel): DefinedName[] | null {
     // the model goes in the sheet's hidden names, as Excel keeps it
-    const keep = this.wb.names.filter((n) => !(n.sheet === s && isSolverName(n.name)));
+    const names = s.wb.names;
+    const keep = names.filter((n) => !(n.sheet === s && isSolverName(n.name)));
     const next = mm.objective || mm.vars ? [...keep, ...modelNames(mm, s)] : keep;
     const key = (l: DefinedName[]) => JSON.stringify(l.map((n) => [n.name, n.formula, n.sheet === s]));
-    return key(next) !== key(this.wb.names) ? next : null;
+    return key(next) !== key(names) ? next : null;
   }
 
   /** Keep the model on its own (Close, a failed run, Cancel in Solver Results), as one step. */
   private saveSolverModel(s: Sheet, mm: SolverModel): void {
-    // (the model belongs to the sheet it was set up on; not kept when that sheet or workbook is no longer the one showing)
-    if (!this.view.wb?.sheets.includes(s)) return;
     const next = this.solverNames(s, mm);
-    if (next) this.wb.edit('Solver Model', () => this.wb.setNames(next), this.view.place());
+    if (!next) return;
+    // (the model belongs to the sheet it was set up on, which may not be the one showing now)
+    const kept = this.host.editSheet(s, 'Solver Model', () => s.wb.setNames(next), this.view.sheet === s ? this.view.sel.range : undefined, true);
+    if (!kept) this.host.flash('The Solver model was not kept: the sheet it was set up on was deleted, or its workbook closed.', 6000);
   }
 
   /** Solver Results: keep the answer or put the values back, and the Answer Report. */

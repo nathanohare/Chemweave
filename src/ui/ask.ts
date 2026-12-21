@@ -365,6 +365,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
           }
           inputs.get(f.name)?.closest('.ask-row')?.classList.toggle('ask-off', off);
         }
+        // (a group's name goes with its fields: dimmed when they are all off)
+        for (const g of form.querySelectorAll('.ask-group')) g.classList.toggle('ask-off', !g.querySelector('.ask-row:not(.ask-off)'));
       };
       gate();
       form.addEventListener('input', gate);

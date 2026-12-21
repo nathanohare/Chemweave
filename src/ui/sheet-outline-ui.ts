@@ -14,6 +14,8 @@ import {
 export interface OutlineHost {
   readonly view: SheetView;
   edit(label: string, fn: (s: Sheet) => void, after?: () => Range): void;
+  /** One undoable change to a given sheet, showing or not; false when it (or its workbook) is gone. */
+  editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range): boolean;
   flash(msg: string, ms?: number): void;
   /** The table around the selection: its cells and header row. */
   table(at?: { range: Range; active: { r: number; c: number } }): { data: Range; header: number | null } | null;
@@ -135,13 +137,12 @@ export class SheetOutline {
     w.actions('Apply', () => {
       this.view.commitEdit();
       // on the sheet the window was opened on, whichever sheet is showing now
-      wb.edit('Outline Settings', () => {
+      this.host.editSheet(s, 'Outline Settings', () => {
         const o = { summaryAbove: below.checked ? undefined : true, summaryLeft: right.checked ? undefined : true };
         setSummaryPlaces(s, o.summaryAbove || o.summaryLeft ? o : null);
         const v = { ...s.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
         s.setViewOpts(v);
-      }, { sheet: s, sel });
-      this.view.refresh();
+      }, sel);
     });
     w.show();
   }

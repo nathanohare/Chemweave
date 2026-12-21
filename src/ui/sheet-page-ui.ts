@@ -278,8 +278,8 @@ export class SheetPage {
       ...part('h', 'Header', ps.header),
       ...part('f', 'Footer', ps.footer),
       { name: 'first', label: 'Different first page', value: String(!!ps.differentFirst), type: 'checkbox' },
-      ...part('fh', 'First page header', ps.firstHeader, true),
-      ...part('ff', 'First page footer', ps.firstFooter, true),
+      ...part('fh', 'First Page Header', ps.firstHeader, true),
+      ...part('ff', 'First Page Footer', ps.firstFooter, true),
     ], { ok: 'Apply', note: 'Type &[Page] for the page number, &[Pages] for the number of pages, &[Date], &[Time], &[File] for the file\'s name and &[Tab] for the sheet\'s. Saved as Excel\'s own header and footer.' });
     if (!got) return;
     const read = (prefix: string): HeaderFooter | undefined => {

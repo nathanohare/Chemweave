@@ -42,7 +42,7 @@ function setup(sheets: string[], n = 5) {
     commitEdit() {}, goSheet(i: number) { state.cur = i; }, select() {}, refresh() {}, focus() {}, place: () => undefined,
   };
   const flash = vi.fn();
-  const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), flash });
+  const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), editSheet: (s, l, fn) => { wb.edit(l, () => fn(s)); return true; }, flash });
   return { wb, state, view, ui, flash };
 }
 
