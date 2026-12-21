@@ -42,7 +42,7 @@ import {
   type DocViewKind, type OutlineOp, type OutlineState, type ScreenView,
 } from '../document/doc-views';
 import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
-import { fieldLength, indentsFit } from './para-rows';
+import { fieldLength } from './para-rows';
 import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
@@ -112,7 +112,7 @@ import { PLACE_MARGIN, type InPlace } from './in-place';
 import { FigureOffer } from './doc-figure-offer';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
-import { HF_KEYS, HF_PRESETS, hfKeyFor, hfObjectIds, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
+import { HF_KEYS, HF_PRESETS, hfKeyFor, hfOnPage, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
 import { SEQ_HIDDEN_TEXT, type FieldCode } from '../document/fields';
 import { docPagePrefs } from './mode-prefs';
 import { popupMenu } from './sheet-view';
@@ -132,7 +132,7 @@ import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
-  WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, PAGE_NO_ROOM, pageFits, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
+  WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, pageRefusal, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
@@ -1066,17 +1066,21 @@ export class DocumentMode {
     this.goToPara(p);
   }
 
-  /** Go to a section's header or footer (an accessibility issue in it), typed into on the first page that shows it. */
-  revealHf(section: number, key: HfKey): void {
+  /** Go to a section's header or footer (an accessibility issue in it), typed into on the first page that shows it, with the figure or table `id` in it picked. */
+  revealHf(section: number, key: HfKey, id?: number): void {
     const f = this.file;
     if (!f) return;
     if (continuous(f.view.kind)) this.setViewKind('print');
     const secs = sectionsOf(f.t);
-    // (a linked section's pages show the header of the one before it that has its own)
-    const owner = (s: number) => { while (s > 0 && secs[s]?.linked) s--; return s; };
-    const page = f.layout().pages.findIndex((p) => owner(p.section) === section && hfKeyFor(p.hf, kindOf(key), !!p.starts, p.n ?? p.index + 1) === key);
-    if (page >= 0) this.startHf(page, kindOf(key));
-    else this.host.flash('No page shows this header or footer now.');
+    const page = f.layout().pages.findIndex((p) => { const on = hfOnPage(secs, p, kindOf(key)); return on.section === section && on.key === key; });
+    if (page < 0) { this.host.flash('No page shows this header or footer now.'); return; }
+    if (!this.startHf(page, kindOf(key)) || id === undefined || !f.box) return;
+    // (one inside a table or text box there: the table or box is picked)
+    let at = 0;
+    for (const r of f.box.ed.t.runs) {
+      if (r.obj !== undefined && usedObjects({ objects: f.t.objects, runs: [r] }).has(id)) { f.box.ed.select(at, at + r.text.length); return; }
+      at += r.text.length;
+    }
   }
 
   /** Pick a structure, picture, chart or table (an accessibility issue about it), in the text or in a table cell. */
@@ -2561,10 +2565,10 @@ export class DocumentMode {
 
   /**
    * Is what the clipboard holds (its text, and its HTML when there is any) this window's last copy?
-   * It is known by the mark in its HTML; without HTML to look in, by its text.
+   * It is known by the mark in its HTML; where it can't be told whether there is HTML, by its text.
    */
   private isClip(c: { text: string; stamp?: string }, text: string, html?: string): boolean {
-    if (c.stamp && html) return html.includes(`${OWN_STAMP}="${c.stamp}"`);
+    if (c.stamp && html !== undefined) return html.includes(`${OWN_STAMP}="${c.stamp}"`);
     return text.replace(/\r\n?/g, '\n') === c.text;
   }
 
@@ -2589,7 +2593,7 @@ export class DocumentMode {
     const html = e?.clipboardData?.getData('text/html') ?? '';
     const text0 = e?.clipboardData?.getData('text/plain') ?? '';
     // (a copy made in a box is known by the mark in its HTML, when there is HTML: another copy of the same text is not it)
-    if (!own && !refused && this.clip && text0) own = this.isClip(this.clip, text0, html) ? this.clip : null;
+    if (!own && !refused && this.clip && text0) own = this.isClip(this.clip, text0, html || undefined) ? this.clip : null;
     if (f.box && !f.box.cell) {
       // into a text box: text only (figures go in the page's text); from Paste ▾, as the clipboard has it
       // (after a drawing copied here that the browser would not take: that drawing is what Paste means,
@@ -2767,14 +2771,13 @@ export class DocumentMode {
    */
   private pasteWith(next: DocText, text: () => void, kind: string | null = 'paste'): boolean {
     const f = this.file!;
-    const was = f.t, before = f.ed.lastStep, recorded = f.box?.recorded;
+    const was = f.mark(), recorded = f.box?.recorded;
     f.ed.update(next, kind);
-    if (f.t === was) return false;
-    const mid = f.t, step = f.ed.lastStep;
+    if (f.t === was.ed.t) return false;
+    const mid = f.t;
     text();
     if (f.t !== mid || !mid.protect) return true;
-    f.ed.update(was, null);
-    if (step !== before) f.ed.dropStep(step, () => true);
+    f.goBack(was);
     if (f.box && recorded !== undefined) f.box.recorded = recorded;
     return false;
   }
@@ -2801,11 +2804,18 @@ export class DocumentMode {
     const b = f.box?.cell ? f.box : null;
     // into a table cell: no text boxes, bibliographies or notes inside it (a table goes in as a table in the cell)
     const runs = remap(own.runs).filter((r) => !b || r.obj === undefined || !['textbox', 'bib', 'toc', 'tof', 'index', 'toa', 'note'].includes(objects[r.obj]?.kind));
+    if (!runs.length) return;
+    // (only the figures and fields placed join the document: none left over that nothing shows)
+    const placed = usedObjects({ objects, runs });
+    const left = new Set([...ids.values()].filter((id) => !placed.has(id) && !f.t.objects[id]));
+    for (const id of left) delete objects[id];
+    // (a reference to a caption left out points at nothing: pastedTarget)
+    for (const id of left.size ? placed : []) { const o = objects[id]; if (o?.kind === 'ref' && left.has(o.target)) objects[id] = { ...o, target: -1 }; }
     // references cited by pasted citations join the list (unless it has them; not those copied only for a
     // bibliography's entries)
     // (by the pasted citations only, not the document's own: one of these citing a reference deleted from the list
     // doesn't bring it back from a bibliography's copy; outside review of #1287)
-    const cited = new Set([...ids.values()].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
+    const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
     const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
     const next = { ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText;
@@ -5105,8 +5115,9 @@ export class DocumentMode {
     const sec = this.section();
     const pg = sec.page;
     const page = (p: Partial<PageSetup>) => {
-      if (pageFits(pg, { ...pg, ...p })) this.setSection({ page: { ...pg, ...p } }, 'Page Setup');
-      else this.host.flash(PAGE_NO_ROOM, 6000);
+      const why = pageRefusal(pg, { ...pg, ...p });
+      if (why) this.host.flash(why, 6000);
+      else this.setSection({ page: { ...pg, ...p } }, 'Page Setup');
     };
     const land = pg.w > pg.h;
     if (what === 'margins') {
@@ -5208,7 +5219,11 @@ export class DocumentMode {
     // (a title, author or the like is now only its text: said, as it no longer follows the properties)
     // (not one deleted with Track Changes on, nor the day the document was made, which never changed)
     const was = f.t;
-    const lost = hfObjectIds([sec.hf], was.objects, (r) => parseRev(r.rev ?? '')?.kind !== 'del').some((id) => { const o = was.objects[id]; return o?.kind === 'field' && !['page', 'hidden', 'createdate'].includes(o.code); });
+    // (nor one in a table, which is taken out whole)
+    const lost = Object.values(sec.hf.bodies).some((b) => b?.runs.some((r) => {
+      const o = r.obj !== undefined ? was.objects[r.obj] : undefined;
+      return o?.kind === 'field' && !['page', 'hidden', 'createdate'].includes(o.code) && parseRev(r.rev ?? '')?.kind !== 'del';
+    }));
     this.setSection({ hf }, 'Plain Header and Footer');
     if (lost && f.t !== was) this.host.flash('Document property fields in the header and footer (such as the title or author) are now plain text and no longer update.', 6000);
   }
@@ -6100,7 +6115,7 @@ export class DocumentMode {
       },
       picked: () => (this.file === f ? this.pickedField('cite')?.id ?? this.pickedField('bib')?.id ?? null : null),
       // (nor in a protected document that would turn the citation away)
-      canInsert: () => this.file === f && !(f.box && !f.box.cell) && (!f.t.protect || f.t.protect.edit === 'trackedChanges'),
+      canInsert: () => this.file === f && !(f.box && !f.box.cell) && (!f.t.protect || (f.t.protect.edit === 'trackedChanges' && !!f.t.track)),
       insert: (o, sup) => {
         // (the text typed in: the table cell's, when it is being typed in)
         const before = f.textEd.typingStyle();
@@ -6909,9 +6924,9 @@ export class DocumentMode {
         // (the box goes back to what the paragraph has)
         const back = () => { el.blur(); this.updateRibbon(); };
         if (n === null || !this.file) { back(); return; }
-        const change = patch(unit === 'in' ? n : Math.max(0, n)), was = this.ed.currentPara();
+        const change = patch(unit === 'in' ? n : Math.max(0, n));
         // (as the side panel: an indent that leaves the text no room is not taken)
-        if (unit === 'in' && !indentsFit(this.panel.columnRoom(this.file), was, { ...was, ...change })) { back(); return; }
+        if (unit === 'in' && !this.panel.indentsOk(this.file, change)) { back(); return; }
         this.ed.setSelectedParas(change, unit === 'in' ? 'indent' : 'spacing');
       });
     };

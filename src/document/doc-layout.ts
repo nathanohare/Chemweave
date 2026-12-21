@@ -193,15 +193,20 @@ export function keptGroups(merges: [number, number][], hs: number[], room: numbe
   const upTo = [0];
   for (const h of hs) upTo.push(upTo[upTo.length - 1] + h);
   const high = (a: number, b: number) => (upTo[b] ?? upTo[upTo.length - 1]) - (upTo[a] ?? 0);
-  const groups = new Map<number, number>();
-  for (const [from, to] of [...merges].sort((x, y) => high(...x) - high(...y))) {
-    const over: number[] = [];
+  // (the group each row is in, so a merge looks only at its own rows, a page of them at most)
+  const of: ([number, number] | undefined)[] = [];
+  for (const [from, end] of [...merges].sort((x, y) => high(...x) - high(...y))) {
+    const to = Math.min(end, hs.length);
+    if (from >= to || high(from, to) > room) continue;
     let a = from, b = to;
-    for (const [g1, g2] of groups) if (g1 < to && from < g2) { over.push(g1); a = Math.min(a, g1); b = Math.max(b, g2); }
-    if (high(a, b) > room) continue;
-    for (const g of over) groups.delete(g);
-    groups.set(a, b);
+    for (let r = from; r < to; r++) { const g = of[r]; if (g) { a = Math.min(a, g[0]); b = Math.max(b, g[1]); r = g[1] - 1; } }
+    const had = of[a];
+    if (high(a, b) > room || (had && had[0] === a && had[1] === b)) continue;
+    const g: [number, number] = [a, b];
+    for (let r = a; r < b; r++) of[r] = g;
   }
+  const groups = new Map<number, number>();
+  for (let r = 0; r < of.length; r++) { const g = of[r]; if (g) { groups.set(g[0], g[1]); r = g[1] - 1; } }
   return groups;
 }
 

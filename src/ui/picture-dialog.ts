@@ -5,7 +5,7 @@
 // look; nothing changes until Apply, and Undo puts it back. The picture's own data is never
 // changed, so every setting can be taken off again later.
 
-import type { PictureFx, Recolor } from '../model';
+import type { Doc, PictureFx, Recolor, Shape } from '../model';
 import { BG_TOL, PICTURE_SHAPES, makeFxCanvas, tidyFx } from '../render/picture-fx';
 import { loadImage } from '../render/images';
 import { addInfo, foldIntoInfo } from './info-tip';
@@ -86,6 +86,18 @@ export function pictureFormatPatch(p: { x1: number; y1: number; x2: number; y2: 
   };
 }
 
+/**
+ * Picture Format's choices put on the pictures `pics` of a drawing, in one step of Undo. They are
+ * as they were when the window opened: each is changed from where it is now, and one deleted since
+ * is left out. `own`: each one's size in pixels, where known.
+ */
+export function applyPictureFormat(doc: Doc, pics: readonly Shape[], got: PictureFormatResult, own: readonly ({ w: number; h: number } | undefined)[]): void {
+  doc.edit('Picture Format', () => pics.forEach((p, i) => {
+    const now = doc.shapes.get(p.id);
+    if (now) doc.updateShape(p.id, pictureFormatPatch(now, got, i === 0, own[i]));
+  }));
+}
+
 const PREVIEW = 300;
 
 export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatResult | null> {
@@ -96,6 +108,8 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     // Reset Picture pressed (and no proportions chosen since)
     let wasReset = false;
     let small: HTMLCanvasElement | null = null;
+    // the picture's own size (the small one's sides are rounded)
+    let whole = { w: 1, h: 1 };
     // what a click on the preview does: nothing, mark to keep, mark to remove, or pick the see-through colour
     let clickDoes: 'none' | 'keep' | 'drop' | 'clear' = 'none';
 
@@ -250,13 +264,12 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     const ratio = document.createElement('select');
     for (const [v, name] of ASPECTS) ratio.add(new Option(name, v));
     const applyRatio = () => {
-      const img = small;
       wasReset = false;
       if (!ratio.value) { aspect = undefined; crop = { ...(o.crop ?? { l: 0, t: 0, r: 0, b: 0 }) }; draw(); return; }
       // (picked before the picture has loaded: it is applied as soon as it has, below)
-      if (!img) return;
-      const want = ratio.value === 'own' ? img.width / img.height : Number(ratio.value);
-      crop = aspectCrop(img.width, img.height, want);
+      if (!small) return;
+      const want = ratio.value === 'own' ? whole.w / whole.h : Number(ratio.value);
+      crop = aspectCrop(whole.w, whole.h, want);
       aspect = want;
       draw();
     };
@@ -269,7 +282,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     const reset = button('Reset Picture', 'Remove every setting here (the crop too)', () => {
       fx = {};
       crop = { l: 0, t: 0, r: 0, b: 0 };
-      aspect = small ? small.width / small.height : undefined;
+      aspect = small ? whole.w / whole.h : undefined;
       wasReset = true;
       for (const s of [bright, contrast, sharp, alpha]) s.set(0);
       // (the sliders and colors that only matter once a setting is turned on again start from their usual values)
@@ -404,8 +417,9 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       c.height = Math.max(1, Math.round(ih * k));
       c.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0, c.width, c.height);
       small = c;
+      whole = { w: iw, h: ih };
       // (Reset Picture pressed before it had loaded: its own proportions are known now)
-      if (wasReset) aspect = c.width / c.height;
+      if (wasReset) aspect = iw / ih;
       if (ratio.value) applyRatio(); else draw();
     }).catch(() => { hint.textContent = 'This picture could not be read.'; });
   });

@@ -13,10 +13,10 @@ import { turnOf } from '../document/arrange';
 import { boxTextTop, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
 import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocText } from '../document/document';
 import { BREAK_NAMES, sectionsOf } from '../document/sections';
-import { rowSpanOf } from '../table';
+import { rowSpanOf, spanOf } from '../table';
 import { drawLayout, drawMarks } from '../text/draw';
 import { drawMath } from '../document/math';
-import { selectionRects } from '../text/layout';
+import { selectionRects, selectionRectsNear } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
@@ -688,9 +688,11 @@ export class DocView {
         if (!cell || !m) continue;
         // (where drawDocTable draws the cell's text)
         const x = row.x + tb.xs[h.c] + m.left, y = row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1;
-        for (const r of selectionRects(cell, h.start, h.end)) {
-          const y1 = cut ? Math.max(y + r.y1, row.y) : y + r.y1, y2 = cut ? Math.min(y + r.y2, row.y + high) : y + r.y2;
-          if (y2 > y1) ctx.fillRect(x + r.x1, y1, r.x2 - r.x1, y2 - y1);
+        const left = row.x + tb.xs[h.c], right = row.x + tb.xs[h.c + spanOf(table.table, h.r, h.c)];
+        for (const r of selectionRectsNear(cell, h.start, h.end)) {
+          let x1 = x + r.x1, x2 = x + r.x2, y1 = y + r.y1, y2 = y + r.y2;
+          if (cut) { x1 = Math.max(x1, left); x2 = Math.min(x2, right); y1 = Math.max(y1, row.y); y2 = Math.min(y2, row.y + high); }
+          if (x2 > x1 && y2 > y1) ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
         }
       }
       for (const o of lay.objects) if (o.page === p.index && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);

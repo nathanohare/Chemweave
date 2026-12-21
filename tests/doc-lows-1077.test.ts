@@ -6,10 +6,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { checkDocument, checkDrawing, checkWorkbook, type Issue } from '../src/accessibility';
 import { AccessibilityPane } from '../src/ui/accessibility-pane';
-import { copyImage } from '../src/io/clipboard';
+import { copyImage, readWebClipboard } from '../src/io/clipboard';
 import { DocLayouter, keptGroups } from '../src/document/doc-layout';
 import { DocFile } from '../src/document/doc-file';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText, type HeaderFooter } from '../src/document/document';
+import { sectionsOf } from '../src/document/sections';
 import { numberZone, plainHf } from '../src/document/hf-bodies';
 import * as rt from '../src/richtext';
 import { Doc, type ParaStyle, type TableData, type TextRun } from '../src/model';
@@ -17,7 +18,7 @@ import { itemsToEmf } from '../src/render/emf';
 import { Workbook } from '../src/sheet/workbook';
 import { chargeDigitEdits, chargeNote } from '../src/text/charge-digits';
 import { DocPanel, type DocPanelHost } from '../src/ui/doc-panel';
-import { pictureFormatPatch } from '../src/ui/picture-dialog';
+import { applyPictureFormat, pictureFormatPatch } from '../src/ui/picture-dialog';
 
 const contrast = (list: Issue[]) => list.filter((i) => i.rule === 'contrast');
 const PALE = '#ffff00';
@@ -81,11 +82,27 @@ describe('Check Accessibility and what no page shows', () => {
     const hf: HeaderFooter = { ...newDocument().hf, bodies: { firstHeader: { runs: [objectRun(1, {})] }, evenFooter: { runs: [objectRun(1, {})] } } };
     expect(where(first(hf))).toEqual([]);
     expect(where(first({ ...hf, firstPage: true }))).toEqual([
-      ['table-header', 'Table 1', { kind: 'doc-object', id: 1 }],
-      ['contrast', 'Text "kept" in a table', { kind: 'doc-hf', section: 0, key: 'firstHeader' }],
+      ['table-header', 'Table 1', { kind: 'doc-hf', section: 0, key: 'firstHeader', id: 1 }],
+      ['contrast', 'Text "kept" in a table', { kind: 'doc-hf', section: 0, key: 'firstHeader', id: 1 }],
     ]);
     // (also in the text: it is there whatever the headers show)
     expect(where({ ...first(hf), runs: [objectRun(1, {})] }).map((x) => x[2])).toEqual([{ kind: 'doc-object', id: 1 }, { kind: 'doc-object', id: 1 }]);
+  });
+  it('leaves out an even page\'s header, and what it holds, when the document has one page', () => {
+    const hf: HeaderFooter = { ...newDocument().hf, oddEven: true, bodies: { header: { runs: [{ text: 'odd', color: PALE }] }, evenHeader: { runs: [{ text: 'even', color: PALE }, objectRun(1, {})] } } };
+    const found = (text: string) => {
+      const t = { ...docOf([{ text }], { hf, objects: { 1: cell('kept') } }) };
+      const pages = new DocLayouter({ measure: (s, n) => s.length * n * 0.5, drawingSize: () => ({ w: 10, h: 10 }) }).layout(t).pages;
+      return [pages.length > 1, checkDocument(t, '#ffffff', pages).map((i) => i.where).sort()];
+    };
+    expect(found('Body')).toEqual([false, ['Text "odd" in the header']]);
+    expect(found('Body\n'.repeat(80))).toEqual([true, ['Table 1', 'Text "even" in the header', 'Text "kept" in a table', 'Text "odd" in the header']]);
+  });
+  it('goes to the header for a picture there, and to the text for one the text has too', () => {
+    const pic: DocObject = { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 };
+    const hf: HeaderFooter = { ...newDocument().hf, bodies: { header: { runs: [objectRun(3, {}), objectRun(4, {})] } } };
+    const got = checkDocument(docOf([{ text: 'Body' }, objectRun(4, {})], { hf, objects: { 3: pic, 4: pic } })).filter((i) => i.rule === 'alt-missing').map((i) => i.place);
+    expect(got).toEqual([{ kind: 'doc-object', id: 4 }, { kind: 'doc-hf', section: 0, key: 'header', id: 3 }]);
   });
   it('checks the first page\'s header a linked section shows, though its owner does not', () => {
     const hf: HeaderFooter = { ...newDocument().hf, bodies: { firstHeader: { runs: [{ text: 'pale', color: PALE }] } } };
@@ -101,6 +118,10 @@ describe('Check Accessibility and a page number on its own', () => {
     expect(at({ numbers: 'footer-center' })).toEqual(['Page number in the footer']);
     expect(at({ numbers: 'none' })).toEqual([]);
     expect(at({ numbers: 'none', bodies: { header: { runs: [objectRun(1, {})] } } }, { objects: { 1: { kind: 'field', code: 'page' } } })).toEqual(['Page number in the header']);
+  });
+  it('is not taken for text that reads "Page number"', () => {
+    expect(contrast(checkDocument(docOf([{ text: 'Page number', color: PALE }]))).map((i) => i.where)).toEqual(['Text "Page number"']);
+    expect(at({ numbers: 'none', header: ['Page number', '', ''] })).toEqual(['Text "Page number" in the header']);
   });
 });
 
@@ -130,6 +151,23 @@ describe('Check Accessibility and subscripts and superscripts', () => {
     expect(at({})).toBe(0);
     expect(at({ sup: true })).toBe(1);
     expect(at({ sub: true, size: 40 })).toBe(0);
+  });
+  it('and those formula style sets by itself, in documents, drawings and shapes, on the lines that have them', () => {
+    const run = (text: string): TextRun => ({ text, color: '#808080', size: 20, formula: true });
+    const where = (runs: TextRun[]) => contrast(checkDocument(docOf(runs))).map((i) => i.where);
+    expect(where([run('HCl\nH2O\nKBr')])).toEqual(['Text "H2O"']);
+    // (read with the runs beside it: the 2 alone is a subscript only after the H)
+    expect(where([run('H'), { ...run('2'), bold: false }, run('O')])).toEqual(['Text "2"']);
+    expect(where([{ ...run('H2O'), size: 40 }])).toEqual([]);
+    const drawing = (text: string) => {
+      const d = new Doc();
+      d.edit('text', () => {
+        d.addCaption({ x: 10, y: 20, runs: [run(text)], justify: 'left' });
+        d.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 200, text: { runs: [run(text)] } } as never);
+      });
+      return contrast(checkDrawing(d)).length;
+    };
+    expect([drawing('HCl'), drawing('H2O')]).toEqual([0, 2]);
   });
 });
 
@@ -206,6 +244,66 @@ describe('the side panel\'s lengths', () => {
     f.ed.setSelectedParas({ indent: 900, firstLine: undefined }, 'indent');
     expect(set('Left indent', '10')).toBe('10');
   });
+  it('in every section, for a column spacing applied to the whole document', () => {
+    const d = newDocument();
+    const narrow = { ...d.page, w: 200, h: 792, left: 36, right: 36 };
+    // (the first section's page is narrow, the last, which the document's own page is, wide)
+    const t: DocText = { ...docOf([{ text: 'One\nTwo' }]), page: { ...d.page, w: 612 } };
+    t.paras[1] = { ...t.paras[1], section: { kind: 'nextPage', page: narrow } as never };
+    const { f, set, pick, flashes } = panelOn(t);
+    const pages = () => sectionsOf(f.t).map((s) => [s.page.w, s.page.colGap]);
+    const wide = sectionsOf(f.t).findIndex((s) => s.page.w === 612);
+    f.ed.setCaret(wide === 0 ? 0 : f.ed.text.length);
+    pick('Apply to', 'all');
+    const was = pages();
+    expect(was.map((x) => x[0]).sort()).toEqual([200, 612]);
+    set('Column spacing', '2');
+    expect(pages()).toEqual(was);
+    expect(flashes).toHaveLength(1);
+    pick('Apply to', 'section');
+    set('Column spacing', '2');
+    expect(pages()[wide]).toEqual([612, 144]);
+  });
+  it('and say that a header or footer would be off the page, not that the text has no room', () => {
+    const { set, flashes } = panelOn();
+    set('Footer from bottom', '20');
+    set('Header from top', '12');
+    set('Left margin', '20');
+    expect(flashes.map((x) => /header or footer off the page/.test(x))).toEqual([true, true, false]);
+    expect(flashes[2]).toContain('no room for the text');
+  });
+  it('of indents, are checked in each paragraph selected, not only the one with the caret', () => {
+    const t = docOf([{ text: 'One\nTwo' }]);
+    t.paras[0] = { ...t.paras[0], indentRight: 360 };
+    const { f, set } = panelOn(t);
+    // (the caret in the second)
+    f.ed.select(0, f.ed.text.length);
+    expect(f.ed.currentPara().indentRight).toBeFalsy();
+    set('Left indent', '2');
+    expect(f.t.paras.map((p) => p.indent ?? 0)).toEqual([0, 0]);
+    set('Left indent', '1');
+    expect(f.t.paras.map((p) => p.indent)).toEqual([72, 72]);
+  });
+  it('of indents, are checked against the table cell, text box or header typed into', () => {
+    const d = newDocument();
+    const table: TableData = { cols: [100, 300], head: 0, rows: [[{ runs: [{ text: 'a' }] }, { runs: [{ text: 'b' }] }]] };
+    const objects: Record<number, DocObject> = { 1: { kind: 'table', table }, 2: { kind: 'textbox', runs: [{ text: 'box' }], w: 120, float: { wrap: 'square', x: 0, y: 0 } } };
+    const t = docOf([{ text: 'Body' }, objectRun(2, {}), { text: '\n' }, objectRun(1, {})], { objects, page: { ...d.page, w: 612, left: 72, right: 72, cols: 3 } });
+    const { f, set } = panelOn(t);
+    const indent = (v: string) => { set('Left indent', v); return f.textEd.currentPara().indent ?? 0; };
+    f.editCell(1, 0, 0);
+    expect([indent('1.2'), indent('0.5')]).toEqual([0, 36]);
+    f.editCell(1, 0, 1);
+    expect(indent('3')).toBe(216);
+    f.editBox(2);
+    expect([indent('1.5'), indent('0.5')]).toEqual([0, 36]);
+    // (a header is as wide as the page's text, not one of its columns)
+    f.editHf(0, 'header');
+    expect(indent('4')).toBe(288);
+    f.endBox();
+    f.ed.setCaret(0);
+    expect(indent('4')).toBe(0);
+  });
   it('can still be put right on a page a file gave too little room', () => {
     const d = newDocument();
     const { f, set } = panelOn({ ...d, page: { ...d.page, left: 400, right: 400 } });
@@ -247,6 +345,20 @@ describe('Picture Format on several pictures', () => {
     expect(pictureFormatPatch(p, { fx: { bright: 0.2 } }, false, { w: 400, h: 200 })).toEqual({ fx: { bright: 0.2 } });
     expect(pictureFormatPatch(p, { reset: true, aspect: 2 }, false)).toEqual({ fx: undefined });
     expect(pictureFormatPatch(p, { reset: true, aspect: 2 }, false, { w: 0, h: 0 })).toEqual({ fx: undefined });
+  });
+});
+
+describe('Picture Format on pictures changed while others load', () => {
+  it('changes them from where they are now, and leaves out one deleted, in one step of Undo', () => {
+    const d = new Doc();
+    d.edit('Pictures', () => { for (const x of [0, 200, 400]) d.addShape({ kind: 'picture', src: 'data:image/png;base64,', x1: x, y1: 0, x2: x + 100, y2: 100 } as never); });
+    const pics = [...d.shapes.values()];
+    d.edit('Move', () => { d.updateShape(pics[1].id, { x1: 250, y1: 50, x2: 350, y2: 150 }); d.removeShape(pics[2].id); });
+    applyPictureFormat(d, pics, { reset: true, aspect: 2 }, [undefined, { w: 400, h: 100 }, { w: 400, h: 100 }]);
+    const at = (id: number) => { const s = d.shapes.get(id); return s && [s.x1, s.y1, s.x2, s.y2]; };
+    expect(pics.map((p) => at(p.id))).toEqual([[0, 0, 100, 50], [250, 50, 350, 75], undefined]);
+    d.undo();
+    expect(at(pics[1].id)).toEqual([250, 50, 350, 150]);
   });
 });
 
@@ -325,6 +437,46 @@ describe('overlapping merged cells taller together than a page', () => {
     expect(groups([[0, 60], [0, 6]], 400)).toEqual([[0, 6]]);
     expect(groups([[0, 3], [5, 8], [2, 6]], 400)).toEqual([[0, 8]]);
     expect(groups([], 400)).toEqual([]);
+  });
+  it('are grouped by looking at each merge\'s own rows, not at every group before it', () => {
+    // (thousands of merges one after another, two columns of them: a step for each pair would be hundreds of millions)
+    const n = 20000;
+    const merges = [...Array.from({ length: n }, (_, i): [number, number] => [i * 3, i * 3 + 2]), ...Array.from({ length: n }, (_, i): [number, number] => [i * 3 + 1, i * 3 + 3])];
+    let read = 0;
+    const counted = merges.map((m) => new Proxy(m, { get: (o, k, r) => { read++; return Reflect.get(o, k, r); } }));
+    const iter = vi.spyOn(Map.prototype, Symbol.iterator);
+    const got = keptGroups(counted, Array(n * 3).fill(10), 400);
+    const looks = iter.mock.calls.length;
+    iter.mockRestore();
+    expect(got.size).toBe(n);
+    expect(got.get(3)).toBe(6);
+    expect(looks).toBeLessThan(10);
+    expect(read).toBeLessThan(n * 500);
+    // (a file's span past the last row)
+    expect([...keptGroups([[1, 1e9]], [10, 10, 10], 400)]).toEqual([[1, 3]]);
+  }, 60000);
+});
+
+describe('the clipboard\'s HTML read beside what is pasted', () => {
+  it('is given for a table and for a structure\'s text too, and said to be missing where there is none', async () => {
+    const real = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const read = async (text: string, html: string | null | undefined) => {
+      const types = html === null ? ['text/plain'] : ['text/plain', 'text/html'];
+      const items = html === undefined ? [] : [{ types, getType: async (k: string) => ({ text: async () => (k === 'text/html' ? html : text) }) }];
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => text, read: async () => items } });
+      const seen: { html?: string } = {};
+      return [(await readWebClipboard(true, seen)).kind, seen.html];
+    };
+    const cells = '<table><tr><td>a</td><td>b</td></tr></table>';
+    try {
+      expect(await read('a\tb', cells)).toEqual(['table', cells]);
+      expect(await read('CCO', '<p>CCO</p>')).toEqual(['text', '<p>CCO</p>']);
+      expect(await read('a\tb', null)).toEqual(['table', '']);
+      // (a browser that doesn't say what else is there)
+      expect(await read('Text', undefined)).toEqual(['text', undefined]);
+    } finally {
+      if (real) Object.defineProperty(navigator, 'clipboard', real); else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 });
 

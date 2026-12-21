@@ -4,14 +4,15 @@
 // value can be typed in; lengths take inches, cm, mm or pt ("2.5 cm").
 
 import { addInfo, setInfo } from './info-tip';
-import type { Justify } from '../model';
+import type { Justify, ParaStyle } from '../model';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
-  A4, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageFits, floatOf, modifyStyle, setParaStyle, styleOf,
+  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, modifyStyle, setParaStyle, styleOf,
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type HfZones, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
+import { spanOf } from '../table';
 import { paraAt } from '../text/paragraphs';
 import { ALIGNS, PanelFields, buildParaRows, fieldLength, indentsFit, parseLength, showLength } from './para-rows';
 
@@ -307,7 +308,7 @@ export class DocPanel {
     this.updatePara = buildParaRows(s, this.kit, {
       para: () => this.host.file()?.textEd.currentPara() ?? null,
       apply: (patch, kind) => paras(patch, kind),
-      width: () => { const f = this.host.file(); return f ? this.columnRoom(f) : null; },
+      indentsOk: (patch) => { const f = this.host.file(); return !f || this.indentsOk(f, patch); },
     }, { colBreak: true, linesId: 'dp-lines' });
   }
 
@@ -327,7 +328,7 @@ export class DocPanel {
       const f = this.host.file();
       if (!f) return;
       const cur = styleOf(f.t, f.ed.currentPara());
-      if (indentsFit(this.columnRoom(f), cur, { ...cur, ...patch })) set(patch);
+      if (indentsFit(this.columnRoom(this.section(f.t).page), cur, { ...cur, ...patch })) set(patch);
     };
     this.row(s, 'Font', this.input('s-font', (v) => { if (v.trim()) set({ font: v.trim() }); }, { list: 'ci-fonts' }));
     this.row(s, 'Size (pt)', this.input('s-size', (v) => {
@@ -399,9 +400,28 @@ export class DocPanel {
     return sectionAt(secs, f ? paraAt(f.ed.text, f.ed.focus) : 0);
   }
 
-  /** How wide a column is on the page the caret is on (with `patch`, were its page set up so). */
-  columnRoom(f: DocFile, patch: Partial<PageSetup> = {}): number {
-    const p = { ...this.section(f.t).page, ...patch };
+  /** Whether these indents leave each selected paragraph room for its text where it is: a column, or the table cell, text box, note, header or footer typed into. */
+  indentsOk(f: DocFile, patch: Partial<ParaStyle>): boolean {
+    const ed = f.textEd, width = this.textRoom(f);
+    const [a, b] = ed.selectedParas();
+    return ed.t.paras.slice(a, b + 1).every((p) => indentsFit(width, p, { ...p, ...patch }));
+  }
+
+  /** How wide the text typed into is: the column's, or the table cell's, text box's, note's, header's or footer's. */
+  private textRoom(f: DocFile): number {
+    const b = f.box, o = b ? f.t.objects[b.id] : undefined;
+    if (b?.hf) { const p = this.section(f.t).page; return Math.max(MIN_TEXT, p.w - p.left - p.right); }
+    if (b?.cell && o?.kind === 'table') {
+      const { r, c } = b.cell, tb = f.layout().tables.get(b.id), m = tb?.pads[r]?.[c];
+      if (tb && m) return tb.xs[c + spanOf(o.table, r, c)] - tb.xs[c] - m.left - m.right;
+    }
+    if (b && o?.kind === 'textbox') return o.w - 2 * BOX_PAD.x;
+    if (b && o?.kind === 'note') return f.layout().notes.get(b.id)?.w ?? f.layout().textW;
+    return this.columnRoom(this.section(f.t).page);
+  }
+
+  /** How wide a column is on a page set up so. */
+  private columnRoom(p: PageSetup): number {
     const w = p.w - p.left - p.right;
     // (columnsOf never gives less than it lays text out in)
     const { n, gap } = columnsOf(p, w);
@@ -437,7 +457,8 @@ export class DocPanel {
       const f = this.host.file();
       if (!f) return;
       const secs = sectionsOf(f.t);
-      if ((all() ? secs : [this.section(f.t, secs)]).some((x) => !pageFits(x.page, { ...x.page, ...patch }))) refuse(PAGE_NO_ROOM);
+      const why = (all() ? secs : [this.section(f.t, secs)]).map((x) => pageRefusal(x.page, { ...x.page, ...patch })).find((x) => x);
+      if (why) refuse(why);
       else this.changeSec('Page Setup', (x) => ({ page: { ...x.page, ...patch } }), all());
     };
     // (the boxes go back to what the page has)
@@ -456,7 +477,8 @@ export class DocPanel {
       // (each section turned its own way, when applied to them all)
       if (all()) {
         const turned = (x: Section): PageSetup => ((v === 'landscape') !== (x.page.w > x.page.h) ? { ...x.page, w: x.page.h, h: x.page.w } : x.page);
-        if (sectionsOf(f.t).some((x) => !pageFits(x.page, turned(x)))) refuse(PAGE_NO_ROOM);
+        const why = sectionsOf(f.t).map((x) => pageRefusal(x.page, turned(x))).find((x) => x);
+        if (why) refuse(why);
         else this.changeSec('Page Setup', (x) => ({ page: turned(x) }), true);
         return;
       }
@@ -486,7 +508,8 @@ export class DocPanel {
       if (n === null || n < 0) return;
       // (with one column it is kept for when more are chosen: no wider than two columns have room for)
       const f = this.host.file();
-      if (f && n > (this.section(f.t).page.colGap ?? COL_GAP) && this.columnRoom(f, { cols: 2, colGap: n }) < MIN_TEXT) refuse(PAGE_NO_ROOM);
+      const wide = (x: Section) => n > (x.page.colGap ?? COL_GAP) && this.columnRoom({ ...x.page, cols: 2, colGap: n }) < MIN_TEXT;
+      if (f && (all() ? sectionsOf(f.t) : [this.section(f.t)]).some(wide)) refuse(PAGE_NO_ROOM);
       else page({ colGap: Math.abs(n - COL_GAP) < 0.01 ? undefined : n });
     }),
       'Space between columns (Word\'s is 0.5 in)');

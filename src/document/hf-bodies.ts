@@ -23,6 +23,13 @@ export function hfKeyFor(hf: HeaderFooter, kind: 'header' | 'footer', starts: bo
   return kind;
 }
 
+/** Which header or footer a page shows: which of its section's, and the section it belongs to (a section linked to the one before shows that one's). */
+export function hfOnPage(secs: readonly { linked?: boolean }[], p: { index: number; section: number; hf: HeaderFooter; starts?: boolean; n?: number }, kind: 'header' | 'footer'): { section: number; key: HfKey } {
+  let section = p.section;
+  while (section > 0 && secs[section]?.linked) section--;
+  return { section, key: hfKeyFor(p.hf, kind, !!p.starts, p.n ?? p.index + 1) };
+}
+
 /**
  * A header or footer body without its page number fields: the other pages' one on a first page
  * that is only without its number (Number the First Page off), as such a page shows it here.
@@ -55,13 +62,13 @@ export function allHf(t: Pick<DocText, 'hf'> & Partial<Pick<DocText, 'paras'>>):
   return out;
 }
 
-/** The objects (pictures, tables, fields) the headers and footers hold (`which`: in these runs only). */
-export function hfObjectIds(hfs: (HeaderFooter | undefined)[], objects: Record<number, DocObject>, which: (r: TextRun) => boolean = () => true): number[] {
+/** The objects (pictures, tables, fields) the headers and footers hold. */
+export function hfObjectIds(hfs: (HeaderFooter | undefined)[], objects: Record<number, DocObject>): number[] {
   const out: number[] = [];
   const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
     for (const r of runs) {
-      if (r.obj === undefined || !which(r)) continue;
+      if (r.obj === undefined) continue;
       out.push(r.obj);
       if (seen.has(r.obj)) continue;
       seen.add(r.obj);

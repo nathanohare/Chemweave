@@ -33,6 +33,9 @@ export const INDENT_STEP = 18;
 /** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream). */
 interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean }
 
+/** What TextEditing.mark keeps, for goBack. */
+export interface EditMark extends Snap { upstream: boolean; pending: Partial<rt.RunStyle> | null; held: Snap | null; lastKind: { kind: string; time: number; at: number }; joined: boolean; undo: Snap[]; redo: Snap[] }
+
 export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' | 'lineStart' | 'lineEnd' | 'textStart' | 'textEnd';
 
 /** What changed, for whoever is listening (the screen redraws, the bar updates). */
@@ -840,6 +843,31 @@ export class TextEditing {
     this.lastKind = { kind: '', time: 0, at: -1 };
     if (redo) this.redoStack.push({ t: redo, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
     return true;
+  }
+
+  /** The text, the selection and the steps of Undo and Redo as they are now, for goBack. */
+  mark(): EditMark {
+    return { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream, pending: this.pending, held: this.held, lastKind: { ...this.lastKind }, joined: !!this.joined?.done, undo: [...this.undoStack], redo: [...this.redoStack] };
+  }
+
+  /**
+   * Back to how all was at `m`, as if nothing had been done since: for a change of several parts
+   * turned away partway, whose first parts must not stay. The guard isn't asked: nothing new is made.
+   */
+  goBack(m: EditMark): void {
+    this.t = m.t;
+    this.anchor = m.anchor;
+    this.focus = m.focus;
+    this.upstream = m.upstream;
+    this.pending = m.pending;
+    this.held = m.held;
+    this.lastKind = { ...m.lastKind };
+    if (this.joined) this.joined.done = m.joined;
+    this.undoStack = [...m.undo];
+    this.redoStack = [...m.redo];
+    this.goalX = null;
+    this.lay = null;
+    this.onChange('text');
   }
 
   /** The furthest text Redo would bring back (before any of it is redone), if any. */

@@ -34,13 +34,15 @@ export function fieldLength(text: string, unit: 'in' | 'pt' | 'cm'): number | nu
 }
 
 /**
- * Do a paragraph's new indents leave room for its text in a column `width` wide? Ones that left
+ * Do a paragraph's new indents leave room for its text in a column (or cell) `width` wide? Ones that left
  * less before (from a file) can still be changed, as long as it doesn't get worse.
  */
 export function indentsFit(width: number, was: Indents, now: Indents): boolean {
   const room = (p: Indents) => { const w = width - (p.indent ?? 0) - (p.indentRight ?? 0); return [w, w - (p.firstLine ?? 0)]; };
   const a = room(was), b = room(now);
-  return b.every((x, i) => x >= Math.min(MIN_TEXT, a[i]) - 0.01);
+  // (in a narrow table cell, half of it)
+  const least = Math.min(MIN_TEXT, width / 2);
+  return b.every((x, i) => x >= Math.min(least, a[i]) - 0.01);
 }
 type Indents = Pick<ParaStyle, 'indent' | 'indentRight' | 'firstLine'>;
 
@@ -152,8 +154,8 @@ export interface ParaRowsHooks {
   para(): ParaStyle | null;
   /** Change the selected paragraphs: a value left undefined takes that setting off (`kind`: what Undo calls it). */
   apply(patch: Partial<ParaStyle>, kind: string): void;
-  /** The width of the column the paragraph is in, for indents too large for it (left out: not checked). */
-  width?(): number | null;
+  /** Whether these indents leave every selected paragraph room for its text (left out: not checked). */
+  indentsOk?(patch: Partial<ParaStyle>): boolean;
 }
 
 export interface ParaRowsOptions {
@@ -179,8 +181,7 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
   }, o);
   // (an indent that leaves the text no room is not taken)
   const indent = (patch: Partial<ParaStyle>) => {
-    const p = hooks.para(), w = hooks.width?.() ?? null;
-    if (!p || w === null || indentsFit(w, p, { ...p, ...patch })) paras(patch, 'indent');
+    if (hooks.indentsOk?.(patch) ?? true) paras(patch, 'indent');
   };
   const heading = (text: string) => {
     const h = document.createElement('h4');

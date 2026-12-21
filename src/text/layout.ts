@@ -1246,6 +1246,18 @@ export function selectionRects(lay: TextLayout, a: number, b: number, joined = f
   return out;
 }
 
+/**
+ * selectionRects for a short stretch of one text whose lines are in the text's order (a table
+ * cell's), looking only at the lines around it: for many finds in a long cell.
+ */
+export function selectionRectsNear(lay: TextLayout, a: number, b: number): Rect[] {
+  const { lines } = lay;
+  /** The first line `past` is true of (it stays true for those after it). */
+  const first = (past: (l: LaidLine) => boolean) => { let lo = 0, hi = lines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (past(lines[m])) hi = m; else lo = m + 1; } return lo; };
+  // (and one more each way, for a break at the end of a line)
+  return selectionRects({ ...lay, lines: lines.slice(Math.max(0, first((l) => l.end >= a) - 1), first((l) => l.start > b) + 1) }, a, b);
+}
+
 /** x of a place on a given line (the end of a wrapped line stays on that line). */
 function xAt(lay: TextLayout, li: number, offset: number): number {
   const pieces = textPieces(lay.lines[li]);
