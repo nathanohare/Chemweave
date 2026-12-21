@@ -36,6 +36,7 @@ import { TableDef, tableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
+import { adjustRule, adjustTemplate, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove } from './rule-moves';
 import { PageSetup, shiftSetup } from './page-setup';
 import { DataTable, dataTableCell } from './what-if';
 import { PivotTable } from './pivot';
@@ -295,6 +296,8 @@ export interface CellBlock {
   cells: (Cell | undefined)[][];
   /** Where it was copied from (formulas move by the distance to where they're pasted); null for text from other programs. */
   origin: { row: number; col: number } | null;
+  /** Cells moved (Cut and Paste), not typed or copied: what each holds goes in exactly as it was. */
+  moved?: true;
   /** Text from another program (read as typing is: into a cell formatted as Text it stays text). */
   foreign?: boolean;
   /** What the formulas showed when copied, as typed text (for Paste Values). */
@@ -1117,9 +1120,6 @@ export class Sheet {
   }
 
   /**
-   * Change some formatting of the empty cells of a range only (cells with formatting of their own
-   * stay as they are): kept for the block as one when it is larger than SMALL_BLOCK cells. Whole
-  /**
    * Whole rows crossing formatted columns (or whole columns crossing formatted rows) are about to
    * take a change in their own formatting: the empty cells where they cross keep the look they show
    * with the change on it, as Excel gives each a format of its own, since otherwise only the row's
@@ -1143,6 +1143,9 @@ export class Sheet {
     for (const [r1, r2] of runsIn(rows)) for (const [c1, c2] of runsIn(cols)) this.layRange({ r1, c1, r2, c2 }, change, false, true);
   }
 
+  /**
+   * Change some formatting of the empty cells of a range only (cells with formatting of their own
+   * stay as they are): kept for the block as one when it is larger than SMALL_BLOCK cells. Whole
    * rows and columns change only the formatted blocks they cross (patchLineStyles changes theirs).
    */
   patchEmpty(r: Range, patch: Partial<CellStyle> | ((st: CellStyle) => Partial<CellStyle>)): void {
@@ -1404,10 +1407,10 @@ export class Sheet {
    * blocks. With `onlyKept`, only where a block's formatting is already kept (whole rows and
    * columns, whose own formatting takes the rest). The block is cut where what it shows changes
    * (at the edges of other blocks and at formatted rows and columns), so each part is worked out once.
+   * With `onlyNew`, only where no block's formatting is kept yet.
    */
   private layRange(r: Range, next: (st: CellStyle | undefined) => CellStyle | undefined, onlyKept: boolean, onlyNew = false): void {
     const R: Range = { r1: r.r1, c1: r.c1, r2: Math.min(r.r2, MAX_ROWS - 1), c2: Math.min(r.c2, MAX_COLS - 1) };
-   * With `onlyNew`, only where no block's formatting is kept yet.
     const over = this.rangeStyles.filter((x) => rangesOverlap(x.range, R));
     if (onlyKept && !over.length) return;
     const xs = new Set([R.c1, R.c2 + 1]), ys = new Set([R.r1, R.r2 + 1]);
@@ -1491,13 +1494,13 @@ export class Sheet {
    * ones made here where rows and columns cross have the change.)
    */
   patchLineStyles(r: Range, change: (st: CellStyle) => Partial<CellStyle>): void {
-    if (r.r1 === 0 && r.r2 >= MAX_ROWS - 1) {
-      for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, patchStyleWith(this.colStyles.get(c), change(this.colStyles.get(c) ?? {})));
-    }
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
     const next = (st: CellStyle | undefined) => patchStyleWith(st, change(st ?? {}));
     if (wholeRows && !wholeCols) this.keepCrossings(this.wholeRowsIn(r).filter((row) => !this.rowStyles.has(row)), [...this.colStyles.keys()], next);
     else if (wholeCols && !wholeRows) this.keepCrossings([...this.rowStyles.keys()], span(r.c1, Math.min(r.c2, MAX_COLS - 1)), next);
+    if (r.r1 === 0 && r.r2 >= MAX_ROWS - 1) {
+      for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, patchStyleWith(this.colStyles.get(c), change(this.colStyles.get(c) ?? {})));
+    }
     if (r.c1 === 0 && r.c2 >= MAX_COLS - 1) {
       for (const row of this.wholeRowsIn(r)) this.put('rowStyles', this.rowStyles, row, patchStyleWith(this.rowStyles.get(row), change(this.rowStyles.get(row) ?? {})));
     }
@@ -1540,17 +1543,14 @@ export class Sheet {
         else if (how === 'all') Object.assign(sides, { top: b, right: b, bottom: b, left: b });
         else { if (col === r.c1) sides.left = b; if (col === r.c2) sides.right = b; }
         if (!Object.keys(sides).length) continue;
+        if (!wholeRows) this.keepCrossings([...this.rowStyles.keys()], [col], (st) => withSides(st, sides));
         this.put('colStyles', this.colStyles, col, withSides(this.colStyles.get(col), sides));
       }
     }
-        if (!wholeRows) this.keepCrossings([...this.rowStyles.keys()], [col], (st) => withSides(st, sides));
     // whole rows: the rows' own formatting takes the sides that run along them (all, none, or the
     // block's top and bottom edges)
     if (wholeRows) {
       const rows = this.wholeRowsIn(r);
-      for (const row of rows) {
-        const sides: Partial<Record<Side, Border | undefined>> = {};
-        if (how === 'none') Object.assign(sides, { top: undefined, right: undefined, bottom: undefined, left: undefined });
       // where formatted columns cross them, the cells take the borders on the column's look, as in
       // patchStyle (the first and last rows and columns of the block have sides of their own)
       if (!wholeCols) {
@@ -1562,6 +1562,9 @@ export class Sheet {
           if (Object.keys(sides).length) this.keepCrossings(rs, cs, (st) => withSides(st, sides));
         }
       }
+      for (const row of rows) {
+        const sides: Partial<Record<Side, Border | undefined>> = {};
+        if (how === 'none') Object.assign(sides, { top: undefined, right: undefined, bottom: undefined, left: undefined });
         else if (how === 'all') Object.assign(sides, { top: b, right: b, bottom: b, left: b });
         else {
           if ((how === 'outside' || how === 'top' || how === 'top-bottom') && row === r.r1) sides.top = b;
@@ -1665,7 +1668,7 @@ export class Sheet {
         const home = this.cells.get(keyOf(r.r1, r.c1))?.style;
         const own = this.cells.get(first)!.style;
         const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
-        this.move({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, { row: r.r1, col: r.c1 });
+        this.moveCells({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, this, { row: r.r1, col: r.c1 }, false);
         const c = this.cells.get(keyOf(r.r1, r.c1));
         if (c) this.setCell(r.r1, r.c1, { ...c, style });
         this.setCell(rowOf(first), colOf(first), { ...this.cells.get(first), style: own });
@@ -1853,16 +1856,13 @@ export class Sheet {
       // only the formatting goes: a Compound card or an array formula stays what it is
       else this.setCell(rowOf(k), colOf(k), { ...c, style: undefined, runs: undefined });
     }
+    if (what !== 'contents' && !keepLines) this.layPlain(r);
     // clearing a property column's header and cells together takes the property column away
     if (what !== 'formats') {
       for (const [col, d] of [...this.colDefs]) if (col >= r.c1 && col <= r.c2 && r.r1 <= d.firstRow - 1 && r.r2 >= this.lastDataRow) this.setColDef(col, undefined);
-    if (what !== 'contents' && !keepLines) this.layPlain(r);
     }
   }
 
-  /** Put a block of copied cells at a place, moving formulas by the distance (Excel's paste). */
-  paste(at: { row: number; col: number }, block: CellBlock, what: 'all' | 'values' | 'formats' = 'all'): Range {
-    const target: Range = { r1: at.row, c1: at.col, r2: at.row + block.rows - 1, c2: at.col + block.cols - 1 };
   /** The look of a cell with no formatting at all: the workbook's Normal style. */
   private get plainLook(): CellStyle { return this.wb.normalStyle ?? {}; }
 
@@ -1939,18 +1939,21 @@ export class Sheet {
     return st ?? (!lined && this.lineStyle(row, col) && !this.rangeStyleAt(row, col) ? this.plainLook : undefined);
   }
 
+  /** Put a block of copied cells at a place, moving formulas by the distance (Excel's paste). */
+  paste(at: { row: number; col: number }, block: CellBlock, what: 'all' | 'values' | 'formats' = 'all'): Range {
+    const target: Range = { r1: at.row, c1: at.col, r2: at.row + block.rows - 1, c2: at.col + block.cols - 1 };
     // the copied cells' formatting takes the place of what was kept for the empty cells there
     if (what !== 'values') this.cutLayer(target);
     if (what !== 'values') {
       this.pasteLines(at, block);
       if (!block.foreign) this.layPastedPlain(at, block);
     }
-    const one = (i: number, j: number) => {
-      const src = block.cells[i]?.[j];
-      const row = at.row + i, col = at.col + j;
     /** The copied cell's formatting (a cell past the ones read has none to give). */
     const look = (i: number, j: number, row: number, col: number, st: CellStyle | undefined) =>
       (j < (block.cells[i]?.length ?? 0) ? this.pastedStyle(row, col, st, !!block.rowStyles?.[i]) : st);
+    const one = (i: number, j: number) => {
+      const src = block.cells[i]?.[j];
+      const row = at.row + i, col = at.col + j;
       if (row >= MAX_ROWS || col >= MAX_COLS) return;
       const old = this.cell(row, col);
       if (what === 'formats') { this.setCell(row, col, { ...old, style: look(i, j, row, col, src?.style) }); return; }
@@ -1963,7 +1966,7 @@ export class Sheet {
       // text pasted from another program is typing (foreignEntry, as Paste Special does): kept as
       // text in a cell formatted as Text, a number with another unit converted or kept as text
       if (block.foreign && input) ({ input, style } = this.foreignEntry(row, col, input, style));
-      else if (!block.origin && input && UNIT_START.test(input)) {
+      else if (!block.origin && !block.moved && input && UNIT_START.test(input)) {
         const unit = unitEntry(input, style?.numFmt);
         input = unit.input;
         if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
@@ -2028,16 +2031,7 @@ export class Sheet {
    * or Formatting of cut cells, as in Excel), since their old place is emptied of everything.
    */
   move(from: Range, at: { row: number; col: number }): Range {
-    const dr = at.row - from.r1, dc = at.col - from.c1;
-    // a block that would run off the sheet isn't moved at all, as Excel refuses it: emptying it
-    // here and placing only what fits would lose the rest (#372)
-    if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
-    const block = this.copy(from);
-    this.clear(from, 'all');
-    const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc);
-    block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: follow(c.input, this.name) } : c)));
-    this.wb.rewriteAllFormulas(follow);
-    return this.paste(at, { ...block, origin: null, from: block.from }, 'all');
+    return this.moveCells(from, this, at, true);
   }
 
   /**
@@ -2046,16 +2040,36 @@ export class Sheet {
    * place (with the sheet's name). The block's own formulas keep pointing at the cells they did.
    */
   moveTo(from: Range, dest: Sheet, at: { row: number; col: number }): Range {
-    if (dest === this) return this.move(from, at);
+    return this.moveCells(from, dest, at, true);
+  }
+
+  /** move and moveTo; `whole`: merged cells, conditional formatting and data validation go with the cells (not a value moved into a merged cell). */
+  private moveCells(from: Range, dest: Sheet, at: { row: number; col: number }, whole: boolean): Range {
     const dr = at.row - from.r1, dc = at.col - from.c1;
+    // a block that would run off the sheet isn't moved at all, as Excel refuses it: emptying it
+    // here and placing only what fits would lose the rest (#372)
     if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
+    const far = dest !== this;
+    const mv: BlockMove = { sheet: this.name, from, dr, dc, ...(far ? { to: dest.name } : {}) };
     const block = this.copy(from);
     this.clear(from, 'all');
-    const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, dest.name);
+    const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, mv.to);
     // (a formula that moves to another sheet names the sheet its other references are on)
-    block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: qualifyRefs(follow(c.input, this.name), this.name) } : c)));
-    this.wb.rewriteAllFormulas(follow);
-    return dest.paste(at, { ...block, origin: null, from: block.from }, 'all');
+    const own = (f: string) => (far ? qualifyRefs(follow(f, this.name), this.name) : follow(f, this.name));
+    block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: own(c.input) } : c)));
+    this.wb.rewriteAllFormulas(follow, { colDefs: () => true, rules: true });
+    this.wb.moveTemplates(mv, this, whole ? { sheet: dest, onto: { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc } } : null);
+    if (whole) this.moveMerges(from, dest, dr, dc);
+    return dest.paste(at, { ...block, origin: null, moved: true, from: block.from }, 'all');
+  }
+
+  /** Merged cells wholly in a block cut go with it; those wholly in the cells it lands on are gone. */
+  private moveMerges(from: Range, dest: Sheet, dr: number, dc: number): void {
+    const onto: Range = { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc };
+    const moved = this.merges.filter((m) => within(m, from)).map((m) => ({ r1: m.r1 + dr, c1: m.c1 + dc, r2: m.r2 + dr, c2: m.c2 + dc }));
+    if (moved.length) this.setMerges(this.merges.filter((m) => !within(m, from)));
+    const kept = dest.merges.filter((m) => !within(m, onto) && !moved.some((x) => rangesOverlap(x, m)));
+    if (moved.length || kept.length !== dest.merges.length) dest.setMerges([...kept, ...moved]);
   }
 
   /**
@@ -2357,6 +2371,15 @@ export class Sheet {
       }
       return axis === 'row' ? { ...r, r1: nlo, r2: nhi } : { ...r, c1: nlo, c2: nhi };
     };
+    // frozen panes: rows or columns put in above the freeze line, or taken out, move the line with the cells beside it
+    {
+      const line = (n: number) => (count > 0 ? (at < n ? Math.min(n + count, edge - 1) : n) : n - Math.max(0, Math.min(n, at - count) - at));
+      const F = this.frozen, { rows, cols, top = 0, left = 0 } = F;
+      if (axis === 'row' ? rows && line(rows) !== rows : cols && line(cols) !== cols) {
+        if (axis === 'row') this.setFrozen(line(rows), cols, line(top), left);
+        else this.setFrozen(rows, line(cols), top, line(left));
+      }
+    }
     const oldFilterRows = this.filter && Object.keys(this.filter.conditions).length ? this.filterRows() : null;
     const merges = this.merges.map(moveRange).filter((r): r is Range => !!r && !(r.r1 === r.r2 && r.c1 === r.c2));
     if (JSON.stringify(merges) !== JSON.stringify(this.merges)) this.setMerges(merges);
@@ -2366,7 +2389,7 @@ export class Sheet {
     }
     // conditional formatting and tables move and stretch with their cells
     if (this.condFormats.length) {
-      const cfs = this.condFormats.map((cf) => ({ ...cf, ranges: cf.ranges.map(moveRange).filter((r): r is Range => !!r) })).filter((cf) => cf.ranges.length);
+      const cfs = this.condFormats.flatMap((cf) => adjustRule(CONDITIONAL, cf, this.name, ch, moveRange) ?? []);
       if (JSON.stringify(cfs) !== JSON.stringify(this.condFormats)) this.setCondFormats(cfs);
     }
     // formatted blocks move and stretch with their cells too
@@ -2385,7 +2408,7 @@ export class Sheet {
       if (JSON.stringify(ts) !== JSON.stringify(this.tables)) this.setTables(ts);
     }
     if (this.validations.length) {
-      const vs = this.validations.map((v) => ({ ...v, ranges: v.ranges.map(moveRange).filter((r): r is Range => !!r) })).filter((v) => v.ranges.length);
+      const vs = this.validations.flatMap((v) => adjustRule(VALIDATION, v, this.name, ch, moveRange) ?? []);
       if (JSON.stringify(vs) !== JSON.stringify(this.validations)) this.setValidations(vs);
     }
     // charts sit where their corner cell goes (at the edge of a deleted block when it goes)
@@ -2469,7 +2492,9 @@ export class Sheet {
           base = shiftFormula(d.formula, at - count - firstRow, 0);
           firstRow = at;
         } else if (firstRow >= at) firstRow += count;
-        const formula = adjustFormula(base, this.name, ch);
+        // (firstRow as it was before the change: the first of its rows still there)
+        const first = d.firstRow >= at && firstRow === at && count < 0 ? at - count : d.firstRow;
+        const formula = adjustTemplate(base, this.name, ch, first, Math.max(first, this.lastDataRow), true);
         if (firstRow !== d.firstRow || formula !== d.formula) this.setColDef(col, { ...d, firstRow, formula });
       }
     }
@@ -2499,15 +2524,6 @@ export class Sheet {
     const first = across ? r.c1 : r.r1, last = across ? r.c2 : r.r2;
     const hidden = across ? this.hiddenCols : this.hiddenRows;
     if (last - first + 1 <= 4 * (this.cells.size + this.values.size + this.notes.size + hidden.size) + 1000) return null;
-    // frozen panes: rows or columns put in above the freeze line, or taken out, move the line with the cells beside it
-    {
-      const line = (n: number) => (count > 0 ? (at < n ? Math.min(n + count, edge - 1) : n) : n - Math.max(0, Math.min(n, at - count) - at));
-      const F = this.frozen, { rows, cols, top = 0, left = 0 } = F;
-      if (axis === 'row' ? rows && line(rows) !== rows : cols && line(cols) !== cols) {
-        if (axis === 'row') this.setFrozen(line(rows), cols, line(top), left);
-        else this.setFrozen(rows, line(cols), top, line(left));
-      }
-    }
     const held = new Set<number>();
     const add = (k: number) => { const row = rowOf(k), col = colOf(k); if (inRange(r, row, col)) held.add(across ? col : row); };
     for (const k of this.cells.keys()) add(k);
@@ -3323,21 +3339,72 @@ export class Workbook {
   /** Keep every formula in the workbook pointing at the same cells after rows or columns move. */
   adjustAllFormulas(ch: SheetChange): void {
     // (the changed sheet's property columns are done with its rows)
-    this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), (s) => s.name === ch.sheet && ch.axis === 'row');
+    this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), { colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true });
+    // the rules on other sheets that read the changed one (its own are done with their ranges)
+    for (const s of this.sheets) {
+      if (s.name === ch.sheet) continue;
+      const cfs = s.condFormats.map((cf) => adjustRule(CONDITIONAL, cf, s.name, ch, null)!);
+      if (JSON.stringify(cfs) !== JSON.stringify(s.condFormats)) s.setCondFormats(cfs);
+      const vs = s.validations.map((v) => adjustRule(VALIDATION, v, s.name, ch, null)!);
+      if (JSON.stringify(vs) !== JSON.stringify(s.validations)) s.setValidations(vs);
+    }
+  }
+
+  /**
+   * After a block moved (Cut and Paste): the formulas written once for many cells follow it only
+   * for the cells whose reading of them it held. A row of a property column whose structure moved
+   * takes a formula of its own, and the column's stays for the others (moved itself when every
+   * row's reading moved, as a fixed cell's does); a rule is parted the same way. With `goes`, the
+   * rules on the moved cells go with them.
+   */
+  moveTemplates(mv: BlockMove, src: Sheet, goes: { sheet: Sheet; onto: Range } | null): void {
+    for (const s of this.sheets) {
+      for (const [col, d] of [...s.colDefs]) {
+        const last = Math.max(s.lastDataRow, d.firstRow);
+        const parts = followParts(formulaRefs(d.formula), s.name, { row: d.firstRow, col }, [{ r1: d.firstRow, c1: col, r2: last, c2: col }], mv);
+        const all = new Set([...parts[0].follows].filter((i) => parts.every((p) => p.follows.has(i))));
+        if (all.size) s.setColDef(col, { ...d, formula: followIn(d.formula, all, mv) });
+        for (const p of parts) {
+          if (p.follows.size === all.size) continue;
+          for (const r of p.ranges) for (let row = r.r1; row <= r.r2; row++) {
+            // (the column's own cells that moved took their formulas with them)
+            if (!s.defAt(row, col) || (s === src && inRange(mv.from, row, col))) continue;
+            s.setCell(row, col, { ...s.cell(row, col), input: followIn(shiftFormula(d.formula, row - d.firstRow, 0), p.follows, mv) });
+          }
+        }
+      }
+    }
+    const goneCf: CondFormat[] = [], goneV: Validation[] = [];
+    const carry = (s: Sheet) => (goes ? { leaves: s === src, ...(s === goes.sheet ? { onto: goes.onto } : {}) } : null);
+    for (const s of this.sheets) {
+      if (s.condFormats.length) {
+        const { rules, gone } = moveRules(CONDITIONAL, s.condFormats, s.name, mv, carry(s));
+        goneCf.push(...gone);
+        if (rules.length !== s.condFormats.length || rules.some((x, i) => x !== s.condFormats[i])) s.setCondFormats(rules);
+      }
+      if (s.validations.length) {
+        const { rules, gone } = moveRules(VALIDATION, s.validations, s.name, mv, carry(s));
+        goneV.push(...gone);
+        if (rules.length !== s.validations.length || rules.some((x, i) => x !== s.validations[i])) s.setValidations(rules);
+      }
+    }
+    if (goes && goneCf.length) goes.sheet.setCondFormats([...goes.sheet.condFormats, ...goneCf]);
+    if (goes && goneV.length) goes.sheet.setValidations([...goes.sheet.validations, ...goneV]);
   }
 
   /**
    * Pass every formula in the workbook (cells, property columns, conditional formatting rules,
-   * charts, dashboards) through `fn`.
+   * charts, dashboards) through `fn`. `skip`: the formulas written once for many cells that the
+   * caller changes itself (property columns of some sheets, conditional formatting and validation rules).
    */
-  rewriteAllFormulas(fn: (formula: string, home: string) => string, skipColDefs?: (s: Sheet) => boolean): void {
+  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; rules?: boolean } = {}): void {
     for (const s of this.sheets) {
       for (const [k, c] of [...s.cells]) {
         if (!c.input?.startsWith('=')) continue;
         const f = fn(c.input, s.name);
         if (f !== c.input) s.setCell(rowOf(k), colOf(k), { ...c, input: f });
       }
-      if (s.condFormats.some((cf) => cf.rule.kind === 'formula')) {
+      if (!skip.rules && s.condFormats.some((cf) => cf.rule.kind === 'formula')) {
         const cfs = s.condFormats.map((cf) => {
           if (cf.rule.kind !== 'formula') return cf;
           const was = cf.rule.formula, eq = was.startsWith('=');
@@ -3347,7 +3414,7 @@ export class Workbook {
         });
         if (cfs.some((cf, i) => cf !== s.condFormats[i])) s.setCondFormats(cfs);
       }
-      if (!skipColDefs?.(s)) for (const [col, d] of [...s.colDefs]) {
+      if (!skip.colDefs?.(s)) for (const [col, d] of [...s.colDefs]) {
         const f = fn(d.formula, s.name);
         if (f !== d.formula) s.setColDef(col, { ...d, formula: f });
       }
@@ -3380,7 +3447,7 @@ export class Workbook {
         if (ps.some((p, i) => p !== s.pivots[i])) s.setPivots(ps);
       }
       // data validation limits and lists that are formulas or references
-      if (s.validations.some((v) => v.value1?.startsWith('=') || v.value2?.startsWith('='))) {
+      if (!skip.rules && s.validations.some((v) => v.value1?.startsWith('=') || v.value2?.startsWith('='))) {
         const f = (t: string | undefined) => (t?.startsWith('=') && t.length > 1 ? fn(t, s.name) : t);
         const vs = s.validations.map((v) => {
           const value1 = f(v.value1), value2 = f(v.value2);
@@ -3604,6 +3671,9 @@ export class Workbook {
     const indeg = new Array<number>(nodes.length).fill(0);
     // which formulas read each column: [first row, last row, formula] for each reference
     const readers = new Map<number, number[]>();
+    // as far across as the cells held and the arrays spilled last time (they spill again below;
+    // one that comes out wider is worked out in another pass, which reaches it)
+    const readTo = this.sheets.map((s) => { let c = s.lastCol; for (const R of lastSpills.get(s)?.values() ?? []) c = Math.max(c, R.c2); return c; });
     // stand-ins for runs of formula cells down a column (rows[a] up to rows[b - 1]), made as needed
     const links = new Map<string, number>();
     const linkNode = (s: Sheet, si: number, col: number, rows: number[], a: number, b: number): number => {
@@ -3808,9 +3878,6 @@ export class Workbook {
     if (!g || g.sheets.length !== this.sheets.length || g.sheets.some((s, i) => s !== this.sheets[i])) return false;
     const typed: { s: Sheet; si: number; key: number; cell: Cell | undefined }[] = [];
     this.spillsMoved = false;
-    // as far across as the cells held and the arrays spilled last time (they spill again below;
-    // one that comes out wider is worked out in another pass, which reaches it)
-    const readTo = this.sheets.map((s) => { let c = s.lastCol; for (const R of lastSpills.get(s)?.values() ?? []) c = Math.max(c, R.c2); return c; });
     // worked out once (a filter changes thousands of hidden rows at a time)
     let subtotals: boolean | undefined;
     for (const c of changes) {

@@ -15,7 +15,8 @@ import {
   Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, listSourceCells, describeValidation, typedListItems,
   limitNumber, twoLimits,
 } from '../sheet/validation';
-import { subtract, parseRanges, rangesText } from './sheet-format-ui';
+import { parseRanges, rangesText } from './sheet-format-ui';
+import { ruleOutside, VALIDATION } from '../sheet/rule-moves';
 
 export interface ValidationUiHost {
   readonly view: SheetView;
@@ -367,8 +368,7 @@ export class SheetValidation {
     this.host.edit(label, (s) => {
       const list = s.validations
         .filter((x) => replaces === undefined || x.id !== replaces)
-        .map((x) => ({ ...x, ranges: ranges.reduce((acc, cut) => acc.flatMap((rr) => subtract(rr, cut)), x.ranges) }))
-        .filter((x) => x.ranges.length);
+        .flatMap((x) => ranges.reduce<Validation | null>((left, cut) => left && ruleOutside(VALIDATION, left, cut), x) ?? []);
       if (rule) list.push(newValidation(ranges, rule));
       s.setValidations(list);
     });
