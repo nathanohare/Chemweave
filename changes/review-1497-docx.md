@@ -11,3 +11,6 @@ Fixed: Document: a Word cross-reference to an entire caption, or to only its num
 Fixed: Document: a page or column break right after a Word table of contents is kept.
 Fixed: Document: a Word comment whose range starts or ends between paragraphs, table rows or cells marks only its own text.
 Fixed: Document: All Caps, Small Caps, Strikethrough, character spacing and text effects in a Word header or footer are kept.
+Fixed: Document: a page or column break before a table, contents list, index or bibliography is saved to Word files, so it starts on the same page there.
+Fixed: Document: footnotes and endnotes keep their indents, tab stops, spacing, bullets and numbering when saved to Word files.
+Fixed: Document: a table deleted or inserted with Track Changes on is saved to Word files as a tracked change, and opens as one, to accept or reject.

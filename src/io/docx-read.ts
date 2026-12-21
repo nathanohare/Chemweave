@@ -1826,7 +1826,7 @@ class DocxReader {
     const id = this.nextId++;
     this.objects[id] = { kind: 'bib' };
     const base = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
-    const ps = cleanPara({ section: this.takeBreak() });
+    const ps = cleanPara({ ...this.takePage(), section: this.takeBreak() });
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
     return id;
   }
@@ -2154,6 +2154,9 @@ class DocxReader {
     this.endSeq = null;
     // a paragraph holding only Word's clearing break (as this program writes ParaStyle.clear, docx-write.ts CLEAR_PARA): the next one's `clear`
     if (!this.capture && !this.cellLook && isClearPara(el)) { this.clearNext = true; return; }
+    // (and one holding only the page or column break of the table or list after it: docx-write.ts breakPara)
+    const brkOnly = !this.capture && !this.cellLook ? breakParaOf(el) : null;
+    if (brkOnly) { this.pageNext = brkOnly; return; }
     // (a page break the paragraph before ended with)
     const carried = this.pageNext;
     const pPr = kid(el, 'pPr');
@@ -2339,6 +2342,42 @@ class DocxReader {
 
   /** A page (or column) break the paragraph before ended with, which starts this one's page. */
   private pageNext: 'pageBreak' | 'colBreak' | false = false;
+  private takePage(): Pick<ParaStyle, 'pageBreak' | 'colBreak'> {
+    const k = this.pageNext;
+    this.pageNext = false;
+    return k ? { [k]: true } : {};
+  }
+
+  /** Whether a table starts a page: Page Break Before on the first paragraph of its first cell, where Word takes it for the table (not a floating one). */
+  private startsPage(tbl: Element): boolean {
+    if (kid(kid(tbl, 'tblPr'), 'tblpPr')) return false;
+    const row = this.rowsOf(tbl)[0], cell = row ? this.cellsOf(row)[0] : undefined;
+    const first = kids(cell ?? null).find((c) => c.localName === 'p' || c.localName === 'tbl' || c.localName === 'sdt');
+    return first?.localName === 'p' && !!this.paraProps(kid(first, 'pPr')).p.pageBreak;
+  }
+
+  /**
+   * The tracked change of each row (deleted: 17.13.5.12; inserted: 17.13.5.16), and the table's own
+   * when all its rows are deleted, or all inserted: a table here is deleted or inserted whole.
+   */
+  private rowRevs(rows: Element[]): { rows: (string | undefined)[]; table?: string } {
+    const revs = rows.map((tr) => {
+      const trPr = kid(tr, 'trPr'), el = kid(trPr, 'del') ?? kid(trPr, 'ins');
+      return el ? revText({ kind: el.localName === 'del' ? 'del' : 'ins', author: this.a(el, 'author') ?? '', date: this.a(el, 'date') ?? '' }) : undefined;
+    });
+    const v = parseRev(revs[0]);
+    if (!v || !revs.every((r) => parseRev(r)?.kind === v.kind)) return { rows: revs };
+    const move = v.kind === 'del' ? this.moving.from : this.moving.to;
+    return { rows: revs, table: move ? revText({ ...v, move }) : revs[0] };
+  }
+
+  /** A cell of a table deleted or inserted whole: the text marked with the row's change (`rev`) is so with the table, and has no mark of its own. */
+  private cellInRev(cell: TableCell, rev: string | undefined): TableCell {
+    const v = parseRev(rev);
+    if (!v) return cell;
+    const same = (r: TextRun) => { const x = parseRev(r.rev); return !!x && x.kind === v.kind && x.author === v.author && x.date === v.date; };
+    return cell.runs.some(same) ? { ...cell, runs: rt.normalizeRuns(cell.runs.map((r) => { if (!same(r)) return r; const { rev: _r, ...rest } = r; return rest; })) } : cell;
+  }
 
   /** Word's compatibility mode (settings.xml): 15 for Word 2013 and later, 12 for files that don't say. */
   private compatMode(): number {
@@ -4275,6 +4314,8 @@ class DocxReader {
     const ourId = this.ourTableId(tbl);
     if (!(ourId !== null && this.model?.tables?.[ourId])) { this.textTable(tbl); return; }
     const rows = this.rowsOf(tbl);
+    const page = { ...this.takePage(), ...(this.startsPage(tbl) ? { pageBreak: true } : {}) };
+    const revs = this.rowRevs(rows);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
     // (made here: as wide as it was made, past Word's 63 columns too, but no wider than the grid
     // the file sets out, nor than OWN_MAX_COLS whatever the part says)
@@ -4297,7 +4338,7 @@ class DocxReader {
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
         const shd = this.shadeFill(kid(tcPr, 'shd'));
-        row.push({ cell: vmerge ? { runs: [] } : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
+        row.push({ cell: vmerge ? { runs: [] } : revs.table ? this.cellInRev(this.cellText(tc), revs.rows[grid.length]) : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
       }
       grid.push(row);
     }
@@ -4455,13 +4496,16 @@ class DocxReader {
     const contents = this.deps.tableDrawing?.(final, this.drawingStyle) ?? this.tableDrawing(final);
     const normal = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
+    const outerRev = this.rev;
+    this.rev = revs.table ?? outerRev;
     const drawn = this.emitObject(ctx, { kind: 'drawing', contents }, normal);
+    this.rev = outerRev;
     // (its notes, written after it, are read from the lines after it: a link address changed in Word in one is Word's)
     if (mine?.table && this.pendingNotes && drawn !== null) this.notesLinks = { id: drawn, table: final, got: [], lines: 0 };
     const np = mergeP(this.docDefaults.p, this.chain('paragraph', this.defaultPara).p);
     this.used.add(this.defaultPara);
     this.out.push({
-      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: np.before, spaceAfter: np.after, ...carry, marks: this.tableMarks(carry.marks), section: carry.section ?? this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) }),
+      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: np.before, spaceAfter: np.after, ...carry, pageBreak: carry.pageBreak || page.pageBreak, colBreak: carry.colBreak || page.colBreak, marks: this.tableMarks(carry.marks), section: carry.section ?? this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) }),
       runs: ctx.pieces[0].runs, mark: this.runStyle(normal), style: 'Normal', contextual: false, table: true, ...this.takeCellNums(),
     });
   }
@@ -4548,6 +4592,9 @@ class DocxReader {
     this.cellNums = [];
     const tblPr = kid(tbl, 'tblPr');
     const rows = this.rowsOf(tbl);
+    // (taken before its cells are read: the break is the table's)
+    const page = { ...this.takePage(), ...(this.startsPage(tbl) ? { pageBreak: true } : {}) };
+    const revs = this.rowRevs(rows);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
     // (Word's tables have at most 63 columns; one saved here, whose file has this program's own part,
     // as wide as its grid, which sets out each of its columns)
@@ -4607,6 +4654,7 @@ class DocxReader {
           const outerShaded = this.cellShaded;
           this.cellShaded = outerShaded || styleShades || (!!fill && fill !== 'ffffff');
           try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; this.cellShaded = outerShaded; }
+          if (revs.table) cell = this.cellInRev(cell, revs.rows[heights.length - 1]);
           if (own && (own !== 'ffffff' || styleShades || outerShaded)) cell.fill = `#${own}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;
@@ -4756,10 +4804,13 @@ class DocxReader {
     const jc = JUSTIFY[this.a(kid(tblPr, 'jc')) ?? 'left'] ?? 'left';
     const normal = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
+    const outerRev = this.rev;
+    this.rev = revs.table ?? outerRev;
     this.emitObject(ctx, { kind: 'table', table }, normal);
+    this.rev = outerRev;
     this.used.add(this.defaultPara);
     this.out.push({
-      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: 0, spaceAfter: 0, marks: this.tableMarks(), section: this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) }),
+      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: 0, spaceAfter: 0, ...page, marks: this.tableMarks(), section: this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) }),
       runs: ctx.pieces[0].runs, mark: this.runStyle(normal), style: 'Normal', contextual: false, table: true, ...this.takeCellNums(),
     });
     this.cellNums = outerNums;
@@ -5799,15 +5850,30 @@ export function isClearPara(p: Element): boolean {
   // (only the paragraph written for it, in the body, before a paragraph: any other is the file's own and stays)
   const next = p.nextElementSibling;
   if (!inBody(p) || next?.localName !== 'p') return false;
-  const at = (e: Element, n: string) => Array.from(e.attributes).find((x) => x.localName === n)?.value ?? null;
+  const br = tinyBreak(p);
+  return !!br && attrOf(br, 'type') === 'textWrapping' && attrOf(br, 'clear') === 'all';
+}
+
+/** The page or column break of the table or list after it, where `p` is the paragraph this program writes for one (docx-write.ts breakPara), in the body. */
+function breakParaOf(p: Element): 'pageBreak' | 'colBreak' | null {
+  const br = inBody(p) ? tinyBreak(p) : null;
+  if (!br || !kid(kid(p, 'pPr'), 'spacing') || !nextBlock(p)) return null;
+  const type = attrOf(br, 'type');
+  return type === 'page' ? 'pageBreak' : type === 'column' ? 'colBreak' : null;
+}
+
+const attrOf = (e: Element, n: string): string | null => Array.from(e.attributes).find((x) => x.localName === n)?.value ?? null;
+
+/** The break of a paragraph that holds nothing else, exactly 1 point high where its spacing is set, or null for any other paragraph. */
+function tinyBreak(p: Element): Element | null {
   const kids = Array.from(p.children);
-  if (kids.length !== 2 || kids[0].localName !== 'pPr' || kids[1].localName !== 'r') return false;
+  if (kids.length !== 2 || kids[0].localName !== 'pPr' || kids[1].localName !== 'r') return null;
   for (const c of Array.from(kids[0].children)) {
-    if (!['keepNext', 'spacing', 'ind', 'jc', 'rPr'].includes(c.localName)) return false;
-    if (c.localName === 'spacing' && (at(c, 'line') !== '20' || at(c, 'lineRule') !== 'exact')) return false;
+    if (!['keepNext', 'spacing', 'ind', 'jc', 'rPr'].includes(c.localName)) return null;
+    if (c.localName === 'spacing' && (attrOf(c, 'line') !== '20' || attrOf(c, 'lineRule') !== 'exact')) return null;
   }
   const rk = Array.from(kids[1].children).filter((k) => k.localName !== 'rPr');
-  return rk.length === 1 && rk[0].localName === 'br' && at(rk[0], 'type') === 'textWrapping' && at(rk[0], 'clear') === 'all';
+  return rk.length === 1 && rk[0].localName === 'br' ? rk[0] : null;
 }
 
 /** Is a framePr's w:dropCap a drop cap (ST_DropCap: none, drop, margin)? */
