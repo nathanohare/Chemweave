@@ -118,10 +118,16 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     // (only one Chemweave reads, as placing the template gives the atom: not an "&0" or "&x" from a settings file edited by hand)
     const es = templateEnhStereo(more);
     if (!es || unmarked(i)) return null;
-    let ux = 0, uy = 0;
-    for (const j of nbrs[i]) { const dx = t.atoms[j][0] - x, dy = t.atoms[j][1] - y, d = Math.hypot(dx, dy) || 1; ux -= dx / d; uy -= dy / d; }
-    const l = Math.hypot(ux, uy);
-    if (l < 1e-6) { ux = 0; uy = -1; } else { ux /= l; uy /= l; }
+    // (the middle of the widest gap between its bonds, so it is never put on a bond, even where the bonds' directions
+    // cancel, three at 120° or four in a cross; on equal gaps, within rounding, the one nearest above the atom)
+    const angs = nbrs[i].map((j) => Math.atan2(t.atoms[j][1] - y, t.atoms[j][0] - x)).sort((a, b) => a - b);
+    let dir = -Math.PI / 2, gap = -Infinity;
+    angs.forEach((a, n) => {
+      const g = n + 1 < angs.length ? angs[n + 1] - a : angs[0] + 2 * Math.PI - a;
+      const c = a + g / 2;
+      if (g - 1e-3 * Math.sin(c) > gap - 1e-3 * Math.sin(dir) + 1e-9) { gap = g; dir = c; }
+    });
+    const ux = Math.cos(dir), uy = Math.sin(dir);
     const text = enhancedText(es), w = arialWidth(text, ES_SIZE);
     // (the text's middle, so far out that its box clears the atom by half a label height)
     // (and clear of the atom's own label, when it has one)
@@ -143,8 +149,27 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   });
   const pad = small ? 2 : 3;
   const h = showCode ? size - CODE_H : size;
-  const k = Math.min((size - 2 * pad) / Math.max(1, x2 - x1), (h - 2 * pad) / Math.max(1, y2 - y1), t.z && !small ? size / 3.4 : small ? 13 : maxBond);
-  const ox = size / 2 - ((x1 + x2) / 2) * k, oy = h / 2 - ((y1 + y2) / 2) * k;
+  const kOf = (b: number[]) => Math.min((size - 2 * pad) / Math.max(1, b[2] - b[0]), (h - 2 * pad) / Math.max(1, b[3] - b[1]), t.z && !small ? size / 3.4 : small ? 13 : maxBond);
+  // (with an H-Dash's two bars, drawn in pixels below or above its atom, inside too: they reach further, in bond
+  // lengths, the smaller the picture is drawn, so the fit is worked out again with them, twice to settle)
+  const lwPer = ACS_1996.lineWidth / ACS_1996.bondLength;
+  const dashed = t.atoms.map(([, , , , , more], i) => placedHDot(more, false) === 'dash' && !layouts[i] && !unmarked(i));
+  const downOf = (i: number) => nbrs[i].some((j) => { const dy = t.atoms[j][1] - t.atoms[i][1]; return dy > 0 && Math.abs(t.atoms[j][0] - t.atoms[i][0]) < 0.02 * dy; });
+  const withDashes = (k: number): number[] => {
+    const b = [x1, y1, x2, y2];
+    const u = Math.max(0.5, lwPer * k) / k, w = Math.max(2, 2.5 * lwPer * k) / k;
+    t.atoms.forEach(([x, y], i) => {
+      if (!dashed[i]) return;
+      const far = downOf(i) ? y - 6.5 * u : y + 6.5 * u;
+      b[0] = Math.min(b[0], x - u / 2 - w / 2); b[2] = Math.max(b[2], x - u / 2 + w / 2);
+      b[1] = Math.min(b[1], far); b[3] = Math.max(b[3], far);
+    });
+    return b;
+  };
+  let bounds = [x1, y1, x2, y2];
+  if (dashed.some(Boolean)) for (let pass = 0; pass < 2; pass++) bounds = withDashes(kOf(bounds));
+  const k = kOf(bounds);
+  const ox = size / 2 - ((bounds[0] + bounds[2]) / 2) * k, oy = h / 2 - ((bounds[1] + bounds[3]) / 2) * k;
   const P = (i: number) => ({ x: t.atoms[i][0] * k + ox, y: t.atoms[i][1] * k + oy });
 
   // Bonds stop short of labels, with the drawing's clearance.
@@ -336,7 +361,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     if (!hd || layouts[i] || unmarked(i)) return;
     const p = P(i);
     if (hd === 'dot') { parts.push(`<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${f(Math.max(1, 2.5 * lw))}" fill="currentColor" stroke="none"/>`); return; }
-    const down = nbrs[i].some((j) => { const q = P(j); return q.y > p.y && Math.abs(q.x - p.x) < 0.02 * (q.y - p.y); });
+    const down = downOf(i);
     const u = Math.max(0.5, lw), w = Math.max(2, 2.5 * lw);
     for (const s of [3.5, 6]) parts.push(`<rect x="${f(p.x - u / 2 - w / 2)}" y="${f(p.y + (down ? -s : s) * u - u / 2)}" width="${f(w)}" height="${f(u)}" fill="currentColor" stroke="none"/>`);
   });

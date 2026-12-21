@@ -7,6 +7,7 @@ import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
 import { labelGraph } from './labels';
+import { ENGINE_SKIPPED } from './client';
 
 /**
  * A ligand's donor atom, an end of a chelate on a metal: N, O, P, S, As or Se, drawn as the
@@ -473,13 +474,16 @@ export async function weighLeftUnits(
     const inside = new Set(g.inner.map((id) => index.get(id)).filter((k): k is number => k !== undefined));
     const joins = ex.joins ?? [];
     if (joins.some(([p, q]) => inside.has(p) !== inside.has(q))) { units.push(null); misses.push('hapto'); continue; }
-    const pieces = cuts.length ? await fragments(ex.molblock, cuts, joins).catch(() => null) : null;
+    // (a request the engine stopped on before is skipped each time it is asked again: an answer, not a miss to try again)
+    const pieces = cuts.length ? await fragments(ex.molblock, cuts, joins).catch((e: unknown) => (e instanceof Error && e.message === ENGINE_SKIPPED ? { error: e.message } : null)) : null;
     // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
     if (stale()) return null;
     const at = index.get(g.inner[0]);
     const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
     units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial, ...(unit.charge ? { charge: unit.charge } : {}) } : null);
-    misses.push(unit ? null : !cuts.length ? 'noCrossing' : !pieces ? 'engine' : 'error' in pieces ? 'engineError' : 'noPiece');
+    // (a group whose crossing bonds were all lost from the molfile, as a bond with a variable attachment is, has bonds
+    // crossing its brackets: its unit can't be cut out at them)
+    misses.push(unit ? null : !g.crossing.length ? 'noCrossing' : !cuts.length ? 'noPiece' : !pieces ? 'engine' : 'error' in pieces ? 'engineError' : 'noPiece');
   }
   return units;
 }

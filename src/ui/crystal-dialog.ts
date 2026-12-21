@@ -6,7 +6,7 @@
 
 import { readCif, type CifBlock } from '../chem/cif';
 import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, siteMain, structureFromCif, type M3 } from '../chem/crystal';
-import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
+import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type XAtom, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 import { infoIcon } from './info-tip';
 
@@ -192,7 +192,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       };
       if (mols.length > 1) for (const m of mols) {
         const notes: string[] = [];
-        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m), notes)}`, !s.view.hiddenMolecules.includes(m), (on) => {
+        row(`Molecule ${m + 1}: ${moleculeFormula(s.atoms.filter((a) => a.mol === m), s.sharedSites, notes)}`, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
         }, notes.join(' ') || undefined);
       }
@@ -568,6 +568,20 @@ function mixedSites<A extends { el: string; xyz?: readonly number[] }>(atoms: re
   return out;
 }
 
+/**
+ * A molecule's formula as the figure's atoms give it, a site the CIF shares between elements (drawn as one atom,
+ * its largest share: crystal.ts oneAtomPerSite) counted with every element's share there, so a 40/30/30 site
+ * still holds one atom.
+ */
+export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpec['sharedSites'], notes?: string[]): string {
+  const sites = new Map((sharedSites ?? []).map((s) => [s.label, s]));
+  return formulaOf(atoms.flatMap((a) => {
+    const s = sites.get(a.label);
+    if (!s || !s.shares.some((x) => x.element === a.el)) return [a];
+    return s.shares.map((x) => ({ ...a, el: x.element, occ: x.occupancy }));
+  }), notes);
+}
+
 export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
@@ -669,14 +683,24 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
     if (k > 0) n.set(drop, k); else n.delete(drop);
   }
   // (and an atom given back while those elements come to fewer atoms than their shares add up to: a site shared
-  // three ways, 40/30/30, rounds each share to none, yet holds one atom; it goes to the element furthest below its
-  // share, then the one the figure draws there (siteMain), then the first listed)
+  // three ways, 40/30/30, rounds each share to none, yet holds one atom. One atom a site, a site with no share of
+  // half an atom first (the one rounding left empty); at that site to the element furthest below its share, then
+  // the one the figure draws there (siteMain), then the first listed; shortfalls within 1e-6 count as equal, as
+  // 0.1 + 0.2 and 0.3 do)
   let given = false;
+  const filled = new Set<number>();
+  const emptySite = (i: number) => sites[i].every((a) => share(a) < 0.5 - 1e-6);
   // bounded: each pass adds one atom, at most `allowed` passes
   for (let pass = 0; pass < allowed && mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) < allowed; pass++) {
     const short = (e: string) => (sums.get(e) ?? 0) - (n.get(e) ?? 0);
-    const add = [...mixed].sort((p, q) => short(q) - short(p) || (mains.get(q) ?? 0) - (mains.get(p) ?? 0) || first(p) - first(q))[0];
-    n.set(add, (n.get(add) ?? 0) + 1);
+    const open = sites.map((_, i) => i).filter((i) => !filled.has(i));
+    const picks = (open.length ? open : sites.map((_, i) => i)).flatMap((i) => [...new Set(sites[i].map((a) => a.el))].map((e) => ({ i, e })));
+    const best = picks.sort((p, q) => Number(emptySite(q.i)) - Number(emptySite(p.i))
+      || (Math.abs(short(q.e) - short(p.e)) > 1e-6 ? short(q.e) - short(p.e) : 0)
+      || (mains.get(q.e) ?? 0) - (mains.get(p.e) ?? 0) || first(p.e) - first(q.e))[0];
+    if (!best) break;
+    filled.add(best.i);
+    n.set(best.e, (n.get(best.e) ?? 0) + 1);
     given = true;
   }
   // (and the formula says so, where an element of a shared site is left out of it)

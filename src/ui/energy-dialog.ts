@@ -280,7 +280,8 @@ export function splitPasteLine(ln: string): string[] {
   // ends a cell, as it does in a line with no comma and space: "TS,12, 15" is three cells)
   if (/,\s/.test(clean)) {
     const parts = clean.split(/,\s+/).map((s) => s.trim());
-    if (parts.length >= 2 && parts.some(isValue)) {
+    // (a cell marked as having no value, "-" or "n/a", is an energy's cell too: "TS, -" is a name and an empty energy)
+    if (parts.length >= 2 && parts.some((p) => isValue(p) || noValueMark(p))) {
       return parts.flatMap((p) => {
         // (a part that is a number as it stands, "1,234.5" with thousands marks, stays whole)
         if (!p.includes(',') || whole(p) || energyNumber(p) !== null) return [p];
@@ -309,7 +310,7 @@ export function splitPasteLine(ln: string): string[] {
   const joined = joinNames(clean.split(',').map((s) => s.trim()));
   const parts = joined.cells;
   // (a name with its commas put back makes a cell of its own, whatever else is in the line)
-  if (parts.length >= 2 && (joined.merged || parts.some((p) => energyNumber(p) !== null))) {
+  if (parts.length >= 2 && (joined.merged || parts.some((p) => energyNumber(p) !== null || noValueMark(p)))) {
     // (a name put back, then a decimal-comma energy with no space before it: "1,2-diol,1,5e-3 a.u.")
     const n = parts.length;
     if (joined.merged && n >= 3 && commaValue(parts[n - 2] + ',' + parts[n - 1])) return [...parts.slice(0, n - 2), parts[n - 2] + ',' + parts[n - 1]];
@@ -2349,6 +2350,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // (the pathway chosen when the files were picked: one clicked while they are read doesn't take them,
       // and one taken away before it while they are read is followed: see importsFor)
       const asked: { j: number | null } = { j: lastPath() };
+      // (a new diagram's one pathway is filled afresh, decided when the files are picked: a pathway taken away
+      // while they are read leaves one, but the table, its x positions and brackets, stays as it is)
+      const oneAtPick = !editing && paths.length === 1;
       importsFor.add(asked);
       const parsed: QmResult[] = [], skipped: string[] = [];
       const inOrder: (QmResult | null)[] = [];
@@ -2378,7 +2382,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         ehs: { ...(r.free !== null ? { G: r.free } : {}), ...(r.enthalpy !== null ? { H: r.enthalpy } : {}), ...(r.scf !== null ? { E: r.scf } : {}) },
         ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })) } : {}),
       });
-      const fresh = !editing && paths.length === 1;
+      const fresh = oneAtPick && paths.length === 1;
       // (as they were, to go back to when the files can't be put beside what is there)
       const before = rows.map((r) => r.map((c) => (c ? { ...c } : c)));
       if (fresh) { rows = got.map((r) => [cellOf(r)]); xs = []; brackets = []; barrierX = undefined; overallX = undefined; lastName = null; lastJ = 0; activeCol = 0; }

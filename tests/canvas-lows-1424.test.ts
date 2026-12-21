@@ -12,7 +12,8 @@ vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 import { Doc, PARTIAL } from '../src/model';
 import { freePlacement, placeTemplate, templateBondEndsLeftOut, templateById, type Template } from '../src/chem/templates';
 import { templateIcon } from '../src/ui/template-icons';
-import { formulaOf } from '../src/ui/crystal-dialog';
+import { crystalFromBlock, formulaOf, moleculeFormula } from '../src/ui/crystal-dialog';
+import { readCif } from '../src/chem/cif';
 import { mirrorRule } from '../src/chem/stereo';
 import { plainMeasure } from '../src/chem/reaction';
 import { holderToSlotText, makeSmart, readSmart, setStepStructure, setStepText, slotToHolder, stepHolderToText, stepToHolder } from '../src/chem/smart-scheme';
@@ -20,7 +21,8 @@ import { plainText } from '../src/richtext';
 import { withLeftUnits } from '../src/ui/analysis-panel';
 import { unitMissText, type RepeatGroup } from '../src/chem/polymer';
 import type { FragmentResult } from '../src/worker/chem-worker';
-import { askEnergy, noValueMark } from '../src/ui/energy-dialog';
+import { ENGINE_SKIPPED } from '../src/chem/client';
+import { askEnergy, noValueMark, splitPasteLine } from '../src/ui/energy-dialog';
 import type { EnergyData } from '../src/design/energy';
 import type { Selection } from '../src/editor/arrange';
 
@@ -104,6 +106,53 @@ describe('a saved template\'s picture', () => {
       bonds: [[1, 0, 1], [1, 2, 1], [1, 3, 1, 'wedge']],
     };
     expect(templateIcon(t)).toContain('>&amp;1</text>');
+  });
+  it('keeps an H-Dash\'s bars inside the picture when its atom is the lowest one, with no bond down from it', () => {
+    // a four-membered ring stood on one corner, the H-Dash carbon at the bottom: its bars go under it
+    const t: Template = {
+      id: 'own-kite', name: 'Kite', group: 'own', attach: 0,
+      atoms: [[0, -3, 'C'], [-0.87, -1.5, 'C'], [0, 0, 'C', 0, '', { hd: 'dash' }], [0.87, -1.5, 'C']],
+      bonds: [[0, 1, 1], [1, 2, 1], [2, 3, 1], [3, 0, 1]],
+    };
+    for (const size of [28, 44]) {
+      const svg = templateIcon(t, size);
+      const rects = [...svg.matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([-\d.]+)" height="([-\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+      expect(rects, String(size)).toHaveLength(2);
+      for (const [x, y, w, hgt] of rects) {
+        expect(y + hgt, String(size)).toBeLessThanOrEqual(size);
+        expect(y, String(size)).toBeGreaterThanOrEqual(0);
+        expect(x, String(size)).toBeGreaterThanOrEqual(0);
+        expect(x + w, String(size)).toBeLessThanOrEqual(size);
+      }
+    }
+  });
+  it('puts an atom\'s enhanced stereo between its bonds where their directions cancel (three at 120°, four in a cross)', () => {
+    // (an OR group, or1: BIOVIA CTfile, enhanced stereochemistry, STEREL1)
+    const s = Math.sqrt(3) / 2;
+    const star = (ends: [number, number][]): Template => ({
+      id: 'own-star', name: 'Star', group: 'own', attach: 1,
+      atoms: [[0, 0, 'C', 0, '', { es: { type: 'or', group: 1 } }], ...ends.map(([x, y]) => [x, y, 'C'] as Template['atoms'][number])],
+      bonds: ends.map((_, k) => [0, k + 1, 1] as Template['bonds'][number]),
+    });
+    // (rounded as a saved template's coordinates are, so the bonds' directions add up to almost, not quite, nothing)
+    const r = (v: number) => Math.round(v * 1e4) / 1e4;
+    for (const ends of [[[0, -1], [-s, 0.5], [s, 0.5]], [[r(s), r(-0.5)], [r(-s), r(-0.5)], [0, 1]], [[1, 0], [0, 1], [-1, 0], [0, -1]]] as [number, number][][]) {
+      const svg = templateIcon(star(ends));
+      const line = [...svg.matchAll(/<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+      const m = /<text x="([-\d.]+)" y="([-\d.]+)"[^>]*>or1<\/text>/.exec(svg)!;
+      expect(m).not.toBeNull();
+      const [tx, ty] = [Number(m[1]), Number(m[2])];
+      // (the label's middle well off every bond: its angle from each bond, seen from the atom, at least 30°)
+      // (the centre atom is the end every bond shares)
+      const shares = (x: number, y: number) => line.every((l) => (l[0] === x && l[1] === y) || (l[2] === x && l[3] === y));
+      const centre: [number, number] = shares(line[0][0], line[0][1]) ? [line[0][0], line[0][1]] : [line[0][2], line[0][3]];
+      const toLabel = Math.atan2(ty - centre[1], tx - centre[0]);
+      for (const [ax, ay, bx, by] of line) {
+        const [ox, oy] = ax === centre[0] && ay === centre[1] ? [bx, by] : [ax, ay];
+        const d = Math.abs(((Math.atan2(oy - centre[1], ox - centre[0]) - toLabel + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+        expect(d, JSON.stringify(ends)).toBeGreaterThan(Math.PI / 6);
+      }
+    }
   });
   it('shows no enhanced stereo Chemweave doesn\'t read (a settings file edited by hand), nor one on an attachment point', () => {
     const row = (es: unknown, stubs?: number[]): Template => ({
@@ -190,6 +239,41 @@ describe('a crystal molecule\'s formula with a site shared three ways', () => {
     const f = formulaOf([...ring, ...hs, ...xs.flatMap((xyz) => [{ el: 'Cl', occ: 0.5, xyz }, { el: 'Br', occ: 0.5, xyz }])], notes);
     expect(f).toBe('C6H3BrCl2');
     expect(notes.join(' ')).toMatch(/Sites shared by Cl and Br count as one atom each in the formula: the atoms go to the elements by their shares added up over those sites/);
+  });
+  it('keeps the atom of a 40/30/30 site read from a CIF, where the figure draws only its largest share', () => {
+    // the same phenyl ring with a site 40% Cl, 30% Br, 30% I, as a CIF lists it (each element its own atom at one
+    // place, CIF core dictionary _atom_site_occupancy), in a 20 Å cubic cell: chlorobenzene C6H5Cl (PubChem CID 7964)
+    const cell = 20, f = (v: number) => (0.5 + v / cell).toFixed(5);
+    const at = (label: string, el: string, xyz: number[], occ = 1) => `${label} ${el} ${xyz.map(f).join(' ')} ${occ}`;
+    const ring = Array.from({ length: 6 }, (_, k) => [1.39 * Math.cos(k * Math.PI / 3), 1.39 * Math.sin(k * Math.PI / 3), 0]);
+    const rows = [...ring.map((xyz, k) => at(`C${k + 1}`, 'C', xyz)), ...ring.slice(1).map((xyz, k) => at(`H${k + 2}`, 'H', xyz.map((v) => v * 1.78))),
+      at('Cl1', 'Cl', [3.2, 0, 0], 0.4), at('Br1', 'Br', [3.2, 0, 0], 0.3), at('I1', 'I', [3.2, 0, 0], 0.3)];
+    const [block] = readCif(`data_x\n_cell_length_a ${cell}\n_cell_length_b ${cell}\n_cell_length_c ${cell}\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n${rows.join('\n')}\n`);
+    const c = crystalFromBlock(block);
+    expect(c.atoms.filter((a) => ['Cl', 'Br', 'I'].includes(a.el)).map((a) => a.el)).toEqual(['Cl']);
+    const notes: string[] = [];
+    expect(moleculeFormula(c.atoms, c.sharedSites, notes)).toBe('C6H5Cl');
+    expect(notes.join(' ')).toMatch(/A site shared by Cl, Br and I counts as one atom/);
+  });
+  it('gives two shared sites that each round to none one atom each, at each site to its own element', () => {
+    // a benzene ring with two sites: one 45% Cl, 45% Br, 10% F, the other 40% O, 30% S, 30% Se (CIF
+    // _atom_site_occupancy): one atom on each site, so one halogen and one chalcogen, never two halogens
+    const ring = Array.from({ length: 6 }, (_, k) => ({ el: 'C', xyz: [1.39 * Math.cos(k * Math.PI / 3), 1.39 * Math.sin(k * Math.PI / 3), 0] }));
+    const hs = [1, 2, 4, 5].map((k) => ({ el: 'H', xyz: ring[k].xyz.map((v) => v * 1.78) }));
+    const [x, y] = [0, 3].map((k) => ring[k].xyz.map((v) => v * 2.3));
+    const f = formulaOf([...ring, ...hs, { el: 'Cl', occ: 0.45, xyz: x }, { el: 'Br', occ: 0.45, xyz: x }, { el: 'F', occ: 0.1, xyz: x },
+      { el: 'O', occ: 0.4, xyz: y }, { el: 'S', occ: 0.3, xyz: y }, { el: 'Se', occ: 0.3, xyz: y }]);
+    expect(f).toBe('C6H4ClO');
+  });
+  it('treats shortfalls that differ only by rounding as equal, so a tie goes to the element drawn there', () => {
+    // two sites that each round to none: one 30% F, 30% Br, 30% I, 10% Cl, the other 20% Cl, 30% O, 30% S, 20% Se (CIF
+    // _atom_site_occupancy). Cl's shares add up to 0.1 + 0.2 = 0.30000000000000004 in floating point, no more than
+    // F's 0.3: on the even split each site's atom is the element drawn there, the first listed, F and O
+    const ring = Array.from({ length: 6 }, (_, k) => ({ el: 'C', xyz: [1.39 * Math.cos(k * Math.PI / 3), 1.39 * Math.sin(k * Math.PI / 3), 0] }));
+    const hs = [1, 2, 4, 5].map((k) => ({ el: 'H', xyz: ring[k].xyz.map((v) => v * 1.78) }));
+    const [x, y] = [0, 3].map((k) => ring[k].xyz.map((v) => v * 2.3));
+    expect(formulaOf([...ring, ...hs, { el: 'F', occ: 0.3, xyz: x }, { el: 'Br', occ: 0.3, xyz: x }, { el: 'I', occ: 0.3, xyz: x }, { el: 'Cl', occ: 0.1, xyz: x },
+      { el: 'Cl', occ: 0.2, xyz: y }, { el: 'O', occ: 0.3, xyz: y }, { el: 'S', occ: 0.3, xyz: y }, { el: 'Se', occ: 0.2, xyz: y }])).toBe('C6H4FO');
   });
 });
 
@@ -299,6 +383,65 @@ describe('Smart Scheme steps naming one box or structure', () => {
     expect(step(outer).above).toEqual([thf]);
     expect(plainText(doc.captions.get(Number(thf.slice(1)))!.runs)).toBe('THF');
   });
+
+  /** Whether the scheme takes the structure or text `ref` as one of its own (in its frame, or named by one of its steps). */
+  const inScheme = (t: ReturnType<typeof abc>, ref: string) => {
+    const f = t.doc.shapes.get(t.id)!.frame!;
+    const n = Number(ref.slice(1));
+    const mine = ref[0] === 'a' ? f.atoms.some((a) => t.doc.atoms.has(a) && t.doc.fragmentOf(a).has(n)) : f.captions.includes(n);
+    return mine || f.arrows.some((r) => { const st = t.doc.arrows.get(r)?.step; return !!st && [...st.reactants, ...st.products, ...st.above, ...st.below].includes(ref); });
+  };
+
+  it('a step\'s structure that only a step outside the scheme names too, made text again, leaves the scheme: no step is drawn to it', () => {
+    const t = abc();
+    let atom = 0;
+    t.doc.edit('fill', () => { atom = t.doc.addAtom(60, -40, 8).id; expect(setStepStructure(t.doc, t.m, t.id, 0, 'above', [atom])).toBe(true); });
+    const out = t.outside(['a' + atom]);
+    const arrows = t.doc.shapes.get(t.id)!.frame!.arrows.length;
+    t.doc.edit('back', () => { expect(stepHolderToText(t.doc, t.m, t.id, 0, 'above')).toBe(true); });
+    expect(t.doc.atoms.has(atom)).toBe(true);
+    expect(t.step(out).above).toEqual(['a' + atom]);
+    expect(inScheme(t, 'a' + atom)).toBe(false);
+    expect(t.doc.shapes.get(t.id)!.frame!.arrows.length).toBe(arrows);
+  });
+
+  it('a step\'s conditions text that only a step outside the scheme names too leaves the scheme when this step is given a structure or a box', () => {
+    for (const how of ['structure', 'box', 'emptied'] as const) {
+      const t = abc();
+      t.doc.edit('text', () => { expect(setStepText(t.doc, t.m, t.id, 0, 'above', 'THF')).toBe(true); });
+      const thf = t.step(t.r1).above[0];
+      const out = t.outside([thf]);
+      t.doc.edit('change', () => {
+        if (how === 'structure') expect(setStepStructure(t.doc, t.m, t.id, 0, 'above', [t.doc.addAtom(60, -40, 8).id])).toBe(true);
+        else if (how === 'box') expect(stepToHolder(t.doc, t.m, t.id, 0, 'above')).toBeGreaterThan(0);
+        else expect(setStepText(t.doc, t.m, t.id, 0, 'above', '')).toBe(true);
+      });
+      expect(t.step(out).above, how).toEqual([thf]);
+      expect(t.doc.captions.has(Number(thf.slice(1))), how).toBe(true);
+      expect(inScheme(t, thf), how).toBe(false);
+    }
+  });
+
+  it('a step naming its structure by an atom that isn\'t its first leaves no reference behind when the structure changes', () => {
+    for (const how of ['text', 'structure'] as const) {
+      const t = abc();
+      let a1 = 0, a2 = 0, next = 0;
+      t.doc.edit('fill', () => {
+        a1 = t.doc.addAtom(60, -40, 6).id; a2 = t.doc.addAtom(75, -40, 8).id; t.doc.addBond(a1, a2, 1);
+        expect(setStepStructure(t.doc, t.m, t.id, 0, 'above', [a1, a2])).toBe(true);
+      });
+      // (named by its second atom, as a step can be after atoms are joined; the second step names it by its first)
+      t.doc.edit('rename', () => {
+        t.doc.updateArrow(t.r1, { step: { ...t.step(t.r1), above: ['a' + a2] } });
+        t.doc.updateArrow(t.r2, { step: { ...t.step(t.r2), above: ['a' + a1] } });
+      });
+      t.doc.edit('change', () => {
+        if (how === 'text') expect(stepHolderToText(t.doc, t.m, t.id, 0, 'above')).toBe(true);
+        else { next = t.doc.addAtom(60, -40, 7).id; expect(setStepStructure(t.doc, t.m, t.id, 0, 'above', [next])).toBe(true); }
+      });
+      expect(t.step(t.r1).above, how).toEqual(how === 'text' ? [] : ['a' + next]);
+    }
+  });
 });
 
 // ------------------------------------------------------------------ the Analysis panel's repeat groups
@@ -336,6 +479,19 @@ describe('the Analysis panel with a repeat group whose unit isn\'t weighed', () 
     const { doc, g, ex } = propane();
     const w = await withLeftUnits(doc, [g], { ...ex, joins: [[1, 2]] }, r, async () => []);
     expect(w!.r.error).toMatch(/hapto bond/);
+  });
+  it('says the engine couldn\'t cut the unit out, without asking to try again, when it skips a structure it stopped on before', async () => {
+    const { doc, g, ex } = propane();
+    const w = await withLeftUnits(doc, [g], ex, r, async () => { throw new Error(ENGINE_SKIPPED); });
+    expect(w!.r.error).toBe(unitMissText('engineError', true));
+    expect(w!.r.error).not.toMatch(/Try again/);
+  });
+  it('says the unit can\'t be cut out at its brackets, not that no bond crosses them, when its crossing bond isn\'t in the molfile', async () => {
+    // (a crossing bond with a variable attachment, written to the molfile with no atom of its own at that end)
+    const { doc, g, ex } = propane();
+    const w = await withLeftUnits(doc, [g], { ...ex, map: [-1, ex.map[1], -1] }, r, async () => []);
+    expect(w!.r.error).toBe(unitMissText('noPiece', true));
+    expect(w!.r.error).not.toMatch(/no bond crossing/);
   });
   it('says no bond crosses the brackets when none does', async () => {
     const { doc, g, ex } = propane();
@@ -386,6 +542,28 @@ describe('Energy Diagram window', { timeout: 30000 }, () => {
     submit(d);
     const out = (await got)!;
     expect(out.paths.map((p) => [p.points[1].label, p.points[1].g])).toEqual([['TS', 12.5], ['TS', null], ['TS', 3.1]]);
+  });
+
+  it('takes a pasted species named Na or Nd with its energy as a name and an energy, not a cell with no value', async () => {
+    // (sodium Na and neodymium Nd are element symbols, IUPAC; "na" and "nd" alone are names, "n/a" and "n.d." the marks)
+    for (const t of ['Na', 'NA', 'na', 'Nd', 'ND', 'nd']) expect(noValueMark(t), t).toBe(false);
+    for (const t of ['n/a', 'N/A', 'n.a.', 'n.d.', 'N.D.', 'n/d']) expect(noValueMark(t), t).toBe(true);
+    const got = askEnergy(diagram('kcal/mol'), { w: 300, h: 180 });
+    await tick();
+    const d = openDialog();
+    const ev = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'clipboardData', { value: { getData: () => 'Na\t-5\n' } });
+    cells(d, 0)[1].dispatchEvent(ev);
+    submit(d);
+    const out = (await got)!;
+    expect([out.paths[0].points[1].label, out.paths[0].points[1].g]).toEqual(['Na', -5]);
+  });
+
+  it('splits a comma-separated pasted row with a cell marked as having no value', () => {
+    expect(splitPasteLine('TS, -')).toEqual(['TS', '-']);
+    expect(splitPasteLine('-, -')).toEqual(['-', '-']);
+    expect(splitPasteLine('TS,n/a')).toEqual(['TS', 'n/a']);
+    expect(splitPasteLine('12.5, -, 3.1')).toEqual(['12.5', '-', '3.1']);
   });
 
   it('two energies typed with a unit that come out the same in another unit each keep their own when the unit changes back', async () => {
@@ -530,6 +708,29 @@ describe('Energy Diagram window', { timeout: 30000 }, () => {
       expect(out.paths.map((p) => p.name)).toEqual(['B', 'C']);
       expect(out.paths[0].points.map((p) => p.eh)).toEqual([-76.5, -76.49]);
       expect(out.paths[1].points.map((p) => [p.label, p.g])).toEqual([['s', 0], ['t', 3]]);
+    });
+
+    it('go beside what is there in a new diagram, its x positions kept, when the other pathway is taken away', async () => {
+      const { release, file, gLog } = slowFiles();
+      const got = askEnergy(null, { w: 300, h: 180 });
+      await tick();
+      const d = openDialog();
+      d.querySelector<HTMLButtonElement>('.energy-path-add')!.click();
+      const x0 = d.querySelector<HTMLInputElement>('.energy-table tbody input[data-x]')!;
+      type(x0, '2');
+      d.querySelector<HTMLElement>('[data-l="1"]')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      const input = d.querySelector<HTMLInputElement>('input[name=qm]')!;
+      Object.defineProperty(input, 'files', { configurable: true, value: [file('1_sm.log', gLog(-76.50)), file('2_p.log', gLog(-76.49))] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await tick();
+      remove(d, 0);
+      release();
+      for (let i = 0; i < 5; i++) await tick();
+      submit(d);
+      const out = (await got)!;
+      expect(out.paths).toHaveLength(1);
+      expect(out.paths[0].points.slice(0, 2).map((p) => p.eh)).toEqual([-76.5, -76.49]);
+      expect(out.xs?.[0]).toBe(2);
     });
 
     it('go nowhere, with a note, when that pathway is taken away', async () => {

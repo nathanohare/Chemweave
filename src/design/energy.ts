@@ -209,11 +209,13 @@ export function columnXs(n: number, w: number, xs?: (number | null)[]): number[]
 }
 
 /**
- * A table's mark for a cell with no value: a dash alone ("-", "–", "—", or the minus sign "−"), "n/a", "na",
- * "n.d." or "nd", any case. The Energy Diagram window and the command line leave such a cell out as an empty one.
+ * A table's mark for a cell with no value: a dash alone ("-", "–", "—", or the minus sign "−"), "n/a", "n.a.",
+ * "n.d." or "n/d", any case. The Energy Diagram window and the command line leave such a cell out as an empty one.
+ * (Not "na" or "nd" written as one word: those are names too, sodium Na or neodymium Nd, so "Na<tab>-5" pasted is
+ * the species Na and its energy.)
  */
 export function noValueMark(s: string): boolean {
-  return /^(?:[-–—−]+|n\.?\s?\/?\s?a\.?|n\.?\s?d\.?)$/i.test(s.trim());
+  return /^(?:[-–—−]+|n\s?\/\s?[ad]|n\.\s?[ad]\.?)$/i.test(s.trim());
 }
 
 /** The colours pathways take in turn. */
