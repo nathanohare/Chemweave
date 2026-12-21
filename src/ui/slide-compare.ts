@@ -6,8 +6,9 @@
 import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
-import { compareDecks, matchSlides, stable, type SlideChange, type SlideView } from '../deck/compare';
+import { compareDecks, matchSlides, slideTitle, stable, type SlideChange, type SlideView } from '../deck/compare';
 import { isFileVersion } from '../deck/other-version';
+import { keptNotesLook } from '../deck/notes-kept';
 import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
 
 export interface SlideCompareHost {
@@ -32,8 +33,10 @@ export function viewsOf(d: Deck): SlideView[] {
   };
   // (a reference by what it is, not by the id each deck gives it: the same paper cited in both versions is no change;
   // a References slide set to list them all shows the deck's whole list, which Accept brings over with it)
-  const refOf = (id: string): unknown => { const r = d.references.find((x) => x.id === id); if (!r) return id; const { id: _id, ...rest } = r; return rest; };
-  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.map(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, ownItems: s.ownItems } }));
+  // (an id with no reference in the deck's list shows nothing on the slide, so it is left out)
+  const refs = new Map(d.references.map((r) => { const { id, ...rest } = r; return [id, rest] as const; }));
+  const refsOf = (ids?: string[]): unknown[] | undefined => ids?.flatMap((id) => refs.get(id) ?? []);
+  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: refsOf(s.refList?.which === 'all' ? [...refs.keys()] : s.refs), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, notesMore: keptNotesLook(s.notes, s.notesKept, s.notesLook), ownItems: s.ownItems } }));
 }
 
 type State = 'open' | 'accepted' | 'rejected';
@@ -232,21 +235,26 @@ export class SlideComparePane {
   private accept(it: Item, ids?: Map<number, number>): boolean {
     const mine = this.mine!, theirs = this.theirs!;
     const c = it.change;
-    // (a version read from a file numbers its slides by their places there: a link to one of its slides goes to
-    // the slide here matched with it, where that is now. Another open version numbers them as this deck does,
-    // so its links already name the right slides here and stay as they are)
-    const file = isFileVersion(theirs);
+    // (a link to one of its slides goes to the slide here matched with it, where that is now: a version read from a
+    // file numbers its slides by their places there, and another open one may number them otherwise than this deck does)
     const links = new Map<number, number>();
-    if (file) {
-      for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
-      // (and to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
-      for (const o of this.items) {
-        if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
-        const t = theirs.slides[o.change.theirs];
-        if (t) links.set(t.id, o.made.id);
-      }
+    for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
+    // (and to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
+    for (const o of this.items) {
+      if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
+      const t = theirs.slides[o.change.theirs];
+      if (t) links.set(t.id, o.made.id);
     }
-    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), ...(file ? { links, theirs: theirs.slides.map((x) => x.id) } : {}) });
+    // (its slides with no counterpart here: a link to one is let go, not left naming another slide by its number; in
+    // another open version, one moved past others, so matched with none, still has its number here and its title)
+    const file = isFileVersion(theirs), matched = new Set(this.pairs.values());
+    const title = (d: Deck, s: Slide) => slideTitle(d.docOf(d.slides.indexOf(s)).contents());
+    const strange = theirs.slides.filter((t) => {
+      if (file) return true;
+      const same = mine.slides.find((s) => s.id === t.id);
+      return !links.has(t.id) && !(same && this.original.includes(same) && !matched.has(same) && title(mine, same) === title(theirs, t));
+    }).map((t) => t.id);
+    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, links, theirs: strange, ...(ids?.size ? { ids } : {}) });
     if (c.kind === 'inserted') {
       const after = this.after(it);
       mine.pasteSlides(from(c.theirs), false, after);

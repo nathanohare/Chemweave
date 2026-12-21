@@ -9,7 +9,7 @@
 // card) go in an extension of ours too: PowerPoint shows the words, and they open here with them.
 
 import { dmlFraction } from './dml-color';
-import { cleanNoteRuns, initials, noteRuns, type CommentNote, type NoteRun, type PinnedComment } from '../document/comments';
+import { cleanNoteRuns, COMMENT_UNITS, commentPlace, initials, noteRuns, type CommentNote, type NoteRun, type PinnedComment } from '../document/comments';
 import { kid, kids, xml, emuOf, runTextOf } from './ooxml';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -34,9 +34,6 @@ export const COMMENT_REL = {
   modernAuthors: 'http://schemas.microsoft.com/office/2018/10/relationships/authors',
   modernComments: 'http://schemas.microsoft.com/office/2018/10/relationships/comments',
 };
-
-/** Comment positions are in PowerPoint's old "master units", eight to a point. */
-const UNITS = 8;
 
 /** A position's coordinate in points: a plain number is in `per` to the point; a universal measure ("2in", ST_UniversalMeasure) is as written. */
 function pointsOf(v: string | null | undefined, per: number): number {
@@ -78,7 +75,7 @@ export function writeSlideComments(slides: (PinnedComment[] | undefined)[]): { a
     if (!list?.length) return null;
     const cms: string[] = [];
     for (const c of list) {
-      const pos = `<p:pos x="${Math.round(c.x * UNITS)}" y="${Math.round(c.y * UNITS)}"/>`;
+      const pos = `<p:pos x="${commentPlace(c.x) * COMMENT_UNITS}" y="${commentPlace(c.y) * COMMENT_UNITS}"/>`;
       const note = (n: CommentNote, ext: string) => {
         const a = author(n);
         const idx = ++a.last;
@@ -157,7 +154,7 @@ export function readLegacyComments(doc: Document | null, authors: Map<string, st
     // (a reply to a reply goes under the same comment: replies are found by their own key too)
     if (up) { (up.replies ??= []).push(note); byKey.set(`${aid} ${cm.getAttribute('idx')}`, up); continue; }
     const pos = kid(cm, 'pos');
-    const c: PinnedComment = { id: id++, x: pointsOf(pos?.getAttribute('x'), UNITS), y: pointsOf(pos?.getAttribute('y'), UNITS), ...note };
+    const c: PinnedComment = { id: id++, x: pointsOf(pos?.getAttribute('x'), COMMENT_UNITS), y: pointsOf(pos?.getAttribute('y'), COMMENT_UNITS), ...note };
     if (ext.some((e) => e.getAttribute('uri') === DONE_EXT)) c.done = true;
     byKey.set(`${aid} ${cm.getAttribute('idx')}`, c);
     out.push(c);

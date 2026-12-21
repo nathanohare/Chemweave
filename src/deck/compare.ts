@@ -9,9 +9,10 @@ import type { Contents, Caption, Atom, Bond, Shape, Arrow } from '../model';
 import type { Anim, AnimTarget, Transition } from './animation';
 import type { Background } from './background';
 import type { SlideHF } from './deck';
-import type { CanvasData } from './canvas';
+import { canvasTag, readCanvasTag, type CanvasData } from './canvas';
 import { notesCharLooks, type NotesLook } from './notes-look';
-import type { PinnedComment } from '../document/comments';
+import { commentPlace, noteRuns, type CommentNote, type PinnedComment } from '../document/comments';
+import { outsideValence } from '../model';
 
 /**
  * Metals whose four-coordinate complexes are square planar, as d8 ions: Ni(II), Pd(II), Pt(II),
@@ -29,7 +30,7 @@ export interface SlideView {
    * What else Accept brings over with the slide (not given: not compared): its comments, the
    * references it cites and how they look, its canvas keyframes and its speaker notes' formatting.
    */
-  extra?: { comments?: PinnedComment[]; /** Each reference the slide shows, as it is (not its id in its deck). */ refs?: unknown[]; refLook?: unknown; refList?: unknown; canvas?: CanvasData; notesLook?: NotesLook; ownItems?: boolean };
+  extra?: { comments?: PinnedComment[]; /** Each reference the slide shows, as it is (not its id in its deck). */ refs?: unknown[]; refLook?: unknown; refList?: unknown; canvas?: CanvasData; notesLook?: NotesLook; /** The formatting of its notes that only PowerPoint's own copy of them holds (keptNotesLook), '' for none. */ notesMore?: string; ownItems?: boolean };
 }
 
 export type SlideChange =
@@ -176,9 +177,13 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       // way). Each hand is folded into its atom and the atoms told apart again, so the centres' hands relative to each other count (a
       // diastereomer), and a centre whose neighbours were alike until then (round a ring) can get its own.
       // a wedged centre's neighbours, each as a direction (a wedge's far end out of the page, a hash's into it)
-      // (only on an atom with three bonds, as the rest of the program reads it: a mark left on an atom that has since had a
-      // fourth bond is no hydrogen, and would make a fifth neighbour)
-      const hOf = (x: Atom): number => ((around.get(x.id) ?? []).length === 3 ? H_UP[x.hDot ?? ''] ?? 0 : 0);
+      // (only on an atom with three single bonds, as the rest of the program reads it: a mark left on an atom that has since had a
+      // fourth bond is no hydrogen, and would make a fifth neighbour; one of whose three is a hydrogen, ionic, dative or partial bond has
+      // two bonds of its own and two hydrogens, no hand)
+      const hOf = (x: Atom): number => {
+        const ring = around.get(x.id) ?? [];
+        return ring.length === 3 && ring.every((b) => b.order === 1 && !outsideValence(b)) ? H_UP[x.hDot ?? ''] ?? 0 : 0;
+      };
       const vectors = (x: Atom) => {
         const ring = around.get(x.id) ?? [];
         const up = (b: Bond) => (b.a1 === x.id ? UP[b.display] ?? 0 : 0);
@@ -350,6 +355,15 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
         // (seen from each end the axis runs the other way, so the same side is the opposite sign)
         return p && q ? (p === -q ? 'c' : 't') : '';
       };
+      // the dots and dashes no hand was worked out from (on an atom with two bonds, or one whose neighbours couldn't be told apart: a ring
+      // too large to single one out in): as drawn, or all turned over (the same drawing seen from behind), whichever comes first
+      // (not one on an atom with four bonds or more: a mark left behind, no hydrogen)
+      const loose = frag.flatMap((x) => {
+        const up = H_UP[x.hDot ?? ''];
+        if (!up || (around.get(x.id) ?? []).length > 3 || (hOf(x) && (signs.has(x.id) || flat.has(x.id) || related.has(x.id)))) return [];
+        return [{ s: sig.get(x.id)!, up }];
+      });
+      const marked = !loose.length ? '' : [1, -1].map((way) => loose.map((l) => `${l.s}${l.up * way > 0 ? '+' : '-'}`).sort().join(',')).sort()[0];
       const atoms = frag.map((x) => sig.get(x.id)).sort().join(',');
       const joins = bonds.map((b) => {
         const p = sig.get(b.a1)!, q = sig.get(b.a2)!;
@@ -357,7 +371,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
         if (plain(b)) return [p, q].sort().join(`${b.order}solid`);
         return DIRECTED.has(b.display) ? `${p}${b.order}${look(b)}>${q}` : `${[p, q].sort().join(`${b.order}${b.display}${geometry(b)}`)}`;
       }).sort().join(',');
-      return { key: `${atoms}|${joins}${turns ? `|${turns}` : ''}`, left };
+      return { key: `${atoms}|${joins}${turns ? `|${turns}` : ''}${marked ? `|H${marked}` : ''}`, left };
     };
     // a wedged centre whose neighbours are alike as far as the drawing tells (round a ring, decalin's and cyclobutane's centres) gets a hand
     // once one of them is singled out: each of that kind is singled out in turn, and the least key taken, the same whichever was drawn where;
@@ -512,9 +526,14 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   }
   if (a.extra && b.extra) {
     const x = a.extra, y = b.extra;
-    // (each comment by what it says and who said it, and where it is pinned: not by the number each deck gives it,
-    // nor by the order the two decks keep them in)
-    const notes = (l?: PinnedComment[]) => stable((l ?? []).map(({ id: _id, ...c }) => stable(c)).sort());
+    // (each comment by what it says and who said it, and where it is pinned, to the eighth of a point a file keeps: not by the
+    // number each deck gives it or its replies, nor by the order the two decks keep them in)
+    const note = (n: CommentNote) => {
+      const { id: _id, pptAuthor: _p, runs: _r, author, date, ...rest } = n as CommentNote & { id?: number };
+      const t = new Date(date).getTime();
+      return { ...rest, author: author || 'Author', date: Number.isFinite(t) ? t : 0, runs: noteRuns(n) };
+    };
+    const notes = (l?: PinnedComment[]) => stable((l ?? []).map(({ x: cx, y: cy, replies, done, ...c }) => stable({ ...note(c), done: !!done, x: commentPlace(cx), y: commentPlace(cy), replies: (replies ?? []).map(note) })).sort());
     if (notes(x.comments) !== notes(y.comments)) out.push('Comments changed');
     // (each reference by its details, not its link to the item in Zotero's or another manager's library, and a References
     // slide by what it lists, not the bibliography Zotero last wrote for it: those follow what is compared, see below)
@@ -524,7 +543,8 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     // (a look with nothing in it is none, as a copy of the slide has it)
     else if (stable(ownLook(x.refLook)) !== stable(ownLook(y.refLook))) out.push('Reference formatting changed');
     // (a canvas with no keyframes left is none, as a copy of the slide has it)
-    const canvas = (c?: CanvasData) => (c?.keys.length ? c : null);
+    // (and one as a file keeps it: its keyframes' places and zoom are rounded there)
+    const canvas = (c?: CanvasData) => (c?.keys.length ? readCanvasTag(canvasTag(c)) ?? c : null);
     // (its keyframes, or else its background and how it is shown)
     const cx = canvas(x.canvas), cy = canvas(y.canvas);
     if (stable(cx?.keys ?? null) !== stable(cy?.keys ?? null)) out.push('Canvas keyframes changed');
@@ -535,11 +555,11 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
       const t = v.notes.trim(), from = v.notes.length - v.notes.trimStart().length;
       return stable(notesCharLooks(v.notes, v.extra?.notesLook).slice(from, from + t.length));
     };
-    if (a.notes.trim() === b.notes.trim() && look(a) !== look(b)) out.push('Speaker notes formatting changed');
+    // (and what only PowerPoint's own copy of the notes has: their color, size, font, links and alignment)
+    if (a.notes.trim() === b.notes.trim() && (look(a) !== look(b) || (x.notesMore ?? '') !== (y.notesMore ?? ''))) out.push('Speaker notes formatting changed');
     if (!!x.ownItems !== !!y.ownItems) out.push(y.ownItems ? 'Layout items unlocked' : 'Layout items locked');
     // (not compared, as they follow what is: `zotero`, what Zotero last wrote for the references compared above (and so
-    // the list's `zotero` and each reference's `live` link above), and `notesKept`, PowerPoint's own copy of the notes
-    // compared above, saved back while they are unchanged)
+    // the list's `zotero` and each reference's `live` link above))
   }
   return out;
 }

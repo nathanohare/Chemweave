@@ -982,9 +982,9 @@ export interface SlideSource {
   ids?: Map<number, number>;
   /**
    * Compare: where links to the other version's slides go here (the slides of this deck matched
-   * with them), and every number the other version gives its slides. Its numbers are this deck's
-   * only by chance when it was read from a file (they are its places there), so a link to one of
-   * its slides that `links` doesn't place is let go rather than left naming another slide here.
+   * with them), and the numbers of its slides that are none of this deck's. Its numbers are this
+   * deck's only by chance when it was read from a file (they are its places there), so a link to one
+   * of those that `links` doesn't place is let go rather than left naming another slide here.
    */
   links?: Map<number, number>;
   theirs?: readonly number[];
@@ -2583,7 +2583,7 @@ export class Deck {
     const beforeMaster = this.master;
     const beforeIndex = this.index;
     // the references the slide shows come with it (as when it is pasted), and its lines point at this deck's
-    const refs = this.adoptRefs(from, [made]);
+    const refs = this.adoptRefs(from, [made], old);
     const beforeRefs = this.settings.refs;
     const useRefs = (r: DeckRefs | undefined) => { if (refs) { if (r) this.settings.refs = r; else delete this.settings.refs; } };
     const useMaster = (m: Master) => { if (this.master !== m) { this.master = m; this.restyleAll(); } };
@@ -3354,13 +3354,16 @@ export class Deck {
    * The references pasted slides bring (from another deck): those this deck has (the same DOI, or
    * title and year) are used, the rest are added; the slides' lines point at this deck's
    * references (from another version of this file, those it changed take its details). Returns the
-   * deck's references to use, or undefined when nothing changes.
+   * deck's references to use, or undefined when nothing changes. `old`: the slide they go in place
+   * of (Compare's Accept): when both list every reference, those the other version took out of its
+   * list go from this one too, but for any another slide here still shows.
    */
-  private adoptRefs(from: SlideSource, slides: Slide[]): DeckRefs | undefined {
-    if (!from.refs?.length) return undefined;
+  private adoptRefs(from: SlideSource, slides: Slide[], old?: Slide): DeckRefs | undefined {
+    const whole = !!from.version && old?.refList?.which === 'all' && slides[0]?.refList?.which === 'all';
+    if (!from.refs?.length && !whole) return undefined;
     const mine = this.settings.refs?.list ?? [];
     // (another version of this file: a reference it has corrected comes in corrected, as Compare lists it)
-    const { list, added, ids, updated } = mergeReferences(mine, from.refs, !!from.version);
+    const { list, added, ids, updated } = mergeReferences(mine, from.refs ?? [], !!from.version);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
     // and the citations in their text name the same references (a renamed or matched id)
     const moved = (id: string) => ids.get(id) ?? id;
@@ -3368,6 +3371,12 @@ export class Deck {
       const d = s.doc;
       const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
       if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
+    }
+    if (whole) {
+      const theirs = new Set(ids.values());
+      const shown = new Set(this.slides.flatMap((s, i) => (s === old ? [] : [...(s.refs ?? []), ...this.citedOn(i)])));
+      const now = list.filter((r) => theirs.has(r.id) || shown.has(r.id));
+      if (now.length < list.length) return { ...(this.settings.refs ?? {}), list: now };
     }
     return added.length || updated.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }

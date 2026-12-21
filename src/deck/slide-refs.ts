@@ -397,6 +397,7 @@ export function mergeReferences(into: Reference[], from: Reference[], update = f
   const added: Reference[] = [];
   const updated: Reference[] = [];
   const ids = new Map<string, string>();
+  const matched = new Set<string>();
   const taken = new Set(list.map((r) => r.id));
   const details = (x: Reference) => { const { id: _id, live: _live, ...rest } = x; return JSON.stringify(rest, Object.keys(rest).sort()); };
   for (const raw of from) {
@@ -409,11 +410,15 @@ export function mergeReferences(into: Reference[], from: Reference[], update = f
     const same = findDuplicate(list, r) ?? (sameId && kin(sameId) ? sameId : null);
     if (same) {
       ids.set(raw.id, same.id);
-      if (update && details(cleanRef(structuredClone(same))) !== details(r)) {
+      // (two copied ones that are the same reference: the one under its own id corrects it, else the first)
+      const second = matched.has(same.id) && raw.id !== same.id;
+      matched.add(same.id);
+      if (update && !second && details(cleanRef(structuredClone(same))) !== details(r)) {
         const { live: _live, ...mine } = r;
         const now: Reference = { ...mine, id: same.id, ...(same.live ? { live: same.live } : {}) };
         list[list.indexOf(same)] = now;
-        updated.push(now);
+        const was = updated.findIndex((x) => x.id === now.id);
+        if (was >= 0) updated[was] = now; else updated.push(now);
       }
       continue;
     }
