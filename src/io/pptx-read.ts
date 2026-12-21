@@ -39,6 +39,7 @@ import { fitPasted, typicalBondLength } from './fit-drawing';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
 import { dataUrl, imageSize, pictureMime, pictureDataUrl } from '../render/images';
+import { placedSrc } from '../render/upright';
 import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
@@ -2484,6 +2485,8 @@ class Reader {
     if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box, this.slideMeasure(doc)); this.noteMirror(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
+    const placed = placedSrc(img.src, turn(box).rot);
+    if (placed) { img.src = placed; img.px = Math.abs((turn(box).rot ?? 0) % 180) > 45 ? { w: img.px.h, h: img.px.w } : img.px; }
     const look = this.pictureLook(kid(el, 'spPr'));
     const video1 = this.videoOf(s.path, kid(el, 'nvPicPr', 'nvPr'));
     const video0 = video1 && tags[TAG.media] ? { ...video1, ...mediaFromTag(tags[TAG.media], !!video1.audio) } : video1;
@@ -3714,11 +3717,11 @@ class Reader {
       const was = this.asSaved(r.link);
       // a link to a slide deleted since: not kept (its slide's id may now be another slide's)
       if (was === GONE) return false;
+      // (or as an earlier version saved a place in another file)
+      const once = r.link ? linkOnceSaved(r.link) : undefined;
       for (let i = from; i < to; i++) {
         if (r.text[i - from] === '\n') continue;
         const l = at(i)?.link;
-      // (or as an earlier version saved a place in another file)
-      const once = r.link ? linkOnceSaved(r.link) : undefined;
         if (was === null ? l !== undefined : l !== was && (l === undefined || l !== once)) return false;
       }
       return true;

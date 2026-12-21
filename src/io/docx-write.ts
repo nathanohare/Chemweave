@@ -34,6 +34,7 @@ import { themeXml } from './xlsx-view';
 import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { fromDataUrl } from '../render/images';
+import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -1979,9 +1980,9 @@ class DocxWriter {
   private vmlNo = 8193;
   private oleTypes = new Set<string>();
 
-  /** A picture's bytes as Word can hold them: a WebP one as PNG (its type unknown, so left out, when it can't be made one). */
+  /** A picture's bytes as Word can hold them: a WebP one as PNG (its type unknown, so left out, when it can't be made one), a photo turned by its Exif orientation upright. */
   private async wordPicture(p: { mime: string; bytes: Uint8Array }): Promise<{ mime: string; bytes: Uint8Array }> {
-    if (!AS_PNG.has(p.mime)) return p;
+    if (!AS_PNG.has(p.mime)) return uprightPicture(p, this.deps.svgToPng);
     let png: Uint8Array | null = null;
     try { png = this.deps.pictureToPng ? await this.deps.pictureToPng(p.bytes, p.mime) : null; } catch { png = null; }
     return png ? { mime: 'image/png', bytes: png } : { mime: '', bytes: p.bytes };

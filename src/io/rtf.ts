@@ -21,6 +21,7 @@ import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, NOTE_SCALE, WORD_MAX_COLS } from '../table';
 import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
+import { uprightPicture } from '../render/upright';
 import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
@@ -2520,6 +2521,10 @@ class RtfWriter {
       const part = await croppedPart(got.bytes, mime, crop, w, h, this.deps);
       if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
       return this.pictureBytes(part, 'png', w, h, px && { w: Math.max(1, Math.round(px.w * (1 - crop.l - crop.r))), h: Math.max(1, Math.round(px.h * (1 - crop.t - crop.b))) });
+    }
+    if (mime === 'image/jpeg') {
+      const up = await uprightPicture(got, this.deps.svgToPng);
+      return this.pictureBytes(up.bytes, up.mime === 'image/png' ? 'png' : 'jpeg', w, h, up === got ? px : undefined);
     }
     if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return this.pictureBytes(got.bytes, mime === 'image/png' ? 'png' : 'jpeg', w, h, px);
     let png: Uint8Array | null = null;

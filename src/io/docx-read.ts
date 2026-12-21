@@ -32,6 +32,8 @@ import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { placedSrc } from '../render/upright';
+import { rasterSize } from '../render/image-header';
 import { drawingInEmf } from '../render/emf';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
@@ -288,11 +290,11 @@ function relinked(model: TextRun[], theirs: TextRun[]): TextRun[] | null {
     }
     return t;
   };
-  const want = linkChars(theirs);
-  if (sameLinks(mine, theirs)) return null;
   const mine = model.map((r) => ({ ...r, link: back(r.link) }));
   // (a place in another file as earlier versions saved it, as part of the file's name, is not an edit either)
   if (before.size) theirs = theirs.map((r) => (r.link && before.has(r.link) ? { ...r, link: before.get(r.link)! } : r));
+  const want = linkChars(theirs);
+  if (sameLinks(mine, theirs)) return null;
   const out: TextRun[] = [];
   let at = 0;
   for (const r of model) {
@@ -3966,8 +3968,9 @@ class DocxReader {
     const turn = { ...(more.rot ? { rot: more.rot } : {}), ...(more.flipH ? { flipH: true } : {}), ...(more.flipV ? { flipV: true } : {}) };
     const keep = { ...(more.alt ? { alt: more.alt } : {}), ...(more.wordPr ? { wordPr: more.wordPr } : {}), ...(more.crop ? { crop: more.crop } : {}) };
     if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float, undefined, turn, keep)) return;
-    const px = imageSize(bytes, mime) ?? undefined;
-    this.emitObject(ctx, { kind: 'picture', src: dataUrl(bytes, mime), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
+    const own = dataUrl(bytes, mime), placed = placedSrc(own, more.rot);
+    const px = (placed ? rasterSize(bytes, mime) : imageSize(bytes, mime)) ?? undefined;
+    this.emitObject(ctx, { kind: 'picture', src: placed ?? own, w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
 
   /** Older (VML) pictures, and embedded objects with their picture (ChemDraw's too, until opened to be changed). */

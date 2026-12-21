@@ -19,7 +19,8 @@ import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey } from './ooxml';
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
-import { fromDataUrl } from '../render/images';
+import { dataUrl, fromDataUrl } from '../render/images';
+import { placedSrc, srcTurn, uprightPicture } from '../render/upright';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
@@ -1518,7 +1519,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     for (const o of standIn ? [] : s.objects) {
       let pic: string | undefined;
       if (o.kind === 'picture') {
-        const img = o.src ? dataUrlBytes(o.src) : null;
+        // (a photo turned by its Exif orientation goes in upright)
+        const up = o.src && srcTurn(o.src) > 1 ? await uprightPicture(fromDataUrl(o.src)) : null;
+        const img = o.src ? dataUrlBytes(up ? dataUrl(up.bytes, up.mime) : o.src) : null;
         if (!img) continue;
         imageNo++;
         const media = `xl/media/image${imageNo}.${img.ext}`;
@@ -2797,6 +2800,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
           return !!m && ownPictures.has(m[1]);
         });
+        for (const o of got.objects) if (o.kind === 'picture' && o.src) o.src = placedSrc(o.src, o.rot) ?? o.src;
         foreignPictures += got.skipped;
         reshapedPictures += got.reshaped;
         if (got.objects.length) { for (const o of got.objects) seenObjectId(o.id); s.setObjects(got.objects); }
