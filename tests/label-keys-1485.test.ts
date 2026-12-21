@@ -53,7 +53,8 @@ function after(key: string, code: string, shiftKey = false): string {
   getSelection()!.removeAllRanges();
   getSelection()!.addRange(r);
   box.dispatchEvent(new KeyboardEvent('keydown', { key, code, shiftKey, ctrlKey: true, bubbles: true, cancelable: true }));
-  const got = [...box.querySelectorAll('span')].map((s) => s.className).join(' ');
+  // (the box has a span for each character)
+  const got = [...new Set([...box.querySelectorAll('span')].map((s) => s.className))].join(' ');
   box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   return got;
 }
