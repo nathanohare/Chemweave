@@ -766,6 +766,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const baseOf = (a: NumAxis) => (horizontal ? X : Y)(a.frac(a.log ? a.min : Math.min(Math.max(0, a.min), a.max)));
   const base = baseOf(vAxis);
   const clickable: ClickPart[] = [];
+  /** On stacked columns and bars, the part of each value's piece that shows: its data label goes in the middle of it. */
+  const pieceOf: (Box | null)[][] = data.map(() => []);
   if (data.some((_, i) => isBar(i))) {
     const pos = new Array<number>(ncat).fill(0), neg = new Array<number>(ncat).fill(0);
     data.forEach((d, i) => {
@@ -788,6 +790,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
           return clipBox(box, plot);
         };
         const r = span(a, b);
+        if (stackable) pieceOf[i][j] = r;
         if (!r) return;
         const rest = shown ? left.get(d.cats[j]) : undefined;
         const kept = rest !== undefined && Number.isFinite(rest) && rest !== 0;
@@ -1069,7 +1072,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       const fmt = chart.series[i].labelFmt;
       const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : stackedLines(chart) ? formatValue(raw[i].ys[j], fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
       const e = endOf(i, j, v);
-      if (horizontal) {
+      if (stackable && bars) {
+        // in the middle of its own piece, however small, where Excel puts it when a file gives no place of its own
+        // (c:dLblPos, ECMA-376 Part 1, 21.2.2.48); a zero has no piece, only a place on the stack
+        const [zx, zy] = horizontal ? [valAt(e), barMid(i, j)] : [barMid(i, j), valAt(e)];
+        const at = pieceOf[i][j] ?? (v === 0 && inside(zx, zy) ? { x: zx, y: zy, w: 0, h: 0 } : null);
+        if (at) text(ctx, t, at.x + at.w / 2, at.y + at.h / 2 + tickFs * 0.35, opt(tickFs, { align: 'center', plain: true }));
+      } else if (horizontal) {
         text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));
       } else {
         const x = bars ? barMid(i, j) : ptX(d, j);
