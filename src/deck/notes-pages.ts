@@ -224,3 +224,65 @@ export function readMasterHF(root: Element | null | undefined): NotesHF | null {
     pageNumbers: on('sldNum'),
   };
 }
+
+type Measure = (s: string, size: number) => number;
+interface PrintedLine { text: string; x: number; bold: boolean }
+
+/** Lines of text as pages (w × h points) under a title, going on to as many pages as they need. */
+function textPages(page: { w: number; h: number }, title: string, lines: PrintedLine[], margin: number, size: number, font: string): string[] {
+  const lead = size * 1.3, head = title ? size * 1.4 : 0;
+  const top = margin + head + (title ? lead * 1.5 : size), per = Math.max(1, Math.floor((page.h - margin - top) / lead) + 1);
+  const out: string[] = [];
+  // bounded: per is at least 1 (above)
+  for (let i = 0; i < Math.max(1, lines.length); i += per) {
+    const t = title ? `<text x="${margin}" y="${margin + head}" font-family="${esc(font)}" font-size="${head}" font-weight="bold" fill="#000">${esc(title + (i ? ' (continued)' : ''))}</text>` : '';
+    const body = lines.slice(i, i + per).map((l, j) => l.text ? `<text x="${l.x}" y="${top + j * lead}" font-family="${esc(font)}" font-size="${size}"${l.bold ? ' font-weight="bold"' : ''} fill="#000">${esc(l.text)}</text>` : '').join('');
+    out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${page.w}pt" height="${page.h}pt" viewBox="0 0 ${page.w} ${page.h}"><rect width="${page.w}" height="${page.h}" fill="#fff"/>${t}${body}</svg>`);
+  }
+  return out;
+}
+
+/** A paragraph as lines of text wrapped to a width (at least a few letters wide). */
+const wrapped = (text: string, w: number, size: number, measure: Measure) =>
+  notesLines(text, { x: 0, y: 0, w: Math.max(size * 4, w), h: Number.MAX_SAFE_INTEGER }, size, measure).map((l) => l.text);
+
+/** A comment as File ▸ Print ▸ Print Comments lists it: who wrote it, when, what it says, and its replies. */
+export interface PrintedComment { author: string; date: string; text: string; replies?: { author: string; date: string; text: string }[] }
+
+/**
+ * The comments on a slide as pages of their own (w × h points, as the slides print), after the
+ * slide: each one's author and date in bold, its words wrapped to the page, its replies set in.
+ */
+export function commentPagesSvg(page: { w: number; h: number }, slideNo: number, comments: readonly PrintedComment[], measure: Measure, font = 'Arial'): string[] {
+  const m = Math.max(24, Math.min(54, Math.min(page.w, page.h) * 0.08));
+  const size = Math.max(9, Math.min(14, page.h / 40));
+  const lines: PrintedLine[] = [];
+  const add = (note: { author: string; date: string; text: string }, x: number) => {
+    const when = note.date && !Number.isNaN(Date.parse(note.date)) ? new Date(note.date).toLocaleString() : note.date;
+    lines.push({ text: [note.author || 'Unknown author', when].filter(Boolean).join(', '), x, bold: true });
+    for (const text of wrapped(note.text, page.w - m - x, size, measure)) lines.push({ text, x, bold: false });
+  };
+  comments.forEach((c, i) => {
+    if (i) lines.push({ text: '', x: m, bold: false });
+    add(c, m);
+    for (const r of c.replies ?? []) add(r, m + size * 2);
+  });
+  return textPages(page, `Slide ${slideNo} Comments`, lines, m, size, font);
+}
+
+/** Outline: each slide's number and title in bold, its body text under it, set in by level. */
+export function outlinePagesSvg(page: { w: number; h: number }, slides: readonly { no: number; title: string | null; body: readonly { text: string; level: number }[] | null }[], measure: Measure, font = 'Arial'): string[] {
+  const m = 54, size = 12, num = size * 2.5;
+  const lines: PrintedLine[] = [];
+  slides.forEach((s, i) => {
+    if (i) lines.push({ text: '', x: m, bold: false });
+    // (bold letters run wider than measured)
+    wrapped(s.title || 'Untitled Slide', (page.w - 2 * m - num) / 1.1, size, measure).forEach((t, j) => lines.push({ text: j ? t : `${s.no}. ${t}`, x: j ? m + num : m, bold: true }));
+    for (const b of s.body ?? []) {
+      if (!b.text.trim()) continue;
+      const x = m + num + b.level * size * 1.5;
+      wrapped(b.text, page.w - m - x - size, size, measure).forEach((t, j) => lines.push({ text: j ? t : `• ${t}`, x: j ? x + size * 0.7 : x, bold: false }));
+    }
+  });
+  return textPages(page, '', lines, m, size, font);
+}
