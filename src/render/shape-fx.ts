@@ -72,7 +72,7 @@ function grownArea(area: MP, g: number): MP {
         const inner = [pt(p[i])], outer = turn[i] > 0 ? corner(i) : [off(p[i], out[i])];
         let round = Math.max(0, turn[i]), j = i++;
         inner.push(pt(p[i % n]));
-        while (i < n && turn[i] >= 0 && round + turn[i] < Math.PI * 0.9) {
+        while (i < n && turn[i] >= 0 && round + turn[i] < Math.PI * 0.9) { // bounded: every pass moves i on, to the outline's last corner
           round += turn[i];
           outer.push(...corner(i));
           j = i++;
