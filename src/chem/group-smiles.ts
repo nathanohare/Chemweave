@@ -7,7 +7,9 @@ import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
-import { laterJoinValence } from './later-joins';
+import { joinsLater, laterJoinValence } from './later-joins';
+import { shownValence } from './molfile';
+import { labelWithoutCharge } from './hydrogen-count';
 import { givenPairs, headDonations } from './given-pairs';
 import { groupFormula } from './group-formula';
 
@@ -76,13 +78,23 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       }
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
+      // (an element's bare symbol that shows fewer hydrogens than the valence rule gives, an N on a
+      // methyl, has none, as the molfile writer writes it: [N], not the NH2 a plain N in SMILES means)
+      if (!a.group && lg.atoms.length === 1 && lg.atoms[0].hCount === undefined && !lg.atoms[0].dummy
+        && shownValence(doc, id, labelWithoutCharge(a.label, a.z), a.z, a.charge + lg.atoms[0].charge) !== undefined) g.atoms[base].hCount = 0;
       // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)
       // go where Expand Label puts them: the charge on its first atom, or a negative one on the
       // atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), the mass number on its
       // first atom
       // (not when the label writes its charge too, NMe3+: the label's own atoms carry it already)
       if (a.charge && !labelCharge(a.label)) {
-        const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
+        // (a bond at a later atom of the label is that atom's, not the first's, as the molfile writer counts it)
+        const used = lg.atoms.map((_, i) => (i === 0 ? read : 0));
+        for (const bid of read < inner && labelAt.has(id) ? doc.adj.get(id) ?? [] : []) {
+          const b = doc.bonds.get(bid)!;
+          if (!(id === start || ids.has(b.a1 === id ? b.a2 : b.a1)) || !joinsLater(doc, id, a.label, inner, b)) continue;
+          used[endOf(id, b) - base] += joinValence(b);
+        }
         for (const b of lg.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
         const hs = (i: number) => lg.atoms[i].hCount ?? implicitHydrogens(lg.atoms[i].z, Math.ceil(used[i] - 1e-6), lg.atoms[i].charge);
         const at = negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
