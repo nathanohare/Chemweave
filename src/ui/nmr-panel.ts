@@ -457,7 +457,7 @@ export interface NmrHost {
   importedTables?(): Promise<string | null>;
   redraw(): void;
   copy(text: string): Promise<void>;
-  flash(text: string): void;
+  flash(text: string, ms?: number): void;
   /** Copies a PNG picture; optional. */
   copyPicture?(png: Uint8Array): Promise<void>;
   /** Puts a PNG picture on the drawing; optional. */
