@@ -158,7 +158,7 @@ export interface PlacedObject {
   line: number;
   /** How text wraps round it, when it floats on the page instead of sitting in its line. */
   wrap?: WrapKind;
-  /** The text box it is in: it is drawn with that box, not on its own. */
+  /** The text box or note it is in: it is drawn with that, not on its own. */
   box?: number;
 }
 
@@ -787,7 +787,7 @@ export class DocLayouter {
     const sep = 1.2 * nst.size;
     const noteLay = (id: number, w: number): TextLayout | null => {
       const o = t.objects[id];
-      return o?.kind === 'note' ? this.noteText(t, o.runs, o.paras, fields.get(id) ?? '', w, fields, maths) : null;
+      return o?.kind === 'note' ? this.noteText(t, o.runs, o.paras, fields.get(id) ?? '', w, fields, maths, sizes) : null;
     };
     const noteH = (id: number) => { const l = noteLay(id, fullW); return l ? l.box.y2 - l.box.y1 : 0; };
     let feet: { id: number; line: number }[] = [];
@@ -1195,8 +1195,8 @@ export class DocLayouter {
     const hfs = this.hfBodies(t, pages, sizes, inline, objKey, N, extentOf, lines, maths, fields);
     const changeBars = tracked ? this.changeBars(t, lines, pages, { tables, boxes, notes, objects, hfs }) : [];
     stackFloats(objects, t);
-    // the structures and pictures in the text boxes, for picking them (each is drawn with its box)
-    for (const o of objects.slice()) objects.push(...boxObjects(t, { boxes, sizes }, o));
+    // the structures and pictures in the text boxes and notes, for picking them (each is drawn with its box or note)
+    for (const o of objects.slice()) objects.push(...boxObjects(t, { boxes, sizes, notes }, o));
     return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
   }
 
@@ -1549,7 +1549,7 @@ export class DocLayouter {
    * A footnote's or endnote's text laid out `w` wide, in the notes' style: its number (`label`)
    * in superscript before the first line, which starts after it (the number is shown, not typed).
    */
-  noteText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, label: string, w: number, fields?: Map<number, string>, maths?: Map<number, PlacedMath>): TextLayout {
+  noteText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, label: string, w: number, fields?: Map<number, string>, maths?: Map<number, PlacedMath>, sizes?: Map<number, { w: number; h: number }>): TextLayout {
     this.tabsOf(t);
     const st = noteStyle(t);
     if (hasChanges(runs)) runs = showChanges(runs, this.review, this.colours);
@@ -1560,8 +1560,8 @@ export class DocLayouter {
     const lw = this.deps.measure(label, small, family, '') + 0.3 * st.size;
     const first = ps.map((p, i) => (i === 0 ? { ...p, firstLine: (p.firstLine ?? 0) + lw } : p));
     // fields in the note (a citation, as note styles put them) show their text
-    // (and equations take their laid-out room, sitting on the baseline like a letter)
-    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : null); });
+    // (and equations, structures and pictures take their laid-out room, sitting on the baseline like a letter)
+    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : figureRoom(t, sizes, r.obj!)); });
     const key = `note|${JSON.stringify([resolved, first, w, label, shownIn])}`;
     let lay = this.cache.get(key);
     if (!lay) {
@@ -1569,7 +1569,7 @@ export class DocLayouter {
         const f = fields?.get(x);
         if (f !== undefined) return { text: f };
         const m = maths?.get(x);
-        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : null;
+        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : figureRoom(t, sizes, x);
       };
       lay = this.laidText({ runs: resolved, paras: first, justify: 'left', wrap: Math.max(6, w), boxes: true, markers: listMarkers(first), markerStyles: first.map((x) => numberStyle(t, x)), inline }, st.size, this.deps.measure);
       const l0 = lay.lines[0];
@@ -1591,14 +1591,7 @@ export class DocLayouter {
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
     const n = paraCount(rt.plainText(runs));
     const ps = fitParas(paras, n);
-    // a structure or picture sits in its line (one said to float too: nothing floats inside a box), with its frame or shadow's room
-    const figure = (x: number): InlineBox | null => {
-      const o = t.objects[x], s = sizes?.get(x);
-      if (!s || (o?.kind !== 'drawing' && o?.kind !== 'picture')) return null;
-      const [l, tp, r, b] = lookExtent(lookOf(o));
-      return { w: s.w + l + r, ascent: s.h + tp, descent: b };
-    };
-    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : figure(r.obj!)); });
+    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : figureRoom(t, sizes, r.obj!)); });
     const key = `box|${JSON.stringify([resolved, ps, w, N.font, shownIn])}`;
     let lay = this.cache.get(key);
     if (!lay) {
@@ -1606,7 +1599,7 @@ export class DocLayouter {
         const f = fields?.get(x);
         if (f !== undefined) return { text: f };
         const m = maths?.get(x);
-        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : figure(x);
+        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : figureRoom(t, sizes, x);
       };
       const frame: TextFrame = { runs: resolved, paras: ps, justify: 'left', wrap: Math.max(6, w - 2 * BOX_PAD.x), boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font, inline };
       lay = this.laidText(frame, N.size, this.deps.measure);
@@ -1693,13 +1686,22 @@ export function boxTextTop(o: { geo?: string }, at: { y: number; h: number }, bl
   return top - bl.box.y1;
 }
 
-/** The structures and pictures in a text box's text, each where it sits when the box is at `at` (its top left corner and size on a page); none for anything but a text box. */
-export function boxObjects(t: Pick<DocText, 'objects'>, lay: Pick<DocLayout, 'boxes' | 'sizes'>, at: PlacedObject): PlacedObject[] {
+/** The room a structure or picture in a text box or note takes in its line, with its frame's or shadow's (one said to float too: nothing floats in there); null for anything else. */
+function figureRoom(t: Pick<DocText, 'objects'>, sizes: Map<number, { w: number; h: number }> | undefined, id: number): InlineBox | null {
+  const o = t.objects[id], s = sizes?.get(id);
+  if (!s || (o?.kind !== 'drawing' && o?.kind !== 'picture')) return null;
+  const [l, tp, r, b] = lookExtent(lookOf(o));
+  return { w: s.w + l + r, ascent: s.h + tp, descent: b };
+}
+
+/** The structures and pictures in a text box's or note's text, each where it sits when the box is at `at` (its top left corner and size on a page); none for anything else. */
+export function boxObjects(t: Pick<DocText, 'objects'>, lay: Pick<DocLayout, 'boxes' | 'sizes' | 'notes'>, at: PlacedObject): PlacedObject[] {
   const o = t.objects[at.id];
-  const bl = o?.kind === 'textbox' ? lay.boxes.get(at.id) : undefined;
-  if (o?.kind !== 'textbox' || !bl) return [];
+  // (a note's lines are laid out in place)
+  const bl = o?.kind === 'textbox' ? lay.boxes.get(at.id) : o?.kind === 'note' ? lay.notes.get(at.id)?.lay : undefined;
+  if (!o || !bl) return [];
   const out: PlacedObject[] = [];
-  const bx = at.x + BOX_PAD.x, by = boxTextTop(o, at, bl);
+  const bx = o.kind === 'textbox' ? at.x + BOX_PAD.x : 0, by = o.kind === 'textbox' ? boxTextTop(o, at, bl) : 0;
   for (const l of bl.lines) for (const g of l.pieces) {
     const x = g.obj !== undefined && !g.hidden ? t.objects[g.obj] : undefined;
     const s = x?.kind === 'drawing' || x?.kind === 'picture' ? lay.sizes.get(g.obj!) : undefined;

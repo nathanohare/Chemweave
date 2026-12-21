@@ -1060,6 +1060,7 @@ export class DocView {
       if (n) {
         drawLayout(ctx, n.lay, 0, 0);
         for (const q of mathsIn(n.lay, lay.maths)) drawMath(ctx, q.m, q.x, q.y, q.m.family, q.m.color);
+        for (const q of boxObjects(t, lay, o)) this.object(ctx, t, q, lay);
       }
       return;
     }

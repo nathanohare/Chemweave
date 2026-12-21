@@ -98,6 +98,16 @@ describe('structures and pictures in a text box', () => {
     expect(images(t, lay, 1)).toHaveLength(1);
   });
 
+  it('take their room and are printed in a footnote too', () => {
+    const t = doc({ runs: [{ text: 'Text' }, objectRun(1)], paras: [{}], objects: { 1: { kind: 'note', runs: [{ text: 'See ' }, objectRun(2)] }, 2: picture(80, 40) } });
+    const lay = layouter().layout(t);
+    const n = lay.notes.get(1)!, pic = lay.objects.find((o) => o.id === 2)!;
+    expect(n.h).toBeGreaterThan(40);
+    expect(pic.y).toBeGreaterThanOrEqual(n.y - 0.01);
+    expect(pic.y + pic.h).toBeLessThanOrEqual(n.y + n.h);
+    expect(images(t, lay)).toEqual([expect.objectContaining({ x: pic.x, y: pic.y, w: 80, h: 40 })]);
+  });
+
   it('keep the text typed into the box laid out as the page draws it', () => {
     const f = new DocFile(inBox(100, 60));
     const ed = f.editBox(1)!;

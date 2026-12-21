@@ -398,6 +398,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         if (n) {
           drawLayout(c, n.lay, 0, 0);
           for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
+          for (const q of boxObjects(t, lay, o)) drawObject(q);
         }
         return;
       }

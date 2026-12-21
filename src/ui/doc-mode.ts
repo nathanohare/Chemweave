@@ -3437,7 +3437,7 @@ export class DocumentMode {
     return null;
   }
 
-  /** The structure or picture under a point (client coordinates) in the text box being typed into. */
+  /** The structure or picture under a point (client coordinates) in the text box or note being typed into. */
   private figureInBox(clientX: number, clientY: number): number | null {
     const f = this.file;
     if (!f?.box) return null;
