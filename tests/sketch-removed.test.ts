@@ -29,7 +29,7 @@ describe('settings saved while the Sketch tool was there', () => {
   });
 
   it('keep a key that was set to the tool from touching the other keys', () => {
-    const k = new Keymap({ canvas: { 'Ctrl+Alt+J': 'tool sketch' } } as never);
+    const k = new Keymap({ command: { 'Ctrl+Alt+J': 'tool sketch' } });
     for (const ctx of Object.keys(DEFAULT_KEYS) as (keyof typeof DEFAULT_KEYS)[])
       for (const [chord, action] of Object.entries(DEFAULT_KEYS[ctx])) expect(k.lookup(ctx, chord)).toBe(action);
   });
