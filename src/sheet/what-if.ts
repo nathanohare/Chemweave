@@ -67,14 +67,25 @@ export interface GoalSeekResult {
 }
 
 /**
+ * How near the target counts as reached: `most`, or a thousandth of the target (of the formula's
+ * first value, for a target of 0) when that is less. 0.001 alone would call 0 a solution for a
+ * target of 0.0002, such as a concentration in mol/L. Never finer than the target's own digits.
+ */
+function seekTolerance(target: number, first: number, most: number): number {
+  const size = Math.abs(target) || (Number.isFinite(first) ? Math.abs(first) : 0);
+  return Math.max(size > 0 ? Math.min(most, size / 1000) : most, Math.abs(target) * 1e-15);
+}
+
+/**
  * Find x where f(x) = target, starting from x0, as Goal Seek does: steps along the slope (a
  * secant), and when a sign change brackets the answer, a safe mix of secant and bisection within
- * it. Stops when the formula is within `tolerance` of the target (Excel's default 0.001), or
- * after `maxSteps` tries (Excel's 100).
+ * it. Stops when the formula is within `most` of the target (Excel's default 0.001, and less
+ * where the numbers themselves are small: see seekTolerance), or after `maxSteps` tries (Excel's 100).
  */
-export function goalSeek(f: (x: number) => number, target: number, x0: number, tolerance = 0.001, maxSteps = 100): GoalSeekResult {
+export function goalSeek(f: (x: number) => number, target: number, x0: number, most = 0.001, maxSteps = 100): GoalSeekResult {
   const g = (x: number) => f(x) - target;
   let best = { x: x0, y: f(x0) };
+  const tolerance = seekTolerance(target, best.y, most);
   let steps = 1;
   const better = (x: number, y: number) => { if (Number.isFinite(y) && (!Number.isFinite(best.y) || Math.abs(y - target) < Math.abs(best.y - target))) best = { x, y }; };
   if (Math.abs(best.y - target) <= tolerance) return { ...best, found: true, steps };
