@@ -20,6 +20,7 @@ mod recognise;
 mod recognise_model;
 mod recognise_native;
 mod si_file;
+mod test_copy;
 mod web;
 mod xtb;
 mod zotero;
@@ -393,6 +394,9 @@ struct UpdateFound {
 #[tauri::command]
 async fn update_check(webview: tauri::Webview, channel: String, target: Option<String>) -> Result<Option<UpdateFound>, String> {
     use tauri::Manager;
+    if test_copy::on() {
+        return Ok(None);
+    }
     let Some(update) = updater_for(webview.app_handle(), &channel, target.as_deref())?
         .check()
         .await
@@ -909,12 +913,25 @@ fn open_inspector(window: tauri::WebviewWindow) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if test_copy::misplaced() {
+        eprintln!("{} needs a writable \"{}\" folder beside the app.", test_copy::VAR, portable::FOLDER);
+        std::process::exit(3);
+    }
+    let mut context = tauri::generate_context!();
+    if test_copy::on() {
+        test_copy::keep_behind(&mut context.config_mut().app.windows);
+    }
     let builder = tauri::Builder::default();
     // a file opened (double-clicked) while the app is running goes to this window, not a second app
+    // (a test copy stays out of this: it runs beside the person's copy and takes none of its files)
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-        file_types::open_files(app, file_types::files_in(args, Some(std::path::Path::new(&cwd))));
-    }));
+    let builder = if test_copy::on() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            file_types::open_files(app, file_types::files_in(args, Some(std::path::Path::new(&cwd))));
+        }))
+    };
     // Help > Check for Updates: fetches the newest release from GitHub, checks its signature
     // against the public key in tauri.conf.json, installs it and restarts the app (on an iPad
     // the App Store does this)
@@ -934,7 +951,9 @@ pub fn run() {
             file_types::open_files(app.handle(), file_types::files_in(std::env::args(), None));
             file_types::refresh();
             // Word and PowerPoint reach the app here to edit drawings embedded in their documents
-            ole::start(app.handle());
+            if !test_copy::on() {
+                ole::start(app.handle());
+            }
             #[cfg(desktop)]
             if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
                 keep_on_screen(&w);
@@ -1052,7 +1071,7 @@ pub fn run() {
             xtb::xtb_run,
             xtb::xtb_stop
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running Chemweave")
         .run(|_app, _event| {
             if matches!(_event, tauri::RunEvent::Exit) {

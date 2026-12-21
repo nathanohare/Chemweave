@@ -142,6 +142,7 @@ pub fn file_types_get() -> Vec<String> {
 /// the others.
 #[tauri::command]
 pub fn file_types_set(types: Vec<String>) -> Result<(), String> {
+    crate::test_copy::refuse("file types")?;
     #[cfg(windows)]
     {
         win::set(&types)

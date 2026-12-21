@@ -256,6 +256,7 @@ pub fn ole_registered() -> bool {
 /// Register the object type with Windows, pointing at this copy of the app, or take it away.
 #[tauri::command]
 pub fn ole_register(on: bool) -> Result<(), String> {
+    crate::test_copy::refuse("Word")?;
     #[cfg(windows)]
     {
         if on {
