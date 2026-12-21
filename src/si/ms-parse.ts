@@ -24,6 +24,9 @@ const NORM_RE = new RegExp(`[${Object.keys(NORM).join('')}]`, 'g');
 
 export const normalize = (text: unknown): string => String(text ?? '').replace(NORM_RE, (c) => NORM[c]);
 
+/** NMR as a method, with the nucleus it was run on: "NMR", "1H NMR", "¹⁹F NMR", "qNMR", "31P{1H} NMR". */
+const NMR = String.raw`(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR`;
+
 const NUM = String.raw`\d{1,3}(?:\.\d+)?`;
 export const RATIO = String.raw`(?:[<>≥≤]\s*)?${NUM}\s*:\s*${NUM}`;
 
@@ -44,7 +47,10 @@ const PATTERNS: [string, string, true?][] = [
   ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)\s*[=:]?\s*(?<v>${RATIO})`],
   ['conversion', String.raw`(?<v>${NUM})\s*%\s*conv(?:ersion|\.)?`],
   ['conversion', String.raw`\bconv(?:ersion|\.)?\s*(?:\(%\))?\s*[=:]?\s*(?<v>${NUM})\s*%`],
-  ['yield_nmr', String.raw`(?<v>${NUM})\s*%\s*(?:\(\s*)?(?:NMR|1H NMR|GC|HPLC)\s*(?:yield)?\)?`],
+  // ("85% yield by NMR", "85% yield (19F NMR)": the yield of the reaction mixture, not the isolated one. "By HPLC" alone
+  // is left: that can be how the product was purified)
+  ['yield_nmr', String.raw`(?<v>${NUM})\s*%\s*yield\s*(?:\(\s*(?:by\s+)?(?:${NMR}|GC|HPLC)\s*\)|[,(]?\s*(?:as\s+)?(?:(?:determined|measured|estimated)\s+by\s+(?:crude\s+)?(?:${NMR}|GC|HPLC)|by\s+(?:crude\s+)?(?:${NMR}|GC))\b)`],
+  ['yield_nmr', String.raw`(?<v>${NUM})\s*%\s*(?:\(\s*)?(?:${NMR}|GC|HPLC)\s*(?:yield)?\)?`],
   ['yield', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:isolated\s+)?yield`],
   ['yield', String.raw`\byield\s*(?:[=:]|of)?\s*(?<v>${NUM})\s*%`],
   ['loading', String.raw`(?<v>\d+(?:\.\d+)?)\s*mol\s*%`],
@@ -349,9 +355,7 @@ const HEADER_KW = /^(entry|run|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|tem
 const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
-  // (an NMR, GC or HPLC yield is not the isolated yield: its column would write over that one)
-  // (the method next to "yield": "NMR yield", "Yield (GC)"; not "Yield (%) / ee (HPLC)", whose HPLC is the ee's)
-  ['yield_nmr', /\b(?:q?nmr|gc|hplc|u?plc|lc)(?:[- ]ms)?\s+yield|yield(?:\s*[([]\s*|\s+)?(?:by\s+)?(?:1h\s+)?(?:q?nmr|gc|hplc|uplc|lc)\b/i],
+  // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
   ['yield', /yield/i], ['ee', /^ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
   ['er', /^er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
   ['dr', /^dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],
@@ -359,11 +363,45 @@ const FIELD: [string, RegExp][] = [
   ['temperature', /^temp|^T\s*\(°/i], ['loading', /mol\s*%/i],
 ];
 
+// "NMR yield", "GC-MS yield": a method and the yield it gives
+const METHOD_YIELD = /\b(?:q?nmr|gc|hplc|u?plc|lc)(?:[-/\s](?:ms|fid))?(?:\s{1,3}|-)yield/i;
+// "Yield (GC)", "Yield (%) by NMR", "Yield (%, NMR)", "Yield (¹⁹F NMR)", "Yield of 3a (%) (NMR)": the method after the yield,
+// with only its unit between; not "Yield (%) / ee (HPLC)" or "Yield (%), HPLC ee", whose HPLC is the ee's
+const YIELD_METHOD = /yield(?:\s{1,3}of\s{1,3}\S{1,12})?(?:\s{0,3}(?:in\s|\/)?\s{0,3}[[(]?\s{0,3}%\s{0,3}[\])]?)?\s{0,3}[,;]?\s{0,3}[[(]?\s{0,3}(?:(?:as\s)?(?:determined|measured|estimated)\s{1,3})?(?:(?:by|via|from|using)\s{1,3})?(?:(?:crude|quantitative)\s{1,3})?(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[a-z]{1,2}(?:\s?\{[^{}]{0,20}\})?[\s\-‐‑–−]{0,3})?(?:q?nmr|gc|hplc|u?plc|lc)\b(?!\s{0,3}(?:ee\b|er\b|de\b|dr\b|e\.[er]\.|d\.[er]\.|purity|conv|ratio|area))/i;
+// "NMR (isolated) yield" and "Isolated (NMR) yield"
+const METHOD_ISOLATED = /\b(?:q?nmr|gc|hplc|u?plc|lc)\s{0,3}[[(]\s?isol(?:ated|\.)?\s?[\])]\s{0,3}yield/i;
+const ISOLATED_METHOD = /\bisol(?:ated|\.)?\s{0,3}[[(][^()[\]]{0,12}\b(?:q?nmr|gc|hplc|u?plc|lc)\s?[\])]\s{0,3}yield/i;
+
+/**
+ * Which yields a column headed so holds: its first number's, and the one of a second number beside
+ * it ("85 (90)" under "Isolated yield (NMR yield)"), '' for none. An NMR, GC or HPLC yield is not
+ * the isolated yield, which is the one compared with the SI's.
+ */
+function yieldKinds(h: string): ['yield' | 'yield_nmr', 'yield' | 'yield_nmr' | ''] {
+  if (METHOD_ISOLATED.test(h)) return ['yield_nmr', 'yield'];
+  if (ISOLATED_METHOD.test(h)) return ['yield', 'yield_nmr'];
+  const own = METHOD_YIELD.exec(h);
+  const m = own ?? YIELD_METHOD.exec(h);
+  if (!m) return ['yield', ''];
+  // (the isolated yield, or a yield with no method, named first: "Isolated yield (NMR yield)", "Yield (%) (NMR yield)")
+  const before = h.slice(0, m.index);
+  if (/\bisol(?:ated|\b)/i.test(before) || (own && /yield/i.test(before))) return ['yield', 'yield_nmr'];
+  return ['yield_nmr', /\bisol(?:ated|\b)/i.test(h.slice(m.index + m[0].length)) ? 'yield' : ''];
+}
+
+/** A column header without its footnote letters. */
+const headerText = (h0: string): string => splitFootnotes(h0.trim())[0].trim().replace(/([)%])[a-h]$/, '$1');
+
 export function headerField(h0: string): string {
-  let h = splitFootnotes(h0.trim())[0];
-  h = h.trim().replace(/([)%])[a-h]$/, '$1');
-  for (const [name, rx] of FIELD) if (rx.test(h)) return name;
+  const h = headerText(h0);
+  for (const [name, rx] of FIELD) if (rx.test(h)) return name === 'yield' ? yieldKinds(h)[0] : name;
   return h;
+}
+
+/** A yield cell's two values, "85 (90)" or "85/90": the first, and the one in brackets or after the slash. */
+function twoYields(cell: string): [string, string] {
+  const m = /^([^([/]*)[([/]([^()[\]/]*)/.exec(cell);
+  return m ? [m[1].trim(), m[2].trim()] : [cell, ''];
 }
 
 type Row = { cy: number; lines: Line[] };
@@ -454,6 +492,9 @@ function labelledEr(text: string): RegExpExecArray | null {
   return null;
 }
 
+/** Whether a header names the er (as "ee / er" does), and no dr beside it. */
+const namesEr = (h: string): boolean => /\b(?:er|e\.r\.)(?![a-z])/i.test(h) && !/\b(?:dr|d\.r\.)(?![a-z])/i.test(h);
+
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 export function rowFields(cells: Record<string, string>): Values {
   const parsed: Values = {};
@@ -474,8 +515,22 @@ export function rowFields(cells: Record<string, string>): Values {
       // (the ee read from what is left once a labelled er is taken out, and any other ratio, such as a
       // dr beside it: "97:3 er (dr 10:1)" has no ee of 10)
       if (labelled) vv = (vv.slice(0, labelled.index) + vv.slice(labelled.index + labelled[0].length)).trim();
+      // (under a header that names the er, a ratio with something beside it, "97:3 (S)" or "94, 97:3", is the er too,
+      // unless it is labelled dr)
+      if (!labelled && !('er' in parsed) && namesEr(headerText(k))) {
+        const own = all(ANY_RATIO, vv).map((m) => m[0]).find((r) => !/[a-z]/i.test(r) && r.split(':').length === 2);
+        if (own) parsed.er = own.replace(/\s+/g, '');
+      }
       vv = vv.replace(ANY_RATIO, ' ').trim();
       if (!/\d/.test(vv)) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
+    }
+    // (a header naming two yields, "Isolated yield (NMR yield)": the second kept as what it is, never in place of a column of its own)
+    const second = f === 'yield' || f === 'yield_nmr' ? yieldKinds(headerText(k))[1] : '';
+    if (second) {
+      const [a, b] = twoYields(vv);
+      const other = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(b)?.[0].replace(/\s+/g, '') ?? (isQuant(b) ? b : '');
+      if (other && !parsed[second]) parsed[second] = other;
+      vv = a;
     }
     if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
@@ -804,6 +859,25 @@ export function namesWithIds(text: string): [string, string][] {
   return out;
 }
 
+/**
+ * The NMR, GC or HPLC yield a sentence states ('' for none): a percentage with a method in brackets
+ * is one only when the sentence says so, as an ee or a purity is given the same way ("The ee of 3a
+ * was determined to be 94% (HPLC)"). What the number is, is what was named last before it, or a
+ * "yield" right after it.
+ */
+function nmrYieldSaid(text: string): string {
+  const t = oneSpace(text);
+  for (const [key, rx] of COMPILED) {
+    if (key !== 'yield_nmr') continue;
+    for (const m of all(rx, t)) {
+      const before = t.slice(Math.max(0, m.index - 200), m.index);
+      const named = all(/yield|\bee\b|\be\.[er]\.|\ber\b|excess|\bdr\b|\bd\.r\.|\bde\b|purity|\bpure\b|conver|ratio|selectiv/gi, before).pop();
+      if (/yield/i.test(m[0]) || /^\s?yield/i.test(t.slice(m.index + m[0].length)) || /yield/i.test(named?.[0] ?? '')) return m.groups!.v.replace(/\s+/g, '');
+    }
+  }
+  return '';
+}
+
 const NOT_SCOPE_SENTENCE = /\b(?:without|controls?|scale[ds]?|scale-up|mmol|grams?|gram-scale|entry|entries)\b|\d\s*g\s+scale/i;
 
 /** Yields, ee and dr stated in running text: a sentence with exactly one letter-suffixed ID and an explicit "92% yield", "95% ee"… */
@@ -817,6 +891,7 @@ export function sentenceRecords(text: string): Rec[] {
     if (ids.size !== 1) continue;
     const vals = parseValues(clean);
     delete vals.yield_assumed;
+    if ('yield_nmr' in vals) { const said = nmrYieldSaid(clean); if (said) vals.yield_nmr = said; else delete vals.yield_nmr; }
     if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].some((k) => k in vals)) continue;
     const rec: Rec = { ids: [[...ids][0]], text: sentence.trim().slice(0, 300) };
     for (const [k, v] of Object.entries(vals)) if (['yield', 'yield_nmr', 'ee', 'er', 'dr', 'ee_from_er'].includes(k)) rec[k] = v;
