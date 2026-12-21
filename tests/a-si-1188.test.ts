@@ -259,8 +259,9 @@ describe('A damaged ChemDraw file', () => {
   });
 
   it('nested deep is closed level by level, without a list of its levels kept for each tag', () => {
-    const n = 60000;
-    expect(readableStart(`${head}${'<n>'.repeat(n)}<n`)).toBe(`${head}${'<n>'.repeat(n)}${'</n>'.repeat(n)}</page></CDXML>`);
+    // (no deeper than this: a list for each tag fills the memory at 80,000)
+    const r = scalesLinearly((n) => cost(() => { expect(readableStart(`${head}${'<n>'.repeat(n)}<n`)).toBe(`${head}${'<n>'.repeat(n)}${'</n>'.repeat(n)}</page></CDXML>`); }), 1000, 8000, 2.5);
+    expect(r.ok, `${r.ratio}`).toBe(true);
   });
 });
 
