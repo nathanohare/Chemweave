@@ -5,3 +5,5 @@ Fixed: Canvas: Scale now resizes a table's columns and rows with it, and every s
 Fixed: Canvas: after an energy diagram, orbital diagram, TLC plate, gel or torsion chart is scaled, its levels, spots and lanes are again found and dragged where they are drawn, and it no longer jumps when it is next changed. The same holds for plates and torsion charts on slides whose size is changed.
 Fixed: Canvas: labeling an attachment point, with a key or in the label box, now turns it into the atom or group you typed. Before, it went on looking like an attachment point but was exported as the new atom.
 Fixed: Canvas: changing an atom to another element clears the mass number of the old one, so a carbon-13 made nitrogen is plain nitrogen.
+Fixed: Canvas: Sketch tool: a stroke drawn along a bond that runs past its far end now counts as drawn along the bond (one order higher) instead of making a double or triple bond single.
+Fixed: Canvas: Sketch tool: a handwritten letter is no longer read while its next stroke is still being drawn, so a slowly written H is not read in two pieces.

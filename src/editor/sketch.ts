@@ -16,7 +16,7 @@ import type { Vec } from '../geom';
 import { add, angleOf, dist, distToSegment, fromAngle, mul, normAngle, sub, DEG } from '../geom';
 import type { Doc, Atom, Bond } from '../model';
 import { atomDrawn, atomPickable } from './frames';
-import { atomAt, bondLength, bondTo, freeRing, fusedRing, placeRing, ringOnAtom, ringRadius, sproutDir, straightenAt } from '../chem/chemgeom';
+import { atomAt, bondLength, bondTo, freeRing, fusedRing, MERGE_FRACTION, placeRing, ringOnAtom, ringRadius, sproutDir, straightenAt } from '../chem/chemgeom';
 
 // ------------------------------------------------------------------ stroke geometry
 
@@ -341,6 +341,16 @@ export class Sketcher {
     this.h.done();
   }
 
+  /** The pen went down again: letters waiting stay until this stroke is drawn too (it may be the next one of a letter). */
+  hold(): void {
+    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
+  }
+
+  /** The press ended with no stroke drawn (taken away, or a pinch): letters waiting are read after the usual pause. */
+  release(): void {
+    if (this.pending.length && this.timer === null) this.wait();
+  }
+
   /** A stroke has been drawn (in drawing units). */
   stroke(pts: Vec[]): void {
     if (pts.length < 2) { this.flush(); return; }
@@ -542,6 +552,13 @@ export class Sketcher {
     // (the atoms this chain made: under Lock Structures the chain may still close on them)
     const made = new Set<number>();
     let stopped = false;
+    // along a bond already there: one order higher
+    const raise = (ex: Bond): void => {
+      const order = Math.min(3, Math.floor(ex.order) + 1);
+      // (a double bond's dashed, bold or hashed second line goes when it becomes triple)
+      doc.updateBond(ex.id, { order, display: 'solid', ...(ex.line2 && order !== 2 ? { line2: undefined } : {}) });
+      straightenAt(doc, ex.id);
+    };
     doc.edit('Sketch Bonds', () => {
       const L0 = this.L;
       const start = atomAt(doc, v[0], 0.35 * L0);
@@ -555,12 +572,7 @@ export class Sketcher {
         if (end && this.h.locked?.() && !made.has(end.id)) { stopped = true; break; }
         if (end) {
           const ex = doc.bondBetween(cur.id, end.id);
-          if (ex) {
-            const order = Math.min(3, Math.floor(ex.order) + 1);
-            // (a double bond's dashed, bold or hashed second line goes when it becomes triple)
-            doc.updateBond(ex.id, { order, display: 'solid', ...(ex.line2 && order !== 2 ? { line2: undefined } : {}) });
-            straightenAt(doc, ex.id);
-          }
+          if (ex) raise(ex);
           else doc.addBond(cur.id, end.id);
           cur = end;
           continue;
@@ -577,6 +589,11 @@ export class Sketcher {
         const to = add(cur, fromAngle(ang, L));
         // (Lock Structures: a bond would never end on or by a locked atom, which bondTo would join; the chain stops there)
         if (this.h.locked?.() && doc.atomsNear(to, 0.5 * L0).some((a) => a.id !== cur.id && !made.has(a.id) && drawn(doc, a))) { stopped = true; break; }
+        // (drawn along a bond and past its end, or short of it: squared to a bond long it lands on the atom there, and
+        // the bond is taken as one drawn from end to end, not made plain)
+        const there = atomAt(doc, to, L * MERGE_FRACTION, new Set([cur.id]));
+        const ex = there && doc.bondBetween(cur.id, there.id);
+        if (ex) { raise(ex); cur = there; continue; }
         cur = bondTo(doc, cur, to);
         made.add(cur.id);
       }

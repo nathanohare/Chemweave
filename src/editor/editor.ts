@@ -779,7 +779,7 @@ export class Editor {
     const cancel = (e: PointerEvent) => {
       if (!this.drag) { this.relock(); return; }
       if (this.drag.moved) this.onUp(e);
-      else { this.drag = null; this.relock(); }
+      else { this.drag = null; this.sketcher.release(); this.relock(); }
     };
     el.addEventListener('pointercancel', cancel);
     el.addEventListener('lostpointercapture', cancel);
@@ -1553,6 +1553,7 @@ export class Editor {
     this.closeCaption();
     // the Sketch tool (or the pen, when it always sketches): ink, read when the pen lifts
     if (e.button === 0 && !this.painter && (this.tool.kind === 'sketch' || this.options.penSketch && e.pointerType === 'pen')) {
+      this.sketcher.hold();
       this.r.overlay.setPointerCapture(e.pointerId);
       const p = this.wallPoint(this.docPoint(e)), rect = this.r.overlay.getBoundingClientRect();
       this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'sketch', last: p, path: [p] };
@@ -2032,6 +2033,7 @@ export class Editor {
     const d = this.drag;
     if (!d) return;
     this.drag = null;
+    this.sketcher.release();
     this.guideLines = [];
     if (d.mode === 'guide' && d.guideFrom !== undefined) { this.doc.guides = d.guideFrom; this.onGuides(); }
     if (d.moved && (d.mode === 'move' || d.mode === 'spot' || d.mode === 'rotate' || d.mode === 'handle' || d.mode === 'reshape' || (d.mode === 'turn3d' && d.persp?.begun))) {
@@ -2073,6 +2075,7 @@ export class Editor {
       // (a cancel's own position can be stale, so the ink ends where it last moved)
       if (e.type !== 'pointercancel') d.path!.push(p);
       if (e.type !== 'pointercancel' || e.isTrusted) this.sketcher.stroke(d.path!);
+      else this.sketcher.release();
       this.requestOverlay(e.timeStamp);
       return;
     }
