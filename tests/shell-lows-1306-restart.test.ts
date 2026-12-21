@@ -76,6 +76,27 @@ describe('restart copies the list doesn’t name', () => {
     expect(await reopenAfterRestart(workspace().ws, store, hooks)).toBeNull();
   });
 
+  it('are only files named as copies are: what the system puts in folders is left alone, and nothing is said', async () => {
+    const system = ['.DS_Store', 'Thumbs.db', 'desktop.ini'];
+    const store = memoryStore();
+    for (const n of system) await store.put(`restart/${n}`, bytes('system'));
+    expect(await reopenAfterRestart(workspace().ws, store, hooks)).toBeNull();
+    expect(await names(store)).toEqual([...system].sort());
+    // (beside a real copy, only the copy goes)
+    await store.put('restart/tnew-0.cdxml', drawing(3));
+    const r = await reopenAfterRestart(workspace().ws, store, hooks);
+    expect(await aside(store, r!.unlisted)).toEqual(['tnew-0.cdxml']);
+    expect(await names(store)).toEqual([...system].sort());
+    // nor does one that can't be read stop an update that sets a damaged list and its copies aside
+    await store.put('restart/tnew-1.cdxml', drawing(3));
+    await store.put('restart/tabs.json', bytes('{'));
+    const locked: KeepStore = { ...store, getChecked: async (k: string) => { if (k === 'restart/Thumbs.db') throw new Error('busy'); return store.get(k); } } as KeepStore;
+    expect(await keepForRestart(workspace().ws, locked, hooks, 3000)).toEqual([]);
+    const damaged = (await reopenAfterRestart(workspace().ws, store, hooks))?.damaged;
+    expect(await aside(store, damaged)).toEqual(['tabs.json', 'tnew-1.cdxml']);
+    expect(await names(store)).toEqual([...system].sort());
+  });
+
   it('stay through an update, whether it installs or fails, until a start sets them aside', async () => {
     for (const fails of [false, true]) {
       const store = memoryStore();

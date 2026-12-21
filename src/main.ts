@@ -6354,6 +6354,8 @@ const docRead: DocxReadDeps = {
   },
 };
 
+/** The scans of saved and opened files for the Compound Library: the newest for each tab, of the file as saved. */
+const fileScans = new FileScans<Tab>();
 const ws: Workspace = new Workspace(doc, {
   remember: (path) => rememberFile(path),
   si: {
@@ -6410,7 +6412,7 @@ const ws: Workspace = new Workspace(doc, {
   // (a canvas beside a document or sheet reloaded from disk: at the zoom and scroll it had there)
   paneEntered: (p) => { p.view ??= { ...renderer.view }; editor.setKeyHot(null); editor.lastEdited = null; editor.cropping = null; paneEntered(); },
   drawingStructure: () => !!cellEdit,
-  changed: () => { renderTabs(); updateTitle(); layoutSplit(); tickAutoSave(); },
+  changed: () => { renderTabs(); updateTitle(); layoutSplit(); tickAutoSave(); noteOwedFiles(); },
   flash,
   pptx: pptxOptions(),
   measure: measureText,
@@ -8985,10 +8987,13 @@ function foundInTab(t: Tab): Found[] {
   return foundIn(ws.docOf(t), { kind: 'drawing' });
 }
 
-/** The scans of saved and opened files for the Compound Library: the newest for each tab, of the file as saved. */
-const fileScans = new FileScans<Tab>();
 /** What a tab's changes count reads: it differs once anything in the tab changed. */
 const changesStamp = (t: Tab): string => `${t.dirty}|${t.changes}|${t.deck?.edits ?? ''}|${t.document?.edits ?? ''}|${t.book?.edits ?? ''}`;
+
+/** The scans given up because a tab had changed, for the tabs that hold what their files hold again. */
+function noteOwedFiles(): void {
+  for (const t of fileScans.due(ws.tabs, (x) => !x.dirty)) void noteFileCompounds(t).catch(() => {});
+}
 
 /** A file was saved or opened: the library's compounds in it remember it. */
 async function noteFileCompounds(tab: Tab): Promise<void> {
@@ -9002,7 +9007,10 @@ async function noteFileCompounds(tab: Tab): Promise<void> {
   if (!lib.now.compounds.length) return;
   // (after the save or the opening has finished drawing, and only while the file is still open)
   await new Promise<void>((r) => { if ('requestIdleCallback' in window) window.requestIdleCallback(() => r(), { timeout: 2000 }); else setTimeout(r, 50); });
-  if (!ws.tabs.includes(t) || !still() || t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
+  // (given up for a change that has been taken back since: made again)
+  if (!ws.tabs.includes(t)) return;
+  if (!still()) { ws.noteChange(t); noteOwedFiles(); return; }
+  if (t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
   const found = foundInTab(t);
   if (!found.length) return;
   const w = await weighMolfiles(found.map((f) => f.molblock));

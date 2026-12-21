@@ -131,6 +131,8 @@ function setZoom(t: Tab, zoom: number): void {
 
 /** The start of the copies' names one restart makes (so they are told from an earlier restart's). */
 const stemOf = (made: number) => `t${made.toString(36)}`;
+/** Named as a restart's copies are (the stem, the tab's number and its file type), not a file the system puts in folders (.DS_Store, Thumbs.db, desktop.ini). */
+const isCopyName = (name: string) => /^t[0-9a-z]+-[0-9]+\.[0-9a-z]+$/.test(name);
 
 async function readList(store: KeepStore): Promise<RestartList | null> {
   return parseRestart(await getText(store, `${FOLDER}/${LIST}`).catch(() => null));
@@ -359,9 +361,9 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
  */
 async function setAsideDamaged(store: KeepStore, bytes: Uint8Array, now: number): Promise<string> {
   const to = `${FOLDER}/${GIVEN_UP}/${keyPart(`damaged-${stemOf(now)}`)}`;
-  // (a half-written copy left by a save that stopped, .~saving.<name>, can't be read through the
-  // store, and is no copy: it is left where it is)
-  const files = (await store.list(FOLDER)).filter((f) => !f.folder && f.name !== LIST && !f.name.startsWith('.~saving.'));
+  // (a half-written copy left by a save that stopped, .~saving.<name>, or a file of the system's
+  // may not be readable through the store, and is no copy: it is left where it is)
+  const files = (await store.list(FOLDER)).filter((f) => !f.folder && isCopyName(f.name));
   const got: [string, Uint8Array][] = [];
   for (const f of files) {
     const b = await getChecked(store, `${FOLDER}/${f.name}`);
@@ -379,7 +381,8 @@ async function setAsideDamaged(store: KeepStore, bytes: Uint8Array, now: number)
  * written) go into restart/given-up/unlisted-<when>/, where nothing deletes them. `was` is the list
  * this start read: what it names is not theirs, even a file that couldn't be deleted. Returns that
  * folder's key, or undefined when there are none. A copy that can't be read stays, for the next
- * start; so does everything when a list is there that can't be read, as it may name them.
+ * start; so does everything when a list is there that can't be read, as it may name them. A file
+ * not named as copies are isn't one: it is left alone, and nothing is said about it.
  */
 async function setAsideUnlisted(store: KeepStore, was: RestartList | null, now: number): Promise<string | undefined> {
   const bytes = await getChecked(store, `${FOLDER}/${LIST}`);
@@ -389,7 +392,7 @@ async function setAsideUnlisted(store: KeepStore, was: RestartList | null, now: 
   const to = `${FOLDER}/${GIVEN_UP}/${keyPart(`unlisted-${stemOf(now)}`)}`;
   let any = false;
   for (const f of await store.list(FOLDER)) {
-    if (f.folder || f.name === LIST || named.has(f.name) || halfWritten(f.name)) continue;
+    if (f.folder || named.has(f.name) || !isCopyName(f.name)) continue;
     try {
       const b = await getChecked(store, `${FOLDER}/${f.name}`);
       if (!b) continue;

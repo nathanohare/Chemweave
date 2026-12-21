@@ -22,6 +22,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
 import { popupHost } from '../src/ui/popup-host';
 import { UpdateUI } from '../src/ui/update-ui';
+import { Workspace, type Tab } from '../src/workspace';
 
 const noop = () => undefined;
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
@@ -265,6 +266,49 @@ describe("Compound Library ▸ noting a saved file's compounds", () => {
     expect(scans.owed(tab)).toBe(true);
     expect(scans.start(tab, stamp)()).toBe(true);
     expect(scans.owed(tab)).toBe(false);
+  });
+
+  it('a scan given up is due once the change made meanwhile is taken back and the tab is clean', () => {
+    const scans = new FileScans<Tab>();
+    const due: Tab[] = [];
+    const ws: Workspace = new Workspace(new Doc(), {
+      leave: noop, enter: noop, flash: noop, measure: (t, s) => t.length * s * 0.5,
+      changed: () => { due.push(...scans.due(ws.tabs, (t) => !t.dirty)); },
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+      sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
+      documents: { read: async () => { throw new Error('no documents here'); }, write: async () => new Uint8Array() },
+    });
+    const tab = ws.newSlides();
+    const deck = tab.deck!;
+    const stamp = () => `${tab.dirty}|${deck.edits}`;
+    tab.savedEdits = deck.edits;
+    ws.noteChange(tab);
+    // (Add Section, while the file is being written and its name is asked for)
+    deck.addSection();
+    ws.noteChange(tab);
+    scans.start(tab, stamp, !tab.dirty);
+    expect(scans.owed(tab)).toBe(true);
+    due.length = 0;
+    // another tab's news doesn't make it due: it still holds more than its file
+    ws.newSlides();
+    expect(due).toEqual([]);
+    // Cancel: as if the section had never been made
+    expect(deck.dropStep(deck.topStep)).toBe(true);
+    ws.noteChange(tab);
+    expect(due).toEqual([tab]);
+    expect(scans.start(tab, stamp, !tab.dirty)()).toBe(true);
+    expect(scans.due(ws.tabs, (t) => !t.dirty)).toEqual([]);
+  });
+
+  it('a scan stopped by a change that AutoSave has saved since is due at once', () => {
+    const scans = new FileScans<object>();
+    const tab = {};
+    let edits = 0;
+    const still = scans.start(tab, () => String(edits));
+    edits++;
+    expect(scans.due([tab], () => true)).toEqual([]);
+    expect(still()).toBe(false);
+    expect(scans.due([tab], () => true)).toEqual([tab]);
   });
 });
 
