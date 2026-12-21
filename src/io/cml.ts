@@ -31,7 +31,8 @@ import { toMolfile } from '../chem/molfile';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
-import { descendants, withoutDoctype } from './xml';
+import { descendants, parseNoDoctype } from './xml';
+import { cutTo } from '../text/space-runs';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -56,8 +57,9 @@ function kids(el: Element): Element[] {
 
 function parse(text: string): Element | null {
   try {
-    // (its DOCTYPE taken out first, and entities it declares refused, as for other XML files read)
-    const doc = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
+    // (its DOCTYPE taken out first, and entities it declares refused, as for other XML files read;
+    // nested deeper than the parts of an Office file may be, refused before it is parsed)
+    const doc = parseNoDoctype(text);
     if (doc.getElementsByTagName('parsererror').length) return null;
     return doc.documentElement;
   } catch {
@@ -86,16 +88,45 @@ function moleculeOf(el: Element): Element | null {
 
 const ORDERS: Record<string, number> = { S: 1, D: 2, T: 3, A: 1.5, partial01: PARTIAL, partial12: 1.5, partial23: 2, hbond: PARTIAL, other: PARTIAL };
 
+/**
+ * A bond's stereo mark as Chem4Word writes it (W, H, S, Thick), from its bondStereo's text; or as a
+ * dictRef, cml:W or cml:H, as the CML schema has it; or from MDL convention values as Marvin and
+ * other programs write them (BIOVIA CTfile Formats, bond stereo: 1 wedge, 6 hash, 4 either on a
+ * single bond, 3 a crossed, either, double bond).
+ */
+function stereoMark(st: Element | undefined, order: number): string {
+  const text = st?.textContent?.trim() ?? '';
+  if (text || !st) return text;
+  const ref = /^cml:([WH])$/.exec(st.getAttribute('dictRef')?.trim() ?? '');
+  if (ref && order === 1) return ref[1];
+  if (st.getAttribute('convention') !== 'MDL') return '';
+  const v = st.getAttribute('conventionValue')?.trim();
+  if (order === 1) return v === '1' ? 'W' : v === '6' ? 'H' : v === '4' ? 'S' : '';
+  return order === 2 && v === '3' ? 'S' : '';
+}
+
 /** A CML bond order as the number it is read as (S, D, T, A, partial01, hbond, or a number; 1 when it is none of them). */
 function orderValue(o: string): number {
   return ORDERS[o] ?? (Number.isFinite(Number(o)) && Number(o) > 0 ? Math.min(4, Number(o)) : 1);
 }
 
 /**
+ * The most characters of an atom's label read from a CML or Marvin file (an elementType that isn't
+ * an element, a label or alias, a group's title; a long condensed label is about 30): cut silently,
+ * as a damaged or hostile file can make it any length, and a label's layout takes time for each
+ * character. readCml and readCmlFile (chem-formats.ts) both cut with cmlLabel.
+ */
+export const MAX_CML_LABEL = 200;
+
+/** A label read from a CML or Marvin file, cut to MAX_CML_LABEL characters. */
+export const cmlLabel = (s: string): string => cutTo(s, MAX_CML_LABEL);
+
+/**
  * The atoms and bonds of a CML document, at its own coordinates (y down, as Chem4Word keeps
  * them); null when it has none. Atoms that are a group (Chem4Word's functional groups: OMe, Ph,
  * CO2Et) keep their name as the label.
  */
+
 export function readCml(text: string): Contents | null {
   const root = parse(text);
   if (!root || !isCml(root)) return null;
@@ -147,7 +178,9 @@ export function readCml(text: string): Contents | null {
       register(idsIn.get(m)!, key, id, own);
     }
     atoms.push({
-      id, x, y, z: z ?? 6, label: z === undefined ? type : null,
+      // (an elementType that isn't an element is shown as the atom's label: cut to MAX_CML_LABEL characters, as a damaged
+      // or hostile file can make it any length, and a label's layout takes time for each character)
+      id, x, y, z: z ?? 6, label: z === undefined ? cmlLabel(type) : null,
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
       isotope: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
       just: 'auto',
@@ -175,7 +208,7 @@ export function readCml(text: string): Contents | null {
     if (a1 === undefined || a2 === undefined || a1 === a2) continue;
     const o = cmlOrder(b);
     const order = orderValue(o);
-    const stereo = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
+    const stereo = stereoMark(all(b, 'bondStereo')[0], order);
     let display: Bond['display'] = stereo === 'W' ? 'wedge' : stereo === 'H' ? 'hashWedge' : stereo === 'S' ? 'wavy' : stereo === 'Thick' ? 'bold' : order === PARTIAL ? 'dash' : 'solid';
     // our own look for it, while its stereo mark is still the one written beside it
     const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
@@ -610,7 +643,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
       // (the order as this program reads it and writes it again: a hydrogen bond is partial01, partial12 is A)
-      const mark = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
+      const mark = stereoMark(all(b, 'bondStereo')[0], orderValue(cmlOrder(b)));
       // (a look of Chem4Word's own that isn't a wedge's or a plain line's: a dative, hydrogen, ionic or dashed bond, which the valence doesn't count as a bond)
       const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
       const looks = !own || own === 'solid' || own in STEREO_OUT;

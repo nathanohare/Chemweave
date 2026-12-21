@@ -99,7 +99,7 @@ describe('losing nothing across an await', () => {
     const lAt = panel.indexOf('export async function withLeftUnits(');
     expect(lAt).toBeGreaterThan(-1);
     const l = panel.slice(lAt, panel.indexOf('\n}\n', lAt) + 2);
-    expect(l).toMatch(/await weighLeftUnits\(doc, ex, ex\.left, fragments, stale\);/);
+    expect(l).toMatch(/await weighLeftUnits\(doc, ex, ex\.left, fragments, stale, misses\);/);
     expect(l).toContain('if (!weighed) return null;');
     const polymer = readFileSync(join(__dirname, '..', 'src/chem/polymer.ts'), 'utf8').replace(/\r\n/g, '\n');
     const wAt = polymer.indexOf('export async function weighLeftUnits(');

@@ -686,11 +686,18 @@ const CHICAGO = ['*', '†', '‡', '§'];
 
 /** The `n`th note's mark (from 1) in a numbering format: 3, iii, c, ‡ (then **, ††… as Word goes on). */
 export function noteLabel(n: number, fmt: NoteFormat): string {
+  // (no mark for a number that is none, NaN or Infinity, as romanId and letterId give none)
+  if (!Number.isFinite(n)) return '';
   n = Math.max(1, Math.floor(n));
+  // (a number read from a file, such as a section's first page number, can be any size: past what Roman numerals
+  // reach, or where letters or symbols would repeat more than 100 times, it is written in digits, as formatNumber does)
+  if (n > 3999 && (fmt === 'lowerRoman' || fmt === 'upperRoman')) return String(n);
+  if (n > 26 * 100 && (fmt === 'lowerLetter' || fmt === 'upperLetter')) return String(n);
+  if (n > 4 * 100 && fmt === 'chicago') return String(n);
   switch (fmt) {
     case 'lowerRoman': case 'upperRoman': {
       let out = '', v = n;
-      for (const [k, s] of ROMAN) while (v >= k) { out += s; v -= k; }
+      for (const [k, s] of ROMAN) while (v >= k) { out += s; v -= k; } // bounded: n ≤ 3,999 (checked above)
       return fmt === 'upperRoman' ? out.toUpperCase() : out;
     }
     case 'lowerLetter': case 'upperLetter': {
@@ -1380,10 +1387,11 @@ function romanValue(text: string): number | null {
  * references it cites (in the order references are first cited).
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs;
+  const resets = headingResets(t);
   // numbers inside tables count in their place too
   t = { ...t, runs: flatRuns(t) };
   const order = objectsInText(t.runs);
@@ -1410,7 +1418,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     if (o?.kind === 'form') { shown.set(id, formShown(o)); continue; }
     if (o?.kind === 'si') { shown.set(id, o.text || '??'); continue; }
     if (o?.kind !== 'seq') continue;
-    const n = seqStep(o, counts.get(o.name) ?? 0);
+    // (one that starts again at each heading of a level, \s, counts from 0 after such a heading: what a hidden one with no number kept shows)
+    const n = seqStep(o, resets?.(id, o) ? 0 : counts.get(o.name) ?? 0);
     counts.set(o.name, n);
     numbers?.set(id, n);
     // (one kept as Word had it but with no result in its file: the number it counts to; a hidden one shows nothing but its cached number stays in its text)
@@ -1446,14 +1455,54 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   return shown;
 }
 
-/** The paragraph each object is in (an object in a table's cell: the table's paragraph). */
+/**
+ * For caption numbers that start again at each heading of a level (SEQ's \s n: at Heading n, and so at the headings above it), whether one
+ * comes after such a heading with no number of its name between: null when the text has no styles or no such caption number. Each caption
+ * number is asked in the order of the text, once.
+ */
+function headingResets(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'paras' | 'styles'>>): ((id: number, o: { name: string; switches?: string }) => boolean) | null {
+  const styles = t.styles;
+  if (!styles || !Object.values(t.objects).some((o) => o.kind === 'seq' && o.switches !== undefined && /\\s\s*\d/i.test(o.switches))) return null;
+  const at = objectParas(t);
+  const paras = fitParas(t.paras ?? [], paraCount(rt.plainText(t.runs)));
+  const levels = paras.map((ps) => styleOf({ styles }, ps).outline ?? 0);
+  // (each level's last heading at or before each paragraph, made when a caption number of that level is first met)
+  const upTo = new Map<number, number[]>();
+  const lastHead = (n: number, p: number): number => {
+    let a = upTo.get(n);
+    if (!a) { a = []; let last = -1; for (let q = 0; q < levels.length; q++) { if (levels[q] >= 1 && levels[q] <= n) last = q; a.push(last); } upTo.set(n, a); }
+    return a[Math.min(p, a.length - 1)] ?? -1;
+  };
+  // (where the last number of each name was: a heading after it starts the count again)
+  const seen = new Map<string, number>();
+  return (id, o) => {
+    // (one that repeats the number before it, \c, starts nothing again: it shows that number, as Word does; one set to a number, \r, is that number)
+    if (o.switches !== undefined && /\\c\b/i.test(o.switches)) return false;
+    const p = at.get(id) ?? 0;
+    const before = seen.get(o.name);
+    seen.set(o.name, p);
+    const lv = o.switches === undefined ? null : /\\s\s*(\d)/i.exec(o.switches);
+    if (!lv || /\\r\s*\d/i.test(o.switches!)) return false;
+    const h = lastHead(Math.max(1, Number(lv[1])), p);
+    return h >= 0 && (before === undefined || h > before);
+  };
+}
+
+/** The paragraph each object is in (an object in a table's cell, also in a table in a cell at any depth: the outer table's paragraph). */
 export function objectParas(t: Pick<DocText, 'runs' | 'objects'>): Map<number, number> {
   const out = new Map<number, number>();
   let p = 0;
   for (const r of t.runs) {
     if (r.obj !== undefined) {
       out.set(r.obj, p);
-      for (const inner of innerObjects(t.objects[r.obj])) if (!out.has(inner)) out.set(inner, p);
+      // (without calling itself, each object once: a damaged file's table that holds itself is met once)
+      const stack = [...innerObjects(t.objects[r.obj])];
+      while (stack.length) {
+        const inner = stack.pop()!;
+        if (out.has(inner)) continue;
+        out.set(inner, p);
+        for (const x of innerObjects(t.objects[inner])) stack.push(x);
+      }
     } else for (const ch of r.text) if (ch === '\n') p++;
   }
   return out;

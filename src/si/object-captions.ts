@@ -61,6 +61,11 @@ export const isCaptionTableId = (id: string): boolean => safeFilename(id) === id
 export function captionFromLine(line: string): string {
   const caption = line.slice(markerLength(line)).replace(/\r$/, '');
   if (!caption.trim()) return '';
+  return leadMarkerKept(caption);
+}
+
+/** A caption with a leading paragraph marker ("# of runs", "!align{…}") kept as text, as a stored caption has it (a caption from an older Trash entry has it bare). */
+export function leadMarkerKept(caption: string): string {
   return markerLength(caption) > 0 ? '\\' + caption : caption;
 }
 

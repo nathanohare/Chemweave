@@ -566,6 +566,9 @@ export class NmrPanel {
   attach(panel: HTMLElement, items: (Item | null)[]): void {
     this.items = items;
     this.shown.clear();
+    // (the Spectrum window lets go of the last selection's spectrum, so it can't be shown or exported
+    // as this one's: it shows this one's once its prediction is made)
+    this.win?.refresh();
     this.hot = [];
     this.hovered = { i: -1, row: null, from: 'list' };
     const seq = ++this.seq;

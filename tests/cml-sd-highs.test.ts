@@ -29,6 +29,23 @@ const merge = (a: Contents, b: Contents): Contents => {
 const withNames = (...n: string[]) => doc(n.map((s, i) => `<cml:molecule id="m${i + 1}"><cml:name>${s}</cml:name><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0"/></cml:atomArray></cml:molecule>`).join(''));
 
 describe('CML names and labels per molecule', () => {
+  it('keeps a name only with the same ring stereochemistry, #1425', () => {
+    // Synthetic drawing fixtures with four wedge marks spaced three bonds apart.
+    const spaced = (faces: number[]) => {
+      const at = Array.from({ length: 12 }, (_, i) =>
+        atom(i + 1, 6, 30 * Math.cos(i * Math.PI / 6), 30 * Math.sin(i * Math.PI / 6)));
+      const edges = at.map((_, i) => bond(30 + i, i + 1, (i + 1) % 12 + 1));
+      faces.forEach((face, i) => {
+        at.push(atom(13 + i, 17, 60 * Math.cos(i * Math.PI / 2), 60 * Math.sin(i * Math.PI / 2)));
+        edges.push(bond(50 + i, 1 + 3 * i, 13 + i, 1, face > 0 ? 'wedge' : 'hashWedge'));
+      });
+      return contents(at, edges);
+    };
+    const a = spaced([1, 1, -1, -1]), b = spaced([1, -1, 1, -1]);
+    const old = writeCml(a, 'g').replace('<cml:molecule id="m1">', '<cml:molecule id="m1"><cml:name>Example</cml:name>');
+    expect(writeCml(a, 'g', old)).toContain('<cml:name>Example</cml:name>');
+    expect(writeCml(b, 'g', old)).not.toContain('<cml:name>Example</cml:name>');
+  });
   it('keeps each stereoisomer\'s own name through a write and read back', () => {
     const c = merge(centre(0, true), centre(500, false));
     const first = writeCml(c, 'g1');

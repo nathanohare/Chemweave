@@ -282,7 +282,8 @@ export function fitEquation(f: Fit, digits = 4): string {
       return `y = ${parts.join('')}`;
     }
     case 'exp': return `y = ${n(f.coef[0])}e^${n(f.coef[1])}x`;
-    case 'order1': return `y = ${n(f.coef[0])}e^(−${n(f.coef[1])}x)`;
+    // (k is above 0 for a decay; for a rise it is below, and the exponent's own sign shows: e^(0.5x), not e^(−−0.5x))
+    case 'order1': return f.coef[1] < 0 ? `y = ${n(f.coef[0])}e^(${n(-f.coef[1])}x)` : `y = ${n(f.coef[0])}e^(−${n(f.coef[1])}x)`;
     case 'order2': return `1/y = ${n(1 / f.coef[0])}${signed(f.coef[1])}x`;
     case 'arrhenius': return `k = ${n(f.coef[0])}·e^(−Ea/RT)`;
     case 'eyring': return `k = (kB·T/h)·e^(ΔS‡/R)·e^(−ΔH‡/RT)`;

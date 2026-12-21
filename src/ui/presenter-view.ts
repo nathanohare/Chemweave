@@ -202,8 +202,9 @@ export class PresenterView {
     if (!this.root) return;
     // (what the show ends with goes to the presentation it showed, though another show may start meanwhile)
     const shown = shownDeck(this.deck);
-    const ink = this.ink?.any ? this.ink.all() : null;
+    // (taken off first: a stroke still being drawn as the show ends is kept with the rest, as in present.ts)
     this.ink?.remove();
+    const ink = this.ink?.any ? this.ink.all() : null;
     this.ink = null;
     this.actions = null;
     window.removeEventListener('keydown', this.keyHandler, true);

@@ -1,0 +1,11 @@
+Fixed: Files: a V3000 RXN reaction file cut short after its starting materials is no longer opened as a reaction with its products missing.
+Fixed: Files: Save As SD File now writes text read as chemistry outside the reaction (or in a drawing with no reaction) as structures, as Save As MOL does, instead of leaving it out; text set to Chemical that can't be read as a structure is named in a note.
+Fixed: Files: Save As RXN no longer says ionic, partial or quadruple bonds were left out when only a structure outside the reaction has them.
+Fixed: Files: text with braces of its own, such as 13C{1H} NMR, keeps its braces when saved as a Marvin document and opened again, and only Marvin's own formatting codes are taken out of another program's text boxes.
+Fixed: Files: Marvin documents with wedges given as MDL stereo values or as cml:W and cml:H marks now open with their wedges and hashes.
+Fixed: Files: a crossed (either) double bond given as an MDL stereo value, and wedges given as cml:W and cml:H marks, in a Word document's chemistry now open as drawn instead of plain.
+Fixed: Files: any dinitrogen (N2) or dioxygen (O2) label that takes no bond from the structure, such as one joined to a metal by a dative bond, is saved as N≡N or O=O, not as an N–N or O–O single bond; its label tooltip and the structure's formula and mass now give N2 and O2, not hydrazine and hydrogen peroxide. A charged N2 or O2 label is still saved as a chain.
+Fixed: Files: a ¹³CO₂ label on a metal saved as a Marvin document now opens as the label with its mass number, instead of drawn out.
+Fixed: Files: another program's carboxylate group labeled CO2 and joined to a metal by a coordination bond now opens drawn out, in molfiles and Marvin documents, instead of as a CO2 label with a charge that changed its meaning when saved again.
+Fixed: Canvas: a label with aluminum, gallium, indium or thallium written after its ligands (Me2Al, Et2AlCl, ClAlEt2) is read as that metal, joined by it, so a chloride bridging it and another metal is read as an ate complex, as with AlMe2; a metal label written with the metal last (Cl2Pd) now gets an electron count, with a note that its label isn't read for its ligands.
+Under the hood: ChemDoodle JSON and multi-structure SD and RXN saves of large drawings do less repeated work; one shared list of reaction step roles.

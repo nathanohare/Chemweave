@@ -213,7 +213,8 @@ export function pictureDpi(b: Uint8Array, mime: string): number | null {
     for (let i = 8; i + 12 <= b.length;) {
       const len = dv.getUint32(i);
       const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
-      if (type === 'pHYs' && len >= 9 && b[i + 16] === 1) return dv.getUint32(i + 8) * 0.0254;
+      // (a density of 0 says nothing, PNG 1.2 section 4.2.4.2: the picture is at 96 an inch, not infinitely big)
+      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const x = dv.getUint32(i + 8); return x > 0 ? x * 0.0254 : null; }
       if (type === 'IDAT' || type === 'IEND') break;
       i += 12 + len;
     }
@@ -238,6 +239,11 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
   const k = Math.min(1, room.w / w, room.h / h);
   w *= k; h *= k;
   return { kind: 'picture', src: dataUrl(bytes, mime), w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, px: { w: px.w, h: px.h } };
+}
+
+/** A compound's structure picture (not a PDF) as it prints on its spectra's structure boxes, for the Spectra page to show it at the same size; null when it isn't one. */
+export function structurePicture(name: string, bytes: Uint8Array): Extract<DocObject, { kind: 'picture' }> | null {
+  return pictureObject(name, bytes, STRUCTURE_MAX);
 }
 
 // ---------------------------------------------------------------- the compiler
@@ -337,6 +343,8 @@ class Compiler {
   private clearAtBlock = false;
   /** How many pages the last PDF read for a picture has. */
   private pdfPageCount: number | null = null;
+  /** Each picture-only compound's structure picture for its spectra's structure boxes, read once (null: it can't be used, said once in the notes). */
+  private readonly boxPictures = new Map<string, Extract<DocObject, { kind: 'picture' }> | null>();
   readonly structures: SiStructureRef[] = [];
   /** Groups of floating figures made so far (each spectrum's structure box is one). */
   private groups = 0;
@@ -730,7 +738,7 @@ class Compiler {
   }
 
   /** The pages (numbered from 1) of the PDF drawn last that could not be drawn, and how many pages were drawn. */
-  private lastPdf: { failed: number[] | 'all'; drawn: number } = { failed: [], drawn: 0 };
+  private lastPdf: { failed: number[] | 'all'; drawn: number; partial?: boolean } = { failed: [], drawn: 0 };
   /** The attached PDFs drawn by a full compile, by compound ("field\nfile"): what was found about any other is forgotten at the end. */
   private undrawnSeen = new Map<string, Set<string>>();
 
@@ -744,7 +752,7 @@ class Compiler {
       seen.add(`${field}\n${file}`);
       this.undrawnSeen.set(owner, seen);
     }
-    this.p.noteUndrawnPages(owner, field, file, this.lastPdf.failed, this.lastPdf.drawn, this.preview);
+    this.p.noteUndrawnPages(owner, field, file, this.lastPdf.failed, this.lastPdf.drawn, this.preview || !!this.lastPdf.partial);
   }
 
   /** noteUndrawn for a PDF just drawn by pdfPictures, when it was drawn or could not be read (not when PDFs can't be placed here). */
@@ -775,6 +783,8 @@ class Compiler {
     this.pdfPageCount = of;
     if (this.preview && of > pages.length) this.notes.push(`${where}: the live preview shows the first page of ${name} (it has ${of}); Compile prints them all.`);
     this.failedPages(pages, name, where);
+    // (only the first pages read, as for a structure box or a table cell: what a fuller drawing found about the rest stays)
+    if (of > pages.length) this.lastPdf.partial = true;
     return pages.map((pg) => {
       let w = pg.w, h = pg.h;
       if (widthPt) { h *= widthPt / w; w = widthPt; }
@@ -1438,9 +1448,18 @@ class Compiler {
   private async boxParts(c: SiCompound, item: Json, eff: SpectrumLayout): Promise<BoxParts> {
     const mol = this.p.hasStructure(c) ? await this.p.readStructure(c) : '';
     const contents = mol ? this.host.contentsOf(mol) : null;
-    const own = contents ? this.host.sizeOf(contents) : null;
     const caption = eff.caption ? captionText(c, item) : '';
-    return { mol, contents, own, id: displayId(this.report, c.id), caption, made: !String(item.struct_caption ?? '').trim() };
+    // a compound with only a picture for its structure (pasted, or from a PDF import) shows that picture on the box
+    let pic: BoxParts['pic'] = null;
+    if (!contents) {
+      const file = str(dict(valuesOf(c).structure).image_override);
+      if (file) {
+        if (!this.boxPictures.has(c.id)) this.boxPictures.set(c.id, await this.firstPicture(joinPath(c.folder, file), STRUCTURE_MAX, `${displayId(this.report, c.id)} ▸ Spectra`, { owner: c.id, field: 'structure', file }));
+        pic = this.boxPictures.get(c.id) ?? null;
+      }
+    }
+    const own = contents ? this.host.sizeOf(contents) : pic ? { w: pic.w, h: pic.h } : null;
+    return { mol, contents, own, pic, id: displayId(this.report, c.id), caption, made: !String(item.struct_caption ?? '').trim() };
   }
 
   /** A spectrum's header or caption as runs. One made from the peak report (`made`) writes its solvent with real
@@ -1454,14 +1473,14 @@ class Compiler {
 
   /** The box's size with the structure at `eff`'s size. */
   private boxSize(b: BoxParts, eff: SpectrumLayout): { w: number; h: number } {
-    const size = b.contents ? structureSize(b.own, eff.struct_scale) : { w: 0, h: 0 };
+    const size = b.contents || b.pic ? structureSize(b.own, eff.struct_scale) : { w: 0, h: 0 };
     return structureBoxSize(size, b.id, idSizeOf(eff), b.caption, eff.caption_size);
   }
 
   /** The compound's structure, ID and caption on a box over a spectrum (in its corner, where it was dragged or placed), or at `place` (above or beside it). */
   private async structureBox(b: BoxParts, eff: SpectrumLayout, spec: { x: number; y: number; w: number; h: number }, z: () => number, place?: { x: number; y: number }): Promise<DocObject[]> {
-    const { mol, contents, own, id, caption, made } = b;
-    const size = contents ? structureSize(own, eff.struct_scale) : { w: 0, h: 0 };
+    const { mol, contents, own, pic, id, caption, made } = b;
+    const size = contents || pic ? structureSize(own, eff.struct_scale) : { w: 0, h: 0 };
     const idSize = idSizeOf(eff);
     const capRuns = caption ? this.nmrRuns([caption], !!made) : [];
     const { w, h } = structureBoxSize(size, id, idSize, caption, eff.caption_size);
@@ -1482,6 +1501,8 @@ class Compiler {
     if (contents) {
       const scale = own && own.w > 0 ? size.w / own.w : 1;
       out.push({ kind: 'drawing', contents, ...(Math.abs(scale - 1) > 1e-3 ? { scale: Math.round(scale * 1000) / 1000 } : {}), float: at(bx + (w - size.w) / 2, by + SI_BOX_PAD, `Structure ${id}`) });
+    } else if (pic) {
+      out.push({ ...pic, w: round2(size.w), h: round2(size.h), float: at(bx + (w - size.w) / 2, by + SI_BOX_PAD, `Structure ${id}`) });
     } else if (mol) this.notes.push(`${id}: its structure could not be drawn on its spectra; omitted.`);
     return out;
   }
@@ -1775,7 +1796,7 @@ export { coverSpacing } from './front-layout';
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
 /** What a spectrum's structure box holds (see Compiler.boxParts). */
-interface BoxParts { mol: string; contents: Contents | null; own: { w: number; h: number } | null; id: string; caption: string; /** the caption was made from the peak report, not typed */ made?: boolean }
+interface BoxParts { mol: string; contents: Contents | null; own: { w: number; h: number } | null; /** the compound's structure picture, when it has no structure file */ pic?: Extract<DocObject, { kind: 'picture' }> | null; id: string; caption: string; /** the caption was made from the peak report, not typed */ made?: boolean }
 
 /** The room the Spectra section's heading takes at the top of its first page (points). */
 const HEADING_ROOM = 34;
@@ -1804,7 +1825,7 @@ function textRuns(runs: Run[], look: RunStyle): TextRun[] {
  * Links to places the compiled SI doesn't have taken off (a compound's spectra left out of it, a
  * compound not printed): the text stays, in the look of the text round it.
  */
-function dropDeadLinks(t: DocText, look: RunStyle): DocText {
+export function dropDeadLinks(t: DocText, look: RunStyle): DocText {
   const marks = new Set(bookmarksOf(t).map((b) => b.name));
   const fix = (runs: TextRun[]): TextRun[] => runs.map((r) => {
     if (!r.link?.startsWith('#si_') || marks.has(r.link.slice(1))) return r;
@@ -1813,7 +1834,9 @@ function dropDeadLinks(t: DocText, look: RunStyle): DocText {
     if (look.underline && rest.underline) delete rest.underline;
     return rest;
   });
-  const objects = Object.fromEntries(Object.entries(t.objects).map(([k, o]) => [k, o.kind === 'textbox' ? { ...o, runs: fix(o.runs) } : o]));
+  // (in text boxes and in table cells, as in the text)
+  const objects = Object.fromEntries(Object.entries(t.objects).map(([k, o]) => [k, o.kind === 'textbox' ? { ...o, runs: fix(o.runs) }
+    : o.kind === 'table' ? { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map((c) => ({ ...c, runs: fix(c.runs) }))) } } : o]));
   return { ...t, runs: fix(t.runs), objects };
 }
 
