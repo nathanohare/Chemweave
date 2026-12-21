@@ -91,7 +91,10 @@ export class SiManuscriptPage {
       // (the window's own drop handler opens files as documents: not for files added here)
       e.preventDefault();
       markFilesTaken(e);
-      void readDropped(files).then(({ got, failed }) => {
+      // (what can't be added is said before any of it is read: a large file of another kind is not loaded for nothing)
+      const ok = this.addable(files);
+      if (!ok.length) return;
+      void readDropped(ok).then(({ got, failed }) => {
         // (the files that could be read are added; the others are named in one message)
         const why = dropFailureMessage(failed);
         if (why) this.host.flash(why, 8000);
@@ -209,12 +212,18 @@ export class SiManuscriptPage {
     }
   }
 
-  private async add(files: { name: string; bytes: Uint8Array }[], replace = false): Promise<void> {
-    if (!files.length) return;
-    if (this.p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+  /** Those of these files that can be added here, by their names; why the others can't is said (none when the project is read-only). */
+  private addable<T extends { name: string }>(files: T[]): T[] {
+    if (!files.length) return [];
+    if (this.p.readOnly) { this.host.flash('This SI project is open read-only.'); return []; }
     const ok = files.filter((f) => MS_EXTS.includes(extOf(f.name).slice(1)));
     const not = files.filter((f) => !ok.includes(f));
     if (not.length) this.host.flash(`${not.map((f) => `“${f.name}”`).join(', ')} ${not.length === 1 ? 'is' : 'are'} not a PDF, Word or ChemDraw file.`, 6000);
+    return ok;
+  }
+
+  private async add(files: { name: string; bytes: Uint8Array }[], replace = false): Promise<void> {
+    const ok = this.addable(files);
     if (!ok.length) return;
     const added: string[] = [];
     await this.host.act(ok.length === 1 ? `Add Manuscript File ${ok[0].name}` : `Add ${ok.length} Manuscript Files`, async () => {
