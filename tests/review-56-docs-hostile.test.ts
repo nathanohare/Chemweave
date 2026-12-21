@@ -72,6 +72,75 @@ describe('values kept from an Excel file whose names use other names', () => {
   });
 });
 
+describe('formulas and names looked through again and again when a workbook is saved', () => {
+  /** What `fileValues` gives for the cells of column B, and how many formulas were read for it. */
+  const saved = (wb: Workbook, cells: number) => {
+    const s = wb.sheets[0];
+    reads.n = 0;
+    const of = fileValues(wb);
+    const got = Array.from({ length: cells }, (_, i) => of(s, keyOf(i, 1)));
+    return { got, n: reads.n };
+  };
+  const keep = (wb: Workbook, at: [number, number][]) => keepFileValues(wb, new Map([[wb.sheets[0], new Map(at.map(([r, c]) => [keyOf(r, c), { v: r + 100 * c }] as const))]]));
+
+  it('looks through a formula and the names it uses once, whether a kept value under it is still good or not', () => {
+    // no source needed: spreadsheet formula text, not chemistry (LENB as above)
+    const cells = 200, under = 300;
+    for (const own of [false, true]) {
+      const wb = new Workbook(['S']), s = wb.sheets[0];
+      wb.names.push({ name: 'Many', formula: '=' + Array.from({ length: under }, (_, i) => `S!D${i + 1}`).join('+') });
+      wb.build(() => {
+        s.setInput(0, 0, '7');
+        s.setInput(0, 4, '=LENB(A1)');
+        for (let i = 0; i < under; i++) s.setInput(i, 3, '=1+1');
+        // (each kept value reads the same plain formula, or one of its own; either reads the names, and E1's kept value)
+        for (let i = 0; i < cells; i++) { s.setInput(i, 2, '=E1+Many'); s.setInput(i, 1, `=LENB(5)*C${own ? i + 1 : 1}`); }
+      });
+      keep(wb, [[0, 4], ...Array.from({ length: cells }, (_, i): [number, number] => [i, 1])]);
+      const good = saved(wb, cells);
+      expect(good.got).toEqual(Array.from({ length: cells }, (_, i) => i + 100));
+      expect(good.n).toBeLessThanOrEqual(3 * cells + 2 * under);
+      s.setInput(0, 0, '8');
+      const gone = saved(wb, cells);
+      expect(gone.got).toEqual(Array(cells).fill(undefined));
+      expect(gone.n).toBeLessThanOrEqual(3 * cells + 2 * under);
+    }
+  }, 60_000);
+
+  it('lets go of every value in a loop of formulas when one of them reads a value that changed, wherever it is asked first', () => {
+    for (let first = 0; first < 4; first++) {
+      const wb = new Workbook(['S']), s = wb.sheets[0];
+      // B1 reads C1, C1 reads B2 and D1, B2 reads C2, C2 reads B1: a loop. D1 reads E1, whose kept value goes with A1. B3 reads B2; B4 reads only F1.
+      wb.build(() => { for (const [r, c, v] of [[0, 0, '7'], [0, 1, '=LENB(C1)'], [0, 2, '=D1+B2'], [1, 1, '=LENB(C2)'], [1, 2, '=B1+1'], [0, 3, '=E1+1'], [0, 4, '=LENB(A1)'], [2, 1, '=LENB(B2)'], [3, 1, '=LENB(F1)'], [0, 5, '=1+1']] as const) s.setInput(r, c, v); });
+      keep(wb, [[0, 1], [1, 1], [2, 1], [3, 1], [0, 4]]);
+      const all = () => { const of = fileValues(wb); of(s, keyOf(first, 1)); return [0, 1, 2, 3].map((r) => of(s, keyOf(r, 1))); };
+      expect(all()).toEqual([100, 101, 102, 103]);
+      s.setInput(0, 0, '8');
+      expect(all(), `B${first + 1} first`).toEqual([undefined, undefined, undefined, 103]);
+    }
+  });
+
+  it('reads a name once for all the sheets that have names of their own', () => {
+    const sheets = 60;
+    const wb = new Workbook(Array.from({ length: sheets }, (_, i) => `S${i}`));
+    wb.names.push({ name: 'Long', formula: '=' + Array(200).fill('SUM(1)').join('+') + '+Rate' }, { name: 'Rate', formula: '=S0!A1' });
+    // (each sheet's own Rate wins there)
+    wb.sheets.forEach((s, i) => wb.names.push({ name: i ? 'Rate' : 'Other', formula: `=S${i}!A2`, sheet: s }));
+    wb.build(() => wb.sheets.forEach((s) => { s.setInput(0, 0, '1'); s.setInput(1, 0, '2'); s.setInput(0, 1, '=LENB(5)*Long'); }));
+    const values = new Map(wb.sheets.map((s, i) => [s, new Map([[keyOf(0, 1), { v: i }]])]));
+    reads.n = 0;
+    keepFileValues(wb, values);
+    // (each cell's own formula, Long, Rate and each sheet's)
+    expect(reads.n).toBeLessThanOrEqual(2 * sheets + 5);
+    const of = () => { const f = fileValues(wb); return wb.sheets.map((s) => f(s, keyOf(0, 1))); };
+    expect(of()).toEqual(wb.sheets.map((_, i) => i));
+    wb.sheets[7].setInput(1, 0, '3');
+    expect(of()).toEqual(wb.sheets.map((_, i) => (i === 7 ? undefined : i)));
+    wb.sheets[0].setInput(0, 0, '3');
+    expect(of()).toEqual(wb.sheets.map((_, i) => (i === 7 || i === 0 ? undefined : i)));
+  });
+});
+
 describe('the drawing taken out of a hostile SVG', () => {
   /** Milliseconds a call takes. */
   const ms = (fn: () => void) => { const t = performance.now(); fn(); return performance.now() - t; };
