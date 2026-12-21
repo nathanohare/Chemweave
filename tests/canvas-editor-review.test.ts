@@ -98,3 +98,53 @@ describe('Align and Distribute with tied text', () => {
     expect(caps.map((c, i) => from(doc, mols[i], c))).toEqual(was);
   });
 });
+
+describe('a structure cut in two', () => {
+  /** Ethylbenzene drawn from its CH3, with its ID label and descriptors; the ring's and the ethyl's atoms. */
+  function ethylbenzene(): { doc: Doc; ed: any; me: number; cut: number; ring: number[]; label: number; desc: number } {
+    const { doc, ed } = editor();
+    let me = 0, cut = 0, label = 0, desc = 0, ring: number[] = [];
+    doc.edit('Build', () => {
+      const L = doc.style.bondLength;
+      const ethyl = chain(doc, 3, 0, 0);
+      me = ethyl[0];
+      cut = doc.bondBetween(ethyl[0], ethyl[1])!.id;
+      ring = [ethyl[2]];
+      const c = { x: 3 * L, y: 0 };
+      for (let i = 1; i < 6; i++) ring.push(doc.addAtom(c.x - L * Math.cos(i * Math.PI / 3), c.y + L * Math.sin(i * Math.PI / 3), 6).id);
+      ring.forEach((x, i) => doc.addBond(x, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+      const all = [...ethyl.slice(0, 2), ...ring];
+      label = tie(doc, all, '1');
+      desc = tie(doc, all, 'C8H10', 'descriptors');
+    });
+    return { doc, ed, me, cut, ring, label, desc };
+  }
+
+  it('keeps its descriptors with the larger piece, as its ID label', () => {
+    const { doc, me, cut, ring, label, desc } = ethylbenzene();
+    doc.edit('Cut', () => doc.removeBond(cut));
+    doc.edit('Move', () => doc.moveAtoms([me], -20, 0));
+    for (const id of [label, desc]) {
+      expect(doc.captions.get(id)!.attach!.atoms).toContain(ring[0]);
+      expect(doc.captions.get(id)!.attach!.atoms).not.toContain(me);
+    }
+    doc.edit('Delete', () => doc.removeAtom(me));
+    expect(doc.captions.has(desc)).toBe(true);
+  });
+
+  it('counts a grouped counterion with the piece it is grouped with', () => {
+    const { doc, me, cut, ring, desc } = ethylbenzene();
+    // (each piece grouped with a one-atom chloride: the ring's is still the larger)
+    doc.edit('Cut', () => {
+      doc.removeBond(cut);
+      const cl = doc.addAtom(0, 200, 17, { charge: -1, grp: 1 }).id;
+      for (const x of doc.fragmentOf(ring[0])) doc.updateAtom(x, { grp: 1, ...(x === ring[0] ? { charge: 1 } : {}) });
+      const c = doc.captions.get(desc)!;
+      doc.updateCaption(desc, { attach: { ...c.attach!, atoms: [cl, ...c.attach!.atoms].sort((x, y) => x - y) } });
+    });
+    const at = doc.captions.get(desc)!.attach!.atoms;
+    expect(at).toContain(ring[0]);
+    expect([...at].some((x) => doc.atoms.get(x)!.z === 17)).toBe(true);
+    expect(at).not.toContain(me);
+  });
+});

@@ -31,18 +31,16 @@ export function defaultGap(doc: Doc): number {
 
 /** The structure a caption is tied to, as it is now (empty when it is gone). */
 export function attachedAtoms(doc: Doc, a: Attachment): Set<number> {
-  // (descriptors are worked out for the whole salt, its ions grouped together: the text sits by all of it and is not tied to one ion, which may be the counterion)
-  if (a.role === 'descriptors') {
-    const id = a.atoms.find((x) => doc.atoms.has(x));
-    return id === undefined ? new Set() : saltFragment(doc, id);
-  }
   // (the largest piece the listed atoms are in now, as the Eraser and Delete choose it: a structure cut in two, or
   // with an atom erased from its middle, keeps its label on the larger piece; the one with the lowest atom id on a tie, as the reaction step names it)
+  // (descriptors are worked out for the whole salt, its ions grouped together: the text sits by all of it and is not tied to one ion, which may
+  // be the counterion, so whole salts are compared)
+  const piece = (x: number) => (a.role === 'descriptors' ? saltFragment(doc, x) : doc.fragmentOf(x));
   let best: Set<number> | undefined, bestLow = Infinity;
   const seen = new Set<number>();
   for (const x of a.atoms) {
     if (!doc.atoms.has(x) || seen.has(x)) continue;
-    const f = doc.fragmentOf(x);
+    const f = piece(x);
     for (const y of f) seen.add(y);
     const low = minOf(f);
     if (!best || f.size > best.size || (f.size === best.size && low < bestLow)) { best = f; bestLow = low; }
