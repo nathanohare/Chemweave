@@ -112,6 +112,39 @@ export function textRuns(text: string): Run[] {
   return out;
 }
 
+/**
+ * A fit's equation (y = 2e^0.5x, k = A·e^(−Ea/RT)) as markup: each power raised whole (e^{0.5x},
+ * e^{−Ea/RT}), not only its first character, and any other _, ^ or \\ kept as it is.
+ */
+export function fitMarkup(eq: string): string {
+  let out = '';
+  for (let i = 0; i < eq.length; i++) {
+    const ch = eq[i];
+    if (ch === '\\' || ch === '_' || ch === '{' || ch === '}') { out += ch === '_' || ch === '\\' ? `\\${ch}` : ch; continue; }
+    if (ch !== '^' || i + 1 >= eq.length) { out += ch === '^' ? '\\^' : ch; continue; }
+    let end: number;
+    let power: string;
+    if (eq[i + 1] === '(') {
+      // (a bracketed power: up to its closing bracket, the brackets left out once it is raised)
+      let depth = 0;
+      end = i + 1;
+      // bounded: by the equation's length
+      for (; end < eq.length; end++) { if (eq[end] === '(') depth++; else if (eq[end] === ')' && --depth === 0) break; }
+      power = eq.slice(i + 2, Math.min(end, eq.length));
+    } else {
+      end = i + 1;
+      // bounded: by the equation's length
+      while (end < eq.length && !/[\s)·]/.test(eq[end])) end++;
+      power = eq.slice(i + 1, end);
+      end--;
+    }
+    if (!power || power.includes('}')) { out += '\\^'; continue; }
+    out += `^{${power}}`;
+    i = end;
+  }
+  return out;
+}
+
 interface TextOpts {
   size: number; bold?: boolean; color?: string; align?: 'left' | 'center' | 'right'; angle?: 0 | 90; family: string;
   /** A title's own runs, with bold and italic text (titleRunsOf): drawn in place of the markup's (lines joined by a space). */
@@ -994,10 +1027,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     polyline(ctx, pts, plot);
     ctx.setLineDash([]);
     // a chemistry fit's equation comes with what it works out (k, Ea, ΔH‡…)
-    const lines = [...(s.fit.showEq ? [fitEquation(f), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
+    // (the equation's powers are raised whole, e^{0.5x}; what it works out and R² are plain text)
+    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
     if (!lines.length) return;
     const lfs = fs * 0.95;
-    const bw = most(lines.map((l) => measure(ctx, l, opt(lfs)))), bh = lines.length * lfs * 1.3;
+    const lineOpt = (k: number, more: Partial<TextOpts> = {}) => opt(lfs, { ...more, plain: !(s.fit!.showEq && k === 0) });
+    const bw = most(lines.map((l, k) => measure(ctx, l, lineOpt(k)))), bh = lines.length * lfs * 1.3;
     let bx: number, by: number;
     if (s.fit.labelAt) { bx = plot.x + s.fit.labelAt.x * plot.w; by = plot.y + s.fit.labelAt.y * plot.h; }
     else {
@@ -1019,7 +1054,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       }
       bx = best.x; by = best.y;
     }
-    lines.forEach((l, k) => text(ctx, l, bx, by + lfs * (1 + k * 1.3), opt(lfs, { color })));
+    lines.forEach((l, k) => text(ctx, l, bx, by + lfs * (1 + k * 1.3), lineOpt(k, { color })));
     fitLabels.push({ series: i, box: { x: bx - 2, y: by - 2, w: bw + 4, h: bh + 4 } });
   });
 

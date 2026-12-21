@@ -57,7 +57,9 @@ export interface KpiTile extends TileBase {
 }
 export interface TableTile extends TileBase { kind: 'table'; source: Source; columns?: string[]; sortBy?: string; descending?: boolean; maxRows?: number }
 export interface SlicerTile extends TileBase { kind: 'slicer'; source: Source; column: string; selected?: string[] }
-export interface GalleryTile extends TileBase { kind: 'gallery'; source: Source; structure: string; labels?: string[]; size?: number }
+/** At most this many cards in a Structure Gallery unless its settings say otherwise (a card and a picture each). */
+export const GALLERY_CARDS = 200;
+export interface GalleryTile extends TileBase { kind: 'gallery'; source: Source; structure: string; labels?: string[]; size?: number; maxCards?: number }
 export interface TextTile extends TileBase { kind: 'text'; text: string; size?: number; bold?: boolean; align?: 'left' | 'center' | 'right'; color?: string }
 
 export type Tile = ChartTile | KpiTile | TableTile | SlicerTile | GalleryTile | TextTile;
@@ -290,6 +292,9 @@ export function shownRows(res: Resolved, mask: Map<Sheet, Set<number>>): number[
 }
 
 /** A headline number: an aggregate of a column over the rows the slicers leave, or a formula. */
+/** A headline number's automatic name: its statistic and column ("Average of Score"); a count of rows names no column, as it counts the rows whatever the column. */
+export const kpiName = (t: KpiTile): string => `${AGGREGATE_NAMES[t.agg]}${t.column && t.agg !== 'count' ? ` of ${t.column}` : ''}`;
+
 export function kpiValue(wb: Workbook, t: KpiTile, mask: Map<Sheet, Set<number>>): Value {
   if (t.formula?.trim()) return wb.formulaAt(wb.sheet, t.formula, { row: 0, col: 0 }, 0, 0);
   const res = resolveSource(wb, t.source);
