@@ -2093,7 +2093,13 @@ export class SheetView {
       for (const line of lines) {
         // where the line is in the text, for its runs' looks
         const from = looks ? Math.max(at, text.indexOf(line, at)) : 0;
-        this.drawLine(line, style, x, w, pad, ty + lineH * 0.78, align, looks?.slice(from, from + line.length));
+        const base = ty + lineH * 0.78;
+        this.drawLine(line, style, x, w, pad, base, align, looks?.slice(from, from + line.length));
+        // (words with looks of their own are underlined by drawLine)
+        if (style.underline && !looks && line) {
+          const lw = style.chem ? this.piecesWidth(line, style) : this.textWidth(line, font);
+          ctx.fillRect(align === 'right' ? x + w - pad - lw : align === 'center' ? x + (w - lw) / 2 : x + pad, base + 2, lw, Math.max(1, this.zoom));
+        }
         at = from + line.length;
         ty += lineH;
       }
@@ -2989,6 +2995,13 @@ export class SheetView {
     this.copied = null;
     this.host.cancelCopy?.(true);
     if (changed || fillCells) {
+      // a line break typed in (Alt+Enter) turns Wrap Text on, as in Excel, so it shows (a wrap taken off afterwards stays off)
+      const breaks = (t: string) => t.split('\n').length;
+      const wrapsAt = (r: number, c: number) => {
+        // (a molfile typed in becomes a structure)
+        if (breaks(text.trimEnd()) <= breaks(e.original) || /^M {2}END/m.test(text) || (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') || s.styleAt(r, c)?.wrap) return;
+        s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { wrap: true });
+      };
       wb.edit('Typing', () => {
         if (allSelected) {
           // the same typing in every selected cell, in every block (formulas move with each cell)
@@ -3007,10 +3020,12 @@ export class SheetView {
               if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else s.typeInput(r, c, text, runs);
+              wrapsAt(r, c);
             }
           }
         } else {
           this.typeInto(s, e.r, e.c, text, runs);
+          wrapsAt(e.r, e.c);
           this.widenForDate(s, e.r, e.c, text);
         }
       }, this.place());
