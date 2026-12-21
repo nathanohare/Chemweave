@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, exportText, importSettings, parseSettings, settingsText } from '../src/settings';
 import { DEFAULT_KEYS, Keymap } from '../src/editor/keymap';
+import { parseQuick } from '../src/ui/quick-bar';
 
 describe('settings saved while the Sketch tool was there', () => {
   const old = JSON.stringify({ ...JSON.parse(settingsText(DEFAULT_SETTINGS)), penSketch: true, touchMode: 'on' });
@@ -28,10 +29,26 @@ describe('settings saved while the Sketch tool was there', () => {
     expect('penSketch' in got!.settings).toBe(false);
   });
 
-  it('keep a key that was set to the tool from touching the other keys', () => {
-    const k = new Keymap({ command: { 'Ctrl+Alt+J': 'tool sketch' } });
-    for (const ctx of Object.keys(DEFAULT_KEYS) as (keyof typeof DEFAULT_KEYS)[])
-      for (const [chord, action] of Object.entries(DEFAULT_KEYS[ctx])) expect(k.lookup(ctx, chord)).toBe(action);
+  it('give a key that was set to the tool back its usual tool', () => {
+    // (x picks a tool of its own in empty space)
+    const usual = DEFAULT_KEYS.space.x;
+    expect(usual).toMatch(/^tool /);
+    const k = new Keymap({ space: { x: 'tool sketch', 'Ctrl+Alt+J': 'tool sketch' } });
+    expect(k.lookup('space', 'x')).toBe(usual);
+    expect(k.lookup('space', 'Ctrl+Alt+J')).toBeUndefined();
+    // (a key set to a tool that is still there is kept)
+    expect(new Keymap({ space: { x: 'tool eraser' } }).lookup('space', 'x')).toBe('tool eraser');
+  });
+
+  it('lose its buttons on the Quick Access Toolbar, and keep the others', () => {
+    expect(parseQuick(['save', 'pen-sketch', 'undo', 'tool-sketch'])).toEqual(['save', 'undo']);
+  });
+
+  it('lose its buttons in the toolboxes', () => {
+    // withoutRetired is inside main.ts: its rule for a command is read from there
+    const src = readFileSync('src/main.ts', 'utf8');
+    const fn = src.slice(src.indexOf('function withoutRetired('), src.indexOf('function toolButton('));
+    expect(fn.match(/RETIRED_COMMANDS\.has\(/g)).toHaveLength(2);
   });
 });
 

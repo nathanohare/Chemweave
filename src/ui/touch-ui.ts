@@ -45,7 +45,7 @@ function apply(): void {
 export function setTouchMode(m: TouchMode): void { mode = m; apply(); }
 
 /** One key on the keypad: its face, a tooltip, and what it does on an atom and on a bond. */
-export interface PadKey { face: string; title: string; atom?: string; bond?: string; cmd?: string; cls?: string }
+export interface PadKey { face: string; title: string; atom?: string; bond?: string; cmd?: string }
 
 export const PAD_KEYS: PadKey[][] = [
   [
@@ -113,7 +113,6 @@ function buildKeypad(h: TouchUiHost): HTMLElement {
       b.type = 'button';
       b.textContent = k.face;
       b.title = k.title;
-      if (k.cls) b.classList.add(k.cls);
       if (k.cmd) b.dataset.padCmd = k.cmd;
       // the drawing keeps its highlight: a press on a key doesn't take the focus or the pointer
       b.addEventListener('pointerdown', (e) => e.preventDefault());
