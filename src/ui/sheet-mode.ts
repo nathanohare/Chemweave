@@ -2646,7 +2646,7 @@ export class SheetMode {
     } else if (got.own) {
       try {
         const o = JSON.parse(got.own);
-        if (o?.kind === OWN_KIND) block = reviveBlock(o.block, o.book, wb);
+        if (o?.kind === OWN_KIND) block = reviveBlock(o.block, o.book, wb, o.rich);
       } catch {
         block = null;
       }
@@ -3439,17 +3439,43 @@ function clipBookId(wb: Workbook): string {
   return id;
 }
 
-/** Our own clipboard copy of some cells, as text: the cells, and the id of the workbook they came from. */
+/** Prints of workbooks' rich values (pictures placed in cells), each worked out once. */
+const richPrints = new WeakMap<object, string>();
+/**
+ * A print of a workbook's rich values: the same for the same file opened again, in another window or after the program
+ * was closed, where a cell's pointer means the same picture. Undefined for a workbook with none.
+ */
+function richPrint(wb: Workbook): string | undefined {
+  const rich = wb.excel?.richValues;
+  if (!rich) return undefined;
+  let print = richPrints.get(rich);
+  if (!print) {
+    // (two 32-bit FNV-1a runs, as attached.ts's)
+    const all = JSON.stringify(rich);
+    let h1 = 0x811c9dc5, h2 = 0x01000193 ^ all.length;
+    for (let i = 0; i < all.length; i++) {
+      const c = all.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13);
+    }
+    richPrints.set(rich, (print = `${all.length}.${(h1 >>> 0).toString(36)}.${(h2 >>> 0).toString(36)}`));
+  }
+  return print;
+}
+
+/** Our own clipboard copy of some cells, as text: the cells, the id of the workbook they came from, and (for cells with pictures placed in them) its print. */
 export function ownClipText(block: CellBlock, wb: Workbook): string {
-  return JSON.stringify({ kind: OWN_KIND, version: 1, block, book: clipBookId(wb) });
+  const rich = wb.excel?.richValues && block.cells.some((row) => row.some((c) => c?.rich)) ? richPrint(wb) : undefined;
+  return JSON.stringify({ kind: OWN_KIND, version: 1, block, book: clipBookId(wb), ...(rich ? { rich } : {}) });
 }
 
 /**
  * Cells read back from our own clipboard copy (structures get ids of their own). Copied from the workbook pasted into
- * (`book`, the id ownClipText wrote), they are known as its own again (CellBlock.from), so a picture placed in a cell
- * is pasted with it, as from a copy that never left the program.
+ * (`book`, the id ownClipText wrote, or `rich`, its print: the same file opened in another window or after a restart),
+ * they are known as its own again (CellBlock.from), so a picture placed in a cell is pasted with it, as from a copy
+ * that never left the program.
  */
-export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null): CellBlock {
+export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null, rich?: unknown): CellBlock {
   const out: CellBlock = {
     ...b,
     cells: b.cells.map((row) => row.map((c) => {
@@ -3465,7 +3491,7 @@ export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null
   const empty = <T,>(grid: (T | null | undefined)[][] | undefined) => grid?.map((row) => row.map((x) => x ?? undefined));
   if (b.shown) out.shown = empty(b.shown);
   if (b.notes) out.notes = empty(b.notes);
-  if (into && typeof book === 'string' && clipBooks.get(into) === book) Object.defineProperty(out, 'from', { value: into, enumerable: false });
+  if (into && ((typeof book === 'string' && clipBooks.get(into) === book) || (typeof rich === 'string' && richPrint(into) === rich))) Object.defineProperty(out, 'from', { value: into, enumerable: false });
   return out;
 }
 

@@ -123,7 +123,9 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
             w: Math.round(b.w), h: Math.round(b.h),
           };
           charts.push(chart);
-          data.set(chart.id, shown);
+          // (the labels go in the cells as text, 5 and 10 too, so the chart says they are labels: with no numbers for
+          // them it is written with a reference to text, xlsx-chart.ts serXml)
+          data.set(chart.id, scatter ? shown : shown.map((d) => ({ ...d, xs: d.xs.map(() => NaN) })));
           break;
         }
         case 'kpi': {

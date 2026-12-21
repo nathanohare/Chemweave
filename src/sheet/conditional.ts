@@ -19,6 +19,7 @@ export interface CfValue {
 export interface CfLook {
   fill?: string;
   color?: string;
+  /** Bold, italic and underlined: on, off (over a cell that has it on), or left as the cell has it when unset. */
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;

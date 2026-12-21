@@ -413,8 +413,9 @@ export function sameBoxData(a: ChartBox, b: ChartBox): boolean {
   // (the outer category levels too: labels changed in Word or PowerPoint are theirs to show)
   // (a level with no labels the same however long: one left out past the budget is saved with none, and comes
   // back from Word or PowerPoint as a blank for each category)
+  // (and a box and whisker chart's not in the file at all: older files were saved without them)
   const levels = (l: string[][] | undefined) => (l ?? []).map((x) => (x.some(Boolean) ? x.join('\u0001') : '')).join('\u0002');
-  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && s.cats.join('\u0001') === db[i].cats.join('\u0001') && levels(s.levels) === levels(db[i].levels));
+  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && s.cats.join('\u0001') === db[i].cats.join('\u0001') && (levels(s.levels) === levels(db[i].levels) || (a.chart.kind === 'box' && !db[i].levels?.length)));
 }
 
 

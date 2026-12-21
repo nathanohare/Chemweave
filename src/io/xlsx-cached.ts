@@ -32,6 +32,17 @@ const kept = new WeakMap<Cell, Kept>();
 /** For formulas whose references can't be read here: every cell's input when the file was read. */
 const bookSigs = new WeakMap<Workbook, number>();
 
+/**
+ * How many rows and columns the file says a dynamic array formula's cell fills, for a formula this program can't work
+ * out (which fills none here): what A1# stands for then.
+ */
+const fileSpills = new WeakMap<Cell, { rows: number; cols: number }>();
+
+/** Notes the block a dynamic array formula's cell fills in the file read. */
+export function noteFileSpill(cell: Cell | undefined, R: Range): void {
+  if (cell) fileSpills.set(cell, { rows: R.r2 - R.r1 + 1, cols: R.c2 - R.c1 + 1 });
+}
+
 /** A number for a piece of text (FNV-1a). */
 function hash(text: string, h = 0x811c9dc5): number {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
@@ -268,6 +279,11 @@ class Reader {
     // (A1#: the whole block A1's array spills into now, not A1 alone)
     const sp = r.spill ? sheet.spills.get(keyOf(r.a.row, r.a.col)) : undefined;
     if (sp) ({ r1, c1, r2, c2 } = sp);
+    else if (r.spill) {
+      // (an array this program can't work out: the block the file gave it, so a value typed in the block counts)
+      const cell = sheet.cells.get(keyOf(r.a.row, r.a.col)), size = cell && fileSpills.get(cell);
+      if (size) { r2 = Math.min(MAX_ROWS, r1 + size.rows) - 1; c2 = Math.min(MAX_COLS, c1 + size.cols) - 1; }
+    }
     const id = `${sheet.uid}|${r1}|${c1}|${r2}|${c2}`;
     let got = this.ranges.get(id);
     if (got === undefined) {
@@ -343,45 +359,61 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
   };
   // formulas with no kept value that were looked through, and found to read no kept value that changed
   const passed = new Set<Cell>();
-  /** Whether the kept values among what these cells read (through formulas with none of their own) are as they were. */
-  const through = (first: [Sheet, number][]): boolean => {
-    const stack = [...first];
-    const seen = new Set<Cell>();
-    while (stack.length) {
-      const [sheet, x] = stack.pop()!;
-      const cell = sheet.cells.get(x);
-      if (!cell) continue;
-      if (kept.has(cell)) { if (!valid(sheet, x)) return false; continue; }
-      if (passed.has(cell) || seen.has(cell)) continue;
-      seen.add(cell);
-      // (one that can't be read here, as INDIRECT's, is not looked through)
-      const refs = cell.input?.startsWith('=') ? refsOf(book, sheet, cell.input) : null;
-      if (refs) reader.sig(sheet, refs, collect(stack));
-    }
-    for (const c of seen) passed.add(c);
-    return true;
-  };
-  const valid = (s: Sheet, k: number): boolean => {
-    const cell = s.cells.get(k);
-    const entry = cell ? kept.get(cell) : undefined;
-    if (!cell || !entry) return true;
-    const had = done.get(cell);
-    if (had !== undefined) return had;
-    // (a formula reading itself in a loop counts as unchanged while the rest of it is)
-    done.set(cell, true);
-    let ok: boolean;
+  /** Whether what a formula with a kept value reads is as it was, its own cells only; the formula cells among them go in `inside`. */
+  const same = (s: Sheet, cell: Cell, entry: Kept, inside: [Sheet, number][]): boolean => {
     if (entry.sig === null) {
       bookSig ??= inputsSig(book);
-      ok = bookSig === bookSigs.get(book);
-    } else {
-      const used = { h: 0 };
-      const refs = refsOf(book, s, cell.input ?? '', 0, used) ?? [];
-      const inside: [Sheet, number][] = [];
-      ok = ((reader.sig(s, refs, collect(inside)) + used.h) >>> 0) === entry.sig;
-      ok &&= through(inside);
+      return bookSig === bookSigs.get(book);
     }
-    done.set(cell, ok);
-    return ok;
+    const used = { h: 0 };
+    const refs = refsOf(book, s, cell.input ?? '', 0, used) ?? [];
+    return ((reader.sig(s, refs, collect(inside)) + used.h) >>> 0) === entry.sig;
+  };
+  /**
+   * Whether a cell's kept value, and the kept values among what it reads (through formulas with none of their own),
+   * are as they were. The formulas being looked through are held in a list, not in calls inside calls: a chain of
+   * thousands of formulas each reading the next doesn't run out of stack.
+   */
+  const valid = (s: Sheet, k: number): boolean => {
+    const first = s.cells.get(k);
+    if (!first || !kept.has(first)) return true;
+    const had = done.get(first);
+    if (had !== undefined) return had;
+    /** The formulas with kept values being looked through, each read by the one before it: what is left to look at of each, and those with none of their own seen on the way. */
+    const open: { cell: Cell; left: [Sheet, number][]; seen: Set<Cell> }[] = [];
+    // (one that changed changes every one of those open, as each reads the next)
+    const changed = (): false => { for (const o of open) done.set(o.cell, false); return false; };
+    const begin = (sheet: Sheet, cell: Cell): boolean => {
+      // (a formula reading itself in a loop counts as unchanged while the rest of it is)
+      done.set(cell, true);
+      const left: [Sheet, number][] = [];
+      open.push({ cell, left, seen: new Set() });
+      return same(sheet, cell, kept.get(cell)!, left);
+    };
+    if (!begin(s, first)) return changed();
+    while (open.length) {
+      const top = open[open.length - 1];
+      const next = top.left.pop();
+      if (!next) {
+        for (const c of top.seen) passed.add(c);
+        open.pop();
+        continue;
+      }
+      const [sheet, x] = next;
+      const cell = sheet.cells.get(x);
+      if (!cell) continue;
+      if (kept.has(cell)) {
+        const known = done.get(cell);
+        if (known === false || (known === undefined && !begin(sheet, cell))) return changed();
+        continue;
+      }
+      if (passed.has(cell) || top.seen.has(cell)) continue;
+      top.seen.add(cell);
+      // (one that can't be read here, as INDIRECT's, is not looked through)
+      const refs = cell.input?.startsWith('=') ? refsOf(book, sheet, cell.input) : null;
+      if (refs) reader.sig(sheet, refs, collect(top.left));
+    }
+    return true;
   };
   // the cells of legacy array formulas' blocks with kept values, by sheet: their formula's cell, and the value
   let members: Map<Sheet, Map<number, [number, Value]>> | null = null;

@@ -24,7 +24,7 @@ import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, 
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
-import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs } from '../sheet/formula';
+import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { DefinedName, isBuiltInName } from '../sheet/names';
@@ -71,12 +71,12 @@ import type { CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
 import { type Query, seenQueryId, newQueryId } from '../sheet/query';
-import { keepFileValues, fileValues, keptBlockCells, blockFinder, type FileValue } from './xlsx-cached';
+import { keepFileValues, noteFileSpill, fileValues, keptBlockCells, blockFinder, type FileValue } from './xlsx-cached';
 import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
-import { maxOf } from './min-max';
+import { maxOf, minOf } from './min-max';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
@@ -499,26 +499,104 @@ function movedHomeFormula(f: string, sheet: string, from: Range, to: Range, m: M
   return out === null ? null : f.startsWith('=') ? out : out.replace(/^=/, '');
 }
 
-/** A conditional formatting rule kept in our part, moved where Excel moved its cells (null when they were taken out). */
-export function movedCondFormat(cf: CondFormat, sheet: string, m: Mover): CondFormat | null {
-  if (m === STILL) return cf;
-  const ranges = cf.ranges.map((r) => movedRange(r, m)).filter((r): r is Range => !!r);
-  if (!ranges.length) return null;
-  if (cf.rule.kind !== 'formula') return { ...cf, ranges };
-  // (a formula whose places are not all known, such as a row of another sheet the grid doesn't list, stays as it was, never dropped)
-  const formula = movedHomeFormula(cf.rule.formula, sheet, cf.ranges[0], ranges[0], m) ?? cf.rule.formula;
-  return { ...cf, ranges, rule: { ...cf.rule, formula } };
+/** A formula's text in a file without a leading = (Excel writes none; some other programs do). */
+const bareFormula = (text: string | null): string => (text ?? '').replace(/^\s*=/, '');
+
+/** How many cells a formula points at that were taken out. */
+const brokenRefs = (f: string): number => f.split('#REF!').length - 1;
+
+/**
+ * A rule's formulas moved with each of its ranges. They are written for one cell (`homeOf`), and Excel may have moved
+ * the ranges by different amounts, or a range and not the column its cells read: so each range has the formulas as its
+ * own first cell reads them, moved from there. Ranges whose formulas still say the same go together in one part, and
+ * the others in parts of their own. Null when a formula's places are not all known.
+ */
+function movedParts(ranges: Range[], homeOf: (ranges: Range[]) => { row: number; col: number }, texts: string[], sheet: string, m: Mover): { ranges: Range[]; texts: string[] }[] | null {
+  /** The formulas as another cell reads them; null when that would point off the sheet. */
+  const as = (fs: string[], from: { row: number; col: number }, to: { row: number; col: number }): string[] | null => {
+    const out = fs.map((f) => shiftFormula(f, to.row - from.row, to.col - from.col));
+    return out.some((f, i) => brokenRefs(f) > brokenRefs(fs[i])) ? null : out;
+  };
+  const home = homeOf(ranges);
+  const found: { ranges: Range[]; texts: string[]; at: { row: number; col: number } }[] = [];
+  /** The parts by what their formulas say at one cell (the home of all the ranges as they are now). */
+  const alike = new Map<string, (typeof found)[number]>();
+  const now = ranges.map((r) => movedRange(r, m));
+  const left = now.filter((r): r is Range => !!r);
+  if (!left.length) return [];
+  const together = homeOf(left);
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i], to = now[i];
+    if (!to) continue;
+    // (from its first column still there: the columns its cells read are followed by where they are, not by how far the range moved)
+    let col = r.c1;
+    if (!(r.c1 === 0 && r.c2 >= MAX_COLS - 1)) while (col < r.c2 && m.col(col) === null) col++;
+    const from = { row: r.r1, col }, at = { row: to.r1, col: to.c1 };
+    const own = as(texts, home, from);
+    if (!own) return null;
+    const moved: string[] = [];
+    for (const f of own) {
+      const got = moveFormula(f, sheet, from, at, m);
+      if (got === null) return null;
+      moved.push(got);
+    }
+    const said = as(moved, at, together);
+    const key = said ? said.join('\u0000') : null;
+    const have = key === null ? undefined : alike.get(key);
+    if (have) { have.ranges.push(to); continue; }
+    const part = { ranges: [to], texts: moved, at };
+    found.push(part);
+    if (key !== null) alike.set(key, part);
+  }
+  // each part's formulas as its own home reads them (one that can't be: a part for each range)
+  return found.flatMap((p) => {
+    const at = homeOf(p.ranges), said = as(p.texts, p.at, at);
+    if (said) return [{ ranges: p.ranges, texts: said }];
+    return p.ranges.map((r) => ({ ranges: [r], texts: as(p.texts, p.at, { row: r.r1, col: r.c1 }) ?? p.texts }));
+  });
 }
 
-/** A data validation rule kept in our part, moved where Excel moved its cells (null when they were taken out). */
-export function movedValidation(v: Validation, sheet: string, m: Mover): Validation | null {
-  if (m === STILL) return v;
+/** Where a conditional formatting rule's formula is written for: the first row and first column of all its ranges (conditional.ts). */
+const condFormatHome = (ranges: Range[]) => ({ row: minOf(ranges.map((r) => r.r1)), col: minOf(ranges.map((r) => r.c1)) });
+/** And a data validation rule's: its first range's first cell (validation.ts). */
+const validationHome = (ranges: Range[]) => ({ row: ranges[0].r1, col: ranges[0].c1 });
+
+/**
+ * A conditional formatting rule kept in our part, moved where Excel moved its cells (none when they were taken out):
+ * more than one when its ranges' formulas no longer say the same thing.
+ */
+export function movedCondFormats(cf: CondFormat, sheet: string, m: Mover): CondFormat[] {
+  if (m === STILL) return [cf];
+  const ranges = cf.ranges.map((r) => movedRange(r, m)).filter((r): r is Range => !!r);
+  if (!ranges.length) return [];
+  if (cf.rule.kind !== 'formula') return [{ ...cf, ranges }];
+  const rule = cf.rule, eq = rule.formula.startsWith('=');
+  const parts = movedParts(cf.ranges, condFormatHome, [eq ? rule.formula : '=' + rule.formula], sheet, m);
+  if (parts) return parts.map((p, i) => ({ ...cf, ...(i ? { id: newCondFormatId() } : {}), ranges: p.ranges, rule: { ...rule, formula: eq ? p.texts[0] : p.texts[0].replace(/^=/, '') } }));
+  // (a formula whose places are not all known, such as a row of another sheet the grid doesn't list, stays as it was, never dropped)
+  const formula = movedHomeFormula(rule.formula, sheet, cf.ranges[0], ranges[0], m) ?? rule.formula;
+  return [{ ...cf, ranges, rule: { ...rule, formula } }];
+}
+
+/** A data validation rule kept in our part, moved where Excel moved its cells (as movedCondFormats). */
+export function movedValidations(v: Validation, sheet: string, m: Mover): Validation[] {
+  if (m === STILL) return [v];
   const ranges = v.ranges.map((r) => movedRange(r, m)).filter((r): r is Range => !!r);
-  if (!ranges.length) return null;
+  if (!ranges.length) return [];
+  const isFormula = (t: string | undefined): t is string => !!t && (t.trim().startsWith('=') || v.kind === 'custom');
+  const keys = (['value1', 'value2'] as const).filter((k) => isFormula(v[k]));
+  if (!keys.length) return [{ ...v, ranges }];
+  const texts = keys.map((k) => { const t = v[k]!.trim(); return t.startsWith('=') ? t : '=' + t; });
+  const parts = movedParts(v.ranges, validationHome, texts, sheet, m);
+  if (parts) return parts.map((p, i) => {
+    const out: Validation = { ...v, ...(i ? { id: newValidationId() } : {}), ranges: p.ranges };
+    keys.forEach((k, j) => { out[k] = v[k]!.trim().startsWith('=') ? p.texts[j] : p.texts[j].replace(/^=/, ''); });
+    return out;
+  });
   // (a formula whose places are not all known stays as it was, never dropped)
-  const move = (t: string | undefined): string | undefined => (t && (t.trim().startsWith('=') || v.kind === 'custom') ? movedHomeFormula(t, sheet, v.ranges[0], ranges[0], m) ?? t : t);
-  const value1 = move(v.value1), value2 = move(v.value2);
-  return { ...v, ranges, ...(value1 !== undefined ? { value1 } : {}), ...(value2 !== undefined ? { value2 } : {}) };
+  const out: Validation = { ...v, ranges };
+  for (const k of keys) out[k] = movedHomeFormula(v[k]!, sheet, v.ranges[0], ranges[0], m) ?? v[k];
+  return [out];
 }
 
 /** Does a data validation rule's limit, list or formula use chemistry? */
@@ -1007,6 +1085,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   let anyFormula = false;
   // calls to defined names (LAMBDA ones) are dynamic array formulas in Excel
   const lambdaNames = new Set(book.names.map((n) => n.name.toUpperCase()));
+  /** Whether a cell's formula goes to Excel as a dynamic array formula. */
+  const spillsIn = (s: Sheet, k: number, input: string): boolean => !!s.spills.get(k) || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames);
   const nameCase = book.nameCase();
   const persons = new Persons(book.excel?.persons);
   // (threaded comments' ids, each used once in the workbook)
@@ -1218,7 +1298,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // block here, and goes back over its block while nothing has been typed there)
           const block = cell?.array && !sp ? freeBlock(s, k) : null;
           const legacy = cell?.array && (cell.array.rows * cell.array.cols === 1 || sp || block) ? (sp ? rangeName(sp) : block ? rangeName(block) : ref) : null;
-          const dynamic = !legacy && (!!sp || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames));
+          const dynamic = !legacy && spillsIn(s, k, input);
           formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);
           if (legacy) legacyRef = legacy;
           else if (dynamic) { arrayRef = sp ? rangeName(sp) : ref; anyDynamic = true; }
@@ -1465,7 +1545,12 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           const input = s.effectiveInput(R.r2, R.c1 + i);
           if (!input) return null;
           // (its formula as the cell's is written: newer functions with _xlfn., LET's names with _xlpm.)
-          return input.startsWith('=') ? (chemHere(input) ? null : { formula: ruleFormula(normalizeFormula(input, nameCase)) }) : s.shownText(R.r2, R.c1 + i);
+          if (!input.startsWith('=')) return s.shownText(R.r2, R.c1 + i);
+          if (chemHere(input)) return null;
+          // (an array formula in the cell is one here too: totalsRowFormula's array, 18.5.1.6)
+          const k = keyOf(R.r2, R.c1 + i), legacy = !!s.cells.get(k)?.array;
+          const dynamic = !legacy && spillsIn(s, k, input);
+          return { formula: dynamic ? excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), true, EXCEL_FUNCTIONS), book.excelPrefixes) : ruleFormula(normalizeFormula(input, nameCase)), ...(legacy || dynamic ? { array: true } : {}) };
         })
         : null;
       const tpath = `xl/tables/table${tableNo}.xml`;
@@ -1497,7 +1582,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     }
     const tableParts = tableIds.length ? `<tableParts count="${tableIds.length}">${tableIds.map((id) => `<tablePart r:id="${id}"/>`).join('')}</tableParts>` : '';
     const merges = s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}"/>`).join('')}</mergeCells>` : '';
-    // charts: Excel's own chart parts, anchored at their corner cell
+    // charts: Excel's own chart parts, anchored at their corner cell (a date's number as the cells have it: from 1904 in a workbook counting from there)
+    const fileDates = book.date1904 ? (v: Value, sh: Sheet, r: number, c: number): Value => (typeof v === 'number' && holdsDate(sh.styleAt(r, c)?.numFmt, v) ? v - DAYS_1900_TO_1904 : v) : undefined;
     for (const ch of s.charts) {
       chartNo++;
       // histograms and box charts go in Excel 2016's newer chart part
@@ -1506,7 +1592,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       // the chart's part as the Excel file had it, while nothing about the chart changed here
       if (!ex && !standIn && ch.file && ch.file.print === keptChartPrint(ch)) writeKeptChart(pkg, ch.file, `xl/charts/${cname}`, chartNo, (f, text, work) => cacheValues(book, s, f, text, saved, work), () => { if (opts.notes && !opts.notes.includes(CHART_STALE_NOTE)) opts.notes.push(CHART_STALE_NOTE); });
       else {
-        pkg.add(`xl/charts/${cname}`, HEAD + chartXml(ch, standIn?.data.get(ch.id) ?? chartData(book, s, ch)), ex ? CT_CHARTEX : CT_CHART);
+        pkg.add(`xl/charts/${cname}`, HEAD + chartXml(ch, standIn?.data.get(ch.id) ?? chartData(book, s, ch, undefined, fileDates)), ex ? CT_CHARTEX : CT_CHART);
         if (ex) addChartExStyle(pkg, `xl/charts/${cname}`, chartNo);
       }
       const rid = pkg.relate(drawingPath, ex ? REL_CHARTEX : REL_CHART, `../charts/${cname}`);
@@ -2333,7 +2419,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     const ms = model?.sheets.find((x) => x.id !== undefined && x.id === id);
     if (ms?.name && ms.name !== book.sheets[si].name) renamed.set(ms.name.toLowerCase(), book.sheets[si].name);
   });
-  const withNames = (text: string) => mapRefs(text, (r) => (r.sheet !== undefined && renamed.has(r.sheet.toLowerCase()) ? { ...r, sheet: renamed.get(r.sheet.toLowerCase())! } : r));
+  const withNames = (text: string) => mapRefs(text, (r) => (r.sheet !== undefined ? { ...r, sheet: renamedSheetPart(r.sheet, (n) => renamed.get(n.toLowerCase())) } : r));
   const renamedSheet = (ms: ModelSheet): ModelSheet => !renamed.size ? ms : {
     ...ms,
     cells: ms.cells.map((x) => (typeof x.formula === 'string' ? { ...x, formula: withNames(x.formula) } : x)),
@@ -2468,6 +2554,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           let value: Wrote = null;
           let fileRuns: FileRun[] | undefined;
           let legacyArray: { rows: number; cols: number } | undefined;
+          /** The block a dynamic array formula here fills in the file. */
+          let spillsOver: Range | undefined;
           if (t === 's' && v !== null) {
             const item = shared[Number(v)];
             value = item?.text ?? '';
@@ -2506,7 +2594,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             continue;
           }
           if (f) {
-            let text = f.textContent ?? '';
+            // (some programs write the = Excel leaves out: 18.3.1.40 f holds the formula's text alone)
+            let text = bareFormula(f.textContent);
             const si = f.getAttribute('si');
             if (f.getAttribute('t') === 'shared' && si !== null) {
               if (text) sharedF.set(si, { r, c: col, text });
@@ -2524,7 +2613,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
               // (a dynamic array Excel couldn't spill, #SPILL! for something typed in its way, fills
               // none of its block: what the file has there was typed, and is kept)
               const unspilled = c.hasAttribute('cm') && t === 'e' && v?.trim().toUpperCase() === '#SPILL!';
-              if (R && (R.r2 > R.r1 || R.c2 > R.c1) && !unspilled) addArray({ R, r, c: col });
+              if (R && (R.r2 > R.r1 || R.c2 > R.c1) && !unspilled) {
+                addArray({ R, r, c: col });
+                if (c.hasAttribute('cm') && R.r1 === r && R.c1 === col) spillsOver = R;
+              }
               // an array formula not marked as dynamic (cm, Excel 365's cell metadata) is a legacy one: it fills its block and no more
               if (isArray && !c.hasAttribute('cm')) legacyArray = R && R.r1 === r && R.c1 === col ? { rows: R.r2 - R.r1 + 1, cols: R.c2 - R.c1 + 1 } : { rows: 1, cols: 1 };
               if (v !== null && value !== null) {
@@ -2556,6 +2648,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const runs = !f && typeof value === 'string' && input ? runsOf({ input, runs: cellRuns(fileRuns, style, baseFont) }) : undefined;
           if (!input && st && !legacyArray) blanks.add(r, col, st);
           else if (input || st) s.setCell(r, col, { input: input || undefined, style: st, ...(runs ? { runs } : {}), ...(legacyArray && input ? { array: legacyArray } : {}) });
+          // (the block a dynamic array fills, for one this program can't work out: A1# reads all of it)
+          if (spillsOver) noteFileSpill(s.cells.get(keyOf(r, col)), spillsOver);
         }
       }
       blanks.finish(s);
@@ -2661,10 +2755,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const each = ruleMatches(rules, kept);
         if (each) rules = rules.map((x, i) => (each[i] ? kept[i] : x));
         // the rules left out of Excel's copy for their chemistry, back in their places
+        // (one whose ranges no longer read the same is several rules now, the added ones with new ids)
+        let added = 0;
+        for (const x of ms.condFormats) seenCondFormatId(x.id);
         ms.condFormats.forEach((x, i) => {
           if (!cfOut.has(x.id)) return;
-          const back = movedCondFormat(renamedRule(x), s.name, full);
-          if (back) rules.splice(Math.min(i, rules.length), 0, back);
+          const back = movedCondFormats(renamedRule(x), s.name, full);
+          const at = Math.min(i + added, rules.length);
+          rules = [...rules.slice(0, at), ...back, ...rules.slice(at)];
+          added += Math.max(0, back.length - 1);
         });
         for (const x of rules) seenCondFormatId(x.id);
       }
@@ -2958,7 +3057,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const onDash = excelOn.get(s);
         for (const [k, n] of notes) { if (onDash) onDash.notes.push([k, n]); else s.setNote(rowOf(k), colOf(k), n); }
       }
-      const dv = readValidations(ws, date1904 ? DAYS_1900_TO_1904 : 0).map((v) => {
+      let dv = readValidations(ws, date1904 ? DAYS_1900_TO_1904 : 0).map((v) => {
         const items = v.kind === 'list' ? listItems(v.value1) : null;
         if (!items) return v;
         // the list as typed here while the hidden sheet still holds it, else as Excel left it there
@@ -2968,10 +3067,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       });
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
       // (each in its place among the rules, as near as Excel's copy allows)
+      // (one whose ranges no longer read the same is several rules now, the added ones with new ids)
+      let dvAdded = 0;
+      for (const v of ms?.validationsLeftOut ?? []) seenValidationId(v.id);
       (ms?.validationsLeftOut ?? []).forEach((v, i) => {
-        const back = movedValidation(renamedValidation(v), s.name, full);
-        const at = ms?.validationsLeftOutAt?.[i];
-        if (back) dv.splice(typeof at === 'number' && at >= 0 ? Math.min(at, dv.length) : dv.length, 0, back);
+        const back = movedValidations(renamedValidation(v), s.name, full);
+        const place = ms?.validationsLeftOutAt?.[i];
+        const at = typeof place === 'number' && place >= 0 ? Math.min(place + dvAdded, dv.length) : dv.length;
+        dv = [...dv.slice(0, at), ...back, ...dv.slice(at)];
+        dvAdded += Math.max(0, back.length - 1);
       });
       if (dv.length) s.setValidations(dv);
       const sparks = readSparklines(ws, s.name, colourOf);
@@ -3007,7 +3111,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     const names: DefinedName[] = [];
     for (const d of kids(kid(root, 'definedNames'), 'definedName')) {
       const name = d.getAttribute('name') ?? '';
-      const text = d.textContent ?? '';
+      const text = bareFormula(d.textContent);
       if (!name || isBuiltInName(name) || name === GRID_NAME || !text) continue;
       // (localSheetId counts the file's sheets, the hidden list sheet among them)
       const local = d.getAttribute('localSheetId');

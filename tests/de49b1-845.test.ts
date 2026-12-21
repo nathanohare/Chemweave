@@ -322,7 +322,8 @@ describe('a highlight look read from another program', () => {
   it('takes val="false" and an underline of none as off (ECMA-376 Part 1, 18.8.2, 18.4.13, 22.9.2.1 ST_OnOff)', () => {
     const styles = parse(`<styleSheet xmlns="${MAIN}"><dxfs count="2"><dxf><font><b val="false"/><i val="false"/><u val="none"/></font></dxf><dxf><font><b/><i val="true"/><u/></font></dxf></dxfs></styleSheet>`);
     const [off, on] = readDxfs(styles, () => undefined);
-    expect(off).toEqual({});
+    // (changed on purpose: off was read as nothing said; a highlight can now turn them off)
+    expect(off).toEqual({ bold: false, italic: false, underline: false });
     expect(on).toEqual({ bold: true, italic: true, underline: true });
   });
 });

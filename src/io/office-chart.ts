@@ -5,7 +5,7 @@
 
 import { Package, PackageReader, kids, rAttr, NS, REL } from './ooxml';
 import { applyColorMods, themeColorHex } from './dml-color';
-import { chartXml, readChartXml, levelBlock, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
@@ -187,20 +187,23 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
   // a newer chart: each block of data's numbers and labels, with their references
   for (const dim of Array.from(doc.getElementsByTagNameNS(CX_NS, 'numDim')).concat(Array.from(doc.getElementsByTagNameNS(CX_NS, 'strDim')))) {
     const f = kids(dim, 'f')[0]?.textContent?.trim();
-    const lvl = kids(dim, 'lvl')[0];
-    if (!f || !lvl) continue;
-    const pts = kids(lvl, 'pt');
-    const count = pointCount(lvl.getAttribute('ptCount'), pts, cut);
-    if (!room(count)) continue;
-    const values: string[] = Array(count).fill('');
+    // (labels in several levels: each its own column or row of the reference, the innermost first)
+    const block = dim.localName === 'strDim' ? exLevels(dim) : null;
     const text = dim.localName === 'strDim';
-    for (const pt of pts) {
-      const i = Number(pt.getAttribute('idx'));
-      const v = pt.textContent ?? '';
-      // (labels stay labels: one that reads as a number or starts with = is not made one)
-      if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text || !Number.isFinite(Number(v)) ? textInput(v) : v;
-    }
-    out.push({ ref: f, values });
+    kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
+      if (!f) return;
+      const pts = kids(lvl, 'pt');
+      const count = pointCount(lvl.getAttribute('ptCount'), pts, cut);
+      if (!room(count)) return;
+      const values: string[] = Array(count).fill('');
+      for (const pt of pts) {
+        const i = Number(pt.getAttribute('idx'));
+        const v = pt.textContent ?? '';
+        // (labels stay labels: one that reads as a number or starts with = is not made one)
+        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text || !Number.isFinite(Number(v)) ? textInput(v) : v;
+      }
+      out.push({ ref: block ? block.ref(li) : f, values });
+    });
   }
   // a name given by reference
   for (const td of Array.from(doc.getElementsByTagNameNS(CX_NS, 'txData'))) {

@@ -27,6 +27,15 @@ export interface FormatHost {
 
 const LOOK_OPTIONS = [...PRESET_LOOKS.map((p, i) => ({ value: String(i), label: p.name })), { value: 'custom', label: 'Custom Format…' }];
 
+/** A highlight's bold, italic and underline boxes: each left as the cell has it, turned on, or turned off over a cell that has it. */
+const FONT_LOOKS = [['bold', 'Bold'], ['italic', 'Italic'], ['underline', 'Underline']] as const;
+export const fontFields = (l?: CfLook): Field[] => FONT_LOOKS.map(([name, label]) => ({
+  name, label, value: l?.[name] === undefined ? 'same' : l[name] ? 'on' : 'off',
+  options: [{ value: 'same', label: 'As the cell' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }],
+}));
+/** What those boxes say, as part of a highlight. */
+export const fontLook = (g: Record<string, string>): CfLook => Object.fromEntries(FONT_LOOKS.flatMap(([name]) => (g[name] === 'on' ? [[name, true]] : g[name] === 'off' ? [[name, false]] : [])));
+
 /** A number when the text is one, else the text. */
 const numOrText = (s: string): number | string => (s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : s.trim());
 
@@ -158,11 +167,10 @@ export class SheetFormatting {
       { name: 'nofill', label: 'No fill', type: 'checkbox', value: 'false' },
       { name: 'color', label: 'Text color', type: 'color', value: '#9c5700' },
       { name: 'nocolor', label: 'No text color', type: 'checkbox', value: 'false' },
-      { name: 'bold', label: 'Bold', type: 'checkbox', value: 'false' },
-      { name: 'italic', label: 'Italic', type: 'checkbox', value: 'false' },
+      ...fontFields(),
     ]);
     if (!got) return null;
-    return { ...(got.nofill === 'true' ? {} : { fill: got.fill }), ...(got.nocolor === 'true' ? {} : { color: got.color }), ...(got.bold === 'true' ? { bold: true } : {}), ...(got.italic === 'true' ? { italic: true } : {}) };
+    return { ...(got.nofill === 'true' ? {} : { fill: got.fill }), ...(got.nocolor === 'true' ? {} : { color: got.color }), ...fontLook(got) };
   }
 
   private async highlight(kind: CfOp | 'text' | 'duplicates' | 'blank'): Promise<void> {
@@ -263,12 +271,9 @@ export class SheetFormatting {
       { name: 'nofill', label: 'No fill', type: 'checkbox', value: String(!!l && !l.fill) },
       { name: 'color', label: 'Text color', type: 'color', value: l?.color ?? '#9c0006' },
       { name: 'nocolor', label: 'No text color', type: 'checkbox', value: String(!!l && !l.color) },
-      { name: 'bold', label: 'Bold', type: 'checkbox', value: String(!!l?.bold) },
-      { name: 'italic', label: 'Italic', type: 'checkbox', value: String(!!l?.italic) },
+      ...fontFields(l),
     ];
-    // (what the window doesn't set, an underline, stays as the rule had it)
-    const oldLook = (existing?.rule as { look?: CfLook } | undefined)?.look;
-    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...(oldLook?.underline ? { underline: true } : {}), ...(g.bold === 'true' ? { bold: true } : {}), ...(g.italic === 'true' ? { italic: true } : {}) });
+    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
     const opOptions = [
       { value: 'gt', label: 'greater than' }, { value: 'ge', label: 'greater than or equal to' }, { value: 'lt', label: 'less than' },
       { value: 'le', label: 'less than or equal to' }, { value: 'eq', label: 'equal to' }, { value: 'ne', label: 'not equal to' },
@@ -726,6 +731,8 @@ function paintSwatch(el: HTMLElement, rule: CfRule): void {
     el.style.background = safeColor(rule.look.fill) ?? 'transparent';
     el.style.color = safeColor(rule.look.color) ?? 'inherit';
     el.style.fontWeight = rule.look.bold ? '700' : '400';
+    el.style.fontStyle = rule.look.italic ? 'italic' : 'normal';
+    el.style.textDecoration = rule.look.underline ? 'underline' : 'none';
     el.textContent = 'Ab';
   }
 }
