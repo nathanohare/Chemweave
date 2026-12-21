@@ -3904,20 +3904,39 @@ export class SheetView {
   /** How wide a column needs to be for what is in it (0 when it holds nothing). */
   private fittedWidth(s: Sheet, index: number): number {
     let w = 0;
+    // (as in Excel, a cell merged with the columns beside it doesn't count: its text has their room too)
+    const wide = s.merges.filter((m) => m.c1 <= index && m.c2 >= index && m.c2 > m.c1);
+    const across = (r: number) => wide.some((m) => r >= m.r1 && r <= m.r2);
+    // (wrapped text with line breaks: as wide as its widest line)
+    const textW = (r: number, style: CellStyle | undefined, chem = false) => {
+      const text = s.shownText(r, index);
+      let most = 0;
+      for (const line of style?.wrap ? text.split('\n') : [text]) most = Math.max(most, chem ? this.piecesWidth(line, style) / this.zoom : this.textWidth(line, this.font(style, 1)));
+      return most + 10;
+    };
     for (const k of s.keysIn({ r1: 0, c1: index, r2: Math.max(0, s.lastRow), c2: index })) {
       const r = rowOf(k);
+      if (across(r)) continue;
       const c = s.cells.get(k)!;
       const style = s.styleAt(r, index);
       if (c.structure) w = Math.max(w, this.host.structureBox(c.structure).w * STRUCTURE_SCALE + 2 * PAD);
       const value = s.values.get(k) ?? null;
       const look = this.chemLook(style, value, typeof value === 'string' ? runsOf(c) : undefined);
       if (c.structure) continue;
-      w = Math.max(w, (look?.chem ? this.piecesWidth(s.shownText(r, index), look) / this.zoom : this.textWidth(s.shownText(r, index), this.font(style, 1))) + 10);
+      w = Math.max(w, textW(r, look?.chem ? look : style, look?.chem));
+    }
+    // the values a formula's array spills into the column, in cells that hold nothing themselves
+    for (const sp of s.spills.values()) {
+      if (index < sp.c1 || index > sp.c2) continue;
+      for (let r = sp.r1; r <= sp.r2; r++) {
+        if (s.cell(r, index)?.input !== undefined || across(r)) continue;
+        const look = this.chemLook(s.styleAt(r, index), s.value(r, index));
+        w = Math.max(w, textW(r, look, look?.chem));
+      }
     }
     // property columns: their worked-out values count too
     if (s.colDefs.has(index)) for (let r = 0; r <= s.lastDataRow; r++) {
-      const style = s.styleAt(r, index);
-      w = Math.max(w, this.textWidth(s.shownText(r, index), this.font(style, 1)) + 10);
+      if (!across(r)) w = Math.max(w, textW(r, s.styleAt(r, index)));
     }
     return w;
   }
