@@ -232,6 +232,7 @@ function textPages(page: { w: number; h: number }, title: string, lines: Printed
   const lead = size * 1.3, head = title ? size * 1.4 : 0;
   const top = margin + head + (title ? lead * 1.5 : size), per = Math.max(1, Math.floor((page.h - margin - top) / lead) + 1);
   const out: string[] = [];
+  // bounded: per is at least 1 (above)
   for (let i = 0; i < Math.max(1, lines.length); i += per) {
     const t = title ? `<text x="${margin}" y="${margin + head}" font-family="${esc(font)}" font-size="${head}" font-weight="bold" fill="#000">${esc(title + (i ? ' (continued)' : ''))}</text>` : '';
     const body = lines.slice(i, i + per).map((l, j) => l.text ? `<text x="${l.x}" y="${top + j * lead}" font-family="${esc(font)}" font-size="${size}"${l.bold ? ' font-weight="bold"' : ''} fill="#000">${esc(l.text)}</text>` : '').join('');

@@ -109,7 +109,7 @@ describe('pages of comments and the outline', () => {
     const [p] = outlinePagesSvg({ w: 612, h: 792 }, [{ no: 3, title: 'Fischer Esterification', body: [{ text: 'Acid', level: 0 }, { text: 'Alcohol', level: 1 }] }, { no: 5, title: null, body: null }], measure);
     expect(p).toContain('3. Fischer Esterification');
     expect(p).toContain('5. Untitled Slide');
-    const x = (t: string) => Number(new RegExp('x="([\\d.]+)"[^>]*>• ' + t).exec(p)![1]);
+    const x = (t: string) => Number(/x="([\d.]+)"/.exec(p.slice(p.lastIndexOf('<text', p.indexOf(`• ${t}`))))![1]);
     expect(x('Alcohol')).toBeGreaterThan(x('Acid'));
   });
 });

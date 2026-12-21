@@ -187,7 +187,11 @@ describe('File ▸ Print of a sheet: pictures cut to a shape, copies, other shee
     const p = body('function printSource(');
     const sheet = p.slice(p.indexOf('if (sheetActive()) {'), p.indexOf('const docFile'));
     expect(sheet).toMatch(/if \(sheetMode\.view\.sheet !== objects\.sheet\) return \{ error/);
-    expect(sheet.indexOf('sheetMode.view.sheet !== objects.sheet')).toBeLessThan(sheet.indexOf('printedSheet('));
+    // (Entire Workbook has its own check, before each sheet's cells are made)
+    const [book, one] = [sheet.slice(0, sheet.indexOf('const how = ')), sheet.slice(sheet.indexOf('const how = '))];
+    expect(book.indexOf('wb.sheets[i] !== objects.sheet')).toBeGreaterThan(0);
+    expect(book.indexOf('wb.sheets[i] !== objects.sheet')).toBeLessThan(book.indexOf('printedSheet('));
+    expect(one.indexOf('sheetMode.view.sheet !== objects.sheet')).toBeLessThan(one.indexOf('printedSheet('));
     // and the other modes print nothing for a tab left while their pictures were cut
     const now = body('async function printNow(');
     const print = now.slice(now.indexOf('print: (what, device)'), now.indexOf('printPages(what, device)'));

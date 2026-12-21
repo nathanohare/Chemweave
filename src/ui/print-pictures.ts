@@ -4,6 +4,7 @@
 // gray for Grayscale and Pure Black and White (as PowerPoint prints pictures in both).
 
 import type { ColorMode } from '../print-job';
+import { popupHost } from './popup-host';
 
 /** Pictures already made: by source, pixel size and color. */
 const made = new Map<string, Promise<string>>();
@@ -73,7 +74,7 @@ export async function picturesForPrint(pages: readonly string[], w: number, h: n
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;contain:layout paint';
-  document.body.append(host);
+  popupHost().append(host);
   try {
     const out: string[] = [];
     for (const html of pages) {

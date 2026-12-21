@@ -429,7 +429,7 @@ describe('File ▸ Print says how far cutting many cropped pictures has got', ()
     const at = main.indexOf('function printSource(');
     const p = main.slice(at, main.indexOf('\n}\n', at));
     const cuts = [...p.matchAll(/(cropPagesForSvg|printedObjects)\([^\n]*/g)].map((m) => m[0]);
-    expect(cuts.length).toBe(3);
+    expect(cuts.length).toBe(4); // slides, a document, a sheet and an entire workbook
     for (const c of cuts) expect(c).toMatch(/printCutProgress\)\.finally\(endPrintCutProgress\)/);
   });
 });

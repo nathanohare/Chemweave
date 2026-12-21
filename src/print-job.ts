@@ -112,6 +112,9 @@ export function cleanOptions(mode: PrintMode, raw: unknown): PrintOptions {
   };
 }
 
+/** The most pages a typed range prints (a page may be typed more than once). */
+const MAX_TYPED_PAGES = 100_000;
+
 /**
  * Page numbers as typed ("1-3, 5, 8-"): single pages, ranges, and a range left open at its end
  * (to the last page), in the order typed. Returns 0-based indexes, or what is wrong with the text.
@@ -128,6 +131,7 @@ export function parsePageRange(text: string, count: number): { pages: number[] }
     if (a < 1 || a > count) return { error: `There is no page ${a}: pages go from 1 to ${count}.` };
     if (b < a) return { error: `${part} goes backward: give its first page before its last.` };
     if (b > count) return { error: `There is no page ${b}: pages go from 1 to ${count}.` };
+    if (pages.length + (b - a) >= MAX_TYPED_PAGES) return { error: `That is more than ${MAX_TYPED_PAGES.toLocaleString('en-US')} pages: print them in smaller parts.` };
     for (let i = a; i <= b; i++) pages.push(i - 1);
   }
   return { pages };
@@ -231,8 +235,10 @@ export function layOutSheets(pages: readonly LogicalPage[], L: SheetLayout): { p
     && Math.abs(at.cells[0].x) < 0.5 && Math.abs(at.cells[0].y) < 0.5;
   if (same && pages.every((p) => Math.abs(p.w - first.w) < 0.5 && Math.abs(p.h - first.h) < 0.5)) return { pages: pages.map((p) => p.html), w: first.w, h: first.h, scale: 1 };
   const out: string[] = [];
-  for (let i = 0; i < pages.length; i += L.perSheet) {
-    const parts = pages.slice(i, i + L.perSheet).map((p, j) => {
+  const step = Math.max(1, L.perSheet);
+  // bounded: step is at least 1 (above)
+  for (let i = 0; i < pages.length; i += step) {
+    const parts = pages.slice(i, i + step).map((p, j) => {
       const cell = at.cells[j];
       // (a page of another size than the first goes in the first's cell, made to fit it)
       // (one the same paper turned the other way, a landscape section among upright pages, is turned

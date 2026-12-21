@@ -10884,6 +10884,8 @@ function printSource(tab: Tab): PrintSource | null {
           for (let i = 0; wb && i < wb.sheets.length; i++) {
             const one = { sheet: i, selection: false, ignoreArea: false };
             const objects = await sheetMode.printedObjects(one, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+            // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
+            if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
             const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects });
             if (!got) continue;
             missed += objects.missed;
@@ -10959,7 +10961,7 @@ function printSource(tab: Tab): PrintSource | null {
       make: async (o, picked = []) => {
         // hidden slides only when asked for (or the current slide, printed by itself)
         const list = o.which === 'current' || o.hiddenSlides ? picked : picked.filter((i) => !deck.slides[i]?.hidden);
-        if (!list.length) return { error: picked.length ? 'The slides picked are all hidden: turn on Print Hidden Slides to print them.' : 'There are no slides to print.' };
+        if (!list.length) return { error: picked.length ? 'The slides selected are all hidden: turn on Print Hidden Slides to print them.' : 'There are no slides to print.' };
         const withComments = (o.slideLayout === '1' || o.slideLayout === 'notes') && o.markup;
         if (o.slideLayout === '1') {
           const keyed = list.flatMap((i) => pagesOf(i).map((_p, k): [number, number] => [i, k]));

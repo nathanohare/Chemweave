@@ -194,7 +194,8 @@ export class PrintScreen {
     this.stage.addEventListener('pointerup', () => this.dragEnd());
     this.stage.addEventListener('pointercancel', () => this.dragEnd());
     this.buildSide();
-    document.body.append(this.el);
+    const d = this.el;
+    document.body.append(d);
     this.el.showModal();
     this.printBtn.focus();
     if (onWindowsApp()) {
