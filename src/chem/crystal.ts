@@ -520,9 +520,10 @@ export function spaceGroupMarked(text: string): string {
   if (parts.length === 4 && parts.filter((p) => p === '1').length === 2) parts = [parts[0], ...parts.slice(1).filter((p) => p !== '1')];
   // (with its screw axes written with underscores, two other digits together are two rotation axes: the 22 of "P6_522",
   // the 32 of "P4_332"; with none, two digits are a screw axis only where one n_m has m less than n: "P 65 2 2", not "F23")
-  // (nor on an R lattice, whose "R32" is R 3 2)
-  const marked = screws.includes('\u2060'), rhombohedral = /^\s*R/i.test(plain);
-  const axes = (p: string) => (marked ? p.replace(/(\d)\u2060(\d)/g, '$1_{$2}') : p.replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), (all, n: string, m: string) => (!rhombohedral && Number(m) < Number(n) ? `${n}_{${m}}` : all)));
+  // (nor on an R lattice, whose "R32" is R 3 2, also in its hexagonal setting, "H32"; nor the 31 of "P31m" and "P31c", P 3 1 m
+  // and P 3 1 c: no space group has a 3_1 axis with a mirror or glide after it. International Tables, vol. A, nos. 155, 157, 159)
+  const marked = screws.includes('\u2060'), rhombohedral = /^\s*[RH]/i.test(plain);
+  const axes = (p: string) => (marked ? p.replace(/(\d)\u2060(\d)/g, '$1_{$2}') : p.replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), (all, n: string, m: string) => (!rhombohedral && Number(m) < Number(n) && !(n + m === '31' && /31\s*[mc]/i.test(p)) ? `${n}_{${m}}` : all)));
   return parts.map((p) => axes(p.replace(/-(\d)/g, '$1̅')).replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
 }
 

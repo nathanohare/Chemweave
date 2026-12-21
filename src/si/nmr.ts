@@ -19,7 +19,7 @@ import { SYMBOLS } from '../chem/elements';
 import { after, notAfter } from '../regex-behind';
 import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences } from '../chem/nmr/frequency';
+import { bracketOfReference, carbonCountAt, headerParts, isCondition, labelNumberAt, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences } from '../chem/nmr/frequency';
 import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -88,9 +88,10 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // a peak's bracket stays closed: withoutOutsideReferences; outside review of PR #1290)
   // (and a compound named as the standard, "C6D6 as internal standard", is no solvent of the sample, though what follows
   // it may be, "TMS as internal standard in CDCl3"; outside review of PR #1315)
-  // (nor one named as the external one, "CDCl3 as external reference": its name goes with the reference)
-  const rest = withoutOutsideReferences((lit < 0 ? t : t.slice(0, lit)).replace(/[^\s,;()[\]]{1,40}\s{1,3}as\s{1,3}(?:an?\s{1,3})?(?=external\s{1,3}(?:standard|reference))/gi, ' ')).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
-    .replace(/[^\s,;()[\]]{1,40}\s{1,3}as\s{1,3}(?:an?\s{1,3})?internal\s{1,3}(?:standard|reference)/gi, ' ');
+  // (nor one named as the external one, "CDCl3 as the external reference", "C6D6 (0.5 mL) used as external lock": its name goes
+  // with the reference)
+  const rest = withoutOutsideReferences((lit < 0 ? t : t.slice(0, lit)).replace(/[^\s,;()[\]]{1,40}\s{1,3}(?:\([^()]{0,40}\)\s{1,3})?(?:(?:used|added|sealed|solution|employed|signal|peak)\s{1,3}){0,2}as\s{1,3}(?:(?:an?|the)\s{1,3})?(?=external\s)/gi, ' ')).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
+    .replace(/[^\s,;()[\]]{1,40}\s{1,3}(?:(?:used|added|employed|signal|peak)\s{1,3}){0,2}as\s{1,3}(?:(?:an?|the)\s{1,3})?internal\s{1,3}(?:standard|reference)/gi, ' ');
   return preferredSolvent(where) ?? preferredSolvent(rest, false);
 }
 
@@ -341,6 +342,8 @@ function withoutDeltaBrackets(text: string): string {
 function unlabelled(data: string, afterDelta: boolean): string {
   const outside = (text: string, at: number) => { const b = text.slice(0, at); return b.split('(').length === b.split(')').length; };
   if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*\s)/, '');
+  // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
+  if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
   return data
     // (a whole-number shift with its count, "δC128 (2C)", "δH0 (s, 9H)", too: only a label has a
     // decimal shift in its brackets, "δC1 (170.5)")
@@ -361,7 +364,7 @@ export function peaks(text: string): Peak[] {
   const data = dataPart(text);
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   let pos = 0, base = 0;
   for (;;) {
     pattern.lastIndex = pos;
@@ -373,8 +376,9 @@ export function peaks(text: string): Peak[] {
     // (counted from the end of a bracket never closed, whose "(" would otherwise hide every later peak)
     const before = data.slice(base, m.index);
     if (before.split('(').length - 1 > before.split(')').length - 1) continue;
-    // (the number of a label after a shift, "113.8 C-3", "128.4 H–2", is no shift, as Check NMR Data reads it)
-    if (/^\d{1,3}$/.test(m[1]) && /[A-Z][-‐‑‒–−]$/.test(data.slice(Math.max(0, m.index - 2), m.index))) continue;
+    // (the number of a label after a shift, "113.8 C-3", "171.36 Cq-4", is no shift, as Check NMR Data reads it; but
+    // "δF-63 (s, 3F)", with no shift before the F, is; nor is a count of carbons, "130.1, 2×C")
+    if (/^\d{1,3}$/.test(m[1]) && (labelNumberAt(data, m.index) || carbonCountAt(data, m.index))) continue;
     // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
     // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
     if (!data.startsWith('(', mEnd) && isCondition(data, m.index, m.index + m[0].trimEnd().length)) continue;

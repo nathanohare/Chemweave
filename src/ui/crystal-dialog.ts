@@ -613,7 +613,8 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   // (a site shared between elements counts with its shares added up, so one shared 50:50 is there whole: a molecule that
   // is only that site is one atom, never half of two)
   const siteTotal = new Map<(typeof atoms)[number], number>();
-  for (const site of mixedSites(atoms, weight)) { const t = site.reduce((m, a) => m + weight(a), 0); for (const a of site) siteTotal.set(a, t); }
+  const siteAtoms = mixedSites(atoms, weight);
+  for (const site of siteAtoms) { const t = site.reduce((m, a) => m + weight(a), 0); for (const a of site) siteTotal.set(a, t); }
   const present = (a: (typeof atoms)[number]): number => Math.min(1, siteTotal.get(a) ?? weight(a));
   const looks = new Set(plain.map((a) => present(a).toFixed(2)));
   const partTop = new Map<string, number>();
@@ -633,7 +634,10 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   }
   // (orientations further apart: one atom then has more bonds, by the distances the molecule was grown by, covalent
   // radii plus 0.45 Å, than its element can make, the O of one half water bonded to the other's O and its two H)
-  if (!overlaps && byX.length) overlaps = overBonded(plain);
+  // (a site shared between elements is one atom here too: its two, a little apart, are no two orientations, so a molecule half
+  // there with such a site is still the whole one, C6H5Cl not C3H3Cl)
+  const others = new Set(siteAtoms.flatMap((site) => site.filter((a) => a !== siteMain(site, weight))));
+  if (!overlaps && byX.length) overlaps = overBonded(plain.filter((a) => !others.has(a)));
   // (and a molecule of nothing but k equally shared atoms of one element, no H placed, each 1/k there: the k places
   // of one disordered atom (a water's O with its H not found), not one molecule partly there, but for the halogens'
   // own molecules, F2, Cl2, Br2, I2, as long as theirs (1.42, 1.99, 2.28, 2.67 Å: CRC Handbook, bond lengths); a

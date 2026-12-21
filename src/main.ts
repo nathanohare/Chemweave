@@ -18784,7 +18784,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   nmrPanel.attach(panel, results.map((r, i) => {
     if (!nmrOn || r.error || !r.smiles || polymers[i] || r.partial) return null;
     const notes = molNoteSentences([exports[i]], { v3000: false });
-    return { molblock: exports[i].molblock, map: exports[i].map, ...(notes.length ? { notes } : {}) };
+    return { molblock: exports[i].molblock, map: exports[i].map, drawing: shownKey, ...(notes.length ? { notes } : {}) };
   }));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {

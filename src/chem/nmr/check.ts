@@ -8,7 +8,7 @@ import { bracketStop, multParts, plainDigits, plainSpaces, peakCount, peakMultip
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutReferences } from './frequency';
+import { PEAK_DETAILS_START, MULTIPLET_LETTER, SHIFT_DECIMAL, carbonCountAt, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutReferences } from './frequency';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -295,20 +295,33 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     // MHz, CDCl3) 170, 128, 21", "C=O 170, CH 128.4", "δ 171 C, 60 CH2, 21 CH3", as the SI Project reads it (listStartsAt;
     // after a δ: outside review of PR #1282); elsewhere bare whole numbers are no shifts: years, counts)
     let run = (delta >= 0 || (!!head && !head.late)) && listStartsAt(body, 0), runEnd = 0;
+    // (a count written before its shift, "2CH 130.1": the next shift's)
+    let pending: number | undefined;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
+      // (a count of carbons, "2C" or "2xC" (carbonCountAt), is no shift, as in the SI Project: it is the count of the shift
+      // just before it, "130.1 2C", "130.1, 2C", "130.1 CH, 2C", or, with a shift straight after it and a comma or nothing
+      // before it, of that one, "C=O 171.2, 2CH 130.1"; the run goes on past it)
+      const gap = body.slice(runEnd, m.index);
+      const count = m[2] === undefined && !m[1].includes('.') ? carbonCountAt(body, m.index, out.peaks.length > 0 && /^\s{1,3}$/.test(gap)) : null;
+      if (count) {
+        const last = out.peaks[out.peaks.length - 1];
+        if (/^\s{1,3}[-−]?\d/.test(body.slice(count.end, count.end + 5)) && (!last || /[,;\n]/.test(gap))) pending = count.n;
+        else if (last && COUNT_GAP.test(gap)) last.n ??= count.n;
+        runEnd = re.lastIndex = count.end;
+        continue;
+      }
       // (a number with a unit after it, or a year, is a condition and no shift, and ends the list's first run: "170.5,
       // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCondition, as the SI Project reads
       // them; outside review of PR #1282)
       if (!m[3] && isCondition(body, m.index, m.index + m[0].length)) { run = false; continue; }
-      // (a whole number with a letter straight after it, "2C", is no shift, as the SI Project reads it: it is the count of
-      // the shift just before it, "130.1 2C", "130.1, 2C", "130.1 CH, 2C")
-      if (!m[3] && m[2] === undefined && !m[1].includes('.') && /^[A-Za-z]/.test(body.slice(re.lastIndex, re.lastIndex + 1))) {
-        const count = COUNT_AFTER.exec(body.slice(m.index, m.index + 12)), last = out.peaks[out.peaks.length - 1];
-        if (count && last && COUNT_GAP.test(body.slice(runEnd, m.index))) { last.n ??= Number(count[1]); runEnd = re.lastIndex = m.index + count[0].length; }
-        continue;
+      // (any other word that starts with a whole number, "3F", is no shift either, and the run goes on past it; but one with a
+      // multiplicity's letter is, "171, 162d, 115")
+      if (!m[3] && m[2] === undefined && !m[1].includes('.')) {
+        const rest = body.slice(re.lastIndex, re.lastIndex + 14), word = /^[A-Za-z][\w=]{0,12}/.exec(rest);
+        if (word && !MULTIPLET_LETTER.test(rest)) { runEnd = re.lastIndex += word[0].length; continue; }
       }
       if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
@@ -316,14 +329,15 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       const whole = m[3] ? peakBracket(body, m.index + m[0].length) : null;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;
+      else if (MULTIPLET_LETTER.test(body.slice(re.lastIndex, re.lastIndex + 5))) re.lastIndex++;
+      if (pending !== undefined) { p.n ??= pending; pending = undefined; }
       out.peaks.push(p);
       runEnd = re.lastIndex;
     }
   }
   return out;
 }
-/** A count of carbons written with no bracket, "2C" or "2CH"; and what may stand between it and its shift: a carbon's label and a comma. */
-const COUNT_AFTER = /^(\d{1,3})C(?:q|H[23]?)?(?![A-Za-z\d=≡(-])/;
+/** What may stand between a count of carbons with no bracket, "2C" (carbonCountAt), and the shift before it: a carbon's label and a comma. */
 const COUNT_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;
 /** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
  *  outside review of PR #1282), a comma, semicolon or line break, and a short label ("CH"). */

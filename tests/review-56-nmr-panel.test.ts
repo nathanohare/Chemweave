@@ -37,7 +37,8 @@ type G = { graph: NamerGraph };
 const ethanol: G = { graph: { atoms: [atom('C', 3), atom('C', 2), atom('O', 1)], bonds: [bond(0, 1), bond(1, 2)] } };
 const propanol: G = { graph: { atoms: [atom('C', 3), atom('C', 2), atom('C', 2), atom('O', 1)], bonds: [bond(0, 1), bond(1, 2), bond(2, 3)] } };
 const ETHANOL = block(['C', 'C', 'O']), PROPANOL = block(['C', 'C', 'C', 'O']);
-const itemOf = (molblock: string) => ({ molblock, map: molblock === ETHANOL ? [0, 1, 2] : [0, 1, 2, 3] });
+/** A structure as the panel gets it: its atoms in the drawing are numbered from `from`. */
+const itemOf = (molblock: string, from = 0, drawing?: object) => ({ molblock, map: (molblock === ETHANOL ? [0, 1, 2] : [0, 1, 2, 3]).map((k) => from + k), ...(drawing ? { drawing } : {}) });
 
 /** The panel with the default settings: nothing predicted until a section is opened. */
 function setup() {
@@ -45,7 +46,7 @@ function setup() {
   const graph = vi.fn(async (m: string): Promise<G> => (m === ETHANOL ? ethanol : propanol));
   const nmr = new NmrPanel({ url: 'nmr.bin', graph, redraw: vi.fn(), copy: vi.fn(async () => {}), flash: vi.fn() } as unknown as NmrHost);
   /** What every edit to the drawing does: the section is made again and attached. */
-  const edit = (...mols: string[]) => {
+  const edit = (...mols: (string | ReturnType<typeof itemOf>)[]) => {
     document.querySelector('#analysis-section')?.remove();
     const root = document.createElement('div');
     root.id = 'analysis-section';
@@ -53,7 +54,7 @@ function setup() {
     document.body.append(root);
     // (main.ts: the old sections go at once, the new ones come when the analysis is done)
     nmr.attach(root, []);
-    nmr.attach(root, mols.map(itemOf));
+    nmr.attach(root, mols.map((m) => (typeof m === 'string' ? itemOf(m) : m)));
   };
   const section = (k = 0) => document.querySelectorAll<HTMLDetailsElement>('details.nmr')[k];
   const openWindow = async (k = 0) => {
@@ -133,15 +134,61 @@ describe('V02-48: the Spectrum window follows its structure', () => {
     expect(t.blank()).toBe(false);
   });
 
-  it('shows the first structure when the one it showed is gone, and asks for a structure when none is left', async () => {
+  it('goes on with its own structure when one before it is deleted, never with the one now in its place', async () => {
     const t = setup();
-    t.edit(ETHANOL, PROPANOL);
+    const [a, b, c] = [itemOf(ETHANOL), itemOf(PROPANOL, 10), itemOf(ETHANOL, 20)];
+    t.edit(a, b, c);
     await t.openWindow(1);
-    t.edit(ETHANOL);
+    t.graph.mockClear();
+    t.edit(b, c);
     await settle();
     expect(t.blank()).toBe(false);
+    // (only the window's structure is predicted: its section is closed)
+    expect(t.graph.mock.calls.map((x) => x[0])).toEqual([PROPANOL]);
+    // (an edit to it, now with other atoms too, is followed as well)
+    t.graph.mockClear();
+    t.edit(c, { molblock: ETHANOL, map: [11, 12, 40] });
+    await settle();
+    expect(t.blank()).toBe(false);
+    t.section(1).open = true;
+    await settle();
+    expect(t.win().textContent).not.toMatch(/no longer selected/);
+  });
+
+  it('says so when its structure is gone, and shows it again when it is back', async () => {
+    const t = setup();
+    const [a, b] = [itemOf(ETHANOL), itemOf(PROPANOL, 10)];
+    t.edit(a, b);
+    await t.openWindow(1);
+    t.graph.mockClear();
+    t.edit(a);
+    await settle();
+    expect(t.blank()).toBe(true);
+    expect(t.graph).not.toHaveBeenCalled();
+    expect(t.win().textContent).toMatch(/no longer selected, or was deleted/);
+    // (opening the section of another compound doesn't bring that one into the window)
+    t.section().open = true;
+    await settle();
+    expect(t.blank()).toBe(true);
     t.edit();
     await settle();
     expect(t.blank()).toBe(true);
+    // (Undo)
+    t.edit(a, b);
+    await settle();
+    expect(t.blank()).toBe(false);
+  });
+
+  it('takes no structure of another drawing for its own, though its atoms have the same numbers', async () => {
+    const t = setup();
+    const one = {}, two = {};
+    t.edit(itemOf(ETHANOL, 0, one));
+    await t.openWindow();
+    t.edit(itemOf(PROPANOL, 0, two));
+    await settle();
+    expect(t.blank()).toBe(true);
+    t.edit(itemOf(ETHANOL, 0, one));
+    await settle();
+    expect(t.blank()).toBe(false);
   });
 });

@@ -272,6 +272,8 @@ function trimmedEnd(part: string, lo: number, end: number): number {
   }
   return Math.max(lo, end);
 }
+/** A word between a standard's name and "as" that is no part of the name: "C6D6 used as external standard", "CDCl3 signal as". */
+const BEFORE_AS = /^(?:used|added|sealed|solution|employed|serving|served|acting|taken|chosen|set|inserted?|solvent|residual|peaks?|signals?|resonances?)$/i;
 /** Where the name of the compound that ends at `end` (before "as internal standard") starts: walked back over its
  *  words and closed brackets, "dimethyl sulfone", "C6D6 (0.05%)", to a sign, an open bracket or a linking word ("CDCl3
  *  relative to TMS as"), or to a deuterated solvent that is not the name's own last word, the sample's, "CDCl3 TMS as",
@@ -298,9 +300,11 @@ function referenceNameStart(part: string, lo: number, end: number): number {
     let start = at;
     while (start > lo && !/[\s,;+&/()[\]]/.test(part[start - 1])) start--;
     if (start === at || /^(?:with|in|using|and|containing|plus|of|relative|to|vs\.?|versus|against|at)$/i.test(part.slice(start, at))) return end;
+    // (a word of BEFORE_AS after the name is none of its words, so the name after it is still taken whole: "THF, C6D6 used as")
+    const filler: boolean = !words && !glued && BEFORE_AS.test(part.slice(start, at));
     end = start;
-    glued = CLOSES(part[start - 1] ?? '');
-    if (!glued) words++;
+    glued = !filler && CLOSES(part[start - 1] ?? '');
+    if (!glued && !filler) words++;
   }
 }
 const OPENS = (ch: string) => ch === '(' || ch === '[';
@@ -434,19 +438,23 @@ const LABELLED_BEFORE = /(?:^|[^\w.])[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|
 const LABEL_BEFORE = /(?:^|[^\w.])[-−]?\d{1,5}[.,]\d{1,6}(?:\s{1,3}([A-Za-z][\w₀-₉=≡‐‑‒–−'′-]{0,14})|\s{0,3}\(([^()]{1,24})\))\s{0,3}(?:[,;\n]\s{0,3}(?:and\s{1,3})?|(?:and|&)\s{1,3})$/;
 /** A label that names a carbon: a formula's or a position's capital C ("OCH3", "C-4", "CO2H", "C=O"), or a group's name. */
 const NAMES_CARBON = /C(?![a-z])|C(?:q|quat|ipso|ar)|^(?:[NOS]|Si|Ar|t-?|i-?|n-?)?(?:Me|Et|Pr|Bu|Ph|Bn|Ar)(?:[‐‑‒–−-]?\d)?$/;
-/** Above this a bare-C decimal after a shift with its label in brackets is a carbon's shift: a probe goes no higher than
- *  about 150 °C, and a carbonyl's or an ipso carbon's shift often does. */
-const HOTTEST_PROBE = 150;
+/** What a bare-C decimal after a labeled shift is, by its value (labelJustBefore). Above HOT it is a carbon's shift, as no
+ *  ordinary probe is that hot and an aromatic, alkene or carbonyl carbon is there; up to WARM it is a temperature, the 20 to 30
+ *  of a room (or a cold probe), where a carbon with no hydrogen is rare. Between the two the list's own labels
+ *  decide: where they are written after a space, "60.49 OCH2, 80.0 C", the C is one more of them; where they stand in
+ *  brackets, "60.49 (CH2), 80.0 C", the shift's own would be in brackets too, so it is a heated probe. */
+const HOT = 100, WARM = 30;
 /** Whether the item just before a decimal with a bare C, `value`, shows that the C is the shift's label: a shift with its
- *  own carbon label after a space ("55.3 OCH3, 159.8 C", "128.4 CH and 170.5 C"), or with one in brackets when the
- *  value is too high for a temperature ("60.5 (CH2), 170.5 C", never "60.5 (CH2), 25.0 C"). A solvent's name, "0.6 CDCl3,
- *  25.0 C", is no label. */
+ *  own carbon label after a space ("55.3 OCH3, 159.8 C", "128.4 CH and 170.5 C") or in brackets ("130.1 (ArCH), 140.2 C"),
+ *  and a value that is no temperature (HOT, WARM: never "55.3 OCH3, 25.0 C" or "60.5 (CH2), 25.0 C"). A solvent's name,
+ *  "0.6 CDCl3, 25.0 C", or a salt's, "30.1 Cs2CO3", is no label. (After C, CH, CH2 or CH3 and a comma, LABELLED_BEFORE,
+ *  every value is a shift, "60.49 CH2, 25.0 C", as before.) */
 function labelJustBefore(before: string, value: number): boolean {
   const m = LABEL_BEFORE.exec(before);
   if (!m) return false;
   const label = m[1] ?? m[2].trim();
-  if (!NAMES_CARBON.test(label) || findSolvent(label) || /^(?:CHCl3|CH2Cl2|CH3CN|CH3OH|CCl4|CS2)$/i.test(label)) return false;
-  return m[1] !== undefined || value > HOTTEST_PROBE;
+  if (!NAMES_CARBON.test(label) || findSolvent(label) || /^(?:CHCl3|CH2Cl2|CH3CN|CH3OH|CCl4|CS2)$/i.test(label) || /^(?:Li|Na|K|Cs)(?![a-z])/.test(label)) return false;
+  return value > HOT || (m[1] !== undefined && value > WARM);
 }
 /** A whole-number shift just before, with a carbon's label or none, and the separator after it: "14, ", "21 CH3; ". */
 const WHOLE_BEFORE = /(?:^|[^\w.,])[-−]?\d{1,5}(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3}[,;\n]\s{0,3}$/;
@@ -484,6 +492,25 @@ export const isCondition = (text: string, start: number, end: number): boolean =
   const n = text.slice(start, end).replace(/[.,]+$/, '');
   return /^(?:19|20)\d\d$/.test(text.slice(start, end)) || (/^[-−]?\d+(?:[.,]\d+)?$/.test(n) && bareCelsius(text, start, start + n.length));
 };
+/** A count of carbons written with no bracket, "2C", "2CH", "2xC", "2 × CH2": [1] the count; "2 C", with only a space, is one
+ *  only where `spaced` says so (it may be a temperature). */
+const CARBON_COUNT = /^(\d{1,3})(\s{0,2}[x×]\s{0,2}|\s{0,2})C(?:q|H[23]?)?(?![A-Za-z\d=≡(-])/;
+/** The count of carbons that starts at `at`, and where it ends, or null when none does. One reader for Check NMR Data and the SI
+ *  Project, so neither takes the 2 of "130.1, 2×C" for a shift. */
+export function carbonCountAt(text: string, at: number, spaced = false): { n: number; end: number } | null {
+  const m = CARBON_COUNT.exec(text.slice(at, at + 14));
+  if (!m || (!m[2].trim() && m[2] && !(spaced && m[1].length < 3 && Number(m[1]) <= 12))) return null;
+  return { n: Number(m[1]), end: at + m[0].length };
+}
+/** The word before a label's number and the shift the label stands after, "171.36 Cq-", "129.1 (CH) Ar-", "60.1 and C–"; after a
+ *  comma a carbon's or hydrogen's label only, "171.36, C-", as "-63.2, F-70" may be a shift. */
+const LABEL_NUMBER = /(?:(?:[\d)]|\d,?\s{1,3}and|&)\s{1,3}[A-Z][A-Za-z\d₀-₉]{0,7}|[\d)]\s{0,3}[,;]\s{0,3}(?:C|H|Ar)[a-z\d]{0,3})['′]?[-‐‑‒–−]$/;
+/** Whether the whole number at `at` is the number of an atom's label written after its shift, "113.8 C-3", "171.36 Cq-4",
+ *  "30.1 CH2-3": never one with no shift before the label, "δF-63 (s, 3F)", whose number is the shift. */
+export const labelNumberAt = (text: string, at: number): boolean => LABEL_NUMBER.test(text.slice(Math.max(0, at - 20), at));
+/** A multiplicity's letter straight after a whole-number shift of a list, "171, 162d, 115". */
+export const MULTIPLET_LETTER = /^[sdtqm](?=\s{0,3}(?:[,;]|$))/;
+
 /** A bracket that is no header: a literature comparison ("(cf. lit. 300 MHz, acetone)"), or one with a coupling in it. */
 const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
 // (the same, to find every one in one pass: written out as a literal, never built from text)
@@ -622,7 +649,13 @@ export const lastNumberEnd = (text: string): number => scan(text).lastNumber;
 const LIST_START = /[\s,;]{0,6}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)(?![\d,'′]{0,40}[-‐][A-Za-z])\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,;]{0,6}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-])|[\s,;]{0,6}[-−]?\d{1,5}\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?!\d)|[\s,;]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
 export function listStartsAt(text: string, at: number): boolean {
   LIST_START.lastIndex = at;
-  const m = LIST_START.exec(text);
+  let m = LIST_START.exec(text);
+  if (!m) {
+    // (the first shifts may have their counts of carbons after them, "130.1 2C, 128, 21", "130.1 2xC, 128, 21")
+    const start = text.slice(at, at + 80), bare = start.replace(/(\d)\s{1,3}\d{1,2}\s{0,2}[x×]?\s{0,2}C(?:q|H[23]?)?(?=\s{0,3}[,;\n])/g, '$1');
+    LIST_START.lastIndex = 0;
+    if (bare !== start) m = LIST_START.exec(bare);
+  }
   if (!m) return false;
   return !m[1] || !/^[-−]?(?:19|20)\d\d$/.test(m[1]);
 }

@@ -39,6 +39,18 @@ describe('a shared site whose occupancies do not come to one atom', () => {
     expect(formula([...phenyl(1), at('Cl1', 'Cl', X, 0.55), at('Br1', 'Br', X, 0.6)]).formula).toBe('C6H5Br');
     expect(formula([...phenyl(1), at('Cl1', 'Cl', X, 1), at('Br1', 'Br', X, 0.1)]).formula).toBe('C6H5Cl');
   });
+  it('is one atom beside a molecule only half there, its two elements a little apart', () => {
+    for (const occ of [0.5, 0.6]) {
+      const near = [3.32, 0, 0];
+      expect(formula([...phenyl(occ), at('Cl1', 'Cl', X, occ / 2), at('Br1', 'Br', near, occ / 2)]).formula).toBe('C6H5Cl');
+      const atoms = [...ring.map((xyz) => ({ el: 'C', occ, xyz })), ...ring.slice(1).map((p) => ({ el: 'H', occ, xyz: p.map((v) => v * 1.78) }))];
+      expect(formulaOf([...atoms, { el: 'Cl', occ: occ / 2, xyz: X }, { el: 'Br', occ: occ / 2, xyz: near }])).toBe('C6H5Cl');
+      expect(formula([...phenyl(occ), at('Cl1', 'Cl', X, occ / 2), at('Br1', 'Br', X, occ / 2)]).formula).toBe('C6H5Cl');
+    }
+    // (two orientations with one place each for the C atoms are still told apart: each C with more bonds than it makes)
+    const turned = ring.map((p) => [p[0], p[1], p[2] + 1.1]);
+    expect(formulaOf([...ring, ...turned].map((xyz) => ({ el: 'C', occ: 0.5, xyz })))).toBe('C6');
+  });
   it('while shares that do are given to their elements as before', () => {
     expect(formula([...phenyl(1), at('Cl1', 'Cl', X, 0.7), at('Br1', 'Br', X, 0.3)]).formula).toBe('C6H5Cl');
   });

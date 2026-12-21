@@ -63,6 +63,30 @@ describe('a label typed hydrogen first keeps its heavy atom\'s own marks', () =>
     }
   });
 
+  it('HCO and HOCH2: the atom the label is joined through', () => {
+    // (HCO and HOCH2 join by their C, H3CO by its O)
+    for (const [label, isotope, z] of [['HCO', 13, 6], ['HOCH2', 13, 6], ['H3CO', 18, 8]] as const) {
+      const { doc, x } = labeled(label, { isotope }, 1);
+      expect([label, atomWarnings(doc, doc.atoms.get(x)!).join(' ')]).not.toEqual([label, expect.stringMatching(/no isotope/)]);
+      expect([label, saved(doc).split('\n').filter((l) => l.startsWith('M  ISO'))]).toEqual([label, [`M  ISO  1   2  ${isotope}`]]);
+      expect([label, expand(doc, x, z).isotope]).toEqual([label, isotope]);
+    }
+    for (const [label, z] of [['HCO', 6], ['HOCH2', 6], ['H3CO', 8]] as const) {
+      const { doc, x } = labeled(label, { radical: 'doublet' }, 1);
+      expect([label, saved(doc)]).toEqual([label, expect.stringMatching(/^M {2}RAD {2}1 {3}2 {3}2$/m)]);
+      expect([label, expand(doc, x, z).radical]).toEqual([label, 'doublet']);
+    }
+  });
+
+  it('but no mass that is another atom\'s, or could be, nor a hydrogen\'s', () => {
+    // (carbon-13 on H3CO is not the oxygen's it is joined through; a 14 on H2NCH2 may be carbon-14 or nitrogen-14)
+    for (const [label, isotope] of [['H3CO', 13], ['HNO2', 13], ['H2NCH2', 14], ['HOCH2', 18], ['HCO', 2], ['HOCH2', 3]] as const) {
+      expect([label, saved(labeled(label, { isotope }, 1).doc)]).toEqual([label, expect.not.stringMatching(/^M {2}ISO/m)]);
+    }
+    // (HNO2 is read as joined through one of its two O atoms: a radical on it is no one's for certain)
+    expect(saved(labeled('HNO2', { radical: 'doublet' }, 1).doc)).not.toMatch(/^M {2}RAD/m);
+  });
+
   it('still warns about a mass its heavy atom has no isotope of', () => {
     const { doc, x } = labeled('HC', { isotope: 40 });
     expect(atomWarnings(doc, doc.atoms.get(x)!).join(' ')).toMatch(/There is no isotope 40C/);
