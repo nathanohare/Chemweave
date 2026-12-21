@@ -99,8 +99,34 @@ export function cxSmilesLeftOut(extras: string): string[] {
   if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
   if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
   if (/\$_AV:/.test(extras)) out.push('atom values');
+  // (each field's name: the text before its first colon, a field starting at a comma or a space
+  // outside brackets and $…$; a piece starting with a digit goes on the field before, Sg:n:1,2::ht)
+  const names = new Set<string>();
+  let depth = 0, inLabel = false, start = 0;
+  const take = (end: number) => { const f = extras.slice(start, end).trim(); const n = /^[^:]*/.exec(f)![0]; if (f && !/^[\d(]/.test(f) && !f.startsWith('$')) names.add(n); };
+  for (let i = 0; i < extras.length; i++) {
+    const c = extras[i];
+    if (c === '$') inLabel = !inLabel;
+    else if (!inLabel && c === '(') depth++;
+    else if (!inLabel && c === ')') depth = Math.max(0, depth - 1);
+    else if (!inLabel && !depth && c === ',') { take(i); start = i + 1; }
+  }
+  take(extras.length);
+  if (names.has('atomProp')) out.push('atom properties');
+  // (a field the chemistry engine's CXSMILES reader doesn't know is left out too: named, so it is seen)
+  const unread = [...names].filter((n) => !CX_KNOWN.test(n));
+  if (unread.length) out.push(`fields ${unread.slice(0, 3).join(', ')}${unread.length > 3 ? ' and more' : ''}`);
   return out;
 }
+
+/**
+ * The CXSMILES field names the chemistry engine's reader knows (RDKit's CXSMILES support, after the
+ * ChemAxon CXSMILES documentation): enhanced stereo (a, &n, on, r), radicals (^n), coordination and
+ * hydrogen bonds (C, H), wedges and double-bond marks (wU, wD, w, c, t, ctu), variable attachments
+ * (m), S-groups (Sg, SgD, SgH), link nodes (LN), ligand orders (LO), fragment groups (f), R-group
+ * definitions (RG) and atom properties (atomProp).
+ */
+const CX_KNOWN = /^(?:a|&\d+|o\d+|r|\^\d|C|H|wU|wD|w|c|t|ctu|m|Sg|SgD|SgH|LN|LO|f|RG|atomProp)$/;
 
 /**
  * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES

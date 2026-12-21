@@ -176,8 +176,10 @@ const ligandHtml = (name: string) => esc(name).replace(after(/(\d+)/g, /[A-Za-z)
  * The electron count of each metal: oxidation state, dⁿ and electrons on the first line, then
  * each ligand's class and the electrons it gives counted neutral (covalent) and ionic.
  */
-export function electronsHtml(counts: MetalCount[]): string {
-  if (!counts.length) return '';
+export function electronsHtml(counts: MetalCount[], notes: string[] = []): string {
+  // (a generic metal's label, MCl2, isn't counted: the note saying so, genericMetalNotes, after any count)
+  const left = notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('');
+  if (!counts.length) return left ? `<details class="electrons" open><summary>Electron count</summary>${left}</details>` : '';
   const neutralOn = electronPrefs.method !== 'ionic', ionicOn = electronPrefs.method !== 'neutral';
   const metal = (c: MetalCount) => {
     const plural = (n: number) => (n === 1 ? '' : ` ×${n}`);
@@ -197,7 +199,7 @@ export function electronsHtml(counts: MetalCount[]): string {
         <tr class="ec-total"><td>Total</td><td></td>${neutralOn ? `<td>${c.electrons}</td>` : ''}${ionicOn ? `<td>${c.ionicTotal}</td>` : ''}</tr>
       </table>${c.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}`;
   };
-  return `<details class="electrons" open><summary title="Green's covalent bond classification: L gives two electrons, X shares one, Z takes two">Electron count</summary>${counts.map(metal).join('')}</details>`;
+  return `<details class="electrons" open><summary title="Green's covalent bond classification: L gives two electrons, X shares one, Z takes two">Electron count</summary>${counts.map(metal).join('')}${left}</details>`;
 }
 
 const SUBS = '₀₁₂₃₄₅₆₇₈₉';

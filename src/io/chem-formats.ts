@@ -894,6 +894,22 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[], bonded = f
 }
 
 /**
+ * A label's Kekulé structures (kekuleForms), worked out once for each label graph and attachment:
+ * the label reader gives the same graph for each copy of one label (its reading is cached), so a
+ * file with thousands of the same abbreviation works them out once, not once per copy. The graphs
+ * are never changed once read, and a graph made for one comparison (with its coordination bonds
+ * taken off) is simply not met again.
+ */
+const FORMS = new WeakMap<MiniGraph, Map<number | undefined, ReturnType<typeof kekuleForms>>>();
+function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<typeof kekuleForms> {
+  let byAt = FORMS.get(g);
+  if (!byAt) FORMS.set(g, byAt = new Map());
+  let forms = byAt.get(attachment);
+  if (!forms) byAt.set(attachment, forms = kekuleForms(g, attachment));
+  return forms;
+}
+
+/**
  * Whether a group in a file is the label read as `g`: with an ordinary bond from each neutral
  * ligand to its metal (older files, other programs), or as the molfile writer writes it now, with
  * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
@@ -961,7 +977,7 @@ function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, h
   const matchRadicals = ids.some((k) => mol.atoms[k]?.rad) ? getRadicals : undefined;
   // (the label's Kekulé structures, the same for both passes: worked out once, when a pass first needs them)
   let kekule: ReturnType<typeof kekuleForms> | undefined;
-  const getForms = () => kekule ??= kekuleForms(g, at === undefined ? undefined : 0);
+  const getForms = () => kekule ??= labelForms(g, at === undefined ? undefined : 0);
   // as drawn first (H2, HBF4), then with the plain hydrogens on both sides left aside; nor one whose
   // atoms carry a mass number or a radical the label doesn't say (a 13C or a radical in an "OMe"
   // group): the label's atom would drop them, so the group stays drawn out

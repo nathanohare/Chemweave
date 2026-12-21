@@ -71,6 +71,8 @@ export interface ReadStats {
   damaged?: boolean;
   /** ChemDraw element lists read as a label or plain atom (a drawing has no list of elements for an atom): Find Structure in Files says so too. */
   elementLists?: number;
+  /** The abbreviations whose group has stereochemistry (stereoAbbreviationNote): a paste says so too. */
+  stereoAbbreviations?: string[];
   parseMs: number;
   buildMs: number;
 }
@@ -243,6 +245,15 @@ function innerHasStereo(inner: Element): boolean {
 
 /** The error for a ChemDraw file nested more than `levels` deep, naming the limit. */
 const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read: it has objects nested too deeply (more than ${levels.toLocaleString('en-US')} levels).`);
+
+
+/**
+ * What opening a file, or pasting a copy, says of an abbreviation whose group has stereochemistry
+ * (a SMILES with @, / or \\): Expand Label draws it out, but only CDXML keeps it while it is a label.
+ */
+export function stereoAbbreviationNote(name: string, from: 'file' | 'copy'): string {
+  return `The abbreviation “${name}” in this ${from} has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`;
+}
 
 /**
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
@@ -1931,7 +1942,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (elementLists) (stats.notes ??= []).push(`${elementLists === 1 ? 'An element list' : `${elementLists} element lists`} in this file ${elementLists === 1 ? 'is' : 'are'} kept as ${elementLists === 1 ? 'a plain label' : 'plain labels'} (a drawing has no list of elements for an atom).`);
     if (unlabelledLists) (stats.notes ??= []).push(`${unlabelledLists === 1 ? 'An element list' : `${unlabelledLists} element lists`} in this file ${unlabelledLists === 1 ? 'has no label and is' : 'have no labels and are'} read as ${unlabelledLists === 1 ? 'a plain atom' : 'plain atoms'} (a drawing has no list of elements for an atom).`);
     if (elementLists + unlabelledLists) stats.elementLists = elementLists + unlabelledLists;
-    for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`);
+    for (const k of stereoNicknames) (stats.notes ??= []).push(stereoAbbreviationNote(k, 'file'));
+    if (stereoNicknames.size) stats.stereoAbbreviations = [...stereoNicknames];
     for (const k of lostStereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {

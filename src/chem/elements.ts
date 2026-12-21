@@ -294,10 +294,13 @@ export function isMetalLabel(label: string): boolean {
 
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
- * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers.
+ * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers;
+ * also with the P or N group in brackets of its own ([NiPr2], (PtBu3)), as the label reader reads
+ * them (tokenize).
  */
 export function startsAsGroup(label: string): boolean {
-  return /^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(label.trim());
+  const t = label.trim();
+  return /^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || /^[[(](?:N(?:iPr|iBu)(?![a-z])|Pt-?Bu\d?[)\]])/.test(t);
 }
 
 /**

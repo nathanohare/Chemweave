@@ -713,6 +713,8 @@ const metalZ = (a: { z: number; label?: string | null }): number => {
  * without two of the same end group on one end (CH=CMe2). `outer` counts each atom's bonds to the
  * rest of the structure (none for a text box); the label's own bonds are added here.
  */
+/** The most atoms a group on a C=C is compared over for eitherDoubles' two-of-one-group test. */
+const MAX_TWIN = 200;
 function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
   const deg = [...outer];
   const doubles = g.atoms.map(() => 0);
@@ -743,15 +745,45 @@ function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infin
     }
     return false;
   };
-  // (and not where one end holds two of the same end group, the CMe2 of CH=CMe2, two terminal
-  // atoms of one element with the same hydrogens: there is no cis or trans to it)
+  // (and not where one end holds two of the same end group, the CMe2 of CH=CMe2, or of a larger
+  // one, CH=CEt2, CH=CPh2, CH=C(OMe)2: there is no cis or trans to it. Each group is compared as
+  // the tree of its atoms read out from the C=C's atom, a ring's atoms met again cut where met; a
+  // group with a bond to the rest of the structure, or bigger than MAX_TWIN atoms, is no twin)
+  const atomKey = (n: number): string | null => {
+    const a = g.atoms[n];
+    // (R groups and other generic atoms are the same group only when both have the same name)
+    if (a.dummy && a.generic === undefined) return null;
+    // (its hydrogens, written or else by the valence rule: Et's CH2 and a CH2 typed read alike)
+    const h = a.hCount ?? (a.dummy || !hasImplicitH(a.z) ? 0 : implicitHydrogens(a.z, valenceOfBonds(adjG[n].map((i) => g.bonds[i].order), a.z, a.charge ?? 0), a.charge ?? 0));
+    return `${a.dummy ? 'R' + a.generic : a.z}h${h}q${a.charge ?? 0}i${a.iso ?? 0}`;
+  };
+  const branchKey = (root: number, from: number): string | null => {
+    let size = 0;
+    const walk = (n: number, path: Set<number>): string | null => {
+      if (++size > MAX_TWIN || deg[n] - adjG[n].length > 0) return null;
+      const own = atomKey(n);
+      if (own === null) return null;
+      const kids: string[] = [];
+      for (const i of adjG[n]) {
+        const o = g.bonds[i], y = o.a === n ? o.b : o.a;
+        if (y === from && n === root) continue;
+        if (path.has(y)) { kids.push(`${o.order}~`); continue; }
+        path.add(y);
+        const k = walk(y, path);
+        path.delete(y);
+        if (k === null) return null;
+        kids.push(`${o.order}(${k})`);
+      }
+      return own + '[' + kids.sort().join(',') + ']';
+    };
+    return walk(root, new Set([from, root]));
+  };
   const twin = (k: number, other: number): boolean => {
-    const subs = adjG[k].map((i) => g.bonds[i]).filter((o) => o.a !== other && o.b !== other).map((o) => (o.a === k ? o.b : o.a));
-    if (subs.length !== 2) return false;
-    const [p, r] = subs.map((n) => g.atoms[n]);
-    // (R groups and other generic atoms aren't the same group unless both are the same name)
-    if ((p.dummy || r.dummy) && !(p.dummy && r.dummy && p.generic !== undefined && p.generic === r.generic)) return false;
-    return deg[subs[0]] === 1 && deg[subs[1]] === 1 && p.z === r.z && (p.hCount ?? 0) === (r.hCount ?? 0) && (p.charge ?? 0) === (r.charge ?? 0) && (p.iso ?? 0) === (r.iso ?? 0);
+    const subs = adjG[k].map((i) => g.bonds[i]).filter((o) => o.a !== other && o.b !== other);
+    // (the C=C's atom with a bond to the rest of the structure besides its two groups: not two of one group)
+    if (subs.length !== 2 || deg[k] - adjG[k].length > 0 || subs[0].order !== subs[1].order) return false;
+    const [p, r] = subs.map((o) => branchKey(o.a === k ? o.b : o.a, k));
+    return p !== null && p === r;
   };
   return g.bonds.map((gb) => gb.order === 2 && ends(gb.a) && ends(gb.b) && !inRing(gb) && !twin(gb.a, gb.b) && !twin(gb.b, gb.a));
 }

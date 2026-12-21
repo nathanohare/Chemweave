@@ -22,6 +22,8 @@ import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValen
 import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
+import { ionCharge } from './species';
+import { labelWithoutCharge } from './hydrogen-count';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
@@ -201,7 +203,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     let n = Number(t[2] || t[4] || 1);
     let used = t[0].length;
     let order = 1;
-    if (t[3] !== undefined) {
+    const spelled = t[3] !== undefined ? spelledAnionAt(rest) : null;
+    if (spelled) [name, n, used] = [spelled, 1, spelled.length];
+    else if (t[3] !== undefined) {
       // a group written without brackets is one ligand, not its atoms one by one: a known
       // abbreviation (PdOAc, PdOTf, PtMe2, PdBH4), an atom with what is on it (PdCH3, PdOMe,
       // PdNMe2, PdSiMe3, PdCH2CH3, PdCHCl2, CuOtBu), or an atom with its hydrogens (NiOH, PdBH3)
@@ -227,6 +231,28 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     rest = rest.slice(used);
   }
   return { z, ligands, orders };
+}
+
+/**
+ * Anions written out atom by atom after a metal, each read as one ligand (PdOCOCH3 is a palladium
+ * acetate, PdOOH a hydroperoxide, PdSO4 a sulfate), not as its atoms one by one (O, CO, CH3), with
+ * the X it gives: one for an acetate (CH3CO2⁻), trifluoroacetate, hydroperoxide (HOO⁻),
+ * alkylperoxide or perchlorate (ClO4⁻); two for sulfate (SO4²⁻) and carbonate (CO3²⁻); three for
+ * phosphate (PO4³⁻) (IUPAC Nomenclature of Inorganic Chemistry, 2005, Table IX). Their type can be
+ * set by hand, as for any ligand.
+ */
+const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, {
+  OCOCH3: 1, O2CCH3: 1, OOCCH3: 1, OCOMe: 1, O2CMe: 1, OOCMe: 1, OCOCF3: 1, O2CCF3: 1, OOCCF3: 1,
+  OOH: 1, OOtBu: 1, OOMe: 1, ClO4: 1, SO4: 2, CO3: 2, PO4: 3,
+});
+
+/** The longest of SPELLED_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
+function spelledAnionAt(text: string): string | null {
+  for (let len = Math.min(text.length, 7); len >= 3; len--) {
+    const head = text.slice(0, len);
+    if (SPELLED_ANIONS[head] !== undefined && !/^[a-z0-9]/.test(text.slice(len))) return head;
+  }
+  return null;
 }
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
@@ -347,6 +373,7 @@ function variableRingKind(doc: Doc, ring: number[]): 'aryl' | 'alkenyl' | 'alkyl
 function labelClass(label: string, order: number, others: number): { l: number; x: number; hapto?: number } {
   const known = LABEL_CLASS[label];
   if (known) return known;
+  if (SPELLED_ANIONS[label] !== undefined) return { l: 0, x: SPELLED_ANIONS[label] };
   // a ligand from the Ligand Library: its L and X count (dtbbpy L₂, salen L₂X₂, Cp′ η⁵ L₂X)
   const lig = ligandByAbbr(label);
   if (lig) return { l: lig.l, x: lig.x, ...(lig.hapto ? { hapto: lig.hapto } : {}) };
@@ -373,7 +400,8 @@ const BARE_ION: Record<number, string> = { 7: 'a nitride (N³⁻)', 8: 'an oxide
  */
 function bareLabelElement(a: Atom): number | null {
   if (a.group || !a.label) return null;
-  const z = elementNumber(a.label.trim());
+  // (a charge typed after it, O− or N3−, is the atom's charge, counted as a drawn one: ionCharge)
+  const z = elementNumber(labelWithoutCharge(a.label.trim(), a.z));
   if (z === undefined || !(BARE_ION[z] || HALOGENS.has(z))) return null;
   return z === a.z && !(a.fileLabel && a.hByRule) ? z : null;
 }
@@ -448,6 +476,26 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>): MetalCoun
 }
 
 /**
+ * Notes for the selected atoms whose label is a generic metal written with its ligands (MCl2,
+ * M(PPh3)4, [M]Cl2): the count leaves them out, as M names no one metal, and the note says so and
+ * how to have them counted. Abbreviations that start with M (Me, Mes, MOM) are no such label.
+ */
+export function genericMetalNotes(doc: Doc, atoms: Iterable<number>): string[] {
+  const out: string[] = [];
+  for (const id of atoms) {
+    const label = doc.atoms.get(id)?.label?.trim();
+    if (!label || NICKNAMES[label] !== undefined) continue;
+    const m = /^(?:\[M\]|M)(?![a-z])(.+)$/.exec(label);
+    // (read for its ligands as if a real metal stood there: only a label that is M and ligands)
+    const parts = m ? metalLabelParts('Pd' + m[1]) : null;
+    if (!parts?.ligands.length) continue;
+    const note = `The label ${label} names no one metal (M), so its electrons aren't counted. Type the metal's symbol in its place to count them.`;
+    if (!out.includes(note)) out.push(note);
+  }
+  return out;
+}
+
+/**
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
  */
@@ -469,7 +517,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       queue.push([n, m]);
     }
   }
-  const chargeAt = (id: number) => doc.atoms.get(id)?.charge ?? 0;
+  // (a charge typed in a label that is just an element, O− or N3−, as one drawn on the atom: the
+  // bare atom it is read as below (bareLabelElement); a group's typed charge, CH3CO2−, stays the
+  // label's, as it gives its pair)
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return !a ? 0 : a.charge || (a.label && bareLabelElement(a) !== null ? ionCharge(a) : 0); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -643,6 +694,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           });
           continue;
         }
+        // (a one-X ligand bridging metals, μ-OAc or μ-OTf, is read as a bridging Cl is: X to one metal,
+        // the metal with fewest X so far, and its lone pair, L, to the other, LX in all, as each of
+        // its O gives one metal a bond)
+        if (!known.hapto && !known.l && known.x === 1 && metals.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
         for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0 }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
         continue;
       }

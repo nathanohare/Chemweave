@@ -27,7 +27,7 @@ import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, 
 import { withoutBook } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
-import { readCdxml } from './cdxml';
+import { readCdxml, stereoAbbreviationNote } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { cdxmlToCdx, cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject } from './ole-object';
@@ -391,8 +391,11 @@ const elementListsOf = new WeakMap<Doc, number>();
 export function cdxmlDrawing(text: string): Doc {
   const r = readCdxml(text);
   if (r.stats.elementLists) elementListsOf.set(r.doc, r.stats.elementLists);
+  if (r.stats.stereoAbbreviations?.length) stereoAbbreviationsOf.set(r.doc, r.stats.stereoAbbreviations);
   return r.doc;
 }
+/** The abbreviations with stereochemistry in their group that the ChemDraw copy a drawing was read from had (cdxml.ts ReadStats.stereoAbbreviations). */
+const stereoAbbreviationsOf = new WeakMap<Doc, string[]>();
 /**
  * How many element lists ([C,N]) the ChemDraw copy this pasted drawing was read from had (0 for one
  * that had none, or wasn't read from a ChemDraw copy). A drawing can't hold one: a paste that needs
@@ -400,10 +403,15 @@ export function cdxmlDrawing(text: string): Doc {
  * the list didn't say.
  */
 export const pastedElementLists = (d: Doc): number => elementListsOf.get(d) ?? 0;
-/** What a paste says about the element lists of the ChemDraw copy `d` was read from, as opening the file says it ('' none). */
+/**
+ * What a paste says about the ChemDraw copy `d` was read from, as opening the file says it ('' none):
+ * its element lists, and its abbreviations with stereochemistry in their group, which only CDXML
+ * keeps while they stay labels (stereoAbbreviationNote).
+ */
 export function pastedElementListNote(d: Doc): string {
   const told = queryNotes({ queryElementLists: pastedElementLists(d) });
-  return told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+  const lists = told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+  return [lists, ...(stereoAbbreviationsOf.get(d) ?? []).map((k) => stereoAbbreviationNote(k, 'copy'))].filter(Boolean).join(' ');
 }
 
 /**

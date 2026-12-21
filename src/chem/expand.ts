@@ -931,6 +931,10 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
     if (h <= 0 || h > 8) return;
     const at = doc.atoms.get(ids[i])!;
     const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
+    // (atoms close by with no bond to it take a direction too, as expandWithMolblock does, so no
+    // hydrogen is put on top of one)
+    const bondedIds = new Set([at.id, ...doc.neighbors(at.id).map((n) => n.id)]);
+    for (const o of doc.atomsNear(at, L * 1.2)) if (!bondedIds.has(o.id) && dist(o, at) > 1e-6) dirs.push(angleOf({ x: o.x - at.x, y: o.y - at.y }));
     for (const ang of freeAngles(dirs, h)) {
       const hAtom = doc.addAtom(at.x + L * Math.cos(ang), at.y + L * Math.sin(ang), 1, { ...extra, ...colour });
       doc.addBond(at.id, hAtom.id, 1, 'solid', extra);
