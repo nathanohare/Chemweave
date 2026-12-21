@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { GAS_TAG, readPressureAt, unitAfterNumber } from '../chem/bench';
 import { oneSpace } from '../text/space-runs';
-import { notAfter } from '../regex-behind';
+import { guardedAt } from '../regex-behind';
 
 /** A value as its source gives it, with the source's short name. */
 export interface Sourced { text: string; source: string }
@@ -40,11 +40,14 @@ export function vpMmHg(text: string): number | null {
 
 /**
  * A vapor pressure's number and unit (vpRead), never read from inside a longer number: the last 40
- * digits of 1 and 40 zeros are no reading (notAfter: old WebKit can't read a lookbehind).
+ * digits of 1 and 40 zeros are no reading (guardedAt: old WebKit can't read a lookbehind).
  */
 // (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits and commas at most
 // 40, as a run of "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000)
-const VP_PATTERN = notAfter(/(\d[\d,]{0,39}(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i, /[\d,]/);
+// (nor from a number's decimals, the 5 of a "17.5" it can't read whole, or after a comma inside a number; a comma after
+// a word or a unit, "at 20 °C,17.5 mm Hg", is only punctuation)
+const VP_PATTERN = guardedAt(/(\d[\d,]{0,39}(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i,
+  (at, t) => !/\d/.test(t[at - 1] ?? '') && !/\d[.,]$/.test(t.slice(Math.max(0, at - 2), at)));
 
 /** vpMmHg's reading and where in the text (with any tolerance taken out) it was written. */
 function vpRead(text: string): { mmHg: number; at: number; text: string } | null {
