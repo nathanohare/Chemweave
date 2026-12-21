@@ -9,7 +9,7 @@
 // to the left, when sides are equally open) and avoids labels already there; see
 // StereoPlacer.number.
 
-import type { Atom } from '../model';
+import type { Atom, Doc } from '../model';
 import type { Rect } from '../geom';
 
 const CAP = 0.716; // Arial cap height / font size
@@ -88,4 +88,16 @@ export function attachStarSize(labelSize: number): number {
 /** Whether an attachment point is drawn as a numbered diamond (rather than a wavy line). */
 export function hasAttachDiamond(a: Atom): boolean {
   return !!a.attach && a.attachNum !== undefined && (a.attach === 'Unspecified' || a.attach === 'Diamond');
+}
+
+/** Whether an atom's H-Dash goes over it, not under: a bond runs straight down from it. */
+export function hDotOver(doc: Doc, a: Atom): boolean {
+  return doc.neighbors(a.id).some((n) => n.y > a.y && Math.abs(n.x - a.x) < 0.02 * (n.y - a.y));
+}
+
+/** A ring-fusion H on an atom (H-Dot or H-Dash) as shapes to fill, `lw` the atom's line width. */
+export function traceHDot(ctx: Pick<CanvasRenderingContext2D, 'arc' | 'rect'>, kind: 'dot' | 'dash', at: { x: number; y: number }, lw: number, over: boolean): void {
+  if (kind === 'dot') { ctx.arc(at.x, at.y, 2.5 * lw, 0, Math.PI * 2); return; }
+  const w = 2.5 * lw, cx = at.x - lw / 2;
+  for (const k of [3.5, 6]) ctx.rect(cx - w / 2, at.y + (over ? -k : k) * lw - lw / 2, w, lw);
 }

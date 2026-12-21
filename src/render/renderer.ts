@@ -16,14 +16,14 @@ import { FADE, tint } from '../colours';
 import { Vec, Rect, sub, add, mul, norm, perp, len, dot, exitParam, passParam, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
 import { atomMargin, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
-import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
+import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
 import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
-import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
+import { attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
@@ -82,7 +82,7 @@ interface AtomCache {
 }
 
 /** How far along p→q a bond from p starts so as to clear p's charge: 0 unless it would touch the sign. */
-function chargeCut(p: Vec, q: Vec, c: AtomCache['charge']): number {
+export function chargeCut(p: Vec, q: Vec, c: { hit: Rect[]; cut: Rect[] } | undefined): number {
   if (!c || c.hit.every((r) => passParam(p, q, r) <= 0)) return 0;
   return Math.max(...c.cut.map((r) => passParam(p, q, r)));
 }
@@ -641,29 +641,14 @@ export class Renderer {
    */
   private meetNeighbour(doc: Doc, at: Atom, other: Atom, pt: Vec, u: Vec): Vec | null {
     if (this.atomInfo(doc, at).boxes.length) return null;
-    const off = sub(pt, at);
-    if (len(off) < 1e-9) return null;
-    let best: Vec | null = null, bestT = -Infinity;
+    const beside: Vec[] = [];
     for (const bid of doc.adj.get(at.id) ?? []) {
       const nb = doc.bonds.get(bid);
       if (!nb || nb.spokes) continue;
       const n = doc.atoms.get(nb.a1 === at.id ? nb.a2 : nb.a1);
-      if (!n || n.id === other.id) continue;
-      const nl = len(sub(n, at));
-      if (nl < 1e-9) continue;
-      const dn = mul(sub(n, at), 1 / nl);
-      if (dot(dn, off) <= 1e-9) continue;
-      // pt + t·u = at + w·dn
-      const den = u.x * dn.y - u.y * dn.x;
-      if (Math.abs(den) < 1e-6) continue;
-      const w0 = sub(at, pt);
-      const t = (w0.x * dn.y - w0.y * dn.x) / den;
-      const w = (w0.x * u.y - w0.y * u.x) / den;
-      // (back toward the atom, not too far: a bond almost along the line would be met a long way off)
-      if (t > 1e-9 || w <= 0 || w > nl / 2 || -t > len(off) * 3) continue;
-      if (t > bestT) { bestT = t; best = add(pt, mul(u, t)); }
+      if (n && n.id !== other.id) beside.push(n);
     }
-    return best;
+    return meetBeside(at, pt, u, beside);
   }
 
   /**
@@ -1940,12 +1925,7 @@ export class Renderer {
     ctx.save();
     ctx.fillStyle = a.color ?? '#000';
     ctx.beginPath();
-    if (a.hDot === 'dot') ctx.arc(a.x, a.y, 2.5 * lw, 0, Math.PI * 2);
-    else {
-      const down = doc.neighbors(a.id).some((n) => n.y > a.y && Math.abs(n.x - a.x) < 0.02 * (n.y - a.y));
-      const w = 2.5 * lw, cx = a.x - lw / 2;
-      for (const k of [3.5, 6]) ctx.rect(cx - w / 2, a.y + (down ? -k : k) * lw - lw / 2, w, lw);
-    }
+    traceHDot(ctx, a.hDot === 'dot' ? 'dot' : 'dash', a, lw, hDotOver(doc, a));
     ctx.fill();
     ctx.restore();
   }
