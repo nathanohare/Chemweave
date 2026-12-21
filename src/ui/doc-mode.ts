@@ -58,7 +58,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { countText, documentText, rangeText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -748,17 +748,19 @@ export class DocumentMode {
 
   /**
    * The Assistant: write text in place of the selection, or after it (on a paragraph of its
-   * own), as one step of Undo. False when the text can't be typed in (Read Mode).
+   * own), as one step of Undo. False when the text wasn't put in (Read Mode, a protected document).
    */
   writeText(text: string, replace: boolean): boolean {
     if (!this.file || this.reading) return false;
-    const ed = this.ed;
+    const ed = this.ed, before = ed.t, { anchor, focus } = ed;
     if (!replace) {
       ed.setCaret(ed.end);
       if (ed.end > 0 && ed.text[ed.end - 1] !== '\n') text = '\n' + text;
     }
     ed.pastePlain(text);
-    return true;
+    if (ed.t !== before) return true;
+    ed.select(anchor, focus);
+    return false;
   }
 
   /** Start typing into a text box (the caret at the end of its text, or at a point on it). */
@@ -1566,13 +1568,15 @@ export class DocumentMode {
     const toggles: Record<string, rt.Toggle> = { 'doc-bold': 'bold', 'doc-italic': 'italic', 'doc-underline': 'underline', 'doc-strike': 'strike', 'doc-sub': 'sub', 'doc-sup': 'sup', 'doc-small-caps': 'smallCaps', 'doc-all-caps': 'allCaps' };
     const styles: Record<string, string> = { 'style-normal': 'Normal', 'style-title': 'Title', 'style-h1': 'Heading1', 'style-h2': 'Heading2', 'style-h3': 'Heading3', 'style-caption': 'Caption' };
     let t = f.t;
-    if (patch) {
-      for (const [a, b] of sim.ranges) t = { ...t, runs: rt.applyStyle(t.runs, a, b, patch) };
-    } else if (toggles[cmd]) {
-      const key = toggles[cmd];
-      const p = rt.togglePatch(rt.commonStyle(t.runs, sim.ranges[0][0], sim.ranges[0][1]), key);
-      for (const [a, b] of sim.ranges) t = { ...t, runs: rt.applyStyle(t.runs, a, b, p) };
-    } else if (styles[cmd] || cmd.startsWith('style-id:')) {
+    const styled = (p: Partial<rt.RunStyle>): DocText => {
+      const runs = rt.applyStyles(f.t.runs, sim.ranges.map(([start, end]) => ({ start, end, patch: p })));
+      // (a formatting change while changes are tracked, as on one selection)
+      const who = trackingFormatting() ? f.ed.track?.() : null;
+      return { ...f.t, runs: who ? trackFormattingIn(f.t.runs, runs, sim.ranges, who) : runs };
+    };
+    if (patch) t = styled(patch);
+    else if (toggles[cmd]) t = styled(rt.togglePatch(rt.commonStyle(t.runs, sim.ranges[0][0], sim.ranges[0][1]), toggles[cmd]));
+    else if (styles[cmd] || cmd.startsWith('style-id:')) {
       const id = styles[cmd] ?? cmd.slice(9);
       t = withStyle(t, id);
       const done = new Set<number>();
@@ -4804,6 +4808,16 @@ export class DocumentMode {
   }
   private sections: { t: DocText; secs: Section[] } | null = null;
 
+  /**
+   * The section whose own settings (paper, margins, line numbers, number format) a command changes:
+   * the caret's, or while a header is typed into, the one of the page it is on, which may show the
+   * header of a section before it (`section` gives that one).
+   */
+  private pageSection(): Section {
+    const sec = this.section(), at = this.file!.box?.hf;
+    return (at && this.sections!.secs[this.file!.layout().pages[at.page]?.section ?? -1]) ?? sec;
+  }
+
   /** The page setup of the section an object's character is in (the first section's for one not in the body's text). */
   private objectPage(id: number): PageSetup {
     const f = this.file!;
@@ -4817,9 +4831,8 @@ export class DocumentMode {
    * function of the section: while a header is typed into, it is worked out after that header is
    * finished (which can change the section's `hf`), so it never puts back what finishing changed.
    */
-  private setSection(patch: SectionPatch | ((sec: Section) => SectionPatch), label: string): void {
+  private setSection(patch: SectionPatch | ((sec: Section) => SectionPatch), label: string, index = this.section().index): void {
     const f = this.file!;
-    const index = this.section().index;
     this.hfChange(() => f.ed.update(changeSection(f.t, index, typeof patch === 'function' ? patch(sectionsOf(f.t)[index]) : patch), label));
   }
 
@@ -5036,9 +5049,9 @@ export class DocumentMode {
   /** Layout tab: margins, paper, orientation, columns and page numbers (of the section the caret is in), breaks and line numbers. */
   private layoutCommand(what: string, v: string): boolean {
     const f = this.file!;
-    const sec = this.section();
+    const sec = this.pageSection();
     const pg = sec.page;
-    const page = (p: Partial<PageSetup>) => this.setSection({ page: { ...pg, ...p } }, 'Page Setup');
+    const page = (p: Partial<PageSetup>) => this.setSection({ page: { ...pg, ...p } }, 'Page Setup', sec.index);
     const land = pg.w > pg.h;
     if (what === 'margins') {
       const m: Record<string, [number, number]> = { normal: [1, 1], narrow: [0.5, 0.5], moderate: [1, 0.75], wide: [1, 2] };
@@ -5064,8 +5077,8 @@ export class DocumentMode {
       this.updateRibbon();
     } else if (what === 'linenums') {
       const L = sec.lines;
-      if (v === 'none') this.setSection({ lines: undefined }, 'Line Numbers');
-      else if (v === 'continuous' || v === 'page' || v === 'section') this.setSection({ lines: { start: 1, countBy: 1, ...L, restart: v } }, 'Line Numbers');
+      if (v === 'none') this.setSection({ lines: undefined }, 'Line Numbers', sec.index);
+      else if (v === 'continuous' || v === 'page' || v === 'section') this.setSection({ lines: { start: 1, countBy: 1, ...L, restart: v } }, 'Line Numbers', sec.index);
       else if (v === 'suppress') {
         const [a, b] = f.ed.selectedParas();
         const off = !fitParas(f.t.paras, paraCount(f.ed.text))[a]?.noLineNumbers;
@@ -5178,7 +5191,7 @@ export class DocumentMode {
   /** Line Numbers > Line Numbering Options: where they start, every how many, how far from the text, and when they start again. */
   private async lineNumberOptions(): Promise<void> {
     const f = this.file!;
-    const sec = this.section();
+    const sec = this.pageSection();
     const L = sec.lines;
     const got = await ask('Line Numbers', [
       { name: 'on', label: 'Add line numbering', type: 'checkbox', value: 'true' },
@@ -5191,18 +5204,18 @@ export class DocumentMode {
     ], { ok: 'Apply', note: sectionsOf(f.t).length > 1 ? `For section ${sec.index + 1} (the one the cursor is in). Turn them off for a paragraph with Line Numbers ▸ Suppress for Current Paragraph.` : 'Numbers down the left margin, as journals ask for in manuscripts under review. Turn them off for a paragraph with Line Numbers ▸ Suppress for Current Paragraph.' });
     this.focus();
     if (!got || this.file !== f) return;
-    if (got.on !== 'true') { this.setSection({ lines: undefined }, 'Line Numbers'); return; }
+    if (got.on !== 'true') { this.setSection({ lines: undefined }, 'Line Numbers', sec.index); return; }
     const num = (v: string, d: number, min: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min ? n : d; };
     const dist = got.distance.trim() ? parseLength(got.distance, 'in') : null;
     const lines: LineNumbers = { start: num(got.start, 1, 0), countBy: num(got.countBy, 1, 1), restart: got.restart as LineNumbers['restart'] };
     if (dist !== null && dist >= 0) lines.distance = dist;
-    this.setSection({ lines }, 'Line Numbers');
+    this.setSection({ lines }, 'Line Numbers', sec.index);
   }
 
   /** Insert > Page Number > Format: 1, 2, 3 or i, ii, iii, and where this section's numbering starts. */
   private async pageNumberFormat(): Promise<void> {
     const f = this.file!;
-    const sec = this.section();
+    const sec = this.pageSection();
     const FORMATS: PageNumFormat[] = ['decimal', 'lowerRoman', 'upperRoman', 'lowerLetter', 'upperLetter'];
     const first = sec.index === 0;
     const got = await ask('Page Number Format', [
@@ -5214,7 +5227,7 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     const n = Math.round(Number(got.start));
     const start = Number.isFinite(n) ? n : 1;
-    this.setSection({ format: got.format as PageNumFormat, restart: first || got.cont !== 'true' ? start : undefined }, 'Page Numbers');
+    this.setSection({ format: got.format as PageNumFormat, restart: first || got.cont !== 'true' ? start : undefined }, 'Page Numbers', sec.index);
   }
 
   /** Ctrl+Enter: what follows the caret starts a new page. */
@@ -6783,19 +6796,6 @@ export class DocumentMode {
     r.querySelector<HTMLInputElement>('#doc-hf-first')!.addEventListener('change', () => { this.run('hf-first'); this.focus(); });
     r.querySelector<HTMLInputElement>('#doc-hf-oddeven')!.addEventListener('change', () => { this.run('hf-odd-even'); this.focus(); });
     r.querySelector<HTMLInputElement>('#doc-hf-showtext')!.addEventListener('change', () => { this.run('hf-show-text'); this.focus(); });
-    for (const [id, key] of [['#doc-hf-top', 'header'], ['#doc-hf-bottom', 'footer']] as const) {
-      const el = r.querySelector<HTMLInputElement>(id)!;
-      const apply = () => {
-        if (!this.file) return;
-        const n = parseLength(el.value, 'in');
-        const pg = this.section().page;
-        if (n === null || n < 0 || Math.abs(n - pg[key]) < 0.01) { this.updateRibbon(); return; }
-        this.setSection({ page: { ...pg, [key]: n } }, key === 'header' ? 'Header from Top' : 'Footer from Bottom');
-        this.updateRibbon();
-      };
-      el.addEventListener('change', apply);
-      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); this.focus(); } });
-    }
     // zoom and the views, under the pages; turning the pages in Read Mode
     for (const b of document.querySelectorAll<HTMLButtonElement>('#doc-statusbar [data-doc], #doc-readbar [data-doc]')) {
       b.addEventListener('mousedown', (e) => e.preventDefault());
@@ -6817,6 +6817,17 @@ export class DocumentMode {
         if (e.key === 'Escape') { e.preventDefault(); el.value = before; this.focus(); }
       });
     };
+    // Header & Footer: how far the header and footer sit from the page's edges
+    for (const [id, key] of [['#doc-hf-top', 'header'], ['#doc-hf-bottom', 'footer']] as const) {
+      const el = r.querySelector<HTMLInputElement>(id)!;
+      go(el, () => {
+        if (!this.file) return;
+        const n = parseLength(el.value, 'in');
+        const sec = this.pageSection(), pg = sec.page;
+        if (n !== null && n >= 0 && Math.abs(n - pg[key]) >= 0.01) this.setSection({ page: { ...pg, [key]: n } }, key === 'header' ? 'Header from Top' : 'Footer from Bottom', sec.index);
+        this.updateRibbon();
+      });
+    }
     go(font, () => { if (font.value.trim() && this.file) this.setTextStyle({ font: font.value.trim() }); });
     go(size, () => { const v = Number(size.value); if (v > 0 && v <= 1638 && this.file) this.setTextStyle({ size: v }); });
     colour.addEventListener('change', () => { if (this.file) this.setTextStyle({ color: colour.value.toLowerCase() === '#000000' ? undefined : colour.value }); this.focus(); });
@@ -6932,7 +6943,7 @@ export class DocumentMode {
       const el = this.ribbon.querySelector<HTMLSelectElement>(id);
       if (el && el !== active) el.value = [...el.options].some((o) => o.value === v) ? v : 'other';
     };
-    const sec = this.section();
+    const sec = this.pageSection();
     const pg = sec.page;
     const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
     const margins = Object.entries({ normal: [1, 1], narrow: [0.5, 0.5], moderate: [1, 0.75], wide: [1, 2] })

@@ -184,7 +184,7 @@ export class DocSiUI {
     }
     if (got.which === 'other') link = await si.pick();
     else if (got.which.startsWith('open:')) link = open.find((l) => 'open:' + l.path === got.which) ?? null;
-    if (!link) return;
+    if (!link || this.f !== f) return;
     // the link the document brought is asked about first, as Update from SI does; one picked here is the person's own
     if (got.which === 'keep') { if (!(await this.mayRead(link)) || this.f !== f) return; }
     else allowSiRead(link.path);
@@ -322,9 +322,12 @@ export class DocSiUI {
       [{ value: 'yes', label: twice.length ? 'Renumber SI Anyway' : 'Renumber SI', primary: true }, { value: 'no', label: 'Cancel' }], 'no',
       'Each becomes the compound’s Manual ID in the SI project. The ID table remains unchanged; clear a Manual ID on the compound’s page to revert to it.');
     this.host.focus();
-    if (sure !== 'yes') return;
+    if (sure !== 'yes' || this.f !== f) return;
     const n = await si.renumber(got.link, plan);
-    if (n !== null) { this.host.flash(`${n} SI compound${n === 1 ? '' : 's'} renumbered.`, 5000); await this.update(); }
+    if (n === null) return;
+    this.host.flash(`${n} SI compound${n === 1 ? '' : 's'} renumbered.`, 5000);
+    // (another document shown meanwhile brings its own SI fields up to date, not this one's)
+    if (this.f === f) await this.update();
   }
 
   /** References ▸ SI Reference: a table's, figure's or scheme's label in the SI, or the SI page it or a compound is on. */
@@ -389,8 +392,9 @@ export class DocSiUI {
 
   /** The check shown in a window (until the panel it belongs in is built): problems, then notes. */
   async showCheck(): Promise<void> {
+    const f = this.f;
     const found = await this.check();
-    if (!found) return;
+    if (!found || this.f !== f) return;
     const problems = found.filter((x) => x.level === 'problem');
     const notes = found.filter((x) => x.level === 'note');
     const fixable = problems.filter((x) => x.at);
@@ -401,6 +405,8 @@ export class DocSiUI {
       fixable.length ? [{ value: 'fix', label: `Use SI Values (${fixable.length})`, primary: true }, { value: 'close', label: 'Close' }] : [{ value: 'close', label: 'Close', primary: true }], 'close',
       'Compounds the manuscript gives values for must be in the SI, with the same yield, ee and dr. Values in sentences are notes only.');
     this.host.focus();
+    // (the places found are this document's: not another one's shown while the window was open)
+    if (this.f !== f) return;
     // (all the values replaced are one step of Undo)
     if (pick === 'fix') {
       let n = 0;
@@ -457,8 +463,24 @@ export class DocSiUI {
 /** One row of the panel: an SI compound the manuscript mentions, or a compound the SI doesn't have. */
 /** A yield as printed, with its % sign. */
 const pc = (v: string, what: string): string => (what === 'yield' && /^\d+(\.\d+)?$/.test(v.trim()) ? v.trim() + '%' : v);
-/** The Use SI Value button's label: the SI's value as the panel shows it (a yield's % added only to a bare number: "85%" or "quant." stay as they are). */
-export const useSiLabel = (x: { si: string; what: string }): string => `Use ${pc(x.si, x.what)} Here`;
+/**
+ * The Use SI Value button's label: what it writes in `t`'s cell, which keeps its own form ("85" in a
+ * cell that holds a bare number), else the SI's value as the panel shows it (a yield's % added only
+ * to a bare number: "85%" or "quant." stay as they are).
+ */
+export const useSiLabel = (x: { si: string; what: string }, t?: DocText): string => `Use ${(t && writtenBy(t, x as SiFinding)) ?? pc(x.si, x.what)} Here`;
+
+/** The value Use SI Value puts in the finding's place (undefined when it can't). */
+function writtenBy(t: DocText, x: SiFinding): string | undefined {
+  const at = x.at, next = useSiValue(t, x);
+  if (!at || !next) return undefined;
+  const textIn = (d: DocText): string => {
+    const o = d.objects[at.table!];
+    return o?.kind === 'table' ? o.table.rows[at.row!][at.col!].runs.map((r) => r.text).join('') : '';
+  };
+  const after = textIn(next);
+  return after.slice(at.start, after.length - (textIn(t).length - at.end));
+}
 
 /** A finding in a few words, for a row of the panel. */
 function shortFinding(x: SiFinding): string {
@@ -513,7 +535,7 @@ export class DocSiPanel {
     // a link the document came with is read only when the person asks (see allowedSi)
     if (!siReadAllowed(link, si)) {
       const p = el('p', 'muted', `Linked to the SI project at ${short(link.path, 80)}, not read yet. `);
-      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { void this.ui.mayRead(link).then((ok) => (ok ? this.ui.update(false, false, true) : undefined)).then(() => this.refresh()); }));
+      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { void this.ui.mayRead(link).then((ok) => (ok && this.host.file() === f ? this.ui.update(false, false, true) : undefined)).then(() => this.refresh()); }));
       this.body.replaceChildren(p);
       return;
     }
@@ -578,7 +600,7 @@ export class DocSiPanel {
         const box = el('div', 'msi-finding');
         box.append(el('div', 'muted', `${cur.id}${x.where ? ' · ' + x.where : ''}`), el('div', '', x.message));
         const btns = el('div', 'msi-btns');
-        if (x.at) btns.append(button(useSiLabel(x), 'Put the SI’s value in the manuscript', () => { if (this.ui.useSiValue(x)) this.refresh(); }));
+        if (x.at) btns.append(button(useSiLabel(x, f.t), 'Put the SI’s value in the manuscript', () => { if (this.ui.useSiValue(x)) this.refresh(); }));
         if (x.what === 'id') btns.append(button('Renumber SI', 'Give the SI’s compounds the manuscript’s IDs', () => void this.ui.renumberSi().then(() => this.refresh())));
         if (x.key) btns.append(button('Open in SI', 'Show the compound’s page in the SI', () => si.openCompound(link, x.key)));
         if (btns.childElementCount) box.append(btns);
