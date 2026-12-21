@@ -5,38 +5,16 @@
 // Grayscale: each color its luminance, by the Rec. 709 weights (ITU-R BT.709-6, item 3.2), as gray.
 // Pure Black and White, as PowerPoint's: text and lines black; fills black when dark (a wedge bond,
 // an arrowhead, a dark shape) and white when light, so what was drawn on a light fill still shows.
+// Words on a dark fill are seen to once the page is laid out (ui/print-ink.ts).
 
 import type { ColorMode } from './print-job';
-
-/** Colors CSS names that drawings and pages use; any other name is left as it is (`named` can add one). */
-const NAMED: Record<string, [number, number, number]> = {
-  black: [0, 0, 0], white: [255, 255, 255], red: [255, 0, 0], green: [0, 128, 0], blue: [0, 0, 255],
-  yellow: [255, 255, 0], orange: [255, 165, 0], purple: [128, 0, 128], gray: [128, 128, 128], grey: [128, 128, 128],
-  silver: [192, 192, 192], maroon: [128, 0, 0], navy: [0, 0, 128], teal: [0, 128, 128], olive: [128, 128, 0],
-  lime: [0, 255, 0], aqua: [0, 255, 255], cyan: [0, 255, 255], fuchsia: [255, 0, 255], magenta: [255, 0, 255],
-  brown: [165, 42, 42], pink: [255, 192, 203], darkgray: [169, 169, 169], darkgrey: [169, 169, 169],
-  lightgray: [211, 211, 211], lightgrey: [211, 211, 211], darkred: [139, 0, 0], darkblue: [0, 0, 139], darkgreen: [0, 100, 0],
-};
+import { colorChannels } from './render/css-color';
 
 type Rgba = { r: number; g: number; b: number; a: number | null };
 
 function parseColor(s: string): Rgba | null {
-  const t = s.trim().toLowerCase();
-  let m = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(t);
-  if (m) {
-    const h = m[1];
-    const full = h.length <= 4 ? [...h].map((c) => c + c).join('') : h;
-    const a = full.length === 8 ? parseInt(full.slice(6, 8), 16) / 255 : null;
-    return { r: parseInt(full.slice(0, 2), 16), g: parseInt(full.slice(2, 4), 16), b: parseInt(full.slice(4, 6), 16), a };
-  }
-  m = /^rgba?\(\s*([\d.]+%?)\s*[, ]\s*([\d.]+%?)\s*[, ]\s*([\d.]+%?)\s*(?:[,/]\s*([\d.]+%?)\s*)?\)$/.exec(t);
-  if (m) {
-    const ch = (v: string) => Math.max(0, Math.min(255, v.endsWith('%') ? (parseFloat(v) * 255) / 100 : parseFloat(v)));
-    const a = m[4] === undefined ? null : Math.max(0, Math.min(1, m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])));
-    return { r: ch(m[1]), g: ch(m[2]), b: ch(m[3]), a };
-  }
-  const n = NAMED[t];
-  return n ? { r: n[0], g: n[1], b: n[2], a: null } : null;
+  const c = colorChannels(s);
+  return c && s.trim().toLowerCase() !== 'transparent' ? { r: c[0], g: c[1], b: c[2], a: c[3] < 1 ? c[3] : null } : null;
 }
 
 /** Luminance 0 (black) to 1 (white), from sRGB values (Rec. 709 weights). */
@@ -67,7 +45,7 @@ export function printColor(value: string, mode: ColorMode, paint: Paint): string
 
 /** Every color in a value ("1px solid red", "#f00", "rgb(1, 2, 3)"), each changed; url(…) references kept. */
 function recolorValue(v: string, mode: ColorMode, paint: Paint): string {
-  return v.replace(/url\([^)]*\)|#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)|\b[a-zA-Z]+\b/g, (tok) => (tok.startsWith('url(') ? tok : printColor(tok, mode, paint)));
+  return v.replace(/url\([^)]*\)|#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-zA-Z]+\b/g, (tok) => (tok.startsWith('url(') ? tok : printColor(tok, mode, paint)));
 }
 
 const CSS_PAINT: Record<string, Paint> = {

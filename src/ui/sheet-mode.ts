@@ -61,7 +61,7 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
-import { printSheet, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
+import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
@@ -2561,14 +2561,20 @@ export class SheetMode {
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
   /** (`sheet`, by its place in the workbook: that one in place of the one showing, for the whole workbook) */
-  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects }): PrintedSheet | null {
+  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects; numbers?: { from: number; total: number } }): PrintedSheet | null {
     if (opts.sheet !== undefined) { this.view.commitEdit(); return this.view.asSheet(opts.sheet, () => this.printedSheet({ ...opts, sheet: undefined })); }
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
     const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
     if (opts.selection && !sel) return null;
-    return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.cut ? { cut: opts.cut } : {}) });
+    return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
+  }
+
+  /** How many pages a sheet of the workbook prints on (Print Entire Workbook's page numbers). */
+  printedCount(i: number): number {
+    const s = this.book?.sheets[i];
+    return s ? this.view.asSheet(i, () => pagesPrinted(s, this.printDeps(), { file: '' })) : 0;
   }
 
   /** The cells printed as the grid shows them. */

@@ -87,6 +87,64 @@ describe('the Print screen', () => {
     s.close();
   });
 
+  it('prints nothing once it is closed, however far along the pages are', async () => {
+    let done!: (v: { pages: ReturnType<typeof page>[] }) => void;
+    const print = vi.fn(), keep = vi.fn();
+    const s = openPrintScreen(source({ keep, make: () => new Promise((r) => { done = r; }) }), { print, flash: vi.fn() });
+    await wait();
+    s.el.querySelector<HTMLButtonElement>('.ps-print')!.click();
+    s.close();
+    done({ pages: [page(1)] });
+    await wait();
+    expect(print).not.toHaveBeenCalled();
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it('goes to the last page with End and the first with Home', async () => {
+    const s = openPrintScreen(source(), { print: vi.fn(), flash: vi.fn() });
+    await wait();
+    const stage = s.el.querySelector('.ps-stage')!, no = s.el.querySelector<HTMLInputElement>('.ps-page-no')!;
+    const key = async (k: string) => { stage.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); await wait(); return no.value; };
+    expect(await key('End')).toBe('4');
+    expect(await key('Home')).toBe('1');
+  });
+
+  it('prints the odd or even pages of a range', async () => {
+    const s = openPrintScreen(source(), { print: vi.fn(), flash: vi.fn() });
+    choose(s, 'Pages', 'custom');
+    const range = s.el.querySelector<HTMLInputElement>('.ps-range')!;
+    range.value = '2-4';
+    range.dispatchEvent(new Event('input'));
+    choose(s, 'Odd/Even', 'even');
+    await wait();
+    expect(s.el.querySelector('.ps-count')!.textContent).toBe('of 2');
+    s.close();
+  });
+
+  it('counts odd slides by their own numbers, comment pages going with their slide', async () => {
+    const make = vi.fn(async (_o: unknown, picked?: number[]) => ({ pages: picked!.flatMap((i) => (i === 0 ? [page(1), page(100)] : [page(i + 1)])) }));
+    const s = openPrintScreen(source({ mode: 'slides', slides: { count: 4, current: 0, hidden: 0, comments: 1, selected: [1, 2] }, make }), { print: vi.fn(), flash: vi.fn() });
+    choose(s, 'Odd/Even', 'odd');
+    await wait();
+    expect(make.mock.lastCall![1]).toEqual([0, 2]);
+    expect(s.el.querySelector('.ps-count')!.textContent).toBe('of 3');
+    choose(s, 'Slides', 'selection');
+    choose(s, 'Odd/Even', 'all');
+    await wait();
+    expect(make.mock.lastCall![1]).toEqual([1, 2]);
+    s.close();
+  });
+
+  it('does not keep a file\'s own settings for other files', async () => {
+    const s = openPrintScreen(source({ fileOptions: { color: 'gray' } }), { print: vi.fn(), flash: vi.fn() });
+    choose(s, 'Pages per Sheet', '4');
+    s.close();
+    const next = openPrintScreen(source(), { print: vi.fn(), flash: vi.fn() });
+    expect(row(next, 'Color').querySelector('select')!.value).toBe('color');
+    expect(row(next, 'Pages per Sheet').querySelector('select')!.value).toBe('4');
+    next.close();
+  });
+
   it('turns a landscape page a quarter to print at its own size among upright ones', () => {
     const got = sheetsOf({ pages: [page(1), page(2, 792, 612)] }, defaultOptions('document'), {});
     if ('error' in got) throw new Error(got.error);
@@ -120,13 +178,19 @@ describe('print settings kept in a presentation', () => {
     const o = { ...defaultOptions('slides'), slideLayout: '6' as const, color: 'gray' as const, hiddenSlides: false, scaling: 'fit' as const };
     d.setSettings({ ...d.settings, print: deckPrintOf(o, 6) }, 'Print Settings');
     const bytes = await writePptx({ size: d.size, master: d.master, settings: d.settings, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes })) }, {} as never);
-    expect(strFromU8(unzipSync(bytes)['ppt/presProps.xml'])).toContain('<p:prnPr prnWhat="handouts6" clrMode="gray" hiddenSlides="0" scaleToFitPaper="1" frameSlides="1"/>');
-    expect(printOptionsOf(readPptx(bytes).settings!.print!)).toEqual({ slideLayout: '6', color: 'gray', hiddenSlides: false, frame: true, scaling: 'fit' });
+    expect(strFromU8(unzipSync(bytes)['ppt/presProps.xml'])).toContain('<p:prnPr prnWhat="handouts6" clrMode="gray" hiddenSlides="0" scaleToFitPaper="1" frameSlides="0"/>');
+    expect(printOptionsOf(readPptx(bytes).settings!.print!)).toEqual({ slideLayout: '6', color: 'gray', hiddenSlides: false, frame: false, scaling: 'fit' });
+  });
+  it('follow the Handout Master again when they have its number of slides', () => {
+    const p = deckPrintOf({ ...defaultOptions('slides'), slideLayout: 'master' }, 6);
+    expect(p.what).toBe('handouts6');
+    expect(printOptionsOf(p, 6).slideLayout).toBe('master');
+    expect(printOptionsOf(p, 4).slideLayout).toBe('6');
   });
   it('are PowerPoint\'s own where the file says nothing or something unknown', () => {
     const read = (xml: string) => readPrintPr(new DOMParser().parseFromString(`<p:presentationPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">${xml}</p:presentationPr>`, 'application/xml').documentElement);
     expect(read('')).toBeUndefined();
-    expect(read('<p:prnPr prnWhat="posters" clrMode="sepia"/>')).toEqual({ what: 'slides', color: 'clr', hidden: true, fit: false, frame: false });
+    expect(read('<p:prnPr prnWhat="posters" clrMode="sepia"/>')).toEqual({ what: 'slides', color: 'clr', hidden: false, fit: false, frame: false });
     expect(printPrXml(undefined)).toBe('');
   });
 });

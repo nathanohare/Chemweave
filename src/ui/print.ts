@@ -3,8 +3,9 @@
 // pages, or Save as PDF). They are taken away again once printing is done.
 // In the Windows app, WebView2's Print window doesn't follow the pages' size and orientation
 // (a landscape page came out turned on portrait paper, and with the browser's header and
-// footer), so the printer, copies and pages are asked here and the app prints with WebView2's
-// own print settings (src-tauri/src/print.rs).
+// footer), so the printer and copies are chosen on the Print screen (print-screen.ts), or asked here for
+// what prints without it (the lab calculator), and the app prints with WebView2's own print
+// settings (src-tauri/src/print.rs).
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { pageSizeCss } from '../print-layout';

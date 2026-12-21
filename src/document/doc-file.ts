@@ -393,6 +393,7 @@ export class DocFile {
     this.layouter.clear();
     this.printer?.layouter.clear();
     if (this.printer) this.printer.memo = null;
+    this.markupPrinter = null;
     this.memo = null;
     this.ed.relayout();
   }
@@ -411,10 +412,10 @@ export class DocFile {
 
   /**
    * The pages as they print, whatever view shows (printing, PDFs, the contents' page numbers in Word files).
-   * With `review`, as that markup view would show them (File > Print with Print Markup off: No Markup).
+   * With `review`, as that markup view would show them (File > Print: All Markup, or No Markup with Print Markup off).
    */
   printLayout(review?: ReviewView): DocLayout {
-    if (review && review.mode !== this.layouter.review.mode) {
+    if (review && JSON.stringify(review) !== JSON.stringify(this.layouter.review)) {
       // (laid out apart, so the screen's own pages and the page numbers it keeps aren't changed)
       this.markupPrinter ??= new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
       this.markupPrinter.review = review;
@@ -431,6 +432,13 @@ export class DocFile {
       pageTotals.set(t, lay.pages.length);
     }
     return this.printer.memo.lay;
+  }
+
+  /** Other text laid out on pages as this document's prints (File > Print > Print Selection), its own pages left as they are. */
+  layoutApart(t: DocText, review: ReviewView): DocLayout {
+    const l = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
+    l.review = review;
+    return l.layout(t);
   }
 
   private layoutOf(frame: TextFrame): DocLayout {

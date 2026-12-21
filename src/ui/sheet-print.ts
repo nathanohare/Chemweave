@@ -42,7 +42,7 @@ const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const range = (a: number, b: number) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
 
 /** What to print of a sheet: `selection`, only these cells (in place of the print area); `ignoreArea`, everything in use. */
-export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date }
+export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date; /** The page numbers of a workbook printed whole: this sheet's first, and how many in all. */ numbers?: { from: number; total: number } }
 
 /** The sheet cut into pages as it would be printed, or null when there is nothing to print. */
 function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
@@ -67,9 +67,16 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: S
   if (!L) return null;
   const { sizes, ps, pag, colPos, rowPos } = L;
   const date = opts.date ?? new Date();
-  const first = ps?.firstPage ?? 1;
-  const pages = pag.pages.map((p, i) => pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: first + pag.pages.length - 1, sheet: s.name, file: opts.file, date }, i === 0));
+  // (a first page number set for the sheet is used as it is)
+  const first = ps?.firstPage ?? opts.numbers?.from ?? 1;
+  const last = ps?.firstPage === undefined && opts.numbers ? opts.numbers.total : first + pag.pages.length - 1;
+  const pages = pag.pages.map((p, i) => pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: last, sheet: s.name, file: opts.file, date }, i === 0));
   return { pages, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
+}
+
+/** How many pages a sheet prints on. */
+export function pagesPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): number {
+  return sheetLayout(s, deps, opts)?.pag.pages.length ?? 0;
 }
 
 /** The sheet's objects on any page printed (the print area, the selected cells or the whole sheet), in order. */

@@ -8,7 +8,9 @@ describe('print colors', () => {
     expect(printColor('#ff0000', 'gray', 'fill')).toBe('#363636'); // 0.2126 × 255 = 54
     expect(printColor('#0f0', 'gray', 'line')).toBe('#b6b6b6'); // 0.7152 × 255 = 182
     expect(printColor('rgba(0, 0, 255, 0.5)', 'gray', 'fill')).toBe('rgba(18,18,18,0.5)'); // 0.0722 × 255 = 18
-    expect(printColor('none', 'gray', 'fill')).toBe('none');
+    expect(printColor('hsl(0 100% 50%)', 'gray', 'fill')).toBe('#363636');
+    expect(printColor('crimson', 'gray', 'fill')).toMatch(/^#(..)\1\1$/);
+    for (const v of ['none', 'transparent', 'currentColor']) expect(printColor(v, 'gray', 'fill')).toBe(v);
   });
   it('prints text and lines black and light fills white', () => {
     expect(printColor('orange', 'bw', 'text')).toBe('#000000');

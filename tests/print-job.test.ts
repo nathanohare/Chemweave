@@ -63,6 +63,14 @@ describe('pages on the paper', () => {
   });
 });
 
+describe('a page with margins of its own', () => {
+  it('prints at actual size on its paper, moved onto it rather than made smaller', () => {
+    const at = placeOnSheet({ w: 576, h: 756 }, { ...L({ paper: letter, margins: { top: 36, right: 36, bottom: 36, left: 100 } }), scaling: 'actual', ownMargins: true });
+    expect(at.scale).toBe(1);
+    expect(at.cells[0]).toEqual({ x: 36, y: 18, w: 576, h: 756 });
+  });
+});
+
 describe('the choices kept', () => {
   it('drops damaged ones, and always starts with every page', () => {
     const o = cleanOptions('document', { color: 'sepia', pictureDpi: 150, perSheet: 3, paper: 'constructor', scalePct: 9999, marginIn: { top: 'x', left: 99 }, which: 'custom', range: '9', copies: 50 });

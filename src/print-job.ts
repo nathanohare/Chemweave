@@ -19,8 +19,8 @@ export interface PrintOptions {
   collate: boolean;
   /** One sided, or both sides flipped on the long or the short edge (where the printer can). */
   duplex: 'one' | 'long' | 'short';
-  /** All pages, the current page (slide), or the pages typed in `range`. */
-  which: 'all' | 'current' | 'custom';
+  /** All pages, the current page (slide), what is selected, or the pages typed in `range`. */
+  which: 'all' | 'current' | 'selection' | 'custom';
   /** Page (in Presentation mode, slide) numbers: "1-3, 5, 8-". */
   range: string;
   parity: 'all' | 'odd' | 'even';
@@ -68,7 +68,7 @@ export function defaultOptions(mode: PrintMode): PrintOptions {
     scaling: canvas ? 'actual' : 'fit', scalePct: 100,
     perSheet: 1,
     canvasLayout: 'pages', skipBlank: true,
-    slideLayout: '1', frame: true, hiddenSlides: true,
+    slideLayout: '1', frame: false, hiddenSlides: true,
     sheetWhat: 'area',
   };
 }
@@ -119,19 +119,19 @@ const MAX_TYPED_PAGES = 100_000;
  * Page numbers as typed ("1-3, 5, 8-"): single pages, ranges, and a range left open at its end
  * (to the last page), in the order typed. Returns 0-based indexes, or what is wrong with the text.
  */
-export function parsePageRange(text: string, count: number): { pages: number[] } | { error: string } {
+export function parsePageRange(text: string, count: number, unit: 'page' | 'slide' = 'page'): { pages: number[] } | { error: string } {
   const parts = text.split(/[,;]/).map((p) => p.trim()).filter(Boolean);
-  if (!parts.length) return { error: 'Type the pages to print, such as 1-3, 5.' };
+  if (!parts.length) return { error: `Type the ${unit}s to print, such as 1-3, 5.` };
   const pages: number[] = [];
   for (const part of parts) {
     const m = /^(\d+)\s*(?:[-–]\s*(\d*))?$/.exec(part);
-    if (!m) return { error: `“${part}” isn't a page or a range of pages: use numbers like 1-3, 5 or 8-.` };
+    if (!m) return { error: `“${part}” isn't a ${unit} or a range of ${unit}s: use numbers like 1-3, 5 or 8-.` };
     const a = Number(m[1]);
     const b = m[2] === undefined ? a : m[2] === '' ? count : Number(m[2]);
-    if (a < 1 || a > count) return { error: `There is no page ${a}: pages go from 1 to ${count}.` };
-    if (b < a) return { error: `${part} goes backward: give its first page before its last.` };
-    if (b > count) return { error: `There is no page ${b}: pages go from 1 to ${count}.` };
-    if (pages.length + (b - a) >= MAX_TYPED_PAGES) return { error: `That is more than ${MAX_TYPED_PAGES.toLocaleString('en-US')} pages: print them in smaller parts.` };
+    if (a < 1 || a > count) return { error: `There is no ${unit} ${a}: ${unit}s go from 1 to ${count}.` };
+    if (b < a) return { error: `${part} goes backward: give its first ${unit} before its last.` };
+    if (b > count) return { error: `There is no ${unit} ${b}: ${unit}s go from 1 to ${count}.` };
+    if (pages.length + (b - a) >= MAX_TYPED_PAGES) return { error: `That is more than ${MAX_TYPED_PAGES.toLocaleString('en-US')} ${unit}s: print them in smaller parts.` };
     for (let i = a; i <= b; i++) pages.push(i - 1);
   }
   return { pages };
@@ -141,11 +141,11 @@ export function parsePageRange(text: string, count: number): { pages: number[] }
  * The pages (0-based) the choices print, of `count`: all, the current one, those typed, then only
  * the odd or even ones of those (by their page number, as Word counts them).
  */
-export function pickPages(count: number, o: Pick<PrintOptions, 'which' | 'range' | 'parity'>, current = 0): { pages: number[] } | { error: string } {
+export function pickPages(count: number, o: Pick<PrintOptions, 'which' | 'range' | 'parity'>, current = 0, unit: 'page' | 'slide' = 'page'): { pages: number[] } | { error: string } {
   let pages: number[];
   if (o.which === 'current') pages = count ? [Math.min(Math.max(0, current), count - 1)] : [];
   else if (o.which === 'custom') {
-    const got = parsePageRange(o.range, count);
+    const got = parsePageRange(o.range, count, unit);
     if ('error' in got) return got;
     pages = got.pages;
   } else pages = Array.from({ length: count }, (_, i) => i);
@@ -166,6 +166,8 @@ export interface SheetLayout {
   /** Custom scaling as a factor (1 = 100%). */
   scale: number;
   perSheet: PerSheet;
+  /** The pages have margins of their own (a drawing's page grid): Actual Size keeps them at 100% while they fit the paper itself. */
+  ownMargins?: boolean;
 }
 
 /** The sheet layout the choices ask for; `setupPaper` is the paper the file is set up for, when it has one. */
@@ -192,6 +194,7 @@ function gridFor(n: PerSheet, area: { w: number; h: number }, page: { w: number;
 
 /** Where the pages of a sheet go, and its size: the same sums for the preview's margin lines and the printout. */
 export function placeOnSheet(page: { w: number; h: number }, L: SheetLayout): { w: number; h: number; cells: Rect[]; scale: number; cols: number; rows: number } {
+  page = { w: Math.max(1, page.w), h: Math.max(1, page.h) };
   const base = L.paper ?? page;
   const turned = (land: boolean) => (land ? { w: Math.max(base.w, base.h), h: Math.min(base.w, base.h) } : { w: Math.min(base.w, base.h), h: Math.max(base.w, base.h) });
   const try1 = (sheet: { w: number; h: number }) => {
@@ -210,12 +213,15 @@ export function placeOnSheet(page: { w: number; h: number }, L: SheetLayout): { 
   const { sheet, area, cols, rows } = got;
   const cw = area.w / cols, ch = area.h / rows;
   const fit = Math.min(cw / page.w, ch / page.h);
-  const scale = L.scaling === 'fit' ? fit : L.scaling === 'actual' ? Math.min(1, fit) : L.scale;
+  const whole = !!L.ownMargins && L.perSheet === 1 && page.w <= sheet.w + 0.5 && page.h <= sheet.h + 0.5;
+  const scale = L.scaling === 'fit' ? fit : L.scaling === 'actual' ? (whole ? 1 : Math.min(1, fit)) : L.scale;
   const w = page.w * scale, h = page.h * scale;
   const cells: Rect[] = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      cells.push({ x: L.margins.left + c * cw + (cw - w) / 2, y: L.margins.top + r * ch + (ch - h) / 2, w, h });
+      // (centered in the margins; a whole page wider than those is kept on the paper)
+      const x = L.margins.left + c * cw + (cw - w) / 2, y = L.margins.top + r * ch + (ch - h) / 2;
+      cells.push(whole ? { x: Math.max(0, Math.min(x, sheet.w - w)), y: Math.max(0, Math.min(y, sheet.h - h)), w, h } : { x, y, w, h });
     }
   }
   return { w: sheet.w, h: sheet.h, cells: cells.slice(0, L.perSheet), scale, cols, rows };
