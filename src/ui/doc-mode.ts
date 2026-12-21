@@ -58,7 +58,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { countText, documentText, rangeText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -1914,13 +1914,13 @@ export class DocumentMode {
     if (issue) {
       // (a fix found in the text as it reads, over text tracked as deleted: the deletion stays)
       item(`${issue.message}: Change to ${issue.fixed}`, () => ed.fix(keepDeleted(ed.t.runs, issue.edits), 'fix'));
-      item('Leave as Written', () => { ignored.add(ed.text.slice(issue.start, issue.end).toLowerCase()); this.checkCache.clear(); this.checked = null; this.redraw(); });
+      item('Leave as Written', () => { ignored.add(readsAs(ed.t.runs, issue.start, issue.end).toLowerCase()); this.checkCache.clear(); this.checked = null; this.redraw(); });
     }
     if (word) {
       if (issue) line();
       const [a, b] = word;
       // (the word as it reads, without text tracked as deleted in it, which a suggestion leaves as it is)
-      const text = rt.plainText(proofedRuns(rt.sliceRuns(ed.t.runs, a, b)).runs);
+      const text = readsAs(ed.t.runs, a, b);
       const sugg = this.speller?.suggestions(text) ?? [];
       for (const w of sugg) item(w, () => ed.fix(keepDeleted(ed.t.runs, [{ start: a, end: b, text: w }]), 'spell'));
       if (!sugg.length) item('No Suggestions', null);

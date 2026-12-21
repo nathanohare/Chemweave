@@ -5,10 +5,9 @@
 // Count (Ctrl+Shift+G) with pages, words, characters, paragraphs and lines.
 
 import * as rt from '../richtext';
-import type { TextRun } from '../model';
 import type { DocFile } from '../document/doc-file';
 import { countDocument } from '../document/word-count';
-import { keepDeleted, parseRev, proofedPlace, proofedRuns } from '../document/revisions';
+import { keepDeleted, parseRev, proofedPlace, proofedRuns, readsAs } from '../document/revisions';
 import type { Issue } from '../text/chemtext';
 import { grammarIssues } from '../text/grammar';
 import type { Speller } from '../text/spelling';
@@ -41,19 +40,16 @@ export interface ProofProblem {
   issue?: Issue;
 }
 
-/** The text between two places as it reads: without the text tracked as deleted. */
-function readsAs(runs: TextRun[], start: number, end: number): string {
-  return rt.plainText(proofedRuns(rt.sliceRuns(runs, start, end)).runs);
-}
-
-/** Every problem in the document's text, in order: spelling, grammar and chemistry formatting. */
-export function proofProblems(text: string, spell: [number, number][], issues: Issue[], speller: Speller | null, grammar: boolean | ProofProblem[] = true): ProofProblem[] {
+/**
+ * Every problem in the document's text, in order: spelling, grammar and chemistry formatting. `word` gives the
+ * text between two places as it reads (without letters tracked as deleted): what suggestions are made for.
+ */
+export function proofProblems(text: string, spell: [number, number][], issues: Issue[], speller: Speller | null, grammar: boolean | ProofProblem[] = true, word = (start: number, end: number): string => text.slice(start, end)): ProofProblem[] {
   const out: ProofProblem[] = [];
   for (const [a, b] of spell) {
-    const w = text.slice(a, b);
     // (looking for a word's suggestions is slow for one the dictionary knows nothing like: only for the one being shown)
     let got: string[] | null = null;
-    out.push({ kind: 'spelling', start: a, end: b, message: 'Not in the dictionary', get choices() { return got ??= speller?.suggestions(w) ?? []; } });
+    out.push({ kind: 'spelling', start: a, end: b, message: 'Not in the dictionary', get choices() { return got ??= speller?.suggestions(word(a, b)) ?? []; } });
   }
   for (const i of issues) out.push({ kind: 'chemistry', start: i.start, end: i.end, message: i.message, choices: [i.fixed], issue: i });
   if (grammar) out.push(...(Array.isArray(grammar) ? grammar : grammarProblems(text)));
@@ -175,7 +171,7 @@ export class DocProofingUI {
     const k = this.found;
     if (k && k.t === f.t && k.spell === c.spell && k.issues === c.issues && k.speller === speller && k.grammar === grammar) return k;
     const text = rt.plainText(f.t.runs);
-    this.found = { t: f.t, spell: c.spell, issues: c.issues, speller, grammar, text, list: proofProblems(text, c.spell, c.issues, speller, grammar) };
+    this.found = { t: f.t, spell: c.spell, issues: c.issues, speller, grammar, text, list: proofProblems(text, c.spell, c.issues, speller, grammar, (a, b) => readsAs(f.t.runs, a, b)) };
     return this.found;
   }
 
@@ -297,12 +293,13 @@ export class DocProofingUI {
     if (!p.choices.length) list.append(el('div', 'pp-none', p.kind === 'spelling' ? 'No suggestions' : 'Edit manually in the document'));
     pane.body.append(list);
     const row = el('div', 'pp-buttons');
-    const word = text.slice(p.start, p.end);
+    // (the word as it reads, without letters tracked as deleted, as the check read it)
+    const word = readsAs(f.t.runs, p.start, p.end);
     row.append(
-      button('Ignore Once', 'Leave it this time', () => { this.skipped.add(`${p.kind}:${p.start}:${word}`); this.pos = p.start + 1; this.next(); }),
+      button('Ignore Once', 'Leave it this time', () => { this.skipped.add(this.skippedKey(p, text)); this.pos = p.start + 1; this.next(); }),
       button('Ignore All', p.kind === 'spelling' ? 'Accept this word everywhere until Chemweave is closed' : 'Leave every one like this', () => {
         if (p.kind === 'spelling') this.host.ignoreWord(word);
-        else for (const q of this.problems()) if (q.kind === p.kind && q.message === p.message && text.slice(q.start, q.end) === word) this.skipped.add(`${q.kind}:${q.start}:${word}`);
+        else for (const q of this.problems()) if (q.kind === p.kind && q.message === p.message && readsAs(f.t.runs, q.start, q.end) === word) this.skipped.add(this.skippedKey(q, text));
         this.pos = p.start;
         this.next();
       }),
@@ -419,9 +416,17 @@ export class DocProofingUI {
     if (!f) return;
     // the text being typed in (a table cell, a text box or a note too), not the document's own
     const ed = f.textEd;
-    const text = ed.text;
-    let a = ed.start, b = ed.end;
-    if (a === b) {
+    // (as it reads: letters tracked as deleted are no part of the word, nor what is looked up)
+    const read = proofedRuns(ed.t.runs);
+    const text = read.at ? rt.plainText(read.runs) : ed.text;
+    const within = (at: number): number => {
+      if (!read.at) return at;
+      let lo = 0, hi = text.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (read.at[mid] < at) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    let a = within(ed.start), b = within(ed.end);
+    if (ed.start === ed.end) {
       while (a > 0 && /[\p{L}'’-]/u.test(text[a - 1])) a--;
       while (b < text.length && /[\p{L}'’-]/u.test(text[b])) b++;
     } else {
@@ -430,6 +435,7 @@ export class DocProofingUI {
       while (b > a && /\s/.test(text[b - 1])) b--;
     }
     const word = text.slice(a, b).trim();
+    const [start, end] = proofedPlace(read.at, a, b);
     if (!word || word.includes('\n')) { this.host.flash('Put the cursor in a word (or select one) to look it up.'); return; }
     // (the word is what goes to the thesaurus's server: never a selected sentence)
     if (/\s/.test(word) || word.length > 40) { this.host.flash('Select one word to look up: only that word is sent to the thesaurus.'); return; }
@@ -464,8 +470,9 @@ export class DocProofingUI {
         btn.title = `Put “${w}” in place of “${word}”`;
         btn.addEventListener('mousedown', (e) => e.preventDefault());
         btn.addEventListener('click', () => {
-          if (this.host.file() !== f || f.textEd !== ed || ed.text.slice(a, b).trim() !== word) { this.host.flash('The text has changed: look the word up again.'); return; }
-          ed.fix([{ start: a, end: b, text: w }], 'Thesaurus');
+          if (this.host.file() !== f || f.textEd !== ed || readsAs(ed.t.runs, start, end).trim() !== word) { this.host.flash('The text has changed: look the word up again.'); return; }
+          // (letters tracked as deleted in it stay so, to be accepted or rejected)
+          ed.fix(keepDeleted(ed.t.runs, [{ start, end, text: w }]), 'Thesaurus');
           box.close();
           this.host.focus();
         });
