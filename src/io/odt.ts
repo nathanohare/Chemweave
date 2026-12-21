@@ -22,7 +22,7 @@ import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
-import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, tablesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
@@ -1770,7 +1770,7 @@ class OdtWriter {
           const own = hf.bodies?.[kind];
           const b = own ? withoutPageFields(own, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
           const whole = this.t;
-          if (own) this.t = tablesWithoutPageFields(whole, own);
+          if (own) this.t = boxesWithoutPageFields(whole, own);
           try { await put(`${kind}-first`, bodyEmpty(b) ? null : b, true); } finally { this.t = whole; }
         }
       }

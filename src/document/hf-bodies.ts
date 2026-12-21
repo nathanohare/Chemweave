@@ -35,27 +35,31 @@ const noPageRuns = (runs: TextRun[], objects: Record<number, DocObject | undefin
   runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); });
 
 /**
- * The document with the page number fields taken out of the tables of a header or footer `body` too
- * (and of tables in their cells), for a file writer to write that first page's from; the same
+ * The document with the page number fields taken out of the tables and text boxes of a header or footer
+ * `body` too (and of those inside them), for a file writer to write that first page's from; the same
  * document when they have none.
  */
-export function tablesWithoutPageFields<T extends Pick<DocText, 'objects'>>(t: T, body: HfBody): T {
+export function boxesWithoutPageFields<T extends Pick<DocText, 'objects'>>(t: T, body: HfBody): T {
   let objects: DocText['objects'] | null = null;
   const seen = new Set<number>();
-  const todo = body.runs.flatMap((r) => (r.obj !== undefined ? [r.obj] : []));
+  const todo: number[] = [];
+  const cut = <X extends { runs: TextRun[] }>(x: X): X => {
+    for (const r of x.runs) if (r.obj !== undefined) todo.push(r.obj);
+    const runs = noPageRuns(x.runs, t.objects);
+    return runs.length === x.runs.length ? x : { ...x, runs };
+  };
+  cut(body);
   for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
     const o = t.objects[id];
-    if (seen.has(id) || o?.kind !== 'table') continue;
+    if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox')) continue;
     seen.add(id);
-    let any = false;
-    const rows = o.table.rows.map((row) => row.map((c) => {
-      for (const r of c.runs) if (r.obj !== undefined) todo.push(r.obj);
-      const runs = noPageRuns(c.runs, t.objects);
-      if (runs.length === c.runs.length) return c;
-      any = true;
-      return { ...c, runs };
-    }));
-    if (any) { objects ??= { ...t.objects }; objects[id] = { ...o, table: { ...o.table, rows } }; }
+    let now: DocObject = o;
+    if (o.kind === 'textbox') now = cut(o);
+    else {
+      const rows = o.table.rows.map((row) => row.map(cut));
+      if (rows.some((row, r) => row.some((c, i) => c !== o.table.rows[r][i]))) now = { ...o, table: { ...o.table, rows } };
+    }
+    if (now !== o) (objects ??= { ...t.objects })[id] = now;
   }
   return objects ? { ...t, objects } : t;
 }

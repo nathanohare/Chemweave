@@ -738,7 +738,7 @@ export function pageFits(was: PageSetup, now: PageSetup): boolean {
 }
 
 /** Said when Page Setup refuses a page with no room for its text. */
-export const PAGE_NO_ROOM = 'The margins are too large for the page: leave at least 0.5 in between them.';
+export const PAGE_NO_ROOM = 'The margins are too large for the page: leave at least 0.5 in for the text.';
 
 export const LETTER = { w: 612, h: 792 };
 export const A4 = { w: 595.3, h: 841.9 };

@@ -409,12 +409,14 @@ export class DocPanel {
     this.secNote(s);
     this.row(s, 'Apply to', this.select('pg-apply', [['section', 'This section'], ['all', 'Whole document']], () => {}), 'With section breaks, each section has its own paper, margins and columns');
     const all = () => (this.fields.get('pg-apply') as HTMLSelectElement | undefined)?.value === 'all';
-    const page = (patch: Partial<PageSetup>) => {
+    const page = (change: Partial<PageSetup> | ((pg: PageSetup) => Partial<PageSetup>)) => {
+      const patch = typeof change === 'function' ? change : () => change;
       const f = this.host.file();
       if (!f) return;
       const secs = sectionsOf(f.t);
-      if ((all() ? secs : [this.section(f.t, secs)]).some((x) => !pageFits(x.page, { ...x.page, ...patch }))) refuse(PAGE_NO_ROOM);
-      else this.changeSec('Page Setup', (x) => ({ page: { ...x.page, ...patch } }), all());
+      if (secs.every((x) => !Object.keys(patch(x.page)).length)) return;
+      if ((all() ? secs : [this.section(f.t, secs)]).some((x) => !pageFits(x.page, { ...x.page, ...patch(x.page) }))) refuse(PAGE_NO_ROOM);
+      else this.changeSec('Page Setup', (x) => ({ page: { ...x.page, ...patch(x.page) } }), all());
     };
     // (the boxes go back to what the page has)
     const refuse = (why: string) => { this.host.flash?.(why, 6000); this.update(); };
@@ -427,12 +429,8 @@ export class DocPanel {
       if (size) page(land ? { w: size.h, h: size.w } : { ...size });
     }));
     this.row(s, 'Orientation', this.select('pg-orient', [['portrait', 'Portrait'], ['landscape', 'Landscape']], (v) => {
-      const f = this.host.file();
-      if (!f) return;
       // (each section turned its own way, when applied to them all)
-      if (all()) { this.changeSec('Page Setup', (x) => ((v === 'landscape') !== (x.page.w > x.page.h) ? { page: { ...x.page, w: x.page.h, h: x.page.w } } : {}), true); return; }
-      const { w, h } = this.section(f.t).page;
-      if ((v === 'landscape') !== (w > h)) page({ w: h, h: w });
+      page((pg) => ((v === 'landscape') !== (pg.w > pg.h) ? { w: pg.h, h: pg.w } : {}));
     }));
     const len = (key: keyof PageSetup, label: string, title?: string) =>
       this.row(s, label, this.input('pg-' + key, (v) => {

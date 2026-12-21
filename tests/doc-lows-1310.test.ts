@@ -14,8 +14,10 @@ import { tableHtml, tableTsv } from '../src/io/table-clip';
 import { htmlToRich } from '../src/text/html';
 import { listMarkers } from '../src/text/paragraphs';
 import { combineDocuments, compareDocuments } from '../src/document/compare';
-import { blankRef, type Reference } from '../src/document/references';
-import { headingsOf, levelsOf } from '../src/document/navigation';
+import { blankRef, duplicateFinder, findDuplicate, newReferences, refsAsHere, type Reference } from '../src/document/references';
+import { headingsOf } from '../src/document/navigation';
+import { canFold, changeLevel, foldHeadings, hiddenParas, levelsOf, moveParas, newOutline, outlineMarks } from '../src/document/doc-views';
+import { titlesKeptMessage } from '../src/document/compare-names';
 import { TOF_NAMES, tofEntries } from '../src/document/toc';
 import type { TableData } from '../src/model';
 
@@ -66,16 +68,61 @@ describe('a first page without its number, whose footer is a table', () => {
     expect(count(part('footer-first'), '<text:page-number')).toBe(0);
   });
   it('is found in a table inside the footer\'s table, without changing the document', async () => {
-    const { tablesWithoutPageFields } = await import('../src/document/hf-bodies');
+    const { boxesWithoutPageFields } = await import('../src/document/hf-bodies');
     const t = numbered();
     t.objects[6] = { kind: 'field', code: 'page' } as never;
     t.objects[7] = { kind: 'table', table: table([[{ runs: [{ text: 'Inner ' }, objectRun(6, {})] }]]) } as never;
     (t.objects[5] as { table: TableData }).table.rows[0][0].runs.push(objectRun(7, {}));
-    const got = tablesWithoutPageFields(t, t.hf.bodies!.footer!);
+    const got = boxesWithoutPageFields(t, t.hf.bodies!.footer!);
     expect((got.objects[7] as { table: TableData }).table.rows[0][0].runs.map((r) => r.text)).toEqual(['Inner ']);
     expect((t.objects[7] as { table: TableData }).table.rows[0][0].runs).toHaveLength(2);
-    // (no page number in any table: the same document)
-    expect(tablesWithoutPageFields(got, got.hf.bodies!.footer!)).toBe(got);
+    // (no page number in any table or box: the same document)
+    expect(boxesWithoutPageFields(got, got.hf.bodies!.footer!)).toBe(got);
+  });
+});
+
+describe('a first page without its number, whose footer has it in a text box', () => {
+  const BOX = { kind: 'textbox', w: 100, float: { wrap: 'square', side: 'left', x: 0, y: 0 } };
+  const boxed = (): DocText => {
+    const t = doc({
+      runs: [{ text: 'Body' }], paras: [{}],
+      objects: {
+        1: { kind: 'field', code: 'page' }, 2: { kind: 'field', code: 'page' },
+        // (a text box holding a table, its number in both)
+        5: { ...BOX, runs: [{ text: 'Page ' }, objectRun(1, {}), objectRun(6, {})] },
+        6: { kind: 'table', table: table([[{ runs: [{ text: 'In ' }, objectRun(2, {})] }]]) },
+      } as never,
+    });
+    t.hf = { ...t.hf, onFirst: false, numbers: 'footer-center', bodies: { footer: { runs: [{ text: 'Kept' }, objectRun(5, {})] } } };
+    return t;
+  };
+  it('has none in a text box, or a table inside one, for the file writers', async () => {
+    const { boxesWithoutPageFields } = await import('../src/document/hf-bodies');
+    const t = boxed();
+    const got = boxesWithoutPageFields(t, t.hf.bodies!.footer!);
+    expect((got.objects[5] as { runs: { obj?: number }[] }).runs.map((r) => r.obj)).toEqual([undefined, 6]);
+    expect((got.objects[6] as { table: TableData }).table.rows[0][0].runs.map((r) => r.text)).toEqual(['In ']);
+    expect(t.objects).toEqual(boxed().objects);
+    // (one that holds itself ends)
+    (t.objects[6] as { table: TableData }).table.rows[0][0].runs.push(objectRun(5, {}));
+    expect(() => boxesWithoutPageFields(t, t.hf.bodies!.footer!)).not.toThrow();
+  });
+  it('has none in the Word file', async () => {
+    const t = boxed();
+    (t.objects[5] as { runs: unknown[] }).runs.pop();
+    const files = unzipSync(await writeDocx(t, deps));
+    const feet = Object.entries(files).filter(([k]) => /^word\/footer\d+\.xml$/.test(k)).map(([, v]) => strFromU8(v));
+    for (const x of feet) expect(x).toContain('Page ');
+    expect(feet.map((x) => / PAGE\b/.test(x)).sort()).toEqual([false, true]);
+  });
+  it('has none in the OpenDocument file', async () => {
+    const t = boxed();
+    (t.objects[5] as { runs: unknown[] }).runs.pop();
+    const s = strFromU8(unzipSync(await writeOdt(t))['styles.xml']);
+    const part = (tag: string) => s.slice(s.indexOf(`<style:${tag}>`), s.indexOf(`</style:${tag}>`));
+    expect(part('footer')).toContain('<text:page-number');
+    expect(part('footer-first')).toContain('Page');
+    expect(part('footer-first')).not.toContain('<text:page-number');
   });
 });
 
@@ -131,9 +178,15 @@ describe('Review ▸ Compare and Combine with a corrected title in a reference w
     expect(changes).toBe(0);
   });
   it('keeps one reference in Combine', () => {
-    const { doc: d, changes } = combineDocuments(was, now, opts as never);
+    const { doc: d, changes, titlesKept } = combineDocuments(was, now, opts as never);
     expect(d.references).toHaveLength(1);
     expect(changes).toBe(0);
+    // (the original's, and which is said)
+    expect(d.references![0].title).toBe('An exmaple');
+    expect(titlesKept).toEqual(['An exmaple']);
+    expect(titlesKeptMessage(titlesKept)).toContain('“An exmaple”');
+    expect(titlesKeptMessage(combineDocuments(was, was, opts as never).titlesKept)).toBe('');
+    expect(titlesKeptMessage(['a', 'b', 'c', 'x'.repeat(5000)]).length).toBeLessThan(200);
   });
   it('still keeps two papers that only share the id', () => {
     const other = citing(ref('r-1', 'Another paper', { authors: ['Roe, Rich'], year: '2011' }));
@@ -145,11 +198,90 @@ describe('Review ▸ Compare and Combine with a corrected title in a reference w
   });
 });
 
+describe('which references are one work', () => {
+  /** How many references Compare lists for two versions' `r-1`. */
+  const joined = (a: Partial<Reference>, b: Partial<Reference>) => compareDocuments(citing(ref('r-1', 'x', a)), citing(ref('r-1', 'x', b)), opts as never).doc.references!.length;
+  const bare = { journal: '', volume: '', pages: '' };
+  it('never two with different DOIs, though they share an id and a title, or have none', () => {
+    expect(joined({ title: 'Introduction', doi: '10.1000/a' }, { title: 'Introduction', doi: '10.1000/b' })).toBe(2);
+    expect(joined({ title: '', doi: '10.1000/a' }, { title: '', doi: '10.1000/b' })).toBe(2);
+    expect(joined({ title: '' }, { title: '' })).toBe(2);
+  });
+  it('not two papers of one author and year with little else filled in', () => {
+    expect(joined({ title: 'Reactions of ethanol', ...bare }, { title: 'Reactions of methanol', ...bare })).toBe(2);
+    expect(joined({ title: 'Acids', ...bare }, { title: 'A study of light', ...bare })).toBe(2);
+    // (the same pages, but nothing alike in the titles, or another part)
+    expect(joined({ title: 'Acids' }, { title: 'Study of light' })).toBe(2);
+    expect(joined({ title: 'Solvents. Part 1' }, { title: 'Solvents. Part 2' })).toBe(2);
+  });
+  it('one whose title was corrected and DOI added, or only its year or DOI', () => {
+    expect(joined({ title: 'An exmaple' }, { title: 'An example', doi: '10.1000/a' })).toBe(1);
+    expect(joined({ title: 'An exmaple', doi: '10.1000/a' }, { title: 'An example' })).toBe(1);
+    expect(joined({ title: 'An example', pages: '1–9' }, { title: 'An exmaple', pages: '1 - 9' })).toBe(1);
+    expect(joined({ title: 'An example', year: '2019' }, { title: 'An example' })).toBe(1);
+  });
+  it('not two authors\' works with one title and year and no DOI, wherever a list looks for one it has', () => {
+    const doe = ref('a', 'Introduction'), roe = ref('b', 'Introduction', { authors: ['Roe, Rich'] });
+    expect(findDuplicate([doe], roe)).toBeNull();
+    expect(duplicateFinder([doe])(roe)).toBe(false);
+    expect(newReferences([doe], [roe, roe])).toHaveLength(1);
+    // (one author written other ways, or not given)
+    for (const authors of [['Jane Doe'], ['Doe J'], ['Doe J. A.'], ['Dóe, J.'], [], ['']]) {
+      const same = ref('b', 'Introduction', { authors });
+      expect(findDuplicate([doe], same)?.id, authors.join()).toBe('a');
+      expect(duplicateFinder([doe])(same), authors.join()).toBe(true);
+      expect(newReferences([doe], [same]), authors.join()).toHaveLength(0);
+    }
+  });
+  it('and a pasted citation of one work listed twice there cites and brings it once', () => {
+    const own = { objects: { 1: { kind: 'cite', refs: ['x', 'y'] } }, references: [ref('x', 'An example'), ref('y', 'An example')] };
+    const got = refsAsHere(own as never, [ref('r-a', 'An example')]) as unknown as typeof own;
+    expect(got.objects[1].refs).toEqual(['r-a']);
+    expect(got.references.map((r) => r.id)).toEqual(['r-a']);
+    // (nor when this document has neither)
+    const fresh = refsAsHere(own as never, []) as unknown as typeof own;
+    expect(fresh.objects[1].refs).toEqual(['x']);
+    expect(fresh.references.map((r) => r.id)).toEqual(['x']);
+  });
+  it('and Compare marks no change to a citation when both versions list one work twice', () => {
+    const twice = { ...citing(ref('r-1', 'An example')), references: [ref('r-1', 'An example'), ref('r-2', 'An example')] };
+    twice.objects = { 1: { kind: 'cite', refs: ['r-2'] } } as never;
+    const { doc: d, changes } = compareDocuments(twice, structuredClone(twice), opts as never);
+    expect(changes).toBe(0);
+    expect(d.references!.map((r) => r.id)).toEqual(['r-1', 'r-2']);
+  });
+});
+
 describe('a heading or caption with a line break (Shift+Enter) in it', () => {
   const t = doc({ runs: [{ text: 'Results and\nDiscussion\nText\nMethods' }], paras: [{ style: 'Heading1' }, { style: 'Heading1', soft: true }, {}, { style: 'Heading1' }] });
   it('is one heading in the Navigation pane', () => {
     expect(headingsOf(t).map((h) => [h.para, h.text])).toEqual([[0, 'Results and Discussion'], [3, 'Methods']]);
     expect(levelsOf(t)).toEqual([1, 0, 0, 1]);
+  });
+  it('is one heading in Outline view: marked, folded, leveled and moved whole', () => {
+    // Title / with a break (1), Text, Sub / heading (2), More, Next (1)
+    const o = doc({
+      runs: [{ text: 'Title\nbreak\nText\nSub\nheading\nMore\nNext\nline' }],
+      paras: [{ style: 'Heading1' }, { style: 'Heading1', soft: true }, {}, { style: 'Heading2' }, { style: 'Heading2', soft: true }, {}, { style: 'Heading1' }, { style: 'Heading1', soft: true }],
+    });
+    const fold = (...collapsed: number[]) => ({ ...newOutline(), collapsed });
+    const styles = (x: DocText) => x.paras!.map((p) => p.style ?? '');
+    expect(outlineMarks(o, newOutline())).toEqual([{ para: 0, kind: 'open' }, { para: 2, kind: 'body' }, { para: 3, kind: 'open' }, { para: 5, kind: 'body' }, { para: 6, kind: 'empty' }]);
+    expect([...hiddenParas(o, fold(0))]).toEqual([2, 3, 4, 5]);
+    expect([...hiddenParas(o, { ...newOutline(), level: 1 })]).toEqual([2, 3, 4, 5]);
+    expect([canFold(o, 0), canFold(o, 1), canFold(o, 6)]).toEqual([true, false, false]);
+    expect(foldHeadings(o, newOutline(), 4, 4, true).collapsed).toEqual([3]);
+    // Demote with the caret in the second line; folded, the subheading goes too
+    expect(styles(changeLevel(o, newOutline(), 1, 1, 'demote'))).toEqual(['Heading2', 'Heading2', '', 'Heading2', 'Heading2', '', 'Heading1', 'Heading1']);
+    expect(styles(changeLevel(o, fold(0), 0, 0, 'demote'))).toEqual(['Heading2', 'Heading2', '', 'Heading3', 'Heading3', '', 'Heading1', 'Heading1']);
+    // Move Up from its second line, past a folded heading, and down past one
+    const lines = (x: DocText) => x.runs.map((r) => r.text).join('').split('\n');
+    const up = moveParas(o, fold(0), 7, 7, -1)!;
+    expect(lines(up.t)).toEqual(['Next', 'line', 'Title', 'break', 'Text', 'Sub', 'heading', 'More']);
+    expect(up.t.paras!.map((p) => !!p.soft)).toEqual([false, true, false, true, false, false, true, false]);
+    expect(up.first).toBe(1);
+    expect(lines(moveParas(o, newOutline(), 2, 2, -1)!.t).slice(0, 3)).toEqual(['Text', 'Title', 'break']);
+    expect(lines(moveParas(o, newOutline(), 2, 2, 1)!.t).slice(2, 5)).toEqual(['Sub', 'heading', 'Text']);
   });
   it('is one entry in a table of figures', () => {
     const cap = doc({

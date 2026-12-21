@@ -6,8 +6,8 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { continuesLine, fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { coveringCell } from '../table';
-import { cellHolding, objectOffsets, styleOf, type DocText } from './document';
-import { subtreeEnd } from './doc-views';
+import { cellHolding, objectOffsets, type DocText } from './document';
+import { levelsOf, subtreeEnd } from './doc-views';
 import { sectionsInPlace } from './sections';
 import { findIn, type FindOptions } from './find';
 
@@ -21,23 +21,6 @@ export interface NavHeading {
 
 function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
   return fitParas(t.paras, paraCount(rt.plainText(t.runs)));
-}
-
-/**
- * Each paragraph's outline level (0 for body text). A heading's line after a line break (Shift+Enter)
- * is one paragraph with it, as Word and the contents have it: under its heading, not one of its own.
- */
-export function levelsOf(t: DocText): number[] {
-  const paras = allParas(t);
-  return paras.map((ps, p) => (p > 0 && continuesLine(paras[p - 1], ps) ? 0 : styleOf(t, ps).outline ?? 0));
-}
-
-/** The last line of the paragraph starting at `para`: its own, or the last after a line break (Shift+Enter) in it. */
-export function lastLineOf(t: DocText, para: number): number {
-  const paras = allParas(t);
-  let p = para;
-  while (p + 1 < paras.length && continuesLine(paras[p], paras[p + 1])) p++;
-  return p;
 }
 
 /** Every heading, in order, as plain text (figures and fields left out; an empty heading as Word shows it). */

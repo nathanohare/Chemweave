@@ -152,28 +152,59 @@ export function describe(r: Reference): string {
 const titleKey = (r: Pick<Reference, 'title'>) => r.title.trim().toLowerCase();
 const doiKey = (r: Pick<Reference, 'doi'>) => normaliseDoi(r.doi).toLowerCase();
 
-/** A reference already in the list that is the same one: the same DOI, or without a DOI the same title and year. */
+/** The last word of a reference's first author's family name, to compare: "Doe, Jane", "Jane Doe" and "Doe J" alike, without accents or case. */
+function firstAuthorKey(r: Pick<Reference, 'authors'>): string {
+  const a = (r.authors[0] ?? '').trim();
+  const words = (a.includes(',') ? surname(a) : a).split(/\s+/);
+  // (a name written "Doe J" or "van Berg J. A." ends in its initials)
+  if (!a.includes(',')) while (words.length > 1 && /^(?:\p{Lu}[.-]*){1,3}$/u.test(words[words.length - 1])) words.pop();
+  return words[words.length - 1].normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+/** Whether two references name different first authors (one with no author says nothing). */
+function otherAuthor(a: Reference, b: Reference): boolean {
+  const x = firstAuthorKey(a), y = firstAuthorKey(b);
+  return !!x && !!y && x !== y;
+}
+
+/**
+ * A reference already in the list that is the same one: the same DOI, or without a DOI the same title and
+ * year, unless their first authors differ (two people's "Introduction" of one year are two works).
+ */
 export function findDuplicate(refs: Reference[], r: Reference): Reference | null {
   const doi = doiKey(r);
   for (const x of refs) {
     if (doi && doiKey(x) === doi) return x;
-    if (!doi && r.title.trim() && titleKey(x) === titleKey(r) && x.year === r.year) return x;
+    if (!doi && r.title.trim() && titleKey(x) === titleKey(r) && x.year === r.year && !otherAuthor(x, r)) return x;
   }
   return null;
+}
+
+/** The references with one title and year, by both, for asking `findDuplicate`'s question of many quickly. */
+class ByTitle {
+  private readonly lists = new Map<string, Reference[]>();
+  private key(r: Reference): string { return `${titleKey(r)}\u0000${r.year}`; }
+  add(r: Reference): void {
+    const k = this.key(r), list = this.lists.get(k);
+    if (list) list.push(r); else this.lists.set(k, [r]);
+  }
+  has(r: Reference): boolean {
+    return !!r.title.trim() && !!this.lists.get(this.key(r))?.some((x) => !otherAuthor(x, r));
+  }
 }
 
 /** `findDuplicate` against one list, made quicker for asking about many references: true when a reference is already in `refs`. */
 export function duplicateFinder(refs: Reference[]): (r: Reference) => boolean {
   const dois = new Set<string>();
-  const titles = new Set<string>();
+  const titles = new ByTitle();
   for (const x of refs) {
     const d = doiKey(x);
     if (d) dois.add(d);
-    titles.add(`${titleKey(x)}\u0000${x.year}`);
+    titles.add(x);
   }
   return (r) => {
     const d = doiKey(r);
-    return d ? dois.has(d) : !!r.title.trim() && titles.has(`${titleKey(r)}\u0000${r.year}`);
+    return d ? dois.has(d) : titles.has(r);
   };
 }
 
@@ -183,12 +214,12 @@ export function duplicateFinder(refs: Reference[]): (r: Reference) => boolean {
  */
 export function newReferences(existing: Reference[], found: Reference[]): Reference[] {
   const dois = new Set<string>();
-  const titles = new Set<string>();
+  const titles = new ByTitle();
   const ids = new Set<string>();
   const remember = (r: Reference) => {
     const d = doiKey(r);
     if (d) dois.add(d);
-    if (r.title.trim()) titles.add(`${titleKey(r)}\u0000${r.year}`);
+    titles.add(r);
     ids.add(r.id);
   };
   existing.forEach(remember);
@@ -196,7 +227,7 @@ export function newReferences(existing: Reference[], found: Reference[]): Refere
   for (const raw of found) {
     const r = cleanRef(raw);
     const d = doiKey(r);
-    if (d ? dois.has(d) : !!r.title.trim() && titles.has(`${titleKey(r)}\u0000${r.year}`)) continue;
+    if (d ? dois.has(d) : titles.has(r)) continue;
     if (ids.has(r.id)) r.id = newRefId(ids);
     remember(r);
     out.push(r);
@@ -204,29 +235,53 @@ export function newReferences(existing: Reference[], found: Reference[]): Refere
   return out;
 }
 
-/** Whether two references kept under one id with no DOI are one paper whose title was corrected: the same first author and year, and nothing else that says otherwise. */
-function titleCorrected(a: Reference, b: Reference): boolean {
-  if (doiKey(a) || doiKey(b) || a.type !== b.type || !a.year.trim() || a.year.trim() !== b.year.trim()) return false;
-  const who = (r: Reference) => surname(r.authors[0] ?? '').toLowerCase();
-  if (!who(a) || who(a) !== who(b)) return false;
-  const same = (k: 'journal' | 'volume' | 'pages') => { const x = a[k].trim().toLowerCase(), y = b[k].trim().toLowerCase(); return !x || !y || x === y; };
-  return same('journal') && same('volume') && same('pages');
+/** How alike two titles are, 0 to 1: the share of their letter pairs they have in common (a typing mistake changes few). */
+function titleLikeness(a: string, b: string): number {
+  const pairs = (s: string) => {
+    const x = s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    return Array.from({ length: Math.max(0, x.length - 1) }, (_, i) => x.slice(i, i + 2));
+  };
+  const p = pairs(a), q = pairs(b);
+  if (!p.length || !q.length) return 0;
+  const left = new Map<string, number>();
+  for (const x of p) left.set(x, (left.get(x) ?? 0) + 1);
+  let both = 0;
+  for (const x of q) { const n = left.get(x) ?? 0; if (n) { both++; left.set(x, n - 1); } }
+  return (2 * both) / (p.length + q.length);
+}
+
+/**
+ * Whether two references kept under one id are one work. Two documents can use one id for different
+ * works, and joining those loses one, which is worse than listing one twice: so never with different DOIs,
+ * first authors or no title. The same title is enough otherwise (from another document, the same year too).
+ * In two versions of one document (`versions`) the title may have been corrected: then it must be
+ * much alike, with the same first author, year and pages and nothing else that says otherwise.
+ */
+function sameUnderId(a: Reference, b: Reference, versions: boolean): boolean {
+  const differ = (x: string, y: string) => !!x.trim() && !!y.trim() && x.trim().toLowerCase() !== y.trim().toLowerCase();
+  if (!a.title.trim() || !b.title.trim() || differ(doiKey(a), doiKey(b)) || otherAuthor(a, b)) return false;
+  if (titleKey(a) === titleKey(b)) return versions || !differ(a.year, b.year);
+  const page = (r: Reference) => r.pages.replace(/\s+/g, '').replace(/[-\u2013\u2014]+/g, '-').toLowerCase();
+  const digits = (r: Reference) => (r.title.match(/\d+/g) ?? []).join(' ');
+  return versions && a.type === b.type && !!firstAuthorKey(a) && firstAuthorKey(a) === firstAuthorKey(b)
+    && !!a.year.trim() && a.year.trim() === b.year.trim() && !!page(a) && page(a) === page(b)
+    && !differ(a.journal, b.journal) && !differ(a.volume, b.volume)
+    && digits(a) === digits(b) && titleLikeness(a.title, b.title) >= 0.5;
 }
 
 /**
  * Two lists of references as one: `base`, then those only `other` has (with a new id when theirs is
- * taken). Matched by their details, never by id alone, as two documents can use one id for different
- * papers: findDuplicate, or the same id with the same title. `versions`: the lists are two versions
- * of one document, so one id with a corrected title is the same paper too. Gives `other`'s ids
- * mapped to the result's.
+ * taken). Matched by their details, never by id alone (`sameUnderId`, then findDuplicate). `versions`:
+ * the lists are two versions of one document. Gives `other`'s ids mapped to the result's.
  */
 export function joinReferences(base: Reference[], other: Reference[], versions = false): { refs: Reference[]; map: Map<string, string> } {
   const refs = [...base];
   const map = new Map<string, string>();
   const byId = new Map(base.map((r) => [r.id, r]));
   for (const r of other) {
+    // (the one with its id first: a list with one work twice keeps each citation's own)
     const kept = byId.get(r.id);
-    const same = findDuplicate(refs, r) ?? (kept && (kept.title === r.title || (versions && titleCorrected(kept, r))) ? kept : null);
+    const same = kept && sameUnderId(kept, r, versions) ? kept : findDuplicate(refs, r);
     if (same) { map.set(r.id, same.id); continue; }
     const ref = byId.has(r.id) ? { ...r, id: newRefId(byId.keys()) } : r;
     refs.push(ref);
@@ -246,7 +301,8 @@ export function withRefIds<O extends Citing['objects']>(objects: O, map: Map<str
     if (!o.refs && !o.live) continue;
     out[Number(k)] = {
       ...o,
-      ...(o.refs ? { refs: o.refs.map(id) } : {}),
+      // (two entries for one work here are one now: cited once)
+      ...(o.refs ? { refs: [...new Set(o.refs.map(id))] } : {}),
       ...(o.live ? { live: { ...o.live, ...(o.live.for !== undefined ? { for: ids(o.live.for) } : {}), ...(o.live.all !== undefined ? { all: ids(o.live.all) } : {}) } } : {}),
     };
   }
@@ -269,7 +325,10 @@ export function refsAsHere<C extends { objects: Citing['objects']; references?: 
     taken.add(free);
     map.set(id, free);
   }
-  return { ...own, objects: withRefIds(own.objects, map), ...(own.references ? { references: own.references.map((r) => ({ ...r, id: map.get(r.id) ?? r.id })) } : {}) };
+  // (each once, when that document's list has one work twice)
+  const brought = new Map<string, Reference>();
+  for (const r of own.references ?? []) { const id = map.get(r.id) ?? r.id; if (!brought.has(id)) brought.set(id, { ...r, id }); }
+  return { ...own, objects: withRefIds(own.objects, map), ...(own.references ? { references: [...brought.values()] } : {}) };
 }
 
 // ---------------------------------------------------------------- Crossref

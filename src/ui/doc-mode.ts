@@ -38,7 +38,7 @@ import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
-  PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
+  PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, canFold, changeLevel, withHeadings, continuous, firstLineOf, foldHeadings, lastLineOf, levelsOf, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
   type DocViewKind, type OutlineOp, type OutlineState, type ScreenView,
 } from '../document/doc-views';
 import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
@@ -51,14 +51,13 @@ import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
-import { compareMessage, compareTitle } from '../document/compare-names';
+import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
 import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { cellsText, countText, documentText, rangeText, rangesText } from '../document/word-count';
-import { lastLineOf, levelsOf } from '../document/navigation';
 import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
@@ -130,7 +129,7 @@ import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
 import { dragPress } from './drag-press';
 import {
-  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
+  type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, flatRuns, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
   WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, PAGE_NO_ROOM, pageFits, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
@@ -1130,7 +1129,7 @@ export class DocumentMode {
     const f = this.file;
     if (!f) return;
     this.stopBox();
-    f.ed.update(changeLevel(f.t, { ...newOutline(), collapsed: [para] }, para, lastLineOf(f.t, para), op), op === 'promote' ? 'Promote' : 'Demote');
+    f.ed.update(changeLevel(f.t, { ...newOutline(), collapsed: [para] }, para, para, op), op === 'promote' ? 'Promote' : 'Demote');
   }
 
   /** Delete a heading with everything under it (the Navigation pane's right-click menu). */
@@ -3061,25 +3060,19 @@ export class DocumentMode {
     this.changed('selection');
   }
 
-  private levels(): number[] {
-    const t = this.file!.t;
-    return fitParas(t.paras, paraCount(rt.plainText(t.runs))).map((ps) => outlineLevel(t, ps));
-  }
-
   /** A click on a heading's mark: the heading and everything under it picked; on body text, its paragraph. */
   private pickOutline(p: number): void {
     const f = this.file!;
     const text = f.ed.text;
-    const last = Math.max(p, subtreeEnd(this.levels(), p) - 1);
+    const last = Math.max(lastLineOf(f.t, p), subtreeEnd(levelsOf(f.t), p) - 1);
     f.ed.select(paraRange(text, p).start, paraRange(text, last).end);
   }
 
   /** A double-click on a heading's mark: fold it, or unfold it. */
   private outlineFold(p: number): void {
-    const levels = this.levels();
-    if (!levels[p] || subtreeEnd(levels, p) <= p + 1) return;
-    const text = this.file!.ed.text;
-    this.file!.ed.setCaret(paraRange(text, p).end);
+    const f = this.file!;
+    if (!canFold(f.t, p)) return;
+    f.ed.setCaret(paraRange(f.ed.text, p).end);
     this.setOutline(toggleFold(this.outline(), p));
   }
 
@@ -3089,7 +3082,9 @@ export class DocumentMode {
     if (!f) return;
     const [a, b] = this.ed.selectedParas();
     const id = L ? `Heading${L}` : 'Normal';
-    this.ed.update(setParaStyle(withHeadings(f.t), a, b, id), 'Outline Level');
+    // (a heading with a line break in it whole, as Outline shows it)
+    const from = f.box ? a : firstLineOf(f.t, a), to = f.box ? b : lastLineOf(f.t, b);
+    this.ed.update(setParaStyle(withHeadings(f.t), from, to, id), 'Outline Level');
   }
 
   private outlineCommand(cmd: string): void {
@@ -5916,6 +5911,18 @@ export class DocumentMode {
     await this.inserts.crossReference();
   }
 
+  /** The number a new compound put in at the caret would get: that of one tried there, in the box typed in if it goes there. */
+  private nextCompound(f: DocFile): string {
+    const inBox = this.boxKind(f);
+    const b = f.box?.cell || (inBox && BOX_TAKES[inBox]('seq')) ? f.box : null;
+    const ed = b?.ed ?? f.ed;
+    const id = nextObjectId(f.t);
+    const len = ed.text.length;
+    const runs = [...rt.sliceRuns(ed.t.runs, 0, ed.start), objectRun(id, {}), ...rt.sliceRuns(ed.t.runs, ed.end, len)];
+    const t = b ? b.made({ runs, paras: ed.t.paras ?? [] }) : { ...f.t, runs };
+    return (t && fieldTexts({ ...t, objects: { ...t.objects, [id]: { kind: 'seq', name: COMPOUND } } }).get(id)) ?? '1';
+  }
+
   /**
    * References > Compound Number: a new compound's number (the next one, in bold), or another
    * mention of a compound already numbered. Numbers follow the order compounds are first
@@ -5924,9 +5931,10 @@ export class DocumentMode {
   private async compoundNumber(): Promise<void> {
     const f = this.file!;
     const shown = fieldTexts(f.t);
-    const at = objectOffsets(f.t.runs);
-    const text = f.ed.text;
-    const ed = f.ed;
+    // (those numbered in a table cell or text box too)
+    const lined = flatRuns(f.t, true);
+    const at = objectOffsets(lined);
+    const text = rt.plainText(lined);
     const compounds = [...at.entries()].filter(([id]) => { const o = f.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND; })
       .sort((a, b) => a[1] - b[1]);
     // where each is first mentioned, to tell them apart: the words before its number, with the numbers in them
@@ -5938,10 +5946,7 @@ export class DocumentMode {
       before = before.trim();
       return { value: String(id), label: `${shown.get(id)}${before ? `: …${before} ${shown.get(id)}` : ''}` };
     });
-    // the number the new compound would get: one more than the compounds before the caret
-    // (typing in a table cell: the place is the table's)
-    const here = f.box?.cell ? at.get(f.box.id) ?? ed.start : ed.start;
-    const next = compounds.filter(([, off]) => off < here).length + 1;
+    const next = this.nextCompound(f);
     const got = await ask('Compound Number', [{
       name: 'which', label: 'Compound', value: 'new', compact: true,
       options: [{ value: 'new', label: `A new compound (${next})` }, ...options],
@@ -6374,9 +6379,10 @@ export class DocumentMode {
     const readNotes = [a, b].map((d) => ({ name: d.name, warnings: (d as { warnings?: string[] }).warnings }));
     if (a.t === b.t) { this.host.flash('Choose two different documents to compare.'); return; }
     const opts = { author: got.who.trim() || 'Revised', level: got.level === 'char' ? 'char' as const : 'word' as const };
-    const { doc, changes } = combine ? combineDocuments(a.t, b.t, opts) : compareDocuments(a.t, b.t, opts);
+    const { doc, changes, titlesKept } = combine ? combineDocuments(a.t, b.t, opts) : { ...compareDocuments(a.t, b.t, opts), titlesKept: [] };
     this.host.showDocument?.(doc, compareTitle(combine, a, b));
-    this.host.flash(compareMessage(changes, readNotes), readNotes.some((d) => d.warnings?.length) ? 12000 : 7000);
+    const kept = titlesKeptMessage(titlesKept);
+    this.host.flash([compareMessage(changes, readNotes), kept].filter(Boolean).join(' '), kept || readNotes.some((d) => d.warnings?.length) ? 12000 : 7000);
   }
 
   /** The name put on your changes (kept in your settings). */

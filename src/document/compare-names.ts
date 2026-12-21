@@ -22,6 +22,13 @@ export function compareMessage(changes: number, readNotes: { name: string; warni
   return notes.length ? `${result} ${notes.join(' ')}` : result;
 }
 
+/** Said after Combine when both copies list a reference under different titles, as a list of references isn't tracked: which was kept. */
+export function titlesKeptMessage(titles: string[]): string {
+  if (!titles.length) return '';
+  const shown = titles.slice(0, 2).map((x) => `“${x.length > 60 ? `${x.slice(0, 58)}…` : x}”`).join(', ');
+  return `Reference titles differ between the two documents. The original's ${titles.length === 1 ? 'was' : 'were'} kept: ${shown}${titles.length > 2 ? ` and ${titles.length - 2} more` : ''}.`;
+}
+
 /** The status line after Compare for slides: the file named once; when its reading left something out, the slides are not said to be the same. */
 export function slideCompareMessage(changes: number, name: string, readNotes: string[]): string {
   const result = changes ? `${changes} change${changes === 1 ? '' : 's'} from ${name} to review.`

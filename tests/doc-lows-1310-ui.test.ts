@@ -7,14 +7,15 @@
 // Methane (one carbon) stands for any structure; no chemistry value is checked.
 import { describe, expect, it, vi } from 'vitest';
 
-const answers = vi.hoisted(() => ({ ask: null as Record<string, string> | null, during: null as (() => void) | null, structure: null as unknown }));
-vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<object>()), ask: async () => { answers.during?.(); return answers.ask; } }));
+const answers = vi.hoisted(() => ({ ask: null as Record<string, string> | null, during: null as (() => void) | null, fields: null as unknown, structure: null as unknown }));
+vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<object>()), ask: async (_title: string, fields: unknown) => { answers.fields = fields; answers.during?.(); return answers.ask; } }));
 vi.mock('../src/ui/structure-from-name', async (orig) => ({ ...(await orig<object>()), askStructureFromName: async () => answers.structure }));
 
 import { docMode, press, type } from './doc-mode-harness';
-import { newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
+import { fieldTexts, newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { DocFile } from '../src/document/doc-file';
 import { blankRef, type Reference } from '../src/document/references';
+import { sectionsOf } from '../src/document/sections';
 import { ReferencesDialog, type RefHolder } from '../src/ui/references-dialog';
 import { DocPanel, type DocPanelHost } from '../src/ui/doc-panel';
 import { FigureOffer } from '../src/ui/doc-figure-offer';
@@ -84,6 +85,37 @@ describe('Undo after a picture is changed between two stretches of typing', () =
     expect(state()).toEqual([was.replace(' two', ''), 50]);
     dm.run('undo');
     expect(state()).toEqual(['Box', 50]);
+  }, 60000);
+});
+
+describe('References ▸ Compound Number', () => {
+  const two = { 1: { kind: 'seq', name: 'Compound' }, 2: { kind: 'seq', name: 'Compound' } };
+  /** The number the dialog offers for a new compound, then the one put in. */
+  const offered = async (dm: unknown, f: DocFile) => {
+    const had = new Set(Object.keys(f.t.objects));
+    answers.ask = { which: 'new' };
+    try { await (dm as { compoundNumber(): Promise<void> }).compoundNumber(); } finally { answers.ask = null; }
+    const id = Number(Object.keys(f.t.objects).find((k) => !had.has(k)));
+    const label = (answers.fields as { options: { label: string }[] }[])[0].options[0].label;
+    return [/\((.*)\)/.exec(label)?.[1], fieldTexts(f.t).get(id)];
+  };
+  it('offers the number a text box\'s place gives, not the text\'s caret\'s', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'a' }, objectRun(1, {}), objectRun(3, {}), objectRun(2, {})], paras: [{}], objects: { ...two, 3: { kind: 'textbox', runs: [{ text: 'Box' }], w: 100 } } as never });
+    f.ed.setCaret(0);
+    priv(dm).startBox(3);
+    expect(await offered(dm, f)).toEqual(['2', '2']);
+    // (a second in the same box, after the first)
+    expect(await offered(dm, f)).toEqual(['3', '3']);
+  }, 60000);
+  it('and counts those before it in the same table cell, and in the text with a footnote typed in', async () => {
+    const { dm, f } = await docMode({ runs: [objectRun(4, {}), objectRun(1, {}), { text: 'b' }, objectRun(5, {})], paras: [{}], objects: { ...two, 4: { kind: 'table', table: { cols: [100], head: 0, rows: [[{ runs: [objectRun(2, {}), { text: 'c' }] }]] } }, 5: { kind: 'note', runs: [{ text: 'N' }] } } as never });
+    priv(dm).startCell(4, 0, 0);
+    f.textEd.setCaret(2);
+    expect(await offered(dm, f)).toEqual(['2', '2']);
+    priv(dm).stopBox();
+    f.ed.setCaret(3);
+    priv(dm).startBox(5);
+    expect(await offered(dm, f)).toEqual(['4', '4']);
   }, 60000);
 });
 
@@ -208,6 +240,29 @@ describe('a heading with a line break in it, in the Navigation pane', () => {
     priv(dm).navDelete(0);
     expect(rt.plainText(f.t.runs)).toBe('Next');
   }, 60000);
+  it('takes the headings under it along when demoted and promoted', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Long\nheading\nSub\nNext' }], paras: [{ style: 'Heading1' }, { style: 'Heading1', soft: true }, { style: 'Heading2' }, { style: 'Heading1' }] } as never);
+    const styles = () => f.t.paras!.map((p) => p.style);
+    priv(dm).navLevel(0, 'demote');
+    expect(styles()).toEqual(['Heading2', 'Heading2', 'Heading3', 'Heading1']);
+    priv(dm).navLevel(0, 'promote');
+    expect(styles()).toEqual(['Heading1', 'Heading1', 'Heading2', 'Heading1']);
+    dm.run('undo');
+    expect(styles()).toEqual(['Heading2', 'Heading2', 'Heading3', 'Heading1']);
+  }, 60000);
+  it('and in Outline view its mark picks and folds it, and Level changes it, whole', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Long\nheading\nNext' }], paras: [{ style: 'Heading1' }, { style: 'Heading1', soft: true }, { style: 'Heading1' }] } as never);
+    const p = dm as unknown as { pickOutline(p: number): void; outlineFold(p: number): void; setOutlineLevel(L: number): void };
+    f.view = { kind: 'outline', outline: { level: 0, collapsed: [], firstLine: false, formatting: true } };
+    p.pickOutline(0);
+    expect(f.ed.text.slice(f.ed.start, f.ed.end)).toBe('Long\nheading');
+    // (nothing under it to fold)
+    p.outlineFold(0);
+    expect(f.view.outline!.collapsed).toEqual([]);
+    f.ed.setCaret(7);
+    p.setOutlineLevel(3);
+    expect(f.t.paras!.map((x) => x.style)).toEqual(['Heading3', 'Heading3', 'Heading1']);
+  }, 60000);
 });
 
 describe('Structure from Name in a protected document', () => {
@@ -260,6 +315,23 @@ describe('Page Setup', () => {
     expect(f.t.page.w).toBe(1584);
     set('Left margin', '20.5');
     expect(f.t.page.left).toBe(1476);
+  });
+  it('refuses Orientation for the whole document when one section has no room turned, and turns none', () => {
+    const t = newDocument();
+    const second = { ...t.page, w: 612, h: 200, left: 72, right: 72, top: 60, bottom: 60 };
+    t.runs = [{ text: 'One\nTwo' }];
+    t.paras = [{}, { section: { kind: 'nextPage', page: { ...second, w: 200, h: 612, left: 20, right: 20, top: 100, bottom: 100 } } }] as never;
+    const f = new DocFile(t);
+    const { flash } = boxes(f);
+    const pick = (label: string, v: string) => { const i = [...document.querySelectorAll<HTMLLabelElement>('label')].filter((x) => x.textContent!.startsWith(label)).at(-1)!.querySelector('select')!; i.value = v; i.dispatchEvent(new Event('change', { bubbles: true })); return i; };
+    pick('Apply to', 'all');
+    const sizes = () => sectionsOf(f.t).map((x) => [x.page.w, x.page.h]);
+    const was = sizes();
+    expect(was).toEqual([[612, 792], [200, 612]]);
+    // (612 × 200 leaves nothing between margins of 100 at the top and bottom)
+    expect(pick('Orientation', 'landscape').value).toBe('portrait');
+    expect(sizes()).toEqual(was);
+    expect(flash).toHaveBeenCalledTimes(1);
   });
   it('still lets a page that came with too large margins be put right a step at a time', () => {
     const t = newDocument();
@@ -338,6 +410,20 @@ describe('the References window', () => {
     expect(edit().disabled).toBe(false);
     only = 'a'; w.fill();
     expect(edit().disabled).toBe(true);
+    // a collapsed group, unless a search shows its rows
+    only = null; w.fill();
+    pick('b');
+    d.querySelector<HTMLElement>('tr[data-group]')!.click();
+    expect(d.querySelector('tr[data-id]')).toBeNull();
+    expect(edit().disabled).toBe(true);
+    search.value = 'bases'; w.fill();
+    pick('b'); w.fill();
+    expect(edit().disabled).toBe(false);
+    // (adding one it has opens it, with that one picked)
+    search.value = ''; w.fill();
+    (w as unknown as { add(r: Reference): void }).add(ref('x', 'Acids'));
+    expect(d.querySelector('tr.picked')?.getAttribute('data-id')).toBe('a');
+    expect(edit().disabled).toBe(false);
   });
 });
 

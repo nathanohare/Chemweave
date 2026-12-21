@@ -411,9 +411,10 @@ const gapText = (g: Cell[], keys: [Map<number, string>, Map<number, string>]) =>
 /**
  * Review > Combine: the original with its tracked changes, and the revised copy's put in with
  * theirs. The revised copy's changes made without tracking are marked as `author`'s. Gives the
- * new document and how many changes it has.
+ * new document, how many changes it has, and the original's reference titles kept where the
+ * revised copy has another for the same reference (the list of references isn't tracked).
  */
-export function combineDocuments(original: DocText, revised0: DocText, opts: CompareOptions): { doc: DocText; changes: number } {
+export function combineDocuments(original: DocText, revised0: DocText, opts: CompareOptions): { doc: DocText; changes: number; titlesKept: string[] } {
   const level = opts.level ?? 'word';
   const { refs, map } = joinReferences(original.references ?? [], revised0.references ?? [], true);
   // (as in Compare: the revised copy's citations brought over don't show a reference manager's kept
@@ -462,5 +463,7 @@ export function combineDocuments(original: DocText, revised0: DocText, opts: Com
   const { runs, paras } = out.text([original, revised], original.paras[original.paras.length - 1] ?? {});
   const doc: DocText = { ...original, runs, paras, objects: out.objects };
   if (refs.length) doc.references = refs;
-  return { doc, changes: countChanges(doc) };
+  const titles = new Map((original.references ?? []).map((r) => [r.id, r.title.trim()]));
+  const titlesKept = (revised0.references ?? []).flatMap((r) => { const kept = titles.get(map.get(r.id) ?? ''); return kept && r.title.trim() && kept !== r.title.trim() ? [kept] : []; });
+  return { doc, changes: countChanges(doc), titlesKept };
 }
