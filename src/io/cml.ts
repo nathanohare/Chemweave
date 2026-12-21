@@ -28,7 +28,7 @@
 import type { Atom, Bond, Contents } from '../model';
 import { Doc, isMetalAtom, outsideValence, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
-import { drawnDepthWedges } from '../chem/ring-views';
+import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
@@ -130,7 +130,15 @@ export const cmlLabel = (s: string): string => cutTo(s, MAX_CML_LABEL);
 
 export function readCml(text: string): Contents | null {
   const root = parse(text);
-  if (!root || !isCml(root)) return null;
+  return root && isCml(root) ? readRoot(root) : null;
+}
+
+/** What readRoot tells beside the drawing: each atom and bond element's id, and the plain bonds of a chair or boat written as the wedges its shape shows (writeCml), by bond id. */
+interface ReadNotes { ids: Map<Element, number>; wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }> }
+
+/** readCml's reading of a parsed document. */
+function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: new Map() }): Contents | null {
+  const { ids, wedges } = notes;
   const atoms: Atom[] = [];
   const bonds: Bond[] = [];
   // atom ids are looked up in the bond's own molecule: two molecules can both have an a1. Each
@@ -171,6 +179,7 @@ export function readCml(text: string): Contents | null {
     const type = a.getAttribute('elementType') ?? 'C';
     const z = elementNumber(type);
     const id = next++;
+    ids.set(a, id);
     const key = a.getAttribute('id') ?? `#${id}`;
     const mol = moleculeOf(a);
     if (!mol) register(top, key, id, true);
@@ -214,8 +223,10 @@ export function readCml(text: string): Contents | null {
     // our own look for it, while its stereo mark is still the one written beside it
     const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
     if (own && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo) display = own as Bond['display'];
-    // (a chair's plain bond written as the wedge its shape shows, writeCml: plain again here)
-    else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) display = 'solid';
+    // (a chair's plain bond written as the wedge its shape shows, writeCml: plain again here, where
+    // the shape still shows it, shapeWedgesRead)
+    else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) { wedges.set(next, { display: display as 'wedge' | 'hashWedge', a1 }); display = 'solid'; }
+    ids.set(b, next);
     bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto' });
   }
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
@@ -246,7 +257,36 @@ export function readCml(text: string): Contents | null {
     const label = statedHLabel(a.z, n - drawn, sum, a.charge, a.radical);
     if (label) a.label = label;
   }
-  return { atoms, bonds, captions: [], arrows: [], shapes: [] };
+  const c: Contents = { atoms, bonds, captions: [], arrows: [], shapes: [] };
+  if (wedges.size) shapeWedgesRead(c, wedges);
+  return c;
+}
+
+/**
+ * A structure as a drawing of its own, for reading its rings' shapes: at its own bond length, the
+ * middle of its bonds', as a chair was drawn (a Word drawing's contents carry no style, and the
+ * default's tolerances would misread one drawn larger).
+ */
+function shapeDoc(c: Contents): Doc {
+  const d = new Doc();
+  d.restoreContents(c);
+  const ls = c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0).sort((x, y) => x - y);
+  if (ls.length) d.style = { ...d.style, bondLength: ls[ls.length >> 1] };
+  return d;
+}
+
+/**
+ * CML keeps no depths, so the plain bonds of a ring drawn in perspective that were written as wedges
+ * (`wedges`) stay plain only where its shape on the page shows the same configuration, with the
+ * depths the wedges show where a chair reads as its mirror image; others, a fused ring's that only
+ * its depths showed, are drawn as the file's wedges, so the configuration isn't lost (keepShapeWedges,
+ * as CDXML files are read).
+ */
+function shapeWedgesRead(c: Contents, wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>): void {
+  const d = shapeDoc(c);
+  d.bulk(() => keepShapeWedges(d, wedges));
+  for (const a of c.atoms) { const z = d.atoms.get(a.id)?.depth; if (z !== undefined) a.depth = z; }
+  for (const b of c.bonds) { const w = d.bonds.get(b.id); if (w && wedges.has(b.id)) { b.display = w.display; b.a1 = w.a1; b.a2 = w.a2; } }
 }
 
 /** Two of an atom's neighbours by aromatic bonds are N, O or S (an N-heterocyclic carbene's carbon). */
@@ -346,10 +386,10 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   return n === null ? null : n + drawn;
 }
 
-/** Bonds' median length (for scaling between this app's points and Chem4Word's units). */
+/** Bonds' median length as drawn, whatever size their atoms are (for scaling between this app's points and Chem4Word's units). */
 function medianBond(c: Contents): number {
   const at = new Map(c.atoms.map((a) => [a.id, a]));
-  const lens = c.bonds.map((b) => { const p = at.get(b.a1), q = at.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0).sort((a, b) => a - b);
+  const lens = c.bonds.map((b) => { const p = at.get(b.a1), q = at.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0; }).filter((l) => l > 0).sort((a, b) => a - b);
   return lens.length ? lens[Math.floor(lens.length / 2)] : 0;
 }
 
@@ -450,10 +490,30 @@ function chemSig(atoms: SigAtom[], bonds: SigBond[]): string {
     // the same order whichever neighbor it starts at
     geo.push(own(a) + '@' + seq.map((_, i) => [...seq.slice(i), ...seq.slice(0, i)].join(',')).sort()[0]);
   }
+  // Round each atom whose configuration a chair's or boat's shape shows (no wedge drawn): its
+  // handedness, its neighbors in the order of their types, or, where two are alike (the ring's two
+  // sides at C1 of a 1,4-disubstituted cyclohexane), in their order going round it on the page.
+  for (const a of atoms) {
+    const nbrs = a.hand?.nbrs.map((k) => at.get(k));
+    if (!a.hand || !nbrs || nbrs.some((n) => !n)) continue;
+    const ns = nbrs as SigAtom[], types = ns.map(own);
+    const way = (n: SigAtom) => Math.atan2(n.y - a.y, n.x - a.x);
+    const told = (order: number[]) => {
+      // (each two out of place turn the handedness over)
+      let sign = a.hand!.sign;
+      for (let i = 0; i < order.length; i++) for (let j = i + 1; j < order.length; j++) if (order[i] > order[j]) sign = -sign;
+      return `${order.map((i) => types[i]).join(',')}${sign > 0 ? '+' : '-'}`;
+    };
+    const ix = ns.map((_, i) => i);
+    if (new Set(types).size === types.length) { geo.push(`${own(a)}*${told(ix.sort((i, j) => (types[i] < types[j] ? -1 : 1)))}`); continue; }
+    ix.sort((i, j) => way(ns[i]) - way(ns[j]));
+    geo.push(`${own(a)}*${ix.map((_, i) => told([...ix.slice(i), ...ix.slice(0, i)])).sort()[0]}`);
+  }
   return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';') + '|' + geo.sort().join(';');
 }
 /** `spin`: d or t for a doublet or triplet (a singlet's 1 is every ordinary atom's too, so not told); `h`: its hydrogenCount, '' when not given. */
-interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; x: number; y: number; rad?: boolean }
+/** `hand`: its configuration as a chair's shape shows it (Hand), its neighbors by key. */
+interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; x: number; y: number; rad?: boolean; hand?: { nbrs: string[]; sign: number } }
 interface SigBond { a: string; b: string; order: string; stereo: string; kind?: string }
 
 /** A short hash of a text (two FNV-1a 32-bit hashes), standing for it in the next round. */
@@ -621,6 +681,13 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
   const root = text ? parse(text) : null;
   if (!root || !isCml(root)) return out;
   const ser = new XMLSerializer();
+  // (the wedges a chair's shape shows, as writeCml gives them, for a file whose chair has none written,
+  // Chem4Word's own or one saved before: with them on both sides, a chair moved keeps its names and one
+  // made cis from trans doesn't. Read only when there is a name to give back)
+  const notes: ReadNotes = { ids: new Map(), wedges: new Map() };
+  const read = ['name', 'formula', 'label'].some((n) => all(root, n).length) ? readRoot(root, notes) : null;
+  const hands = read ? handsOf(read, new Map<number, { display: Bond['display']; a1: number }>([...chairWedges(read), ...notes.wedges])) : new Map<number, Hand>();
+  const drawnAs = new Map(read?.bonds.map((b) => [b.id, b.display]) ?? []);
   const d = root.ownerDocument.implementation.createDocument(CML_NS, 'cml:cml', null);
   // the root's own declarations are left off each copy, in tags only; any other stays where it is needed
   const decls = ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`);
@@ -633,13 +700,14 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       const type = a.getAttribute('elementType') ?? 'C';
       const z = elementNumber(type);
       return {
-        key: a.getAttribute('id') ?? '', type: cmlElementType({ z: z ?? 6, label: z === undefined ? type : null } as Atom),
+        el: a, key: a.getAttribute('id') ?? '', type: cmlElementType({ z: z ?? 6, label: z === undefined ? type : null } as Atom),
         charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
         iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
         spin: SIG_SPIN[a.getAttribute('spinMultiplicity')?.trim() ?? ''] ?? '', h: a.getAttribute('hydrogenCount')?.trim() ?? '',
         x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
         // (a count left out, rather than one given in a form not read; and a spin or radical of any kind, a singlet's too)
         noH: !a.hasAttribute('hydrogenCount'), marked: a.hasAttribute('spinMultiplicity') || a.hasAttribute('radical'),
+        hand: undefined as SigAtom['hand'],
       };
     });
     const bondArr = kids(m).find((k) => k.localName === 'bondArray');
@@ -653,11 +721,16 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       // (a dashed partial bond's dashes are its order's, as writeCml's sigBonds has them: no look of its own)
       const order = orderValue(cmlOrder(b));
       const kind = own && (SIG_KINDS as readonly string[]).includes(own) && !(own === 'dash' && order === PARTIAL) ? own : '';
-      // (a chair's plain bond written as the wedge its shape shows, c4w:display="solid" beside it, is
-      // plain, as readCml reads it and writeCml's sigBonds has it, so a re-saved chair keeps its names)
-      const chairWedge = own === 'solid' && (mark === 'W' || mark === 'H') && order === 1;
-      return { a, b: z, order: orderOut(order), stereo: !chairWedge && ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks };
+      // (a chair's plain bond written as the wedge its shape shows is plain, its centre's configuration
+      // told by `hand`, as writeCml's signature has it; `drawn`: read here as that wedge, its shape not showing it)
+      const chair = notes.wedges.has(notes.ids.get(b) ?? -1);
+      const drawn = chair && drawnAs.get(notes.ids.get(b)!) !== 'solid' ? mark : '';
+      return { a, b: z, order: orderOut(order), stereo: !chair && ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks, drawn, from: chair ? a : '' };
     }) : [];
+    if (hands.size) {
+      const keyOf = new Map(atoms.map((a) => [notes.ids.get(a.el), a.key]));
+      for (const a of atoms) { const h = hands.get(notes.ids.get(a.el) ?? -1); if (h) a.hand = { nbrs: h.nbrs.map((id) => keyOf.get(id) ?? ''), sign: h.sign }; }
+    }
     const at = new Map(atoms.map((a) => [a.key, a]));
     for (const b of bonds) { const p = at.get(b.a), q = at.get(b.b); if (p && q && p !== q) { const l = Math.hypot(p.x - q.x, p.y - q.y); if (l > 0) lengths.push(l); } }
     const names = kids(m).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
@@ -690,7 +763,14 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     }
     const everyH = atoms.every((a) => a.h || !hCounted(a.type, arom.has(a.key)));
     // (an entry for every molecule, named or not, with where it is: of two of the same chemistry, each keeps its own, found by place, so a later copy's names never land on an earlier one)
-    const sig = everyH ? chemSig(atoms, bonds) : NO_H + chemSig(atoms.map((a) => ({ ...a, h: '' })), bonds);
+    const sigOf = (as: SigAtom[], bs: SigBond[]) => (everyH ? chemSig(as, bs) : NO_H + chemSig(as.map((a) => ({ ...a, h: '' })), bs));
+    const sigs = [sigOf(atoms, bonds)];
+    // (and as read back, where some of a chair's wedges are drawn as wedges, readCml: the structure
+    // written is either the drawing it was saved from or the one opened from the file)
+    if (bonds.some((b) => b.drawn)) {
+      const wedged = new Set(bonds.filter((b) => b.drawn).map((b) => b.from));
+      sigs.push(sigOf(atoms.map((a) => (wedged.has(a.key) ? { ...a, hand: undefined } : a)), bonds.map((b) => (b.drawn ? { ...b, stereo: b.drawn } : b))));
+    }
     // (matched without hydrogens, the counts given or worked out are still compared, atom by atom's
     // place, and so is each spin or radical marked: a singlet carbene made an ordinary carbon is a changed structure)
     let stated: [string, string][] | undefined;
@@ -701,13 +781,12 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     }
     const n = atoms.length || 1;
     const entry: KeptMolecule = { names, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n, ...(stated ? { stated } : {}) };
-    const list = out.get(sig);
-    if (list) list.push(entry); else out.set(sig, [entry]);
+    for (const sig of new Set(sigs)) { const list = out.get(sig); if (list) list.push(entry); else out.set(sig, [entry]); }
   }
   // (in bond lengths, so a file drawn at another scale than Chem4Word's is matched by place all the same)
   lengths.sort((p, q) => p - q);
   const L = lengths.length ? lengths[lengths.length >> 1] : 0;
-  if (L > 0) for (const l of out.values()) for (const e of l) { e.x /= L; e.y /= L; }
+  if (L > 0) for (const e of new Set([...out.values()].flat())) { e.x /= L; e.y /= L; }
   return out;
 }
 
@@ -720,9 +799,11 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   c = ionicHapto(c);
   const shapeWedges = chairWedges(c);
+  const shapeWedgeOf = (b: Bond) => (b.display === 'solid' && b.order === 1 ? shapeWedges.get(b.id) : undefined);
   const names = keptNames(old);
   // (signatures are worked out only when some molecule of the old CML has names to give back)
   const anyNames = [...names.values()].some((l) => l.some((e) => e.names.length));
+  const hands = anyNames ? handsOf(c, shapeWedges) : new Map<number, Hand>();
   const anyLoose = anyNames && [...names.keys()].some((s) => s.startsWith(NO_H));
   const L = medianBond(c);
   const k = L > 0 ? C4W_BOND / L : 1;
@@ -765,7 +846,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       // (a plain bond of a chair or boat that a wedge there shows the shape's configuration by, for
       // Chem4Word, which reads a configuration only from wedges: written as that wedge, its look
       // still plain here, c4w:display="solid"; coordinators #1151)
-      const w = b.display === 'solid' && b.order === 1 ? shapeWedges.get(b.id) : undefined;
+      const w = shapeWedgeOf(b);
       const stereo = STEREO_OUT[w ? w.display : b.display];
       // a look the stereo mark (or, for a partial bond, its order) doesn't say
       const own = w || b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
@@ -779,6 +860,8 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0,
       spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', rad: !!a.radical,
       h: withH && (hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) || hStated(cmlElementType(a))) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
+      // (a configuration a chair's shape shows, so one changed there is a changed structure)
+      ...(hands.has(a.id) ? { hand: { nbrs: hands.get(a.id)!.nbrs.map((id) => atomId.get(id) ?? ''), sign: hands.get(a.id)!.sign } } : {}),
     }));
     const sigBonds = (): SigBond[] => bonds.map((b) => {
       // (as the c4w:display written names it: a partial bond's dashes are its order's, not a look of its own)
@@ -798,22 +881,38 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
 }
 
+interface ShapeWedge { display: Bond['display']; a1: number; a2: number }
+
+/** An atom's handedness as a wedge on one of its bonds shows it: its neighbors, by id, and drawnHand's sign for them in that order. */
+interface Hand { nbrs: number[]; sign: number }
+
+/**
+ * The handedness of each centre these wedges (chairWedges) show, by atom id: the same whichever of
+ * its bonds is wedged, so a chair read back with a wedge on another bond is still the same structure.
+ */
+function handsOf(c: Contents, wedges: ReadonlyMap<number, { display: Bond['display']; a1: number }>): Map<number, Hand> {
+  const out = new Map<number, Hand>();
+  if (!wedges.size) return out;
+  const d = shapeDoc(c);
+  for (const [id, w] of wedges) {
+    const sign = drawnHand(d, w.a1, id, w.display === 'wedge');
+    const nbrs = [...(d.adj.get(w.a1) ?? [])].map((bid) => d.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => (b.a1 === w.a1 ? b.a2 : b.a1)).sort((p, q) => p - q);
+    if (sign) out.set(w.a1, { nbrs, sign });
+  }
+  return out;
+}
+
 /**
  * The wedges a chair, boat or other ring drawn in perspective shows its configuration by, at the
  * atoms' drawn places (drawnDepthWedges, as the CDXML writer gives them), by bond id: for each
  * structure of six or more atoms with an atom of three or more bonds. Empty where there is none, or
  * where reading them fails (the structure is then written as drawn).
  */
-function chairWedges(c: Contents): Map<number, { display: Bond['display']; a1: number; a2: number }> {
-  const out = new Map<number, { display: Bond['display']; a1: number; a2: number }>();
+function chairWedges(c: Contents): Map<number, ShapeWedge> {
+  const out = new Map<number, ShapeWedge>();
   if (c.atoms.length < 6 || !c.bonds.length) return out;
   try {
-    const d = new Doc();
-    d.restoreContents(c);
-    // (at the drawing's own bond length, the middle of its bonds', as the chair was drawn: a Word
-    // drawing's contents carry no style, and the default's tolerances would misread one drawn larger)
-    const ls = c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0).sort((x, y) => x - y);
-    if (ls.length) d.style = { ...d.style, bondLength: ls[ls.length >> 1] };
+    const d = shapeDoc(c);
     const seen = new Set<number>();
     for (const a of d.atoms.values()) {
       if (seen.has(a.id) || a.multi || d.degree(a.id) < 3) continue;
@@ -897,6 +996,8 @@ interface WrittenMolecule { sig: string; loose: string; withH: SigAtom[]; sb: Si
 function keptFor(mols: WrittenMolecule[], kept: Map<string, KeptMolecule[]>): string[][] {
   const own: string[][] = mols.map(() => []);
   const matched = new Set<number>();
+  // (a kept molecule can be under two signatures, as saved and as read back: its names are given once)
+  const given = new Set<KeptMolecule>();
   const bySig = new Map<string, number[]>();
   mols.forEach((w, i) => { if (kept.has(w.sig)) { const l = bySig.get(w.sig); if (l) l.push(i); else bySig.set(w.sig, [i]); } });
   for (const [sig, written] of bySig) {
@@ -914,8 +1015,8 @@ function keptFor(mols: WrittenMolecule[], kept: Map<string, KeptMolecule[]>): st
     pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
     const doneW = new Set<number>(), doneO = new Set<number>();
     for (const [, i, j] of pairs) {
-      if (doneW.has(i) || doneO.has(j)) continue;
-      doneW.add(i); doneO.add(j);
+      if (doneW.has(i) || doneO.has(j) || given.has(old[j])) continue;
+      doneW.add(i); doneO.add(j); given.add(old[j]);
       own[i] = old[j].names;
       matched.add(i);
     }
@@ -940,8 +1041,8 @@ function keptFor(mols: WrittenMolecule[], kept: Map<string, KeptMolecule[]>): st
     pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
     const doneW = new Set<number>(), doneO = new Set<number>();
     for (const [, i, j] of pairs) {
-      if (doneW.has(i) || doneO.has(j)) continue;
-      doneW.add(i); doneO.add(j);
+      if (doneW.has(i) || doneO.has(j) || given.has(old[j])) continue;
+      doneW.add(i); doneO.add(j); given.add(old[j]);
       own[i] = old[j].names;
     }
   }

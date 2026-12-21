@@ -26,6 +26,7 @@ import { addMolfile } from '../src/io/chem-formats';
 import { drawnDepthWedges, stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { readCml, writeCml } from '../src/io/cml';
 import { labelSpec } from '../src/chem/labels';
+import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -100,6 +101,21 @@ describe('an unlabelled tin saved as a molfile', () => {
   });
 });
 
+describe('an unlabelled tin radical saved as a molfile', () => {
+  it('keeps its hydrogens, SnH3 and CH3SnH2', () => {
+    // (the stannyl radical SnH3•: Greenwood and Earnshaw, ch. 10; one H fewer for each methyl)
+    for (const [bonded, formula] of [[false, 'H3Sn'], [true, 'CH5Sn']] as const) {
+      const d = new Doc();
+      d.edit('d', () => {
+        const sn = d.addAtom(100, 100, 50, { radical: 'doublet' });
+        if (bonded) d.addBond(d.addAtom(80, 100, 6).id, sn.id);
+      });
+      expect(formulaOf(d)).toBe(formula);
+      expect(formulaOf(sceneToDoc(readScene('mol', writeMolFile(d).text)!, d.style).doc)).toBe(formula);
+    }
+  });
+});
+
 describe('tin saved as a CML (Chem4Word) file', () => {
   const contents = (d: Doc) => ({ atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [], arrows: [], shapes: [] });
   it('opens again as a plain Sn, a stannyl radical too', () => {
@@ -112,6 +128,19 @@ describe('tin saved as a CML (Chem4Word) file', () => {
       });
       const back = readCml(writeCml(contents(d), 'g'))!;
       expect(back.atoms.find((a) => a.z === 50)!.label ?? null).toBeNull();
+    }
+  });
+  it('a tin radical read from it is saved to a molfile with its valence', () => {
+    // (the stannyl radical SnH3•, and the trimethylstannyl radical (CH3)3Sn•: Greenwood and Earnshaw, ch. 10)
+    for (const [methyls, formula] of [[0, 'H3Sn'], [3, 'C3H9Sn']] as const) {
+      const d = new Doc();
+      d.edit('d', () => {
+        const sn = d.addAtom(100, 100, 50, { radical: 'doublet' });
+        for (let i = 0; i < methyls; i++) d.addBond(d.addAtom(100 + 14.4 * Math.cos(i * 2.09), 100 + 14.4 * Math.sin(i * 2.09), 6).id, sn.id);
+      });
+      const back = new Doc();
+      back.restoreContents(readCml(writeCml(contents(d), 'g'))!);
+      expect(formulaOf(back)).toBe(formula);
     }
   });
   it('a typed SnH4 or SnH3 label opens again showing the same hydrogens, as a typed SiH3 or OH does', () => {
@@ -147,6 +176,39 @@ describe('a labelled atom with an isotope saved to CDXML', () => {
     // (the O gets neither)
     const o = ns.find((n) => n.getAttribute('Element') === '8')!;
     expect([o.getAttribute('Isotope'), o.getAttribute('Radical')]).toEqual([null, null]);
+  });
+});
+
+describe('a label\'s isotope or radical changed after its CDXML file is opened', () => {
+  const file = () => {
+    const d = new Doc();
+    d.edit('d', () => { d.addBond(d.addAtom(100, 100, 6).id, d.addAtom(114.4, 100, 6, { label: 'CH2OH', isotope: 13, radical: 'doublet' }).id); });
+    return readCdxml(writeCdxml(d)).doc;
+  };
+  const marks = (d: Doc) => { const c = innerOf(writeCdxml(d)).ns[0]; return [c.getAttribute('Isotope'), c.getAttribute('Radical')]; };
+  const label = (d: Doc) => [...d.atoms.values()].find((a) => a.label)!.id;
+  it('is changed on the atom inside the label too', () => {
+    expect(marks(file())).toEqual(['13', 'Doublet']);
+    const iso = file();
+    iso.edit('Isotope', () => iso.updateAtom(label(iso), { isotope: 0 }));
+    expect(marks(iso)).toEqual([null, 'Doublet']);
+    const rad = file();
+    rad.edit('Radical', () => rad.updateAtom(label(rad), { radical: undefined }));
+    expect(marks(rad)).toEqual(['13', null]);
+    const other = file();
+    other.edit('Isotope', () => other.updateAtom(label(other), { isotope: 14 }));
+    expect(marks(other)).toEqual(['14', 'Doublet']);
+    // (a copy written afresh, without the file it came from)
+    const copy = new Doc();
+    copy.restoreContents(iso.contents());
+    expect(marks(copy)).toEqual([null, 'Doublet']);
+  });
+  it('leaves an isotope only the file\'s inner atom has, while the label is unchanged', () => {
+    const d = readCdxml(writeCdxml(file()).replace(/(<n [^>]*NodeType="Fragment"[^>]*) Isotope="13"|( Isotope="13")([^>]*NodeType="Fragment")/, '$1$3')).doc;
+    expect(d.atoms.get(label(d))!.isotope || 0).toBe(0);
+    const copy = new Doc();
+    copy.restoreContents(d.contents());
+    expect(marks(copy)).toEqual(['13', 'Doublet']);
   });
 });
 
@@ -200,6 +262,24 @@ describe('a metal\'s line to a later atom of a label saved to CDXML', () => {
     const points = ns.filter((n) => n.getAttribute('NodeType') === 'ExternalConnectionPoint').map((n) => n.getAttribute('id'));
     const joined = points.map((p) => { const b = bs.find((x) => x.getAttribute('B') === p || x.getAttribute('E') === p)!; return byId.get(b.getAttribute('B') === p ? b.getAttribute('E')! : b.getAttribute('B')!)!.getAttribute('Element'); });
     expect(joined).toEqual([null, '7']);
+    // (the N's lone pair: a dative bond from it, as the bond outside is, its two H stated; Miessler, ch. 9)
+    const inner = bs.find((b) => [b.getAttribute('B'), b.getAttribute('E')].includes(points[1]))!;
+    expect([inner.getAttribute('Order'), byId.get(inner.getAttribute('B')!)!.getAttribute('Element'), byId.get(inner.getAttribute('B')!)!.getAttribute('NumHydrogens')]).toEqual(['dative', '7', '2']);
+  });
+
+  it('keeps the carbonyl of C(O)P(CH3)2 when an =O is drawn at its P', () => {
+    // (an acyl phosphine oxide, R–C(=O)–P(=O)(CH3)2: the C has its own =O and the P five bonds;
+    // Clayden, Organic Chemistry, 2nd ed., ch. 27, phosphine oxides P(V))
+    const d = new Doc();
+    d.edit('d', () => {
+      const c = d.addAtom(0, 0, 6), l = d.addAtom(14.4, 0, 6, { label: 'C(O)P(CH3)2' }), o = d.addAtom(28.8, 0, 8);
+      d.addBond(c.id, l.id);
+      d.addBond(l.id, o.id, 2, 'solid', { beginAttach: 4 });
+    });
+    const { bs, byId } = innerOf(writeCdxml(d));
+    const element = (id: string | null) => byId.get(id!)!.getAttribute('NodeType') ? 'out' : byId.get(id!)!.getAttribute('Element') ?? '6';
+    const bonds = bs.map((b) => [[element(b.getAttribute('B')), element(b.getAttribute('E'))].sort().join(' '), b.getAttribute('Order') ?? '1'].join(' x')).sort();
+    expect(bonds).toEqual(['15 6 x1', '15 6 x1', '15 6 x1', '15 out x1', '6 8 x2', '6 out x1']);
   });
 
   it('writes a CH2Cl\'s line from Pt at the Cl as a dative bond from the Cl', () => {
@@ -316,7 +396,93 @@ describe('a thiane S-oxide drawn as a chair or boat, saved for other programs', 
   });
 });
 
+describe('a thiane S-oxide whose sulfur was drawn with no configuration', () => {
+  for (const shape of ['chair', 'boat'] as RingStep[]) {
+    it(`as a ${shape} is saved with no wedge for it`, () => {
+      // (no source needed: the SMILES the drawing is made from, which has no @ and so gives no
+      // configuration, OpenSMILES 3.8, comes back as it was)
+      const doc = drawn('CC1CCS(=O)CC1');
+      shaped(doc, shape, 16);
+      const s = [...doc.atoms.values()].find((a) => a.z === 16)!.id;
+      expect([...drawnDepthWedges(doc, new Set(doc.atoms.keys())).values()].filter((w) => w.a1 === s)).toEqual([]);
+      expect(savedSmiles(doc)).toBe(canonical('CC1CCS(=O)CC1'));
+      const xml = parse(writeCdxml(doc));
+      expect([...xml.getElementsByTagName('b')].filter((b) => /Wedge/.test(b.getAttribute('Display') ?? ''))).toEqual([]);
+      expect(writeCml(doc.contents(), 'g')).not.toMatch(/bondStereo>[WH]</);
+    });
+  }
+});
+
+describe('a vinyl group on a chair with no face given', () => {
+  it('gives the saved file no wedge', () => {
+    // (1-ethenyl-4-methylcyclohexane, neither cis nor trans given)
+    const doc = drawn('C=CC1CCC(C)CC1');
+    shaped(doc, 'chair');
+    expect([...drawnDepthWedges(doc, new Set(doc.atoms.keys())).values()]).toEqual([]);
+  });
+});
+
 describe('a chair in a Chem4Word structure (Word)', () => {
+  const NAMED = '<cml:molecule id="m1"><cml:name>kept name</cml:name>';
+  const named = (cml: string) => cml.replace('<cml:molecule id="m1">', NAMED);
+  const contentsOf = (d: Doc) => ({ atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [], arrows: [], shapes: [] });
+  const chairOf = (smi: string) => { const d = drawn(smi); shaped(d, 'chair'); return d; };
+  /** The configuration the engine reads for contents. */
+  const read = (c: ReturnType<typeof readCml>) => { const d = new Doc(); d.restoreContents(c!); return canonical(toMolfile(d, d.atoms.keys()).molblock); };
+
+  it('keeps bonds of Chem4Word\'s length, 20, when drawn smaller, and each copy its own name', () => {
+    // (opened from Word: fitted to 14.4 points, its atoms' size 0.72 with it; ethanol twice)
+    const d = new Doc();
+    d.edit('d', () => { for (const x of [0, 60]) { const a = [0, 1, 2].map((i) => d.addAtom(x + i * 12.47, i % 2 ? -7.2 : 0, i === 2 ? 8 : 6, { s: 0.72 })); d.addBond(a[0].id, a[1].id); d.addBond(a[1].id, a[2].id); } });
+    const lengths = (cml: string) => { const c = readCml(cml)!; return c.bonds.map((b) => { const [p, q] = [b.a1, b.a2].map((id) => c.atoms.find((a) => a.id === id)!); return Math.hypot(p.x - q.x, p.y - q.y); }); };
+    const first = writeCml(contentsOf(d), 'g');
+    for (const l of lengths(first)) expect(l).toBeCloseTo(20, 1);
+    const old = first.replace('<cml:molecule id="m1">', '<cml:molecule id="m1"><cml:name>one</cml:name>').replace('<cml:molecule id="m2">', '<cml:molecule id="m2"><cml:name>two</cml:name>');
+    // (the first copy deleted: the second keeps its own name, matched by its place)
+    const c = contentsOf(d), gone = new Set([...d.atoms.keys()].slice(0, 3));
+    const left = writeCml({ ...c, atoms: c.atoms.filter((a) => !gone.has(a.id)), bonds: c.bonds.filter((b) => !gone.has(b.a1)) }, 'g', old);
+    expect(left).toContain('two');
+    expect(left).not.toContain('>one<');
+  });
+
+  it('keeps the configuration of fused rings drawn in perspective when opened again', () => {
+    for (const id of ['bicyclo330', 'camphor']) {
+      const d = new Doc();
+      d.bulk(() => placeTemplate(d, templateById(id)!, freePlacement({ x: 200, y: 200 }, d.style.bondLength)));
+      const smi = canonical(toMolfile(d, d.atoms.keys()).molblock);
+      if (id === 'camphor') expect(smi).toMatch(/@/);
+      const cml = writeCml(d.contents(), 'g');
+      const back = readCml(cml)!;
+      expect(read(back)).toBe(smi);
+      // (and saved again, from the drawing or as opened from the file, it keeps its name)
+      expect(writeCml(d.contents(), 'g', named(cml))).toContain('kept name');
+      expect(writeCml(back, 'g', named(cml))).toContain('kept name');
+    }
+  });
+
+  it('gives no kept name to a chair whose cis or trans was changed', () => {
+    // (cis and trans, OpenSMILES 3.8.3 and IUPAC 2013 recommendations, P-93.5.2.2)
+    for (const [cis, trans] of [['C[C@H]1CCCC[C@H]1C', 'C[C@@H]1CCCC[C@H]1C'], ['C[C@H]1CC[C@@H](C)CC1', 'C[C@H]1CC[C@H](C)CC1'], ['C[C@H]1CCC[C@@H](C)C1', 'C[C@H]1CCC[C@H](C)C1']]) {
+      expect(canonical(cis)).not.toBe(canonical(trans));
+      for (const [was, now] of [[cis, trans], [trans, cis]]) {
+        for (const depths of [true, false]) {
+          const a = contentsOf(chairOf(was)), b = contentsOf(chairOf(now));
+          if (!depths) for (const x of [...a.atoms, ...b.atoms]) delete x.depth;
+          const old = named(writeCml(a, 'g'));
+          expect(writeCml(a, 'g', old)).toContain('kept name');
+          expect(writeCml(readCml(old)!, 'g', old)).toContain('kept name');
+          // (turned on the page and moved, and from a file saved with no wedges, too)
+          const turned = { ...a, atoms: a.atoms.map((x) => ({ ...x, x: 50 + x.x * 0.8 - x.y * 0.6, y: x.x * 0.6 + x.y * 0.8 })) };
+          expect(writeCml(turned, 'g', old)).toContain('kept name');
+          const bare = old.replace(/ c4w:display="solid"><cml:bondStereo>[WH]<\/cml:bondStereo><\/cml:bond>/g, '/>');
+          expect(bare).not.toContain('bondStereo');
+          expect(writeCml(readCml(bare)!, 'g', bare)).toContain('kept name');
+          expect(writeCml(b, 'g', old)).not.toContain('kept name');
+        }
+      }
+    }
+  });
+
   it('is written with the wedges its shape shows, and reads back with plain bonds', () => {
     const smi = 'C[C@@H]1CCCC[C@H]1C';
     for (const keepDepth of [true, false]) {

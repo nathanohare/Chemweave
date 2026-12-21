@@ -48,7 +48,7 @@ import { relinkNewman } from '../design/newman';
 import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
-import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
+import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn } from '../chem/ring-views';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
@@ -729,7 +729,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
         if (innerEl && type && typeof XMLSerializer !== 'undefined') {
           const nick = n.getAttribute('GenericNickname');
-          atom.cdxInner = { label: txt, type, ...(nick ? { nick } : {}), xml: new XMLSerializer().serializeToString(innerEl), x, y };
+          atom.cdxInner = { label: txt, type, ...(nick ? { nick } : {}), xml: new XMLSerializer().serializeToString(innerEl), x, y, ...(atom.isotope ? { isotope: atom.isotope } : {}), ...(atom.radical ? { radical: atom.radical } : {}) };
         } else if (type === 'Unspecified') {
           // a label ChemDraw couldn't interpret ((3,4)-MDP) stays one while unchanged: read as a group
           // and cleaned, ChemDraw turns it round
@@ -1979,40 +1979,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // another program, its depths dropped, keeps the file's wedge, so its stereo is not lost
     // (#321 on #1148)
     if (chairWedges.size) {
-      // (each structure once, by any of its atoms)
-      const byFrag = new Map<number, { atoms: Set<number>; want: Map<number, { display: BondDisplay; a1: number }> }>();
-      const home = new Map<number, number>();
-      for (const [id, w] of chairWedges) {
-        const bd = doc.bonds.get(id);
-        if (!bd) continue;
-        let key = home.get(bd.a1);
-        if (key === undefined) {
-          const f = doc.fragmentOf(bd.a1);
-          key = bd.a1;
-          for (const x of f) home.set(x, key);
-          byFrag.set(key, { atoms: f, want: new Map() });
-        }
-        byFrag.get(key)!.want.set(id, { display: w.display, a1: w.narrowFirst ? bd.a1 : bd.a2 });
-      }
-      for (const { atoms, want } of byFrag.values()) {
-        // (a chair whose depths were dropped and that reads as its mirror image on the page gets
-        // the depths its wedges show, so the engine reads what the file shows; where that can't
-        // be done, the file's wedge is drawn; a damaged structure the reading fails on keeps
-        // every wedge)
-        let got: Map<number, { display: BondDisplay; a1: number; a2: number }>;
-        try {
-          got = drawnDepthWedges(doc, atoms);
-          if ([...want].some(([id, w]) => got.get(id)?.display !== w.display || got.get(id)?.a1 !== w.a1)) {
-            depthsFromWedges(doc, atoms, want);
-            got = drawnDepthWedges(doc, atoms);
-          }
-        } catch { got = new Map(); }
-        for (const [id, w] of want) {
-          const g = got.get(id), bd = doc.bonds.get(id)!;
-          if (g && g.display === w.display && g.a1 === w.a1) continue;
-          doc.updateBond(id, { display: w.display, ...(w.a1 === bd.a1 ? {} : { a1: bd.a2, a2: bd.a1 }) });
-        }
-      }
+      keepShapeWedges(doc, new Map([...chairWedges].flatMap(([id, w]) => { const bd = doc.bonds.get(id); return bd ? [[id, { display: w.display, a1: w.narrowFirst ? bd.a1 : bd.a2 }] as const] : []; })));
     }
     // a chair whose file carries plain wedges with none of our tags (saved by another program
     // throughout) and that reads as its mirror image on the page (turned half round): given the

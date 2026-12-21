@@ -23,6 +23,7 @@ import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
 import { labelMarksGoTo } from '../chem/label-own-marks';
+import { laterJoinValence } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
@@ -1030,7 +1031,7 @@ class CdxmlWriter {
     for (const c of kids(n)) if (c.nodeName !== 't' && c.nodeName !== 'fragment') shift(c, dx, dy);
     this.nodeCore(n, a);
     this.atomStereo(n, a, true);
-    const sameLabel = a.label === o.label && a.z === o.z && a.charge === o.charge && a.isotope === o.isotope && !!a.hideCharge === !!o.hideCharge;
+    const sameLabel = a.label === o.label && a.z === o.z && a.charge === o.charge && a.isotope === o.isotope && (a.label === null || a.radical === o.radical) && !!a.hideCharge === !!o.hideCharge;
     // (a label given another font, size or bold here is written again in it)
     const sameLook = (a.font || '') === (o.font || '') && (a.s ?? 1) === (o.s ?? 1) && (a.face ?? -1) === (o.face ?? -1);
     const t = this.child(n, 't');
@@ -1310,16 +1311,23 @@ class CdxmlWriter {
         const b = this.doc.bonds.get(bid)!;
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
         if (!at || !outsideValence(b) || donations.has(b.id)) continue;
-        const { k } = labelJoinAt(label, ext, at, 0, otherIsMetal(this.doc, b, a.id));
-        if (k) joins.set(b.id, { k, dative: false });
+        const metal = otherIsMetal(this.doc, b, a.id);
+        const { k } = labelJoinAt(label, ext, at, 0, metal);
+        // (a dative one to a metal is that atom's lone pair, as one at the label's first atom is, headDonations)
+        const dative = b.display === 'dative' && metal;
+        if (k || dative) joins.set(b.id, { k: k ?? 0, dative });
       }
     }
-    const g = labelGraph(label, ext);
+    // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's: the
+    // label is read with only the rest on its first atom, as the molfile writer reads it, or its
+    // carbonyl C has no room left for its own =O)
+    const later = a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id) && !joins.get(b.id)?.dative);
+    const g = labelGraph(label, ext - later);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
     // as one atom, the line would be an ordinary bond, an NH3 with four bonds)
-    const heavy = g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size;
+    const heavy = g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size && ![...joins.values()].some((j) => j.dative);
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1418,6 +1426,7 @@ class CdxmlWriter {
         if (v !== null) e.setAttribute(name, v.trim().split(/\s+/).map((x) => fresh.get(x) ?? x).join(' '));
       }
     }
+    this.innerMarks(f, a, k);
     // (the fragment moves with its atom)
     if (k.x !== undefined && k.y !== undefined && (Math.abs(a.x - k.x) > 0.005 || Math.abs(a.y - k.y) > 0.005)) shift(f, a.x - k.x, a.y - k.y);
     n.removeAttribute('Element');
@@ -1425,6 +1434,30 @@ class CdxmlWriter {
     this.set(n, 'GenericNickname', k.nick ?? null);
     n.insertBefore(f, n.firstChild);
     return true;
+  }
+
+  /**
+   * A kept inner fragment given the drawn atom's isotope and radical where they were changed since
+   * the file was read (`k` has them as they were): on the atom of its element the structure is joined
+   * to, else the first of its element, where innerFragment puts them; not over one the file gave that
+   * atom apart from the label's own.
+   */
+  private innerMarks(f: Element, a: Atom, k: NonNullable<Atom['cdxInner']>): void {
+    const word = (r: Atom['radical']) => (r ? r[0].toUpperCase() + r.slice(1) : '');
+    const changes: [string, string, string][] = [
+      ['Isotope', k.isotope ? String(k.isotope) : '', a.isotope ? String(a.isotope) : ''],
+      ['Radical', word(k.radical), word(a.radical)],
+    ];
+    if (changes.every(([, was, now]) => was === now)) return;
+    const points = new Set(kids(f).filter((e) => e.nodeName === 'n' && e.getAttribute('NodeType') === 'ExternalConnectionPoint').map((e) => e.getAttribute('id')));
+    const own = kids(f).filter((e) => e.nodeName === 'n' && !points.has(e.getAttribute('id')) && (!e.getAttribute('NodeType') || e.getAttribute('NodeType') === 'Element') && labelMarksGoTo(a.z, Number(e.getAttribute('Element') ?? 6)));
+    const joined = new Set(kids(f).filter((e) => e.nodeName === 'b').flatMap((b) => [[b.getAttribute('B'), b.getAttribute('E')], [b.getAttribute('E'), b.getAttribute('B')]]).filter(([p]) => points.has(p)).map(([, q]) => q));
+    const at = own.find((e) => joined.has(e.getAttribute('id'))) ?? own[0];
+    if (!at) return;
+    for (const [name, was, now] of changes) {
+      const has = at.getAttribute(name) ?? '';
+      if (was !== now && (has === was || !has || has === 'None')) this.set(at, name, now || null);
+    }
   }
 
   /** The atoms an abbreviation stands for, joined to the outside through connection points. */

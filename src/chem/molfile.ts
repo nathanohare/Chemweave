@@ -486,17 +486,18 @@ function statedValence(ga: { z: number; hCount?: number; charge: number }, used:
 /**
  * The valence to write for an unlabelled atom of an element whose hydrogens the engine works out
  * otherwise than the app's rule (STATED_H with a rule of its own: tin): its bonds as written and the
- * rule's hydrogens. Undefined for any other atom, a radical, one beside a 1½ bond, or one
- * with a dative bond or a bond to an η-bonded ligand's centre.
+ * rule's hydrogens (a tin radical's too, the H3 of SnH3•). Undefined for any other atom, one beside
+ * a 1½ bond, or one with a dative bond or a bond to an η-bonded ligand's centre.
  */
-function unlabelledStatedValence(doc: Doc, id: number, a: { z: number; charge: number; radical?: string | null }, dative: Set<number>, kekule: ReadonlyMap<number, number>, extraCharge: number): number | undefined {
-  if (!STATED_H(a.z) || !hasImplicitH(a.z) || a.radical) return undefined;
+function unlabelledStatedValence(doc: Doc, id: number, a: { z: number; charge: number; radical?: 'singlet' | 'doublet' | 'triplet' }, dative: Set<number>, kekule: ReadonlyMap<number, number>, extraCharge: number): number | undefined {
+  if (!STATED_H(a.z) || !hasImplicitH(a.z)) return undefined;
   // (not one bonded to an η-bonded ring or chain's centre, stannocene's Sn, or with a dative bond:
   // the engine's own count stands there, as before)
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
   if (bonds.some((b) => b.display === 'dative' || dative.has(b.id) || doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.multi)) return undefined;
   const orders = bonds.filter((b) => !outsideValence(b)).map((b) => kekule.get(b.id) ?? b.order);
   if (orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
+  // (valenceSum has a radical's electrons in it)
   const h = implicitHydrogens(a.z, doc.valenceSum(id), a.charge);
   return statedValence({ z: a.z, hCount: h, charge: a.charge + extraCharge }, orders.reduce((t, o) => t + o, 0));
 }
