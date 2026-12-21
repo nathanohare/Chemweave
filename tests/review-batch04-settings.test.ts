@@ -52,8 +52,9 @@ describe('F377: a third finger touching and lifting during a pinch', () => {
     const view = { ox: 0, oy: 0, scale: 1 };
     installPenAndTouch({ overlay: el, view, requestScene: () => {}, abandonPress: () => {} });
     const ev = (type: string, id: number, x: number, y = 100) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
-    // (a pen seen first: every finger pans and pinches)
+    // (a pen seen first, and lifted: every finger pans and pinches)
     el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, pointerType: 'pen', bubbles: true }));
+    el.dispatchEvent(new PointerEvent('pointerup', { pointerId: 9, pointerType: 'pen', bubbles: true }));
     ev('pointerdown', 1, 100); ev('pointerdown', 2, 200);
     ev('pointermove', 1, 90); ev('pointermove', 2, 210);
     ev('pointerdown', 3, 400, 400); ev('pointerup', 3, 400, 400);

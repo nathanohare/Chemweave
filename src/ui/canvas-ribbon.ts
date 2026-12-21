@@ -81,10 +81,10 @@ export const buttonsOf = (g: RibbonGroup): RibbonButton[] => g.items.flatMap((it
 
 /** The Draw tab's tooltips, as every mode's ribbon has them. */
 export const INK_TIPS = {
-  pen: 'Pen: write or draw freehand with a stylus, mouse or finger',
+  pen: 'Pen: write or draw freehand with a stylus, a mouse, or a finger until a stylus is used',
   highlighter: 'Highlighter: mark over anything with see-through ink',
   eraser: 'Eraser: click or drag over ink to remove it, a stroke at a time',
-  always: 'Pen Always Draws Ink: a stylus draws ink whatever tool is selected. The mouse and fingers keep the tool',
+  always: 'Pen Always Draws Ink: a stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool',
 };
 
 /** What the Canvas ribbon holds. Home is the essentials; the other tabs take the rest. */

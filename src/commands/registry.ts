@@ -119,11 +119,11 @@ export const INSERT_MENU: MenuEntry[] = [
   { id: 'new-note', label: 'New Note', modes: 'sheet' },
   '-',
   { submenu: 'Ink', modes: 'drawing slides design', items: [
-    { id: 'ink-pen', label: 'Pen', modes: 'drawing slides design', title: 'Write or draw freehand with a stylus, mouse or finger' },
+    { id: 'ink-pen', label: 'Pen', modes: 'drawing slides design', title: 'Write or draw freehand with a stylus, a mouse, or a finger until a stylus is used' },
     { id: 'ink-highlighter', label: 'Highlighter', modes: 'drawing slides design', title: 'Mark over anything with see-through ink' },
     { id: 'ink-eraser', label: 'Ink Eraser', modes: 'drawing slides design', title: 'Click or drag over ink to remove it, a stroke at a time' },
     '-',
-    { id: 'pen-draws-ink', label: 'Pen Always Draws Ink', modes: 'drawing slides design', title: 'A stylus draws ink whatever tool is selected. The mouse and fingers keep the tool' },
+    { id: 'pen-draws-ink', label: 'Pen Always Draws Ink', modes: 'drawing slides design', title: 'A stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool' },
   ] },
   '-',
   { submenu: 'References', modes: 'drawing slides design document', items: [

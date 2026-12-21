@@ -173,7 +173,7 @@ function installLongPress(): void {
       timer: window.setTimeout(() => {
         hold = null;
         // (a pen resting before it writes is no long press)
-        if (target.hasAttribute('data-ink-press')) return;
+        if (target.getAttribute('data-ink-press') === String(id)) return;
         swallowId = id;
         // whatever the press started ends where it is (one that hadn't moved is forgotten)
         ownCancel = true;

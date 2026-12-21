@@ -4,7 +4,7 @@
 
 import type { Rect, Vec } from '../geom';
 import type { Shape } from '../model';
-import { inkId, isInkId } from './geo';
+import { INK_WIDEST, inkId, inkIdParts, isInkId, type GeoStep } from './geo';
 
 /** A line of ink: drawn with the pen or highlighter, in its color and width (points), through points on the page. */
 export interface Stroke { tool: 'pen' | 'highlighter'; color: string; width: number; pts: Vec[]; /** 0 to 1; left out, the tool's usual. */ transparency?: number }
@@ -18,7 +18,7 @@ export const PEN_COLORS = ['#e53935', '#1e5bd8', '#2e8b57', '#111111', '#ffffff'
 export const HIGHLIGHT_COLORS = ['#ffeb3b', '#7cf27c', '#5ee0ff', '#ff8ad8'];
 /** The thicknesses offered, in points: Office's pens and highlighters. */
 export const INK_WIDTHS: Record<InkPen, number[]> = { pen: [0.75, 1, 1.5, 2.25, 3.5, 5], highlighter: [4, 6, 8, 12, 16, 24] };
-export const INK_WIDTH_MIN = 0.25, INK_WIDTH_MAX = 100;
+export const INK_WIDTH_MIN = 0.25, INK_WIDTH_MAX = INK_WIDEST;
 /** The transparency highlighter ink has unless set. */
 export const HIGHLIGHT_CLEAR = 0.5;
 
@@ -46,6 +46,16 @@ export function parseInkLooks(raw: unknown): InkLooks {
 /** Whether a shape is a line of ink. */
 export const isInk = (s: Pick<Shape, 'kind' | 'geo'> | undefined): boolean => !!s && s.kind === 'geo' && isInkId(s.geo);
 
+/** Whether a line of ink was drawn with the Highlighter (by its name, or renamed, by being see-through). */
+export const isHighlighterInk = (s: Shape): boolean => isInk(s) && (s.name === 'Highlighter ink' || (s.name !== 'Ink' && !!s.transparency));
+
+/**
+ * Where new ink goes in the drawing order (Shape.stack, editor/stacking.ts). Pen ink goes over
+ * everything. A highlighter goes over the pictures and shapes there and under the structures and
+ * text, which stay sharp, and which show in programs that can't draw see-through colors.
+ */
+const INK_STACK: Record<InkPen, number> = { pen: 2e9, highlighter: 5e8 };
+
 /** The box a line of ink takes, with room for its width. */
 function inkBox(pts: Vec[], width: number): Rect {
   const r = width / 2 + 0.5;
@@ -62,21 +72,36 @@ export function inkShape(s: Stroke): Omit<Shape, 'id'> | null {
   return {
     kind: 'geo', geo: inkId(s.width, s.pts, box), ...box, filled: true, fillColor: s.color, color: s.color, lineWidth: 0,
     ...(clear ? { transparency: clear } : {}), name: s.tool === 'highlighter' ? 'Highlighter ink' : 'Ink',
+    stack: INK_STACK[s.tool], z: INK_STACK[s.tool],
   };
 }
 
 /** The width and points of a line of ink kept as a shape, where it lies on the page (before any turn); null for any other shape. */
 export function inkLine(s: Pick<Shape, 'kind' | 'geo' | 'x1' | 'y1' | 'x2' | 'y2' | 'flipH' | 'flipV'>): { width: number; pts: Vec[] } | null {
   if (!isInk(s)) return null;
-  const [, w = '', list = ''] = s.geo!.split(':');
-  const n = list.split(',').map(Number);
+  const key = `${s.x1},${s.y1},${s.x2},${s.y2},${s.flipH ? 1 : 0}${s.flipV ? 1 : 0}`;
+  const had = lines.get(s);
+  if (had && had.geo === s.geo && had.key === key) return had.line;
+  const { width, rel } = inkIdParts(s.geo!);
   const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2), dx = Math.abs(s.x2 - s.x1), dy = Math.abs(s.y2 - s.y1);
-  const pts: Vec[] = [];
-  for (let i = 0; i + 1 < n.length; i += 2) if (Number.isFinite(n[i]) && Number.isFinite(n[i + 1])) {
-    const fx = n[i] / 10000, fy = n[i + 1] / 10000;
-    pts.push({ x: x + (s.flipH ? 1 - fx : fx) * dx, y: y + (s.flipV ? 1 - fy : fy) * dy });
-  }
-  return { width: Math.max(0.1, Number(w) || 2), pts };
+  const line = { width, pts: rel.map((p) => ({ x: x + (s.flipH ? 1 - p.x : p.x) * dx, y: y + (s.flipV ? 1 - p.y : p.y) * dy })) };
+  lines.set(s, { geo: s.geo!, key, line });
+  return line;
+}
+/** The lines worked out (a page of handwriting is thousands, looked at again for every tile drawn and every move of the eraser). */
+const lines = new WeakMap<object, { geo: string; key: string; line: { width: number; pts: Vec[] } }>();
+
+/**
+ * Whether a line of ink is drawn as just that, a round-ended line in one color, rather than as its
+ * outline filled (one given a pattern, a gradient or an effect in another program or an older version).
+ */
+export const plainInk = (s: Shape): boolean => isInk(s) && !!s.filled && !INK_NOT.some((k) => s[k]);
+
+/** A line of ink's path (a dot as the shortest of lines, which its round ends make a dot). */
+export function inkSteps(pts: Vec[]): GeoStep[] {
+  if (!pts.length) return [];
+  const still = pts.every((p) => Math.hypot(p.x - pts[0].x, p.y - pts[0].y) < 0.01);
+  return still ? [['M', pts[0].x, pts[0].y], ['L', pts[0].x + 0.01, pts[0].y]] : pts.map((p, i): GeoStep => [i ? 'L' : 'M', p.x, p.y]);
 }
 
 /** What gives a line of ink another width: the same points, in a box with room for it. */
@@ -89,6 +114,10 @@ export function inkWidthPatch(s: Shape, width: number): Partial<Shape> {
   return { geo: inkId(w, was.pts, box), ...box };
 }
 
+/** What a line of ink never takes: the looks of a shape's fill and outline, and its effects. */
+const INK_NOT = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'picFill', 'dashed', 'dotted', 'bold',
+  'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'shadowBetween', 'glow', 'softEdge', 'bevel', 'reflection'] as const satisfies readonly (keyof Shape)[];
+
 /**
  * A change to a shape, as ink takes it: ink has one color and no outline, so its line color and its
  * fill color are the same one (Color, Fill and Outline all recolor it), its line width is the ink's,
@@ -100,6 +129,7 @@ export function inkPatch(s: Shape, patch: Partial<Shape>): Partial<Shape> {
   const color = 'fillColor' in patch && patch.fillColor !== s.fillColor ? patch.fillColor : 'color' in patch ? patch.color ?? '#000000' : undefined;
   if (color) { out.color = color; out.fillColor = color; } else { delete out.color; delete out.fillColor; }
   if (patch.filled === false) delete out.filled;
+  for (const k of INK_NOT) if (out[k]) delete out[k];
   if ('lineWidth' in patch) {
     delete out.lineWidth;
     if (patch.lineWidth) Object.assign(out, inkWidthPatch({ ...s, ...out }, patch.lineWidth));

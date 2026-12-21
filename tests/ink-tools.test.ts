@@ -8,9 +8,13 @@ import { Renderer } from '../src/render/renderer';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { parseSettings, DEFAULT_SETTINGS } from '../src/settings';
-import { defaultInkLooks, inkLine, inkShape, isInk, parseInkLooks, thinLine, type Stroke } from '../src/design/ink';
+import { defaultInkLooks, inkLine, inkShape, isInk, lineNear, parseInkLooks, thinLine, type Stroke } from '../src/design/ink';
 import { inkOptions } from '../src/ui/draw-tab';
-import { shapeHit } from '../src/objects';
+import { shapeHit, shapePorts } from '../src/objects';
+import { flatten, inkOutline } from '../src/design/geo';
+import { stackItems } from '../src/editor/stacking';
+import { checkDrawing } from '../src/accessibility';
+import { paintObjects, pickObjectLook } from '../src/format-painter';
 
 const noop = () => undefined;
 const ctx: unknown = new Proxy({}, {
@@ -80,6 +84,7 @@ describe('the ink tools in the drawing', () => {
     const h = ink()[0];
     expect([h.fillColor, h.transparency, inkLine(h)!.width]).toEqual(['#ff8ad8', 0.5, 16]);
     expect(ed.inkLooks.pen).toEqual(defaultInkLooks().pen);
+    ed.setTool('select');
     ed.sel.shapes.add(h.id);
     expect(ed.inkNow().pen).toBe('highlighter');
     ed.setInkLook('highlighter', { width: 4 });
@@ -115,6 +120,7 @@ describe('the ink tools in the drawing', () => {
     // (the corner was at the bottom left and is now at the bottom right)
     const corner = () => inkLine(ink()[0])!.pts[1];
     expect(corner().x).toBeCloseTo(160, 0);
+    ed.setTool('select');
     ed.sel.shapes.add(ink()[0].id);
     ed.setInkLook('pen', { width: 6 });
     expect([inkLine(ink()[0])!.width, Math.round(corner().x)]).toEqual([6, 160]);
@@ -207,13 +213,160 @@ describe('ink as a shape', () => {
     const { doc, s } = make();
     const h = doc.edit('Ink', () => doc.addShape(inkShape({ ...stroke, tool: 'highlighter', color: '#ffeb3b', width: 12 })!));
     const back = readCdxml(writeCdxml(doc)).doc;
-    const got = [...back.shapes.values()].filter(isInk);
+    // (saved back to front, the highlighter first)
+    const got = [...back.shapes.values()].filter(isInk).sort((p, q) => (q.name === 'Ink' ? 1 : 0) - (p.name === 'Ink' ? 1 : 0));
     expect(got).toHaveLength(2);
     for (const [was, is] of [[s, got[0]], [h, got[1]]] as const) {
       expect([is.geo, is.fillColor, is.transparency, is.name]).toEqual([was.geo, was.fillColor, was.transparency, was.name]);
       expect(is.x1).toBeCloseTo(was.x1, 1);
       expect(is.y2).toBeCloseTo(was.y2, 1);
     }
+  });
+});
+
+/** Whether a point is inside an outline filled by winding (as a canvas fills). */
+function wound(steps: ReturnType<typeof inkOutline>, p: { x: number; y: number }): boolean {
+  let n = 0;
+  for (const ring of flatten(steps)) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      if ((a.y <= p.y) !== (b.y <= p.y) && (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x > p.x) n += b.y > a.y ? 1 : -1;
+    }
+  }
+  return n !== 0;
+}
+
+describe('ink drawn and picked as wide as the pen (review)', () => {
+  const lines: Record<string, [number, number][]> = {
+    'a W': [[0, 0], [30, 80], [60, 0], [90, 80], [120, 0]], 'an L': [[0, 0], [0, 80], [90, 80]], 'back and forth': [[0, 0], [100, 2], [0, 4], [100, 6]],
+    'short steps round a tight turn': [[0, 0], [40, 0], [44, 1], [47, 4], [48, 8], [47, 12], [44, 15], [40, 16], [0, 16]], 'a dot': [[5, 5]],
+  };
+  for (const [name, at] of Object.entries(lines)) {
+    it(`fills ${name} right out to its edges, and no further`, () => {
+      const pts = at.map(([x, y]) => ({ x, y })), out = inkOutline(pts, 24);
+      for (let x = -20; x <= 140; x += 3.1) {
+        for (let y = -20; y <= 100; y += 3.1) {
+          const near = lineNear(pts, 24, { x, y }, -0.6), far = !lineNear(pts, 24, { x, y }, 1.5);
+          if (near) expect(wound(out, { x, y }), `${x},${y} is on the line`).toBe(true);
+          if (far) expect(wound(out, { x, y }), `${x},${y} is off the line`).toBe(false);
+        }
+      }
+    });
+  }
+  it('is picked at its ends and its corners', () => {
+    const doc = new Doc();
+    const s = doc.edit('Ink', () => doc.addShape(inkShape({ tool: 'highlighter', color: '#ffeb3b', width: 12, pts: [{ x: 100, y: 100 }, { x: 200, y: 100 }, { x: 200, y: 180 }] })!));
+    for (const p of [{ x: 103, y: 100 }, { x: 102, y: 103 }, { x: 200, y: 100 }, { x: 197, y: 104 }]) expect(shapeHit(s, p, 2)).toBe(true);
+    expect(shapeHit(s, { x: 150, y: 140 }, 2)).toBe(false);
+  });
+  it('keeps a damaged file\'s ink to a sane width and inside its box', () => {
+    const box = { kind: 'geo' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
+    for (const w of ['1e308', 'Infinity', '5000']) expect(inkLine({ ...box, geo: `ink:${w}:0,0,10000,10000` })!.width).toBeLessThanOrEqual(100);
+    expect(inkLine({ ...box, geo: 'ink:2:5000,5000,-99999999,1e99' })!.pts).toEqual([{ x: 5, y: 5 }, { x: 0, y: 10 }]);
+  });
+});
+
+describe('ink among the other things on the page (review)', () => {
+  const ink = (tool: 'pen' | 'highlighter') => inkShape({ tool, color: '#ff0000', width: 4, pts: [{ x: 10, y: 10 }, { x: 60, y: 60 }] })!;
+  it('puts pen ink in front of everything, and highlighter ink between the pictures and the structures', () => {
+    const doc = new Doc();
+    doc.edit('Set', () => {
+      doc.addShape(ink('highlighter')); doc.addShape(ink('pen'));
+      doc.addAtom(20, 20);
+      doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 80, y2: 80, src: 'data:,' });
+      doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 80, y2: 80 });
+    });
+    const order = stackItems(doc).map((it) => (it.kind === 'shape' ? doc.shapes.get(it.ids[0])!.name ?? doc.shapes.get(it.ids[0])!.kind : it.kind));
+    expect(order).toEqual(['picture', 'rect', 'Highlighter ink', 'structure', 'Ink']);
+  });
+  it('is no background for text, and no place for an arrow to stick', () => {
+    const doc = new Doc();
+    doc.edit('Set', () => {
+      doc.addCaption({ x: 30, y: 30, runs: [{ text: 'Text' }] });
+      doc.addShape(inkShape({ tool: 'pen', color: '#111111', width: 2, pts: [{ x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 60 }, { x: 0, y: 60 }, { x: 0, y: 0 }] })!);
+    });
+    expect(checkDrawing(doc, { captionBox: () => ({ x1: 30, y1: 20, x2: 50, y2: 32 }) }).filter((i) => i.rule === 'contrast')).toEqual([]);
+    expect(shapePorts([...doc.shapes.values()][0])).toBeNull();
+  });
+  it('takes no fills, outlines or effects, and the Format Painter gives it and takes from it only a color', () => {
+    const doc = new Doc();
+    const { a, b } = doc.edit('Set', () => ({ a: doc.addShape(ink('highlighter')), b: doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 9, y2: 9, color: '#0000ff', lineWidth: 1 }) }));
+    const only = (id: number) => ({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [id] });
+    const get = (id: number) => doc.shapes.get(id)!;
+    doc.edit('Look', () => { doc.updateShape(a.id, { fill: 'gradient', fill2: '#00ff00', shadow: true, bold: true }); });
+    expect([get(a.id).fill, get(a.id).fill2, get(a.id).shadow, get(a.id).bold]).toEqual([undefined, undefined, undefined, undefined]);
+    const from = pickObjectLook(doc, only(b.id))!;
+    doc.edit('Paint', () => { paintObjects(doc, only(a.id), from); });
+    expect([inkLine(get(a.id))!.width, get(a.id).transparency, get(a.id).fillColor]).toEqual([4, 0.5, '#0000ff']);
+    doc.edit('Red', () => { doc.updateShape(a.id, { color: '#ff0000' }); });
+    const back = pickObjectLook(doc, only(a.id))!;
+    doc.edit('Paint', () => { paintObjects(doc, only(b.id), back); });
+    expect([get(b.id).lineWidth, get(b.id).color, !!get(b.id).filled]).toEqual([1, '#ff0000', false]);
+  });
+  it('is chosen by a lasso drawn close round a slanted line', () => {
+    const { doc, ed, stroke } = setup();
+    doc.edit('Set', () => { doc.addShape(ink('pen')); });
+    ed.setTool('lasso');
+    stroke([[0, 8], [8, 0], [30, 20], [70, 60], [60, 70], [20, 30], [0, 8]]);
+    expect(ed.sel.shapes.size).toBe(1);
+  });
+  it('leaves the lines of a crystal structure or an energy diagram to the Eraser tool', () => {
+    const { doc, ed, stroke } = setup();
+    doc.edit('Set', () => {
+      const part = doc.addShape({ ...ink('pen'), name: 'Bond' });
+      doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 90, y2: 90, energy: {} as never, frame: { atoms: [], captions: [], arrows: [], shapes: [part.id], padX: 0, padY: 0, fit: false } });
+    });
+    ed.setTool('ink-eraser');
+    stroke([[30, 40], [40, 30]]);
+    expect(doc.shapes.size).toBe(2);
+  });
+});
+
+describe('the pen, the hand and the selection (review)', () => {
+  it('sets the pen, not ink selected before it was picked or brought back by Redo', () => {
+    const { doc, ed, stroke, ink } = setup();
+    ed.setTool('ink-pen');
+    stroke(zigzag);
+    ed.setTool('select');
+    ed.sel.shapes.add(ink()[0].id);
+    ed.setTool('ink-highlighter');
+    expect(ed.sel.shapes.size).toBe(0);
+    expect(ed.inkNow().pen).toBe('highlighter');
+    ed.sel.shapes.add(ink()[0].id);
+    ed.setInkLook('highlighter', { color: '#5ee0ff' });
+    expect([ink()[0].fillColor, ed.inkLooks.highlighter.color]).toEqual([defaultInkLooks().pen.color, '#5ee0ff']);
+    expect(doc.shapes.size).toBe(1);
+  });
+  it('is not bent or ended by a palm or a mouse that moves while the pen draws', () => {
+    const { ed, overlay, fire, ink } = setup();
+    const touch = (type: string, x: number, y: number, id = 7) => {
+      const e = new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true });
+      Object.assign(e, { pointerId: id, pointerType: 'touch' });
+      overlay.dispatchEvent(e);
+    };
+    ed.setTool('ink-pen');
+    fire('pointerdown', 100, 100, { pen: true });
+    touch('pointerdown', 200, 300); touch('pointerdown', 260, 300, 8);
+    fire('pointermove', 130, 100, { pen: true });
+    touch('pointermove', 200, 340); touch('pointermove', 300, 380, 8);
+    expect(ed.r.view).toMatchObject({ ox: 0, oy: 0, scale: 1 });
+    fire('pointermove', 300, 300, { id: 2 }); fire('pointerup', 300, 300, { id: 2, buttons: 0 });
+    fire('pointermove', 160, 100, { pen: true });
+    fire('pointerup', 160, 100, { pen: true, buttons: 0 });
+    expect(ink()).toHaveLength(1);
+    expect(Math.max(...inkLine(ink()[0])!.pts.map((p) => Math.abs(p.y - 100)))).toBeLessThan(0.1);
+    // (the palm still down once the pen lifts moves nothing; a finger put down after it pans)
+    touch('pointermove', 200, 360); touch('pointerup', 200, 360); touch('pointerup', 300, 380, 8);
+    expect(ed.r.view).toMatchObject({ ox: 0, oy: 0, scale: 1 });
+    touch('pointerdown', 50, 50, 9); touch('pointermove', 50, 80, 9);
+    expect(ed.r.view).toMatchObject({ ox: 0, oy: 30 });
+  });
+  it('still loops round things with Lasso Select when the pen always draws ink', () => {
+    const { ed, stroke, ink } = setup();
+    ed.options.penInk = true;
+    ed.setTool('lasso');
+    stroke(zigzag, { pen: true });
+    expect(ink()).toHaveLength(0);
   });
 });
 

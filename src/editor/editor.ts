@@ -6,7 +6,7 @@ import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type Guide
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -104,7 +104,7 @@ import {
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
 } from '../objects';
-import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
+import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHighlighterInk, isInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
 import { isEmptyText } from '../deck/deck';
@@ -387,6 +387,8 @@ export interface EditorStatus {
 }
 
 interface Drag {
+  /** The pointer that draws or erases ink: no other one's moves or release count. */
+  pointerId?: number;
   /** Something was selected when the button went down (a marquee rewrites the selection as it goes). */
   hadSel?: boolean;
   start: Vec; // doc coords
@@ -925,7 +927,14 @@ export class Editor {
     if (this.linking) this.stopLinking(false);
     this.tool = t;
     this.toolName = name;
-    if (t.kind === 'ink') { if (t.ink !== 'eraser') this.inkPen = t.ink; this.hover = null; this.helperHover = null; this.overBorder = false; }
+    if (t.kind === 'ink') {
+      if (t.ink !== 'eraser') {
+        this.inkPen = t.ink;
+        // (the ink options are now the pen's, not those of ink still selected)
+        if (this.hasSelection()) { this.sel = emptySel(); this.onChange(); }
+      }
+      this.hover = null; this.helperHover = null; this.overBorder = false;
+    }
     // (a curved arrow half drawn through points is dropped)
     if (this.route) { this.route = null; this.requestOverlay(); }
     // (and so is a freeform half drawn: it ends where it got to)
@@ -943,17 +952,19 @@ export class Editor {
     if (e.pointerType === 'pen' && (e.button === 5 || (e.button === 0 && (e.buttons & 32) !== 0))) return 'eraser';
     if (e.button !== 0 || this.painter) return null;
     if (this.tool.kind === 'ink') return this.tool.ink;
-    return this.options.penInk && e.pointerType === 'pen' && this.tool.kind !== 'eraser' ? this.inkPen : null;
+    // (the setting leaves the pen what it was picked for: erasing, a loop round things, or a click a command is waiting for)
+    if (this.focalPicking || this.linking || this.tool.kind === 'eraser' || this.toolName === 'lasso') return null;
+    return this.options.penInk && e.pointerType === 'pen' ? this.inkPen : null;
   }
 
-  /** The last press drew or erased ink. */
-  private pressedInk = false;
+  /** When the last press that drew or erased ink was (so a double-click made of two such presses does nothing else). */
+  private pressedInk = -Infinity;
 
   private inkDown(e: PointerEvent): boolean {
     const ink = this.inkFor(e);
-    this.pressedInk = !!ink;
+    this.pressedInk = ink ? e.timeStamp : -Infinity;
     // (read by the long press: a pen held still before it writes doesn't open the menu)
-    this.r.overlay.toggleAttribute('data-ink-press', !!ink);
+    if (ink) this.r.overlay.setAttribute('data-ink-press', String(e.pointerId)); else this.r.overlay.removeAttribute('data-ink-press');
     if (!ink) return false;
     e.preventDefault();
     this.closeCaption();
@@ -964,7 +975,7 @@ export class Editor {
     if (this.hasSelection()) { this.sel = emptySel(); this.onChange(); }
     this.drag = {
       start: p, startScreen: { x: 0, y: 0 }, hit: null, button: 0, moved: false, shift: false, alt: false, ctrl: false, last: p, path: [p],
-      mode: ink === 'eraser' ? 'ink-erase' : 'ink', ...(ink === 'eraser' ? {} : { inkPen: ink }), ...(e.pointerType === 'pen' ? { pen: true } : {}),
+      mode: ink === 'eraser' ? 'ink-erase' : 'ink', ...(ink === 'eraser' ? {} : { inkPen: ink }), pointerId: e.pointerId, ...(e.pointerType === 'pen' ? { pen: true } : {}),
     };
     if (ink === 'eraser') { this.doc.begin('Erase Ink'); this.inkErase(p); }
     this.requestOverlay(e.timeStamp);
@@ -1002,8 +1013,9 @@ export class Editor {
   private inkErase(p: Vec): void {
     const near = this.tol(5);
     let some = false;
+    const parts = this.drawnParts();
     for (const s of [...this.doc.shapes.values()]) {
-      if (!isInk(s) || s.hidden || s.locked) continue;
+      if (!isInk(s) || s.hidden || s.locked || parts.has(s.id)) continue;
       const q = shapeTurn(s) ? turnAbout(p, shapeMid(s), -shapeTurn(s)) : p;
       if (q.x < Math.min(s.x1, s.x2) - near || q.x > Math.max(s.x1, s.x2) + near || q.y < Math.min(s.y1, s.y2) - near || q.y > Math.max(s.y1, s.y2) + near) continue;
       const line = inkLine(s)!;
@@ -1012,6 +1024,13 @@ export class Editor {
       some = true;
     }
     if (some) this.requestScene();
+  }
+
+  /** The shapes that make up a crystal structure, an energy diagram and so on (their lines are ink too, and no pen's). */
+  private drawnParts(): Set<number> {
+    const out = new Set<number>();
+    for (const s of this.doc.shapes.values()) if (s.frame && isDataFrame(s)) for (const id of s.frame.shapes) { const n = this.doc.shapes.get(id)?.name; if (n !== 'Ink' && n !== 'Highlighter ink') out.add(id); }
+    return out;
   }
 
   private showInkCursor(): void {
@@ -1025,11 +1044,14 @@ export class Editor {
     return [...this.sel.shapes].map((id) => this.doc.shapes.get(id)).filter((s): s is Shape => isInk(s));
   }
 
+  /** The Pen or the Highlighter is the tool (ink still selected then, by Undo or Redo, is not what the options change). */
+  private penPicked(): boolean { return this.tool.kind === 'ink' && this.tool.ink !== 'eraser'; }
+
   /** What the Draw tab's options are for: the selected ink, else the pen picked (or picked last). */
   inkNow(): { pen: InkPen; look: InkLook } {
-    const s = this.selectedInk()[0];
+    const s = this.penPicked() ? undefined : this.selectedInk()[0];
     if (s) {
-      const pen: InkPen = s.name === 'Highlighter ink' ? 'highlighter' : 'pen';
+      const pen: InkPen = isHighlighterInk(s) ? 'highlighter' : 'pen';
       return { pen, look: { color: (s.fillColor ?? s.color ?? '#000000').toLowerCase(), width: inkLine(s)!.width, transparency: s.transparency ?? 0 } };
     }
     return { pen: this.inkPen, look: this.inkLooks[this.inkPen] };
@@ -1037,7 +1059,7 @@ export class Editor {
 
   /** The Draw tab's options changed: for the ink selected (one step), or with none, how that pen draws from now on. */
   setInkLook(pen: InkPen, patch: Partial<InkLook>): void {
-    const ink = this.selectedInk();
+    const ink = this.penPicked() ? [] : this.selectedInk();
     if (!ink.length) this.inkLooks = { ...this.inkLooks, [pen]: { ...this.inkLooks[pen], ...patch } };
     else {
       this.doc.edit(patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', () => {
@@ -1759,6 +1781,8 @@ export class Editor {
   }
 
   private onMove(e: PointerEvent): void {
+    // (a mouse or another touch moving while a pen draws ink is no part of the line)
+    if (this.drag?.pointerId !== undefined && e.pointerId !== this.drag.pointerId) return;
     const p = this.wallPoint(this.docPoint(e));
     this.pointer = p;
     this.setMods(e, false);
@@ -2160,6 +2184,7 @@ export class Editor {
 
   private onUp(e: PointerEvent): void {
     if (this.relockAfter) queueMicrotask(() => this.relock());
+    if (this.drag?.pointerId !== undefined && e.pointerId !== this.drag.pointerId) return;
     const d = this.drag;
     this.drag = null;
     if (!d) return;
@@ -2311,7 +2336,7 @@ export class Editor {
 
   private onDoubleClick(e: MouseEvent): void {
     // (two quick dots of ink are two dots, not a double-click on what lies under them)
-    if (this.pressedInk) return;
+    if (e.timeStamp - this.pressedInk < 1000) return;
     const p = this.docPoint(e);
     // (in the text being typed, a double-click selects a word: the text sees the clicks itself)
     if (this.captionEd?.hit(p)) return;
@@ -6072,7 +6097,9 @@ export class Editor {
     const held = figureHeld(doc).locked;
     for (const c of doc.captions.values()) { if (c.hidden || oleHidden(c) || held.captions.has(c.id)) continue; if (within(this.r.captionBox(c))) this.sel.captions.add(c.id); }
     for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
-    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s))) this.sel.shapes.add(s.id);
+    // (a line of ink by its points: a loop drawn close round a slanted one leaves its box's corners out)
+    const inkWithin = (s: Shape) => { const t = shapeTurn(s), m = shapeMid(s); return inkLine(s)!.pts.every((q) => { const o = t ? turnAbout(q, m, t) : q; return inside(o.x, o.y); }); };
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)))) this.sel.shapes.add(s.id);
   }
 
   /**
@@ -8262,6 +8289,9 @@ export class Editor {
         // (a rounded box's corners and a frame's gap round its contents grow with it too; coordinators #932, from #905)
         doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.poly ? { poly: sh.poly.map(at) } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}),
           ...(sh.radius !== undefined || sh.rounded ? { radius: (sh.radius ?? 6 * doc.style.lineWidth) * f } : {}), ...(sh.frame ? { frame: { ...sh.frame, padX: sh.frame.padX * f, padY: sh.frame.padY * f } } : {}) });
+        // (and a line of ink's thickness, which is in its outline)
+        const line = inkLine(sh);
+        if (line) doc.updateShape(id, inkWidthPatch(doc.shapes.get(id)!, line.width * f));
       }
     });
     this.changed();

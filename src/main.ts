@@ -300,6 +300,7 @@ import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
 import { pageSizeFields } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
+import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
 import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
@@ -7003,7 +7004,7 @@ function showContextTabs(): void {
   const picture = picked.some((x) => x.kind === 'picture');
   const mode = ws.active.mode;
   // a shape picked: the status bar says how to type in it (back to the tool's hint after)
-  const geo = picked.some((x) => x.kind === 'geo') && !editor.typingCaption;
+  const geo = picked.some((x) => x.kind === 'geo' && !isInk(x)) && !editor.typingCaption;
   if (geo !== geoHintOn) {
     geoHintOn = geo;
     if (geo) setHint('Double-click the shape to type in it.');
@@ -14222,7 +14223,7 @@ let rightClickAt = { left: 0, bottom: 0 };
 
 /** The design shapes picked (the ones Shape Styles and Shape Effects change). */
 function pickedGeo(): Shape[] {
-  return [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'geo' && !x.diagram);
+  return [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'geo' && !x.diagram && !isInk(x));
 }
 
 /** The ribbon or menu button pressed last (a drop-down it opens goes under it, a copy in a group of your own too). */
@@ -17233,7 +17234,7 @@ async function toolboxPreferences(): Promise<void> {
       { value: 'auto', label: 'Automatic' },
       { value: 'on', label: 'On (larger touch targets)' },
       { value: 'off', label: 'Off' }] },
-    { name: 'penInk', label: 'Stylus pen always draws ink', type: 'checkbox', value: String(editor.options.penInk) },
+    { name: 'penInk', label: 'Pen Always Draws Ink', type: 'checkbox', value: String(editor.options.penInk) },
   ], { ok: 'Save', preview: { title: 'Preview', draw: (v) => toolboxPreview(v.look === 'simple' ? 'simple' : 'classic', (['grid', 'raised', 'both'].includes(v.cells) ? v.cells : 'off') as ToolCells, {
     ribbon: [...document.querySelectorAll('.canvas-ribbon > .rb-panel svg.ci-ic')].slice(0, 12),
     tools: [...document.querySelectorAll('.toolbox .tool > svg')].slice(0, 8),
@@ -19919,7 +19920,7 @@ function drawingMenu(): MenuItem[] {
     ...(shapes.some((x) => x.chart) ? [{ cmd: 'edit-chart', label: 'Edit Chart…' }] : []),
     ...(shapes.length === 1 && shapes[0].kind === 'picture' ? [{ cmd: 'alt-text', label: 'Alt Text…' }] : []),
     // (Design keeps fill and effects on its ribbon: Home and Shape Format)
-    ...(shapes.some((x) => x.kind === 'geo' && !x.diagram) && ws.active.mode !== 'design' ? [
+    ...(shapes.some((x) => x.kind === 'geo' && !x.diagram && !isInk(x)) && ws.active.mode !== 'design' ? [
       { cmd: 'shape-styles-here', label: 'Shape Style…' },
       { label: 'Shape Effects', items: effectsMenu() },
       { label: 'Shape Fill', items: [{ cmd: 'shape-picture-fill', label: 'Picture…' }, { cmd: 'shape-no-picture-fill', label: 'No Picture' }] },

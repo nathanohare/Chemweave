@@ -131,7 +131,7 @@ export function toolHelp(name: string, t: Tool | undefined): ToolHelp {
     case 'ink':
       return t.ink === 'eraser'
         ? { what: 'Click or drag over ink to remove it, a stroke at a time. Nothing else is erased.', steps: ['Click or drag over ink'], keys: [['Esc', 'Stop']] }
-        : { what: t.ink === 'pen' ? 'Write or draw freehand with a stylus, mouse or finger. Ink stays ink: it is not read as chemistry.' : 'Mark over anything with see-through ink.', steps: ['Drag to draw'], keys: [['Esc', 'Stop']] };
+        : { what: t.ink === 'pen' ? 'Write or draw freehand with a stylus, a mouse, or a finger until a stylus is used. Ink stays ink: it is not read as chemistry.' : 'Mark over anything with see-through ink.', steps: ['Drag to draw'], keys: [['Esc', 'Stop']] };
     case 'pen':
       return {
         what: 'Draw a freeform shape point by point. Click for a corner; drag out from a point to curve through it.',

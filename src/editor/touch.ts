@@ -67,6 +67,12 @@ export function installPenAndTouch(h: TouchHost): void {
 
   // touches taken back from the editor: their lost pointer capture is theirs, not the pen's
   const takenBack = new Set<number>();
+  // the pen on the screen now, and the touches that came or were there while it was: the hand
+  // that holds it, which neither draws nor moves the page, even after the pen lifts
+  let penDown: number | null = null;
+  const palms = new Set<number>();
+  el.ownerDocument.addEventListener('pointerup', (e) => { if (e.pointerId === penDown) penDown = null; }, true);
+  el.ownerDocument.addEventListener('pointercancel', (e) => { if (e.pointerId === penDown && e.isTrusted) penDown = null; }, true);
   el.addEventListener('lostpointercapture', (e) => {
     if (takenBack.delete(e.pointerId)) take(e);
   }, true);
@@ -77,6 +83,7 @@ export function installPenAndTouch(h: TouchHost): void {
     takenBack.delete(e.pointerId);
     if (e.pointerType === 'pen') {
       penSeen = true;
+      penDown = e.pointerId;
       // a palm already given to the editor as the first touch (before any pen) is taken back as
       // the pen lands: its press is dropped, and its moves and release no longer reach the editor
       // to drive the pen's stroke (coordinators #797, from #905)
@@ -89,6 +96,9 @@ export function installPenAndTouch(h: TouchHost): void {
         // not end the pen's stroke; #797 review)
         takenBack.add(g.id);
       }
+      for (const id of fingers.keys()) palms.add(id);
+      fingers.clear();
+      gesture = pan = null;
       return;
     }
     if (e.pointerType !== 'touch') return;
@@ -111,13 +121,17 @@ export function installPenAndTouch(h: TouchHost): void {
       // (its lost capture, when it lifts, is not the end of a later pen stroke either; #797 review)
       takenBack.add(g.id);
     }
+    if (penDown !== null) { palms.add(e.pointerId); return; }
     fingers.set(e.pointerId, p);
     if (fingers.size >= 2) startGesture();
     else pan = { v0: { ...h.view }, p0: p, id: e.pointerId };
   }, true);
 
   el.addEventListener('pointermove', (e) => {
+    // (a pen moving with nothing pressed has lifted, wherever it did)
+    if (e.pointerId === penDown && !e.buttons) penDown = null;
     if (e.pointerType !== 'touch') return;
+    if (palms.has(e.pointerId)) { take(e); return; }
     if (e.pointerId === given?.id) { given.at = local(e); return; }
     if (!fingers.has(e.pointerId)) return;
     take(e);
@@ -137,6 +151,7 @@ export function installPenAndTouch(h: TouchHost): void {
 
   const up = (e: PointerEvent) => {
     if (e.pointerType !== 'touch') return;
+    if (palms.delete(e.pointerId)) { take(e); return; }
     if (e.pointerId === given?.id) { given = null; return; }
     if (!fingers.has(e.pointerId)) return;
     take(e);
@@ -153,5 +168,5 @@ export function installPenAndTouch(h: TouchHost): void {
   };
   el.addEventListener('pointerup', up, true);
   // a long press (ui/touch-ui.ts) ends the finger's pan; its cancel of the editor's press passes by
-  el.addEventListener('pointercancel', (e) => { if (e.isTrusted || fingers.has(e.pointerId)) up(e); else if (e.pointerId === given?.id) given = null; }, true);
+  el.addEventListener('pointercancel', (e) => { if (e.isTrusted || fingers.has(e.pointerId) || palms.has(e.pointerId)) up(e); else if (e.pointerId === given?.id) given = null; }, true);
 }

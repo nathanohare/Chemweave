@@ -5,6 +5,7 @@
 import type { Arrow, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
 import { Vec, Rect, add, sub, mul, perp, dist, dot, len, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
+import { inkLine, lineNear } from './design/ink';
 import { flatten, isInkId, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
 import { cropFraction } from './render/crop';
 
@@ -244,9 +245,9 @@ export function polylineAt(pts: Vec[], t: number): { at: Vec; dir: Vec } {
 /** Which way out of a shape each connection point faces (top, right, bottom, left). */
 export const PORT_OUT: Vec[] = [{ x: 0, y: -1 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }];
 
-/** A shape's connection points (the middles of its sides), or null for lines and brackets. */
+/** A shape's connection points (the middles of its sides), or null for lines, brackets and ink. */
 export function shapePorts(s: Shape): Vec[] | null {
-  if (s.kind === 'line' || s.kind === 'bracket' || s.kind === 'symbol') return null;
+  if (s.kind === 'line' || s.kind === 'bracket' || s.kind === 'symbol' || (s.kind === 'geo' && isInkId(s.geo))) return null;
   const rot = shapeTurn(s);
   // the shape's own sides (not its shadow or frame, which bounds and repainting count)
   const ps = ports(Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2));
@@ -519,7 +520,11 @@ export function shapeHit(s: Shape, p: Vec, tol: number): boolean {
     }
     case 'geo': {
       // (a page of handwriting is hundreds of lines of ink: only those by the point are worked out)
-      if (isInkId(s.geo) && (p.x < x1 - tol || p.x > x2 + tol || p.y < y1 - tol || p.y > y2 + tol)) return false;
+      if (isInkId(s.geo)) {
+        if (p.x < x1 - tol || p.x > x2 + tol || p.y < y1 - tol || p.y > y2 + tol) return false;
+        const line = inkLine(s)!;
+        return lineNear(line.pts, line.width, p, tol);
+      }
       // the outline itself, and inside it when filled (or when it has text)
       const out = shapeOutline(s, x2 - x1, y2 - y1);
       const polys = flatten(moveSteps(out.body, x1, y1));
