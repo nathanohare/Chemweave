@@ -378,6 +378,10 @@ export function tokenize(label: string): Token[] {
   // (the last token that is not an H, kept as tokens are added: a rescan per token would be quadratic)
   let lastNotH: Token | undefined;
   let rDigits: Set<number> | undefined;
+  // (where the run of charge signs that ends the label starts: a sign is a charge only inside it.
+  // Found once, as a test of the rest of the label per sign was quadratic in a long run of signs)
+  let signTail = label.length;
+  while (signTail > 0 && '+-−'.includes(label[signTail - 1])) signTail--;
   let i = 0;
   while (i < label.length) {
     const rest = label.slice(i);
@@ -412,7 +416,7 @@ export function tokenize(label: string): Token[] {
       }
       const chainIn = open >= 0 && out[open + 1]?.kind === 'el' && ['C', 'Si'].includes(out[open + 1].text);
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
-      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      const phosphineP = (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (before?.text === '(' && /^Pt-?Bu3\)/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -434,7 +438,7 @@ export function tokenize(label: string): Token[] {
       // stray characters (parentheses, lowercase, punctuation) are kept as text
       const prev = out[out.length - 1];
       // a sign is a charge only at the end of the label ("N+", "CO2−"), not a hyphen ("(3,4)-MDP")
-      if (prev && /[+\-−]/.test(label[i]) && /^[+\-−]*$/.test(label.slice(i + 1))) {
+      if (prev && /[+\-−]/.test(label[i]) && i + 1 >= signTail) {
         let m = label[i];
         if (!prev.charge) prev.chargeAt = i;
         i++;
@@ -3223,7 +3227,28 @@ export function sameDonorAtoms(a: { label?: string | null; group?: string }): bo
   const named = labelGraph(a.label);
   const kept = atomLabelGraph(a, 0);
   if (!named || !kept) return false;
-  const donors = (g: MiniGraph) => g.atoms.filter((x) => !x.dummy && DONOR_ELEMENTS.has(x.z)).map((x) => x.z).sort((p, q) => p - q).join(',');
+  // (each donor by its element and charge, so a quaternised N+ that has no lone pair left is not the
+  // neutral N the name has; and each pair of donors by how many bonds apart they are, so the same
+  // donors placed otherwise, 4,4'-bipyridine under bpy, are not the chelate the name stands for)
+  const donors = (g: MiniGraph) => {
+    const at = g.atoms.flatMap((x, k) => (!x.dummy && DONOR_ELEMENTS.has(x.z) ? [k] : []));
+    const kinds = at.map((k) => `${g.atoms[k].z}${g.atoms[k].charge || ''}`).sort().join(',');
+    const next = new Map<number, number[]>();
+    for (const b of g.bonds) { (next.get(b.a) ?? next.set(b.a, []).get(b.a)!).push(b.b); (next.get(b.b) ?? next.set(b.b, []).get(b.b)!).push(b.a); }
+    const pairs: string[] = [];
+    // (a breadth-first walk from each donor: a ligand's donors are few, its atoms some hundreds at most)
+    for (const [n, k] of at.entries()) {
+      const far = new Map([[k, 0]]);
+      // bounded: each atom joins the queue once (far holds those met)
+      for (let q = [k]; q.length;) {
+        const more: number[] = [];
+        for (const u of q) for (const v of next.get(u) ?? []) if (!far.has(v)) { far.set(v, far.get(u)! + 1); more.push(v); }
+        q = more;
+      }
+      for (const j of at.slice(n + 1)) pairs.push([g.atoms[k].z, g.atoms[j].z].sort((p, q) => p - q).join('-') + ':' + (far.get(j) ?? -1));
+    }
+    return kinds && `${kinds}|${pairs.sort().join(',')}`;
+  };
   const want = donors(named);
   return want !== '' && want === donors(kept);
 }

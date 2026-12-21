@@ -180,8 +180,13 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     empty.edit('e', () => { const [l, r] = bracketsAround({ x1: 500, y1: 84, x2: 525, y2: 108 }, 'square'); empty.addShape(l); empty.addShape({ ...r, repeat: '4' }); });
     expect((await writeDrawing({ name: 'Long', doc: empty }, 'mrv')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
   }, 30000);
-  it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
-    for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');
+  it('leaves a count of 1 as drawn, and gives a polymer\'s n as its repeat unit, not drawn out', async () => {
+    // n-butane, C4H10 (PubChem CID 7843)
+    expect((await structures(butane('1')))[0].formula).toBe('C4H10');
+    // (a polymer, as the Analysis panel gives it: the end groups and the unit with its letter, never
+    // butane, the one unit drawn; changed with the coordinators' structure-chemistry batch of 2026-12-21)
+    // polyethylene with methyl ends: C2H6 end groups, C2H4 unit (no source needed: CH3 + CH3 and CH2CH2 as drawn)
+    expect((await structures(butane('n')))[0].formula).toBe('C2H6(C2H4)n');
   }, 30000);
 });
 

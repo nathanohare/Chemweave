@@ -190,6 +190,11 @@ async function info(inputs: string[], o: Opts): Promise<number> {
         // (none for a structure with a wildcard atom: its note says why)
         ...(s.mw !== null ? [`Molecular weight: ${s.mw.toFixed(2)} g/mol`] : []),
         ...(s.exactMass !== null ? [`Exact mass: ${s.exactMass.toFixed(4)}`] : []),
+        // (a polymer's masses, per repeat unit and for the end groups, as the Analysis panel gives them)
+        ...(s.polymer ? [
+          ...s.polymer.units.map((u) => `Repeat unit (${u.formula})${u.text}: ${u.mw.toFixed(2)} g/mol, exact mass ${u.exactMass.toFixed(4)}`),
+          ...(s.polymer.ends ? [`End groups ${s.polymer.ends}: ${s.polymer.endsMw.toFixed(2)} g/mol, exact mass ${s.polymer.endsExactMass.toFixed(4)}`] : []),
+        ] : []),
         `SMILES: ${s.smiles ?? '(not available)'}`,
         ...(s.inchi ? [`InChI: ${s.inchi}`] : []),
         ...(s.inchiKey ? [`InChIKey: ${s.inchiKey}`] : []),

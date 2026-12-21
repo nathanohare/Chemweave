@@ -8,7 +8,8 @@ import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
-import { toMolfile } from '../chem/molfile';
+import { drawnOutMolfile, toMolfile, type MolExport } from '../chem/molfile';
+import type { Measure } from '../editor/arrange';
 import { expandNumbered, numberedLeft, repeatGroups, type RepeatExpansion } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 export { numberedLeft } from '../chem/polymer';
@@ -122,6 +123,17 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
     out.push({ ...whole, atoms: [...atoms], ions });
   }
   return out;
+}
+
+/**
+ * The molfiles the SMILES of some structures are made from when they are sent to the Assistant (the
+ * selected structures, or a drawing's): each as a salt (withSalts), its counterions typed as text
+ * (BF4−) or drawn and grouped with it in, as the Analysis panel, the Compound Library and the
+ * command line count them; numbered repeat groups drawn out, with its and/or stereo groups and
+ * Rac or Rel flag (drawnOutMolfile). A structure taken into another's salt is not given again.
+ */
+export function saltSmilesMolfiles(doc: Doc, structures: Iterable<Iterable<number>>, m?: Measure): MolExport[] {
+  return withSalts(doc, [...structures].map((f) => ({ atoms: [...f] }))).map((p) => drawnOutMolfile(doc, p.atoms, { enhanced: true, ...(p.ions.length ? { species: placeSpecies(doc, p.ions, m) } : {}) }));
 }
 
 /**

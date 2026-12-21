@@ -816,6 +816,11 @@ export interface StructureInfo {
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
+  /**
+   * For a polymer (a repeat group labelled with a letter, n): the end groups and each repeat unit,
+   * with the masses of each, as the app's Analysis panel shows them; `mw` and `exactMass` are then null.
+   */
+  polymer?: { units: { text: string; formula: string; mw: number; exactMass: number }[]; ends: string; endsMw: number; endsExactMass: number };
   /** Why some facts are missing though the formula and masses are given (a numbered repeat group counted unit by unit),
    *  or what its SMILES holds differently from the drawing (quadruple bonds read as single). */
   note?: string;
@@ -919,7 +924,9 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given
-    const left = (x ? x.left : groups).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
+    // (and a polymer's letter n is a repeat unit, counted as the Analysis panel's withLeftUnits counts
+    // it: the end groups and each unit with its letter, never the one unit drawn as the molecule)
+    const left = (x ? x.left : groups).filter((g) => g.count !== 1 && g.inner.some((id) => ids.has(id)));
     // (a generic structure, with R groups or an element list such as [Cl, Br, I], stands for several
     // compounds: its core formula only and no masses, as the Analysis panel gives, coordinators #656)
     const names = genericNamesOf(doc, ids);
@@ -949,10 +956,25 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       // (saying why a unit wasn't weighed, in the Analysis panel's words: `left` holds numbered groups only)
       const lostAt = units ? units.findIndex((u) => !u) : 0;
       if (!units || lostAt >= 0) {
-        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', true) });
+        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', left[lostAt].count !== null) });
         continue;
       }
-      const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;
+      const w = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u));
+      const r = w.r;
+      if (w.polymer) {
+        // a polymer: its formula is the end groups and each unit with its letter, (C2H4)n, and its
+        // masses are per unit, as the Analysis panel shows them; one unit's SMILES is another compound
+        const p = w.polymer;
+        const wild = hasWildcard(r0) || !!p.partial || names.length > 0;
+        out.push({
+          smiles: null, formula: r.formula, mw: null, exactMass: null, charge: r.charge, inchi: null, inchiKey: null, ...base,
+          ...(wild ? {} : { polymer: { units: p.units.map((u) => ({ text: u.text, formula: u.formula, mw: round(u.mw, 3), exactMass: round(u.exact, 5) })), ends: p.ends, endsMw: round(p.endMw, 3), endsExactMass: round(p.endExact, 5) } }),
+          note: wild
+            ? `A polymer: its formula is the end groups and each repeat unit with its letter (core only), and no masses, SMILES or InChI are given. ${names.length ? `${names.join(', ')} could be anything.` : WILDCARD_NOTE}`
+            : 'A polymer: its formula is the end groups and each repeat unit with its letter, its masses are given for each repeat unit and for the end groups, and no SMILES or InChI is given (one unit\'s would be another compound).',
+        });
+        continue;
+      }
       // (a wildcard atom stands for any atom, and a unit with an R group in it for any group: no masses,
       // as the Analysis panel gives none for such a structure, showing its formula as "core only")
       if (hasWildcard(r0) || hasWildcard(r) || r.partial) {
