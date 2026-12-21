@@ -14,6 +14,7 @@ import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import { copyPinned, type PinnedComment } from '../document/comments';
+import type { EnergyData } from '../design/energy';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
@@ -979,6 +980,14 @@ export interface SlideSource {
    * and a link to one of them points at it, whichever goes in first.
    */
   ids?: Map<number, number>;
+  /**
+   * Compare: where links to the other version's slides go here (the slides of this deck matched
+   * with them), and every number the other version gives its slides. Its numbers are this deck's
+   * only by chance when it was read from a file (they are its places there), so a link to one of
+   * its slides that `links` doesn't place is let go rather than left naming another slide here.
+   */
+  links?: Map<number, number>;
+  theirs?: readonly number[];
 }
 
 /** Give a slide's drawing a master's drawing style and text styles (a title slide's in its own colours), and its background's colour. */
@@ -1035,8 +1044,33 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
       ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+      // (an energy diagram's plot and drawn structures, kept to be drawn and found again on the diagram: at the size they now are)
+      ...(k !== 1 && s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
     });
   }
+}
+
+/**
+ * An energy diagram scaled by k, as its frame and what it drew are: its plot's size and margins,
+ * and the structures drawn for its species (kept as drawn, so they are found again on the diagram
+ * when it is next drawn, not drawn a second time beside the scaled ones).
+ */
+function scaleEnergy(e: EnergyData, k: number): EnergyData {
+  // (everything in it, as on the slide: its atoms, bonds and their own widths, and its text,
+  // arrows, shapes and what is pinned to it, about its own origin)
+  const scaled = (c: Contents): Contents => {
+    const t = new Doc();
+    t.restoreContents(c);
+    const o = { w: 0, h: 0 };
+    t.bulk(() => scaleContents(t, o, o, k, true));
+    return t.contents();
+  };
+  const mg = e.margins;
+  return {
+    ...e, w: e.w * k, h: e.h * k,
+    ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}),
+    paths: e.paths.map((pa) => ({ ...pa, points: pa.points.map((q) => (q.drawn ? { ...q, drawn: scaled(q.drawn) } : q)) })),
+  };
 }
 
 /** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
@@ -2643,6 +2677,8 @@ export class Deck {
         if (restyle) applyStyle(d, this.master.drawing, keep ? 'new-only' : 'restyle');
         if (resized) scaleContents(d, from.size, this.size, 1, keep);
       });
+      // (a canvas slide's camera goes where the drawing under it went, as Slide Size moves it)
+      if (resized && motion.canvas) motion.canvas = { ...motion.canvas, keys: motion.canvas.keys.map((x) => scaleKeyframe(x, from.size, this.size, 1)) };
       const lay = here(c.layout);
       const made = this.makeSlide(lay, d.contents(), c.notes, motion, target);
       const kept = c.id !== undefined ? from.ids?.get(c.id) : undefined;
@@ -2662,10 +2698,11 @@ export class Deck {
         if (n === null) return link;
         const here = this.slides.some((x) => x.id === n);
         if (sameDeck && here) return link;
-        const copy = copyOf.get(n) ?? from.ids?.get(n);
+        const copy = copyOf.get(n) ?? from.ids?.get(n) ?? from.links?.get(n);
         if (copy !== undefined) return `#slide=${copy}`;
-        // (another version of this presentation numbers its slides as this one does: links to slides here stay)
-        return sameDeck || (from.version && here) ? link : null;
+        // (another version of this presentation numbers its slides as this one does: links to slides here stay,
+        // unless the number is one of its own slides that isn't matched with that slide here)
+        return sameDeck || (from.version && here && !from.theirs?.includes(n)) ? link : null;
       }));
     }
     return { slides, master };
@@ -2762,7 +2799,7 @@ export class Deck {
       slides.forEach((s, k) => { if (vals[k]) s.transition = { ...vals[k]! }; else delete s.transition; });
       this.onMotion();
     };
-    const after = slides.map(() => (t && (t.kind !== 'none' || t.advanceAfter) ? { ...t } : undefined));
+    const after = slides.map(() => (t && (t.kind !== 'none' || t.advanceAfter !== undefined) ? { ...t } : undefined));
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     put(after);
     this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
@@ -2773,10 +2810,13 @@ export class Deck {
    * seconds, keeping its transition. One undo step.
    */
   setTimings(times: Map<number, number>, label = 'Rehearse Timings'): void {
+    // (to a tenth of a second, and never 0: After 0 seconds would skip the slide in the next show,
+    // where it was shown when rehearsed, however briefly)
+    const rehearsed = (t: number) => Math.max(0.1, +t.toFixed(1));
     const slides = [...times.keys()].map((i) => this.slides[i]).filter(Boolean);
     if (!slides.length) return;
     const before = slides.map((s) => (s.transition ? { ...s.transition } : undefined));
-    const after = [...times.entries()].filter(([i]) => this.slides[i]).map(([i, t]): Transition => ({ ...(this.slides[i].transition ?? { kind: 'none', dur: 0.7 }), advanceAfter: Math.max(0, +t.toFixed(1)) }));
+    const after = [...times.entries()].filter(([i]) => this.slides[i]).map(([i, t]): Transition => ({ ...(this.slides[i].transition ?? { kind: 'none', dur: 0.7 }), advanceAfter: rehearsed(t) }));
     const put = (vals: (Transition | undefined)[]) => {
       slides.forEach((s, k) => { if (vals[k]) s.transition = { ...vals[k]! }; else delete s.transition; });
       this.onMotion();

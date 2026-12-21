@@ -735,13 +735,14 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         const kinds = o + 28 + n * (short ? 4 : 8);
         let d = '';
         for (let i = 0; i < pts.length; i++) {
-          const k = kinds + i < recEnd ? bytes[kinds + i] : 2;
-          let close = k & 1;
-          // (a Bézier's three points: whether it closes the figure is said on its end point, the third)
+          const kindAt = (j: number) => (kinds + j < recEnd ? bytes[kinds + j] : 2);
+          const k = kindAt(i);
+          // (a Bézier's close flag is on its end point, the third of its points)
+          let closes = !!(k & 1);
           if ((k & 6) === 6) d += `M${P(...pts[i])}`;
-          else if ((k & 6) === 4 && i + 2 < pts.length) { d += `${d ? '' : `M${P(...cp)}`}C${P(...pts[i])} ${P(...pts[i + 1])} ${P(...pts[i + 2])}`; i += 2; close = (kinds + i < recEnd ? bytes[kinds + i] : 2) & 1; }
+          else if ((k & 6) === 4 && i + 2 < pts.length) { d += `${d ? '' : `M${P(...cp)}`}C${P(...pts[i])} ${P(...pts[i + 1])} ${P(...pts[i + 2])}`; i += 2; closes = !!(kindAt(i) & 1); }
           else d += (d ? 'L' : `M${P(...cp)}L`) + P(...pts[i]);
-          if (close) d += 'Z';
+          if (closes) d += 'Z';
           cp = pts[i];
         }
         if (d) openFigure(d);
@@ -769,8 +770,10 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         break;
       }
       case 44: { // RoundRect
-        const [l, t, r, b] = [i32(o + 8), i32(o + 12), i32(o + 16), i32(o + 20)];
-        const rx = Math.min(Math.abs(r - l) / 2, i32(o + 24) / 2), ry = Math.min(Math.abs(b - t) / 2, i32(o + 28) / 2);
+        // (a box given right to left or bottom to top is the same box: put in order, or the corners cross)
+        const [x1, y1, x2, y2] = [i32(o + 8), i32(o + 12), i32(o + 16), i32(o + 20)];
+        const l = Math.min(x1, x2), r = Math.max(x1, x2), t = Math.min(y1, y2), b = Math.max(y1, y2);
+        const rx = Math.min((r - l) / 2, Math.abs(i32(o + 24)) / 2), ry = Math.min((b - t) / 2, Math.abs(i32(o + 28)) / 2);
         const kx = K * rx, ky = K * ry;
         closedFigure(`M${P(l + rx, t)}L${P(r - rx, t)}C${P(r - rx + kx, t)} ${P(r, t + ry - ky)} ${P(r, t + ry)}` +
           `L${P(r, b - ry)}C${P(r, b - ry + ky)} ${P(r - rx + kx, b)} ${P(r - rx, b)}` +

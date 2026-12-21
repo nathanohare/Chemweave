@@ -11,7 +11,7 @@ import { figureHeld } from '../editor/frames';
 import { atomCharge } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -134,7 +134,7 @@ const HALIDES = new Set(['F', 'Cl', 'Br', 'I']);
 const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN'];
 
 /** The most of one ion a salt written as one formula is read with. */
-const MAX_SALT_COUNT = 24;
+export const MAX_SALT_COUNT = 24;
 
 /** A salt written as one formula: a cation (with a count) and an anion from the list (NaBF4, K2CO3, Ca(OTf)2, NBu4PF6). */
 function readSalt(body: string): Species | null {
@@ -227,6 +227,8 @@ function writtenH(body: string, freeL = false): number | null {
  * least two parts or a count, and no atom with too many bonds.
  */
 function readFormula(body: string, written: number): Species | null {
+  const original = body;
+  if (!NICKNAMES[body]) body = metalFormula(body);
   if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(body)) return null;
   // (a count of 0, or one written starting with 0, is no count: Na0Cl0 is not sodium chloride)
   if (/[A-Za-z)\]]0/.test(body)) return null;
@@ -273,7 +275,7 @@ function readFormula(body: string, written: number): Species | null {
   }
   const h = writtenH(body, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
-  return { body, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
+  return { body: original, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
 }
 
 /** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2). */

@@ -97,7 +97,7 @@ function onBlock(f: { at: { row: number; col: number; dx: number; dy: number }; 
  * (`missed`). Each picture is read once, however many copies of it there are. The objects
  * themselves are not changed; `sheet` is the sheet they are of, so they are printed with no other.
  */
-export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null): Promise<CutObjects> {
+export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void): Promise<CutObjects> {
   let missed = 0;
   const out: SheetObject[] = [];
   const hides = (o: SheetObject) => {
@@ -115,8 +115,11 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     if (left > 0) read.set(src, got); else read.delete(src);
     return got;
   };
+  const total = progress ? objects.filter(hides).length : 0;
+  let done = 0;
   for (const o of objects) {
     if (!hides(o)) { out.push(o); continue; }
+    progress?.(done++, total);
     const c = pictureCrop(o) ?? { l: 0, t: 0, r: 0, b: 0 };
     // the sides cut off, and the insets left
     const cut = { l: Math.max(0, c.l), t: Math.max(0, c.t), r: Math.max(0, c.r), b: Math.max(0, c.b) };
@@ -132,12 +135,35 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     if (inset.l || inset.t || inset.r || inset.b) {
       next.crop = inset;
       // (an inset past what a picture may have, once made relative to the part kept, on either
-      // side: left out, never drawn at another size)
+      // side: the cut picture drawn where the part kept is in the box, with no inset, when the box
+      // is not turned; a turned one is left out, never drawn at another size or about another middle)
       const k = pictureCrop(next);
-      if (!k || k.l !== inset.l || k.t !== inset.t || k.r !== inset.r || k.b !== inset.b) { missed++; continue; }
+      if (!k || k.l !== inset.l || k.t !== inset.t || k.r !== inset.r || k.b !== inset.b) {
+        if ((o.rot ?? 0) % 360 !== 0) { missed++; continue; }
+        const d = cropDrawRect(c, 1, 1, o.w, o.h);
+        // (a flipped box mirrors where the part kept sits in it)
+        const dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
+        const moved: SheetObject = { ...next, at: { ...o.at, dx: o.at.dx + dx, dy: o.at.dy + dy }, w: d.dw, h: d.dh };
+        // (its Crop to Shape is already worked into the cut picture, in the whole box, and its outline is the whole box's: neither is drawn
+        // again round the smaller one, but the outline is drawn where it was, round the whole box and its shape, on its own)
+        delete moved.crop;
+        delete moved.clip;
+        delete moved.clipAdj;
+        delete moved.line;
+        delete moved.lineW;
+        out.push(moved);
+        if (objectLook(o).line !== 'none') {
+          const frame: SheetObject = { ...o };
+          delete frame.src;
+          delete frame.crop;
+          out.push(frame);
+        }
+        continue;
+      }
     } else delete next.crop;
     out.push(next);
   }
+  if (total) progress?.(total, total);
   return { sheet, objects: out, missed };
 }
 

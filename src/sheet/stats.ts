@@ -258,15 +258,18 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   // a vanishing part of its own sum of squares (judged against itself, not the largest column:
   // time in seconds beside its cube differ by 1e14 in scale and are still independent); and, with
   // an intercept, a column that doesn't vary is one: its values differ by no more than rounding
-  // does (a few steps between neighbouring numbers of its size, or 1E-15 where values are small:
-  // 1.0001 - 1 is not 0.0001 to better than that). A column that varies a little round a large
-  // value (1E14 + 0, 1, 2…) is still a column.
+  // does: a few steps between neighbouring numbers of its size, or, for a column that varies by
+  // less than a hundredth of its size, 1E-15 (1.0001 - 1 is not 0.0001 to better than that, nor
+  // 1.00000001 - 1 1E-8: rounding an operand near 1 leaves about 1E-16 whatever the size of the
+  // result). A column of tiny values that varies by about their own size (0, 1E-16, 2E-16…) is
+  // still a column, and so is one that varies a little round a large value (1E14 + 0, 1, 2…).
   const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52) : 0);
   const constantColumn = (j: number): boolean => {
     if (!constant) return false;
     let lo = Infinity, hi = -Infinity, big = 0;
     for (let i = 0; i < n; i++) { const v = xs[i][j]; if (v < lo) lo = v; if (v > hi) hi = v; big = Math.max(big, Math.abs(v)); }
-    return hi - lo <= Math.max(8 * ulp(big), 1e-15);
+    const spread = hi - lo;
+    return spread <= 8 * ulp(big) || (spread <= 1e-15 && spread < big * 0.01);
   };
   for (let c = 0; c < k; c++) {
     if (!(A[c][c] > 0) || constantColumn(c) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }

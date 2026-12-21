@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+//
+// Outside review of the maintainer's picks (flip of a Haworth ring or a meso structure, one rule for
+// the typed species a whole drawing counts). Every drawing is built here.
+//
+// Sources of the molecules (isomeric SMILES as PubChem lists them):
+// - magnesium chloride: PubChem CID 5360315, [Mg+2].[Cl-].[Cl-]; pyridinium: PubChem CID 4282
+//   (pyridinium chloride), c1cc[nH+]cc1; ethanol: PubChem CID 702, CCO.
+// - meso-tartaric acid: PubChem CID 447315; meso-2,3-butanediol, (2R,3S)-butane-2,3-diol: PubChem
+//   CID 220010, C[C@H]([C@H](C)O)O; (E)-but-2-ene: PubChem CID 62695, C/C=C/C; penta-2,3-diene:
+//   PubChem CID 136378, an allene chiral about its C=C=C axis.
+// - A salt is neutral: its ions' charges add up to zero (IUPAC Gold Book, "salt").
+// - Haworth projections: IUPAC Nomenclature of Carbohydrates, 2-Carb-7.2 (Pure Appl. Chem. 1996,
+//   68, 1919).
+
+import { describe, it, expect, beforeAll } from 'vitest';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { Doc, type Caption } from '../src/model';
+import { ACS_1996 } from '../src/style';
+import { bracketsAround } from '../src/objects';
+import { addMolfile, drawingSpecies, writeMolFile } from '../src/io/chem-formats';
+import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { plainMeasure } from '../src/chem/reaction';
+import { withFrameContents } from '../src/editor/arrange';
+import { flipChangedMolecule, flipMadeOtherMolecule, flipMolfile, flipStructureAtoms } from '../src/chem/flip-mirror';
+import { groupedIons, placeSpecies } from '../src/chem/species';
+import { mdlctOf } from '../src/io/clipboard';
+
+window.requestAnimationFrame = () => 0;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 60000);
+const molSmiles = async (mb: string): Promise<string | null> => { const m = RDKit.get_mol(mb); if (!m) return null; try { return m.get_smiles() as string; } finally { m.delete(); } };
+const netCharge = (mb: string) => { const m = RDKit.get_mol(mb); try { return (JSON.parse(m.get_json()).molecules[0].atoms as { chg?: number }[]).reduce((q, a) => q + (a.chg ?? 0), 0); } finally { m.delete(); } };
+
+function drawn(smi: string, x = 200, y = 200, doc = new Doc()): Doc {
+  const m = RDKit.get_mol(smi);
+  m.set_new_coords(true);
+  doc.bulk(() => addMolfile(doc, m.get_molblock(), x, y));
+  m.delete();
+  return doc;
+}
+function template(id: string): Doc {
+  const doc = new Doc();
+  doc.bulk(() => placeTemplate(doc, templateById(id)!, { ...freePlacement({ x: 200, y: 200 }, doc.style.bondLength), mirror: false }));
+  return doc;
+}
+function editorOf(doc: Doc): Editor {
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  const ed = new Editor(doc, new Renderer(scene, overlay), host);
+  ed.paused = true;
+  const pm = plainMeasure(doc);
+  Object.assign(ed, { measure: () => pm, fullMeasure: () => pm });
+  ed.setTool('select');
+  return ed;
+}
+const cap = (doc: Doc, text: string, x: number, y: number, more: Partial<Caption> = {}) => {
+  let c!: Caption;
+  doc.bulk(() => { c = doc.addCaption({ x, y, runs: [{ text }], justify: 'left', ...more }); });
+  return c;
+};
+const center = (doc: Doc, ids = [...doc.atoms.keys()]) => {
+  const as = ids.map((id) => doc.atoms.get(id)!);
+  return { x: as.reduce((s, a) => s + a.x, 0) / as.length, y: as.reduce((s, a) => s + a.y, 0) / as.length };
+};
+/** A selection of the frame shape alone, as a click on an auto-fit frame picks it. */
+const frameOnly = (doc: Doc) => {
+  let id = 0;
+  doc.bulk(() => {
+    const frame = { atoms: [[...doc.atoms.keys()][0]], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: true };
+    id = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 400, y2: 400, frame } as never).id;
+  });
+  return { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set([id]) };
+};
+
+describe('typed ions counted with a whole drawing', () => {
+  it('a structure with an implausibly large charge does not have its typed ion written hundreds of times', () => {
+    // (a damaged file can give an atom any charge; the typed Cl⁻ beside it is not written once for each)
+    const doc = new Doc();
+    doc.bulk(() => { const a = doc.addAtom(200, 200, 12); doc.updateAtom(a.id, { charge: 500 }); });
+    cap(doc, 'Cl-', 230, 200);
+    expect(() => drawingSpecies(doc)).not.toThrow();
+    expect(drawingSpecies(doc).length).toBeLessThanOrEqual(24);
+    // (Mg²⁺ with one Cl⁻ typed is still MgCl₂)
+    const mg = drawn('[Mg+2]');
+    const c = center(mg);
+    cap(mg, 'Cl-', c.x + 60, c.y);
+    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl', 'Cl']);
+  });
+
+  it('a charged unit in a numbered repeat group is balanced as written out: CH3–[NH2⁺–CH2]3–CH3 with Cl⁻ typed once is written with three Cl⁻', async () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    doc.edit('d', () => {
+      const a = [0, 1, 2, 3].map((i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100, i === 1 ? 7 : 6));
+      doc.updateAtom(a[1].id, { charge: 1 });
+      for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+      const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+      doc.addShape(l);
+      doc.addShape({ ...r, repeat: '3' });
+    });
+    cap(doc, 'Cl-', 380, 96);
+    const text = writeMolFile(doc).text;
+    // (the file holds the three ammonium units and three chlorides: a neutral salt)
+    expect(netCharge(text)).toBe(0);
+    expect((await molSmiles(text))!.split('.').filter((p) => p === '[Cl-]')).toHaveLength(3);
+  });
+
+  it('Export Molfile with nothing selected balances only the structures drawn, not a hidden one', () => {
+    // ethanol drawn, a pyridinium in a hidden figure, and Cl⁻ typed: the file is ethanol alone
+    const doc = drawn('CCO');
+    const ethanol = [...doc.atoms.keys()];
+    drawn('c1cc[nH+]cc1', 400, 200, doc);
+    const c = center(doc, ethanol);
+    cap(doc, 'Cl-', c.x + 60, c.y);
+    const mainSrc = readFileSync(`${process.cwd()}/src/main.ts`, 'utf8').replace(/\r\n/g, '\n');
+    const start = 'function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {';
+    const at = mainSrc.indexOf(start);
+    expect(at).toBeGreaterThan(-1);
+    const js = ts.transpileModule(mainSrc.slice(at, mainSrc.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const m = plainMeasure(doc);
+    const deps = {
+      doc, editor: { sel: { atoms: new Set<number>() }, measure: () => m },
+      selectedSpecies: () => [], loneAtomStructure: () => null, drawnAtomIds: () => ethanol,
+      groupedIons, placeSpecies, drawingSpecies,
+    };
+    const run = new Function(...Object.keys(deps), `${js}; return chemistryInSelection;`)(...Object.values(deps)) as () => { atoms: number[]; species: { text?: string }[] };
+    const got = run();
+    expect(got.atoms).toEqual(ethanol);
+    expect(got.species).toEqual([]);
+  });
+
+  it('Copy puts a selected typed reagent in the MDLCT molfile, as a selection counts what was selected', () => {
+    // (the copied part is the selection: ethanol and a neutral reagent typed beside it, both picked)
+    const doc = drawn('CCO');
+    const c = center(doc);
+    cap(doc, 'CH2Cl2', c.x + 80, c.y);
+    const bytes = mdlctOf(doc, true)!;
+    const lines: string[] = [];
+    for (let i = 0; i < bytes.length; i += 1 + bytes[i]) lines.push(String.fromCharCode(...bytes.subarray(i + 1, i + 1 + bytes[i])));
+    // ethanol's C, C, O and dichloromethane's C, Cl, Cl
+    const counts = lines[3].trim().split(/\s+/);
+    expect(Number(counts[0])).toBe(6);
+  });
+});
+
+describe('a plain Flip and the note that it made the enantiomer', () => {
+  const flipSays = async (doc: Doc) => {
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys()); ed.sel.bonds = new Set(doc.bonds.keys());
+    const ids = flipStructureAtoms(doc, ed.sel.atoms, ed.sel.bonds);
+    const before = flipMolfile(doc, ids);
+    ed.flip('h');
+    return flipMadeOtherMolecule(before, flipMolfile(doc, ids), molSmiles);
+  };
+  it('kept for an allene drawn with a wedge beside a readable E double bond', async () => {
+    const doc = drawn('CC=C=CC.C/C=C/C');
+    // (the wedge from an end of the C=C=C, its narrow end there)
+    const doubles = (id: number) => doc.adj.get(id)!.map((x) => doc.bonds.get(x)!).filter((b) => b.order === 2);
+    const mid = [...doc.atoms.keys()].find((id) => doubles(id).length === 2)!;
+    const ends = new Set(doubles(mid).map((b) => (b.a1 === mid ? b.a2 : b.a1)));
+    const allene = [...doc.bonds.values()].find((b) => b.order === 1 && ends.has(b.a1))!;
+    doc.bulk(() => doc.updateBond(allene.id, { display: 'wedge' }));
+    expect(await flipSays(doc)).toBe(true);
+    // (E-but-2-ene alone is its own mirror image: nothing to say)
+    expect(await flipSays(drawn('C/C=C/C'))).toBe(false);
+  });
+  it('kept for R1–CH(OH)–CH(OH)–R2, which is chiral though R1 = R2 would be meso', async () => {
+    const meso = 'C[C@H]([C@H](C)O)O';
+    expect(await flipSays(drawn(meso))).toBe(false);
+    const doc = drawn(meso);
+    const methyls = [...doc.atoms.values()].filter((a) => a.z === 6 && doc.adj.get(a.id)!.length === 1);
+    expect(methyls).toHaveLength(2);
+    doc.bulk(() => { doc.updateAtom(methyls[0].id, { label: 'R1' }); doc.updateAtom(methyls[1].id, { label: 'R2' }); });
+    expect(await flipSays(doc)).toBe(true);
+  });
+});
+
+describe('flipSelection in main.ts', () => {
+  const mainSrc = readFileSync(`${process.cwd()}/src/main.ts`, 'utf8').replace(/\r\n/g, '\n');
+  const flipSelectionOf = (deps: Record<string, unknown>) => {
+    const at = mainSrc.indexOf('function flipSelection(');
+    expect(at).toBeGreaterThan(-1);
+    const js = ts.transpileModule(mainSrc.slice(at, mainSrc.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    return new Function(...Object.keys(deps), `${js}; return flipSelection;`)(...Object.values(deps)) as (axis: 'h' | 'v', keep: boolean) => void;
+  };
+  const setup = (doc: Doc, over: Record<string, unknown> = {}) => {
+    const ed = editorOf(doc);
+    const told: { r?: unknown; other?: Promise<boolean> } = {};
+    const notes: string[] = [];
+    let flips = 0;
+    const real = ed.flip.bind(ed);
+    ed.flip = ((...a: Parameters<Editor['flip']>) => { flips++; return real(...a); }) as Editor['flip'];
+    const deps = {
+      chem: { ready: true, molToSmiles: molSmiles }, doc, editor: ed,
+      flipStructureAtoms, flipMolfile, flipMadeOtherMolecule, flipChangedMolecule, withFrameContents,
+      deckNow: () => null, undo: () => { doc.undo(); }, flash: (s: string) => { notes.push(s); },
+      flipped: (r: unknown, other?: Promise<boolean>) => { told.r = r; told.other = other; },
+      siActive: () => false, sheetActive: () => false, docActive: () => false,
+      ...over,
+    };
+    return { ed, told, notes, flips: () => flips, run: flipSelectionOf(deps) };
+  };
+  it('a meso structure in a selected auto-fit frame is read before and after the flip', async () => {
+    const doc = drawn('[C@@H]([C@@H](C(=O)O)O)(C(=O)O)O');
+    const s = setup(doc);
+    s.ed.sel = frameOnly(doc);
+    s.run('h', false);
+    expect(s.told.r).toBe('stereo');
+    expect(s.told.other).toBeDefined();
+    expect(await s.told.other).toBe(false);
+  });
+  it('a Haworth ring in a selected auto-fit frame gets the engine\'s check after Flip, Preserve Stereochemistry', async () => {
+    const doc = template('b-glc');
+    let asked = '';
+    const s = setup(doc, { flipChangedMolecule: async (before: string) => { asked = before; return false; } });
+    s.ed.sel = frameOnly(doc);
+    s.run('h', true);
+    await Promise.resolve();
+    expect(asked).toContain('M  END');
+  });
+  const changedAnyway = async () => true;
+  it('the fallback flips again only when the Undo took the flip back', async () => {
+    const doc = template('b-glc');
+    // (Undo refused, as during a drag: no second flip)
+    const s = setup(doc, { flipChangedMolecule: changedAnyway, undo: () => {} });
+    s.ed.sel.atoms = new Set(doc.atoms.keys()); s.ed.sel.bonds = new Set(doc.bonds.keys());
+    s.run('h', true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.flips()).toBe(1);
+    // (Undo taken back: flipped again as an ordinary ring)
+    const doc2 = template('b-glc');
+    const t = setup(doc2, { flipChangedMolecule: changedAnyway });
+    t.ed.sel.atoms = new Set(doc2.atoms.keys()); t.ed.sel.bonds = new Set(doc2.bonds.keys());
+    t.run('h', true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.flips()).toBe(2);
+  });
+  it('the fallback does nothing when a spreadsheet, a document or an SI project is in front', async () => {
+    for (const front of ['sheetActive', 'docActive', 'siActive']) {
+      const doc = template('b-glc');
+      let undone = 0;
+      const s = setup(doc, { flipChangedMolecule: changedAnyway, undo: () => { undone++; }, [front]: () => true });
+      s.ed.sel.atoms = new Set(doc.atoms.keys()); s.ed.sel.bonds = new Set(doc.bonds.keys());
+      s.run('h', true);
+      await new Promise((r) => setTimeout(r, 0));
+      expect([front, undone, s.flips()]).toEqual([front, 0, 1]);
+    }
+  });
+});
+
+describe('the enantiomer note after a plain Flip', () => {
+  it('is not shown when the flip was undone before the engine answered', async () => {
+    const mainSrc = readFileSync(`${process.cwd()}/src/main.ts`, 'utf8').replace(/\r\n/g, '\n');
+    const at = mainSrc.indexOf('function flipped(');
+    const js = ts.transpileModule(mainSrc.slice(at, mainSrc.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const doc = drawn('[C@@H]([C@H](C(=O)O)O)(C(=O)O)O');
+    const notes: string[] = [];
+    const deps = { doc, deckNow: () => null, undo: () => doc.undo(), flash: (s: string) => { notes.push(s); }, WHY: { flip: 'nothing' } };
+    const flipped = new Function(...Object.keys(deps), `${js}; return flipped;`)(...Object.values(deps)) as (r: boolean | 'stereo', other?: Promise<boolean>) => void;
+    let answer!: (yes: boolean) => void;
+    const other = new Promise<boolean>((r) => { answer = r; });
+    // (the flip's own undo step)
+    doc.edit('Flip Horizontal', () => doc.addAtom(0, 0, 6));
+    flipped('stereo', other);
+    // (undone before the answer)
+    doc.undo();
+    answer(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(notes).toEqual([]);
+  });
+});
+
+describe('Flip, Preserve Stereochemistry on a Haworth ring keeps a group atom\'s 3-D place in step', () => {
+  it('a group atom with a stored 3-D place: its x and y there move with it', () => {
+    const doc = template('b-glc');
+    const ringAtoms = new Set<number>();
+    for (const b of doc.bonds.values()) if (b.display === 'bold') { ringAtoms.add(b.a1); ringAtoms.add(b.a2); }
+    const group = [...doc.atoms.values()].find((a) => !ringAtoms.has(a.id) && doc.adj.get(a.id)!.length === 1 && [...doc.adj.get(a.id)!].some((x) => { const b = doc.bonds.get(x)!; return ringAtoms.has(b.a1) || ringAtoms.has(b.a2); }))!;
+    expect(group).toBeDefined();
+    doc.bulk(() => doc.updateAtom(group.id, { xyz: [group.x, group.y, 3] }));
+    const ed = editorOf(doc);
+    ed.sel.atoms = new Set(doc.atoms.keys()); ed.sel.bonds = new Set(doc.bonds.keys());
+    ed.flip('h', true);
+    const a = doc.atoms.get(group.id)!;
+    expect(a.xyz![0]).toBeCloseTo(a.x, 6);
+    expect(a.xyz![1]).toBeCloseTo(a.y, 6);
+    expect(a.xyz![2]).toBe(3);
+  });
+});

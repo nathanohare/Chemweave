@@ -9,6 +9,7 @@ import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type Chi
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
+import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
@@ -17,7 +18,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
+import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -250,7 +251,7 @@ export function sdRecords(text: string): { name: string; molblock: string; field
     const end = molblockEnd(body);
     if (end < 0) { out.push({ name: body.split('\n')[0].trim(), molblock: '', fields: '' }); continue; }
     const molblock = body.slice(0, end) + '\n';
-    out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').replace(/\s+$/, '') });
+    out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').trimEnd() });
   }
   return out;
 }
@@ -398,6 +399,10 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     const t = text();
     const fmt = chemFormatOf(file, t);
     if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
+    // (a CML or Marvin file nested deeper than the limit is refused saying why, as an Office file is;
+    // the readers refuse it too, but only as a structure they could not read. The command puts the
+    // file's name before the message: it is not named again in it)
+    if ((fmt === 'cml' || fmt === 'mrv') && nestedDeeperThan(t, partNestingLimit())) throw partTooDeep('This file', 'objects');
     const f = fmt === 'mol' ? await flatten3D(t) : null;
     const placeless = { atoms: 0 };
     const d = sceneDoc(fmt, f ? f.molblock : t, placeless);
@@ -939,9 +944,12 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       // (with what holds each hapto complex together, from the drawing the molfile was written from:
       // the drawn-out one, so a metal copied by a unit is joined to its own rings)
       const joins = haptoJoins(x ? x.doc : doc, raw);
-      const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results);
-      if (!units || units.some((u) => !u)) {
-        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
+      const misses: (UnitMiss | null)[] = [];
+      const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results, undefined, misses);
+      // (saying why a unit wasn't weighed, in the Analysis panel's words: `left` holds numbered groups only)
+      const lostAt = units ? units.findIndex((u) => !u) : 0;
+      if (!units || lostAt >= 0) {
+        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', true) });
         continue;
       }
       const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;
