@@ -244,6 +244,30 @@ describe('Manuscript Check: a dr of three diastereomers', () => {
     expect(sameDr('90:10', '18:2')).toBe(true);
   });
 
+  it('agrees written another way, at the precision printed, and never with a zero part', () => {
+    for (const [a, b] of [['33:33:34', '1:1:1'], ['83:9:8', '10:1:1'], ['10:1:1', '10:1.1:0.9'], ['90:5:5', '18:1:1'], ['0:0:1', '0:0:1'], ['90 : 5 : 5', '90:5:5']]) {
+      expect(sameDr(a, b), `${a} ${b}`).toBe(true);
+      expect(sameDr(b, a), `${b} ${a}`).toBe(true);
+    }
+    for (const [a, b] of [['90:5:5', '91:5:4'], ['90:10:5', '10:1:1'], ['90:5:5', '5:90:5'], ['0:0:1', '0:0:2'], ['>10:1:1', '10:1:1'], ['80:10:10', '10:1:1'], ['90:5:5', '90:5']]) {
+      expect(sameDr(a, b), `${a} ${b}`).toBe(false);
+      expect(sameDr(b, a), `${b} ${a}`).toBe(false);
+    }
+    // (every ratio x:1:1 agrees with its percentages, rounded to one figure after the point)
+    for (let x = 1; x <= 30; x++) {
+      const pct = [x, 1, 1].map((p) => ((100 * p) / (x + 2)).toFixed(1)).join(':');
+      expect(sameDr(`${x}:1:1`, pct), pct).toBe(true);
+    }
+  });
+
+  it('is compared at once beside a very long number', () => {
+    const long = '1'.repeat(40000);
+    const t = performance.now();
+    expect(sameDr(long, '90:10')).toBe(false);
+    expect(sameDr(`${long}:1:1`, '90:5:5')).toBe(false);
+    expect(performance.now() - t).toBeLessThan(1500);
+  });
+
   it('is read whole from the text and from a table', () => {
     expect(String(parseValues('obtained in 85% yield, 90:5:5 dr').dr)).toContain('90:5:5');
     expect(String(rowFields({ dr: '90:5:5' }).dr)).toContain('90:5:5');
