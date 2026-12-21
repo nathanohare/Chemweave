@@ -3,7 +3,7 @@
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
-import { withoutDoctype, nestedDeeperThan, MAX_PART_NESTING, partTooDeep } from './xml';
+import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
@@ -500,8 +500,8 @@ export class PackageReader {
     // (its DOCTYPE cut out, as for OpenDocument parts: entities it declares are never expanded;
     // coordinators #805)
     const text = withoutDoctype(t);
-    // (a part nested very deep is refused before it is parsed: MAX_PART_NESTING)
-    if (nestedDeeperThan(text, MAX_PART_NESTING)) throw partTooDeep(path);
+    // (a part nested very deep is refused before it is parsed: partNestingLimit(), MAX_PART_NESTING in the app)
+    if (nestedDeeperThan(text, partNestingLimit())) throw partTooDeep(path);
     const doc = new DOMParser().parseFromString(text, 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) throw new Error(`${path} is not readable XML`);
     return doc;

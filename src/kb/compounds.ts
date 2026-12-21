@@ -5,6 +5,8 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { GAS_TAG, readPressureAt, unitAfterNumber } from '../chem/bench';
+import { oneSpace } from '../text/space-runs';
+import { notAfter } from '../regex-behind';
 
 /** A value as its source gives it, with the source's short name. */
 export interface Sourced { text: string; source: string }
@@ -36,11 +38,19 @@ export function vpMmHg(text: string): number | null {
   return vpRead(text)?.mmHg ?? null;
 }
 
+/**
+ * A vapor pressure's number and unit (vpRead), never read from inside a longer number: the last 40
+ * digits of 1 and 40 zeros are no reading (notAfter: old WebKit can't read a lookbehind).
+ */
+// (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits and commas at most
+// 40, as a run of "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000)
+const VP_PATTERN = notAfter(/(\d[\d,]{0,39}(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i, /[\d,]/);
+
 /** vpMmHg's reading and where in the text (with any tolerance taken out) it was written. */
 function vpRead(text: string): { mmHg: number; at: number; text: string } | null {
-  const t = text.replace(TOLERANCE, '');
-  // (an exponent's minus may be the true minus, "1.2e−3 mm Hg")
-  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(t);
+  // (runs of spaces read as one: TOLERANCE and VP_PATTERN would retry from each space of a long run)
+  const t = oneSpace(text).replace(TOLERANCE, '');
+  const m = VP_PATTERN.exec(t);
   if (!m) return null;
   const s = m[1].replace(/,/g, '').replace(/\s/g, '').replace('−', '-');
   const sci = /^([\d.]+)[xX×]10\^?([-+−]?\d+)$/.exec(s);
@@ -216,7 +226,8 @@ const DENSITY_LABEL = /^(?:density|specific gravity|sp\.? ?gr\.?|relative densit
  * "will sink" remark, and a flash point's closed cup (the usual test) don't count.
  */
 function saysMore(t: string, start: number, end: number, o: { density?: boolean; flash?: boolean; sameC?: number | null } = {}): boolean {
-  let rest = (t.slice(0, start) + ' ' + t.slice(end)).replace(SOURCE_TAG, ' ');
+  // (runs of spaces read as one: ROOM_TEMP would try every split of a run, taking seconds at thousands of spaces)
+  let rest = oneSpace(t.slice(0, start) + ' ' + t.slice(end)).replace(SOURCE_TAG, ' ');
   const same = o.sameC;
   if (typeof same === 'number') {
     rest = rest.replace(ANY_TEMP, (all, n: string, c?: string, d?: string, k?: string) => {

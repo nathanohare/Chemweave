@@ -133,6 +133,7 @@ import {
   type CharStyle, type PageBorder, type Watermark,
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
+import { trimEndNewlines } from '../text/space-runs';
 
 export interface DocModeHost {
   flash(msg: string, ms?: number): void;
@@ -7111,7 +7112,8 @@ export function onlyTable(html: string): boolean {
 export function tsvTable(text: string): ReturnType<typeof pastedTable> {
   // (a molfile or CXSMILES with a tab in it is a structure's text, pasted as text, not cells)
   if (isStructureText(text)) return null;
-  const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+  // (the end's line breaks taken off in one pass: an end-anchored pattern retries from each one of a long run)
+  const lines = trimEndNewlines(text.replace(/\r\n?/g, '\n')).split('\n');
   const tabs = (l: string) => l.split('\t').length - 1;
   if (!tabs(lines[0]) || lines.some((l) => tabs(l) !== tabs(lines[0]))) return null;
   return pastedTable(null, text);

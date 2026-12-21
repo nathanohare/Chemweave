@@ -3547,7 +3547,7 @@ export class SiMode {
     await this.act(async () => {
       const file = await pics.writePending();
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
-      const text = (await p.readSectionText(s)).replace(/\s+$/, '');
+      const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
     }, true, undefined, undefined, 'Insert Figure');
     this.focusTable = id;
@@ -3690,7 +3690,7 @@ export class SiMode {
     const id = newId('t');
     await this.act(async () => {
       await p.writeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' });
-      const text = (await p.readSectionText(s)).replace(/\s+$/, '');
+      const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}}`);
     });
     this.focusTable = id;

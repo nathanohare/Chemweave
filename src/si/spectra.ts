@@ -15,6 +15,7 @@ import { reportFrequency } from '../chem/nmr/frequency';
 import { plainDigits } from '../chem/nmr/peak-details';
 import { fieldDef } from './fields';
 import { markFloat } from './pyjson';
+import { trimEndNewlines } from '../text/space-runs';
 
 export const PER_PAGE = [1, 2, 4] as const;
 export const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
@@ -710,7 +711,7 @@ export function printKind(name: string): 'pdf' | 'picture' | 'listing' | 'peaks'
 
 /** A text report as lines to print (tabs to spaces, long lines cut), at most `most`: [lines, how many were left out]. */
 export function listingLines(text: string, most = 200, width = 110): [string[], number] {
-  const all = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map((l) => {
+  const all = trimEndNewlines(text.replace(/\r\n?/g, '\n')).split('\n').map((l) => {
     let out = '';
     for (const ch of l) out += ch === '\t' ? ' '.repeat(8 - (out.length % 8)) : ch;
     return out.length > width ? out.slice(0, width - 1) + '…' : out;
