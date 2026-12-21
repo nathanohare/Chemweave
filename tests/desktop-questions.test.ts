@@ -94,6 +94,21 @@ describe('a link to a file, in the desktop app', () => {
     await done;
   });
 
+  it('is not opened by the second click of a double-click on the link', async () => {
+    host();
+    const done = followLink('file:///C:/Example/notes.txt');
+    await tick();
+    const open = [...box()!.querySelectorAll('button')].find((b) => b.textContent === 'Open')!;
+    const click = (detail: number) => open.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+    click(2);
+    click(1);
+    expect(box()).toBeDefined();
+    await new Promise((r) => setTimeout(r, 550));
+    click(1);
+    await done;
+    expect(sys.opened).toEqual(['C:/Example/notes.txt']);
+  });
+
   it('shows the characters that would turn its name around or start a new line', async () => {
     host();
     const asked = [...await follow('file:///C:/Example/report%E2%80%AEfdp.exe', 'Cancel'), ...await follow('file:///C:/Example/a.txt%0A%0Asafe.exe', 'Cancel')];
@@ -167,7 +182,23 @@ describe('Custom Views, in the desktop app', () => {
     press('Save View');
     press('Save View');
     await tick();
+    expect(sys.asked).toHaveLength(1);
     expect(edits).toEqual(['Add View']);
+  });
+
+  it('Delete pressed twice asks once, and asks again after Cancel', async () => {
+    const { wb, views, edits } = setUp();
+    views.customViews();
+    press('Delete');
+    press('Delete');
+    await tick();
+    expect(sys.asked).toHaveLength(1);
+    expect(wb.customViews).toHaveLength(1);
+    sys.answer = true;
+    press('Delete');
+    await tick();
+    expect(sys.asked).toHaveLength(2);
+    expect(edits).toEqual(['Delete View']);
   });
 
   it('changes nothing when another file is showing by the time of the answer', async () => {

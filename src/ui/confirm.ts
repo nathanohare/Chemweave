@@ -29,13 +29,13 @@ export async function askConfirm(message: string, ok = 'OK'): Promise<boolean> {
  */
 export async function askOpen(title: string, message: string): Promise<boolean> {
   if (!desktop()) return window.confirm(message);
-  return await askChoice(title, message, [{ value: 'cancel', label: 'Cancel', focus: true }, { value: 'open', label: 'Open' }], 'cancel') === 'open';
+  return await askChoice(title, message, [{ value: 'cancel', label: 'Cancel', focus: true }, { value: 'open', label: 'Open', careful: true }], 'cancel') === 'open';
 }
 
 /** Whether an embedded object's file may open: a document or picture may, anything else only once the person says so. */
 export async function mayOpenObject(name: string): Promise<boolean> {
   return SAFE_OBJECT_FILE.test(name)
-    || askOpen('Open This Object?', `This object is a file named "${name}". Files like this can run programs on your computer. Open it only if you trust the document's source.`);
+    || askOpen('Open This Object?', `This object is a file named "${shownPath(name)}". Files like this can run programs on your computer. Open it only if you trust the document's source.`);
 }
 
 /**

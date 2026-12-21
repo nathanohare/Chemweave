@@ -1885,7 +1885,8 @@ export class Workspace {
     // (opened from a link: files on another computer are asked about once, and left closed on No)
     const far = this.fromLink > 0 ? [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)))] : [];
     const farSet = new Set(far);
-    const farOk = !far.length || await askOpen('Open These Files?', `${shownPath(baseName(path))} lists files on another computer on the network:\n\n${far.slice(0, 5).map(shownPath).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen them? Only open files you trust, from computers you trust.`);
+    const one = far.length === 1;
+    const farOk = !far.length || await askOpen(one ? 'Open This File?' : 'Open These Files?', `${shownPath(baseName(path))} lists ${one ? 'a file' : 'files'} on another computer on the network:\n\n${far.slice(0, 5).map(shownPath).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen ${one ? 'it' : 'them'}? Only open files you trust, from computers you trust.`);
     const leftClosed: string[] = [];
     for (const e of list.tabs) {
       const full = resolveIn(folder, e.file);

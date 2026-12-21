@@ -87,9 +87,14 @@ export class SheetViews {
     }, 'primary');
     list.addEventListener('dblclick', () => show.click());
     w.button('Add…', () => { w.close(); this.addView(); });
+    let asking = false;
     const del = w.button('Delete', () => void (async () => {
       const v = wb.customViews[list.selectedIndex];
-      if (!v || !await askConfirm(`Delete the view "${v.name}"?`, 'Delete')) return;
+      if (!v || asking) return;
+      asking = true;
+      const yes = await askConfirm(`Delete the view "${v.name}"?`, 'Delete');
+      asking = false;
+      if (!yes) return;
       // (another file may be showing by the time the answer comes)
       if (this.view.wb !== wb || !wb.customViews.includes(v)) return;
       this.host.edit('Delete View', () => wb.setCustomViews(wb.customViews.filter((x) => x !== v)));

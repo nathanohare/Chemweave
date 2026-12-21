@@ -75,6 +75,8 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
     await ws.openWorkspace(text, 'C:\\Work\\P.ciworkspace');
     expect(ask).toHaveBeenCalledTimes(1);
     expect(String(ask.mock.calls[0][1])).toContain(FAR);
+    expect(ask.mock.calls[0][0]).toBe('Open This File?');
+    expect(String(ask.mock.calls[0][1])).toMatch(/lists a file on[^]*Open it\?/);
     expect(reads).not.toContain(FAR);
     expect(reads).toContain('C:\\Work\\a.cdxml');
     expect(flashes.at(-1)).toMatch(/Not opened \(on another computer\)/);
