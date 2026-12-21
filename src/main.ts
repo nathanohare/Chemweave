@@ -227,7 +227,7 @@ import { DiagramPane } from './ui/diagram-pane';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
-import { refreshZooms, summaryParts, zoomGrid, zoomShape } from './deck/zoom';
+import { refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
@@ -7055,6 +7055,7 @@ let onCanvas = false;
 function slideSwitched(deck: Deck): void {
   editor.cropping = null;
   editor.lastEdited = null;
+  refreshZooms(deck, deck.index);
   const canvas = !!deck.current?.canvas;
   if (canvas !== onCanvas) showRulers();
   // each slide opens fitted to the window, as in PowerPoint: not at the zoom and scroll the last one was left at
@@ -10756,6 +10757,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
+  if (deck) await zoomsReady(deck);
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (focusTab() !== tab) return;
@@ -10774,6 +10776,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
+    refreshZooms(deck);
     pages = which.flatMap((i) => slidePages(deck, i).map((p) => ({
       w: deck.size.w, h: deck.size.h,
       items: recordSlide(p.page, p.doc),
@@ -10932,6 +10935,7 @@ function printSource(tab: Tab): PrintSource | null {
     };
   }
   if (deck) {
+    refreshZooms(deck);
     // (a canvas slide as its first keyframe; full-page slides print each keyframe)
     // (each slide split once, however many keyframes it prints: review F327)
     const split = new Map<number, ReturnType<typeof slidePages>>();
@@ -11074,6 +11078,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
+  if (deck) await zoomsReady(deck);
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
   if (focusTab() !== tab) return;
   // (what the Save As window below may let change: another tab can come to the front while it is open, and the
@@ -11100,6 +11105,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   let unmade = 0;
   if (deck) {
     const i = deck.index;
+    refreshZooms(deck, i);
     // a canvas slide: the keyframe picked, as a slide of its own
     // (a keyframe picked that is gone: the last one there is, review F328)
     const split = slidePages(deck, i);
