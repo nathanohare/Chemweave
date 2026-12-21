@@ -26,6 +26,7 @@ const ABBREVIATIONS = /(?:\b(?:e\.g|i\.e|etc|et al|vs|cf|approx|ca|Fig|Figs|Eq|E
 export function grammarIssues(text: string): GrammarIssue[] {
   const out: GrammarIssue[] = [];
   // a word twice ("the the"), not numbers ("10 10") or words that can be doubled ("had had", "that that")
+  // redos-ok: \1 is the word already read, one fixed text that starts with a letter, so the spaces before it end in one place
   for (const m of text.matchAll(/\b(\p{L}+)(\s+)(\1)\b/giu)) {
     const w = m[1].toLowerCase();
     if (['had', 'that', 'is', 'do', 'bye', 'very'].includes(w) || m[1].length < 2 && w !== 'a') continue;

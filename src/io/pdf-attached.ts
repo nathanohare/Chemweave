@@ -397,6 +397,7 @@ class Reader {
     for (;;) {
       i = this.skip(t, i);
       if (t.startsWith('trailer', i)) break;
+      // redos-ok: 32 characters at most
       const head = /^(\d{1,10})[ \t]+(\d{1,10})[ \t]*(?:\r\n|\r|\n|[ \t]+)/.exec(t.slice(i, i + 32));
       if (!head) return null;
       this.spend(head[0].length);

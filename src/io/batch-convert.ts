@@ -82,7 +82,7 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
   return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
-    .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(.*))?$/.exec(l)!; return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
+    .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(\S[^]*))?$/.exec(l)!; return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
     .filter((x) => !/^smiles$/i.test(x.smiles));
 }
 

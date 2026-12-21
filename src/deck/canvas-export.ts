@@ -514,7 +514,7 @@ export function slidePrintXml(xml: string): string {
     const m = re.exec(attrs);
     return m ? unescape(m[2] ?? m[3]) : null;
   };
-  const tag = /<(\/?)([\w.-]+(?::[\w.-]+)?)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|<\?[^>]*\?>|<!--[\s\S]*?-->|([^<]+)/g;
+  const tag = /<(\/?)([\w.-]+(?::[\w.-]+)?)((?:(?:[^>"'\w.-]|"[^"]*"|'[^']*')(?:[^>"']|"[^"]*"|'[^']*')*?)??)(\/?)>|<\?[^>]*\?>|<!--[\s\S]*?-->|([^<]+)/g;
   for (let m = tag.exec(xml); m; m = tag.exec(xml)) {
     const [, close, qname, attrs = '', empty, text] = m;
     if (text !== undefined) { if (stack.length) stack[stack.length - 1].text += unescape(text); continue; }

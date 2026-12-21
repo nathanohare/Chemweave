@@ -57,7 +57,7 @@ const paintOfCss = (prop: string): Paint | null => CSS_PAINT[prop] ?? (/^border(
 
 /** CSS declarations (a style attribute's or a style sheet's) with their colors changed. */
 function recolorCss(css: string, mode: ColorMode, text: boolean): string {
-  return css.replace(/(^|[;{\s])([a-z-]+)(\s*:\s*)([^;}]+)/g, (all, pre: string, prop: string, colon: string, value: string) => {
+  return css.replace(/(^|[;{\s])([a-z-]+)(\s*:\s*)([^;}\s][^;}]*)/g, (all, pre: string, prop: string, colon: string, value: string) => {
     let p = paintOfCss(prop);
     if (!p) return all;
     if (p === 'fill' && prop === 'fill' && text) p = 'text';

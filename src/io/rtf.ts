@@ -1027,7 +1027,7 @@ class RtfReader {
         // one that starts again (\r, \s), repeats the last (\c), is not in arabic numbers or has a numeric
         // picture (\#) is kept as Word had it, showing that text and still counting in its sequence;
         // a hidden one (\h, or in hidden text) still counts, shown as nothing; one in a header or footer (not part of the text's sequence) keeps its text
-        const sq = this.field && !this.note?.hf ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
+        const sq = this.field && !this.note?.hf ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))([^]*)/i.exec(this.field.inst) : null;
         if (sq) {
           const name = sq[1] ?? sq[2];
           const hid = /\\h\b/i.test(sq[3]);

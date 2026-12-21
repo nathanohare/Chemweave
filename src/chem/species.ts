@@ -79,8 +79,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
   if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
   // BF4−, NBu4+, N+ (a sign only; digits before it count atoms)
-  m = /^(.*?)([+-]+)$/.exec(t);
-  if (m && m[1]) { const q = chargeOf(m[2]); return Number.isNaN(q) ? null : { body: unbracket(m[1]), charge: q }; }
+  m = /^(.*[^+\-\r\n])([+-]+)$/.exec(t);
+  if (m) { const q = chargeOf(m[2]); return Number.isNaN(q) ? null : { body: unbracket(m[1]), charge: q }; }
   return { body: unbracket(t), charge: 0 };
 }
 

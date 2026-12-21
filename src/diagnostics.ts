@@ -56,6 +56,7 @@ const MAX_LOG_CHARS = 200_000;
  */
 export function redact(s: string): string {
   return s
+    // redos-ok: \1 is the separator already read, one fixed text, not a repeat of its own
     .replace(/\b[A-Za-z]:([\\/]+)(?:Users|users|USERS)\1(?:[^\\/:"<>|\r\n]+(?=\1)|[^\\/:\s"'<>|]+(?: (?:[A-Z][^\s\\/:"'<>|.,;!?)]*|(?:van|der|den|de|la|le|von|da|di|del|bin|al|el|ter|du|dos)(?![^\s\\/:"'<>|.,;!?)])))*)/g, '~')
     .replace(/\/(?:Users|home)\/(?:[^/"<>:\s]+(?: [^/"<>:\s]+){0,3}(?=\/)|[^/\s"'<>:]+(?: (?:[A-Z][^\s/"'<>:.,;!?)]*|(?:van|der|den|de|la|le|von|da|di|del|bin|al|el|ter|du|dos)(?![^\s/"'<>:.,;!?)])))*)/g, '~');
 }

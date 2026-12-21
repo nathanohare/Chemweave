@@ -234,7 +234,7 @@ export class GuideWindow {
       const page = path.slice(ROOT.length);
       const text = await load();
       this.texts.set(page, text);
-      this.titles.set(page, /^#\s+(.+)$/m.exec(text)?.[1].trim() ?? page);
+      this.titles.set(page, /^#\s+(\S.*)$/m.exec(text)?.[1].trim() ?? page);
     }));
     this.titles.set('README.md', 'Contents');
     const pages = [...ORDER.filter((p) => this.texts.has(p)), ...[...this.texts.keys()].filter((p) => !ORDER.includes(p))];

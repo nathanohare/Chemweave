@@ -360,6 +360,7 @@ export function statusHint(o: {
  * the tip lists the keys itself.
  */
 export function splitTitle(title: string, keysListed: boolean): { name: string; rest: string } {
+  // redos-ok: a tool's tooltip, a few sentences written in the program
   const m = /^(.*?)(?:\s*\(([^)]*)\))?(?:[.:]\s+|$)([\s\S]*)$/.exec(title);
   let name = (m?.[1] ?? title).trim(), rest = (m?.[3] ?? '').trim();
   const paren = m?.[2];

@@ -109,6 +109,7 @@ export function parseAdduct(text: string): Adduct {
   tail = plain(tail).replace(/[·•.]+(?=[+-]$)/, '').replace(/([+-])[·•.]+$/, '$1');
   t = head + tail;
   const s = t.replace(/[−–‐‑‒]/g, '-');
+  // redos-ok: an adduct is at most MAX_ADDUCT_LENGTH characters (checked above)
   const m = /^\[?(\d*)M((?:[+-]\d*(?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)*)\]?(\d*)([+-]?)$/.exec(s);
   if (!m) throw new Error(`“${text}” is not an adduct Chemweave can read. Write it like “[M+H]+”, “[M+Na]+” or “[M-H]-”.`);
   const n = m[1] ? Number(m[1]) : 1;

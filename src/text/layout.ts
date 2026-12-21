@@ -689,7 +689,8 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       if (!hy || gap <= hy.zone || (hy.limit > 0 && hyphensInRow >= hy.limit)) return null;
       // (in a document, as in Word, also a word in brackets, or with more after its letters:
       // "(methylenedioxy)phenylboronic" breaks in "methylenedioxy")
-      const m = (f.boxes ? /^([(\[{"'\u201c\u2018]*)(\p{L}+)(\S*)\s*$/u : /^()(\p{L}+)([^\p{L}\d\s]*)\s*$/u).exec(pText.slice(w.start, w.end));
+      // redos-ok: what follows the letters starts with none of them, so there is one way to split them
+      const m = (f.boxes ? /^([(\[{"'\u201c\u2018]*)(\p{L}+)((?:[^\p{L}\s]\S*)?)\s*$/u : /^()(\p{L}+)([^\p{L}\d\s]*)\s*$/u).exec(pText.slice(w.start, w.end));
       if (!m || m[2].length < 5 || (!hy.caps && m[2] === m[2].toUpperCase())) return null;
       // (a name with digits after its letters, such as triethylamine-d15, is never broken, though it
       // is several words here, split after its hyphen: from the word on to the next space is looked
