@@ -8796,11 +8796,13 @@ async function libraryLocation(): Promise<void> {
   const unread = (e: unknown) => showError(`The Library Location setting could not be read, so it can't be changed now (${e instanceof Error ? e.message : String(e)}).`);
   try { choice = await readPlaceChoice(keepStore()); } catch (e) {
     if (!(e instanceof DamagedPlaceError)) { await unread(e); return; }
-    // (cut short, so it can't be read however often it is tried: forgotten here, then chosen again below)
-    const forget = await ask('Library Location', [], { ok: 'Forget This Setting', note: 'The Library Location setting is damaged and can\'t be read, so your library can\'t be read or saved. Forget the setting to keep your library on this computer, or to choose its folder again. No library file is deleted.' });
+    // (cut short, so it can't be read however often it is tried. The library opened from a folder before the
+    // damage is still kept there: the setting names that folder again. Else it is forgotten here, then chosen again below)
+    const folder = lib.place.folder ?? null;
+    const forget = folder || await ask('Library Location', [], { ok: 'Forget This Setting', note: 'The Library Location setting is damaged and can\'t be read, so your library can\'t be read or saved. Forget the setting to keep your library on this computer, or to choose its folder again. No library file is deleted.' });
     if (!forget) return;
-    try { choice = await forgetDamagedPlace(keepStore()); } catch (again) { await unread(again); return; }
-    await lib.reload();
+    try { choice = await forgetDamagedPlace(keepStore(), folder); } catch (again) { await unread(again); return; }
+    if (!folder) await lib.reload();
   }
   const where = await lib.place.where().catch(() => '');
   const got = await ask('Library Location', [{
@@ -13918,7 +13920,8 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const how = doc.edit(label, () => fixAsItIsNow(issue, apply, again));
       if (how === 'done' && issue.fix === 'fit') flash(`Scaled to ${Math.round(scaled * 100)} % to fit ${r.size.name.replace(/ \(.*/, '').toLowerCase()}. Text in captions keeps its size.`, 6000);
       if (how === 'done') editor.changed();
-      else if (how === 'gone') flash('The figure no longer has this problem.');
+      else if (how === 'gone') flash('The figure has changed since it was checked, and this problem is no longer there. It has been checked again.', 6000);
+      else if (how === 'unchecked') flash('The figure can\'t be checked now, so nothing was changed.', 6000);
       else if (issue.fix !== 'fit') flash('This is in a picture, chart or table: change it there.');
       return how !== 'stuck';
     },

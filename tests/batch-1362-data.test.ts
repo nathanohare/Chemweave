@@ -45,6 +45,7 @@ import { guidesText, parseGuides, type CanvasGuides } from '../src/editor/guides
 import { buildGuidesToolbox } from '../src/ui/guides-toolbox';
 import { pictureFormat } from '../src/ui/picture-dialog';
 import { pdfDrawings } from '../src/ui/import-structures';
+import { grow, orthogonalisation, parseSymop, type Structure } from '../src/chem/crystal';
 import { parsePeptide } from '../src/chem/biopolymer';
 import { templateIcon } from '../src/ui/template-icons';
 import type { Template } from '../src/chem/templates';
@@ -78,9 +79,32 @@ describe('Export as SD File: text typed in the structure column', () => {
     const recs = parseSdf(sdfText(s, wb.drawingStyle));
     expect(recs.map((r) => r.data)).toEqual([[['Yield', '85']], [[head || 'Structure', 'pending']], [[head || 'Structure', 'not made']]]);
   });
+  it('a note under the table, after an empty row, is no record', () => {
+    const wb = book(), s = wb.sheet;
+    const col = [0, 1, 2].find((c) => s.cell(1, c)?.structure)!;
+    const other = [0, 1, 2].find((c) => s.shownText(0, c).trim() === 'Yield')!;
+    wb.build(() => { s.setInput(3, col, 'Yields are of isolated material.'); s.setInput(4, col, 'Run at room temperature.'); });
+    expect(parseSdf(sdfText(s, wb.drawingStyle)).map((r) => r.data)).toEqual([[['Yield', '85']]]);
+    // (with a value beside it, it is a record wherever it is)
+    wb.build(() => { s.setInput(6, col, 'pending'); s.setInput(6, other, '40'); });
+    const recs = parseSdf(sdfText(s, wb.drawingStyle));
+    expect(recs).toHaveLength(2);
+    expect(recs[1].data.map(([, v]) => v).sort()).toEqual(['40', 'pending']);
+  });
   it('a record with a structure gets no such item', () => {
     const wb = book();
     expect(parseSdf(sdfText(wb.sheet, wb.drawingStyle))[0].data).toEqual([['Yield', '85']]);
+  });
+});
+
+describe('Growing a crystal structure: a bond exactly as long as the longest allowed', () => {
+  it('is found where rounding puts the image a hair over half a cell away', () => {
+    // a made-up row of chlorine atoms half a cell apart along a: 4.98 / 2 = 2.49 Å, which is twice chlorine's covalent
+    // radius, 1.02 Å (Cordero et al., Dalton Trans. 2008, 2832), and the 0.45 Å allowed; the numbers are as before the fix of batch 1362
+    const at = (label: string, x: number) => ({ label, element: 'Cl', frac: [x, 0.1, 0.1], u: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], anisotropic: false, occupancy: 1, part: '' });
+    const s = { name: 'row', cell: [4.98, 10, 10, 90, 90, 90], symops: [parseSymop('x,y,z')], atoms: [at('Cl1', 0.033), at('Cl2', 0.533)], orth: orthogonalisation(4.98, 10, 10, 90, 90, 90) } as unknown as Structure;
+    const g = grow(s);
+    expect([g.atoms.length, g.bonds.length]).toEqual([10, 8]);
   });
 });
 

@@ -96,6 +96,33 @@ describe('Open Workspace', () => {
     expect(ws.active.name).toBe('a.cdxml');
   });
 
+  it('an untouched new drawing stays when every file listed is open already', async () => {
+    drawing('/data/a.cdxml', 1);
+    const { ws } = workspace();
+    await ws.openPath('/data/a.cdxml');
+    ws.newDrawing();
+    const blank = ws.active;
+    await open(ws, ['a.cdxml'], 0);
+    expect(ws.tabs).toContain(blank);
+    expect(ws.active.name).toBe('a.cdxml');
+  });
+
+  it('a file opened by hand meanwhile is not moved among the workspace\'s', async () => {
+    ['a', 'b', 'mine'].forEach((n, i) => drawing(`/data/${n}.cdxml`, i + 1));
+    disk.set('/data/P.chemsi', new Uint8Array([1]));
+    // (opened while an SI project of the workspace is being unpacked)
+    const w: { ws?: Workspace } = {};
+    const { ws, host } = workspace({ si: { open: async () => { await w.ws!.openPath('/data/mine.cdxml'); }, dirty: () => false } as never });
+    w.ws = ws;
+    host.edit('Draw', () => { host.addAtom(10, 10); });
+    ws.noteChange();
+    const first = ws.active;
+    await open(ws, ['a.cdxml', 'P.chemsi', 'b.cdxml'], 0);
+    // (it opened beside the tab showing, and stays there)
+    expect(ws.tabs.map((t) => t.name)).toEqual([first.name, 'mine.cdxml', 'a.cdxml', 'b.cdxml']);
+    expect(ws.active.name).toBe('a.cdxml');
+  });
+
   it('an SI project in it is asked to open behind, too', async () => {
     drawing('/data/a.cdxml', 1);
     disk.set('/data/P.chemsi', new Uint8Array([1]));
@@ -147,6 +174,15 @@ describe('Sync with Zotero: items of two libraries with one key', () => {
 describe('Library Location: a damaged setting', () => {
   type Place = typeof store;
   const KEY = 'library/place.json';
+  it('damaged after the library was opened from a folder, names that folder again, so it can be moved from there', async () => {
+    const mem = memoryStore();
+    await putText(mem, KEY, '{"folder":"S:/La');
+    const from = store.folderPlace('S:/Example') as { folder?: string };
+    expect(from.folder).toBe('S:/Example');
+    const forget = (store as Place).forgetDamagedPlace as (s: typeof mem, folder?: string | null) => Promise<unknown>;
+    expect(await forget(mem, from.folder)).toEqual({ folder: 'S:/Example' });
+    expect(await readPlaceChoice(mem)).toEqual({ folder: 'S:/Example' });
+  });
   it('can be forgotten, and the library is read and saved again', async () => {
     const mem = memoryStore();
     await putText(mem, KEY, '{"folder":"S:/La');

@@ -561,13 +561,18 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
   const written = (d: Doc): string => { const ex = molfileToSave(d, [...d.atoms.keys()]); mols?.push(ex); return ex.molblock.replace(/\n$/, ''); };
   const last = Math.max(s.lastRow, s.lastDataRow);
   // (from under the header: records with no structure above the first drawn one are records too)
+  // (the row of the last record written)
+  let lastRecord = -1;
   for (let r = headRow + 1; r <= last; r++) {
     const st = s.cell(r, col)?.structure;
     // (the title column's text is the record's title, not a data item; another column of the same header is one)
     const data = names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
-    const instead = st || (!data.length && r < first && !headed) ? '' : sdValue(sdfItemText(s, r, col));
+    // (nor is one alone in its row with an empty row between it and the last record: a footnote under the table)
+    const note = !data.length && ((r < first && !headed) || (lastRecord >= 0 && r > lastRecord + 1));
+    const instead = st || note ? '' : sdValue(sdfItemText(s, r, col));
     if (instead) data.push([colHead || 'Structure', instead]);
     if (!st && !data.length) continue;
+    lastRecord = r;
     // a record read from an SD file goes back as it was while its drawing is unchanged; any other
     // is written as a file molfile (labels kept as aliases, abbreviations as superatom groups)
     let mb = st?.source && structurePrint(st.contents) === st.source.print ? st.source.molblock

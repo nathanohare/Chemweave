@@ -436,7 +436,7 @@ export function grow(s: Structure): Grown {
   let largest = -Infinity;
   for (const a of s.atoms) largest = Math.max(largest, covalent(a.element));
   const reach = 2 * largest + BOND_TOLERANCE;
-  const reach2 = reach * reach;
+  const reach2 = reach * reach, nearly = reach + 1e-9;
   const spacing = orthInv.map((row) => 1 / Math.hypot(row[0], row[1], row[2]));
   const queue = placed.map((_, i) => i);
   const queued = new Set(queue);
@@ -451,8 +451,9 @@ export function grow(s: Structure): Grown {
       // u cells along an axis is at least u × the spacing of the cell's faces across it away)
       const u0 = f[0] + n0 - hf[0], u1 = f[1] + n1 - hf[1], u2 = f[2] + n2 - hf[2];
       // (u is at most half a cell, so when the image itself is out of reach along an axis, so is the
-      // one a cell either side of it: most images are passed over here)
-      if (Math.abs(u0) * spacing[0] > reach || Math.abs(u1) * spacing[1] > reach || Math.abs(u2) * spacing[2] > reach) continue;
+      // one a cell either side of it: most images are passed over here. Rounding can leave u a hair
+      // over half, 0.5000000000000001, with the image on its other side within reach: hence the slack)
+      if (Math.abs(u0) * spacing[0] > nearly || Math.abs(u1) * spacing[1] > nearly || Math.abs(u2) * spacing[2] > nearly) continue;
       for (let a = -1; a <= 1; a++) {
         if (Math.abs(u0 + a) * spacing[0] > reach) continue;
         for (let b = -1; b <= 1; b++) {

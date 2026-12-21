@@ -25,7 +25,7 @@ export interface PreflightHost {
   figure(): PreflightFigure | null;
   /** Select (and show) what lies in these places. */
   select(where: Rect[]): void;
-  /** Put a finding right; true when something changed. */
+  /** Put a finding right; true when the figure is to be checked again (something changed, or the finding is not as it was). */
   fix(issue: PreflightIssue, result: PreflightResult): boolean;
   /** The journal's drawing style, by name, when there is one. */
   styleFor(journalId: string): string | undefined;
@@ -216,7 +216,12 @@ export class PreflightPane {
     ex.className = 'primary';
     ex.textContent = 'Export for Journal…';
     ex.title = r.journal.vectorPreferred ? 'Save it as a PDF (shapes, not dots), as the journal asks' : `Save it as a picture at ${r.dpi} dpi, as the journal asks for this figure type`;
-    ex.addEventListener('click', () => { if (this.current()) this.host.exportFor(this.check() ?? r); });
+    // (a figure that can't be checked now is not exported by the old check: the pane says why instead)
+    ex.addEventListener('click', () => {
+      if (!this.current()) return;
+      const now = this.check();
+      if (now) this.host.exportFor(now); else this.refresh();
+    });
     btns.append(ex);
     const src = document.createElement('p');
     src.className = 'muted small pf-source';
@@ -262,7 +267,7 @@ export class PreflightPane {
       go.title = 'Select what this is about on the drawing';
       go.addEventListener('click', () => {
         if (!this.current()) return;
-        // (where it is now: the drawing may have been edited since the check)
+        // (where it is now: the drawing may have been edited since the check. One no longer there, or a figure that can't be checked, is shown so)
         const now = findingNow(i, this.check());
         if (now?.where?.length) this.host.select(now.where); else this.refresh();
       });

@@ -102,6 +102,8 @@ interface OpenAt {
   /** Asked as the tab opened would come to the front: true keeps it behind (and sets `kept`). */
   keepBehind?: () => boolean;
   kept?: boolean;
+  /** Given a list, each tab made for the file is added to it (a workspace's: every one it opened), never one opened meanwhile by hand. */
+  into?: Tab[];
 }
 
 export interface WorkspaceHooks {
@@ -931,10 +933,10 @@ export class Workspace {
    * again while it is still being read (a sheet, a document, a 3-D molfile the engine lays out)
    * waits for that and goes to its tab, so one file never gets two tabs.
    */
-  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name, stamp?: FileStamp | null, o: { behind?: boolean } = {}): Promise<boolean> {
+  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name, stamp?: FileStamp | null, o: { behind?: boolean; into?: Tab[] } = {}): Promise<boolean> {
     // (`behind`: the tab opened goes behind the tab showing without coming to the front, as the
     // tabs reopened after an update do, so none is drawn, recalculated or analyzed until it shows)
-    const at = (): OpenAt => ({ behind: !!o.behind });
+    const at = (): OpenAt => ({ behind: !!o.behind, into: o.into });
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
     if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp, at());
@@ -968,7 +970,13 @@ export class Workspace {
     const ext = extensionOf(file);
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
     if (ext === CHEMSI.extension && this.hooks.si) {
-      if (ref.kind === 'path') { await this.hooks.si.open(ref.path, { behind: !!at.behind }); return true; }
+      if (ref.kind === 'path') {
+        const had = new Set(this.tabs);
+        await this.hooks.si.open(ref.path, { behind: !!at.behind });
+        const t = this.tabs.find((x) => !had.has(x) && x.ref.kind === 'path' && samePath(x.ref.path, ref.path));
+        if (t) at.into?.push(t);
+        return true;
+      }
       if (this.hooks.si.openBytes) return this.hooks.si.openBytes(bytes, name, ref, stamp);
       // (a file dropped on the window comes without its place, so it couldn't be saved back)
       this.hooks.flash('Open SI project files with File ▸ Open SI Project…, or by double-clicking them.', 6000);
@@ -978,7 +986,7 @@ export class Workspace {
     if (ext === 'zip' && this.hooks.si?.openBytes && await this.hooks.si.isProjectZip?.(bytes)) return this.hooks.si.openBytes(bytes, name, ref, stamp);
     if (ext === WORKSPACE.extension) {
       // a workspace lists files by where they are, so it needs its own place on disk
-      if (ref.kind === 'path') await this.openWorkspace(new TextDecoder().decode(bytes), ref.path);
+      if (ref.kind === 'path') await this.openWorkspace(new TextDecoder().decode(bytes), ref.path, at.into);
       else await showError(`${name} is a workspace: open it with File ▸ Workspace ▸ Open Workspace in the desktop app.`);
       return ref.kind === 'path';
     }
@@ -1046,6 +1054,7 @@ export class Workspace {
   private place(t: Tab, at: OpenAt = {}): void {
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     at.made = t;
+    at.into?.push(t);
     // (a structure began to be drawn into the tab this copy replaces while the file was read: coming
     // to the front would end it into that tab, so the copy stays behind and is refused)
     if (!at.behind && at.keepBehind?.()) at.kept = true;
@@ -1858,8 +1867,9 @@ export class Workspace {
   /**
    * File > Workspace > Open Workspace: open every file a workspace lists, in order, beside the tabs already
    * open (a file already open just goes to its tab). Files that can't be found are named, not stopped for.
+   * `into`: the tabs it opens are added to it.
    */
-  async openWorkspace(text: string, path: string): Promise<void> {
+  async openWorkspace(text: string, path: string, into: Tab[] = []): Promise<void> {
     // a workspace that lists a workspace is opened too, but not one that is being opened already (A lists B lists A)
     const here = pathKey(path);
     if (this.workspacesOpening.includes(here)) {
@@ -1867,7 +1877,7 @@ export class Workspace {
       return;
     }
     this.workspacesOpening.push(here);
-    try { await this.quietly(() => this.openWorkspaceFiles(text, path)); } finally { this.workspacesOpening.pop(); }
+    try { await this.quietly(() => this.openWorkspaceFiles(text, path, into)); } finally { this.workspacesOpening.pop(); }
   }
   /** The workspaces being opened now, outermost first (where each came from). */
   private workspacesOpening: string[] = [];
@@ -1879,7 +1889,7 @@ export class Workspace {
    */
   fromLink = 0;
 
-  private async openWorkspaceFiles(text: string, path: string): Promise<void> {
+  private async openWorkspaceFiles(text: string, path: string, into: Tab[]): Promise<void> {
     let list;
     try {
       list = parseWorkspace(text);
@@ -1915,11 +1925,12 @@ export class Workspace {
         continue;
       }
       // (the file's own tab: one already open may be a canvas beside a document, which shows instead)
-      const had = new Set(this.tabs);
-      const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full }, baseName(full), stamp, { behind: true });
+      const got: Tab[] = [];
+      const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full }, baseName(full), stamp, { behind: true, into: got });
       opened.push(ok ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, full)) ?? null : null);
-      const made = this.tabs.filter((t) => !had.has(t));
-      for (const t of made) added.add(t);
+      // (only the tabs made for this file, in their order, and still open: the person may open and close others meanwhile)
+      const made = this.tabs.filter((t) => got.includes(t));
+      for (const t of made) { added.add(t); into.push(t); }
       if (last && made.length && this.tabs.includes(last)) {
         for (const t of made) this.tabs.splice(this.tabs.indexOf(t), 1);
         this.tabs.splice(this.tabs.indexOf(last) + 1, 0, ...made);
@@ -1943,7 +1954,8 @@ export class Workspace {
     else if (last && this.active === first) this.activate(last, true);
     // (the tab showing already is not entered again by activate: the window still has to fit the drawing that came in beside it)
     if (pair && show && show === showing) this.hooks.enter(show, false);
-    if (spare && !opened.includes(spare)) this.dropUntouched(spare, spareChanges);
+    // (an untouched new drawing gives its place to the files opened: with every file open already, it stays)
+    if (spare && added.size && !opened.includes(spare)) this.dropUntouched(spare, spareChanges);
     this.workspacePath = path;
     this.hooks.remember?.(path);
     const n = opened.filter((t) => t).length;

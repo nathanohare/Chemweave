@@ -193,6 +193,35 @@ describe('Check Figure for Journal: the drawing edited since the check', () => {
     expect(applied).toEqual([]);
     expect(findingNow(issue(0.1), result(issue(1, { rule: 'text-min', fix: 'text' })))).toBeUndefined();
   });
+  it('another caption that is too small is not taken for the one put right by hand', () => {
+    const at = (x: number) => ({ x1: x, y1: 0, x2: x + 20, y2: 10 });
+    const small = (rule: 'text-min' | 'text-usual', ...xs: number[]) => issue(8, { rule, level: rule === 'text-min' ? 'error' : 'warning', fix: 'text', where: xs.map(at), sizes: xs.map(() => 4) });
+    const applied: PreflightIssue[] = [];
+    const apply = (i: PreflightIssue) => { applied.push(i); return true; };
+    expect(fixAsItIsNow(small('text-min', 0), apply, () => result(small('text-usual', 100)))).toBe('gone');
+    expect(fixAsItIsNow(small('text-min', 0), apply, () => result(small('text-min', 100)))).toBe('gone');
+    expect(applied).toEqual([]);
+    // (one of two put right: the other of the same finding is still its)
+    const left = small('text-min', 100);
+    expect(findingNow(small('text-min', 0, 100), result(left))).toBe(left);
+  });
+  it('a figure that can\'t be checked now is not taken for one without the problem', () => {
+    const applied: number[] = [];
+    expect(fixAsItIsNow(issue(0.1), (i) => { applied.push(i.want!); return true; }, () => null)).toBe('unchecked');
+    expect(applied).toEqual([]);
+    let there = true;
+    const sent: number[] = [];
+    const pane = new PreflightPane({
+      figure: () => (there ? { items: [], box: { x1: 0, y1: 0, x2: 100, y2: 200 } } : null),
+      select: () => {}, fix: () => false, styleFor: () => undefined, useStyle: () => {}, open: () => {},
+      exportFor: (r) => { sent.push(r.w); }, whose: () => 'tab',
+    });
+    pane.show();
+    there = false;
+    [...document.querySelectorAll<HTMLButtonElement>('.preflight-pane .pf-buttons .primary')].pop()!.click();
+    expect(sent).toEqual([]);
+    expect([...document.querySelectorAll('.preflight-pane .a11y-summary')].pop()!.textContent).toBe('No figure to check.');
+  });
   it('Export uses the figure as it is now, not as it was checked', () => {
     let w = 3000;
     const sent: number[] = [];
@@ -244,6 +273,13 @@ describe('Selection Pane: a row dropped after another slide came up', () => {
     const { doc, edits, drag } = setup();
     drag(() => doc.edit('Delete', () => doc.removeShape([...doc.shapes.keys()][0])));
     expect(edits).toEqual([]);
+  });
+  it('keeps an order changed from the keyboard during the drag', () => {
+    const { doc, edits, drag } = setup();
+    const ids = [...doc.shapes.keys()];
+    drag(() => doc.edit('Bring to Front', () => doc.updateShape(ids[0], { z: 9 })));
+    expect(edits).toEqual([]);
+    expect(ids.map((id) => doc.shapes.get(id)!.z)).toEqual([9, 2, 3]);
   });
   it('still reorders the slide it began on', () => {
     const { edits, drag } = setup();

@@ -23,6 +23,8 @@ export interface LibraryPlace {
   writeFile(name: string, data: Uint8Array): Promise<void>;
   /** Delete an attachment (a PDF taken off its reference). */
   removeFile(name: string): Promise<void>;
+  /** The folder it is, when it is one the person chose. */
+  folder?: string;
   /** In words, for the Library Location window. */
   where(): Promise<string>;
   /** Where an attachment is on disk, to open it in its own program (desktop app); null in a browser. */
@@ -116,6 +118,7 @@ export function folderPlace(folder: string): LibraryPlace {
   const file = joinPath(folder, LIBRARY_FILE);
   const pdfs = joinPath(folder, ATTACHMENTS_FOLDER);
   return {
+    folder,
     async read() {
       // (null only when there is no library file yet: a folder that can't be looked at, a share gone
       // for a moment or one it may not read, throws, so a save never takes it for none and writes
@@ -203,13 +206,14 @@ export function placeOnceChosen(store: KeepStore): LibraryPlace {
 
 /**
  * Forget a choice of place that is damaged, so the library is this computer's own until a folder is
- * chosen again. One that can be read again by now, or only can't be opened, is left as it is.
+ * chosen again; or, given the `folder` the library is open from, name that again. One that can be
+ * read again by now, or only can't be opened, is left as it is.
  */
-export async function forgetDamagedPlace(store: KeepStore): Promise<PlaceChoice> {
+export async function forgetDamagedPlace(store: KeepStore, folder: string | null = null): Promise<PlaceChoice> {
   try { return await readPlaceChoice(store); } catch (e) {
     if (!(e instanceof DamagedPlaceError)) throw e;
-    await writePlaceChoice(store, { folder: null });
-    return { folder: null };
+    await writePlaceChoice(store, { folder });
+    return { folder };
   }
 }
 

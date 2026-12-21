@@ -147,14 +147,15 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
 }
 
 /**
- * The finding of a new check that `was` is now: the same rule's, else one with the same fix that
- * still needs it. Undefined when the figure no longer has the problem.
+ * The finding of a new check that `was` is now: the same rule's, about at least one of the same
+ * places (another caption that is too small is another problem, shown by a new check). Undefined
+ * when there is none: put right already, or what it was about has moved. Null when the figure
+ * couldn't be checked (`r` null), which says nothing about the finding.
  */
-export function findingNow(was: PreflightIssue, r: PreflightResult | null): PreflightIssue | undefined {
-  const same = r?.issues.filter((i) => i.fix === was.fix) ?? [];
-  return same.find((i) => i.rule === was.rule && i.level === was.level && i.title === was.title)
-    ?? same.find((i) => i.rule === was.rule && (i.level === was.level || i.level === 'error' || i.level === 'warning'))
-    ?? (was.fix ? same.find((i) => i.level === 'error' || i.level === 'warning') : undefined);
+export function findingNow(was: PreflightIssue, r: PreflightResult | null): PreflightIssue | undefined | null {
+  if (!r) return null;
+  const places = was.where ?? [];
+  return r.issues.find((i) => i.rule === was.rule && i.fix === was.fix && (!places.length || !!i.where?.some((b) => places.some((a) => overlaps(a, b)))));
 }
 
 /**
@@ -177,11 +178,12 @@ export function fixUntilDone(first: PreflightIssue, apply: (issue: PreflightIssu
 
 /**
  * Put a finding right as the figure is now: `was` may be from before the last edit, with other sizes
- * and places. 'gone' when the figure no longer has the problem (nothing is changed), 'stuck' when it
- * has it and nothing could be changed.
+ * and places. 'gone' when the finding is no longer there (see findingNow), 'unchecked' when the
+ * figure can't be checked now (nothing is changed in either case), 'stuck' when it is there and
+ * nothing could be changed.
  */
-export function fixAsItIsNow(was: PreflightIssue, apply: (issue: PreflightIssue) => boolean, check: () => PreflightResult | null): 'done' | 'gone' | 'stuck' {
+export function fixAsItIsNow(was: PreflightIssue, apply: (issue: PreflightIssue) => boolean, check: () => PreflightResult | null): 'done' | 'gone' | 'unchecked' | 'stuck' {
   const now = findingNow(was, check());
-  if (!now) return 'gone';
+  if (!now) return now === null ? 'unchecked' : 'gone';
   return fixUntilDone(now, apply, check) ? 'done' : 'stuck';
 }
