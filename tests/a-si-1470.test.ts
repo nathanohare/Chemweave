@@ -389,7 +389,7 @@ describe('an Excel report with a simulated pattern on another sheet', () => {
     expect(found(workbook([['Simulated', simulated], ['Data', [['m/z'], [205.1339]]]]))).toBeUndefined();
   });
   it('and leaves no observed value out for a word in a sheet’s name or title', () => {
-    // (188.1089 is 10.1 ppm from 188.1070: outside the 10 ppm)
+    // (no source needed: made-up peak lists. 188.1089 is 10.1 ppm from 188.1070: outside the 10 ppm)
     const near: (string | number)[][] = [['m/z', 'Intensity'], [188.1072, 1000]], far: (string | number)[][] = [['m/z', 'Intensity'], [188.1089, 900]];
     for (const n of ['Calibrated', 'Calibrated peaks', 'Recalibrated spectrum', 'Lock mass corrected', 'Post-calibration', 'Calc vs exp', 'Obs vs Calc', 'HRMS calc', 'Calcd 3a', 'Simultaneous ESI', 'Peaks vs theoretical', 'Theory peaks', 'Calibration', 'SIM']) expect(found(workbook([[n, near], ['Raw', far]])), n).toBe(188.1072);
     for (const t of ['Calibration report', 'Theoretical and observed peaks', 'Calculated 188.1070, found 188.1074']) expect(found(workbook([['Sheet1', [[t], ...near]], ['Sheet2', far]])), t).toBe(188.1072);
