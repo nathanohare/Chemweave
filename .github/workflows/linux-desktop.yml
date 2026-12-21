@@ -36,7 +36,7 @@ concurrency:
 jobs:
   kwin:
     name: KWin window check
-    if: !github.event.pull_request.draft
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

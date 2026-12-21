@@ -561,6 +561,10 @@ describe('draft pull requests', () => {
     }
   });
 
+  it('starts no if: with a bare "!", which YAML reads as a tag (GitHub then refuses the whole file)', () => {
+    for (const f of workflows) expect(text(f).match(/^\s*(?:- )?if:\s*!.*$/gm) ?? [], f).toEqual([]);
+  });
+
   it('leaves every required check missing on a draft, so a skipped job is never read as passed', () => {
     const names = GATED.flatMap((f) => checks(f, pr(true)).map((x) => x.name));
     for (const r of REQUIRED) expect(names, r).not.toContain(r);

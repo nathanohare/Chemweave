@@ -40,7 +40,7 @@ concurrency:
 
 jobs:
   chemdraw-library:
-    if: !github.event.pull_request.draft
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

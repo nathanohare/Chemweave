@@ -35,7 +35,7 @@ jobs:
   # sweep in the build job on the pull request into main, and in full by hand: docs/developers.md).
   tests:
     name: tests (${{ matrix.part }}/4)
-    if: !github.event.pull_request.draft
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -111,7 +111,7 @@ jobs:
   # before anything reaches main. The job keeps its name: "build" is a required check on staging.
   build:
     name: ${{ github.event.pull_request.draft && 'build (draft, runs when marked ready)' || 'build' }}
-    if: !github.event.pull_request.draft
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
