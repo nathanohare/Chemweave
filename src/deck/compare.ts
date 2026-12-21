@@ -422,7 +422,9 @@ function textLook(c: Caption): string {
   const runs: [number, string][] = [];
   for (const { text, ...r } of c.runs as TextRun[]) {
     if (!text) continue;
-    const look = rounded(r), last = runs[runs.length - 1];
+    // (bold or italic switched off in a title or text placeholder, whose master may have it on, is a look of its own)
+    const off = c.ph ? `${r.bold === false ? ' not bold' : ''}${r.italic === false ? ' not italic' : ''}` : '';
+    const look = rounded(r) + off, last = runs[runs.length - 1];
     if (last && last[1] === look) last[0] += text.length; else runs.push([text.length, look]);
   }
   // (each paragraph with the alignment it has, its own or the box's, and what it has besides that isn't the usual)

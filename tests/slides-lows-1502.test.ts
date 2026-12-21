@@ -256,6 +256,8 @@ describe('Compare', () => {
     const title = (more: Partial<Caption>) => view((d) => d.addCaption({ x: 100, y: 100, runs: [{ text: 'Results' }], justify: 'left', ph: 'title', ...more }));
     expect(slideDifferences(title({}), title({ runs: [{ text: 'Results', color: '#e3001b' }] }))).toEqual(['Title formatting changed']);
     expect(slideDifferences(title({}), title({ justify: 'center' }))).toEqual(['Title formatting changed']);
+    // (a master's bold switched off)
+    expect(slideDifferences(title({}), title({ runs: [{ text: 'Results', bold: false }] }))).toEqual(['Title formatting changed']);
     expect(slideDifferences(title({}), title({ y: 300 }))).toEqual(['Moved: 1 object']);
     expect(slideDifferences(title({}), title({}))).toEqual([]);
   });
