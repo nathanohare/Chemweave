@@ -2842,6 +2842,7 @@ export class SheetView {
     const hidden = (at: Cursor) => (dr ? s.hiddenRows.has(at.r) : s.hiddenCols.has(at.c));
     const step = (at: Cursor, by: 1 | -1 = 1): Cursor => {
       let { r, c } = at;
+      // bounded: one row or column a time, and only those on the sheet can be hidden
       do { r += by * dr; c += by * dc; } while (hidden({ r, c }));
       return { r, c };
     };
