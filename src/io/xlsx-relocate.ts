@@ -665,7 +665,8 @@ export function restoreSheet(
     });
   }
 
-  const autoPx = new Set((ms.autoRows ?? []).map(([, px]) => px));
+  // (by the row each was fitted on: another row of the same height may have been set by hand)
+  const autoPx = new Map((ms.autoRows ?? []).map(([r, px]) => [r, px]));
   for (const [r, px] of ms.autoRows ?? []) {
     const to = m.row(r);
     if (to !== null && s.rowHeights.get(to) === px) s.setRowHeight(to, undefined);
@@ -690,9 +691,9 @@ export function restoreSheet(
       const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
       s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
       out.structures++;
-      // a row grown to fit it here (Excel was given a set height): it keeps fitting
+      // a row grown to fit it here (Excel was given a set height): it keeps fitting (only the height its own row was fitted to)
       const h = s.rowHeights.get(p.r);
-      if (h !== undefined && autoPx.has(h)) s.setRowHeight(p.r, undefined);
+      if (h !== undefined && autoPx.get(x.r) === h) s.setRowHeight(p.r, undefined);
     } else if (x.computed) {
       // worked out by its property column again (if that column is still there)
       if (s.colDefs.has(p.c)) s.setCell(p.r, p.c, { style });
@@ -764,6 +765,9 @@ export function restoreSheet(
         }
       }
     } else s.setCell(p.r, p.c, { ...cur, style });
+    if (x.subtotal && x.subtotal === cur?.input && /^=SUBTOTAL\(/i.test(x.subtotal) && m.row(x.r) === p.r && m.col(x.c) === p.c) {
+      s.setCell(p.r, p.c, { ...s.cell(p.r, p.c), subtotal: true });
+    }
     if (x.compound && isCard(x.compound)) { const y = s.cell(p.r, p.c); s.setCell(p.r, p.c, { ...y, compound: x.compound }); }
   });
   // rows Excel had fitted, given to it as set heights: fitted rows again while Excel left them so

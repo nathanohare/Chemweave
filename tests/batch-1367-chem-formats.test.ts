@@ -8,6 +8,7 @@ import { ACS_1996 } from '../src/style';
 import { readCml } from '../src/io/cml';
 import { toMolfile } from '../src/chem/molfile';
 import { labelTip } from '../src/chem/label-tip';
+import { labelGivesPair } from '../src/chem/given-pairs';
 import { addFileNicknames, labelGraph, removeNickname } from '../src/chem/labels';
 import { oneBondSmiles } from '../src/chem/expand';
 import { countElectrons } from '../src/chem/electrons';
@@ -212,7 +213,8 @@ describe('labels joined to a metal by a dative bond, review fixes', () => {
   it('shows an N2 or O2 label on a metal as dinitrogen or dioxygen in its tooltip, formula and electron count', () => {
     // (N2, N≡N, and O2, O=O: two-electron L ligands, as for a neutral donor on a metal; Crabtree, The
     // Organometallic Chemistry of the Transition Metals, ch. 2, the covalent (neutral ligand) model)
-    for (const [label, smiles] of [['N2', '*N#N'], ['O2', '*O=O']] as const) {
+    // (the tooltip draws the pair given as a dative bond from the giving atom, as for PPh3 or en since PR #1308)
+    for (const [label, smiles] of [['N2', '*<-N#N'], ['O2', '*<-O=O']] as const) {
       expect(labelTip(label, [0]), label).toMatchObject({ smiles, formula: label });
       const { d, pd } = onPd(label);
       const lig = countElectrons(d, pd)[0]?.ligands.find((l) => l.name === label);
@@ -382,6 +384,15 @@ describe('charged O2 labels on a metal, outside review fixes', () => {
     d.edit('Draw', () => { const co = d.addAtom(0, 0, 27).id; const o = d.addAtom(30, 0, 8, { label: 'O2', charge: -1 }).id; d.addBond(co, o, 1); });
     const bonds = writeMolFile(d).text.split('\n').filter((l) => /^M {2}V30 \d+ \d+ \d+ \d+$/.test(l)).map((l) => Number(l.split(/\s+/)[3]));
     expect(bonds).not.toContain(9);
+    // (the one rule the molfile writer, the CDXML writer, the tooltip and Contract share says the same;
+    // uncharged, dioxygen gives its pair, as an L ligand)
+    const o = [...d.atoms.values()][1];
+    const b = [...d.bonds.values()][0];
+    expect(labelGivesPair(d, o, b, { files: true })).toBe(false);
+    expect(labelGivesPair(d, o, b)).toBe(false);
+    const e = new Doc();
+    e.edit('Draw', () => { const m = e.addAtom(0, 0, 27).id; const n = e.addAtom(30, 0, 7, { label: 'N2' }).id; e.addBond(m, n, 1); });
+    expect(labelGivesPair(e, [...e.atoms.values()][1], [...e.bonds.values()][0], { files: true })).toBe(true);
   });
 
   it('expands a charged O2 label on a metal as the O–O chain the charge goes on, as the file writer does, not as O=O', () => {
