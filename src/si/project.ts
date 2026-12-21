@@ -40,6 +40,8 @@ export interface FlagEntry { anchor: string; flag: FlagRecord; resolved: boolean
 
 /** The Spectra section's name (SI Assistant's spectra.DEFAULT_NAME). */
 const SPECTRA_NAME = 'Spectra';
+/** The vector copies a text's figure may keep beside its picture, of the same name (the drawing it was pasted as). */
+const TEXT_FIGURE_VECTORS = ['cdxml', 'emf', 'pdf', 'cdx'] as const;
 
 /** The project.json format this reads and writes. A newer one opens read-only (it may hold what this would lose). */
 export const FORMAT_VERSION = 1;
@@ -110,6 +112,8 @@ export class SiProjectError extends Error {}
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** Whether a line of a Custom section's text places figure or table `id`, read as the text prints it (its id trimmed, after an !align{…}). */
+const placesObject = (line: string, kind: 'figure' | 'table', id: string): boolean => parseMarkup(line)[0][kind] === id;
 
 /** The settings a new project starts with (and that a project missing one of them gets). */
 export function defaultSettings(title: string): Json {
@@ -492,8 +496,13 @@ export class SiProject {
     }
     const refs = await this.readJson(REFERENCES_FILE);
     if (!refs.ok) this.warnings.push(`${REFERENCES_FILE} ${refs.why}; the reference list is shown empty and is not saved over.`);
+    // (a file that holds something other than a list of references, one reference on its own, null
+    // or a list with an entry that isn't one, is kept as it is too: adding a reference would
+    // otherwise write a list over it, or one without those entries)
+    const notList = refs.ok && refs.data !== undefined && !(Array.isArray(refs.data) && refs.data.every(isObj));
+    if (notList) this.warnings.push(`${REFERENCES_FILE} is not a list of references; the reference list is shown empty and is not saved over.`);
     this.references = refs.ok && Array.isArray(refs.data) ? refs.data.filter(isObj) : [];
-    this.refsUnread = !refs.ok;
+    this.refsUnread = !refs.ok ? 'could not be read when the project opened' : notList ? 'is not a list of references' : '';
     const flagText = await this.folder.readText(FLAGS_FILE).catch(() => undefined);
     const flagFile = flagText === undefined ? null : parseFlagFile(flagText);
     this.flagFile = flagFile ?? emptyFlagFile();
@@ -523,7 +532,8 @@ export class SiProject {
       this.warnings.unshift(`This project was saved by a newer version (file format ${this.savedFormat}), so it is open read-only here: saving could lose what that version added.`);
     }
   }
-  private refsUnread = false;
+  /** Why references.json is not saved over ('' when it is read): as said when the project opened. */
+  private refsUnread = '';
 
   private async loadSections(tree: unknown[], files: string[]): Promise<SiSection[]> {
     const found = new Map<string, SiSection>();
@@ -961,7 +971,7 @@ export class SiProject {
 
   async saveReferences(): Promise<void> {
     this.checkWritable();
-    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} could not be read when the project opened, so it is not saved over. Repair it, then reopen the project.`);
+    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`);
     await this.writeJson(REFERENCES_FILE, this.references);
   }
 
@@ -1411,7 +1421,7 @@ export class SiProject {
     const front = owner === 'general' ? await this.frontDataToChange() : null;
     const others: Record<string, Uint8Array> = {};
     const vext = (opts.vectorExt ?? '').toLowerCase().replace(/^\./, '');
-    if (opts.vector && ['emf', 'pdf', 'cdxml', 'cdx'].includes(vext)) others[vext] = opts.vector;
+    if (opts.vector && (TEXT_FIGURE_VECTORS as readonly string[]).includes(vext)) others[vext] = opts.vector;
     const rel = await this.addPictureIn(folder, (opts.stem || 'figure') + (ext.startsWith('.') ? ext : `.${ext}`), bytes, others);
     const id = newId('f');
     const entry: Json = { file: rel, label: (opts.label ?? '').trim() };
@@ -1557,6 +1567,11 @@ export class SiProject {
     await this.saveSection(s);
   }
 
+  /** How many paragraphs of a Custom section's text place a figure or table (two or more for a paragraph copied). */
+  async textObjectUses(s: SiSection, kind: 'figure' | 'table', id: string): Promise<number> {
+    return (await this.readSectionText(s)).split('\n').filter((l) => placesObject(l, kind, id)).length;
+  }
+
   /**
    * Take a figure or table out of a Custom section: its paragraph leaves the text, and its picture
    * (with the drawing or metafile it was made from) or its table's file goes to the Trash, as SI
@@ -1569,9 +1584,15 @@ export class SiProject {
     const text = await this.readSectionText(s);
     const lines = text.split('\n');
     // (its placements as the text is read and printed: "!align{center}  !table{…}", with two spaces, is no placement)
-    const placed = (l: string): boolean => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; };
-    const at = lines.findIndex(placed);
+    const at = lines.findIndex((l) => placesObject(l, kind, id));
     const line = at >= 0 ? lines[at] : '';
+    // (a paragraph copied, so the figure or table shows in two places: only this use goes, and its
+    // record and file stay for the other)
+    if (at >= 0 && lines.some((l, i) => i !== at && placesObject(l, kind, id))) {
+      lines.splice(at, 1);
+      await this.writeSectionText(s, lines.join('\n'));
+      return;
+    }
     const align = /^!align\{([^}]*)\}/.exec(line)?.[1] ?? '';
     const figs = isObj(s.data.figures) ? s.data.figures : {};
     const fig = kind === 'figure' && Object.hasOwn(figs, id) && isObj(figs[id]) ? (figs[id] as Json) : {};
@@ -1581,17 +1602,21 @@ export class SiProject {
     if (file && (await this.folder.exists(join(s.folder, file)))) {
       const main = join(s.folder, file);
       const stem = main.replace(/\.[^./]+$/, '');
-      const companions = kind === 'figure' && stem !== main ? [`${stem}.cdxml`, `${stem}.emf`].filter((x) => x !== main) : [];
+      // (every vector copy addTextFigure keeps beside the picture: TEXT_FIGURE_VECTORS)
+      // (one another figure of the section shows as its own file, in a project made elsewhere, stays)
+      const others = new Set(Object.entries(figs).filter(([k, v]) => k !== id && isObj(v)).map(([, v]) => join(s.folder, str((v as Json).file))));
+      const companions = kind === 'figure' && stem !== main ? TEXT_FIGURE_VECTORS.map((x) => `${stem}.${x}`).filter((x) => x !== main && !others.has(x)) : [];
       const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
       // (an older project's edited copy: its original goes too, with how it was edited, so Restore
-      // brings back both, unless another figure of the section shows that original)
+      // brings back both, unless another figure of the section shows that original; its vector copies, as
+      // the picture's own, stay when another figure shows one of them: outside review of #1295)
       const edit = kind === 'figure' ? pictureEditOf(fig) : null;
       const origPaths: string[] = [];
       if (edit && file !== edit.original) {
         const shared = Object.entries(figs).some(([k, v]) => k !== id && isObj(v) && (str(v.file) === edit.original || (isObj(v[EDIT_KEY]) && str((v[EDIT_KEY] as Json).original) === edit.original)));
         const om = join(s.folder, edit.original);
         const os = om.replace(/\.[^./]+$/, '');
-        if (!shared && nameOf(om) !== nameOf(main) && (await this.folder.exists(om))) origPaths.push(om, ...(os !== om ? [`${os}.cdxml`, `${os}.emf`].filter((x) => x !== om) : []));
+        if (!shared && nameOf(om) !== nameOf(main) && (await this.folder.exists(om))) origPaths.push(om, ...(os !== om ? TEXT_FIGURE_VECTORS.map((x) => `${os}.${x}`).filter((x) => x !== om && !others.has(x)) : []));
       }
       const origHere: string[] = [];
       for (const x of origPaths) if (await this.folder.exists(x)) origHere.push(x);
@@ -1604,7 +1629,7 @@ export class SiProject {
       });
     }
     // (every placement of it: one left behind would name a figure or table that is gone)
-    if (at >= 0) await this.writeSectionText(s, lines.filter((l) => !placed(l)).join('\n'));
+    if (at >= 0) await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n'));
     if (kind === 'figure' && Object.hasOwn(figs, id)) {
       const next = cloneJson(figs);
       delete next[id];
@@ -1925,7 +1950,7 @@ export class SiProject {
           // (the flags of a field taken off the page on purpose are set aside with it: not counted, nor printed as comments, until it is added back)
           const off = offPage(c);
           for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r && !off.has(key)) add(compoundAnchor(c.id, key), r); }
-          for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && at.kind === 'compound' && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
+          for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && (at.kind === 'compound' || at.kind === 'note') && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
         }
         walk(s.children);
       }
@@ -2509,7 +2534,7 @@ export class SiProject {
   /** Add a reference (from My Library, or typed): it gets an id of its own; one already there with the same DOI is used instead. */
   async addReference(ref: Json): Promise<string> {
     this.checkWritable();
-    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} could not be read when the project opened, so it is not saved over. Repair it, then reopen the project.`);
+    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`);
     const doi = str(ref.doi).trim().toLowerCase();
     const same = doi ? this.references.find((r) => str(r.doi).trim().toLowerCase() === doi) : undefined;
     if (same) return str(same.id);

@@ -214,7 +214,7 @@ export function pictureDpi(b: Uint8Array, mime: string): number | null {
       const len = dv.getUint32(i);
       const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
       // (a density of 0 says nothing, PNG 1.2 section 4.2.4.2: the picture is at 96 an inch, not infinitely big)
-      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const x = dv.getUint32(i + 8); return x > 0 ? x * 0.0254 : null; }
+      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const ppm = dv.getUint32(i + 8); return ppm > 0 ? ppm * 0.0254 : null; }
       if (type === 'IDAT' || type === 'IEND') break;
       i += 12 + len;
     }
@@ -233,7 +233,8 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
   if (!mime || !['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/bmp', 'image/webp'].includes(mime)) return null;
   const px = imageSize(bytes, mime);
   if (!px || px.w <= 0 || px.h <= 0) return null;
-  const dpi = mime === 'image/svg+xml' ? 72 : pictureDpi(bytes, mime) ?? 96;
+  // (an SVG's size is in CSS pixels, 96 to the inch: imageSize)
+  const dpi = mime === 'image/svg+xml' ? 96 : pictureDpi(bytes, mime) ?? 96;
   let w = (px.w / dpi) * PT, h = (px.h / dpi) * PT;
   if (widthPt) { h *= widthPt / w; w = widthPt; }
   const k = Math.min(1, room.w / w, room.h / h);
@@ -274,6 +275,9 @@ class Compiler {
   readonly blocks: SourceBlock[] = [];
   readonly notes: string[] = [];
   readonly targets: SiTarget[] = [];
+  /** Figures and tables a mention printed the label of, and figures left out (their picture can't be printed) with their labels. */
+  private readonly mentioned = new Set<string>();
+  private readonly leftOut = new Map<string, string>();
   private readonly styles: Record<string, NamedStyle>;
   private readonly report: IdReport;
   readonly labels: Labels;
@@ -505,6 +509,7 @@ class Compiler {
         let text: string | null;
         if (kind === 'compound') text = this.compoundExists(id) ? displayId(this.report, id) : null;
         else text = this.labels.byId.get(id) ?? null;
+        if (text !== null && kind !== 'compound') this.mentioned.add(id);
         if (text === null) {
           text = '??';
           this.notes.push(`${where}: a mention points to a ${kind} that no longer exists (printed as “??”).`);
@@ -676,12 +681,15 @@ class Compiler {
       file = str(entry.file);
       edit = shownEdit(entry);
       widthCm = Number(entry.width ?? entry.width_cm ?? 0) || 0;
-      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; omitted.`); return; }
+      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; omitted.`); this.leftOut.set(p.figure, label); return; }
     } else if (p.image && owner) file = p.image;
     if (!file || !owner) return;
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
     const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
+    // (a picture that couldn't be used is said in the notes, and its caption is left out with it, as for
+    // a compound's figures and an attachment's)
+    if (got === false) { if (p.figure) this.leftOut.set(p.figure, label); return; }
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     // (the caption the figure keeps; an older project's, on its line in the text, until it is moved)
     const own = p.figure && owner && Object.hasOwn(owner.figures, p.figure) ? owner.figures[p.figure] : null;
@@ -1735,6 +1743,8 @@ class Compiler {
       // (a full compile drew every PDF it prints: what was found before about any other is stale)
       for (const id of [...this.p.undrawnPages.keys()]) this.p.forgetUndrawnPages(id, { keep: this.undrawnSeen.get(id) ?? new Set() });
     }
+    // (a mention, before or after it, of a figure left out prints its number with nothing there to point at)
+    for (const [id, label] of this.leftOut) if (this.mentioned.has(id)) this.notes.push(`A mention points to ${label || 'a figure'}, which is left out because its picture can't be printed.`);
     const title = str(this.p.settings.title);
     const p = this.b.doc.page;
     // (a page previewed alone, such as a compound's spectra or the Spectra section, is a document of
@@ -1880,7 +1890,9 @@ export async function rekeyCaptionFormats(p: SiProject, s: SiSection, moved: rea
   const from = sectionSrc(s.id);
   if (!items.some((f) => f.src === from)) return items;
   const to = new Set(moved.map((c) => captionSrc(s.id, c.kind, c.id)));
-  const host: CompileHost = { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null) };
+  // (a PDF figure is taken as drawn, as the Live Preview the formats were made on draws it: else it
+  // and its caption would be left out here, and the caption's formats not moved)
+  const host: CompileHost = { contentsOf: () => null, sizeOf: () => null, facts: async (mols) => mols.map(() => null), pdfPages: async () => [{ src: '', w: 100, h: 100 }] };
   const c = new Compiler(p, host, await leaveWords(p), {}, to);
   const doc = await c.build({ kind: 'section', id: s.id });
   return rekeyPreviewFormats(plainText(doc.runs), c.sources, items, from, to);

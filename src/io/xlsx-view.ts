@@ -254,13 +254,22 @@ export function themeXml(t: WorkbookTheme): string {
     `</a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
 }
 
+/**
+ * A theme color's rrggbb from its color element: an RGB color's value, a system color's last color, or
+ * without one the window's white and black for the rest (as PowerPoint's reader has them), not its name.
+ */
+export function themeSlotHex(c: Element): string | undefined {
+  if (c.localName === 'sysClr') return c.getAttribute('lastClr') ?? (c.getAttribute('val') === 'window' ? 'FFFFFF' : '000000');
+  return c.getAttribute('val') ?? undefined;
+}
+
 /** A workbook's theme from its theme part (null when it is Excel's default, or there is none). */
 export function readWorkbookTheme(doc: Document | null): WorkbookTheme | null {
   if (!doc) return null;
   const scheme = doc.getElementsByTagNameNS(DML, 'clrScheme')[0];
   const colours = SCHEME_ELEMENTS.map((n) => {
     const c = scheme ? kid(scheme, n)?.firstElementChild : null;
-    return c?.getAttribute('lastClr') ?? c?.getAttribute('val') ?? undefined;
+    return c ? themeSlotHex(c) : undefined;
   });
   const font = (which: string) => doc.getElementsByTagNameNS(DML, which)[0]?.getElementsByTagNameNS(DML, 'latin')[0]?.getAttribute('typeface') ?? undefined;
   const t = readThemeParts(colours, font('majorFont'), font('minorFont'), doc.documentElement.getAttribute('name') ?? undefined);

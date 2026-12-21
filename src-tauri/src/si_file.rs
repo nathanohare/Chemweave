@@ -1093,7 +1093,7 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
     let shown = file.clone();
     // (off the main thread: a large project takes a moment)
     tauri::async_runtime::spawn_blocking(move || {
-        let working = root.join(fresh_id());
+        let working = root.join(working_id());
         // (the project's folder is named as the file is, so a project with no title is called that)
         let stem = name.unwrap_or_else(|| Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
         let into = working.join(safe_name(&stem));
@@ -1114,7 +1114,7 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
 /// Project): gives the working folder and the project's folder in it (made, empty).
 #[tauri::command]
 pub fn si_new_working(app: tauri::AppHandle, name: String) -> Result<serde_json::Value, String> {
-    let working = working_root(&app)?.join(fresh_id());
+    let working = working_root(&app)?.join(working_id());
     let project = working.join(safe_name(&name));
     std::fs::create_dir_all(&project).map_err(|e| format!("Could not make the folder {}: {e}", project.display()))?;
     // (a new project keeps no hidden file: none came with it)
@@ -1227,9 +1227,21 @@ pub async fn si_discard_working(app: tauri::AppHandle, working: String) -> Resul
     .map_err(|e| format!("Could not delete the working copy: {e}"))?
 }
 
-/// Whether a working folder's name says this run of the app made it (its last part is the process id).
+/// The names of the working folders this run of the app made (working_id).
+static MADE_HERE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A name for a new working folder (fresh_id), noted as this run's own (made_by_me).
+fn working_id() -> String {
+    let id = fresh_id();
+    MADE_HERE.lock().unwrap_or_else(|e| e.into_inner()).push(id.clone());
+    id
+}
+
+/// Whether this run of the app made a working folder, by its name. The process id at the end of the
+/// name is not enough: a copy left by a crash whose process id the system has given to this run since
+/// would be taken for this run's own, and never offered back.
 fn made_by_me(name: &str) -> bool {
-    name.rsplit('-').next() == Some(std::process::id().to_string().as_str())
+    MADE_HERE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|n| n == name)
 }
 
 /// The working folders there are (for recovery): each folder's path, when it last changed (ms
@@ -2001,9 +2013,12 @@ mod tests {
 
     #[test]
     fn knows_its_own_working_folders() {
-        assert!(made_by_me(&fresh_id()));
+        assert!(made_by_me(&working_id()));
         assert!(!made_by_me("1795557452-12-1"));
         assert!(!made_by_me("x"));
+        // (a copy left by an earlier run whose process id this run was given: not this run's own)
+        assert!(!made_by_me(&format!("1795557452-12-{}", std::process::id())));
+        assert!(!made_by_me(&fresh_id()));
     }
 
     #[test]

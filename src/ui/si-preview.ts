@@ -1449,7 +1449,8 @@ export class SiPreview {
     if (!ed) return;
     if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
     const got = pastedLooks(html);
-    if (!got.looks.length || !got.text) { this.pasteText(text || got.text); return; }
+    // (an inline structure left out: the text without it, not the copied text/plain, which still has its label)
+    if (!got.looks.length || !got.text) { this.pasteText(got.leftOut ? got.text : text || got.text); return; }
     this.ta.focus();
     const n = got.text.length;
     const go = async (): Promise<void> => {

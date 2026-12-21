@@ -210,6 +210,12 @@ describe('Custom sections: tables and their placements', () => {
 
   it('takes every placement of a deleted table out of the text', async () => {
     const { p, s } = await customSection(() => 'Before\n!table{t-1}\nBetween\n!align{center} !table{t-1}\nAfter', table);
+    // (placed twice, the first Delete takes only its first place and the table stays for the other,
+    // as for a copied paragraph; the second takes the last place and the table with it, leaving no
+    // placement that names a table that is gone)
+    await p.deleteTextObject(s, 'table', 't-1');
+    expect(await p.readSectionText(s)).toBe('Before\nBetween\n!align{center} !table{t-1}\nAfter');
+    expect(await p.readTable(s, 't-1')).toBeTruthy();
     await p.deleteTextObject(s, 'table', 't-1');
     expect(await p.readSectionText(s)).toBe('Before\nBetween\nAfter');
   });

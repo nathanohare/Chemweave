@@ -34,6 +34,8 @@ export interface DocPanelHost {
 }
 
 
+/** The least width and height of a page, in points (0.1 in, Word's least paper size). */
+const MIN_PAPER = 7.2;
 const PLACES: [NumberPlace, string][] = [
   ['none', 'None'], ['footer-center', 'Bottom, center'], ['footer-right', 'Bottom, right'], ['footer-left', 'Bottom, left'],
   ['header-right', 'Top, right'], ['header-center', 'Top, center'], ['header-left', 'Top, left'],
@@ -427,7 +429,8 @@ export class DocPanel {
       if ((v === 'landscape') !== (w > h)) page({ w: h, h: w });
     }));
     const len = (key: keyof PageSetup, label: string, title?: string) =>
-      this.row(s, label, this.input('pg-' + key, (v) => { const n = parseLength(v, 'in'); if (n !== null && n >= 0) page({ [key]: n }); }), title);
+      // (a page at least 0.1 in wide and high, Word's own least paper size: at 0 nothing can be laid out on it)
+      this.row(s, label, this.input('pg-' + key, (v) => { const n = parseLength(v, 'in'); if (n !== null && n >= (key === 'w' || key === 'h' ? MIN_PAPER : 0)) page({ [key]: n }); }), title);
     len('w', 'Width (in)');
     len('h', 'Height (in)');
     len('top', 'Top margin (in)');

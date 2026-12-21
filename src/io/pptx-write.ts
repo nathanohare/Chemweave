@@ -484,7 +484,8 @@ function runXml(r: TextRun, explicit: { size: number; font: string } | null, hli
     else if (r.smallCaps) attrs.push('cap="small"');
     if (r.spacing) attrs.push(`spc="${Math.round(r.spacing * 100)}"`);
     if (r.noKern) attrs.push('kern="0"');
-    else if (now.kern) attrs.push(`kern="${now.kern}"`);
+    // (a kern size is a whole number of hundredths of a point from 0 to 400000, ST_TextNonNegativePoint, ECMA-376 Part 1, 20.1.10.75: anything else in a damaged tag is left out)
+    else if (now.kern && /^\d{1,6}$/.test(now.kern) && Number(now.kern) <= 400000) attrs.push(`kern="${now.kern}"`);
     const bl = p.pos === 'base' ? undefined : now.baseline(p.pos === 'sub', p.pos === 'sup');
     if (bl !== undefined && !r.formula) attrs.push(`baseline="${bl}"`);
     else if (p.pos === 'sub') attrs.push('baseline="-25000"');
@@ -565,10 +566,20 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
   // in or taken out counts on rather than showing the numbers written here)
   // (a new run, with its own start, wherever the count here doesn't go on from the item before:
   // a list restarted at another number)
-  let run: { type: string; level: number; at: number; i: number; next: number } | null = null;
+  // (a run for each level: items nested under one, deeper in the list, don't end it, as PowerPoint
+  // counts on at a level past the items below it; anything else between them does)
+  const runs = new Map<number, { type: string; at: number; i: number; next: number }>();
+  /** Whether the paragraphs after `from` up to `to` (not counting it) are all list items deeper than `level`. */
+  const nestedBetween = (from: number, to: number, level: number): boolean => {
+    for (let k = from + 1; k < to; k++) { const ps = styles[k]; if (!ps?.list || (ps.level ?? 0) <= level) return false; }
+    return true;
+  };
   // (`i` is the item's first paragraph and `last` its last: an item with a line break is several paragraphs here, one a:p)
   const autoNum = (i: number, last: number, type: string, level: number, n: number): string => {
-    if (!run || run.type !== type || run.level !== level || run.i !== i - 1 || run.next !== n) run = { type, level, at: n, i: last, next: n + 1 };
+    // (an item ends the runs nested deeper than it: the next item there starts afresh)
+    for (const l of [...runs.keys()]) if (l > level) runs.delete(l);
+    let run = runs.get(level);
+    if (!run || run.type !== type || !nestedBetween(run.i, i, level) || run.next !== n) runs.set(level, (run = { type, at: n, i: last, next: n + 1 }));
     else { run.i = last; run.next = n + 1; }
     // (startAt is a whole number from 1 to 32767, ST_TextBulletStartAtNum, ECMA-376 Part 1, 21.1.2.4.1)
     const at = Number.isFinite(run.at) ? Math.min(32767, Math.max(1, Math.trunc(run.at))) : 1;
@@ -1213,7 +1224,7 @@ class Writer {
     if (rel.external) return this.pkg.relate(from, rel.type, rel.target ?? '', true);
     try {
       const { mime, bytes, ext } = fromDataUrl(rel.data ?? '');
-      return this.addMedia(from, bytes, rel.ext ?? ext ?? '', mime, rel.type);
+      return this.addMedia(from, bytes, rel.ext || ext || '', mime, rel.type);
     } catch {
       return '';
     }
@@ -1663,14 +1674,14 @@ class Writer {
     const png = this.addMedia(path, k.picture, k.pictureExt);
     const svg = k.svg ? this.addMedia(path, k.svg, 'svg') : null;
     // (a drawing of ours kept with it carries its ids; else the ids are written for it)
-    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin) })
-      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin) }) : null;
+    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin, prog) })
+      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin, prog) }) : null;
     const descr = k.descr || alt;
     return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(k.name || `Object ${id - 1}`, hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${emu(box.x2 - box.x1)}" cy="${emu(box.y2 - box.y1)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
-      `<p:oleObj name="${xmlAttr(k.objectName || chemdrawObjectName(prog))}" r:id="${rid}" imgW="${k.imgW || emu(box.x2 - box.x1)}" imgH="${k.imgH || emu(box.y2 - box.y1)}" progId="${xmlAttr(prog)}"><p:embed/>${picXml(0, '', png, svg, box, k.crop ?? null, null)}</p:oleObj>` +
+      `<p:oleObj name="${xmlAttr(k.objectName || chemdrawObjectName(prog))}" r:id="${rid}" imgW="${emuText(k.imgW) ?? emu(box.x2 - box.x1)}" imgH="${emuText(k.imgH) ?? emu(box.y2 - box.y1)}" progId="${xmlAttr(prog)}"><p:embed/>${picXml(0, '', png, svg, box, k.crop ?? null, null)}</p:oleObj>` +
       `</a:graphicData></a:graphic></p:graphicFrame>`;
   }
 
@@ -2073,7 +2084,8 @@ class Writer {
       }
       if (baked) {
         const blip = this.addMedia(from, baked, 'png');
-        return picXml(id, name, blip, null, box, crop, tagFor({ bytes: png, mime: 'image/png' }), look, descr, fx, more());
+        // (the original kept is the SVG itself, not a drawing of it at one size: it comes back as sharp as it went)
+        return picXml(id, name, blip, null, box, crop, tagFor({ bytes, mime }), look, descr, fx, more());
       }
       return picXml(id, name, this.addMedia(from, png, 'png'), this.addMedia(from, bytes, 'svg'), box, crop, tagFor(undefined, png), look, descr, fx, more());
     }
@@ -2569,9 +2581,15 @@ function shownOle(d: Doc): Doc {
   return d;
 }
 
-/** The hash the CDX tag holds, of the drawing in an object's part. */
-function oleCdxHash(bin: Uint8Array): string {
-  const cdx = chemdrawInObject(bin);
+/**
+ * A size kept from the file as it was written there, when it is a whole number of EMU from 0 to
+ * 2147483647 (oleObj's imgW and imgH are ST_PositiveCoordinate32, ECMA-376 Part 1, 19.3.2.4); else null.
+ */
+const emuText = (v: string | undefined): string | null => (v && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? v : null);
+
+/** The hash the CDX tag holds, of the drawing in an object's part (`prog`: the object's program, for a part that doesn't name it). */
+function oleCdxHash(bin: Uint8Array, prog = ''): string {
+  const cdx = chemdrawInObject(bin, prog);
   return cdx ? bytesHash(cdx) : '';
 }
 
@@ -2664,7 +2682,8 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): s
     geom = `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`;
   }
   // a fill of its own colour, faded (a light tint) or shaded (light to full colour)
-  const fc = (s.fillColor ?? s.color ?? '#000000').replace('#', '').toUpperCase();
+  // (in full and checked, as every other color is written: a short #abc or a damaged tag's text is never written as it is)
+  const fc = hex6(s.fillColor ?? s.color ?? '#000000');
   // (see-through: its colours' alpha, as Format Shape's Transparency writes it, ECMA-376 Part 1, 20.1.2.3.1)
   const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
   const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';

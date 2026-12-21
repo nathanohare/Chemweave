@@ -857,7 +857,9 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
       const old = s.cell(row, col);
       const input = f === 'text' ? (p ? `'${p}` : '') : p;
-      if (input) s.setCell(row, col, { input, style: f === 'text' ? { ...old?.style, numFmt: '@' } : old?.style, link: old?.link });
+      // a General piece is read as typing is: 5% or 10/22/2026 gets the format typing gives
+      if (input && f !== 'text') s.setInput(row, col, input);
+      else if (input) s.setCell(row, col, { input, style: { ...old?.style, numFmt: '@' }, link: old?.link });
       else s.setCell(row, col, { style: old?.style });
       col++;
     });

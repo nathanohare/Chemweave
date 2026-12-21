@@ -12,7 +12,7 @@ import { isError } from '../sheet/values';
 import { textInput } from './xlsx';
 import { Chart, Series, SeriesData, chartData, refText, isXY } from '../sheet/chart';
 import {
-  Dashboard, Tile, AGGREGATE_NAMES, groupSeries, tileMask, kpiValue, resolveSource, shownRows, columnOf, sourceName,
+  Dashboard, Tile, groupSeries, tileMask, kpiValue, kpiName, resolveSource, shownRows, columnOf, sourceName,
 } from '../sheet/dashboard';
 import { maxOf } from './min-max';
 
@@ -127,7 +127,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           break;
         }
         case 'kpi': {
-          title(t.title ?? (t.formula ? 'Formula' : `${AGGREGATE_NAMES[t.agg]}${t.column ? ` of ${t.column}` : ''}`));
+          title(t.title ?? (t.formula ? 'Formula' : kpiName(t)));
           const v = kpiValue(book, t, mask);
           // a number stays a number in Excel: the text after it goes in its format
           const fmt = t.numFmt ?? (typeof v === 'number' && !Number.isInteger(v) ? '0.0' : undefined);

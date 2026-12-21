@@ -1139,8 +1139,24 @@ export function mathProblems(src: string): { unknown: string[]; braces: boolean 
   // the matrix environments begun and not yet ended, innermost last
   const open: string[] = [];
   let depth = 0, braces = false;
+  // (the \left brackets not yet closed, each at the brace depth it is at; and whether this token is
+  // a bracket: the reader takes the very next token after \left, or after a \right that closes one,
+  // as its bracket, whatever it is, and nothing else)
+  const lefts: number[] = [];
+  let bracket = false;
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
+    if (bracket) {
+      bracket = false;
+      // (\langle and \rangle are known only here: elsewhere the reader shows them as typed)
+      if (t.k === 'cmd' && !known.has(t.v) && t.v !== 'langle' && t.v !== 'rangle') unknown.add(`\\${shown(t.v)}`);
+      continue;
+    }
+    if (t.k === 'cmd' && t.v === 'left') { lefts.push(depth); bracket = true; continue; }
+    // (a \right closes the \left at its own brace depth; any other is read as nothing, and what follows it as typed)
+    if (t.k === 'cmd' && t.v === 'right') { if (lefts.length && lefts[lefts.length - 1] === depth) { lefts.pop(); bracket = true; } continue; }
+    // (a closing brace ends the part after a \left inside it, with no \right)
+    if (t.k === 'close') while (lefts.length && lefts[lefts.length - 1] >= depth) lefts.pop();
     if (t.k === 'cmd') {
       const name = t.v;
       if (!known.has(name)) unknown.add(`\\${shown(name)}`);

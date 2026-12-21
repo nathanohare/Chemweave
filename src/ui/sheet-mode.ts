@@ -11,7 +11,7 @@ import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
-import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
@@ -1891,12 +1891,21 @@ export class SheetMode {
     const m = s.mergeAt(r, c);
     if (m) { r = m.r1; c = m.c1; }
     const cell = s.cell(r, c);
-    if (!cell?.structure && (cell?.input || s.colDefs.has(c))) {
-      this.host.flash(`${cellName(r, c)} holds ${s.colDefs.has(c) ? 'a calculated value' : 'text or a number'}: press Delete first to draw a structure there.`, 6000);
+    // (only the rows a property column works out: its header and the cells above it are ordinary cells)
+    const calculated = !cell?.structure && !!s.defAt(r, c);
+    // (nor in a cell an array formula spilled into: a drawing there would block the array, #SPILL!)
+    const spill = cell?.input || cell?.structure ? null : s.spillAt(r, c);
+    if (spill && !spill.blocked) {
+      this.host.flash(`${cellName(r, c)} holds part of an array from ${cellName(spill.row, spill.col)}: change the formula there, or draw in another cell.`, 6000);
+      return;
+    }
+    if (!cell?.structure && (cell?.input || calculated)) {
+      this.host.flash(`${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}: press Delete first to draw a structure there.`, 6000);
       return;
     }
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
-      if (!contents || this.book !== wb) return;
+      // (nor on a sheet deleted while the drawing window was open)
+      if (!contents || this.book !== wb || !wb.sheets.includes(s)) return;
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
       const was = s.cell(r, c)?.structure;
@@ -3001,8 +3010,10 @@ export class SheetMode {
         const pending = isError(val) && (val as CellError).code === '#BUSY!';
         if (pending) unfinished++;
         else if (isError(val)) errors++;
-        const input = val === undefined || val === null || pending ? undefined : isError(val) ? (val as CellError).code : plainText(val);
-        sh.setCell(r, col, { ...cell, input: input && typeof val === 'string' && /^[=+\-@]/.test(input) ? `'${input}` : input });
+        // (text stays text: 00123, TRUE or 5% worked out as text would be read back as a number or a yes/no value)
+        const input = val === undefined || val === null || pending ? undefined : isError(val) ? (val as CellError).code
+          : typeof val === 'string' ? textInput(val) : plainText(val);
+        sh.setCell(r, col, { ...cell, input });
       }
       sh.setColDef(col, undefined);
     });
@@ -3402,6 +3413,13 @@ export class SheetMode {
 function defFormula(s: Sheet, r: number, c: number): string {
   const d = s.colDefs.get(c)!;
   return shiftFormula(d.formula, r - d.firstRow, 0);
+}
+
+/** What to keep as a cell's typing for a text value, so it is read back as the same text (a leading ' where it would be a number, a formula or a yes/no value). */
+function textInput(t: string): string {
+  if (!t) return t;
+  const v = valueInput(t);
+  return v.startsWith("'") || !/^[=+\-@]/.test(t) ? v : `'${t}`;
 }
 
 /** A value as plain text (numbers in full). */

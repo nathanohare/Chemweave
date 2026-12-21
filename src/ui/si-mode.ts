@@ -3595,7 +3595,12 @@ export class SiMode {
     const p = this.project!;
     await this.commitAll();
     const what = this.objLabels.get(id) ?? (kind === 'figure' ? 'the figure' : 'the table');
-    const go = await askChoice(`Delete ${kind === 'figure' ? 'Figure' : 'Table'}`, `Delete ${what} and its caption? ${kind === 'figure' ? 'Its picture goes' : 'It goes'} to the project’s Trash; Project ▸ Trash can put it back.`, [{ value: 'go', label: 'Delete', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
+    // (a paragraph copied: only its first place in the text goes, and the figure or table stays)
+    const uses = await p.textObjectUses(s, kind, id).catch(() => 1);
+    const text = uses > 1
+      ? `${what.charAt(0).toUpperCase()}${what.slice(1)} is placed ${uses} times in the text. Delete its first place? It stays in its other place${uses > 2 ? 's' : ''}, with its caption${kind === 'figure' ? ' and picture' : ''}.`
+      : `Delete ${what} and its caption? ${kind === 'figure' ? 'Its picture goes' : 'It goes'} to the project’s Trash; Project ▸ Trash can put it back.`;
+    const go = await askChoice(`Delete ${kind === 'figure' ? 'Figure' : 'Table'}`, text, [{ value: 'go', label: 'Delete', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (go !== 'go') return;
     await this.act(() => p.deleteTextObject(s, kind, id));
   }
@@ -6292,7 +6297,16 @@ export class SiMode {
       warnings: shown ? (c) => (this.warnings.has(c.id) ? this.activeWarnings(c) : null) : null,
       projectWarnings: shown && !this.kept(p).stale ? this.projectWarningsNow : null,
       formula: (c) => this.factsOf(c, p)?.info?.formula ?? null,
+      // (the Manuscript Check's problems, as the Warnings page lists them: for the tab showing, once checked)
+      manuscript: shown && this.msState(p).result ? this.msState(p).result!.findings.filter((f) => f.status === 'problem').map((f) => ({ compound: f.compound_id ?? '', message: f.message })) : null,
     }, what);
+  }
+
+  /** The keys “M is” offers in a compound's HRMS field (as the page's choices have them), or null while its structure isn't read. */
+  private speciesKeys(c: SiCompound, p: SiProject): string[] | null {
+    const facts = this.factsOf(c, p);
+    if (!facts?.info) return null;
+    try { return hrmsSpecies(facts, {})?.choices?.map((x) => x[0]) ?? []; } catch { return null; }
   }
 
   /** Why an AI assistant's change has to wait: the person is typing in the SI page or its live preview (null: it needn't). */
@@ -6338,7 +6352,7 @@ export class SiMode {
         if (!front()) throw new LiveSiError(`"${tab.name}" is no longer the tab in front.`);
         const late = this.typingWhy() ?? windowBusy?.() ?? null;
         if (late) throw new LiveSiError(late);
-        const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null }, args, who);
+        const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null, speciesKeys: (c) => this.speciesKeys(c, p) }, args, who);
         plan = planned;
         if (!planned.write) return;
         tried = true;
@@ -8002,13 +8016,18 @@ export class SiMode {
 /** A formula with its numbers set low, and an isotope's mass number high: C9H12O2 → C₉H₁₂O₂, C8[13C]H10 → C₈¹³CH₁₀. */
 export function formulaNode(f: string): Node {
   const span = el('span', 'si-formula');
-  for (const part of f.split(/(\[\d+[A-Z][a-z]?\]|\d+)/)) {
+  // (an ion's charge, written after a space as the analysis gives it, "C10H8N2 2+", or a sign at the
+  // end, "C2H3O2−": raised, its number too, never a count to subscript)
+  const ch = /^(.*?)(?:\s+(\d*[+\-−])|([+\-−]))$/.exec(f);
+  const body = ch ? ch[1] : f;
+  for (const part of body.split(/(\[\d+[A-Z][a-z]?\]|\d+)/)) {
     if (!part) continue;
     const iso = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(part);
     if (iso) span.append(el('sup', '', iso[1]), document.createTextNode(iso[2]));
     else if (/^\d+$/.test(part)) span.append(el('sub', '', part));
     else span.append(document.createTextNode(part));
   }
+  if (ch) span.append(el('sup', '', (ch[2] ?? ch[3]).replace('-', '−')));
   return span;
 }
 
