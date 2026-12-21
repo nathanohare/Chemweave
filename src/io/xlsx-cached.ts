@@ -156,15 +156,23 @@ function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, 
   return out.length ? out : undefined;
 }
 
+/** The most references (and names looked through) one formula's references are gathered from, its names' included. */
+const MAX_NAME_REFS = 100_000;
+
 /**
  * The references a formula reads, with those of the names it uses (null when it can't be read here). `used`
  * gathers what the names it uses stand for (and which words of it are no name now, so one made later counts):
  * only a formula that uses a name is changed by a name being added or given another meaning.
  */
-function refsOf(book: Workbook, text: string, depth = 0, used?: { h: number }): RefToken[] | null {
+function refsOf(book: Workbook, text: string, depth = 0, used?: { h: number }, budget = { left: MAX_NAME_REFS }): RefToken[] | null {
   let toks;
   try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { return null; }
   const refs = formulaRefs(text);
+  // (names that each use other names many times over stand for a number of references growing with each
+  // level, about 100 million for four levels of 100: past MAX_NAME_REFS read through all of them, the
+  // formula counts as one whose references can't be read here; outside review of PR #1310)
+  budget.left -= refs.length + 1;
+  if (budget.left < 0) return null;
   for (const t of toks) {
     if (t.t !== 'name' && t.t !== 'fn') continue;
     // (what INDIRECT and OFFSET read is worked out, not written in the formula)
@@ -172,7 +180,7 @@ function refsOf(book: Workbook, text: string, depth = 0, used?: { h: number }): 
     const n = book.names.find((x) => x.name.toLowerCase() === t.v.toLowerCase());
     if (used) used.h = (used.h + (n ? nameSig(n) : hash(`no|${t.v.toLowerCase()}`))) >>> 0;
     if (!n) continue;
-    const more = depth < 4 ? refsOf(book, n.formula, depth + 1, used) : null;
+    const more = depth < 4 ? refsOf(book, n.formula, depth + 1, used, budget) : null;
     if (!more) return null;
     pushAll(refs, more);
   }

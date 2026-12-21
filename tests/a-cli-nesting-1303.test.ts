@@ -51,9 +51,23 @@ describe('the command line limit on nesting', () => {
       const [code, err] = await said(['info', file]);
       expect(performance.now() - t).toBeLessThan(2000);
       expect(code).toBe(1);
-      expect(err).toMatch(/parts nested more than 2,000 levels deep/);
+      expect(err).toMatch(/objects nested more than 2,000 levels deep/);
+      // (the command puts the file's name before the message once)
+      expect(err.split(file).length - 1).toBe(1);
     }, 60_000);
   }
+
+  it('says the limit when it refuses a ChemDraw file: 1,000 levels, as in the app, or less with --max-nesting', async () => {
+    const deep = (levels: number) => `<?xml version="1.0"?><CDXML><page>${'<group>'.repeat(levels)}${'</group>'.repeat(levels)}</page></CDXML>`;
+    const file = join(dir, 'deep.cdxml');
+    writeFileSync(file, deep(1500));
+    const [code, err] = await said(['info', file]);
+    expect(code).toBe(1);
+    expect(err).toMatch(/more than 1,000 levels/);
+    writeFileSync(file, deep(700));
+    expect((await said(['info', file, '--max-nesting', '500']))[1]).toMatch(/more than 500 levels/);
+    expect((await said(['info', file]))[0]).toBe(0);
+  }, 60_000);
 
   it('takes a whole number from 1 to 5,000', async () => {
     for (const bad of ['0', '5001', 'x', '2.5']) expect((await said(['info', 'a.mol', '--max-nesting', bad]))[0]).toBe(2);

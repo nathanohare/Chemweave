@@ -240,6 +240,9 @@ function innerHasStereo(inner: Element): boolean {
   return false;
 }
 
+/** The error for a ChemDraw file nested more than `levels` deep, naming the limit. */
+const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read: it has objects nested too deeply (more than ${levels.toLocaleString('en-US')} levels).`);
+
 /**
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
  * names by those ids, such as a slide's own references kept beside its drawings, find them again).
@@ -254,8 +257,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
   const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
-  // (nested far deeper than is read, MAX_NESTING below: refused before it is parsed, which took the command line minutes)
-  if (nestedDeeperThan(text, partNestingLimit())) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
+  // (nested deeper than is read, MAX_NESTING below, or than the command line's --max-nesting: refused
+  // before it is parsed, which took the command line minutes. The root element is a level of the text
+  // but not of nestingDepth, hence the one more)
+  const most = Math.min(partNestingLimit(), MAX_NESTING + 1);
+  if (nestedDeeperThan(text, most)) throw tooDeep(most - (most > MAX_NESTING ? 1 : 0));
   let xml = parse(text);
   /** The text that was read: the source a save starts from (not the bytes after the drawing, nor a damaged file's unreadable end). */
   let readText = text;
@@ -280,7 +286,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const root = xml.documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('This does not look like a CDXML file.');
   // (the drawing is read by walks that call themselves once per level: a file nested thousands deep is refused, not read until the stack overflows)
-  if (nestingDepth(root) > MAX_NESTING) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
+  if (nestingDepth(root) > MAX_NESTING) throw tooDeep(MAX_NESTING);
   decodeTags(root);
   hoistOwnTags(root);
   const doc = new Doc();

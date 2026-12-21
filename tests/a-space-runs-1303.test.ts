@@ -92,6 +92,12 @@ describe('more values read out of SI text, citation numbers, reaction SMILES and
     // 1 mmHg = 133.3224 Pa (NIST SP 811, Appendix B.8): 1,000 Pa = 7.50062 mmHg
     expect(vpMmHg('1,000 Pa at 25 °C')).toBeCloseTo(7.50062, 4);
   });
+  it('no vapor pressure is read from the end of a number longer than one is read', () => {
+    // (41 digits: read from its last 40, 1 followed by 40 zeros read as 0 mmHg)
+    expect(vpMmHg(`1${'0'.repeat(40)} mmHg`)).toBeNull();
+    // no source needed: the unit itself, 1 torr = 1 mmHg to the precision read here (NIST SP 811, B.8)
+    expect(vpMmHg('0.5 torr')).toBeCloseTo(0.5, 6);
+  });
 });
 
 describe('text typed or pasted into a drawing', () => {

@@ -74,6 +74,29 @@ export function withoutDoctype(text: string, subsets?: string[]): string {
 
 const doctypeRefused = () => new Error('This file declares XML entities, which are not allowed.');
 
+/**
+ * Where the DOCTYPE starting at `lt` ends (the index of its closing '>'), its internal subset stepped
+ * over with the quoted values, comments and processing instructions in it; -1 when it is never closed.
+ * Each internal subset is added to `subsets`, when given.
+ */
+function doctypeEnd(text: string, lt: number, subsets?: string[]): number {
+  let i = lt + 9, inSubset = false, subsetAt = -1;
+  while (i < text.length) {
+    const c = text[i];
+    if (inSubset) {
+      if (c === ']') { inSubset = false; subsets?.push(text.slice(subsetAt, i)); }
+      else if (c === '"' || c === "'") { const q = text.indexOf(c, i + 1); if (q < 0) return -1; i = q; }
+      // (a comment or processing instruction in the subset is stepped over whole: a quote or "]" in
+      // one is its text)
+      else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) return -1; i = q + 2; }
+      else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) return -1; i = q + 1; }
+    } else if (c === '[') { inSubset = true; subsetAt = i + 1; }
+    else if (c === '>') return i;
+    i++;
+  }
+  return -1;
+}
+
 /** The text with each DOCTYPE cut out (withoutDoctype), once over. */
 function cutDoctypes(text: string, subsets?: string[]): string {
   const refuse = doctypeRefused;
@@ -96,20 +119,7 @@ function cutDoctypes(text: string, subsets?: string[]): string {
     if (/^entity/i.test(text.slice(lt + 2, lt + 8))) throw refuse();
     if (!/^doctype/i.test(text.slice(lt + 2, lt + 9))) { at = lt + 2; continue; }
     parts.push(text.slice(from, lt));
-    let i = lt + 9, inSubset = false, end = -1, subsetAt = -1;
-    while (i < text.length) {
-      const c = text[i];
-      if (inSubset) {
-        if (c === ']') { inSubset = false; subsets?.push(text.slice(subsetAt, i)); }
-        else if (c === '"' || c === "'") { const q = text.indexOf(c, i + 1); if (q < 0) throw refuse(); i = q; }
-        // (a comment or processing instruction in the subset is stepped over whole: a quote or "]" in
-        // one is its text)
-        else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) throw refuse(); i = q + 2; }
-        else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) throw refuse(); i = q + 1; }
-      } else if (c === '[') { inSubset = true; subsetAt = i + 1; }
-      else if (c === '>') { end = i; break; }
-      i++;
-    }
+    const end = doctypeEnd(text, lt, subsets);
     if (end < 0) throw refuse();
     from = at = end + 1;
   }
@@ -260,8 +270,8 @@ export function setPartNesting(levels: number): void {
   partNesting = Number.isFinite(levels) ? Math.max(1, Math.min(MAX_PART_NESTING, Math.round(levels))) : MAX_PART_NESTING;
 }
 
-/** The error for a part nested deeper than partNestingLimit(). */
-export const partTooDeep = (name: string) => new Error(`${name} cannot be read: it has parts nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
+/** The error for a part nested deeper than partNestingLimit(): `name` cannot be read, it has `what` (parts, objects) nested too deep. */
+export const partTooDeep = (name: string, what = 'parts') => new Error(`${name} cannot be read: it has ${what} nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
 
 /**
  * Whether XML text has elements nested more than `max` levels deep, found in one pass over the text
@@ -279,6 +289,10 @@ export function nestedDeeperThan(text: string, max: number): boolean {
     else if (c === 33) { // <!-- -->, <![CDATA[ ]]> or a declaration
       if (text.startsWith('<!--', i)) { end = text.indexOf('-->', i + 4); if (end >= 0) end += 2; }
       else if (text.startsWith('<![CDATA[', i)) { end = text.indexOf(']]>', i + 9); if (end >= 0) end += 2; }
+      // (a DOCTYPE to its true end, its internal subset included: a '>' or an end tag written in a
+      // quoted value there is text, and would hide elements' nesting from this count if it ended the
+      // declaration; outside review of PR #1310)
+      else if (/^doctype/i.test(text.slice(i + 2, i + 9))) end = doctypeEnd(text, i);
       else end = text.indexOf('>', i);
     } else if (c === 63) { end = text.indexOf('?>', i + 2); if (end >= 0) end += 1; } // <? ?>
     else {
