@@ -452,9 +452,8 @@ describe('Enter that accepts an input method\'s word', () => {
     expect((await got)?.tex).toBe('\\text{反応}');
   });
 
-  it('reaches no box or window of the program, while other keys and the input method itself still work', async () => {
-    const { guardInputMethodKeys } = await import('../src/ui/input-method-keys');
-    const off = guardInputMethodKeys();
+  it('reaches no box or window of the program, while other keys and the input method itself still work', () => {
+    // (the guard, src/ui/input-method-keys.ts, comes with the Equation window imported above)
     const box = document.createElement('input');
     document.body.append(box);
     const heard: string[] = [];
@@ -467,7 +466,6 @@ describe('Enter that accepts an input method\'s word', () => {
     press(box, 'Enter');
     press(box, 'a', { isComposing: true });
     expect(heard).toEqual(['Enter', 'a']);
-    off();
     // the program starts with it, before the modules whose keys it guards
     const main = readFileSync(resolve(__dirname, '../src/main.ts'), 'utf8');
     const at = main.indexOf("import './ui/input-method-keys';");

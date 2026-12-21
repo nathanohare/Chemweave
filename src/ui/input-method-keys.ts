@@ -5,6 +5,7 @@
 // window hears of them, so a new box can't forget to ask. The input method itself still gets them (the
 // press isn't canceled), and what it types arrives as input as usual.
 
+// duplicate-ok: MOVE_KEYS (ui-inspector.ts) is which keys work the element picker, another question that may change on its own
 const THEIRS = new Set(['Enter', 'Escape', 'Tab', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 
 /** Whether a key press belongs to an input method (Safari sends the Enter that accepts a word after the word has ended, marked only by keyCode 229). */
