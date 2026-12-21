@@ -147,6 +147,12 @@ export function searchedShift(q: string): number | null {
   return m ? Number(m[1].replace('−', '-')) : null;
 }
 
+/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). */
+const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+))?/g;
+/** A cell that is one number and nothing else, in any of those forms. */
+// (the same pattern, kept in step with NUMBERS)
+const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+))?$/;
+
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
 export function cellNumbers(c: Cell): number[] {
   if (c === null) return [];
@@ -154,7 +160,7 @@ export function cellNumbers(c: Cell): number[] {
   // (a typographic minus, as the tables show negative values, counts as a minus; a power of ten is one number:
   // 9.8 × 10⁻¹¹, 1.5 x 10⁻⁵, 1.5 × 10^-5, 1.5 × 10−5 or 10-5 (its raised digits lost in a paste) and 9.8E-11 or 1e-5, as
   // the table's own Copy writes it)
-  return [...c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+))?/g)]
+  return [...c.matchAll(NUMBERS)]
     .map((m) => {
       const mantissa = m[1].replace('−', '-');
       const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5])?.replace('−', '-');
@@ -467,7 +473,9 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     });
     return r;
   });
-  for (const c of columns) if (!c.shift && rows.every((r) => r[c.key] === null || typeof r[c.key] === 'number')) c.numeric = true;
+  // (a column of numbers sorts as numbers, those written with a power of ten, 9.8E-11 or 1.5 × 10⁻⁵, too: kept as
+  // typed, read by cellNumbers when sorted; outside review of #1304)
+  for (const c of columns) if (!c.shift && rows.every((r) => { const v = r[c.key]; return v === null || typeof v === 'number' || WHOLE_NUMBER.test(v.trim()); })) c.numeric = true;
   return { id, title, about: 'A table you imported, kept on this computer.', columns, rows, sources: [{ label: 'Imported by you' }], personal: true };
 }
 

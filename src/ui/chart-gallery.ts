@@ -111,9 +111,10 @@ export class ChartGallery {
     if (!this.box.open) return;
     const src = this.source();
     // (with the workbook itself and its count of changes: a value typed in the cells charted draws the pictures again
-    // too, and so does another workbook whose sheet, cells and count happen to be the same)
+    // too, and so does another workbook whose sheet, cells and count happen to be the same; and its count of
+    // recalculations, so a chemistry answer arriving later draws them again, not left at #BUSY!; outside review of #1304)
     const wb = this.view().wb;
-    const key = src ? `${bookId(wb)}:${src.sheet.name}!${src.range.r1},${src.range.c1}:${src.range.r2},${src.range.c2}#${wb?.edits ?? 0}` : '';
+    const key = src ? `${bookId(wb)}:${src.sheet.name}!${src.range.r1},${src.range.c1}:${src.range.r2},${src.range.c2}#${wb?.edits ?? 0}.${wb?.recalcs ?? 0}` : '';
     if (ifMoved && key === this.drawnFor) return;
     this.drawnFor = key;
     clearTimeout(this.settle);

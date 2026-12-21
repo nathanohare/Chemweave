@@ -315,6 +315,12 @@ describe('compressed pictures in CDXML', () => {
     expect(one(`import { inflate } from 'fflate/browser';\ninflate(bytes, done);`)).toHaveLength(1);
     expect(one(`import { unzipSync } from './wrapper';\nconst t = unzipSync(bytes);`)).toHaveLength(1);
     expect(one(`import * as fflate from 'fflate';\nconst t = fflate.unzipSync(bytes, { out: new Uint8Array(n) });`)).toEqual([]);
+    // (a Sync unpacker called on an expression, or on a name of another module's: as the audit before this one)
+    expect(one(`const t = (await import('fflate')).gunzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const t = lib.fflate.unzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const t = (await import('fflate')).gunzipSync(bytes, { out: new Uint8Array(n) });`)).toEqual([]);
+    // (a method of the file's own that is not a Sync unpacker's name is still the file's)
+    expect(one(`import { inflate } from 'fflate';\nconst t = stream.inflate(bytes);`)).toEqual([]);
   });
 });
 
@@ -368,9 +374,13 @@ function auditUnpacks(sources: { file: string; src: string }[], own: Record<stri
     let plain = 0;
     for (const m of src.matchAll(/\b(?:([A-Za-z_$][\w$]*)\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/g)) {
       // (ns.unzipSync( of fflate's module; x.inflate( of anything else is a method of the file's own)
-      const name = m[1] ? (spaces.has(m[1]) && UNPACKERS.has(m[2]) ? m[2] : undefined) : local.get(m[2]);
+      // (and, as the audit before this one, a Sync unpacker's name called on anything: (await import('fflate')).gunzipSync(x)
+      // or a.fflate.unzipSync(x), whose left side is no name of this file's; outside review of #1304)
+      const sync = m[2].endsWith('Sync') && UNPACKERS.has(m[2]);
+      const name = m[1] ? ((spaces.has(m[1]) || sync) && UNPACKERS.has(m[2]) ? m[2] : undefined) : local.get(m[2]);
       // (not a method or a definition of the file's own with the same name: x.inflate(, function inflate()
-      if (!name || /(?:\.\s*|\bfunction\s+)$/.test(src.slice(Math.max(0, m.index - 10), m.index))) continue;
+      const before = src.slice(Math.max(0, m.index - 10), m.index);
+      if (!name || /\bfunction\s+$/.test(before) || (!sync && /\.\s*$/.test(before))) continue;
       const { args, end } = callArgs(src, m.index + m[0].length);
       // (the keys of the call's own option object, its second argument: not those of an object inside a nested call)
       const keys = optionKeys(args[1] ?? '');

@@ -2847,6 +2847,8 @@ export class Workbook {
   queries: Query[] = [];
   /** Counts changes (edits, undos and redos), so the file knows when it has unsaved changes. */
   edits = 0;
+  /** Counts whole recalculations, which an answer arriving later (a chemistry result) makes with no edit: for pictures drawn from the values. */
+  recalcs = 0;
   /** Called after every change, undo and redo. */
   onChange: () => void = () => {};
 
@@ -3306,6 +3308,7 @@ export class Workbook {
    * out after it, using the previous pass's spills until the dependencies settle.
    */
   recalc(): void {
+    this.recalcs++;
     // (arrays that spill one way, then the other, and back again stop once a layout comes round again)
     const seen = new Set([this.spillSignature()]);
     for (let pass = 0; pass < spillPasses(this.arrayCount()); pass++) {

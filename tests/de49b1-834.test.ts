@@ -6,11 +6,12 @@
 // the Chart Pane and the Chart Gallery).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { cellNumbers, sortRows, type KbColumn, type RowMatch } from '../src/kb/tables';
+import { cellNumbers, sortRows, parseUserTable, type KbColumn, type RowMatch } from '../src/kb/tables';
 import { vpMmHg } from '../src/kb/compounds';
 import { cifUncertainty } from '../src/chem/cif';
 import { parseFormula, labeledFormula, infoFromCounts, monoisotopicPeak, ChemError } from '../src/si/chem';
 import { Workbook } from '../src/sheet/workbook';
+import { CellError } from '../src/sheet/values';
 import type { SheetView } from '../src/ui/sheet-view';
 import { SheetData } from '../src/ui/sheet-data-ui';
 import { SheetFormulas } from '../src/ui/sheet-formulas-ui';
@@ -318,6 +319,11 @@ describe('the Chart Pane', () => {
     expect(performance.now() - t0).toBeLessThan(2000);
     expect(copied).toHaveLength(0);
     expect(flashes.join(' / ')).toMatch(/too many cells/);
+    // (and Cut says cut, not copy; outside review of #1304)
+    flashes.length = 0;
+    key('x');
+    expect(copied).toHaveLength(0);
+    expect(flashes.join(' / ')).toMatch(/too many cells to cut/);
   }, 60000);
 
   it('the Type list charts a bubble chart\'s columns in pairs, as the type buttons do', () => {
@@ -431,5 +437,91 @@ describe('review round', () => {
       expect(document.querySelector('.cg-item')).not.toBe(first);
       g.toggle();
     } finally { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.replaceChildren(); }
+  });
+});
+
+describe('outside review round', () => {
+  it('a pasted table sorts a column of numbers written with a power of ten as numbers', () => {
+    // (no source needed: how numbers are written, not chemistry values)
+    const t = parseUserTable('Name\tValue\nA\t1\nB\t9.8E-11\nC\t1.5 × 10⁻⁵\nD\t0.5', 'T', 't')!;
+    const col = t.columns.find((c) => c.key === 'value')!;
+    expect(col.numeric).toBe(true);
+    expect(sortRows(t.rows.map((row) => ({ row })), col, false).map((m) => m.row.name)).toEqual(['B', 'C', 'D', 'A']);
+    // (a column with a word in it is still text)
+    const u = parseUserTable('Name\tValue\nA\t1\nB\tabout 2', 'T', 'u')!;
+    expect(u.columns.find((c) => c.key === 'value')!.numeric).toBeFalsy();
+  });
+
+  it('charting a block again with one far-off cell charts only the columns with something in them', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('d', () => { [['a', 'b'], ['1', '2'], ['3', '4']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t))); s.setInput(99_999, 701, '9'); });
+    const c = { id: 1, kind: 'column', at: AT, w: 400, h: 300, x: {}, y: {}, legend: 'right', series: [{ name: '=Sheet1!$A$1', y: '=Sheet1!$A$2:$A$3' }, { name: '=Sheet1!$B$1', y: '=Sheet1!$B$2:$B$3' }] } as unknown as Chart;
+    const t0 = performance.now();
+    const again = rechart(c, s, { r1: 0, c1: 0, r2: s.lastRow, c2: s.lastCol });
+    expect(performance.now() - t0).toBeLessThan(3000);
+    expect(again.series.length).toBeLessThanOrEqual(3);
+  }, 30000);
+
+  it('charting a block again keeps each series\' error bars on the column they were set for', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('d', () => [['x', 'p', 'q', 'r'], ['1', '2', '5', '7'], ['3', '4', '6', '8']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t))));
+    // a scatter chart of p, q and r against x, error bars set on r (the third series) only
+    const c = { id: 1, kind: 'scatter', at: AT, w: 400, h: 300, x: {}, y: {}, legend: 'right', series: [
+      { x: '=Sheet1!$A$2:$A$3', y: '=Sheet1!$B$2:$B$3' },
+      { x: '=Sheet1!$A$2:$A$3', y: '=Sheet1!$C$2:$C$3' },
+      { x: '=Sheet1!$A$2:$A$3', y: '=Sheet1!$D$2:$D$3', errors: { kind: 'fixed', value: 1 } },
+    ] } as unknown as Chart;
+    // as a bubble chart: p with q as its sizes, then r; r's error bars go with r, now the second series
+    const again = rechart({ ...c, kind: 'bubble' }, s, { r1: 0, c1: 0, r2: 2, c2: 3 });
+    expect(again.series.map((x) => x.y)).toEqual(['=Sheet1!$B$2:$B$3', '=Sheet1!$D$2:$D$3']);
+    expect(again.series[0].errors).toBeUndefined();
+    expect(again.series[1].errors).toEqual({ kind: 'fixed', value: 1 });
+  });
+
+  it('the Chart Gallery draws again when the values are worked out again with no edit (a chemistry answer)', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: String(t).length * 6 }) : () => undefined), set: () => true })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    vi.useFakeTimers();
+    try {
+      const wb = new Workbook(['S']);
+      // (a chemistry engine that answers later: #BUSY! until then; ethanol's average mass, 46.07, IUPAC 2021 atomic weights)
+      let answered = false;
+      const props = { formula: 'C2H6O', charge: 0, mw: 46.069, exact: 46.0418648, smiles: 'CCO', inchikey: '', clogp: 0, tpsa: 0, hbd: 0, hba: 0, rotb: 0 };
+      wb.chem = { smiles: () => (answered ? props : new CellError('#BUSY!', 'Calculating…')), structure: () => new CellError('#BUSY!', 'Calculating…') } as unknown as Workbook['chem'];
+      wb.edit('d', () => [['x', 'y'], ['1', '=MW("CCO")'], ['3', '4']].forEach((row, r) => row.forEach((t, c) => wb.sheet.setInput(r, c, t))));
+      expect(wb.sheet.value(1, 1)).toBeInstanceOf(CellError);
+      const g = new ChartGallery(() => ({ sheet: wb.sheet, wb, sel: { range: { r1: 0, c1: 0, r2: 2, c2: 1 } } }) as never, () => undefined);
+      g.toggle();
+      vi.runAllTimers();
+      const first = document.querySelector('.cg-item');
+      expect(first).not.toBeNull();
+      // (an answer arriving: the values change and the workbook is worked out again, with no edit, as chem.onAnswers does)
+      const edits = wb.edits;
+      answered = true;
+      wb.recalc();
+      expect(wb.edits).toBe(edits);
+      expect(wb.sheet.value(1, 1)).toBeCloseTo(46.07, 1);
+      g.refresh(true);
+      vi.runAllTimers();
+      expect(document.querySelector('.cg-item')).not.toBe(first);
+      g.toggle();
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.replaceChildren(); }
+  });
+
+  it('a stacked chart on a log axis is not stretched by the error bar of a piece it cannot draw', () => {
+    const r = recorder();
+    const c = { id: 1, kind: 'column', stacked: true, at: AT, w: 400, h: 300, x: {}, y: { log: true }, legend: 'none', series: [{ y: '=S!$A$1:$A$1' }, { y: '=S!$B$1:$B$1' }] } as unknown as Chart;
+    // (no source needed: plotted numbers) B's piece ends at −3, which a log axis can't show; its bar would reach 997
+    drawChart(r.ctx, c, [series('A', [2]), series('B', [-3], { plus: [1000], minus: [0] })], 400, 300);
+    const ticks = r.texts.map(Number).filter((n) => Number.isFinite(n));
+    expect(Math.max(...ticks)).toBeLessThan(997);
+  });
+
+  it('a CIF uncertainty with a power of ten past what a number holds is not NaN', () => {
+    // (no source needed: 10^(10^21) is past the largest double and 10^-(10^21) below the smallest, IEEE 754)
+    expect(cifUncertainty('1e1000000000000000000000(5)')).toBe(Infinity);
+    expect(cifUncertainty('1e-1000000000000000000000(5)')).toBe(0);
   });
 });

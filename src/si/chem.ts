@@ -599,7 +599,11 @@ export function monoisotopicPeak(info: MolInfo, adductLabel: string): Peak {
     const fr = naturalIsotopes(s).map((x) => x[2]);
     if (fr.length > 1) logRatio += n * Math.log(fr[0]) - logMostLikely(fr, n);
   }
-  return { mz: ion.mz, abundance: 100 * Math.exp(logRatio), formula: ion.formula, mono: true };
+  const abundance = 100 * Math.exp(logRatio);
+  // (a count so large, C1e306 say, that its mass or ln n! is past the largest number has no peak to give: said, not
+  // shown as a NaN ppm that a check passes; outside review of #1304)
+  if (!Number.isFinite(ion.mz) || !Number.isFinite(abundance)) throw new ChemError('The formula has too many atoms to calculate its peaks.');
+  return { mz: ion.mz, abundance, formula: ion.formula, mono: true };
 }
 
 /** ln of the probability of the most likely spread of n atoms over the isotopes (the multinomial's mode). */

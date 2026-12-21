@@ -585,6 +585,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     data.forEach((d, i) => d.ys.forEach((v, j) => {
       if (!Number.isFinite(v)) return;
       const e = tops[i][j];
+      // (on a log axis a piece whose end is zero or less has no error bar drawn: its ends don't stretch the axis)
+      if (logSide.l && !(e > 0)) return;
       if (d.plus) growY(e + (d.plus[j] || 0));
       if (d.minus) growY(e - (d.minus[j] || 0));
     }));
