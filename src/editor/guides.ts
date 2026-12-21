@@ -69,6 +69,9 @@ export function showGuideLength(pt: number, unit: 'in' | 'cm'): string {
 /** The most guides a drawing keeps (the Guides toolbox adds no more, and a file is read up to as many). */
 export const MAX_GUIDES = 1000;
 
+/** The tick spacings a file keeps, in points: one outside them would open again as the usual spacing. */
+export const MAJOR_RANGE = [1, 2000] as const, MINOR_RANGE = [0.5, 2000] as const;
+
 export const DEFAULT_GUIDES: CanvasGuides = { list: [], grid: false, major: 72, minor: 18, snap: 'both', shown: true };
 
 const num = (v: unknown, lo: number, hi: number): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
@@ -89,8 +92,8 @@ export function parseGuides(raw: unknown): CanvasGuides | null {
       if (kind) list.push({ kind, x, y });
     }
   }
-  const major = num(o.major, 1, 2000) ?? DEFAULT_GUIDES.major;
-  const minor = Math.min(major, num(o.minor, 0.5, 2000) ?? Math.min(major, DEFAULT_GUIDES.minor));
+  const major = num(o.major, ...MAJOR_RANGE) ?? DEFAULT_GUIDES.major;
+  const minor = Math.min(major, num(o.minor, ...MINOR_RANGE) ?? Math.min(major, DEFAULT_GUIDES.minor));
   // (files from before the snapping checkbox kept "none" as a snap choice)
   const snap = GUIDE_SNAPS.includes(o.snap as GuideSnap) ? (o.snap as GuideSnap) : DEFAULT_GUIDES.snap;
   const snapOff = o.snapOff === true || o.snap === 'none';

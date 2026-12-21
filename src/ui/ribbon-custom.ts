@@ -51,6 +51,10 @@ export const ITEM_PATTERNS = { kinds: ITEM_KINDS, item: ITEM, groupItem: GROUP_I
 export const OWN_GROUP_MAX = 60;
 /** Said when a command is added to a group of your own that is full. */
 export const OWN_GROUP_FULL = `This group is full: it holds ${OWN_GROUP_MAX} commands at most. Take one out first, or make a New Group.`;
+/** The most commands added to one of the ribbon's own groups, on it (more are dropped when the settings are read, so none can be added past it). */
+export const ADDED_ITEMS_MAX = 60;
+/** Said when a command is added to one of the ribbon's own groups that takes no more. */
+export const ADDED_ITEMS_FULL = `This group is full: it takes ${ADDED_ITEMS_MAX} added commands at most. Take one out first, or make a New Group in the Customize window.`;
 /** Whether a group of your own holding `items` has room for one more command. */
 export const ownGroupRoom = (items: readonly string[]): boolean => items.length < OWN_GROUP_MAX;
 
@@ -108,7 +112,7 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       const extra: Record<string, string[]> = {};
       for (const [g, list] of Object.entries(v.extra as Record<string, unknown>)) {
         if (!/^g:[\w-]{1,60}$/.test(g)) continue;
-        const items = strings(list, ITEM, 30);
+        const items = strings(list, ITEM, ADDED_ITEMS_MAX);
         if (items.length) extra[g] = items;
       }
       if (Object.keys(extra).length) p.extra = extra;

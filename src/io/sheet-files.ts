@@ -553,6 +553,9 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
     names.push([c, h || `Column ${c + 1}`]);
   }
   const titleCol = names.find(([, h]) => TITLE_HEAD.test(h))?.[0];
+  // the structure column's own header, for text typed there in place of a structure ("pending"). A
+  // text alone in its row over the first structure is a note or a renamed header, unless the column is headed Structure
+  const colHead = headRow >= 0 ? s.shownText(headRow, col).trim() : '', headed = headRow >= 0 && isHead(headRow, col);
   const out: string[] = [];
   // (as Save As MOL writes a drawing: writeMolFile)
   const written = (d: Doc): string => { const ex = molfileToSave(d, [...d.atoms.keys()]); mols?.push(ex); return ex.molblock.replace(/\n$/, ''); };
@@ -562,6 +565,8 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
     const st = s.cell(r, col)?.structure;
     // (the title column's text is the record's title, not a data item; another column of the same header is one)
     const data = names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
+    const instead = st || (!data.length && r < first && !headed) ? '' : sdValue(sdfItemText(s, r, col));
+    if (instead) data.push([colHead || 'Structure', instead]);
     if (!st && !data.length) continue;
     // a record read from an SD file goes back as it was while its drawing is unchanged; any other
     // is written as a file molfile (labels kept as aliases, abbreviations as superatom groups)
