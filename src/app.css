@@ -4847,10 +4847,9 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 /* --muted is a deeper gray on the ribbon's gray: the light theme's #5f687b is only 2.8:1 on #b4b8bf;
    #363d4b keeps the same hue at 5.5:1 (4.7:1 on the hover fill) for group names, captions and ▾ */
 :root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #b4b8bf; --accent-soft: #a5aab3; --line: #969ba4; --muted: #363d4b; }
-/* the accent and the Color by Type hues a shade deeper on the ribbon's darker gray, so icons and
-   accent marks keep 3:1 on it and on the hover fill (each mode's own color is 2.7 to 2.8:1 there;
-   at 70% with black, Canvas teal is 4.1:1 and 3.5:1, Presentation orange 3.8:1 and 3.2:1; amber at 60%) */
-:root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --accent: color-mix(in srgb, var(--mode-accent, #0d7287) 70%, #000); --ic-acc: var(--accent); --hue-blue: color-mix(in srgb, #1f6fd1 70%, #000); --hue-green: color-mix(in srgb, #18834a 70%, #000); --hue-red: color-mix(in srgb, #c8352e 70%, #000); --hue-amber: color-mix(in srgb, #c27c0e 60%, #000); --hue-purple: color-mix(in srgb, #7b47c4 70%, #000); --hue-teal: color-mix(in srgb, #0f8a8a 70%, #000); }
+/* (the ribbon keeps each mode's own accent and the Color by Type hues as they are, the maintainer's pick of
+   2026-12-21: deepened with black from 2026-12-01 they read as muddy. Icons stay legible by their ink
+   outline, which is 3:1 or more on the ribbon and its hover fill; a pressed button's words take the text color) */
 /* disabled or idle ribbon controls stay legible (#434956, 4.55:1 on #b4b8bf) in flat slate instead of washing out with opacity */
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) { opacity: 1; color: #434956; }
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) .ci-ic { --ic-ink: #434956; --ic-acc: #434956; --ic-paper: transparent; }

@@ -68,20 +68,15 @@ describe('Dark Gray muted text', () => {
     expect(root['--surround']).toBe('#d3d6db');
     expect(ribbon['--panel']).toBe(root['--rb-surface']);
   });
-  it('the mode colors and Color by Type hues are deepened on the ribbon, to 3:1 or more on it and its hover fill', () => {
-    const deep = rule(':root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel');
-    // each default mode color (src/ui/mode-colours.ts) and hue, mixed with black as the rule says
-    const mixed = (hex: string, pct: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * pct / 100).toString(16).padStart(2, '0')).join('');
-    expect(deep['--accent']).toContain('70%, #000');
-    for (const c of ['#0e7c93', '#c8572a', '#1e8a50', '#2647a8', '#7b3fbf', '#8a2c6f']) {
-      expect(ratio(mixed(c, 70), ribbon['--panel']), c).toBeGreaterThanOrEqual(3);
-      expect(ratio(mixed(c, 70), ribbon['--accent-soft']), c).toBeGreaterThanOrEqual(3);
-    }
-    for (const k of ['blue', 'green', 'red', 'amber', 'purple', 'teal']) {
-      const m = /color-mix\(in srgb, (#[0-9a-f]{6}) (\d+)%, #000\)/.exec(deep[`--hue-${k}`])!;
-      expect(ratio(mixed(m[1], Number(m[2])), ribbon['--accent-soft']), k).toBeGreaterThanOrEqual(3);
-      expect(ratio(mixed(m[1], Number(m[2])), ribbon['--panel']), k).toBeGreaterThanOrEqual(3);
-    }
+  it('the ribbon keeps each mode\'s own accent and hues (the maintainer\'s pick, 2026-12-21), and icons stay legible by their ink', () => {
+    // no rule on the ribbon's gray deepens the accent or the Color by Type hues (they were mixed 70% with black from 2026-12-01)
+    expect(css).not.toContain(':root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel { --accent');
+    expect(css).not.toMatch(/:root\[data-gray\][^{]*rb-panel[^{]*\{[^}]*--(accent|ic-acc|hue-[a-z]+):[^};]*#000\)/);
+    // the icons' ink (app.css --ic-ink, 80% of the light text #1d2330 over the panel) carries each drawing's shape:
+    // 3:1 or more (WCAG 2.1 1.4.11) on the ribbon and on its hover fill
+    expect(css).toContain('--ic-ink: color-mix(in srgb, var(--text) 80%, var(--panel));');
+    const mix80 = (a: string, b: string) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * 0.8 + parseInt(b.slice(i, i + 2), 16) * 0.2).toString(16).padStart(2, '0')).join('');
+    for (const bg of [ribbon['--panel'], ribbon['--accent-soft']]) expect(ratio(mix80('#1d2330', bg), bg), bg).toBeGreaterThanOrEqual(3);
   });
   it('a pressed ribbon button\'s words take the text color in the dark themes', () => {
     expect(css).toContain(":root[data-gray] .ribbon button[aria-pressed='true'], :root[data-theme='dark'] .ribbon button[aria-pressed='true'] { color: var(--text); }");
