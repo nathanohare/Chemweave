@@ -36,6 +36,8 @@ const mul = (p: M, q: M): M => [
 ];
 
 const num = (v: number): string => String(Math.round(v * 100) / 100);
+/** A value in a unit square (a crop of a picture), to a millionth: two places would move a crop by up to half a percent. */
+const fine = (v: number): string => String(Math.round(v * 1e6) / 1e6);
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const colorRef = (v: number): string => '#' + [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff].map((c) => c.toString(16).padStart(2, '0')).join('');
 
@@ -532,7 +534,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         const id = `emfclip${++clipIds}`;
         defs.push(`<clipPath id="${id}"><rect width="1" height="1"/></clipPath>`);
         const opacity = blend && blend.constant < 255 ? ` opacity="${num(blend.constant / 255)}"` : '';
-        put(`<g transform="matrix(${m.map(num).join(' ')})"${opacity}><g clip-path="url(#${id})"><image x="${num(-sx / sw)}" y="${num(-sy / sh)}" width="${num(whole.w / sw)}" height="${num(whole.h / sh)}" preserveAspectRatio="none" href="${href}"/></g></g>`);
+        put(`<g transform="matrix(${m.map(num).join(' ')})"${opacity}><g clip-path="url(#${id})"><image x="${fine(-sx / sw)}" y="${fine(-sy / sh)}" width="${fine(whole.w / sw)}" height="${fine(whole.h / sh)}" preserveAspectRatio="none" href="${href}"/></g></g>`);
         images++;
         return;
       }

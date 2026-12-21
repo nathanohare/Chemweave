@@ -12,6 +12,7 @@ import { embedDrawingOf, snapshotOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { isDeviceName } from '../si/ids';
+import { pathKey } from './same-path';
 import { cxLeftOutNote } from '../chem/reaction-io';
 import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
@@ -129,7 +130,8 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
 
 /** Names freeBatchName has handed out whose files aren't written yet, by folder. */
 const claimed = new Set<string>();
-const claimKey = (folder: string, name: string) => `${folder}\u0000${name.toLowerCase()}`;
+// (the folder as two spellings of it share it: C:\\Out and c:/out/ are one folder)
+const claimKey = (folder: string, name: string) => `${pathKey(folder)}\u0000${name.toLowerCase()}`;
 
 /** Say that the file freeBatchName named in `folder` is written (or won't be): the folder itself now says whether it is taken. */
 export function releaseBatchName(folder: string, name: string): void {

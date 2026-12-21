@@ -960,7 +960,8 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
   }
   if (/^data:image\/svg\+xml/.test(o.src)) {
     try {
-      return { svg: new TextDecoder().decode(fromDataUrl(o.src).bytes), missed: 0 };
+      // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
+      return { svg: withoutDrawing(new TextDecoder().decode(fromDataUrl(o.src).bytes)), missed: 0 };
     } catch { /* goes inside an SVG below */ }
   }
   const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');

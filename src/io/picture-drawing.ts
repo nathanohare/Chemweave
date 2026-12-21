@@ -158,13 +158,31 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
 
 /** The SVG without the drawing element of ours, wherever it sits in a <metadata> element (the other things in it stay; one left empty goes). */
 export function withoutDrawing(svg: string): string {
+  if (!svg.includes(SVG_ID)) return svg;
   const ours = /<(?:[\w.-]+:)?drawing\b[^>]*\bid=(["'])chemweave-drawing\1[^>]*>[^<]*<\/(?:[\w.-]+:)?drawing>/g;
-  return svg.replace(/<metadata(?:\s[^>]*[^>/])?\s*>[\s\S]*?<\/metadata>/g, (block) => {
-    if (!/chemweave-drawing/.test(block)) return block;
-    const open = /^<metadata(?:\s[^>]*)?>/.exec(block)![0];
-    const inner = block.slice(open.length, block.length - '</metadata>'.length).replace(ours, '');
-    return inner.trim() ? open + inner + '</metadata>' : '';
-  });
+  // (each <metadata> or <svg:metadata> found once, and its end looked for once: the text is read
+  // through once however many openings it has with no end, as a hostile file could)
+  const opening = /<([\w.-]+:)?metadata(?=[\s>/])/g;
+  const noEnd = new Set<string>();
+  let out = '', from = 0;
+  for (let m = opening.exec(svg); m; m = opening.exec(svg)) {
+    const prefix = m[1] ?? '';
+    const openEnd = svg.indexOf('>', m.index);
+    if (openEnd < 0) break;
+    // (<metadata/> holds nothing)
+    if (svg[openEnd - 1] === '/') { opening.lastIndex = openEnd + 1; continue; }
+    if (noEnd.has(prefix)) continue;
+    const close = svg.indexOf(`</${prefix}metadata`, openEnd);
+    const closeEnd = close < 0 ? -1 : svg.indexOf('>', close);
+    if (closeEnd < 0) { noEnd.add(prefix); continue; }
+    opening.lastIndex = closeEnd + 1;
+    const inner = svg.slice(openEnd + 1, close);
+    if (!inner.includes(SVG_ID)) continue;
+    const left = inner.replace(ours, '');
+    out += svg.slice(from, m.index) + (left.trim() ? svg.slice(m.index, openEnd + 1) + left + svg.slice(close, closeEnd + 1) : '');
+    from = closeEnd + 1;
+  }
+  return out + svg.slice(from);
 }
 
 /** The drawing in an SVG made by svgWithDrawing (as CDXML text), or null when there is none. */
