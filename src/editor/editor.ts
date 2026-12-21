@@ -7,7 +7,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity, type Frame } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -96,7 +96,7 @@ import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFra
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, carriesContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
@@ -6048,7 +6048,7 @@ export class Editor {
   addFrame(): boolean {
     if (!this.hasSelection()) return false;
     const doc = this.doc;
-    const f = frameAround(doc, this.sel, this.measure());
+    const f = frameAround(doc, this.sel, this.fullMeasure());
     if (!f) return false;
     doc.edit('Add Frame', () => this.selectOnly({ kind: 'shape', id: doc.addShape({ ...f, lineWidth: doc.style.lineWidth }).id }));
     this.changed();
@@ -6060,10 +6060,12 @@ export class Editor {
     const doc = this.doc;
     const s = doc.shapes.get(id);
     if (!s) return;
-    const m = this.measure();
+    const m = this.fullMeasure();
     doc.edit('Fit Frame', () => {
       const pad = defaultPad(doc);
-      const frame = s.frame ? { ...s.frame, fit: true } : { ...thingsInside(doc, shapeBox(s), m, id), padX: pad, padY: pad, fit: true };
+      // (a frame emptied by deleting what it held takes what lies in it now, as a box made into a frame does)
+      const { empty, ...held } = s.frame ?? { padX: pad, padY: pad };
+      const frame: Frame = { ...(s.frame && !empty ? s.frame : { ...held, ...thingsInside(doc, shapeBox(s), m, id) }), fit: true };
       doc.updateShape(id, { frame });
       const b = frameBox(doc, frame, m);
       if (b) doc.updateShape(id, b);
@@ -6210,9 +6212,8 @@ export class Editor {
       // a diagram brings the structures its items hold (found by position, as they are after opening a file)
       // (but not, given `stay`, structures that were there before a new diagram was put over them)
       if (sh?.diagram) diagramContents(doc, sh).forEach((a) => { if (!stay?.has(a)) sel.atoms.add(a); });
-      const f = doc.shapes.get(id)?.frame;
-      if (!f?.fit) continue;
-      const m = frameMembers(doc, f);
+      if (!sh || !carriesContents(sh)) continue;
+      const m = frameMembers(doc, sh.frame!);
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
     doc.moveAtoms(sel.atoms, dx, dy);
@@ -6404,9 +6405,14 @@ export class Editor {
 
   private selBoxCache: { key: string; box: Rect | null } = { key: '', box: null };
 
-  /** Box round the selection (remembered until the drawing or the selection changes). */
-  selBox(): Rect | null {
+  /**
+   * Box round the selection (remembered until the drawing or the selection changes). `labels`: with the
+   * atom labels measured however many atoms are selected (measure() goes by atom positions past 5000), for
+   * a command that places something beside the selection once, not for a drag.
+   */
+  selBox(labels = false): Rect | null {
     const s = this.sel;
+    if (labels && s.atoms.size > 5000) return selectionBox(this.doc, s, this.fullMeasure());
     // (the ids themselves: two selections of the same size can add up to the same)
     const ids = (x: Set<number>) => [...x].join(',');
     const key = `${this.doc.version}|${ids(s.atoms)}|${ids(s.captions)}|${ids(s.arrows)}|${ids(s.shapes)}`;
@@ -8188,7 +8194,7 @@ export class Editor {
    * selection past its head, which becomes the selection (so pressing it again carries on).
    */
   reactionStep(dir: 'right' | 'left' | 'down' | 'up'): boolean {
-    const b = this.selBox();
+    const b = this.selBox(true);
     if (!b || !this.hasSelection()) return false;
     const GAP = 7.6, LENGTH = 90;
     const v = { right: { x: 1, y: 0 }, left: { x: -1, y: 0 }, down: { x: 0, y: 1 }, up: { x: 0, y: -1 } }[dir];

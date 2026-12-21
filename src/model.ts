@@ -2022,6 +2022,8 @@ export interface Frame {
   padX: number;
   padY: number;
   fit: boolean;
+  /** Everything it held was deleted: opened again it stays empty, not taking in what lies in its box, until Fit Frame. */
+  empty?: boolean;
 }
 
 interface UndoEntry {
@@ -2920,8 +2922,8 @@ export class Doc {
     if (!b) return;
     this.touch('b', id);
     const next: Bond = { ...b, ...patch, id };
-    // (a ChemDraw order kept from the file goes once the bond is given another order)
-    if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
+    // (a ChemDraw order kept from the file, 2.5 drawn as 2, goes once the bond is given an order, the one it is drawn as too)
+    if (patch.order !== undefined && !('fileOrder' in patch)) delete next.fileOrder;
     // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
     // chair's; a recolor or another change that leaves its look keeps it)
     if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;

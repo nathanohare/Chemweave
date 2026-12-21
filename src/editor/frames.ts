@@ -131,14 +131,14 @@ export function fillFrameMembers(doc: Doc, m: Measure = POINTS): void {
   // with what it holds for the next)
   m = rememberingMeasure(m);
   for (const s of [...doc.shapes.values()]) {
-    if (!s.frame || s.frame.atoms.length + s.frame.captions.length + s.frame.arrows.length + s.frame.shapes.length) continue;
+    if (!s.frame || s.frame.empty || s.frame.atoms.length + s.frame.captions.length + s.frame.arrows.length + s.frame.shapes.length) continue;
     doc.updateShape(s.id, { frame: { ...s.frame, ...thingsInside(doc, shapeBox(s), m, s.id) } });
   }
 }
 
 /** A frame's settings as saved in a file (what it surrounds is worked out again on opening). */
 export function frameTag(f: Frame): string {
-  return JSON.stringify({ padX: f.padX, padY: f.padY, fit: f.fit });
+  return JSON.stringify({ padX: f.padX, padY: f.padY, fit: f.fit, ...(f.empty ? { empty: true } : {}) });
 }
 
 export function frameFromTag(text: string | null): Frame | undefined {
@@ -146,7 +146,7 @@ export function frameFromTag(text: string | null): Frame | undefined {
   try {
     const v = JSON.parse(text) as Partial<Frame>;
     const n = (x: unknown, d: number) => (typeof x === 'number' && isFinite(x) && x >= 0 ? x : d);
-    return { atoms: [], captions: [], arrows: [], shapes: [], padX: n(v.padX, 7), padY: n(v.padY, 7), fit: v.fit !== false };
+    return { atoms: [], captions: [], arrows: [], shapes: [], padX: n(v.padX, 7), padY: n(v.padY, 7), fit: v.fit !== false, ...(v.empty === true ? { empty: true } : {}) };
   } catch {
     return undefined;
   }

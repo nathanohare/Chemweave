@@ -216,7 +216,7 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
       }
       if (a === 'add-calc' || a === 'edit-calc') {
         const was = a === 'edit-calc' ? calcOf(w, `calc:${b.dataset.id}`) : undefined;
-        const got = await askLabCalc(was ?? newCalc(nextCalcId(w)), host.sample(), host.bench, w);
+        const got = await askLabCalc(was ?? newCalc(nextCalcId()), host.sample(), host.bench, w);
         if (!got) return;
         placeCalc(w, got);
         touched(); draw();

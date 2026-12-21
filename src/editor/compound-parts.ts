@@ -3,9 +3,8 @@
 // is copied is what is deleted (coordinators #796, from #350).
 
 import { isDataFrame, type Doc, type Pin, type Shape } from '../model';
-import type { Selection } from './arrange';
-import { frameMembers } from './frames';
-import { diagramContents } from '../design/diagrams';
+// (arrange imports this file too: only its function is used here, when called, so the cycle is harmless)
+import { heldBy, type Selection } from './arrange';
 
 /**
  * The selection with every part of the compound objects in it: an energy diagram, TLC plate,
@@ -23,10 +22,8 @@ export function withCompoundParts(doc: Doc, sel: Selection): Selection {
   const todo = [...compound];
   while (todo.length) {
     const f = todo.pop()!;
-    const mem = frameMembers(doc, f.frame!);
-    // (a diagram's structures are found by where they sit in its items, as after opening a file,
-    // with their ID labels, captions and descriptors)
-    for (const a of diagramContents(doc, f)) for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
+    // (a diagram's structures too, found by where they sit in its items: heldBy, as Move, Rotate and Align take them)
+    const mem = heldBy(doc, f);
     // (and what goes when its structures go: the text linked to them, and marks and arrows stuck
     // to them, lone pairs, charges, orbitals, so a cut copies all it deletes)
     addStructureParts(doc, mem);

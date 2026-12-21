@@ -32,14 +32,14 @@ import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringSh
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape, type FxPicture } from './picture-fx';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureNow } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
-import { figureHeld } from '../editor/frames';
+import { atomDrawn, figureHeld } from '../editor/frames';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
 type StackRun = { kind: 'shape'; shapes: Shape[] } | { kind: 'arrow'; arrows: Arrow[] } | { kind: 'caption'; captions: Caption[] } | { kind: 'structure'; atoms: Set<number> };
@@ -2316,7 +2316,8 @@ export class Renderer {
       ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
-      ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
+      if (r.line === 'wavy') traceWave(ctx, [s, e], lw);
+      else { ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y); }
       ctx.stroke();
       ctx.setLineDash([]);
       // (a short arrow's heads are shortened as its shaft is, so they don't reach back past its tail)
@@ -2398,9 +2399,10 @@ export class Renderer {
     ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
     ctx.lineJoin = 'miter';
     ctx.beginPath();
-    ctx.moveTo(s0.x, s0.y);
-    for (let i = 1; i < n - 1; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.lineTo(e.x, e.y);
+    const legs = [s0, ...pts.slice(1, n - 1), e];
+    // (a wave for each leg, so the corners stay where they are)
+    if (r.line === 'wavy') for (let i = 1; i < legs.length; i++) traceWave(ctx, [legs[i - 1], legs[i]], lw);
+    else legs.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.stroke();
     ctx.setLineDash([]);
     this.arrowHead(ctx, pts[n - 1], dirEnd, r.headStyle, r);
@@ -2423,8 +2425,10 @@ export class Renderer {
     ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
     ctx.beginPath();
     for (const k of [h, -h]) {
-      ctx.moveTo(r.tail.x + n.x * k, r.tail.y + n.y * k);
-      ctx.lineTo(stop.x + n.x * k, stop.y + n.y * k);
+      const from = add(r.tail, mul(n, k)), to = add(stop, mul(n, k));
+      if (r.line === 'wavy') { traceWave(ctx, [from, to], lw); continue; }
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
     }
     ctx.stroke();
     ctx.setLineDash([]);
@@ -2457,9 +2461,15 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
     ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    ctx.arc(center.x, center.y, radius, a0 + (hasTail ? s * back : 0), a1 - (hasHead ? s * back : 0), sweep < 0);
-    ctx.lineTo(end.x, end.y);
+    if (r.line === 'wavy') {
+      const from = hasTail ? back : 0, span = Math.max(0, Math.abs(sweep) - from - (hasHead ? back : 0));
+      const steps = Math.max(8, Math.ceil(span * 24));
+      traceWave(ctx, [start, ...Array.from({ length: steps + 1 }, (_, i) => add(center, fromAngle(a0 + s * (from + (span * i) / steps), radius))), end], ctx.lineWidth);
+    } else {
+      ctx.moveTo(start.x, start.y);
+      ctx.arc(center.x, center.y, radius, a0 + (hasTail ? s * back : 0), a1 - (hasHead ? s * back : 0), sweep < 0);
+      ctx.lineTo(end.x, end.y);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
     this.roundTail(ctx, r, hasTail, tail);
@@ -2489,12 +2499,15 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
     ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    if (path.length) {
-      ctx.lineTo(path[0].x, path[0].y);
-      for (let i = 1; i + 2 < path.length; i += 3) ctx.bezierCurveTo(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, path[i + 2].x, path[i + 2].y);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path) : []), end], ctx.lineWidth);
+    else {
+      ctx.moveTo(start.x, start.y);
+      if (path.length) {
+        ctx.lineTo(path[0].x, path[0].y);
+        for (let i = 1; i + 2 < path.length; i += 3) ctx.bezierCurveTo(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, path[i + 2].x, path[i + 2].y);
+      }
+      ctx.lineTo(end.x, end.y);
     }
-    ctx.lineTo(end.x, end.y);
     ctx.stroke();
     ctx.setLineDash([]);
     if (r.ellipse) this.roundTail(ctx, r, hasTail, r.tail);
@@ -2824,14 +2837,11 @@ export class Renderer {
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
     if (got && got.version === doc.version && got.doc === doc) return got.groups;
-    // (not the structures of a hidden figure, which aren't drawn: figureHeld)
-    const held = figureHeld(doc).hidden.atoms;
-    const groups = layer
-      ? this.highlightGroups(doc, [...layer].flatMap((id) => (held.has(id) ? [] : doc.atoms.get(id) ?? [])), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !held.has(b.a1) && !held.has(b.a2)))
-      : (() => {
-        return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
-          : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
-      })();
+    // (not the structures of a hidden figure or of a ChemDraw object hidden in PowerPoint, which aren't drawn)
+    const shown = (id: number) => (!layer || layer.has(id)) && atomDrawn(doc, id);
+    const all = !layer && ![...doc.atoms.keys()].some((id) => !shown(id));
+    const groups = all ? this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values())
+      : this.highlightGroups(doc, [...(layer ?? doc.atoms.keys())].flatMap((id) => (shown(id) ? doc.atoms.get(id)! : [])), [...doc.bonds.values()].filter((b) => shown(b.a1) && shown(b.a2)));
     const e = { doc, version: doc.version, groups };
     if (layer) this.layerCache.set(layer, e);
     else this.wholeCache.set(doc, e);
@@ -3067,7 +3077,7 @@ export class Renderer {
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const vector = 'picture' in ctx;
     const cut = vector && prst && prst !== 'rect' ? prst : undefined;
-    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(cut || clear ? { fx: { ...(cut ? { shape: cut } : {}), ...(clear ? { alpha: clear } : {}) } } : {}) };
+    const pic: Shape & FxPicture = { id: s.id, kind: 'picture', ...(cut && (s.flipH || s.flipV) ? { cutFlip: { h: s.flipH, v: s.flipV } } : {}), src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(cut || clear ? { fx: { ...(cut ? { shape: cut } : {}), ...(clear ? { alpha: clear } : {}) } } : {}) };
     ctx.save();
     if (!vector) {
       ctx.beginPath();
@@ -3390,6 +3400,19 @@ const MAX_HASHES = 400;
  * pieces on screen (coordinators #805).
  */
 const hashDash = (g: number): number[] => { const d = Math.max(0.1, g); return [d, d]; };
+
+/** Trace a wavy line along these points (an arrow's shaft), its waves the size a wavy bond of the same line width has in the ACS style. */
+function traceWave(ctx: CanvasRenderingContext2D, pts: Vec[], lw: number): void {
+  const total = polylineLength(pts), last = pts[pts.length - 1];
+  ctx.moveTo(pts[0].x, pts[0].y);
+  if (!(total > 1e-6)) { ctx.lineTo(last.x, last.y); return; }
+  const wide = Math.max(0.3, lw), waves = Math.min(MAX_HASHES, Math.max(2, Math.round(total / (wide * 2.64))));
+  for (let i = 0; i < waves; i++) {
+    const mid = polylineAt(pts, (i + 0.5) / waves), to = i === waves - 1 ? last : polylineAt(pts, (i + 1) / waves).at;
+    const m = add(mid.at, mul(perp(mid.dir), (i % 2 ? -1 : 1) * wide * 3.36));
+    ctx.quadraticCurveTo(m.x, m.y, to.x, to.y);
+  }
+}
 
 interface Tile {
   canvas: OffscreenCanvas | HTMLCanvasElement;

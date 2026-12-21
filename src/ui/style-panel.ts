@@ -5,7 +5,7 @@
 
 import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
-import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
+import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, fileOrderShown, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
 import type { HighlightLookPreset } from './highlight-looks';
 
@@ -1568,7 +1568,10 @@ export class StylePanel {
     // order doesn't offer (a dative, hydrogen or ionic bond made double, triple, aromatic or
     // quadruple, a hollow wedge or hashed bond made double…) becomes a plain bond of that order (as
     // ChemDraw's bond types are), so what is drawn, the formula and the files all follow the order chosen
-    this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond Order', () => {
+    // (a ChemDraw order kept from the file, 2.5 drawn as 2, is shown as itself, so the order it is drawn as can be picked)
+    const kept = b.fileOrder && fileOrderShown(b.fileOrder) === b.order ? b.fileOrder : null;
+    this.select('Order', kept ? [[kept, `${kept} (from file)`], ...BOND_ORDERS] : BOND_ORDERS, kept ?? String(b.order), (v) => this.edit('Bond Order', () => {
+      if (v === kept) return;
       const n = Number(v);
       const display = displayForOrder(n, b.display);
       this.doc.updateBond(b.id, { order: n, ...(display !== b.display ? { display } : {}) });

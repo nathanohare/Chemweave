@@ -275,9 +275,16 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
   if (st.manual) return st;
   const straight = !r.sweep && !r.bez?.length;
   const hasText = items.some((it) => it.caption !== undefined);
-  if (!straight && !hasText) return st;
+  // (a curved arrow whose only starting material or product was deleted: what is at that end now, as for a straight one)
+  const open = !straight && (!st.reactants.length || !st.products.length);
+  if (!straight && !hasText && !open) return st;
   const now = interpretArrow(r, items, bond);
   let out = st;
+  if (open) {
+    const named = new Set([...st.reactants, ...st.products, ...st.above, ...st.below, ...(st.inside ?? [])]);
+    const at = (had: string[], refs: string[]) => (had.length ? had : refs.filter((ref) => !named.has(ref)));
+    out = { ...st, reactants: at(st.reactants, now.reactants), products: at(st.products, now.products) };
+  }
   if (straight) {
     const find = itemFinder(items);
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)

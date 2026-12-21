@@ -13,6 +13,7 @@ import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValen
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { atomCharge } from '../label-charge';
+import { atomDrawn, figureHeld } from '../editor/frames';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -298,6 +299,8 @@ export class StructureChecks {
   private watch: AtomWatch;
   /** Atoms linked by closeness (either way round), so moving one re-checks the other. */
   private links = new Map<number, Set<number>>();
+  /** Atoms of figures hidden at the last update: hiding or showing a figure changes no atom, but what is close to them. */
+  private held: ReadonlySet<number> = new Set();
 
   constructor(private doc: Doc) {
     this.watch = doc.watchAtoms();
@@ -315,6 +318,9 @@ export class StructureChecks {
   update(): number[] | null {
     const w = this.watch;
     const doc = this.doc;
+    const held = figureHeld(doc).hidden.atoms;
+    for (const [from, other] of [[held, this.held], [this.held, held]]) for (const id of from) if (!other.has(id)) w.ids.add(id);
+    this.held = held;
     if (w.all) {
       w.all = false;
       w.ids.clear();
@@ -430,7 +436,8 @@ export class StructureChecks {
     // another atom almost on top of this one
     let onAtom = false;
     for (const o of doc.atomsNear(a, TOO_CLOSE_ATOM * L)) {
-      if (o.id === a.id || o.multi || behind(o.depth)) continue;
+      // (nor one that isn't drawn: hidden in the Selection Pane, or in a hidden figure)
+      if (o.id === a.id || o.multi || behind(o.depth) || !atomDrawn(doc, o.id)) continue;
       onAtom = true;
       this.link(a.id, o.id);
       found?.(o.id);
@@ -463,6 +470,7 @@ export class StructureChecks {
       if (Math.max(p.x, q.x) < a.x - r || Math.min(p.x, q.x) > a.x + r || Math.max(p.y, q.y) < a.y - r || Math.min(p.y, q.y) > a.y + r) continue;
       // a bond to a ring's middle runs over the ring as it is meant to
       if (p.multi || q.multi) continue;
+      if (!atomDrawn(doc, p.id) || !atomDrawn(doc, q.id)) continue;
       const { d, t } = segDist(a, p, q);
       if (t <= 0 || t >= 1 || d >= r) continue;
       if (p.depth !== undefined && q.depth !== undefined && behind(p.depth + (q.depth - p.depth) * t)) continue;
