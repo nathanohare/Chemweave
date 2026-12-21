@@ -3,6 +3,7 @@
 // short paths of plain names: "recovery/<session>/<file>" and "versions/<file id>/<file>".
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { idbOpener } from '../idb-open';
 
 export interface KeptEntry {
   name: string;
@@ -103,33 +104,31 @@ function listKeys(folder: string, all: { key: string; size: number; modified: nu
  * 30 versions of a large deck would otherwise be read at every save).
  */
 export function browserStore(): KeepStore {
-  let db: Promise<IDBDatabase> | null = null;
-  const open = () => db ??= new Promise((resolve, reject) => {
-    // ask the browser to keep this storage when space runs short (it may still say no, or ask the person)
-    void navigator.storage?.persist?.().catch(() => false);
-    const r = indexedDB.open('chem-illustrator-kept', 2);
-    r.onupgradeneeded = () => {
-      const d = r.result;
-      const had = d.objectStoreNames.contains('kept');
-      if (!had) d.createObjectStore('kept');
-      if (!d.objectStoreNames.contains('sizes')) {
-        const sizes = d.createObjectStore('sizes');
-        // (once, from version 1: the sizes of what is kept already)
-        if (had) {
-          const c = r.transaction!.objectStore('kept').openCursor();
-          c.onsuccess = () => {
-            const at = c.result;
-            if (!at) return;
-            const row = at.value as Row;
-            sizes.put({ size: row.data.length, modified: row.modified } satisfies Size, at.key);
-            at.continue();
-          };
-        }
+  let asked = false;
+  const opened = idbOpener('chem-illustrator-kept', 2, 'The store for recovery copies and versions', (r) => {
+    const d = r.result;
+    const had = d.objectStoreNames.contains('kept');
+    if (!had) d.createObjectStore('kept');
+    if (!d.objectStoreNames.contains('sizes')) {
+      const sizes = d.createObjectStore('sizes');
+      // (once, from version 1: the sizes of what is kept already)
+      if (had) {
+        const c = r.transaction!.objectStore('kept').openCursor();
+        c.onsuccess = () => {
+          const at = c.result;
+          if (!at) return;
+          const row = at.value as Row;
+          sizes.put({ size: row.data.length, modified: row.modified } satisfies Size, at.key);
+          at.continue();
+        };
       }
-    };
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+    }
   });
+  const open = () => {
+    // ask the browser to keep this storage when space runs short (it may still say no, or ask the person)
+    if (!asked) { asked = true; void navigator.storage?.persist?.().catch(() => false); }
+    return opened();
+  };
   type Row = { data: Uint8Array; modified: number };
   type Size = { size: number; modified: number };
   /** Work on both stores at once, done when the browser has written it all. */
