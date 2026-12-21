@@ -9647,7 +9647,7 @@ function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: numbe
   if (mime === 'image/webp') {
     // (read while another slide or tab can come up: the picture goes only where it was asked for)
     const here = sameDrawing('The picture', 'inserted');
-    return webpToPng(bytes).then((png) => { if (here.left()) return; if (png) return placePicture(png, 'image/png', at); flash('Could not read this WebP picture.'); });
+    return webpToPng(bytes).then((png) => { if (here.left()) return undefined; if (png) return placePicture(png, 'image/png', at); flash('Could not read this WebP picture.'); return undefined; });
   }
   finishTyping();
   const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
