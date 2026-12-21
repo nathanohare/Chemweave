@@ -60,8 +60,8 @@ export function condFormatsExt(x14: readonly string[]): string {
 /**
  * The conditionalFormatting elements of a sheet. `dxf` gives a look's number in the styles part;
  * `fn` spells a formula rule's formula (without its =) as Excel saves it (_xlfn., _xlpm.). A data
- * bar with Solid Fill is also given to Excel as Excel 2010 and later save it ([MS-XLSX] 2.6.21
- * x14:dataBar gradient="0"), named by an id from the rule's own extLst; those copies go in `x14`,
+ * bar with Solid Fill or an Automatic limit is also given to Excel as Excel 2010 and later save it ([MS-XLSX] 2.6.21
+ * x14:dataBar gradient="0", and x14:cfvo's autoMin and autoMax), named by an id from the rule's own extLst; those copies go in `x14`,
  * for the worksheet's extLst (condFormatsExt).
  */
 export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, fn: (f: string) => string = (f) => f, x14: string[] = []): string {
@@ -86,11 +86,14 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
         // (an id of the rule's own in the sheet, as a GUID)
         const id = `{6C1B0D5E-0000-4000-8000-${priority.toString(16).toUpperCase().padStart(12, '0')}}`;
         const solid = r.gradient === false;
-        if (solid) {
-          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar gradient="0">${x14Cfvo(r.min, 'autoMin')}${x14Cfvo(r.max, 'autoMax')}` +
+        // (a limit left Automatic can be said only in the copy too: the rule's own part has Lowest Value and Highest Value
+        // alone, which draw 90, 95 and 100 from the shortest bar to the longest, not from zero)
+        const copy = solid || !r.min || r.min.type === 'auto' || !r.max || r.max.type === 'auto';
+        if (copy) {
+          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar${solid ? ' gradient="0"' : ''}>${x14Cfvo(r.min, 'autoMin')}${x14Cfvo(r.max, 'autoMax')}` +
             `<x14:negativeFillColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule><xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`);
         }
-        const ext = solid ? `<extLst><ext uri="${CF_ID_EXT}" xmlns:x14="${X14_NS}"><x14:id>${id}</x14:id></ext></extLst>` : '';
+        const ext = copy ? `<extLst><ext uri="${CF_ID_EXT}" xmlns:x14="${X14_NS}"><x14:id>${id}</x14:id></ext></extLst>` : '';
         rule = `<cfRule type="dataBar" priority="${priority}"><dataBar${r.barOnly ? ' showValue="0"' : ''}>${cfvo(r.min, 'min')}${cfvo(r.max, 'max')}<color rgb="FF${hex6(r.color)}"/></dataBar>${ext}</cfRule>`;
         break;
       }
@@ -203,17 +206,18 @@ export function readDxfs(styles: Document | null, colour: (el: Element | null) =
 
 /**
  * A limit of a color scale, data bar or icon set (18.3.1.11 cfvo), or null for one that is a cell or a formula
- * (val="$D$1", or type="formula"), which this program can't hold: another limit in its place would shade the
+ * (val="$D$1", or type="formula"; the Excel 2010 copy, x14:cfvo, has it in an xm:f instead of val), which this program can't hold: another limit in its place would shade the
  * cells differently and be saved over the author's.
  */
 const readCfvo = (el: Element): CfValue | null => {
   const type = el.getAttribute('type') ?? 'min';
   if (type === 'min' || type === 'max') return { type };
-  const val = Number((el.getAttribute('val') ?? '').trim());
+  if (type === 'autoMin' || type === 'autoMax') return { type: 'auto' };
+  const text = (el.getAttribute('val') ?? kid(el, 'f')?.textContent ?? '').trim(), val = Number(text);
   if (!Number.isFinite(val)) return null;
   if (type === 'num' || type === 'percent' || type === 'percentile') return { type, value: val };
   // (a formula that is only a number is that number)
-  return type === 'formula' && el.getAttribute('val')?.trim() ? { type: 'num', value: val } : null;
+  return type === 'formula' && text ? { type: 'num', value: val } : null;
 };
 
 const BACK_OPS: Record<string, CfOp> = Object.fromEntries(Object.entries(CF_OPS).map(([k, v]) => [v, k as CfOp]));
@@ -248,15 +252,13 @@ function cellIsFormula(op: CfOp, first: string, formulas: string[]): string | nu
 export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Element | null) => string | undefined): { rules: CondFormat[]; skipped: number } {
   const found: { priority: number; cf: CondFormat }[] = [];
   let skipped = 0;
-  // data bars Excel 2010 and later fill solid: its x14 copy of the rule, in the worksheet's extLst
-  // (MS-XLSX 2.6.21 x14:dataBar gradient="0"), named by the id in the rule's own extLst
-  const solidBars = new Set<string>();
+  // the Excel 2010 copies of data bars (MS-XLSX 2.6.21 x14:dataBar), in the worksheet's extLst: Solid Fill
+  // (gradient="0") and Automatic limits are said only there. Each is named by the id in the rule's own extLst
+  const bars14 = new Map<string, Element>();
   for (const ext of kids(kid(ws, 'extLst'), 'ext')) {
     for (const cfs of kids(ext, 'conditionalFormattings')) for (const x of kids(cfs, 'conditionalFormatting')) for (const r of kids(x, 'cfRule')) {
-      const id = r.getAttribute('id');
-      // (an xsd:boolean: "0" or "false")
-      const g = kid(r, 'dataBar')?.getAttribute('gradient');
-      if (id && r.getAttribute('type') === 'dataBar' && (g === '0' || g === 'false')) solidBars.add(id.toUpperCase());
+      const id = r.getAttribute('id'), db = kid(r, 'dataBar');
+      if (id && db && r.getAttribute('type') === 'dataBar') bars14.set(id.toUpperCase(), db);
     }
   }
   const x14Id = (c: Element): string | undefined => {
@@ -283,12 +285,16 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
         }
         case 'dataBar': {
           const db = kid(c, 'dataBar');
-          const vos = kids(db, 'cfvo');
-          const min = vos[0] ? readCfvo(vos[0]) : undefined, max = vos[1] ? readCfvo(vos[1]) : undefined;
+          const id = x14Id(c), db14 = id ? bars14.get(id) : undefined;
+          // (Lowest and Highest Value in the rule's own part are also what Excel writes for Automatic: its Excel 2010 copy says which)
+          const vos = kids(db, 'cfvo'), vos14 = kids(db14, 'cfvo');
+          const limit = (i: number) => { const v = vos[i] ? readCfvo(vos[i]) : undefined; return vos14.length === 2 && (!v || v.type === 'min' || v.type === 'max') ? readCfvo(vos14[i]) : v; };
+          const min = limit(0), max = limit(1);
           if (min === null || max === null) break;
-          const id = x14Id(c);
-          rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: !(id && solidBars.has(id)),
-            ...(min && min.type !== 'min' ? { min } : {}), ...(max && max.type !== 'max' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
+          // (an xsd:boolean: "0" or "false")
+          const g = db14?.getAttribute('gradient');
+          rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: g !== '0' && g !== 'false',
+            ...(min && min.type !== 'auto' ? { min } : {}), ...(max && max.type !== 'auto' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
           break;
         }
         case 'iconSet': {
@@ -441,11 +447,21 @@ export function sameRules(excel: CondFormat[], ours: CondFormat[]): boolean {
 /**
  * Which of Excel's rules (`excel`, as read) say what ours (`ours`, in the same order) say once
  * written, rule by rule; null when they are not the same rules (a rule added, taken out or moved
- * in Excel), when none of ours can be paired with Excel's.
+ * in Excel), when none of ours can be paired with Excel's. `older`: the file was saved here before
+ * what olderRule leaves out was given to Excel, so Excel's copy never said it and ours stays.
  */
-export function ruleMatches(excel: CondFormat[], ours: CondFormat[]): boolean[] | null {
+export function ruleMatches(excel: CondFormat[], ours: CondFormat[], older = false): boolean[] | null {
   if (excel.length !== ours.length || !ours.length) return null;
   const written = asWritten(ours);
   if (written.length !== excel.length) return null;
-  return written.map((x, i) => ruleKey(x) === ruleKey(excel[i]));
+  const as = (cf: CondFormat) => ruleKey(older ? olderRule(cf) : cf);
+  return written.map((x, i) => as(x) === as(excel[i]));
+}
+
+/** A rule as files saved here before ModelSheet.cfX14 said it: a data bar's Automatic limits as Lowest and Highest Value. */
+function olderRule(cf: CondFormat): CondFormat {
+  const r = cf.rule;
+  if (r.kind !== 'bar') return cf;
+  const { min, max, ...rest } = r;
+  return { ...cf, rule: { ...rest, ...(min && min.type !== 'min' ? { min } : {}), ...(max && max.type !== 'max' ? { max } : {}) } };
 }

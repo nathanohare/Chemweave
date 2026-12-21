@@ -150,7 +150,7 @@ describe('a data bar with Solid Fill', () => {
     const wb = squares();
     wb.edit('cf', () => wb.sheet.setCondFormats([newCondFormat([{ r1: 1, c1: 1, r2: 4, c2: 1 }], { kind: 'bar', color: '#638ec6' })]));
     const f = await saved(wb);
-    expect(text(f, 'xl/worksheets/sheet1.xml')).not.toContain('x14:dataBar');
+    expect(text(f, 'xl/worksheets/sheet1.xml')).not.toContain('gradient="0"');
     expect((await reopen(f)).book.sheets[0].condFormats[0].rule).not.toMatchObject({ gradient: false });
   });
   it('goes in the sheet\'s extLst before its sparklines, as Excel writes them', async () => {

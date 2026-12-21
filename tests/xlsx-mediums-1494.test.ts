@@ -10,6 +10,7 @@ import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readOds } from '../src/io/ods';
 import { isError } from '../src/sheet/values';
+import { newCondFormat, type CfRule } from '../src/sheet/conditional';
 
 const plain: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 type Files = Record<string, Uint8Array>;
@@ -181,5 +182,61 @@ describe('1494 ▸ rules on text that point at a cell', () => {
     const none = await reopen(await withRules(onCells('<cfRule type="containsText" dxfId="0" priority="1" operator="containsText"/>', 'B1:B3')));
     expect(none.book.sheets[0].condFormats).toEqual([]);
     expect(none.warnings.join(' ')).toMatch(CF_SAID);
+  });
+});
+
+describe('1494 ▸ data bars with Automatic limits', () => {
+  const sheet = 'xl/worksheets/sheet1.xml';
+  const withBar = (rule: Partial<CfRule & { kind: 'bar' }>) => {
+    const wb = new Workbook(['Data']);
+    put(wb.sheets[0], [['90'], ['95'], ['100']]);
+    wb.sheets[0].setCondFormats([newCondFormat([{ r1: 0, c1: 0, r2: 2, c2: 0 }], { kind: 'bar', color: '#638ec6', gradient: true, ...rule })]);
+    return wb;
+  };
+  /** How long the bars of A1:A3 are. */
+  const bars = (wb: Workbook) => [0, 1, 2].map((r) => +wb.sheets[0].condLook(r, 0)!.bar!.to.toFixed(2));
+  /** The file as another program has it: without Chemweave's own part. */
+  const foreign = (f: Files) => { for (const k of Object.keys(f)) if (k.startsWith('customXml/')) delete f[k]; edit(f, 'xl/_rels/workbook.xml.rels', (t) => t.replace(/<Relationship [^>]*customXml[^>]*\/>/, '')); return f; };
+
+  it('are given to Excel as Automatic, for a gradient bar too, and read back so without our own part', async () => {
+    const f = await saved(withBar({}));
+    expect(text(f, sheet)).toMatch(/<x14:cfvo type="autoMin"\/><x14:cfvo type="autoMax"\/>/);
+    expect(text(f, sheet)).not.toContain('gradient="0"');
+    const rule = (await reopen(foreign(f))).book.sheets[0].condFormats[0].rule;
+    expect(rule).toEqual({ kind: 'bar', color: '#638ec6', gradient: true });
+  });
+
+  it('are told from Lowest Value and Highest Value, in our files and others\'', async () => {
+    for (const make of [(f: Files) => f, foreign]) {
+      const auto = (await reopen(make(await saved(withBar({}))))).book;
+      expect(bars(auto)).toEqual([0.9, 0.95, 1]);
+      const ends = (await reopen(make(await saved(withBar({ min: { type: 'min' }, max: { type: 'max' } }))))).book;
+      expect(ends.sheets[0].condFormats[0].rule).toMatchObject({ min: { type: 'min' }, max: { type: 'max' } });
+      expect(bars(ends)).toEqual([0.02, 0.5, 1]);
+      // one end alone
+      const one = (await reopen(make(await saved(withBar({ max: { type: 'num', value: 200 } }))))).book;
+      expect(one.sheets[0].condFormats[0].rule).toEqual({ kind: 'bar', color: '#638ec6', gradient: true, max: { type: 'num', value: 200 } });
+    }
+  });
+
+  it('changed to Lowest Value in Excel are Excel\'s; one from a file saved here before stays Automatic', async () => {
+    const f = await saved(withBar({}));
+    edit(f, sheet, (t) => t.replace('type="autoMin"', 'type="min"'));
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ min: { type: 'min' } });
+    const old = await saved(withBar({}));
+    edit(old, sheet, (t) => t.replace(/<extLst>.*?<\/extLst>/g, ''));
+    edit(old, 'customXml/item1.xml', (t) => t.replace(/,(&quot;|")cfX14\1:true/, ''));
+    expect((await reopen(old)).book.sheets[0].condFormats[0].rule).toEqual({ kind: 'bar', color: '#638ec6', gradient: true });
+  });
+
+  it('with an Excel 2010 limit that is a formula are left out and said', async () => {
+    const id = '{00000000-000E-0000-0000-000000000001}';
+    const main = onCells(`<cfRule type="dataBar" priority="1"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar><extLst><ext uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}" xmlns:x14="${X14}"><x14:id>${id}</x14:id></ext></extLst></cfRule>`);
+    const copy = (vo: string) => `<x14:conditionalFormatting xmlns:xm="${XM}"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar>${vo}<x14:cfvo type="autoMax"/></x14:dataBar></x14:cfRule><xm:sqref>A1:A5</xm:sqref></x14:conditionalFormatting>`;
+    const lost = await reopen(await withRules(main, copy('<x14:cfvo type="num"><xm:f>$D$1</xm:f></x14:cfvo>')));
+    expect(lost.book.sheets[0].condFormats).toEqual([]);
+    expect(lost.warnings.join(' ')).toMatch(CF_SAID);
+    const kept = await reopen(await withRules(main, copy('<x14:cfvo type="num"><xm:f>2</xm:f></x14:cfvo>')));
+    expect(kept.book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'bar', min: { type: 'num', value: 2 } });
   });
 });

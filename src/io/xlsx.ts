@@ -606,6 +606,8 @@ export interface ModelSheet {
    * every entry away there): put back on opening.
    */
   cfLeftOut?: number[];
+  /** Excel was given what only its 2010 copies of rules say (a data bar's Automatic limits); unset in files saved before. */
+  cfX14?: true;
   validationsLeftOut?: Validation[];
   /** Where each of those was among the sheet's rules (the first rule on a cell is the one that holds). */
   validationsLeftOutAt?: number[];
@@ -1446,6 +1448,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     if (cfOut.length) ms.cfLeftOut = cfOut.map((cf) => cf.id);
     const cfX14: string[] = [];
     const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)), (l) => styles.dxf(l), ruleFormula, cfX14);
+    if (s.condFormats.length) ms.cfX14 = true;
     const tableIds: string[] = [];
     for (const t of s.tables) {
       tableNo++;
@@ -2658,7 +2661,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // each of Excel's rules: ours where it says the same once written (ours can say more), so a
         // rule changed there is Excel's and the others stay ours
         const kept = ms.condFormats.filter((x) => !cfOut.has(x.id));
-        const each = ruleMatches(rules, kept);
+        const each = ruleMatches(rules, kept, !ms.cfX14);
         if (each) rules = rules.map((x, i) => (each[i] ? kept[i] : x));
         // the rules left out of Excel's copy for their chemistry, back in their places
         ms.condFormats.forEach((x, i) => {
