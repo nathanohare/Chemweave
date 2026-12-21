@@ -240,13 +240,13 @@ function partProblems(def: FieldDef, part: Part, text: string): string[] {
 }
 
 /**
- * What is inside each `start{…}` of a text that isn't escaped: an odd number of backslashes just before it escapes it.
+ * What is inside each @{…} (or @cite{…}) of a text that isn't escaped: an odd number of backslashes just before it escapes it.
  * (a run of backslashes is taken whole, once: a pattern such as (\\*)@\{ tried again from every backslash of a long run,
  * which takes time as the square of its length; outside review of #1295)
  */
-function* unescaped(text: string, start: string): Generator<string> {
+function* unescaped(text: string, kind: 'mention' | 'cite'): Generator<string> {
   let runEnd = -1, runLen = 0;
-  for (const m of text.matchAll(new RegExp(`\\\\+|${start}\\{([^{}]*)\\}`, 'g'))) {
+  for (const m of text.matchAll(kind === 'cite' ? /\\+|@cite\{([^{}]*)\}/g : /\\+|@\{([^{}]*)\}/g)) {
     if (m[0].startsWith('\\')) { runEnd = m.index + m[0].length; runLen = m[0].length; continue; }
     if (runEnd === m.index && runLen % 2 === 1) continue;
     yield m[1];
@@ -259,7 +259,7 @@ export function linkProblems(ctx: LiveSiContext, where: string, text: string): s
   // No lookbehind: Safari 15.4 can't parse it (scripts/check-old-webkit.mjs).
   // (\@{…} is literal text, but \\@{…} is a backslash and then a mention, as parseMarkup reads it:
   // only an odd number of backslashes before it escapes it)
-  for (const inner of unescaped(text, '@')) {
+  for (const inner of unescaped(text, 'mention')) {
     const id = inner.trim();
     const kind = id.split('-')[0];
     const scheme = kind === 'k' && ctx.p.schemes.some((k) => k.id === id);
@@ -270,7 +270,7 @@ export function linkProblems(ctx: LiveSiContext, where: string, text: string): s
       : ctx.objects ? ctx.objects.has(id) : true;
     if (!there) out.push(`${where}: the mention @{${id}} names nothing in this project (it would print as "??"). Mention a compound by its internal id, as app_read_si lists them.`);
   }
-  for (const inner of unescaped(text, '@cite')) {
+  for (const inner of unescaped(text, 'cite')) {
     for (const r of inner.split(',').map((x) => x.trim()).filter(Boolean)) if (!ctx.p.reference(r)) out.push(`${where}: @cite{${r}} names no reference of this project (references.json).`);
   }
   return out;
