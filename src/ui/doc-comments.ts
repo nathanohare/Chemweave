@@ -231,8 +231,8 @@ export class DocComments {
 
   // ---------------------------------------------------------------- changes
 
-  private change(t: DocText, kind: string | null): void {
-    this.file!.ed.update(t, kind);
+  private change(t: DocText, kind: string | null): boolean {
+    return this.file!.ed.update(t, kind);
   }
 
   private withComments(t: DocText, comments: Record<number, CommentThread>): DocText {
@@ -275,6 +275,8 @@ export class DocComments {
         if (this.file !== f) return;
         this.setThread(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment');
         this.active = id;
+        // (built again even when the reply was refused, in a protected document: its box is done with)
+        this.built = null;
         this.update();
       },
       removeReply: (i) => this.setThread(id, (c) => ({ ...c, replies: (c.replies ?? []).filter((_, k) => k !== i) }), 'Delete Reply'),
@@ -299,10 +301,13 @@ export class DocComments {
     const id = nextCommentId(f.t.comments);
     const c: CommentThread = { author: reviewAuthor() || 'Author', date: revisionDate(), text: '' };
     const t = this.withComments({ ...f.t, runs: markComment(f.t.runs, span[0], span[1], id) }, { ...f.t.comments, [id]: c });
+    // (set first: making the change shows the cards)
+    const was = { shown: this.shown, active: this.active, editing: this.editing };
     this.shown = true;
     this.active = id;
     this.editing = id;
-    this.change(t, 'New Comment');
+    // refused (a protected document): there is no such comment to look at or type in
+    if (!this.change(t, 'New Comment')) Object.assign(this, was);
     this.update();
   }
 
@@ -311,8 +316,9 @@ export class DocComments {
     const f = this.file;
     if (!f || id === null || !f.t.comments?.[id]) { if (id === null) this.h.flash('Click in commented text, or on a comment card, first.'); return; }
     const { [id]: _, ...rest } = f.t.comments;
+    const was = this.active;
     if (this.active === id) this.active = null;
-    this.change(this.withComments({ ...f.t, runs: unmarkComment(f.t.runs, id) }, rest), kind);
+    if (!this.change(this.withComments({ ...f.t, runs: unmarkComment(f.t.runs, id) }, rest), kind)) this.active = was;
     this.update();
   }
 
@@ -322,8 +328,9 @@ export class DocComments {
     if (!f || !f.t.comments) { this.h.flash('There are no comments.'); return; }
     let runs = f.t.runs;
     for (const id of Object.keys(f.t.comments)) runs = unmarkComment(runs, Number(id));
+    const was = this.active;
     this.active = null;
-    this.change({ ...f.t, runs, comments: undefined }, 'Delete All Comments');
+    if (!this.change({ ...f.t, runs, comments: undefined }, 'Delete All Comments')) this.active = was;
     this.update();
   }
 

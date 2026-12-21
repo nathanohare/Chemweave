@@ -228,11 +228,11 @@ export class DocFind {
       // tracked: the old words stay, struck through, with the new ones after them
       const got = trackedReplaceRanges(f.t, [[a, b]], with_, this.look, f.ed.defaults, who);
       after = got.caret;
-      f.ed.update(got.t, 'Replace', after, after);
+      if (!f.ed.update(got.t, 'Replace', after, after)) return;
     } else {
       const runs = this.formatTracked(f.t.runs, replaceRanges(f.t.runs, [[a, b]], with_, this.look, f.ed.defaults), [[a, b]], keep);
       after = keep ? b : a + with_.length;
-      f.ed.update({ ...f.t, runs } as DocText, 'Replace', after, after);
+      if (!f.ed.update({ ...f.t, runs } as DocText, 'Replace', after, after)) return;
     }
     // the text changed, so the places were found again; go to the next one from here
     this.refresh();
@@ -293,7 +293,8 @@ export class DocFind {
     const who = keep ? null : f.ed.track?.();
     const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults), this.hits, keep) } as DocText);
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
-    f.ed.update(next, 'Replace All', at, at);
+    // (refused in a protected document, which says so itself: nothing was replaced)
+    if (!f.ed.update(next, 'Replace All', at, at)) return;
     this.refresh();
     const what = n === 1 ? 'one match' : `${n} matches`, them = n === 1 ? 'it' : 'them';
     this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores ${them}.` : with_ ? `Replaced ${what}. Ctrl+Z restores ${them}.` : `Deleted ${what}. Ctrl+Z restores ${them}.`);
@@ -304,6 +305,8 @@ export class DocFind {
     const k = e.key.toLowerCase();
     // the document's own keys don't act while typing here
     e.stopPropagation();
+    // (Enter and Escape while an input method puts a word together are the word's)
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') { e.preventDefault(); this.close(); return; }
     if (ctrl && k === 'f') { e.preventDefault(); this.findBox.focus(); this.findBox.select(); return; }
     if (ctrl && k === 'h') { e.preventDefault(); this.showReplace(true); return; }

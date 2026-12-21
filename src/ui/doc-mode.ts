@@ -521,7 +521,7 @@ export class DocumentMode {
     this.figureOffer = new FigureOffer($('#doc-pane'), {
       view: () => this.view,
       views: () => this.views,
-      apply: (t, kind) => { this.file?.ed.update(t, kind); this.focus(); },
+      apply: (t, kind) => { const made = !!this.file?.ed.update(t, kind); this.focus(); return made; },
       file: () => this.file,
       redraw: () => this.redraw(),
       flash: (msg) => this.host.flash(msg),
@@ -1417,6 +1417,8 @@ export class DocumentMode {
     }
     this.caretOn = true;
     if (kind === 'text') this.keepFolds();
+    // figures previewed: where the structures are now
+    this.figureOffer.edited();
     // Outline: off text folded out of sight (this comes back here once moved)
     if (this.snapShown()) {
       if (kind === 'text') { this.sizeSpaces(); this.host.changed(); }
@@ -2439,7 +2441,7 @@ export class DocumentMode {
           // figure is still the one picked, as it was (else it stays, and the message says why)
           if (!onClipboard) { host.flash('Not cut: this browser would not put the figure on the clipboard, so it was left in place. Paste in this window still gives it.', 6000); return; }
           if (this.file !== f || f.textEd !== ed || this.pickedObject() !== picked || f.t.objects[picked] !== o) { host.flash('Not cut: the figure or the selection changed while it was being copied, so it was left in place. Cut again to cut it as it is now.', 6000); return; }
-          ed.replaceSelection([], undefined, 'cut');
+          if (!ed.replaceSelection([], undefined, 'cut')) return;
           host.flash(message.replace(/^Copied/, 'Cut'));
         }, (err) => host.flash('Could not copy: ' + String(err) + (cut ? ' The figure was left in place.' : '')));
         return;
@@ -2507,7 +2509,7 @@ export class DocumentMode {
         // Cut deletes the picture once it is copied, and only when it is still the one picked, as it
         // was (else it stays, and the message says why)
         if (this.file !== f || f.textEd !== ed || this.pickedObject() !== id || id === undefined || f.t.objects[id] !== lone) { host.flash('Not cut: the picture or the selection changed while it was being copied, so it was left in place. Cut again to cut it as it is now.', 6000); return; }
-        ed.replaceSelection([], undefined, 'cut');
+        if (!ed.replaceSelection([], undefined, 'cut')) return;
         host.flash(m.replace(/^Copied/, 'Cut'));
       }, (err: unknown) => {
         const why = fxFailed.is ? 'Could not copy the picture with its Picture Format settings.' : `Could not copy the picture: ${err instanceof Error ? err.message : String(err)}`;
@@ -3271,11 +3273,12 @@ export class DocumentMode {
     if (got.what === 'go') { if (!this.goToPlace(`#${name}`)) this.host.flash(`There is no bookmark called ${name}.`); return; }
     if (got.what === 'delete') {
       if (bookmarkPara(f.t, name) < 0) { this.host.flash(`There is no bookmark called ${name}.`); return; }
-      f.ed.update(removeBookmark(f.t, name), 'Delete Bookmark');
+      // (a protected document can refuse the change: it says so itself, and nothing was done; so for the other commands that tell what they did)
+      if (!f.ed.update(removeBookmark(f.t, name), 'Delete Bookmark')) return;
       this.host.flash(`Bookmark ${name} deleted (links to it no longer go anywhere).`);
       return;
     }
-    f.ed.update(addBookmark(f.t, para, name), 'Bookmark');
+    if (!f.ed.update(addBookmark(f.t, para, name), 'Bookmark')) return;
     this.host.flash(name === got.name.trim() ? `Bookmark ${name} added.` : `Bookmark ${name} added (a bookmark's name is letters, digits and underscores).`);
   }
 
@@ -4454,7 +4457,7 @@ export class DocumentMode {
     const b = figures.record(o.contents, f.t.drawingStyle).pic?.box;
     if (!b) return;
     const r = (x: number) => Math.round(x * 100) / 100;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, frame: { x: r(b.x1), y: r(b.y1), w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) } } } } as DocText, 'Convert Structure to Figure');
+    if (!f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, frame: { x: r(b.x1), y: r(b.y1), w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) } } } } as DocText, 'Convert Structure to Figure')) return;
     this.host.flash('It is a figure now: drag its corner handle to give it room, and drawing in it won\'t move the text around it.', 6000);
   }
 
@@ -5181,11 +5184,13 @@ export class DocumentMode {
     const ed = this.ed;
     const s = this.section();
     // (the new paragraph and its break: one step of Undo)
+    let made = false;
     ed.together(() => {
       ed.enter(false);
       const p = paraAt(ed.text, ed.focus);
-      ed.setParas(p, p, { section: newBreak(s, kind), pageBreak: undefined, colBreak: undefined }, 'break');
+      made = ed.setParas(p, p, { section: newBreak(s, kind), pageBreak: undefined, colBreak: undefined }, 'break');
     });
+    if (!made) return;
     this.host.flash(`Section break (${BREAK_NAMES[kind]}): the text after it is section ${s.index + 2}, with its own page setup, header and footer, and page and line numbers.`);
   }
 
@@ -5374,7 +5379,7 @@ export class DocumentMode {
     const f = this.file;
     if (!f) return;
     const drawing = keep ? made.drawing : (({ fromPicture: _fp, ...rest }) => rest)(made.drawing);
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: drawing } } as DocText, 'Make Editable');
+    if (!f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: drawing } } as DocText, 'Make Editable')) return;
     // anything doubtful: the original shown beside it straight away, to check
     this.closeCompare();
     if (keep && made.problems.length) this.openCompare(id, made.problems);
@@ -5754,7 +5759,7 @@ export class DocumentMode {
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     // (shown as its icon, no new picture: the icon keeps its own pixel size)
     if (pic && !pic.px) delete (next as { px?: unknown }).px;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object');
+    if (!f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return;
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 
@@ -6091,7 +6096,7 @@ export class DocumentMode {
     const normal = runStyleOf(styleOf(f.t, undefined));
     const empty = r.start === r.end;
     const runs: TextRun[] = [...(empty ? [] : [{ ...normal, text: '\n' }]), { ...head, text: 'References' }, { ...head, text: '\n' }, objectRun(id, normal)];
-    ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null);
+    if (!ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null)) return;
     const h = empty ? p : p + 1;
     ed.update(setParaStyle(setParaStyle(f.t, h, h, f.t.styles.Heading1 ? 'Heading1' : 'Normal'), h + 1, h + 1, 'Normal'), null);
     const at = objectOffsets(f.t.runs).get(id);
@@ -6120,7 +6125,7 @@ export class DocumentMode {
     const normal = runStyleOf(styleOf(f.t, undefined));
     const empty = r.start === r.end;
     const runs: TextRun[] = [...(empty ? [] : [{ ...normal, text: '\n' }]), { ...head, text: 'Contents' }, { ...head, text: '\n' }, objectRun(id, normal)];
-    ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null);
+    if (!ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null)) return;
     const h = empty ? p : p + 1;
     // the Contents heading looks like a heading but is in Normal, so it isn't listed in itself
     let t = setParaStyle(f.t, h, h + 1, 'Normal');
@@ -6173,7 +6178,7 @@ export class DocumentMode {
     const empty = r.start === r.end;
     const title = name ? `List of ${name === 'Chart' ? 'Charts' : `${name}s`}` : 'List of Figures, Schemes and Tables';
     const runs: TextRun[] = [...(empty ? [] : [{ ...normal, text: '\n' }]), { ...head, text: title }, { ...head, text: '\n' }, objectRun(id, normal)];
-    ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null);
+    if (!ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null)) return;
     const h = empty ? p : p + 1;
     // the heading looks like a heading but is in Normal, so the contents leave it out
     let t = setParaStyle(f.t, h, h + 1, 'Normal');
@@ -6341,7 +6346,7 @@ export class DocumentMode {
     const f = this.file!;
     if (!f.t.track && !reviewAuthor() && !(await this.askReviewName())) return;
     const on = !f.t.track;
-    f.ed.update({ ...f.t, track: on || undefined } as DocText, on ? 'Track Changes On' : 'Track Changes Off');
+    if (!f.ed.update({ ...f.t, track: on || undefined } as DocText, on ? 'Track Changes On' : 'Track Changes Off')) return;
     this.host.flash(on ? `Tracking changes as ${reviewAuthor()}: what you type is underlined and what you delete is struck through, until accepted or rejected (Review tab).` : 'Changes are no longer tracked. Changes already marked stay until accepted or rejected.', 7000);
   }
 
@@ -6428,7 +6433,7 @@ export class DocumentMode {
     if (this.decisionsLocked()) return;
     // text boxes and table cells too, so stop typing in one first (its text is about to change)
     if (f.box) this.stopBox();
-    f.ed.update(decideEverywhere(f.t, accept), accept ? 'Accept All Changes' : 'Reject All Changes', f.ed.start, f.ed.start);
+    if (!f.ed.update(decideEverywhere(f.t, accept), accept ? 'Accept All Changes' : 'Reject All Changes', f.ed.start, f.ed.start)) return;
     this.host.flash(`${accept ? 'Accepted' : 'Rejected'} ${n} change${n === 1 ? '' : 's'}.`);
   }
 
@@ -6654,7 +6659,7 @@ export class DocumentMode {
     const look = ed.currentStyle();
     const [a] = ed.selectedParas();
     const made = got.kind === 'char' ? newCharStyle(f.t, got.name, ed.start, ed.end, look, ed.currentPara()) : newParaStyle(f.t, got.name, a, look);
-    ed.update(made.t, 'New Style');
+    if (!ed.update(made.t, 'New Style')) return;
     this.host.flash(`Made the style “${got.name.trim()}”. It is saved with the document, and in Word files as a Word style.`);
   }
 

@@ -944,7 +944,7 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
     ...from, id, name: name.trim() || id, custom: true, outline: undefined, link: undefined, basedOn: undefined, wnum: undefined,
     font: look.font ?? from.font, size: look.size ?? from.size, bold: !!look.bold, italic: !!look.italic, color: look.color,
     align: p.align ?? 'left', spaceBefore: p.spaceBefore ?? 0, spaceAfter: p.spaceAfter ?? 0, line: p.line ?? 1,
-    indent: p.indent ?? 0, firstLine: p.firstLine ?? 0, keepNext: !!p.keepNext, next: undefined,
+    indent: p.indent ?? 0, firstLine: p.firstLine ?? 0, keepNext: !!p.keepNext, keepLines: p.keepLines, noWidow: p.noWidow, rtl: p.rtl, next: undefined,
     // (the paragraph's lines and shading, as it shows)
     border: cleanBorders(p.border), shade: p.shade,
   };

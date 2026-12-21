@@ -7,6 +7,7 @@ import type { Rect } from '../geom';
 import type { DocFile } from '../document/doc-file';
 import { emptyContents, objectOffsets, type DocObject, type DocText, type FigureFrame } from '../document/document';
 import { figures } from '../document/doc-file';
+import type { DocLayout } from '../document/doc-layout';
 import { turnOf } from '../document/arrange';
 import { structureDoc } from '../sheet/structure-doc';
 import { paraAt } from '../text/paragraphs';
@@ -138,13 +139,15 @@ export class FigureOffer {
   private bar: HTMLDivElement;
   private proposals: Proposal[] | null = null;
   private file: DocFile | null = null;
+  /** The pages the proposals were worked out from. */
+  private previewed: DocLayout | null = null;
   /** A figure's edges being dragged. */
   private drag: { i: number; l: boolean; t: boolean; r: boolean; b: boolean; from: { x: number; y: number }; rect: Rect } | null = null;
   /** Files already offered (once each). */
   private offered = new WeakSet<DocFile>();
 
   constructor(pane: HTMLElement, private hooks: {
-    view(): DocView; apply(t: DocText, kind: string): void; redraw(): void; flash(msg: string): void;
+    view(): DocView; /** Put the document in; false when its protection refused it. */ apply(t: DocText, kind: string): boolean | void; redraw(): void; flash(msg: string): void;
     /** Every pane showing the document (View ▸ Split: two), each of which shows the preview; the active one (view) when not given. */
     views?(): DocView[];
     /** Settings ▸ Preferences: offer on opening a document at all (true unless turned off). */
@@ -183,7 +186,7 @@ export class FigureOffer {
   /** Don't Ask for This File: the file keeps the answer (it is saved in the .docx), so opening it again doesn't offer. */
   private dontAsk(f: DocFile): void {
     this.close();
-    if (!f.t.noFigureOffer) this.hooks.apply({ ...f.t, noFigureOffer: true }, 'Don\'t ask about figures');
+    if (!f.t.noFigureOffer && this.hooks.apply({ ...f.t, noFigureOffer: true }, 'Don\'t ask about figures') === false) return;
     this.hooks.flash('This file won\'t ask again (saved with it). Use All Structures to Figures on the Insert tab later, or turn the offer off for every file in Edit ▸ Settings ▸ Documents, Sheets and Export.');
   }
 
@@ -198,7 +201,33 @@ export class FigureOffer {
 
   private preview(f: DocFile): void {
     this.file = f;
+    this.previewed = f.layout();
     this.proposals = proposeFigures(f);
+    this.showPreview();
+  }
+
+  /**
+   * The pages may have changed while the preview shows (typing, Undo, another view): when they have, the figures are worked out again
+   * where the structures are now, those left out and the edges dragged kept as they were. With no
+   * structure left to make a figure of, the preview goes.
+   */
+  edited(): void {
+    const f = this.file, was = this.proposals;
+    if (!f || !was || f.layout() === this.previewed) return;
+    this.previewed = f.layout();
+    const same = (a: Proposal, b: Proposal) => a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]);
+    this.drag = null;
+    this.proposals = proposeFigures(f).map((p) => {
+      const o = was.find((x) => same(x, p));
+      if (!o) return p;
+      const { min } = p;
+      return { ...p, on: o.on, rect: { x1: min.x1 + o.rect.x1 - o.min.x1, y1: min.y1 + o.rect.y1 - o.min.y1, x2: min.x2 + o.rect.x2 - o.min.x2, y2: min.y2 + o.rect.y2 - o.min.y2 } };
+    });
+    if (this.proposals.length) this.showPreview(); else this.close();
+  }
+
+  private showPreview(): void {
+    if (!this.proposals) return;
     this.paint();
     const n = this.proposals.length;
     this.show(`${n === 1 ? 'One figure' : `${n} figures`}, as shown. Drag a figure's edges or corners to resize it; click its label to exclude or include it.`, [
@@ -208,8 +237,13 @@ export class FigureOffer {
   }
 
   private async accept(): Promise<void> {
-    const f = this.file, ps = this.proposals;
-    if (!f || !ps) return;
+    const f = this.file;
+    if (!f || !this.proposals) return;
+    // (loaded first, as makeFigures needs it: the proposals are read after it, so they are for the text as it is then)
+    await import('../io/clipboard');
+    this.edited();
+    const ps = this.proposals;
+    if (!ps || this.file !== f) return;
     const n = ps.filter((p) => p.on).length;
     const t = await makeFigures(f, ps);
     this.close();

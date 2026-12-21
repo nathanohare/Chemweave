@@ -224,9 +224,13 @@ export class TextEditing {
     this.redoStack.length = 0;
   }
 
-  /** Make a change (kind null: part of the change before, as while dragging, so no new undo step). */
-  private commit(kind: string | null, t: RichText, anchor: number, focus = anchor): void {
-    if (this.guard && !this.guard(this.t, t)) { this.refused(); return; }
+  /**
+   * Make a change (kind null: part of the change before, as while dragging, so no new undo step).
+   * False when the document's protection turned it away (it says so itself): a command that tells
+   * what it did asks this first (update, replace, replaceSelection, setParas and fix answer it too).
+   */
+  private commit(kind: string | null, t: RichText, anchor: number, focus = anchor): boolean {
+    if (this.guard && !this.guard(this.t, t)) { this.refused(); return false; }
     if (kind !== null) {
       // a command that changes nothing (Decrease Indent at no indent, a look already set) makes no
       // step of Undo, so Undo never seems to do nothing; a change it goes on to make (kind null)
@@ -247,28 +251,28 @@ export class TextEditing {
     this.goalX = null;
     this.lay = null;
     this.onChange('text');
+    return true;
   }
 
-  /** Put a changed text in place as one undo step (a document's style or a figure changed); kind null adds to the last step. */
-  update(t: RichText, kind: string | null = 'edit', anchor = this.anchor, focus = this.focus): void {
+  /** Put a changed text in place as one undo step (a document's style or a figure changed); kind null adds to the last step. False when it was refused (commit). */
+  update(t: RichText, kind: string | null = 'edit', anchor = this.anchor, focus = this.focus): boolean {
     const n = rt.plainText(t.runs).length;
-    this.commit(kind, { ...t, paras: fitParas(t.paras, paraCount(rt.plainText(t.runs))) }, Math.min(anchor, n), Math.min(focus, n));
+    return this.commit(kind, { ...t, paras: fitParas(t.paras, paraCount(rt.plainText(t.runs))) }, Math.min(anchor, n), Math.min(focus, n));
   }
 
   /** Put runs (and their paragraph styles, when they bring their own) in place of the selection. */
-  replaceSelection(runs: TextRun[], paras?: ParaStyle[], kind = 'paste'): void {
-    this.replace(this.start, this.end, runs, paras, kind);
+  replaceSelection(runs: TextRun[], paras?: ParaStyle[], kind = 'paste'): boolean {
+    return this.replace(this.start, this.end, runs, paras, kind);
   }
 
-  /** Put runs in place of the text between two places, leaving the caret after them (kind null: part of the change before). */
-  replace(start: number, end: number, runs: TextRun[], paras?: ParaStyle[], kind: string | null = 'edit'): void {
+  /** Put runs in place of the text between two places, leaving the caret after them (kind null: part of the change before). False when it was refused (commit). */
+  replace(start: number, end: number, runs: TextRun[], paras?: ParaStyle[], kind: string | null = 'edit'): boolean {
     // tracked whether a step of its own or part of the one before (a paste puts its objects in first)
     const who = this.track?.();
     if (who) {
       const got = trackedReplace(this.t, start, end, runs, paras, who);
       this.keptLast = got.kept;
-      this.commit(kind, got.t, got.caret);
-      return;
+      return this.commit(kind, got.t, got.caret);
     }
     const text = this.text;
     const inserted = rt.plainText(runs);
@@ -277,7 +281,7 @@ export class TextEditing {
       runs: rt.replaceRange(this.t.runs, start, end, runs),
       paras: editParas(this.t.paras, text, start, end, inserted, paras),
     };
-    this.commit(kind, t, start + inserted.length);
+    return this.commit(kind, t, start + inserted.length);
   }
 
   /** Type text at the caret, in the typing style. */
@@ -665,9 +669,9 @@ export class TextEditing {
   }
 
   /** Change the paragraphs from `first` to `last`. */
-  setParas(first: number, last: number, patch: Partial<ParaStyle>, kind: string | null): void {
+  setParas(first: number, last: number, patch: Partial<ParaStyle>, kind: string | null): boolean {
     const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => (i < first || i > last ? p : cleanPara({ ...p, ...patch })));
-    this.commit(kind, { ...this.t, paras }, this.anchor, this.focus);
+    return this.commit(kind, { ...this.t, paras }, this.anchor, this.focus);
   }
 
   /** Change each of the paragraphs from `first` to `last` by its own patch, in one change (one relayout, one step to undo). */
@@ -778,10 +782,10 @@ export class TextEditing {
 
   /**
    * Make changes found by the chemistry rules (subscripts, superscripts, italics, replaced
-   * text) as one undo step, keeping the caret where it was in the text.
+   * text) as one undo step, keeping the caret where it was in the text. False when it was refused (commit).
    */
-  fix(edits: FixEdit[], kind = 'format'): void {
-    if (!edits.length) return;
+  fix(edits: FixEdit[], kind = 'format'): boolean {
+    if (!edits.length) return true;
     let runs = this.t.runs;
     let paras = this.t.paras;
     for (const e of edits) {
@@ -792,7 +796,7 @@ export class TextEditing {
       if (Object.keys(patch).length) runs = rt.applyStyle(runs, e.start, e.end, patch);
     }
     // (nothing changed, the look was already there: no step of Undo that does nothing)
-    if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return;
+    if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return true;
     let anchor = this.anchor, focus = this.focus;
     const moved = (at: number, e: FixEdit, len: number) => (at >= e.end ? at + len - (e.end - e.start) : at > e.start ? e.start + len : at);
     const who = this.track?.();
@@ -815,7 +819,7 @@ export class TextEditing {
       anchor = moved(anchor, e, e.text!.length);
       focus = moved(focus, e, e.text!.length);
     }
-    this.commit(kind, { ...this.t, runs, paras }, anchor, focus);
+    return this.commit(kind, { ...this.t, runs, paras }, anchor, focus);
   }
 
   // ------------------------------------------------------------------ undo

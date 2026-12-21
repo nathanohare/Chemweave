@@ -389,7 +389,8 @@ export class DocProofingUI {
     if (!f || to === undefined || !this.stillThere(p)) return;
     const edits = keepDeleted(f.t.runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f.t.runs, p.start, p.end)) : to }]);
     const shift = this.shiftFor(f, edits);
-    f.ed.fix(edits, p.issue ? 'fix' : 'spell');
+    // (refused in a protected document, which says so itself: the problem is still there)
+    if (!f.ed.fix(edits, p.issue ? 'fix' : 'spell')) return;
     this.moveSkipped(shift);
     // (on from after the new words: with changes tracked, they follow the words they replace)
     this.pos = p.issue ? shift(p.start) + 1 : shift(p.end);
@@ -404,7 +405,7 @@ export class DocProofingUI {
     const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f.t.runs, q.start, q.end) === word && q.message === p.message);
     const edits = keepDeleted(f.t.runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
     const shift = this.shiftFor(f, edits);
-    f.ed.fix(edits, 'spell');
+    if (!f.ed.fix(edits, 'spell')) return;
     this.moveSkipped(shift);
     this.host.flash(`${same.length} changed.`);
     this.pos = shift(p.end);
@@ -429,6 +430,9 @@ export class DocProofingUI {
       while (a < b && /\s/.test(text[a])) a++;
       while (b > a && /\s/.test(text[b - 1])) b--;
     }
+    // (a quotation mark or hyphen at either end is not the word's: ‘active’, dogs’)
+    while (a < b && /['‘’-]/.test(text[a])) a++;
+    while (b > a && /['‘’-]/.test(text[b - 1])) b--;
     const word = text.slice(a, b).trim();
     if (!word || word.includes('\n')) { this.host.flash('Put the cursor in a word (or select one) to look it up.'); return; }
     // (the word is what goes to the thesaurus's server: never a selected sentence)

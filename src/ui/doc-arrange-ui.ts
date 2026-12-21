@@ -33,9 +33,11 @@ export class DocArrangeUI {
 
   constructor(private host: DocArrangeHost) {}
 
-  private update(t: DocText, kind: string): void {
-    this.host.file()?.ed.update(t, kind);
+  /** False when the change was refused (a protected document, which says so itself). */
+  private update(t: DocText, kind: string): boolean {
+    const made = !!this.host.file()?.ed.update(t, kind);
     this.refresh();
+    return made;
   }
 
   private target(): number | null {
@@ -77,7 +79,7 @@ export class DocArrangeUI {
     const page = (placed ? f.layout().pages[placed.page]?.setup : undefined) ?? f.t.page;
     const fl = positioned(floatOf(o), p, size, page, lookExtent(lookOf(o)));
     const moved = withFloat(o, fl);
-    this.update({ ...f.t, objects: { ...f.t.objects, [id]: moved } }, 'Position');
+    if (!this.update({ ...f.t, objects: { ...f.t.objects, [id]: moved } }, 'Position')) return;
     // (a picture hidden in Word, shown here while in the line: hidden once it floats, as in Word)
     if (floatOf(moved)?.hidden && !floatOf(o)) this.host.flash('This figure is hidden in Word. Show it in the Selection Pane.');
   }
@@ -153,7 +155,7 @@ export class DocArrangeUI {
       this.host.flash('Select two or more figures in the Selection Pane (Ctrl+click), then Group.', 6000);
       return;
     }
-    this.update(grouped(f.t, ids), 'Group');
+    if (!this.update(grouped(f.t, ids), 'Group')) return;
     this.host.flash(`Grouped ${ids.length} figures: they move together. Ungroup to move them one by one.`);
   }
 
