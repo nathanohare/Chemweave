@@ -39,7 +39,9 @@ public static class W {
 }
 '@
 [void][W]::SetProcessDPIAware()
-$h = (Get-Process -Id ${pid}).MainWindowHandle
+$h = [IntPtr]::Zero
+for ($i = 0; $i -lt 50 -and $h -eq [IntPtr]::Zero; $i++) { $h = (Get-Process -Id ${pid}).MainWindowHandle; if ($h -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 200 } }
+if ($h -eq [IntPtr]::Zero) { [Console]::Out.WriteLine('no window'); exit }
 while ($true) { [Console]::Out.WriteLine([W]::Look($h, ${pid})); Start-Sleep -Milliseconds 100 }
 `;
 

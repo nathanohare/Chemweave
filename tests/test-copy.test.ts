@@ -18,6 +18,10 @@ const inFolder = (fn: (dir: string) => void) => {
 };
 
 describe('starting a test copy', () => {
+  it('has no #! line, which Vitest cannot load with the line endings Git gives files on Windows', () => {
+    expect(readFileSync('scripts/test-copy.mjs', 'utf8').startsWith('#!')).toBe(false);
+  });
+
   it('has settings and a WebView2 folder of its own, and asks for the connection on this computer only', () => {
     const env = environment('/t', { PATH: 'x' });
     expect(env).toMatchObject({ PATH: 'x', [SWITCH]: '1', WEBVIEW2_USER_DATA_FOLDER: places('/t').webview });
@@ -96,6 +100,8 @@ describe('the clipboard', () => {
 describe('the background check', () => {
   it('adds up what the watcher saw', () => {
     expect(summarize('0 0 0\r\n0 25 0\r\n1 100 0\r\nnoise\r\n0 0 1\r\n')).toEqual({ looks: 4, keyboard: 1, showed: { least: 0, most: 100 }, minimized: 1 });
+    // (a copy whose window was never found was not watched)
+    expect(summarize('no window\r\n').looks).toBe(0);
     expect(summarize('')).toEqual({ looks: 0, keyboard: 0, showed: null, minimized: 0 });
   });
 

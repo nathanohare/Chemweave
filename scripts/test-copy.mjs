@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Runs a separate copy of the Windows app in the background for testing: scripts click, type and
 // take screenshots in the real app (WebView2, the Rust side) while the person goes on using the
 // computer, and their own Chemweave, without the mouse, keyboard or clipboard.
@@ -12,8 +11,8 @@
 // A test script exports a default function: export default async ({ page, shots, step, args }) => {},
 // where page is Playwright's page and shots the folder for pictures (scripts/test-copy/ has examples).
 //
-// How it stays apart. The .exe is copied to %LOCALAPPDATA%\Chemweave Test Copy (or the folder in
-// CHEMWEAVE_TEST_DIR), made new at each start, with a "Chemweave Data" folder for its settings, a
+// How it stays apart. The .exe is copied to "Chemweave Test Copy" in your user folder (or the
+// folder in CHEMWEAVE_TEST_DIR), made new at each start, with a "Chemweave Data" folder for its settings, a
 // WebView2 folder of its own, and CHEMWEAVE_TEST_COPY=1, which makes the app keep to itself
 // (src-tauri/src/test_copy.rs says what that covers). An app built before that switch is refused.
 //
@@ -27,6 +26,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from './is-main.mjs';
@@ -100,7 +100,8 @@ export function usesClipboard(keys) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const folder = () => resolve(process.env.CHEMWEAVE_TEST_DIR || join(process.env.LOCALAPPDATA ?? '', 'Chemweave Test Copy'));
+// (not in AppData: Windows gives programs started from a packaged app, such as Claude's, an AppData of their own)
+const folder = () => resolve(process.env.CHEMWEAVE_TEST_DIR || join(homedir(), 'Chemweave Test Copy'));
 
 function powershell(command) {
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', windowsHide: true });
