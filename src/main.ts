@@ -288,7 +288,7 @@ import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeyHandler, isTypingField } from './editor/field-keys';
+import { fieldKeyHandler, isTypingField, leaveTypedBox } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -6405,6 +6405,9 @@ const ws: Workspace = new Workspace(doc, {
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
   leave: (tab) => {
+    // what is typed in a ribbon or panel box, or in Outline View, goes into this tab while it still shows
+    leaveTypedBox();
+    if (outlineView.shown) outlineView.show(false);
     // the template window belongs to the new file it opened over
     closeTemplateWindow();
     // (the Canvas ribbon's Symbol and Spacing drop-downs are over the window, not in the ribbon that goes)
@@ -6426,7 +6429,8 @@ const ws: Workspace = new Workspace(doc, {
   enter: (tab, opened) => enterTab(tab, opened),
   besideKeys: () => setSplitSide(true),
   // every way of closing a tab (×, middle-click, Delete, Ctrl+W) finishes a figure or cell structure first
-  closing: () => finishTab(),
+  // (a box that takes its text only when left, such as a sheet's text box, is left first, so the tab reads unsaved)
+  closing: () => { leaveTypedBox(); finishTab(); },
   typingHeld: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingHeld(),
   // (the drawing beside a document or sheet goes out of the editor: a freeform or pen letters still being drawn end in it)
   paneLeave: () => { editor.sketcher.flush(); editor.finishUnfinished(); editor.closeCaption(); },
@@ -7513,6 +7517,7 @@ const slideListHooks = {
   go: (i: number) => {
     const d = masterViewNow();
     if (!d) return goSlide(i);
+    leaveSlideBox();
     finishTyping();
     d.go(i);
   },
@@ -7816,9 +7821,19 @@ function hideSlides(): void {
   flash(hide ? `${n > 1 ? `${n} slides are` : 'The slide is'} hidden: the slide show skips ${n > 1 ? 'them' : 'it'}, and PowerPoint will too.` : `${n > 1 ? `${n} slides` : 'The slide'} will show in the slide show again.`);
 }
 
+/**
+ * Before another slide shows: what is typed in a ribbon or panel box (a transition's time, a comment)
+ * goes onto the slide it was typed for. (Scrolling to the next slide leaves the focus in the box.) The
+ * speaker notes and Outline View keep the focus: they know which slide each word is for.
+ */
+function leaveSlideBox(): void {
+  if (!document.activeElement?.closest('#notes-pane, #slide-outline')) leaveTypedBox();
+}
+
 function goSlide(i: number): void {
   const d = deckNow();
   if (!d) return;
+  leaveSlideBox();
   // (Slide Master view shows layout pages in place of the slides: the slide asked for is in the deck itself)
   closeMasterView();
   if (i < 0 || i >= d.slides.length) return;
