@@ -10,6 +10,7 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
+import { ESTIMATE_NOTE, readBoilingPoint } from '../chem/boiling-point';
 import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
@@ -292,8 +293,8 @@ export function nameHtml(state: NameState): string {
 }
 
 
-/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say). */
-export interface BenchValue { v: number; measured: boolean; at?: number | null }
+/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `from`, the measurement under vacuum (°C, and its pressure as PubChem gives it) that a boiling point at 1 atm was worked out from. */
+export interface BenchValue { v: number; measured: boolean; at?: number | null; from?: { c: number; pressure: string } }
 /** The bench values of a structure, as far as they are known: °C, g/mL, kPa and n. */
 export type Bench = Partial<Record<'density' | 'bp' | 'mp' | 'vp' | 'flash' | 'ri', BenchValue>>;
 
@@ -306,7 +307,9 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   const m = (k: keyof Bench, v: number | null) => { if (v !== null && isFinite(v)) out[k] = { v, measured: true }; };
   if (c) {
     m('density', readDensity(c.density));
-    m('bp', readTemperature(c.boilingPoint));
+    // (one measured only under vacuum is worked out at 1 atm, and is an estimate)
+    const bp = readBoilingPoint(c.boilingPoint);
+    if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.from ? { from: bp.from } : {}) };
     m('mp', readTemperature(c.meltingPoint));
     const vp = readPressureAt(c.vaporPressure ?? []);
     if (vp && isFinite(vp.kPa)) out.vp = { v: vp.kPa, measured: true, at: vp.at };
@@ -510,10 +513,10 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         const x = bench[key];
         const name = ROW_NAMES[key];
         if (!x) return row(name, '<span class="muted">—</span>', '', key === 'flash' || key === 'ri' ? 'Measured values come from PubChem: click Look Up on PubChem' : '');
-        const tag = x.measured ? '<span class="an-src" title="Measured, as PubChem\'s sources report it">PubChem</span>' : `<span class="an-est" title="${esc(BENCH_TIPS[key] ?? 'Estimated')}">est.</span>`;
+        const tag = x.measured ? '<span class="an-src" title="Measured, as PubChem\'s sources report it">PubChem</span>' : `<span class="an-est" title="${esc(x.from ? `Measured: ${tempText(x.from.c, prefs.units.temp)} at ${x.from.pressure} (PubChem). Shown: ${ESTIMATE_NOTE}` : BENCH_TIPS[key] ?? 'Estimated')}">est.</span>`;
         // (an estimate is for 25 °C; a measured one for the temperature its source gives, if it gives one)
         const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
-        return row(at !== null ? `${name} <span class="muted">${esc(tempText(at, prefs.units.temp))}</span>` : name, `${benchText(key, x, prefs)}${tag}`);
+        return row(at !== null ? `${name} <span class="muted">${esc(tempText(at, prefs.units.temp))}</span>` : name, `${x.from ? `<i>${benchText(key, x, prefs)}</i>` : benchText(key, x, prefs)}${tag}`);
       }
       case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
         if (core) return '';
