@@ -274,3 +274,59 @@ describe('PowerPoint\'s default table style in a deck with its own theme colors'
     expect(fillShown(tableOf(readPptx(deck(() => plain, { dk1: '1B2A3C' }))), 0, 0)).toBe('#1b2a3c');
   });
 });
+
+describe('a placeholder\'s fill and outline', () => {
+  const nv = '<p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>';
+  const text = `<p:txBody><a:bodyPr/><a:lstStyle/><a:p>${r('Results', '', solid('FFFFFF'))}</a:p></p:txBody>`;
+  const title = (spPr: string, body = text) => `<p:sp>${nv}<p:spPr>${spPr}</p:spPr>${body}</p:sp>`;
+  const box = (got: PptxRead) => shapes(got).filter((s) => s.kind === 'rect' || s.kind === 'geo');
+
+  it('comes in as a box behind its text, once, and is saved', async () => {
+    const got = readPptx(deck(() => title(`${xf(40, 20, 400, 60)}${solid('1F3864')}<a:ln w="25400">${solid('FF0000')}</a:ln>`), { layout: title(xf(40, 20, 400, 60)) }));
+    expect(box(got)).toHaveLength(1);
+    const b = box(got)[0];
+    expect(b).toMatchObject({ x1: 40, y1: 20, x2: 440, y2: 80, filled: true, fillColor: '#1f3864', color: '#ff0000', lineWidth: 2 });
+    const c = got.slides[0].contents.captions;
+    expect(c).toHaveLength(1);
+    expect(c[0].ph).toBe('title');
+    expect(c[0].runs[0].color?.toLowerCase()).toBe('#ffffff');
+    expect(b.stack ?? 0).toBeLessThanOrEqual(c[0].stack ?? 0);
+    const saved = await saveAgain(got);
+    expect(slideOf(saved)).toContain('1F3864');
+    const again = readPptx(saved);
+    expect(box(again)).toHaveLength(1);
+    expect(again.slides[0].contents.captions).toHaveLength(1);
+  });
+
+  it('is its layout\'s where it has none of its own, and none where it says so', () => {
+    const layout = title(`${xf(40, 20, 400, 60)}${solid('1F3864')}`);
+    const got = readPptx(deck(() => title(''), { layout }));
+    expect(box(got)).toHaveLength(1);
+    expect(box(got)[0]).toMatchObject({ x1: 40, y1: 20, x2: 440, y2: 80, filled: true, color: '#1f3864' });
+    expect(box(readPptx(deck(() => title('<a:noFill/>'), { layout })))).toHaveLength(0);
+  });
+
+  it('keeps a gradient', () => {
+    const grad = '<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="112233"/></a:gs><a:gs pos="100000"><a:srgbClr val="445566"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>';
+    const got = readPptx(deck(() => title(`${xf(40, 20, 400, 60)}${grad}`), { layout: title(xf(40, 20, 400, 60)) }));
+    expect(box(got)).toHaveLength(1);
+    expect(box(got)[0]).toMatchObject({ fill: 'gradient', fillColor: '#112233', fill2: '#445566' });
+    expect(box(got)[0].text).toBeUndefined();
+  });
+
+  it('puts its outline together from its own and its layout\'s, and keeps one behind text saved here', async () => {
+    const layout = title(`${xf(40, 20, 400, 60)}<a:ln w="63500">${solid('FF0000')}<a:prstDash val="dash"/></a:ln>`);
+    const got = readPptx(deck(() => title(`<a:ln>${solid('00B050')}</a:ln>`), { layout }));
+    expect(box(got)).toHaveLength(1);
+    expect(box(got)[0]).toMatchObject({ color: '#00b050', lineWidth: 5, dashed: true });
+    expect(box(got)[0].filled).toBeUndefined();
+    // a fill given in PowerPoint to a title saved here
+    const saved = await saveAgain(readPptx(deck(() => title(''), { layout: title(xf(40, 20, 400, 60)) })));
+    const filled = withSlide(saved, (x) => x.replace(/(<p:ph type="title"[\s\S]*?<p:spPr>(?:<a:xfrm.*?<\/a:xfrm>)?)/, `$1${solid('1F3864')}`).replace(/(<p:ph type="title"[\s\S]*?)<p:spPr\/>/, `$1<p:spPr>${solid('1F3864')}</p:spPr>`));
+    expect(box(readPptx(filled)).map((b) => b.color)).toEqual(['#1f3864']);
+  });
+
+  it('adds nothing to a plain one', () => {
+    expect(shapes(readPptx(deck(() => title(''), { layout: title(xf(40, 20, 400, 60)) })))).toHaveLength(0);
+  });
+});

@@ -253,6 +253,40 @@ function shownFill(spPr: Element | null, from: Element[]): Element | null {
   }
   return null;
 }
+/**
+ * A placeholder's own properties with those it takes from the ones it takes after (its layout's, then its master's):
+ * its fill, outline, effects and shape, each its own where it has one (an outline is put together part by part), as
+ * PowerPoint shows them. One with a style of its own (p:style) takes nothing from further up, since the style says it.
+ * A picture fill is left out (PH_PIC_FILL_WARNING says so).
+ */
+function wholeBox(sp: Element, from: Element[]): { spPr: Element; style: Element | null } | null {
+  const own = kid(sp, 'spPr');
+  if (!own) return null;
+  const all = [sp, ...from];
+  const styled = all.findIndex((e) => kid(e, 'style'));
+  const levels = (styled < 0 ? all : all.slice(0, styled + 1)).map((e) => kid(e, 'spPr'));
+  const spPr = own.cloneNode(false) as Element;
+  const add = (e: Element | null | undefined) => { if (e) spPr.appendChild(e.cloneNode(true)); };
+  // (its place, and its shape, whatever the style)
+  for (const names of [['xfrm'], ['prstGeom', 'custGeom']]) add(all.flatMap((e) => kids(kid(e, 'spPr'))).find((k) => names.includes(k.localName)));
+  const fill = shownFill(levels[0], from.slice(0, levels.length - 1));
+  if (fill && fill.localName !== 'blipFill') add(fill);
+  else if (fill) spPr.appendChild(own.ownerDocument.createElementNS(NS.a, 'a:noFill'));
+  const lines = levels.map((e) => kid(e, 'ln')).filter((e) => e !== null);
+  if (lines.length) {
+    const ln = lines[0].cloneNode(true) as Element;
+    const part = (e: Element) => (FILL_KINDS.has(e.localName) ? 'fill' : e.localName);
+    for (const above of lines.slice(1)) {
+      for (const { name, value } of [...above.attributes]) if (!ln.hasAttribute(name)) ln.setAttribute(name, value);
+      const has = new Set(kids(ln).map(part));
+      for (const k of kids(above)) if (!has.has(part(k))) ln.appendChild(k.cloneNode(true));
+    }
+    spPr.appendChild(ln);
+  }
+  add(levels.map((e) => kid(e, 'effectLst')).find((e) => e));
+  add(levels.map((e) => kid(e, 'sp3d')).find((e) => e));
+  return { spPr, style: styled < 0 ? null : kid(all[styled], 'style') };
+}
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
@@ -2841,6 +2875,37 @@ class Reader {
     return !!(look.fill || look.line);
   }
 
+  /**
+   * The box of a shape whose text comes in on its own (a placeholder, or a box holding only an equation): its fill and
+   * outline as a shape without text, for the text to go in front of. Nothing where it shows neither.
+   */
+  private boxBehind(s: Part, layout: Part | null, sp: Element, t: Xf, doc: Doc): void {
+    const ph = phOf(sp);
+    const own = kid(sp, 'spPr');
+    const whole = ph ? wholeBox(sp, this.inherited(layout, ph)) : own && { spPr: own.cloneNode(true) as Element, style: kid(sp, 'style') };
+    if (!whole) return;
+    const alone = sp.cloneNode(false) as Element;
+    const nv = kid(sp, 'nvSpPr')?.cloneNode(true) as Element | undefined;
+    // (not a placeholder any more, and with none of what was saved here for its text)
+    kid(nv, 'nvPr')?.replaceChildren();
+    if (nv) alone.appendChild(nv);
+    alone.appendChild(whole.spPr);
+    if (whole.style) alone.appendChild(whole.style.cloneNode(true));
+    const look = this.look(alone, whole.spPr);
+    if (!look.fill && !look.line && !kid(whole.spPr, 'blipFill')) return;
+    // (the equations' room is in the text, not in this box)
+    const math = this.inlineMath;
+    this.inlineMath = null;
+    this.shape(s, null, alone, kid(own, 'xfrm') ? t : IDENTITY, doc);
+    this.inlineMath = math;
+  }
+
+  /** Notes what a shape's animations are of, where that isn't the first thing it became (see element). */
+  private animates(sp: Element, target: AnimTarget): void {
+    const spid = Number(kid(sp, 'nvSpPr', 'cNvPr')?.getAttribute('id'));
+    if (this.spidTargets && Number.isFinite(spid) && !this.spidTargets.has(spid)) this.spidTargets.set(spid, target);
+  }
+
   private shape(s: Part, layout: Part | null, sp: Element, t: Xf, doc: Doc): void {
     const ph = phOf(sp);
     if (ph && SKIP_PH.has(ph.type)) return; // slide numbers, footers and dates come from the master
@@ -2942,7 +3007,11 @@ class Reader {
       return;
     }
     if (c) {
+      // a placeholder's fill and outline, behind its text (one saved here has none, and its box is a shape of its own:
+      // only what PowerPoint has given it since)
+      if (ph && (!tags[TAG.text] || kids(spPr).some((k) => FILL_KINDS.has(k.localName) || k.localName === 'ln'))) this.boxBehind(s, layout, sp, t, doc);
       const made = doc.addCaption(c);
+      if (ph) this.animates(sp, { kind: 'caption', id: made.id });
       const sid = (() => { try { return tags[TAG.text] ? (JSON.parse(tags[TAG.text]) as { sid?: unknown }).sid : undefined; } catch { return undefined; } })();
       if (typeof sid === 'number') this.saveId('c', sid, made.id);
     }
