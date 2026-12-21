@@ -14,9 +14,12 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
+import { pushAll } from '../io/min-max';
 import { fitParas, paraCount } from '../text/paragraphs';
-import { innerObjects, nextObjectId, type DocObject, type DocText } from './document';
+import { charStylesOf, innerObjects, nextObjectId, type DocObject, type DocText } from './document';
 import { countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
+import { cmtIds, cmtString, nextCommentId, type CommentNote, type CommentThread } from './comments';
+import { builtInStyle } from './table-styles';
 import { findDuplicate, forgetShownText, newRefId, normaliseDoi, type Reference } from './references';
 
 export type CompareLevel = 'word' | 'char';
@@ -130,6 +133,11 @@ type Op = 'eq' | 'del' | 'ins';
  * after `limit` differences, so a block rewritten from top to bottom stays quick.
  */
 export function diff(a: string[], b: string[], limit = 2000): Op[] {
+  return steps(a, b, limit).ops;
+}
+
+/** The same, and whether it gave up. */
+function steps(a: string[], b: string[], limit = 2000): { ops: Op[]; gaveUp: boolean } {
   // the same at the start and end: kept without searching
   let pre = 0;
   while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
@@ -137,10 +145,10 @@ export function diff(a: string[], b: string[], limit = 2000): Op[] {
   while (post < a.length - pre && post < b.length - pre && a[a.length - 1 - post] === b[b.length - 1 - post]) post++;
   const A = a.slice(pre, a.length - post), B = b.slice(pre, b.length - post);
   const mid = middle(A, B, limit);
-  return [...Array<Op>(pre).fill('eq'), ...mid, ...Array<Op>(post).fill('eq')];
+  return { ops: [...Array<Op>(pre).fill('eq'), ...mid ?? [...Array<Op>(A.length).fill('del'), ...Array<Op>(B.length).fill('ins')], ...Array<Op>(post).fill('eq')], gaveUp: !mid };
 }
 
-function middle(a: string[], b: string[], limit: number): Op[] {
+function middle(a: string[], b: string[], limit: number): Op[] | null {
   const n = a.length, m = b.length;
   if (!n) return Array<Op>(m).fill('ins');
   if (!m) return Array<Op>(n).fill('del');
@@ -161,7 +169,7 @@ function middle(a: string[], b: string[], limit: number): Op[] {
     }
     v = next;
   }
-  if (found < 0) return [...Array<Op>(n).fill('del'), ...Array<Op>(m).fill('ins')];
+  if (found < 0) return null;
   // back from the end through the saved rows
   const ops: Op[] = [];
   let x = n, y = m;
@@ -178,6 +186,70 @@ function middle(a: string[], b: string[], limit: number): Op[] {
   }
   while (x > 0 && y > 0) { ops.push('eq'); x--; y--; }
   return ops.reverse();
+}
+
+/** A paragraph's words, numbered by `ids` and sorted, for telling how alike two paragraphs are (its objects count as words). */
+function wordsOf(ts: Token[], ids: Map<string, number>): Int32Array {
+  const words: string[] = [];
+  let text = '';
+  for (const t of ts) if (t.key[0] === '\u0000') { words.push(t.key); text += ' '; } else text += t.key;
+  for (const w of text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) words.push(w);
+  return Int32Array.from(words, (w) => { let id = ids.get(w); if (id === undefined) ids.set(w, id = ids.size); return id; }).sort();
+}
+
+/** Paragraphs less alike than this are not one paragraph edited, but one deleted and another inserted. */
+const ALIKE = 0.4;
+
+/** How alike two paragraphs are, 0 to 1: the share of their words they have in common. */
+function alike(a: Int32Array, b: Int32Array): number {
+  // (two empty paragraphs, or of marks alone, go together where nothing better does)
+  if (!a.length && !b.length) return ALIKE;
+  let i = 0, j = 0, same = 0;
+  while (i < a.length && j < b.length) if (a[i] === b[j]) { same++; i++; j++; } else if (a[i] < b[j]) i++; else j++;
+  return same ? (2 * same) / (a.length + b.length) : 0;
+}
+
+/** How many pairs of paragraphs are looked at at most, so a very long stretch stays quick: past it, only those about as far through it as each other. */
+const MAX_PAIRS = 400000;
+
+/**
+ * Which paragraph of `a` became which of `b`, in order: the pairs that are the most alike in all.
+ * Those with nothing like them in the other are in no pair.
+ */
+function pairParas(a: Int32Array[], b: Int32Array[]): [number, number][] {
+  const n = a.length, m = b.length;
+  const half = Math.min(m, Math.max(8, Math.floor(MAX_PAIRS / n / 2)));
+  const width = 2 * half + 1;
+  const from = (i: number) => Math.max(0, Math.round((i * m) / n) - half);
+  // (best[j]: the most that `a` up to this paragraph and the first j of `b` have in common, worked out as far as `end`)
+  const best = new Float64Array(m + 1);
+  let end = 0;
+  // (what the best did at each place: 1 paired the two, 2 left out the one of `b`, 0 the one of `a`)
+  const did = new Uint8Array(n * width);
+  for (let i = 0; i < n; i++) {
+    const lo = from(i), hi = Math.min(m, lo + width);
+    for (; end < hi; end++) best[end + 1] = best[end];
+    let run = best[lo], before = best[lo];
+    for (let j = lo; j < hi; j++) {
+      const s = alike(a[i], b[j]);
+      const pair = s >= ALIKE ? before + s : -1;
+      before = best[j + 1];
+      let v = before, k = 0;
+      if (run > v) { v = run; k = 2; }
+      if (pair >= v) { v = pair; k = 1; }
+      best[j + 1] = run = v;
+      did[i * width + j - lo] = k;
+    }
+  }
+  const out: [number, number][] = [];
+  for (let i = n - 1, j = m - 1; i >= 0 && j >= 0;) {
+    const lo = from(i);
+    if (j < lo) { i--; continue; }
+    if (j >= lo + width) { j--; continue; }
+    const k = did[i * width + j - lo];
+    if (k === 1) { out.push([i, j]); i--; j--; } else if (k === 2) j--; else i--;
+  }
+  return out.reverse();
 }
 
 /** The steps from tokens `a` to tokens `b`: paragraphs that match are kept whole, and the words of the rest compared. */
@@ -199,7 +271,24 @@ function tokenDiff(a: Token[], b: Token[]): Op[] {
     while (s < top.length && top[s] !== 'eq') { if (top[s] === 'del') i++; else j++; s++; }
     const ta = a.slice(i0 < pa.length ? pa[i0].from : a.length, i > i0 ? pa[i - 1].to : (i0 < pa.length ? pa[i0].from : a.length));
     const tb = b.slice(j0 < pb.length ? pb[j0].from : b.length, j > j0 ? pb[j - 1].to : (j0 < pb.length ? pb[j0].from : b.length));
-    ops.push(...diff(ta.map((t) => t.key), tb.map((t) => t.key)));
+    const got = steps(ta.map((t) => t.key), tb.map((t) => t.key));
+    if (!got.gaveUp) { pushAll(ops, got.ops); continue; }
+    // too much differs to compare it as one: each paragraph with the one most like it, and those with none like them deleted or inserted
+    const ids = new Map<string, number>();
+    const words = (ts: Token[], p: { from: number; to: number }) => wordsOf(ts.slice(p.from, p.to), ids);
+    const pairs = pairParas(pa.slice(i0, i).map((p) => words(a, p)), pb.slice(j0, j).map((p) => words(b, p)));
+    if (!pairs.length) { pushAll(ops, got.ops); continue; }
+    let pi = i0, pj = j0;
+    const upTo = (i1: number, j1: number) => {
+      for (; pi < i1; pi++) for (let k = pa[pi].from; k < pa[pi].to; k++) ops.push('del');
+      for (; pj < j1; pj++) for (let k = pb[pj].from; k < pb[pj].to; k++) ops.push('ins');
+    };
+    for (const [x, y] of pairs) {
+      upTo(i0 + x, j0 + y);
+      pushAll(ops, diff(a.slice(pa[pi].from, pa[pi].to).map((t) => t.key), b.slice(pb[pj].from, pb[pj].to).map((t) => t.key)));
+      pi++; pj++;
+    }
+    upTo(i, j);
   }
   return ops;
 }
@@ -235,6 +324,97 @@ function joinReferences(base: Reference[], other: Reference[]): { refs: Referenc
     map.set(r.id, id);
   }
   return { refs, map };
+}
+
+/**
+ * `t` with its cross-references named by the ids the captions have in `base`, so the same reference
+ * compares as the same: ids are given in the order of the text, and an object more in one copy
+ * shifts those after it. Which caption is which comes from comparing the texts with every
+ * reference taken as alike; one whose caption is not in `base` is like none there.
+ */
+function withTargetsOf(t: DocText, base: DocText, level: CompareLevel): DocText {
+  if (!Object.values(t.objects).some((o) => o.kind === 'ref')) return t;
+  const plain = (d: DocText): DocText => ({ ...d, objects: Object.fromEntries(Object.entries(d.objects).map(([k, o]) => [k, o.kind === 'ref' ? { ...o, target: 0 } : o])) });
+  const ct = cellsOf(t, 0), cb = cellsOf(base, 1);
+  const tt = tokensOf(ct, objectKeys(plain(t)), level), tb = tokensOf(cb, objectKeys(plain(base)), level);
+  const same = new Map<number, number>();
+  const stack: [number, number][] = [];
+  let i = 0, j = 0;
+  for (const op of tokenDiff(tt, tb)) {
+    if (op === 'eq') {
+      const x = ct[tt[i].start].run.obj, y = cb[tb[j].start].run.obj;
+      if (x !== undefined && y !== undefined) stack.push([x, y]);
+    }
+    if (op !== 'ins') i++;
+    if (op !== 'del') j++;
+  }
+  while (stack.length) {
+    const [x, y] = stack.pop()!;
+    if (same.has(x)) continue;
+    same.set(x, y);
+    const ix = innerObjects(t.objects[x]), iy = innerObjects(base.objects[y]);
+    if (ix.length === iy.length) ix.forEach((k, n) => stack.push([k, iy[n]]));
+  }
+  const objects = { ...t.objects };
+  for (const [k, o] of Object.entries(t.objects)) {
+    if (o.kind !== 'ref') continue;
+    const here = base.objects[same.get(Number(k)) ?? -1];
+    // (two that point at nothing are alike too)
+    const both = here?.kind === 'ref' && !base.objects[here.target] && !t.objects[o.target] ? here.target : undefined;
+    objects[Number(k)] = { ...o, target: both ?? same.get(o.target) ?? -2 - Math.abs(o.target) };
+  }
+  return { ...t, objects };
+}
+
+/**
+ * The revised copy's comments as Combine brings them into the original: the ids they get there,
+ * the threads to add, and the original's own that they add to. A comment both copies have (the same
+ * person's, made at the same time and saying the same) is the original's, with the replies only
+ * the revised copy has after its own, and resolved when it is in either.
+ */
+class JoinedComments {
+  readonly threads: Record<number, CommentThread>;
+  /** The revised copy's id to the result's, or null for one the original already has on its text. */
+  private to = new Map<number, number | null>();
+  /** Those put on the text. */
+  private met = new Set<number>();
+
+  constructor(private base: DocText, other: DocText) {
+    this.threads = { ...base.comments };
+    let next = nextCommentId(base.comments);
+    const key = (n: CommentNote) => JSON.stringify([n.author, n.date, n.text]);
+    const onText = (t: DocText) => new Set(t.runs.flatMap((r) => cmtIds(r.cmt)));
+    const mine = new Map<string, number[]>();
+    for (const id of [...onText(base)].sort((a, b) => a - b)) {
+      const c = base.comments?.[id];
+      if (c) mine.set(key(c), [...mine.get(key(c)) ?? [], id]);
+    }
+    for (const id of [...onText(other)].sort((a, b) => a - b)) {
+      const c = other.comments?.[id];
+      if (!c) continue;
+      const had = mine.get(key(c))?.shift();
+      if (had === undefined) { this.to.set(id, next); this.threads[next++] = c; continue; }
+      this.to.set(id, null);
+      const own = this.threads[had];
+      const said = new Set((own.replies ?? []).map(key));
+      const more = (c.replies ?? []).filter((r) => !said.has(key(r)));
+      if (more.length || (c.done && !own.done)) this.threads[had] = { ...own, ...(more.length ? { replies: [...own.replies ?? [], ...more] } : {}), ...(c.done ? { done: true } : {}) };
+    }
+  }
+
+  /** The result's ids for a run's comments in the revised copy (`cmt`), with those already on it. */
+  onRun(cmt: string | undefined, had?: string): string | undefined {
+    const ids = cmtIds(cmt).flatMap((id) => this.to.get(id) ?? []);
+    for (const id of ids) this.met.add(id);
+    return ids.length ? cmtString([...cmtIds(had), ...ids]) : had;
+  }
+
+  /** The result's comments (those of the revised copy whose text it doesn't have left out). */
+  result(): Record<number, CommentThread> | undefined {
+    const out = { ...this.threads };
+    for (const id of this.to.values()) if (id !== null && !this.met.has(id)) delete out[id];
+    return Object.keys(out).length ? out : this.base.comments;
+  }
 }
 
 /**
@@ -290,7 +470,8 @@ class Builder {
   /** The other document's objects that matched one of the base's (the base's kept in their place). */
   private matched = new Map<number, number>();
 
-  constructor(base: DocText, private other: DocText, private refMap: Map<string, string>, private baseDoc: 0 | 1) {
+  /** `comments`: the other document's comments, brought over with its text (Combine). */
+  constructor(private base: DocText, private other: DocText, private refMap: Map<string, string>, private baseDoc: 0 | 1, private comments?: JoinedComments) {
     this.objects = { ...base.objects };
     this.next = nextObjectId(base);
   }
@@ -300,17 +481,21 @@ class Builder {
     let run: TextRun = c.run;
     if (rev !== null) run = { ...run, rev };
     if (c.doc !== this.baseDoc) {
-      // the other document's comments aren't brought over
-      if (run.cmt) { const { cmt: _c, ...r } = run; run = r; }
+      // the other document's comments, under their ids here (Compare doesn't bring the original's over)
+      if (run.cmt) { const { cmt: _c, ...r } = run; const cmt = this.comments?.onRun(_c); run = cmt ? { ...r, cmt } : r; }
       if (run.obj !== undefined) run = { ...run, obj: this.copy(run.obj) };
     }
     if (!run.rev) { const { rev: _r, ...r } = run; run = r; }
     this.cells.push({ ...c, run });
   }
 
-  /** Cells of the two documents that matched: an object of the other's that matched stands for the base's one. */
+  /** Cells of the two documents that matched: an object of the other's that matched stands for the base's one, and the other's comments go on the base's cell (so before it is pushed). */
   pair(a: Cell, b: Cell): void {
     const [o, base] = a.doc === this.baseDoc ? [b, a] : [a, b];
+    if (this.comments && o.run.cmt) {
+      const cmt = this.comments.onRun(o.run.cmt, base.run.cmt);
+      if (cmt !== base.run.cmt) base.run = { ...base.run, cmt };
+    }
     if (o.run.obj !== undefined && base.run.obj !== undefined) this.pairIds(o.run.obj, base.run.obj);
   }
 
@@ -364,6 +549,41 @@ class Builder {
     paras.push({ ...lastPara });
     return { runs, paras: fitParas(paras, paraCount(rt.plainText(runs))) };
   }
+
+  /**
+   * The styles of the paragraphs, words and tables brought over that the base has none of by that
+   * id, added to its own (where both have a style, the base's is the one kept).
+   */
+  styles(): Pick<DocText, 'styles' | 'charStyles' | 'tableStyles'> {
+    const { base, other } = this;
+    const paras = new Set<string>(), words = new Set<string>(), tables = new Set<string>();
+    const add = (runs: TextRun[], ps: (ParaStyle | undefined)[] | undefined) => {
+      for (const r of runs) if (r.cstyle) words.add(r.cstyle);
+      for (const p of ps ?? []) if (p?.style) paras.add(p.style);
+    };
+    let last: TextRun | undefined, para = -1;
+    for (const c of this.cells) {
+      if (c.doc === this.baseDoc) continue;
+      if (c.run !== last) { last = c.run; if (last.cstyle) words.add(last.cstyle); }
+      if (c.ch === '\n' && c.para !== para) { para = c.para; add([], [other.paras[para]]); }
+    }
+    for (const id of this.copied.keys()) {
+      const o = other.objects[id];
+      if (o?.kind === 'table') { if (o.table.style) tables.add(o.table.style); for (const row of o.table.rows) for (const cell of row) add(cell.runs, cell.paras); }
+      else if (o?.kind === 'note' || o?.kind === 'textbox') add(o.runs, o.paras);
+    }
+    const lacking = <S>(ids: Set<string>, mine: (id: string) => unknown, theirs: Record<string, S> | undefined): Record<string, S> =>
+      Object.fromEntries([...ids].filter((id) => !mine(id) && theirs && Object.hasOwn(theirs, id)).map((id) => [id, theirs![id]]));
+    // (the list a style numbers in Word is one of its own file's, not of this one's)
+    const s = Object.fromEntries(Object.entries(lacking(paras, (id) => base.styles[id], other.styles)).map(([id, { wnum: _n, ...x }]) => [id, x]));
+    const cs = lacking(words, (id) => charStylesOf(base)[id], other.charStyles);
+    const ts = lacking(tables, (id) => base.tableStyles?.[id] ?? builtInStyle(id), other.tableStyles);
+    return {
+      styles: Object.keys(s).length ? { ...base.styles, ...s } : base.styles,
+      ...(Object.keys(cs).length ? { charStyles: { ...base.charStyles, ...cs } } : {}),
+      ...(Object.keys(ts).length ? { tableStyles: { ...base.tableStyles, ...ts } } : {}),
+    };
+  }
 }
 
 /**
@@ -378,7 +598,7 @@ export function compareDocuments(original: DocText, revised: DocText, opts: Comp
   // (the original's citations and bibliographies brought over no longer show a reference manager's
   // kept text of a reference the revised copy changed: the result has the revised copy's details)
   // (compared as they are, so a bibliography both show alike still matches)
-  const A0 = acceptedText(original), A = forgetShownText(A0, refs);
+  const A1 = acceptedText(original), A = forgetShownText(A1, refs), A0 = withTargetsOf(A1, B, level);
   const ca = cellsOf(A0, 0), cb = cellsOf(B, 1);
   const ta = tokensOf(ca, objectKeys(A0), level), tb = tokensOf(cb, objectKeys(B), level);
   const ops = tidy(tokenDiff(ta, tb));
@@ -392,7 +612,7 @@ export function compareDocuments(original: DocText, revised: DocText, opts: Comp
     else { const t = tb[j++]; for (let k = t.start; k < t.end; k++) out.push(cb[k], ins); }
   }
   const { runs, paras } = out.text([A, B], B.paras[B.paras.length - 1] ?? {});
-  const doc: DocText = { ...B, runs, paras, objects: out.objects, track: undefined };
+  const doc: DocText = { ...B, ...out.styles(), runs, paras, objects: out.objects, track: undefined };
   if (refs.length) doc.references = refs;
   return { doc, changes: countChanges(doc) };
 }
@@ -429,21 +649,25 @@ export function combineDocuments(original: DocText, revised0: DocText, opts: Com
   // (as in Compare: the revised copy's citations brought over don't show a reference manager's kept
   // text of a reference the original has other details for)
   const revised = forgetShownText(revised0, refs);
+  const comments = new JoinedComments(original, revised0);
+  // (from here only for telling what is the same)
+  revised0 = withTargetsOf(revised0, original, level);
   const ca = cellsOf(original, 0), cb = cellsOf(revised0, 1);
   const so = slotsOf(ca), sr = slotsOf(cb);
   const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original), objectKeys(revised0)];
   const ta = tokensOf(so.base, keys[0], level), tb = tokensOf(sr.base, keys[1], level);
   const ops = tidy(tokenDiff(ta, tb));
-  const out = new Builder(original, revised, map, 0);
+  const out = new Builder(original, revised, map, 0, comments);
   const who = { author: opts.author, date: opts.date ?? revisionDate() };
   const ins = revText({ kind: 'ins', ...who }), del = revText({ kind: 'del', ...who });
   const isDel = (c: Cell) => parseRev(c.run.rev)?.kind === 'del';
   // what each copy inserted before a base character: both, unless they inserted the same
   const gaps = (go: Cell[] | null, gr: Cell[] | null) => {
-    for (const c of go ?? []) out.push(c, null);
-    if (gr && (!go || gapText(gr, keys) !== gapText(go, keys))) for (const c of gr) out.push(c, null);
+    const same = !!gr && !!go && gapText(gr, keys) === gapText(go, keys);
     // (the same inserted by both: the revised copy's objects are the original's)
-    else if (gr && go) go.forEach((c, i) => { if (gr[i]) out.pair(c, gr[i]); });
+    if (same) go.forEach((c, i) => { if (gr[i]) out.pair(c, gr[i]); });
+    for (const c of go ?? []) out.push(c, null);
+    if (gr && !same) for (const c of gr) out.push(c, null);
   };
   let i = 0, j = 0;
   for (const op of ops) {
@@ -470,7 +694,9 @@ export function combineDocuments(original: DocText, revised0: DocText, opts: Com
   }
   gaps(so.gaps[so.base.length], sr.gaps[sr.base.length]);
   const { runs, paras } = out.text([original, revised], original.paras[original.paras.length - 1] ?? {});
-  const doc: DocText = { ...original, runs, paras, objects: out.objects };
+  const doc: DocText = { ...original, ...out.styles(), runs, paras, objects: out.objects };
+  const joined = comments.result();
+  if (joined) doc.comments = joined;
   if (refs.length) doc.references = refs;
   return { doc, changes: countChanges(doc) };
 }
