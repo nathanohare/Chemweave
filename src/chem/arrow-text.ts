@@ -167,7 +167,7 @@ export function takesHelpers(r: Arrow, doc?: Doc): boolean {
  * The size new text beside arrows takes: the drawing style's (Drawing Style > Text above and below
  * arrows, and Results under arrows), else the captions'.
  */
-export const textSize = (doc: Doc, side: ArrowSide = 'above'): number => {
+export const textSize = (doc: Pick<Doc, 'style'>, side: ArrowSide = 'above'): number => {
   const ratioSize = doc.style.arrowTextSizeRatio !== undefined
     ? Math.min(72, Math.max(4, Math.round(doc.style.labelSize * doc.style.arrowTextSizeRatio * 10) / 10))
     : undefined;
@@ -176,7 +176,7 @@ export const textSize = (doc: Doc, side: ArrowSide = 'above'): number => {
 };
 
 /** Its font, where not the captions'. */
-export const textFont = (doc: Doc, side: ArrowSide = 'above'): string | undefined =>
+export const textFont = (doc: Pick<Doc, 'style'>, side: ArrowSide = 'above'): string | undefined =>
   (side === 'results' ? doc.style.resultsTextFont : undefined) ?? doc.style.arrowTextFont;
 
 /** How new text's lines line up, on one side of an arrow (`r`: that arrow's own choice first). */

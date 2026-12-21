@@ -5,10 +5,14 @@
 // converted to points (1 cm = 28.35 pt). Where a guideline leaves a value out, it is scaled
 // from ACS 1996 in proportion to the bond length, and the note says so.
 
-import { Doc, type Atom, type Bond, type Contents } from './model';
+import { Doc, type Arrow, type Atom, type Bond, type Contents, type Shape } from './model';
 import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
+import { ARROW_SIDES, arrowTexts, textFont, textSize, type ArrowSide } from './chem/arrow-text';
+import { isStepArrow, plainMeasure, schemeItems } from './chem/reaction';
+import { ringShadowSize } from './render/fills';
+import { tableSize } from './table';
 import { TINY_BOND, typicalLength } from './geom';
 
 export interface StylePreset {
@@ -97,6 +101,8 @@ const NUMBERS = ['bondLength', 'lineWidth', 'boldWidth', 'marginWidth', 'hashSpa
 /** Do two styles draw the same? (Names aside.) */
 export function sameLook(a: DocStyle, b: DocStyle): boolean {
   return NUMBERS.every((k) => Math.abs(a[k] - b[k]) < 1e-6) && a.labelFont === b.labelFont && a.captionFont === b.captionFont
+    // (bold atom labels, and new text's bold, italic and underline; the formula bits don't change how a style draws)
+    && ((a.labelFace ?? 0) & 1) === ((b.labelFace ?? 0) & 1) && ((a.captionFace ?? 0) & 7) === ((b.captionFace ?? 0) & 7)
     && (a.captionSizeRatio ?? null) === (b.captionSizeRatio ?? null)
     && (a.arrowTextSizeRatio ?? null) === (b.arrowTextSizeRatio ?? null)
     && Math.abs(arrowTextSizeOf(a) - arrowTextSizeOf(b)) < 1e-6 && arrowTextFontOf(a) === arrowTextFontOf(b)
@@ -142,7 +148,9 @@ export function cleanStyle(raw: unknown): DocStyle | null {
   const out: DocStyle = { ...ACS_1996, name: r.name.trim() };
   for (const k of NUMBERS) {
     const v = r[k];
-    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null;
+    // (zero only where the Drawing Style window takes it: a margin width of 0)
+    const zero = k !== 'chainAngle' && STYLE_LIMITS[k][0] === 0;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (v === 0 && !zero)) return null;
     out[k] = v;
   }
   if (typeof r.labelFont === 'string' && r.labelFont.trim()) out.labelFont = r.labelFont.trim();
@@ -169,7 +177,7 @@ export function cleanStyle(raw: unknown): DocStyle | null {
  * How a drawing that already has structures takes a new style:
  * - 'restyle': every structure is redrawn in it. Each is resized about its middle to the new
  *   bond length, and sizes set by hand (Scale) go back to the style's own.
- * - 'new-only': what is there keeps its look (its bonds, labels and captions are given their
+ * - 'new-only': what is there keeps its look (its bonds, labels, captions, arrows and shapes are given their
  *   present sizes as their own), and only what is drawn from now on takes the new style.
  */
 export type RestyleHow = 'restyle' | 'new-only';
@@ -180,10 +188,62 @@ function showsLabel(doc: Doc, a: Atom): boolean {
   return labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon) !== null;
 }
 
+const differs = (x: number, y: number) => Math.abs(x - y) > 1e-6 * Math.max(1, Math.abs(x));
+
+/** What an arrow or shape is given of its own to keep the look it had from `old` once the drawing is in `next`. */
+function keptArrowLook(r: Arrow, old: DocStyle, next: DocStyle): Partial<Arrow> {
+  return r.lineWidth === undefined && differs(old.lineWidth, next.lineWidth) ? { lineWidth: old.lineWidth } : {};
+}
+
+function keptShapeLook(doc: Doc, s: Shape, old: DocStyle, next: DocStyle): Partial<Shape> {
+  const patch: Partial<Shape> = {};
+  const lw = old.lineWidth, thicker = differs(lw, next.lineWidth);
+  if (s.kind === 'table' && s.table) {
+    const t = s.table, size = tableSize(t, old.captionSize);
+    const own = { ...(t.lineW === undefined && thicker ? { lineW: lw } : {}), ...(t.size === undefined && differs(size, tableSize(t, next.captionSize)) ? { size } : {}) };
+    return Object.keys(own).length ? { table: { ...t, ...own } } : {};
+  }
+  if (s.kind === 'ring') {
+    if (s.shadow && s.shadowSize === undefined && differs(old.bondLength, next.bondLength)) patch.shadowSize = ringShadowSize(s, old.bondLength);
+    return patch;
+  }
+  if (s.kind === 'picture') return patch;
+  if (thicker) {
+    if (s.lineWidth === undefined) patch.lineWidth = s.bold ? lw * 2.5 : lw;
+    // what goes by the line width: dashes, a box's round corners, a box's or oval's shadow
+    if (s.dashed && !s.dotted && s.hashSpacing === undefined && (s.lineWidth === undefined || s.kind === 'geo')) patch.hashSpacing = 3 * lw;
+    if (s.kind === 'rect' && s.rounded && s.radius === undefined) patch.radius = 6 * lw;
+    if ((s.kind === 'rect' || s.kind === 'oval') && s.shadow && s.shadowSize === undefined) patch.shadowSize = 4 * lw;
+  }
+  // a repeat group's label (n) goes by the atom labels' size
+  if (s.kind === 'bracket' && s.repeat && !s.repeatLook?.size && differs(old.labelSize, next.labelSize)) patch.repeatLook = { ...s.repeatLook, size: 0.75 * old.labelSize };
+  // text in a shape goes by the captions' size (on slides, by the master's)
+  if (s.text && !doc.textStyles?.body?.size && differs(old.captionSize, next.captionSize) && s.text.runs.some((r) => r.size === undefined)) {
+    patch.text = { ...s.text, runs: s.text.runs.map((r) => ({ ...r, size: r.size ?? old.captionSize })) };
+  }
+  return patch;
+}
+
+/** Which side of a reaction arrow each caption is on, for the text above and below arrows. */
+function arrowSides(doc: Doc): Map<number, ArrowSide> {
+  const out = new Map<number, ArrowSide>();
+  if (!doc.arrows.size || !doc.captions.size) return out;
+  const m = plainMeasure(doc);
+  const items = schemeItems(doc, m);
+  for (const r of doc.arrows.values()) {
+    if (!isStepArrow(doc, r)) continue;
+    const t = arrowTexts(doc, m, r, items);
+    for (const side of ARROW_SIDES) for (const c of t[side]) if (!out.has(c.id)) out.set(c.id, side);
+  }
+  return out;
+}
+
 /** Change `doc` to style `next`. Call inside an edit; one undo takes it all back. */
 export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
   const old = doc.style;
   if (how === 'restyle') {
+    // (found before anything moves)
+    const sides = arrowSides(doc);
     for (const frag of doc.fragments()) {
       const ids = [...frag];
       const lengths: number[] = [];
@@ -227,10 +287,16 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
     for (const c of [...doc.captions.values()]) {
       if (c.ph || restyled.has(c.id)) continue;
       let changed = false;
+      const side = sides.get(c.id);
       const runs = c.runs.map((r) => {
         const n = { ...r };
-        if (r.size !== undefined && Math.abs(r.size - old.captionSize) < 1e-6) { n.size = next.captionSize; changed = true; }
-        if (r.font !== undefined && r.font === old.captionFont) { n.font = next.captionFont; changed = true; }
+        // text above and below an arrow has its own size and font in a style; what isn't in those goes as other text does
+        const sideSize = side && Math.abs((r.size ?? old.captionSize) - textSize({ style: old }, side)) < 1e-6;
+        const sideFont = side && (r.font ?? old.captionFont) === (textFont({ style: old }, side) ?? old.captionFont);
+        const size = sideSize ? textSize({ style: next }, side) : r.size !== undefined && Math.abs(r.size - old.captionSize) < 1e-6 ? next.captionSize : r.size;
+        const font = sideFont ? textFont({ style: next }, side) ?? next.captionFont : r.font === old.captionFont ? next.captionFont : r.font;
+        if (size !== undefined && size !== (r.size ?? next.captionSize)) { n.size = size; changed = true; }
+        if (font !== undefined && font !== (r.font ?? next.captionFont)) { n.font = font; changed = true; }
         return n;
       });
       if (changed) doc.updateCaption(c.id, { runs });
@@ -238,7 +304,6 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
   } else {
     // keep today's look: sizes that came from the old style become each item's own
     const kLabel = old.labelSize / next.labelSize, kLine = old.lineWidth / next.lineWidth;
-    const differs = (x: number, y: number) => Math.abs(x - y) > 1e-6 * Math.max(1, Math.abs(x));
     const oldFont = old.labelFont || 'Arial', newFont = next.labelFont || 'Arial';
     const fontDiffers = oldFont.trim().toLowerCase() !== newFont.trim().toLowerCase();
     const boldDiffers = ((old.labelFace ?? 0) & 1) !== ((next.labelFace ?? 0) & 1);
@@ -269,6 +334,8 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
       if (!c.runs.some((r) => r.size === undefined || r.font === undefined)) continue;
       doc.updateCaption(c.id, { runs: c.runs.map((r) => ({ ...r, size: r.size ?? old.captionSize, font: r.font ?? old.captionFont })) });
     }
+    for (const r of [...doc.arrows.values()]) { const patch = keptArrowLook(r, old, next); if (Object.keys(patch).length) doc.updateArrow(r.id, patch); }
+    for (const s of [...doc.shapes.values()]) { const patch = keptShapeLook(doc, s, old, next); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
   }
   // the drawing's map-number look is its own, not part of a drawing style
   doc.setStyle({ ...next, mapLook: old.mapLook, mapBox: old.mapBox });
