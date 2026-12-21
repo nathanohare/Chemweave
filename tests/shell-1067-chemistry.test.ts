@@ -14,7 +14,7 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { proposalLeftOut, proposalTarget, proposalWillLeaveOut, type AssistantAction, type AssistantMode } from '../src/ai/assistant';
 import { molfileOrSmiles, ownMolfile } from '../src/chem/text-molfile';
-import { splitReactionSmiles } from '../src/chem/reaction-io';
+import { cxLeftOutNote, splitReactionSmiles } from '../src/chem/reaction-io';
 import { drawingOfMany, readDrawings } from '../src/cli/ops';
 import { smilesToMol } from '../src/cli/engine';
 import { readBatchFile } from '../src/io/batch-convert';
@@ -41,7 +41,7 @@ describe('an any-bond drawn as a single bond is said', () => {
     const flashes: string[] = [];
     const fill = vi.fn();
     const box = run<(h: number, got: object) => Promise<string>>(from('async function pasteIntoSpeciesBox(', '\n}\n'), 'pasteIntoSpeciesBox', {
-      sameDrawing: stay, chem: { ready: true, smilesToMol }, molfileOrSmiles, molContents, doc: { style: ACS_1996 }, ownMolfile, structureDoc, drawnLeftOut,
+      sameDrawing: stay, chem: { ready: true, smilesToMol }, molfileOrSmiles, molContents, doc: { style: ACS_1996 }, ownMolfile, structureDoc, drawnLeftOut, cxLeftOutNote,
       labelsAllowPaste: async () => true, askStereoGroups: async () => 'renumber', editor: { fillSpeciesBox: fill }, flash: (m: string) => flashes.push(m),
     });
     expect(await box(1, { kind: 'text', text: 'C~C' })).toBe('filled');
@@ -56,7 +56,7 @@ describe('an any-bond drawn as a single bond is said', () => {
     const said: string[] = [];
     const hooks = run<(style: () => typeof ACS_1996) => { paste(): Promise<object>; fromText(t: string): Promise<object> }>(from('const structureHooksIn = ', '\n});\n'), 'structureHooksIn', {
       topModalWindow: () => null, nativeClipboard: false, readWebClipboard: async () => ({ kind: 'text', text: 'C~C' }), isEmpty: () => false,
-      chem: { smilesToMol }, molfileOrSmiles, molContents, ownMolfile, drawnLeftOut, is3D: () => false, noteOnTop: (m: string) => said.push(m),
+      chem: { smilesToMol }, molfileOrSmiles, molContents, ownMolfile, drawnLeftOut, cxLeftOutNote, is3D: () => false, noteOnTop: (m: string) => said.push(m),
     })(() => ACS_1996);
     expect(await hooks.paste()).toHaveProperty('atoms');
     expect(await hooks.fromText('C~C')).toHaveProperty('atoms');
