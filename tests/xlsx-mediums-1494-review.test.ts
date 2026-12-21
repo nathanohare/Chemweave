@@ -14,6 +14,7 @@ import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
 import { newObjectId, type SheetObject } from '../src/sheet/sheet-objects';
 import { newCondFormat, type CfRule } from '../src/sheet/conditional';
 import { chartFromRange } from '../src/sheet/chart';
+import { LINK_COLOUR } from '../src/links';
 
 const plain: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 type Files = Record<string, Uint8Array>;
@@ -204,5 +205,59 @@ describe('1494 review ▸ a chart reading its own sheet without $', () => {
     edit(f, 'xl/workbook.xml', (t) => t.replace(/\$(\d+):\$(\d+)/g, (_, a: string, b: string) => `$${Number(a) + 2}:$${Number(b) + 2}`));
     edit(f, 'xl/charts/chart1.xml', (t) => t.replace(/<c:f>([^<]*)<\/c:f>/g, (_, ref: string) => `<c:f>${ref.replace(/([AB]\$?)(\d)/g, (_m, c: string, r: string) => `${c}${Number(r) + 2}`)}</c:f>`));
     expect((await reopen(f)).book.sheets[0].charts[0].series[0]).toMatchObject({ name: `=${pre}B3`, y: `=${pre}B4:B6`, fit: { kind: 'arrhenius' } });
+  });
+});
+
+// ---------------------------------------------------------------- links in .ods cells
+
+describe('.ods links', () => {
+  // (text:a with its address in xlink:href: OpenDocument 1.3 Part 3, text:a)
+  const a = (href: string, words = 'here') => `<text:a xlink:type="simple" xlink:href="${href}">${words}</text:a>`;
+  const cell = (inner: string, attrs = '') => `<table:table-cell office:value-type="string" ${attrs}><text:p>${inner}</text:p></table:table-cell>`;
+  const linkOf = (href: string) => readOds(ods(oTable('Data', oRow(cell(a(href)))) + oTable('My notes', oRow(oNum(1))))).book.sheets[0].cell(0, 0)?.link;
+
+  it('are the cells\' links, and stay so in the .xlsx saved next', async () => {
+    const f = ods(oTable('Data', oRow(cell(`See ${a('https://example.org/a?b=1&amp;c=2', '<text:span>the page</text:span>')}.`) + cell('plain') + `<table:table-cell office:value-type="float" office:value="3"><text:p>${a('mailto:jdoe@example.org', '3')}</text:p></table:table-cell>`))
+      + oTable('My notes', oRow(cell(a('#Data.B1')))));
+    const { book, warnings } = readOds(f);
+    const links = (wb: Workbook) => [0, 1, 2].map((c) => wb.sheets[0].cell(0, c)?.link).concat(wb.sheets[1].cell(0, 0)?.link);
+    const want = ['https://example.org/a?b=1&c=2', undefined, 'mailto:jdoe@example.org', '#Data!B1'];
+    expect(links(book)).toEqual(want);
+    expect([0, 1, 2].map((c) => shows(book.sheets[0], 0, c))).toEqual(['See the page.', 'plain', 3]);
+    expect(warnings.join(' ')).not.toMatch(/link/);
+    const back = (await reopen(await saved(book))).book;
+    expect(links(back)).toEqual(want);
+  });
+
+  it.each([
+    ['#$Data.$C$5', '#Data!C5'], ['#\'My notes\'.A1:\'My notes\'.B3', '#\'My notes\'!A1:B3'], ['#My%20notes.A1', '#\'My notes\'!A1'], ['#my notes', '#\'My notes\'!A1'], ['#.B2', '#B2'], ['#Masses', '#Masses'],
+    // (a relative address starts inside the file's own zip, so ../ is the folder the file is in: OpenDocument 1.3 Part 2)
+    ['../notes/plan%20a.pdf', 'notes/plan a.pdf'], ['../../plan.pdf', '../plan.pdf'], ['file:///data/plan.pdf', 'file:///data/plan.pdf'],
+  ])('%s goes to %s', (href, link) => { expect(linkOf(href)).toBe(link); });
+
+  it.each(['javascript:alert(1)', ' javascript:alert(1)', 'java&#9;script:alert(1)', '../javascript:alert(1)', 'data:text/html,x', 'vnd.sun.star.script:x', 'ms-msdt:/id', '', '#'])('an address no link here may have (%s) is left out and said', (href) => {
+    const { book, warnings } = readOds(ods(oTable('Data', oRow(cell(a(href))))));
+    expect(book.sheets[0].cell(0, 0)).toMatchObject({ input: 'here' });
+    expect(book.sheets[0].cell(0, 0)?.link).toBeUndefined();
+    expect(warnings.join(' ')).toContain('1 link was left out');
+  });
+
+  it('a second address in a cell is said; the same one twice is one link; one in a comment is not the cell\'s', () => {
+    const two = readOds(ods(oTable('Data', oRow(cell(a('https://example.org/1') + a('https://example.org/2')) + cell(a('https://example.org/1') + a('https://example.org/1'))))));
+    expect([0, 1].map((c) => two.book.sheets[0].cell(0, c)?.link)).toEqual(['https://example.org/1', 'https://example.org/1']);
+    expect(two.warnings.join(' ')).toContain('1 link was left out');
+    const note = readOds(ods(oTable('Data', oRow(`<table:table-cell office:value-type="string"><office:annotation><text:p>${a('https://example.org/')}</text:p></office:annotation><text:p>x</text:p></table:table-cell>`))));
+    expect(note.book.sheets[0].cell(0, 0)?.link).toBeUndefined();
+  });
+
+  it('a link with no words, in repeated cells and in a sheet given another name here', () => {
+    const { book } = readOds(ods(oTable('Data', oRow(cell(a('https://example.org/', '')) + cell(a('#A/B.A1'), 'table:number-columns-repeated="2"'), 'table:number-rows-repeated="2"')) + oTable('A/B', oRow(oNum(1)))));
+    const s = book.sheets[0], to = `#${book.sheets[1].name}!A1`;
+    expect(book.sheets[1].name).not.toBe('A/B');
+    for (const r of [0, 1]) expect([0, 1, 2].map((c) => s.cell(r, c)?.link)).toEqual(['https://example.org/', to, to]);
+  });
+
+  it('look like links, as LibreOffice draws them itself, but for a color the file gives', () => {
+    expect(readOds(ods(oTable('Data', oRow(cell(a('https://example.org/')))))).book.sheets[0].cell(0, 0)?.style).toEqual({ color: LINK_COLOUR, underline: true });
   });
 });

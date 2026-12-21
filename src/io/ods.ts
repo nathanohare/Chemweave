@@ -1,13 +1,13 @@
 // OpenDocument spreadsheets (.ods: LibreOffice Calc, Google Sheets, Numbers' exports), read
 // from the zip's content.xml as the OpenDocument 1.3 standard (OASIS) lays it out. Cells,
 // values, formulas (OpenFormula, turned into Excel's way of writing them), merged cells, column
-// widths, row heights, defined names, and bold, italic, colours and alignment are read. Files are only read:
+// widths, row heights, defined names, links, and bold, italic, colours and alignment are read. Files are only read:
 // saving writes .xlsx.
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
 import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
-import { quoteSheets, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, normalizeFormula, parseFormula } from '../sheet/formula';
 import { dateSerial } from '../sheet/dates';
 import { isBuiltInName, nameProblem, type DefinedName } from '../sheet/names';
@@ -15,12 +15,16 @@ import { kids, kid, unzipPackage, PackageError } from './ooxml';
 import { textInput } from './xlsx';
 import { readTyped } from '../sheet/values';
 import { DEFAULT_COL_W } from '../sheet/layout';
+import { LINK_COLOUR, linkFromTarget } from '../links';
+import { allowedLink } from '../text/own-copy';
 import { safeSheetName } from './sheet-files';
 
 const TABLE = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
 const OFFICE = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0';
 const STYLE = 'urn:oasis:names:tc:opendocument:xmlns:style:1.0';
 const FO = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
+const TEXT = 'urn:oasis:names:tc:opendocument:xmlns:text:1.0';
+const XLINK = 'http://www.w3.org/1999/xlink';
 
 export { isOds } from './sheet-sniff';
 
@@ -235,6 +239,47 @@ function paraText(el: Element, left: { n: number }): string {
   return s;
 }
 
+/**
+ * Where a link of the file (xlink:href) goes, as a cell's link here, or null for an address no link here may have
+ * (allowedLink). `sheets`: the file's sheets in lower case, by the names they have here.
+ */
+function linkFromOds(href: string, sheets: ReadonlyMap<string, string>): string | null {
+  let link = linkFromTarget(href);
+  if (link.startsWith('#')) {
+    // a cell of this file (#Sheet2.A1, #$'My data'.$A$1:.$B$3) or a sheet of it; else a name
+    const to = link.slice(1);
+    const unquoted = (s: string) => { const n = s.replace(/^\$/, ''); return n.startsWith("'") ? n.slice(1, -1).replace(/''/g, "'") : n; };
+    const parts = splitRef(to), dot = lastDot(parts[0]);
+    const range = dot < 0 ? null : parseRange(parts.map((p) => p.slice(lastDot(p) + 1).replace(/\$/g, '').toUpperCase()).join(':'));
+    const on = dot > 0 ? sheets.get(unquoted(parts[0].slice(0, dot)).toLowerCase()) : undefined, whole = sheets.get(unquoted(to).toLowerCase());
+    if (range && (on !== undefined || dot === 0)) link = `#${on !== undefined ? `${quoteSheet(on)}!` : ''}${rangeName(range)}`;
+    else if (whole !== undefined) link = `#${quoteSheet(whole)}!A1`;
+  } else {
+    // (a relative address starts inside the file's own zip: the first ../ is out of it, to the folder the file is in)
+    link = link.replace(/^\.\.\//, '');
+  }
+  return /^#?$/.test(link) || !allowedLink(link, true) ? null : link;
+}
+
+/**
+ * The links of the document's cells: the first address among each cell's text:a, as a cell here holds one. `lost`: how many
+ * others there are. A comment's or a drawing's links are not its cell's.
+ */
+function readLinks(content: Document, sheets: ReadonlyMap<string, string>): { links: Map<Element, string>; lost: number } {
+  const links = new Map<Element, string>();
+  let lost = 0;
+  for (const a of Array.from(content.getElementsByTagNameNS(TEXT, 'a'))) {
+    let el = a.parentElement;
+    // (a cell's text is paragraphs, links and spans: only a damaged file has it 100 deep)
+    for (let up = 0; el && up < 100 && el.namespaceURI === TEXT; up++) el = el.parentElement;
+    if (!el || el.namespaceURI !== TABLE || el.localName !== 'table-cell') continue;
+    const link = linkFromOds(a.getAttributeNS(XLINK, 'href') ?? '', sheets), had = links.get(el);
+    if (link === null || (had !== undefined && had !== link)) lost++;
+    else links.set(el, link);
+  }
+  return { links, lost };
+}
+
 interface Styles {
   cells: Map<string, CellStyle>;
   colWidths: Map<string, number>;
@@ -441,6 +486,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let lookBudget = REPEATED_CELLS;
   // (and the blocks array formulas fill, all together: each is made cell by cell, whatever size the file says)
   let arrayBudget = REPEATED_CELLS;
+  const { links, lost: lostLinks } = readLinks(content, new Map(tables.map((t, i) => [(tAttr(t, 'name') || `Sheet${i + 1}`).toLowerCase(), names[i]])));
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -511,7 +557,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           const all = Math.min(repeats(tAttr(cell, 'number-columns-repeated')), MAX_COLS - col);
           col += all;
           // (an empty string with no look holds nothing: it neither uses the repeat budget nor counts as a value)
-          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed);
+          const link = links.get(cell);
+          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed) ?? (link ? { text: '' } : undefined);
           const own = tAttr(cell, 'style-name');
           // (a repeated cell with no style of its own takes each column's look: split where that changes)
           // (but only where a piece could make something: an empty cell wider than 256 columns makes
@@ -523,7 +570,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           return starts.map((at, j) => {
             const cn = (starts[j + 1] ?? from + all) - at;
             const style = styles.cells.get(own ?? colStyleAt(at) ?? '');
-            const shown = style && Object.keys(style).length ? style : undefined;
+            // (the file has no look for a link, which LibreOffice draws as one by itself: Excel's, where the cell has no color of its own)
+            const look = link && !style?.color ? { ...style, color: LINK_COLOUR, underline: true } : style;
+            const shown = look && Object.keys(look).length ? look : undefined;
             // (one with a look of its own is kept as before, so its look isn't lost on a long run)
             const input = got && got.text === '' && !got.numFmt && !shown ? undefined : got;
             // (a look alone is made for a cell of at most 256 columns, the whole cell as the file
@@ -600,11 +649,11 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           }
         }
         // the row's cells, made once: those that hold something in every copy, a look alone in the first 1000
-        const full: { col: number; cell: { input?: string; style?: CellStyle; array?: { rows: number; cols: number } } }[] = [];
+        const full: { col: number; cell: { input?: string; style?: CellStyle; link?: string; array?: { rows: number; cols: number } } }[] = [];
         const lookOnly: typeof full = [];
         for (const { cell: el, input, shown, at, cn, narrow } of read) {
           if (input === undefined && (!shown || !narrow)) continue;
-          const fmt = input?.numFmt;
+          const fmt = input?.numFmt, link = links.get(el);
           const array = matrixSpan(el);
           if (array) {
             array.rows = Math.min(array.rows, MAX_ROWS - r);
@@ -619,7 +668,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
               lastBlockRow = Math.max(lastBlockRow, r + array.rows - 1);
             }
           }
-          const cell = { input: input?.text || undefined, style: fmt ? { ...shown, numFmt: fmt } : shown, ...(array ? { array } : {}) };
+          const cell = { input: input?.text || undefined, style: fmt ? { ...shown, numFmt: fmt } : shown, ...(link ? { link } : {}), ...(array ? { array } : {}) };
           for (let j = 0; j < (input !== undefined ? cn : Math.min(cn, 256)); j++) (input !== undefined ? full : lookOnly).push({ col: at + j, cell });
         }
         // (looks alone count against the same budget when the row repeats: coordinators #779)
@@ -639,7 +688,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
             const end = blockEnd[x.col] ?? -1;
             if (end < r + k || !x.cell.input || x.cell.input.startsWith('=')) return x;
             next = Math.min(next, end - r + 1);
-            return { col: x.col, cell: { style: x.cell.style } };
+            return { col: x.col, cell: { style: x.cell.style, ...(x.cell.link ? { link: x.cell.link } : {}) } };
           });
           s.loadRepeatedRows(r + k, next - k, part);
           k = next;
@@ -683,6 +732,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const leftOut = (n: number, why: (many: boolean) => string) => { if (n) warnings.push(`${n} name${n > 1 ? 's were' : ' was'} left out, ${why(n > 1)}.`); };
   leftOut(lostNames.refused, (many) => `as Excel can't use ${many ? 'them (names' : 'it (a name'} that can be read as a cell, or with a character Excel doesn't take)`);
   leftOut(lostNames.unread, (many) => `as what ${many ? 'they stand' : 'it stands'} for can't be kept (cells counted from the cell using the name, cells of another file, or a formula that can't be read)`);
+  if (lostLinks) warnings.push(`${lostLinks} link${lostLinks > 1 ? 's were' : ' was'} left out: a cell holds one link, to a web page, an email address, a file or a cell.`);
   if (pictures) warnings.push(`${pictures} picture${pictures > 1 ? 's' : ''}, chart${pictures > 1 ? 's' : ''} or shape${pictures > 1 ? 's were' : ' was'} left out.`);
   if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: ${VALUES}`);
   // (rows of formatting alone said apart from rows of values; review of PR #1085)
