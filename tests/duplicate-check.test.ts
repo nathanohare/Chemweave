@@ -19,6 +19,27 @@ describe('the duplicate-code check', () => {
     expect(tokens("f('x')")).toEqual(tokens('g("y")'));
   });
 
+  it('reads on after a template string with a value in it, and after a regular expression with a quote or bracket in it', () => {
+    const kinds = (code: string) => tokens(code).join(' ');
+    // (a template's pieces are strings, and what follows it is read as code)
+    expect(kinds('`a ${x} b ${`${y}`} c`; f(1)')).toBe(['S', 'I', 'S', 'S', 'I', 'S', 'S', kinds(';'), kinds('f(1)')].join(' '));
+    expect(kinds('`${{ a: 1 }.a}`; f(1)')).toBe(['S', kinds('({ a: 1 }.a)').split(' ').slice(1, -1).join(' '), 'S', kinds(';'), kinds('f(1)')].join(' '));
+    expect(kinds('/["\'`/]+/g.test(s); f(1)')).toBe(['R', kinds('(0).test(s)').split(' ').slice(3).join(' '), kinds(';'), kinds('f(1)')].join(' '));
+    expect(tokens('a / b / c').filter((t) => t === 'R')).toEqual([]);
+  });
+
+  it.each([
+    ['a template string', 'const label = `${img.w} x ${img.h}`;'],
+    ['a regular expression with a quote in it', 'const quoted = /^["\'`]/.test(String(img.w));'],
+  ])('finds a copy of a function that starts with %s', (_, first) => {
+    const code = (name: string) => helper(name).replace('  const w = img.w', `  ${first}\n  const w = img.w`);
+    const out = problems([pieces('src/a.ts', code('cropBox')), pieces('src/b.ts', code('clipRect'))], new Map([['src/b.ts', all(10)]]));
+    expect(out).toEqual([expect.stringMatching(/^src\/b\.ts:2: clipRect is 100% the same as cropBox/)]);
+    // (and the rest of the function is read: one that goes on differently is no copy)
+    const other = `function plain(img: { w: number; h: number }) { ${first} ${Array.from({ length: 12 }, (_x, i) => `if (img.w > ${i}) { log(img.h, ${i}); }`).join(' ')} return label; }`;
+    expect(problems([pieces('src/a.ts', code('cropBox')), pieces('src/b.ts', other)], new Map([['src/b.ts', all(10)]]))).toEqual([]);
+  });
+
   it('finds a new function that copies one already there, under another name', () => {
     const old = pieces('src/a.ts', helper('cropBox'));
     const copy = pieces('src/b.ts', helper('clipRect'));
