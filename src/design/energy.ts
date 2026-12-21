@@ -4,7 +4,7 @@
 // two routes can be drawn on one diagram. Everything is drawn as ordinary lines, curves and
 // text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
 
-import { Doc, type Arrow, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
+import { Doc, copyCrossing, enhancedGroupsFor, type Arrow, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import type { Rect, Vec } from '../geom';
 import { sweepThrough } from '../objects';
@@ -21,6 +21,7 @@ import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
 import { maxOf, minOf } from '../io/min-max';
+import { fixedText } from '../ui/minus-text';
 import { freshGroups } from '../editor/groups';
 
 /** A species at one column: its name and energy (null: this pathway has nothing in that column). */
@@ -323,7 +324,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
 
   const gap = 0.25 * L;
   const joinW = look.joinWidth ? { lineWidth: look.joinWidth } : {};
-  const fmt = (g: number) => (g < 0 ? '−' : '') + Math.abs(g).toFixed(d.digits);
+  const fmt = (g: number) => fixedText(g, d.digits);
   /** On a curve, a peak's name goes over it (the curve falls away beneath). */
   const peakAt = (shown: { q: EnergyPoint }[], i: number): boolean => {
     const prev = shown[i - 1]?.q.g ?? -Infinity, next = shown[i + 1]?.q.g ?? -Infinity;
@@ -405,41 +406,69 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
 
   if (d.overall) {
     // the overall change: a double arrow past the last species (or at overallX), with dashed leader lines
-    d.paths.forEach((p, pi) => {
-      const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
-      if (shown.length < 2) return;
-      const a = shown[0], b = shown[shown.length - 1];
-      if (Math.abs(b.q.g! - a.q.g!) < 1e-9) return;
-      const color = p.color || '#000000';
+    // (pathways with the same first and last species at the same energies share one, in black unless
+    // all are one color)
+    const changes = new Map<string, { a: { k: number; g: number }; b: { k: number; g: number }; color: string }>();
+    for (const p of d.paths) {
+      const shown = shownOf(p);
+      if (shown.length < 2) continue;
+      const a = { k: shown[0].k, g: shown[0].q.g! }, last = shown[shown.length - 1], b = { k: last.k, g: last.q.g! };
+      if (Math.abs(b.g - a.g) < 1e-9) continue;
+      const key = `${a.k}|${a.g}|${b.k}|${b.g}`, had = changes.get(key), color = p.color || '#000000';
+      if (!had) changes.set(key, { a, b, color });
+      else if (had.color !== color) had.color = '#000000';
+    }
+    const list = [...changes.values()];
+    const custom = d.overallX !== undefined && isFinite(d.overallX);
+    // the arrows (as wide as their leader lines reach past them) and labels drawn so far, to keep the next clear of
+    const put: Rect[] = [];
+    list.forEach(({ a, b, color }, i) => {
       const tint = color !== '#000000' ? { color } : {};
-      const q0 = d.quantity.replace(/‡$/, '');
-      if (d.overallX !== undefined && isFinite(d.overallX)) {
-        const xx = at.x + clampSpanFrac(d.overallX) * d.w + 1.1 * pi * L;
-        const leaderTo = (k: number, gk: number) => {
-          if (d.style === 'curve') {
-            if (Math.abs(xx - x(k)) > 1e-6) {
-              const dir = xx >= x(k) ? 1 : -1;
-              line(x(k), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
-            }
-          } else if (Math.abs(xx - x(k)) > bar / 2) {
-            const dir = xx > x(k) ? 1 : -1;
-            line(x(k) + dir * (bar / 2), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
-          }
+      const text = `${d.quantity.replace(/‡$/, '')} = ${fmt(b.g - a.g)}`;
+      const ya = y(a.g), yb = y(b.g);
+      const start = custom ? at.x + clampSpanFrac(d.overallX!) * d.w + 1.1 * i * L : x(b.k) + bar / 2 + (0.6 + 1.1 * i) * L;
+      const sideAt = (v: number): 1 | -1 => (custom && v < x(a.k) ? -1 : 1);
+      let xx = start, t = 0.5;
+      if (list.length > 1) {
+        const c = caption(text, { x: 0, y: 0 }, 'right', color);
+        const r = m.captionBox(c), w = r.x2 - r.x1, h = r.y2 - r.y1;
+        doc.removeCaption(c.id);
+        out.captions.pop();
+        // the label as near halfway up as keeps it off the other pathways' dashed lines
+        const ends = list.flatMap((o, j) => (j > i || (custom && j !== i) ? [y(o.a.g), y(o.b.g)] : []));
+        const crossed = (f: number) => ends.filter((e) => Math.abs(e - (ya + (yb - ya) * f)) < h / 2 + lw).length;
+        for (const f of [0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) if (crossed(f) < crossed(t)) t = f;
+        const boxes = (v: number): Rect[] => {
+          const s = sideAt(v), mid = ya + (yb - ya) * t;
+          return [
+            { x1: v - 0.3 * L, x2: v + 0.3 * L, y1: Math.min(ya, yb), y2: Math.max(ya, yb) },
+            { x1: s > 0 ? v + gap : v - gap - w, x2: s > 0 ? v + gap + w : v - gap, y1: mid - h / 2, y2: mid + h / 2 },
+          ];
         };
-        leaderTo(a.k, a.q.g!);
-        leaderTo(b.k, b.q.g!);
-        trace({ x: xx, y: y(a.q.g!) }, { x: xx, y: y(b.q.g!) });
-        arrow({ x: xx, y: y(a.q.g!) }, { x: xx, y: y(b.q.g!) }, { headStyle: 'full', tailStyle: 'full', ...tint });
-        const side: 1 | -1 = xx < x(a.k) ? -1 : 1;
-        caption(`${q0} = ${fmt(b.q.g! - a.q.g!)}`, { x: xx + side * gap, y: (y(a.q.g!) + y(b.q.g!)) / 2 }, side > 0 ? 'right' : 'left', color);
-        return;
+        // moved right, past each arrow or label in its way
+        for (let n = 0; n <= 4 * put.length; n++) {
+          const mine = boxes(xx);
+          const hit = put.flatMap((o) => mine.flatMap((r1) => (o.x1 < r1.x2 && r1.x1 < o.x2 && o.y1 < r1.y2 && r1.y1 < o.y2 ? [o.x2 - r1.x1] : [])));
+          if (!hit.length) break;
+          xx += Math.max(...hit) + gap;
+        }
+        put.push(...boxes(xx));
       }
-      const xx = x(b.k) + bar / 2 + (0.6 + 1.1 * pi) * L;
-      line(x(a.k) + bar / 2, y(a.q.g!), xx + 0.3 * L, y(a.q.g!), { dashed: true, color });
-      if (d.style === 'curve') line(x(b.k), y(b.q.g!), xx + 0.3 * L, y(b.q.g!), { dashed: true, color });
-      trace({ x: xx, y: y(a.q.g!) }, { x: xx, y: y(b.q.g!) });
-      arrow({ x: xx, y: y(a.q.g!) }, { x: xx, y: y(b.q.g!) }, { headStyle: 'full', tailStyle: 'full', ...tint });
-      caption(`${q0} = ${fmt(b.q.g! - a.q.g!)}`, { x: xx + gap, y: (y(a.q.g!) + y(b.q.g!)) / 2 }, 'right', color);
+      const leaderTo = (k: number, gk: number) => {
+        const from = d.style === 'curve' ? 0 : bar / 2;
+        if (Math.abs(xx - x(k)) <= from + (from ? 0 : 1e-6)) return;
+        const dir = xx >= x(k) ? 1 : -1;
+        line(x(k) + dir * from, y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+      };
+      // (on a curve, an arrow in its usual place has always had the line start half a level on from the first species)
+      if (custom || d.style === 'levels') leaderTo(a.k, a.g);
+      else line(x(a.k) + bar / 2, ya, xx + 0.3 * L, ya, { dashed: true, color });
+      // (beside the last level, its own arrow needs no line to it; one moved on does)
+      if (custom || d.style === 'curve' || xx > start) leaderTo(b.k, b.g);
+      trace({ x: xx, y: ya }, { x: xx, y: yb });
+      arrow({ x: xx, y: ya }, { x: xx, y: yb }, { headStyle: 'full', tailStyle: 'full', ...tint });
+      const side = sideAt(xx);
+      caption(text, { x: xx + side * gap, y: ya + (yb - ya) * t }, side > 0 ? 'right' : 'left', color);
     });
   }
 
@@ -561,6 +590,8 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       ky += Math.max(b.y2 - b.y1, 0.8 * L);
     }
   }
+  // the boxes of the structures drawn, to write the level of theory under them
+  const drawnBoxes: Rect[] = [];
   const drawnAny = d.paths.some((p) => p.points.some((q) => q.drawn?.atoms.length));
   if (d.structures || drawnAny) {
     // each species' structure (drawn here, else its file's geometry) above its level (or as
@@ -595,6 +626,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
           const made = placeContents(doc, drawn, r.x1 - b.x1, r.y1 - b.y1, true);
           (out.placed ??= new Map()).set(q, { x: r.x1 - b.x1, y: r.y1 - b.y1 });
           taken.push(r);
+          drawnBoxes.push(r);
           out.captions.push(...made.captions);
           out.shapes.push(...made.shapes);
           (out.atoms ??= []).push(...made.atoms);
@@ -618,7 +650,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
 
   if (d.theory?.trim()) {
     // under everything, at the left
-    const all = [...out.captions.map((id) => m.captionBox(doc.captions.get(id)!)), ...out.shapes.map((id) => shapeBox(doc.shapes.get(id)!))];
+    const all = [...out.captions.map((id) => m.captionBox(doc.captions.get(id)!)), ...out.shapes.map((id) => shapeBox(doc.shapes.get(id)!)), ...drawnBoxes];
     const low = Math.max(at.y + d.h, ...all.map((r) => r.y2));
     caption(d.theory.trim(), { x: d.axis ? at.x - 0.6 * L : at.x, y: low + gap }, 'right', undefined, { runs: [{ text: d.theory.trim(), size: doc.style.captionSize * 0.85, ...(look.font ? { font: look.font } : {}) }] });
     const c = doc.captions.get(out.captions[out.captions.length - 1])!;
@@ -1781,7 +1813,9 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
     // a double bond: its second line inside the ring, or on the side with more neighbours, or either side of the middle
     const others = drawn.filter((o) => o !== b && !o.partial && (o.i === b.i || o.j === b.i || o.i === b.j || o.j === b.j))
       .map((o) => at.get([o.i, o.j].find((k) => k !== b.i && k !== b.j)!)!);
-    const side = others.reduce((s, o) => s + Math.sign((o.x - p.x) * n.x + (o.y - p.y) * n.y), 0);
+    const count = others.reduce((s, o) => s + Math.sign((o.x - p.x) * n.x + (o.y - p.y) * n.y), 0);
+    // (as many on each side, as where both atoms of a ring bond have a substituent: towards the ring's middle)
+    const side = count || ringSide(drawn, b, at, p, n);
     if (side === 0 && (labelled.has(b.i) || labelled.has(b.j) || others.length === 0)) {
       for (const s of [0.5, -0.5]) line({ x: p.x + n.x * off * s, y: p.y + n.y * off * s }, { x: q.x + n.x * off * s, y: q.y + n.y * off * s });
       continue;
@@ -1792,6 +1826,24 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
       { x: q.x + n.x * off * s - u.x * (labelled.has(b.j) ? 0 : cut), y: q.y + n.y * off * s - u.y * (labelled.has(b.j) ? 0 : cut) });
   }
   return out;
+}
+
+/** Which side of a bond (along its normal `n` from its end `p`) the middle of the smallest ring it is in lies: 1, −1, or 0 for a bond in no ring. */
+function ringSide(bonds: QmBond[], b: QmBond, at: Map<number, Vec>, p: Vec, n: Vec): number {
+  // the shortest way from one end to the other without the bond itself
+  const from = new Map<number, number>([[b.i, b.i]]);
+  const queue = [b.i];
+  for (let q = 0; q < queue.length && !from.has(b.j); q++) {
+    for (const o of bonds) {
+      if (o === b || o.partial) continue;
+      const to = o.i === queue[q] ? o.j : o.j === queue[q] ? o.i : -1;
+      if (to >= 0 && !from.has(to)) { from.set(to, queue[q]); queue.push(to); }
+    }
+  }
+  if (!from.has(b.j)) return 0;
+  let off = 0;
+  for (let k = b.j; k !== b.i; k = from.get(k)!) { const a = at.get(k)!; off += (a.x - p.x) * n.x + (a.y - p.y) * n.y; }
+  return Math.sign(off);
 }
 
 /** The box a drawn structure takes (its atoms, with room for their labels, and any text with it). */
@@ -1809,6 +1861,8 @@ export function contentsBox(c: Contents, L: number): Rect {
 export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, withShapes = false): { atoms: number[]; captions: number[]; shapes: number[] } {
   const ids = new Map<number, number>();
   const out = { atoms: [] as number[], captions: [] as number[], shapes: [] as number[] };
+  // (its AND and OR groups are its own, as a paste's are: two racemates both drawn &1 are two mixtures, not one)
+  const groups = c.atoms.some((a) => a.enhStereo && a.enhStereo.type !== 'abs') ? enhancedGroupsFor(doc, c.atoms.map((a) => a.enhStereo)) : (_t: 'and' | 'or', g: number) => g;
   // multicentre points after the atoms they stand for
   for (const a of [...c.atoms.filter((x) => !x.multi), ...c.atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
@@ -1816,6 +1870,12 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, wit
       rest.multi = rest.multi.map((k) => ids.get(k)).filter((k): k is number => k !== undefined);
       if (rest.multi.length < 2) continue;
     }
+    // (a variable attachment's ring is the copy of its ring)
+    if (rest.ringOf) {
+      rest.ringOf = rest.ringOf.map((k) => ids.get(k)).filter((k): k is number => k !== undefined);
+      if (rest.ringOf.length < 3) delete rest.ringOf;
+    }
+    if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo = { ...rest.enhStereo, group: groups(rest.enhStereo.type, rest.enhStereo.group ?? 1) };
     delete rest.turnMorph;
     const n = doc.addAtom(a.x + dx, a.y + dy, a.z, { ...rest, x: a.x + dx, y: a.y + dy });
     ids.set(id, n.id);
@@ -1826,12 +1886,14 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, wit
     const to = ids.get(a.id), m = a.turnMorph && turnMorphFor(a.turnMorph, (x) => ids.get(x));
     if (to !== undefined && m) doc.updateAtom(to, { turnMorph: m });
   }
+  const bondIds = new Map<number, number>();
   for (const bd of c.bonds) {
     const a1 = ids.get(bd.a1), a2 = ids.get(bd.a2);
     if (a1 === undefined || a2 === undefined) continue;
     const { id: _id, ...rest } = structuredClone(bd);
-    doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 });
+    bondIds.set(bd.id, doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 }).id);
   }
+  copyCrossing(doc, c.bonds, bondIds);
   for (const t of c.captions) {
     const { id: _id, attach: _at, ...rest } = structuredClone(t);
     out.captions.push(doc.addCaption({ ...rest, x: t.x + dx, y: t.y + dy }).id);

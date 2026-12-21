@@ -47,6 +47,7 @@ import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
 import { bindSizeInputs } from './size-units';
 import { isCellBlock } from './paste-cells';
+import { fixedText } from './minus-text';
 
 /** How the last diagram was styled, so a new one starts the same way. */
 let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'yLabel' | 'xLabel' | 'barrier' | 'overall' | 'quantity' | 'unit'> = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol' };
@@ -1099,7 +1100,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         { quantity: $<HTMLSelectElement>('select[name=quantity]').value },
         { label: name(b.from, b.path), g: a },
         { label: name(b.to, b.path), g: z },
-        (v) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(digits),
+        (v) => fixedText(v, digits),
       ).replace('^‡', '‡');
     };
 
@@ -1995,7 +1996,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       selEnergyInput.title = 'Energy of the selected state';
 
       const unit = $<HTMLSelectElement>('select[name=unit]').value;
-      const signG = (newG < 0 ? '−' : '') + Math.abs(newG).toFixed(e.shiftKey ? 1 : 1);
+      const signG = fixedText(newG, 1);
       stageBanner.hidden = false;
       stageBanner.textContent = `${cell.label || `State ${dragState.col + 1}`}: ${signG} ${unit}`;
 

@@ -14,7 +14,7 @@
 //
 // The drawing is built at full size; how much it is shrunk or grown is returned as its scale.
 
-import { Doc, type Contents, type Justify, type TextRun } from '../model';
+import { Doc, copyCrossing, enhancedGroupsFrom, usedStereoGroups, type Contents, type Justify, type TextRun } from '../model';
 import type { Rect } from '../geom';
 import { atomsBox } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
@@ -124,29 +124,41 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
   const between = 0.4 * textPt;
   const rowWidth = (ps: Placed[]): number => ps.reduce((w, x, i) => w + x.box.x2 + (i ? between : 0), 0);
   const segments: Part[][] = [];
+  // (each structure's AND and OR groups are its own: two racemates both drawn &1 are two mixtures, not one)
+  const usedGroups = usedStereoGroups([]);
   doc.edit('Scheme', () => {
     // a structure, `f` times its size (its labels and lines too), with its left edge at 0, centred on y = 0
     const structure = (contents: Contents, f = 1): Placed => {
       const ids = new Map<number, number>();
       const atoms: number[] = [];
+      const groups = enhancedGroupsFrom(usedGroups, contents.atoms.map((a) => a.enhStereo));
       for (const a of [...contents.atoms.filter((x) => !x.multi), ...contents.atoms.filter((x) => x.multi)]) {
         const { id, ...rest } = structuredClone(a);
         if (rest.multi) {
           rest.multi = rest.multi.map((k) => ids.get(k)).filter((k): k is number => k !== undefined);
           if (rest.multi.length < 2) continue;
         }
+        // (a variable attachment's ring is the copy of its ring)
+        if (rest.ringOf) {
+          rest.ringOf = rest.ringOf.map((k) => ids.get(k)).filter((k): k is number => k !== undefined);
+          if (rest.ringOf.length < 3) delete rest.ringOf;
+        }
+        if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo = { ...rest.enhStereo, group: groups(rest.enhStereo.type, rest.enhStereo.group ?? 1) };
+        delete rest.turnMorph;
         if (f !== 1) { rest.s = (rest.s ?? 1) * f; rest.x = a.x * f; rest.y = a.y * f; }
         const n = doc.addAtom(rest.x, rest.y, a.z, rest);
         ids.set(id, n.id);
         atoms.push(n.id);
       }
+      const bondIds = new Map<number, number>();
       for (const bd of contents.bonds) {
         const a1 = ids.get(bd.a1), a2 = ids.get(bd.a2);
         if (a1 === undefined || a2 === undefined) continue;
         const { id: _id, ...rest } = structuredClone(bd);
         if (f !== 1) rest.s = (rest.s ?? 1) * f;
-        doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 });
+        bondIds.set(bd.id, doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 }).id);
       }
+      copyCrossing(doc, contents.bonds, bondIds);
       const captions = contents.captions.map((t) => { const { id: _id, attach: _at, ...rest } = structuredClone(t); return doc.addCaption(f !== 1 ? { ...rest, x: rest.x * f, y: rest.y * f } : rest).id; });
       let box = atoms.length ? atomsBox(doc, atoms, m) : null;
       for (const c of captions) {
