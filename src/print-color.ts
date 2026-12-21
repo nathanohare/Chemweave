@@ -5,6 +5,9 @@
 // Grayscale: each color its luminance, by the Rec. 709 weights (ITU-R BT.709-6, item 3.2), as gray.
 // Pure Black and White, as PowerPoint's: text and lines black; fills black when dark (a wedge bond,
 // an arrowhead, a dark shape) and white when light, so what was drawn on a light fill still shows.
+// A wedge or bold bond, an arrowhead and a symbol are fills too, but are lines to the reader: marked
+// data-ink (render/svg.ts), they print black whatever their color.
+// A light fill made white is marked data-tint, for the white bonds that showed on it.
 // Words on a dark fill are seen to once the page is laid out (ui/print-ink.ts).
 
 import type { ColorMode } from './print-job';
@@ -41,6 +44,12 @@ export function printColor(value: string, mode: ColorMode, paint: Paint): string
   if (paint === 'fill') return writeColor(L < 0.5 ? 0 : 255, c.a);
   // (only white itself, on a dark fill, stays white: yellow text would be lost on white paper)
   return writeColor(L > 0.97 ? 255 : 0, c.a);
+}
+
+/** A light color that prints white in Pure Black and White, though white bonds and arrows show on it in color. */
+function isTint(v: string): boolean {
+  const c = parseColor(v);
+  return !!c && luma(c) >= 0.5 && luma(c) <= 0.97;
 }
 
 /** Every color in a value ("1px solid red", "#f00", "rgb(1, 2, 3)"), each changed; url(…) references kept. */
@@ -82,6 +91,8 @@ export function recolorMarkup(html: string, mode: ColorMode): string {
     }
     if (!attrs) return tag;
     const text = TEXT_TAGS.has(name.toLowerCase());
+    const ink = /\sdata-ink=/.test(attrs);
+    let tint = false;
     const out = attrs.replace(/(\s)([\w:-]+)(\s*=\s*)("([^"]*)"|'([^']*)')/g, (all, sp: string, an: string, eq: string, _q: string, dq: string | undefined, sq: string | undefined) => {
       const a = an.toLowerCase();
       const v = dq ?? sq ?? '';
@@ -90,8 +101,10 @@ export function recolorMarkup(html: string, mode: ColorMode): string {
       let p = ATTR_PAINT[a];
       if (!p) return all;
       if (p === 'fill' && a === 'fill' && text) p = 'text';
+      if (p === 'fill' && ink) p = 'line';
+      if (mode === 'bw' && p === 'fill' && a === 'fill' && isTint(v)) tint = true;
       return `${sp}${an}${eq}${quote}${recolorValue(v, mode, p)}${quote}`;
     });
-    return `<${name}${out}>`;
+    return `<${name}${tint ? ' data-tint="1"' : ''}${out}>`;
   });
 }

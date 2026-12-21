@@ -7,6 +7,7 @@ import { showableSrc } from './images';
 import { cssString } from './css-string';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
+import { colorChannels } from './css-color';
 
 const n = (v: number): string => String(Math.round(v * 100) / 100);
 
@@ -131,8 +132,37 @@ export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: 
   return missed;
 }
 
+/**
+ * A marked path in its separate pieces: all the bonds of one color are recorded as one path, and
+ * each must be looked at where it is (one molecule on a dark shape, another beside it). Kept whole
+ * where pieces would look different: a see-through color (pieces that cross would show darker), or
+ * a fill with a piece inside another (a hole).
+ */
+function inkPieces(segs: Seg[], color: string, filled: boolean): Seg[][] {
+  const a = colorChannels(color)?.[3];
+  if (a === undefined || a < 1) return [segs];
+  const out: Seg[][] = [];
+  let closed = false;
+  for (const s of segs) {
+    if (s.k === 'M') out.push([]);
+    // (going on after closing: from the start of the piece before)
+    else if (closed || !out.length) return [segs];
+    out[out.length - 1].push(s);
+    closed = s.k === 'Z';
+  }
+  const drawn = out.filter((p) => p.length > 1);
+  if (!filled || drawn.length < 2) return drawn;
+  if (drawn.length > 2000) return [segs];
+  const boxes = drawn.map((p) => {
+    const b = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
+    for (const s of p) if (s.k !== 'Z') { b.x1 = Math.min(b.x1, s.x); b.x2 = Math.max(b.x2, s.x); b.y1 = Math.min(b.y1, s.y); b.y2 = Math.max(b.y2, s.y); }
+    return b;
+  });
+  return boxes.some((b, i) => boxes.some((c, j) => i !== j && b.x1 >= c.x1 && b.x2 <= c.x2 && b.y1 >= c.y1 && b.y2 <= c.y2)) ? [segs] : drawn;
+}
+
 /** An SVG file showing the items, one point to one SVG unit, sized in points. */
-export function itemsToSvg(items: Item[], box: EmfBox): string {
+export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts). */ markInk = false): string {
   const W = box.x2 - box.x1, H = box.y2 - box.y1;
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}pt" height="${n(H)}pt" viewBox="${n(box.x1)} ${n(box.y1)} ${n(W)} ${n(H)}">`];
   // an item cut off by a rectangle (a table row of exact height) goes in a group cut to it, one clipPath for each rectangle
@@ -141,11 +171,13 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
   for (const it of items) {
     const at = out.length;
     if (it.kind === 'path') {
+      const ink = markInk && it.ink ? ' data-ink="1"' : '';
       if (!it.segs.some((s) => s.k !== 'M')) continue;
-      if (it.fill) out.push(`<path d="${pathData(it.segs)}" ${paint('fill', it.fill)}/>`);
+      const pieces = ink ? inkPieces(it.segs, it.fill ?? it.stroke?.color ?? '', !!it.fill) : [it.segs];
+      if (it.fill) for (const d of pieces) out.push(`<path d="${pathData(d)}" ${paint('fill', it.fill)}${ink}/>`);
       else if (it.stroke) {
         const st = it.stroke;
-        out.push(`<path d="${pathData(it.segs)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"/>`);
+        for (const d of pieces) out.push(`<path d="${pathData(d)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"${ink}/>`);
       }
     } else if (it.kind === 'image') {
       // turned about its middle, and flipped about it (Arrange ▸ Flip) before turning, as the PDF has it
