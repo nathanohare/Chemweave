@@ -342,28 +342,40 @@ describe('a catalytic cycle laid out round a species box larger than the loop', 
 });
 
 describe('Insert Catalytic Cycle with selected structures', () => {
-  it('warns before inserting a preset too small for the selection', () => {
+  it('says how many selected structures a ready-made cycle has no place for, and leaves them where they are', () => {
     const doc = new Doc();
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     const editor = new Editor(doc, new Renderer(document.createElement('canvas'), document.createElement('canvas')), document.createElement('div'));
     context.mockRestore();
-    const ids = doc.edit('Draw', () => Array.from({ length: 4 }, (_, i) => doc.addAtom(100 * i, 0).id));
+    const ids = doc.edit('Draw', () => Array.from({ length: 5 }, (_, i) => doc.addAtom(100 * i, 0).id));
     const m = plainMeasure(doc);
     Object.assign(editor, { measure: () => m, fullMeasure: () => m, requestScene: () => {}, requestOverlay: () => {} });
     editor.sel.atoms = new Set(ids);
     const notice = vi.fn();
     editor.onNotice = notice;
     editor.insertCycle(blankCycle(3), { names: 'none', reagentArrows: false }, { x: 400, y: 400 });
-    expect(notice).toHaveBeenCalled();
-    const message = 'The first loop has room for 3 selected structures. Select fewer structures or use the Catalytic Cycle layout.';
-    expect(notice).toHaveBeenCalledWith(message);
+    expect(doc.arrows.size).toBe(3);
+    expect(notice).toHaveBeenCalledWith('This cycle has places for 3 structures, so 2 of the 5 selected were left out. The Catalytic Cycle layout makes a place for each.');
+    // (the last two, in reading order, are not part of the cycle)
+    expect(ids.slice(3).map((id) => [doc.atoms.get(id)!.x, doc.atoms.get(id)!.y])).toEqual([[300, 0], [400, 0]]);
+    const refs = [...doc.arrows.values()].flatMap((r) => [...r.step!.reactants, ...r.step!.products]);
+    expect(refs.some((r) => ids.slice(3).some((id) => r === `a${id}`))).toBe(false);
+    doc.undo();
+    expect([doc.arrows.size, doc.atoms.size]).toEqual([0, 5]);
+    // as many as there are places: nothing to say
     notice.mockClear();
-    const pair = CYCLE_PRESETS.find((p) => p.id === 'ch-two')!.spec;
-    editor.insertCycle(pair, { names: 'none', reagentArrows: false }, { x: 400, y: 400 });
-    expect(notice).toHaveBeenCalledWith(message);
-    expect(doc.arrows.size).toBe(0);
-    expect(doc.atoms.size).toBe(4);
-    expect(editor.sel.atoms).toEqual(new Set(ids));
+    editor.sel.atoms = new Set(ids.slice(0, 3));
+    editor.insertCycle(blankCycle(3), { names: 'none', reagentArrows: false }, { x: 400, y: 400 });
+    expect(notice).not.toHaveBeenCalled();
+  });
+
+  it('puts all thirteen selected structures round the loop', () => {
+    const doc = new Doc();
+    const ids = doc.edit('Draw', () => Array.from({ length: 13 }, (_, i) => doc.addAtom(100 * i, 0).id));
+    const made = buildCycle(doc, plainMeasure(doc), blankCycle(13), { names: 'none', reagentArrows: false }, { x: 600, y: 600 }, ids.map((id) => ({ atoms: [id] })));
+    expect(made.arrows).toHaveLength(13);
+    const refs = new Set(made.arrows.flatMap((id) => doc.arrows.get(id)!.step!.reactants));
+    expect(refs).toEqual(new Set(ids.map((id) => `a${id}`)));
   });
 
   it('takes each structure\'s compound number with it', () => {

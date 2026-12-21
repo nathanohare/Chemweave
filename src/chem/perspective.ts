@@ -89,9 +89,16 @@ export function fitTurn(P: V3[], Q: V3[]): { R: M3; pc: V3; qc: V3; rms: number 
   return { R, pc: f.pc, qc: f.qc, rms: Math.sqrt(e / (P.length || 1)) };
 }
 
-/** Which face of a sheet is showing. Use the same tie-break when turning and reading an edge-on sheet. */
+/** A sheet seen this near edge-on (the depth part of its unit normal) shows no face by itself: more than a saved file's rounding. */
+const EDGE_ON = 2e-3;
+
+/**
+ * Which face of a sheet with this normal is the one its wedges are drawn for: the one toward the
+ * reader, and exactly edge-on (where rounding would say either) the one to the right, or down the page. A turn
+ * draws the wedges by it and the drawing is read by it, so the two always agree.
+ */
 export function sheetSide([x, y, z]: V3): number {
-  const tol = 1e-9 * Math.hypot(x, y, z);
+  const tol = EDGE_ON * Math.hypot(x, y, z);
   return (Math.abs(z) > tol ? z : Math.abs(x) > tol ? x : y) < 0 ? -1 : 1;
 }
 

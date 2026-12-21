@@ -54,7 +54,7 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * a tetrahedral atom (four single bonds, or three and one hydrogen; not a nitrogen, which inverts)
  * whose groups all differ, or whose two ring branches are alike (C1 and C4 of a
  * 1,4-disubstituted cyclohexane, a decalin's ring fusion) when another such atom shares its ring
- * system, so the two make cis and trans (IUPAC 2013 recommendations, P-93.5.1). Groups are told
+ * or rings fused to it (not across a spiro atom), so the two make cis and trans (IUPAC 2013 recommendations, P-93.5.1). Groups are told
  * apart by refining each atom's element, label, charge, isotope, bonds and hydrogens by its
  * neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107), so a methyl, the two branches of an
  * adamantane bridgehead or quinuclidine's three arms count as alike. An atom labelled as one atom

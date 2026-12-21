@@ -354,7 +354,14 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
         // face, as on the flat ring (toward the reader is the face the ring is seen from), not the
         // place the chair happened to put it in
         const sense = b.order === 1 && nextToDouble(doc, x.first) ? wedgeFrom(doc, b, vr.ring[i]) : 0;
-        if (sense) out.set(x.first, (sense * pageFace) as Face);
+        if (!sense) continue;
+        // (a ring turned in 3-D is not seen from one of its faces: the wedge is read against the
+        // atom's bonds as they lie on the page, and turns the group over only where it says the
+        // other hand than the depths do, as a wedge the turn itself drew never does)
+        if (fit.toShape) {
+          const drawnAs = drawnHand(doc, vr.ring[i], b.id, sense > 0), deep = depthHand(doc, vr.ring[i]);
+          if (drawnAs && deep && drawnAs !== deep) for (const y of here) out.set(y.first, -(out.get(y.first) ?? 0) as Face);
+        } else out.set(x.first, (sense * pageFace) as Face);
       }
     }
     return out;
@@ -876,7 +883,7 @@ export function sheetView(doc: Doc, ids: number[], xy?: Vec[]): Vec[] | null {
     ps.push([p.x, p.y, a.depth]);
   }
   const n = facingNormal(ps);
-  if (!n || Math.abs(n[2]) >= 0.35 || offPlane(ps, n) > 1e-5 * doc.style.bondLength) return null;
+  if (!n || Math.abs(n[2]) >= 0.35 || offPlane(ps, n) > 1.5e-3 * doc.style.bondLength) return null;
   const c = centroid(ps), r = Math.hypot(n[0], n[1]);
   const u: V3 = [n[1] / r, -n[0] / r, 0];
   const v = cross(n, u);
@@ -1158,6 +1165,16 @@ export function drawnHand(doc: Doc, c: number, bid: number, up: boolean): number
   const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
   const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
   const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
+  return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
+}
+
+/** The handedness an atom's own depth and its neighbours' give it, by the same measure as `drawnHand`; 0 when they can't say. */
+function depthHand(doc: Doc, c: number): number {
+  const here = doc.atoms.get(c);
+  const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x)).map((x) => doc.atoms.get(x.a1 === c ? x.a2 : x.a1)!).sort((u, w) => u.id - w.id);
+  if (here?.depth === undefined || nbrs.length < 3 || nbrs.length > 4 || nbrs.some((q) => q.depth === undefined)) return 0;
+  const v = nbrs.map((q): V3 => { const d = sub3([q.x, q.y, q.depth!], [here.x, here.y, here.depth!]), l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, d[2] / l]; });
+  const d = v.length === 3 ? det3(v[0], v[1], v[2]) : det3(sub3(v[1], v[0]), sub3(v[2], v[0]), sub3(v[3], v[0]));
   return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
 }
 

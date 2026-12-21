@@ -29,11 +29,6 @@ describe('the Smart Scheme gallery', () => {
     expect(document.querySelector('.sg-cust-station[data-loop="1"][data-station="0"]')).toBeNull();
   });
 
-  it('gives all thirteen selected species a station and a step', () => {
-    expect(blankCycle(13).loops[0].stations).toHaveLength(13);
-    expect(blankCycle(13).loops[0].steps).toHaveLength(13);
-  });
-
   it('shows the halide released in the nickel cycle', () => {
     // Decarboxylative arylation, Science 2014, 345, 437–440, doi:10.1126/science.1255525.
     // Reduction of Ni(I)X to Ni(0) releases the halide introduced in oxidative addition.

@@ -145,6 +145,28 @@ describe('Stereo through shallow and edge-on views (#1376)', () => {
     }
   });
 
+  it('keeps a propenyl group\'s ring centre on a chair turned in 3-D, whose wedge the turn drew', () => {
+    // OpenSMILES 3.8 and 3.9 specify the centres' hands and the double bond's sides.
+    const smi = 'C/C=C/[C@H]1CCCC[C@@H]1C';
+    for (const shape of ['chair', 'chair-flip'] as RingStep[]) for (const t of [[165, 300, 120], [41, 344, 47], [90, 0, 76]] as const) {
+      const doc = drawn(smi);
+      shaped(doc, shape);
+      if (!turned(doc, ...t)) continue;
+      expect(smilesOf(doc), `${shape} ${t}`).toBe(canonical(smi));
+    }
+  });
+
+  it('keeps an edge-on drawing\'s centres and double bonds in a saved and reopened file', () => {
+    // (the file's coordinates are rounded to a hundredth of a point: OpenSMILES 3.8 and 3.9 as above)
+    for (const smi of ['F[C@H](Cl)/C=C/[C@H](Br)I', 'C1CCCC/C=C/CCC1', 'C[C@@H](O)[C@H](N)C(=O)O']) {
+      for (const [x, y, z] of [[90, 0, 0], [270, 0, 90], [89.2, 1.5, 33], [91, 0.4, 148]] as const) {
+        const doc = drawn(smi);
+        turned(doc, x, y, z);
+        expect(smilesOf(readCdxml(writeCdxml(doc)).doc), `${smi} ${x},${y},${z}`).toBe(canonical(smi));
+      }
+    }
+  });
+
   it('reads a tilted sheet without a double bond', () => {
     // OpenSMILES 3.8 and IUPAC 2013 recommendations P-93 specify the centre's hand.
     const smi = 'CC[C@H](F)O';

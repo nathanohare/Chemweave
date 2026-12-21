@@ -153,7 +153,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     }
     const e = esMarks[i];
     if (e) { x1 = Math.min(x1, x + e.cx - e.w / 2); x2 = Math.max(x2, x + e.cx + e.w / 2); y1 = Math.min(y1, y + e.cy - ES_SIZE / 2); y2 = Math.max(y2, y + e.cy + ES_SIZE / 2); }
-    if (!marks || stub.has(i) || (ringOnly && nbrs[i].length < 2)) return;
+    if (!marks || unmarked(i)) return;
     const a = marks.atoms.get(ids[i])!;
     const charge = a.charge && a.z === 6 && !layouts[i] ? carbonCharge(marks, a) : null;
     if (charge) signs.push({ x: charge.at.x / L, y: charge.at.y / L, size: charge.size / L, text: charge.text });
