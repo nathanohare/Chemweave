@@ -1173,12 +1173,6 @@ export class SheetMode {
   }
 
   /**
-   * One undoable change to a given sheet, for work that awaited (names read, look-ups): the sheet
-   * may no longer be the one showing, and is then changed where it is. False when its workbook
-   * was closed or the sheet deleted meanwhile. Typing in a cell goes on (keepTyping) for results
-   * that arrive by themselves.
-   */
-  /**
    * Put in what is being typed in the sheet, before a command reads the cells and then waits (a window, the
    * chemistry): false when the typing stays, its cell's rule having refused it until its alert is answered.
    */
@@ -1187,6 +1181,12 @@ export class SheetMode {
     return !this.view.editing;
   }
 
+  /**
+   * One undoable change to a given sheet, for work that awaited (names read, look-ups): the sheet
+   * may no longer be the one showing, and is then changed where it is. False when its workbook
+   * was closed or the sheet deleted meanwhile. Typing in a cell goes on (keepTyping) for results
+   * that arrive by themselves.
+   */
   private editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range, keepTyping = false, after?: () => Range): boolean {
     const wb = s.wb;
     if (!this.host.isOpen(wb) || !wb.sheets.includes(s)) return false;
@@ -1696,7 +1696,8 @@ export class SheetMode {
   /** Apply a condition once its answers are in (properties and substructure matches come from the engine). */
   private async setCondition(col: number, cond: Condition | null): Promise<void> {
     const s = this.view.sheet!;
-    if (!s.filter) return;
+    // (a value still being typed is filtered as it will be: the rows are read after it goes in)
+    if (!s.filter || !this.finishTyping()) return;
     if (cond) {
       this.book!.recalc();
       const rows = s.filterRows()!;
@@ -2058,8 +2059,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet;
     const wb = this.book;
-    if (!s || !wb) return;
-    v.commitEdit();
+    if (!s || !wb || !this.finishTyping()) return;
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
@@ -2401,8 +2401,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet;
     const wb = this.book;
-    if (!s || !wb) return;
-    v.commitEdit();
+    if (!s || !wb || !this.finishTyping()) return;
     // every block selected: they copy together when they share their rows (side by side) or their columns (one above the other), as in Excel
     const areas = v.areas().map((a) => growToMerges(s, a));
     const side = areas.every((a) => a.r1 === areas[0].r1 && a.r2 === areas[0].r2);
@@ -2682,8 +2681,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet;
     const wb = this.book;
-    if (!s || !wb) return;
-    v.commitEdit();
+    if (!s || !wb || !this.finishTyping()) return;
     const R = { ...v.sel.range };
     const read = await this.readBlock(null, wb);
     if (!read) return;
@@ -2709,8 +2707,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet;
     const wb = this.book;
-    if (!s || !wb) return;
-    v.commitEdit();
+    if (!s || !wb || !this.finishTyping()) return;
     // (the cell and range asked for: reading the clipboard can take a while, and another sheet be showing by then)
     const at = { ...v.sel.active };
     const R = { ...v.sel.range };
@@ -2776,12 +2773,13 @@ export class SheetMode {
   /**
    * Copy as SMILES: the structures in the selection, one per line. `leftOut` is told, when some were
    * copied and others refused (an atom with too many bonds), how many were left out and why, for the
-   * message saying what was copied.
+   * message saying what was copied. (`waited`: asked again after the chemistry's answers came, when
+   * typing begun meanwhile goes on.)
    */
-  async copySmiles(leftOut?: (note: string) => void): Promise<string | null> {
+  async copySmiles(leftOut?: (note: string) => void, waited = false): Promise<string | null> {
     const v = this.view;
     const s = v.sheet;
-    if (!s) return null;
+    if (!s || (!waited && !this.finishTyping())) return null;
     const R = s.clip(v.sel.range);
     if (!R) return null;
     const out: string[] = [];
@@ -2812,7 +2810,7 @@ export class SheetMode {
     }
     if (busy) {
       await this.chem.settled();
-      return this.copySmiles(leftOut);
+      return this.copySmiles(leftOut, true);
     }
     // (a failed engine could not read the structures: say so, rather than copy some of them)
     if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }

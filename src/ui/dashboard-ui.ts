@@ -12,7 +12,7 @@ import { qualifyRefs } from '../sheet/formula';
 import {
   Dashboard, Tile, TileKind, Source, Aggregate, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
   AGGREGATE_NAMES, TILE_NAMES, resolveSource, sourceKey, sourceName, columnOf, newTileId, freeSpot, chartOfColumns,
-  levelChartOfSource, GALLERY_CARDS, TABLE_ROWS, hasFilters, withoutFilters, describePick, labelsName, tileChartData, tileMask, type Resolved,
+  levelChartOfSource, GALLERY_CARDS, TABLE_ROWS, tableRowLimit, hasFilters, withoutFilters, describePick, labelsName, tileChartData, tileMask, type Resolved,
 } from '../sheet/dashboard';
 
 export interface DashUiHost {
@@ -412,8 +412,9 @@ export class DashboardUi {
         } else if (t.group && isXY(t.chart.kind)) {
           // a scatter chart tile saved by an earlier version can still hold the rows' combining, and the axis title it
           // gave ("Average Yield"): a scatter chart shows every row, so this row only clears them (one typed by hand stays)
+          // (a file can name a combining this version doesn't know, which can be cleared too)
           const was = t.group;
-          const same = row('Same labels', select([['', 'One point per row'], [was, `${AGGREGATE_NAMES[was]} of each (earlier version)`]], was, (v) => {
+          const same = row('Same labels', select([['', 'One point per row'], [was, `${Object.hasOwn(AGGREGATE_NAMES, was) ? `${AGGREGATE_NAMES[was]} of each` : 'Rows combined'} (earlier version)`]], was, (v) => {
             if (v) return;
             const a = valueAxis(t.chart.kind);
             const auto = t.chart[a].title === groupTitle(was, seriesNames(this.wb, t.chart));
@@ -452,7 +453,7 @@ export class DashboardUi {
           out.push(row('', box));
         }
         out.push(row('Sort by', select([['', '(sheet order)'], ...names], t.sortBy ?? '', (v) => this.update(t.id, { sortBy: v || undefined } as Partial<TableTile>)), check(!!t.descending, (v) => this.update(t.id, { descending: v || undefined } as Partial<TableTile>), 'Largest first')));
-        out.push(row('Most rows', numberBox(t.maxRows, (v) => this.update(t.id, { maxRows: v === undefined ? undefined : Math.max(1, Math.round(v)) } as Partial<TableTile>), String(TABLE_ROWS))));
+        out.push(row('Most rows', numberBox(tableRowLimit(t), (v) => this.update(t.id, { maxRows: v === undefined ? undefined : Math.max(1, Math.round(v)) } as Partial<TableTile>), String(TABLE_ROWS))));
         break;
       }
       case 'slicer': {
