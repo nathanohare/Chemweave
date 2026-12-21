@@ -4,6 +4,7 @@
 // setRangeText…). The browser edits the text; the looks follow by comparing the text before and
 // after, so typed characters take the look of the one before them.
 
+import { nativeText, pasteLacksText } from '../io/clipboard';
 import { type RunLook, type TextRun, type ToggleLook, cleanLook, runsFrom, spliceLooks, toggleLooks, toggledLook } from '../sheet/rich-text';
 
 /** What a box held, for its own Undo. */
@@ -56,6 +57,8 @@ export class RichInput {
       const t = e.clipboardData?.getData('text/plain');
       e.preventDefault();
       if (t) this.insert(t.replace(/\r\n?/g, '\n'));
+      // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, while the box still has the focus)
+      else if (pasteLacksText(e.clipboardData)) void nativeText().catch(() => '').then((s) => { if (s && document.activeElement === el) this.insert(s.replace(/\r\n?/g, '\n')); });
     });
     el.addEventListener('drop', (e) => {
       e.preventDefault();

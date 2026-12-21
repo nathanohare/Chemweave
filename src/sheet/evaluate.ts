@@ -52,6 +52,8 @@ export interface EvalHost {
   home?: { row: number; col: number };
   /** Names given by LET, and a LAMBDA's parameters, upper case. */
   vars?: Map<string, Arg>;
+  /** The cell a LET name was given as a reference to (LET(amt, B1, …)), by name; undefined for one given anything else. */
+  varRefs?: Map<string, RefToken | undefined>;
   /**
    * Is a cell left out of SUBTOTAL: one holding SUBTOTAL or AGGREGATE itself (so subtotals
    * aren't counted twice), a row a filter hides, or with `hidden` any hidden row (109 and so on)?
@@ -167,9 +169,11 @@ function nameValue(name: string, host: EvalHost): Arg {
 }
 
 /** A host that also knows some names (LET's, or a LAMBDA's parameters). */
-function withVars(host: EvalHost, add: Map<string, Arg>): EvalHost {
+function withVars(host: EvalHost, add: Map<string, Arg>, ref?: RefToken): EvalHost {
   const child = Object.create(host) as EvalHost;
   child.vars = new Map([...(host.vars ?? []), ...add]);
+  // (a name given again hides the cell an outer one stood for)
+  child.varRefs = new Map([...(host.varRefs ?? []), ...[...add.keys()].map((k) => [k, ref] as const)]);
   return child;
 }
 
@@ -679,7 +683,10 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     for (let i = 0; i + 1 < argNodes.length; i += 2) {
       const nm = argNodes[i];
       if (nm.t !== 'name') return ERR.value('LET\'s names are plain names such as x or total (not cell addresses or numbers)');
-      h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(argNodes[i + 1], h)]]));
+      const value = argNodes[i + 1];
+      // (a name for one cell remembers which, so SUMIF(A1:A3,1,amt) sizes its sum range from it as from B1)
+      const cell = value.t === 'ref' && value.v.kind === 'cell' && !value.v.broken && !value.v.spill ? value.v : undefined;
+      h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(value, h)]]), cell);
     }
     return evalNode(argNodes[argNodes.length - 1], h);
   },
@@ -928,8 +935,9 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && a.t === 'ref' && a.v.kind === 'cell' && !a.v.broken && (a.v.sheet === undefined || host.hasSheet(a.v.sheet)) && !isBlock(v)) {
-      return { block: [[v]], h: 1, w: 1, at: { r: a.v.a.row, c: a.v.a.col }, ...(a.v.sheet !== undefined ? { sheet: a.v.sheet } : {}) } as Block;
+    const ref = a.t === 'ref' ? a.v : a.t === 'name' && RANGE_FIRST.has(name) ? (host.vars?.has(a.v.toUpperCase()) ? host.varRefs?.get(a.v.toUpperCase()) : host.nameRef?.(a.v)) : undefined;
+    if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
+      return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }
     return v;
   });
@@ -964,7 +972,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
     const v = scalar(evalNode(first, host));
     if (isError(v)) return v;
     if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not a number`);
+    if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     mol = host.molecule({ smiles: v });
   }
   if (mol === null) return '';
@@ -979,7 +987,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
  * benzene ring, counted from its reference position (see src/sheet/hammett-fn.ts).
  */
 function hammett(argNodes: Node[], host: EvalHost): Value {
-  const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
+  const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
   if (argNodes.length < 3 || argNodes.length > 4) return ERR.value(usage);
   const first = argNodes[0];
   let src: { sheet: string | undefined; row: number; col: number } | { smiles: string };
@@ -990,13 +998,13 @@ function hammett(argNodes: Node[], host: EvalHost): Value {
     const v = scalar(evalNode(first, host));
     if (isError(v)) return v;
     if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value('HAMMETT needs a structure or SMILES, not a number');
+    if (typeof v !== 'string') return ERR.value(`HAMMETT needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     src = { smiles: v };
   }
   const [w, r, o] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));
   for (const x of [w, r, o]) if (isError(x)) return x;
   const what = hammettWhat(String(w ?? ''));
-  if (!what) return ERR.value(`HAMMETT gives "sigma", "sm", "sp", "F", "R" or "group", not "${String(w ?? '')}"`);
+  if (!what) return ERR.value(`HAMMETT gives "sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group", not "${String(w ?? '')}"`);
   const ref = String(r ?? '').trim();
   if (!ref) return ERR.value(usage);
   // an empty cell gives nothing, and one that isn't a structure says why (as MW does)
@@ -1027,7 +1035,7 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
     let mol: MolProps | CellError | null;
     if (cellRef) mol = host.molecule({ sheet: cellRef.sheet, row: cellRef.a.row, col: cellRef.a.col });
     else if (typeof v === 'string') mol = host.molecule({ smiles: v });
-    else return ERR.value(`${name} needs a structure, SMILES or formula, not a number`);
+    else return ERR.value(`${name} needs a structure, SMILES or formula, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     if (mol === null) return '';
     if (isError(mol)) return mol;
     src = { mol };

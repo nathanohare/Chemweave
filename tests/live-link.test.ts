@@ -312,7 +312,7 @@ describe('live link: the MCP server side', () => {
     writeFileSync(app.file, JSON.stringify({ port: app.port, key: 'k'.repeat(64), pid: 2 ** 22 + 12345 }));
     await expect(callApp({ op: 'tabs' }, app.file)).rejects.toThrow(NOT_ON);
     expect(app.seen).toEqual([]);
-  });
+  }, 30_000); // (up to 3.5 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('says how to turn the link on when the app isn\'t listening', async () => {
     await expect(callApp({ op: 'tabs' }, join(tmpdir(), 'no-such-dir-cw', 'live-link.json'))).rejects.toThrow(NOT_ON);

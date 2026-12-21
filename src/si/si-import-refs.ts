@@ -13,6 +13,7 @@
 import { blankRef, cleanRef, type Reference } from '../document/references';
 import { elementNumber } from '../chem/elements';
 import { finditer, fullmatch, isDigit, isUpper, isSpace, match, rx, search, split, strip, rstrip, sub } from './py';
+import { oneSpace } from '../text/space-runs';
 
 export interface ImportedReference {
   /** "1", "3a" (as numbered in the SI; "" = none). */
@@ -297,7 +298,8 @@ export function citationMap(found: ImportedReference[], ids: Map<number, string>
 /** "3,4" → ["3", "4"]; "3–5" → 3, 4, 5; "3a" → ["3a"]; null if it is not that. */
 export function numbersOf(spec: string): string[] | null {
   const out: string[] = [];
-  for (const part of split(rx('\\s*,\\s*'), strip(spec))) {
+  // (runs of spaces read as one: the split would retry from each space of a long run)
+  for (const part of split(rx('\\s*,\\s*'), strip(oneSpace(spec)))) {
     const r = fullmatch(rx('(\\d+)\\s*[-–—]\\s*(\\d+)'), part);
     if (r) {
       const a = Number(r.group(1)), b = Number(r.group(2));

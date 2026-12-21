@@ -411,6 +411,20 @@ interface LegendItem { name: string; color: string; kind: 'line' | 'box' | 'fit'
 /** Is the chart 100% stacked (columns, bars or areas, each category's stack as shares of its whole)? */
 export const percentStacked = (chart: Chart): boolean => !!chart.stacked && !!chart.percent && (chart.kind === 'column' || chart.kind === 'bar' || chart.kind === 'area' || chart.kind === 'line');
 
+/**
+ * Where each point of a stacked column, bar or area chart ends on the value axis: the top of its piece of the
+ * stack (on columns and bars positive and negative values stack apart, as the bars are drawn; an area's run on).
+ */
+function stackEnds(data: SeriesData[], ncat: number, kind: Chart['kind']): number[][] {
+  const pos = new Array<number>(ncat).fill(0), neg = new Array<number>(ncat).fill(0);
+  return data.map((d) => d.ys.map((v, j) => {
+    if (kind === 'area') { pos[j] += Number.isFinite(v) ? v : 0; return pos[j]; }
+    if (!Number.isFinite(v)) return v;
+    if (v >= 0) { pos[j] += v; return pos[j]; }
+    neg[j] += v; return neg[j];
+  }));
+}
+
 /** Is the chart a stacked line chart (Excel's stacked and 100% stacked lines, each line over the ones before it)? */
 export const stackedLines = (chart: Chart): boolean => !!chart.stacked && chart.kind === 'line';
 
@@ -599,6 +613,16 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
     }
+    // (an error bar stands on the end of its piece of the stack, as it is drawn (endOf): the axis reaches its ends too)
+    const tops = stackEnds(data, ncat, kind);
+    data.forEach((d, i) => d.ys.forEach((v, j) => {
+      if (!Number.isFinite(v)) return;
+      const e = tops[i][j];
+      // (on a log axis a piece whose end is zero or less has no error bar drawn: its ends don't stretch the axis)
+      if (logSide.l && !(e > 0)) return;
+      if (d.plus) growY(e + (d.plus[j] || 0));
+      if (d.minus) growY(e - (d.minus[j] || 0));
+    }));
     // (a first piece that is an exact power of ten would sit on the axis's lowest tick and have no height: the axis
     // starts a power of ten lower, as Excel's does for a bar that starts at the minimum, so the piece shows)
     startBelowPower();
@@ -710,15 +734,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
    * (positive and negative values stack apart on columns and bars, as the bars are drawn), so data
    * labels and error bars sit on the end of each piece, as in Excel.
    */
-  const ends: number[][] | null = stackable ? (() => {
-    const pos = new Array<number>(ncat).fill(0), neg = new Array<number>(ncat).fill(0);
-    return data.map((d) => d.ys.map((v, j) => {
-      if (kind === 'area') { pos[j] += Number.isFinite(v) ? v : 0; return pos[j]; }
-      if (!Number.isFinite(v)) return v;
-      if (v >= 0) { pos[j] += v; return pos[j]; }
-      neg[j] += v; return neg[j];
-    }));
-  })() : null;
+  const ends: number[][] | null = stackable ? stackEnds(data, ncat, kind) : null;
   const endOf = (i: number, j: number, v: number) => (ends ? ends[i][j] : v);
   /** Where an error bar's end falls: on a log axis an end at or below zero runs off the axis' lower edge (not to NaN, which drops the bar). */
   const errAt = (v: number, i = -1) => {
@@ -794,7 +810,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     for (const f of fills) {
       ctx.beginPath();
       f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), clampY(valAt(v), plot)) : ctx.moveTo(catAt(j), clampY(valAt(v), plot))));
-      for (let j = f.low.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
+      // (back along the bottom from the series' own last category: a shorter series ends where its values do)
+      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
       ctx.closePath();
       ctx.fillStyle = stackable ? f.d.color : withAlpha(f.d.color, 0.75);
       (ctx as CanvasRenderingContext2D).fill();
@@ -1200,7 +1217,8 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   }
   ctx.strokeStyle = AXIS;
   ctx.beginPath();
-  for (let j = 0; j < n; j++) { ctx.moveTo(cx, cy); const [x, y] = at(j, a.max); ctx.lineTo(x, y); }
+  // (to the outer ring whichever way the axis runs: with its order reversed, the maximum is at the middle)
+  for (let j = 0; j < n; j++) { ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
   ctx.stroke();
   // the series
   data.forEach((d, i) => {

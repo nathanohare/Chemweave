@@ -15,5 +15,5 @@ describe('Document mode and the shared Font group', () => {
     installFontGroups();
     expect(document.querySelectorAll('[data-font-mode="document"]')).toHaveLength(1);
     expect(document.querySelectorAll('#doc-font, #doc-size, #doc-colour')).toHaveLength(3);
-  });
+  }, 30_000); // (up to 3.4 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 });

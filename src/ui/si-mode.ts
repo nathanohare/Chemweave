@@ -91,7 +91,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable } from '../si/tables';
-import { pastedElementLists, type Pasted } from '../io/clipboard';
+import { nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
@@ -3429,16 +3429,17 @@ export class SiMode {
       const seen = new Set<string>();
       const editors = parseMarkup(text).flatMap((x): (SiTableEditor | SiFigureEditor)[] => {
         const id = x.table ?? x.figure;
-        if (!id || seen.has(id)) return [];
-        seen.add(id);
+        const kind = x.table ? 'table' : 'figure';
+        // (by kind and id: a figure and a table of an older project can share an id, and each has its editor)
+        if (!id || seen.has(key(kind, id))) return [];
+        seen.add(key(kind, id));
         // (its caption typed: kept by the figure or table, and its tag in the text says it; one
         // placed twice with different captions on its lines keeps them there, typed in the text)
-        const kind = x.table ? 'table' : 'figure';
         const captioned = old.inline.has(key(kind, id)) ? {} : {
           caption: (cid: string) => caps.get(key(kind, cid)) ?? '',
           captionChanged: (cid: string, v: string) => { caps.set(key(kind, cid), v); box.refreshObjects(); },
           captionStep,
-          goToText: (cid: string) => this.goToTag(box, cid),
+          goToText: (cid: string) => this.goToTag(box, kind, cid),
           captionSrc: (cid: string) => captionSrc(s.id, kind, cid),
         };
         if (x.table) return [new SiTableEditor({ ...this.tableHost(s), ...captioned }, x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
@@ -3465,7 +3466,7 @@ export class SiMode {
         if (!(e.ctrlKey || e.metaKey) && !(e.detail === 2 && (e.target as HTMLElement).closest('.si-object-tag'))) return;
         const id = (e.target as HTMLElement).closest<HTMLElement>('[data-table]')?.dataset.table;
         const fig = (e.target as HTMLElement).closest<HTMLElement>('[data-figure]')?.dataset.figure;
-        const to = editors.find((x) => x.id === (id ?? fig));
+        const to = editors.find((x) => (id !== undefined ? x instanceof SiTableEditor && x.id === id : x instanceof SiFigureEditor && x.id === fig));
         if (!to) return;
         e.preventDefault();
         to.focus();
@@ -3474,8 +3475,8 @@ export class SiMode {
   }
 
   /** A figure's or table's tag in a section's text brought into view and lit up for a moment (its editor's Go To Text). */
-  private goToTag(box: SiRichBox, id: string): void {
-    const line = [...box.el.querySelectorAll<HTMLElement>('.si-object-line')].find((l) => (l.dataset.table ?? l.dataset.figure) === id);
+  private goToTag(box: SiRichBox, kind: 'figure' | 'table', id: string): void {
+    const line = [...box.el.querySelectorAll<HTMLElement>('.si-object-line')].find((l) => (kind === 'table' ? l.dataset.table : l.dataset.figure) === id);
     if (!line) { this.host.flash('This is no longer in the text.'); return; }
     scrollToItem(line);
     line.classList.add('si-found');
@@ -3547,7 +3548,7 @@ export class SiMode {
     await this.act(async () => {
       const file = await pics.writePending();
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
-      const text = (await p.readSectionText(s)).replace(/\s+$/, '');
+      const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
     }, true, undefined, undefined, 'Insert Figure');
     this.focusTable = id;
@@ -3690,7 +3691,7 @@ export class SiMode {
     const id = newId('t');
     await this.act(async () => {
       await p.writeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' });
-      const text = (await p.readSectionText(s)).replace(/\s+$/, '');
+      const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}}`);
     });
     this.focusTable = id;
@@ -7586,6 +7587,8 @@ export class SiMode {
         if (!html && it.types.includes('text/html')) html = await (await it.getType('text/html')).text();
         if (!plain && it.types.includes('text/plain')) plain = await (await it.getType('text/plain')).text();
       }
+      // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES")
+      if (!plain && nativeClipboard) plain = await nativeText().catch(() => '');
       return { plain, html };
     } catch {
       const t = await this.clipboardText();
@@ -7597,7 +7600,8 @@ export class SiMode {
   private async clipboardText(): Promise<string | null> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return null; }
     try {
-      return await navigator.clipboard.readText();
+      // (the Windows app's clipboard read itself, with the "SMILES" of a drawing copied here as an object for Word)
+      return await readClipboardText();
     } catch {
       this.host.flash('Press Ctrl+V to paste: this window may not read the clipboard from a button.');
       return null;

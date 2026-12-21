@@ -148,7 +148,18 @@ export class SheetCharts {
     ]);
   }
 
+  /**
+   * Set by a holder that charts its own data (the Chart Pane): every change of type (the menu, the Type list) goes
+   * through it, so it can chart its block again as the new kind takes a table; `apply` makes the change itself.
+   */
+  kindHook: ((k: ChartKind, apply: () => void) => void) | null = null;
+
   setKind(k: ChartKind): void {
+    if (this.kindHook) { this.kindHook(k, () => this.applyKind(k)); return; }
+    this.applyKind(k);
+  }
+
+  private applyKind(k: ChartKind): void {
     this.patch((c) => {
       const out = withKind(c, k);
       if (k === 'pie' && c.legend === 'none') out.legend = 'right';

@@ -8,13 +8,13 @@ import { Doc, isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, r
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { laterJoinValence } from './later-joins';
-import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
+import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
 import { flatStandIn, puckeredSixRing } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { readSpecies } from './species';
-import { givenPairs } from './given-pairs';
+import { givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { expandNumbered, repeatGroups, type RepeatExpansion, type RepeatGroup } from './polymer';
 import { cleanUp } from './cleanup';
@@ -695,8 +695,17 @@ export function haptoJoins(doc: Doc, ex: Pick<MolExport, 'map'>): [number, numbe
 
 /** Group 13 elements (B, Al, Ga, In, Tl), which the chemistry engine gives no fourth bond as a dative one. */
 const ATE = new Set([5, 13, 31, 49, 81]);
-/** An atom's element, a labelled metal's (LnTi, Me2Al) by the metal its label starts with. */
-const metalZ = (a: { z: number; label?: string | null }): number => (a.label ? leadingMetal(a.label) ?? a.z : a.z);
+/**
+ * An atom's element, a labelled metal's by the metal its label starts with (LnTi, AlMe2) or, for a
+ * label written with the metal last (Me2Al), by the metal it is bonded by, as isMetalAtom reads it.
+ */
+const metalZ = (a: { z: number; label?: string | null }): number => {
+  if (!a.label) return a.z;
+  const lead = leadingMetal(a.label);
+  if (lead !== null) return lead;
+  const head = NICKNAMES[a.label] ? undefined : labelGraph(a.label, 1)?.atoms[0];
+  return head && !head.dummy && isMetal(head.z) ? head.z : a.z;
+};
 
 /**
  * Which double bonds of a label's or text box's atoms are written "cis or trans" (3): a chain
@@ -1109,20 +1118,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // reader gives PPh3's P or NH3's N one hydrogen more or less, and CO's carbon can't be read;
     // review of the #1300 fix. An unlabelled atom's bonds go to a file as drawn)
     if (a.label) {
-      // (a label with a + charge of its own, NH3 with a + on Al−: its pair already makes the bond, the
-      // charge-separated form of the adduct, an ordinary bond; outside review of PR #1232)
-      if (a.charge > 0) continue;
-      const others = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !mb.includes(b)).reduce((s, b) => s + b.order, 0);
-      // (a label whose first atom gives its lone pair, NH3 or PPh3 on a metal: the bonds that meet that atom)
-      // (in a file, a bond drawn with a wedge, hash or wavy line keeps it, written as drawn, as before:
-      // a coordination bond goes from its donor and has no stereo of its own; outside review of PR #1232.
-      // Not a CO's: M–C≡O as an ordinary bond is a file no reader takes)
-      if (labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined)) {
-        for (const b of mb) {
-          if (joinedLater.has(b.id) || (files && !isCarbonylLabel(a.label) && stereoSense({ ...b, ...stand?.bonds.get(b.id) }))) continue;
-          dative.add(b.id);
-          if (files) fileDonor.add(b.id);
-        }
+      // (a label whose first atom gives its lone pair, NH3 or PPh3 on a metal: the bonds that meet
+      // that atom, by the rule the CDXML writer, the tooltip and Contract share, labelGivesPair: not a
+      // label with a + charge of its own, nor in a file a wedged, hashed or wavy line; outside review of PR #1232)
+      for (const b of mb) {
+        if (joinedLater.has(b.id) || !labelGivesPair(doc, a, b, { files, look: { ...b, ...stand?.bonds.get(b.id) } })) continue;
+        dative.add(b.id);
+        if (files) fileDonor.add(b.id);
       }
       continue;
     }
@@ -1142,8 +1144,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const other = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
     // (a labelled acceptor that starts with its metal, AlMe2 or GaCl2, by that metal, whatever its
     // atom's own element (a label read from a file sits on a carbon): an ate complex the same as the
-    // metal drawn unlabelled; coordinators #1184, from #1173. A label with the metal last, Me2Al, is
-    // not read as a metal at all here (isMetalAtom), a separate follow-up)
+    // metal drawn unlabelled; coordinators #1184, from #1173; and one with the metal last, Me2Al, by
+    // the metal it is bonded by, coordinators #1289)
     const ate = (b: Bond) => ATE.has(metalZ(other(b)));
     const given = (b: Bond) => took.get(other(b).id) ?? 0;
     const order = [...mb].sort((x, y) => Number(ate(x)) - Number(ate(y)) || y.order - x.order || given(y) - given(x) || metalZ(other(x)) - metalZ(other(y)));
@@ -1239,6 +1241,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // with a bond to another atom too is an acyl, M–C(=O)–R, its metal bond an ordinary one
       // (labelDonates): read from its text, C=O, in a file and for the engine; outside review of PR #1232)
       g = carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own - later);
+      // (an N2 or O2 label given a charge, its own or an ate complex's, is the N–N or O–O chain the
+      // charge goes on, as before: N≡N or O=O with a charged atom has a valence no atom has)
+      if (g && !a.group && own - later === 0 && a.charge + (charged.get(id) ?? 0) !== 0 && diatomicOrder(a.label)) g = labelGraph(a.label, 1);
       // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
       // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
       // drawn one is, and the giving atom keeps its own hydrogens)
@@ -1584,8 +1589,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // structure's beside an Abs one. `drawing`: the whole drawing when `doc` is a copy of one
   // structure, so the groups drawn on other structures are counted; review of #1285)
   const drawing = opts.drawing ?? doc;
-  let acrossMemo: { rank: { and: Map<number, number>; or: Map<number, number> }; top: { and: number; or: number } } | undefined;
-  const across = (!files || opts.groupsAcross) && (files || opts.enhanced) ? () => (acrossMemo ??= (() => {
+  let acrossMemo: AcrossRanks | undefined;
+  // (kept for the drawing as it stands and the flag owners given, so a file of many species written
+  // one at a time, an SD or RXN file's, works them out once, not again for each species)
+  const across = (!files || opts.groupsAcross) && (files || opts.enhanced) ? () => (acrossMemo ??= acrossOf(drawing, opts.flagOwners) ?? keepAcross(drawing, opts.flagOwners, (() => {
     const owners = opts.flagOwners ?? flagOwners(drawing);
     const used = usedStereoGroups(drawing);
     // (no spread into Math.max: a drawing of very many groups would overflow the stack)
@@ -1599,7 +1606,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (type) rank[type].set(k, base[type] + rank[type].size + 1);
     }
     return { rank, top: { and: base.and + rank.and.size, or: base.or + rank.or.size } };
-  })()) : null;
+  })())) : null;
   const unflagged = (k: number) => map[k] >= 0 && !flagOf.has(map[k]) && !atoms[k].enh;
   const mixedAbs = files && hasAbs && bonds.some((b) => (b.stereo === 1 || b.stereo === 6) && unflagged(b.a)) ? 'structures with and without an Abs chiral flag' : null;
   // (and/or groups asked for the engine, for a SMILES that keeps them: V3000 collections)
@@ -1784,6 +1791,20 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
   const turn = Math.atan2(away.y, away.x) - Math.atan2(pos[0].y - pos[n].y, pos[0].x - pos[n].x);
   const c = Math.cos(turn), s = Math.sin(turn);
   return pos.slice(0, n).map((p) => { const dx = p.x - pos[0].x, dy = p.y - pos[0].y; return { x: x0 + dx * c - dy * s, y: y0 + dx * s + dy * c }; });
+}
+
+/** The and/or group numbers of a drawing's Rac and Rel flagged structures, numbered across it (toMolfile). */
+type AcrossRanks = { rank: { and: Map<number, number>; or: Map<number, number> }; top: { and: number; or: number } };
+// (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)
+const acrossKept = new WeakMap<Doc, { version: number; restores: number; owners: unknown; ranks: AcrossRanks }>();
+/** The ranks kept for this drawing, unchanged since, and these flag owners (the same object), if any. */
+function acrossOf(drawing: Doc, owners: unknown): AcrossRanks | undefined {
+  const k = acrossKept.get(drawing);
+  return k && owners !== undefined && k.version === drawing.version && k.restores === drawing.restores && k.owners === owners ? k.ranks : undefined;
+}
+function keepAcross(drawing: Doc, owners: unknown, ranks: AcrossRanks): AcrossRanks {
+  if (owners !== undefined) acrossKept.set(drawing, { version: drawing.version, restores: drawing.restores, owners, ranks });
+  return ranks;
 }
 
 /** A fiftieth of a bond: a stereocentre's bond shorter in the page, or its bonds nearer a line, can't be read at all. */

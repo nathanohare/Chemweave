@@ -36,6 +36,8 @@ export const LINT_TESTS = [
   'tests/css-order.test.ts',
   'tests/old-webkit.test.ts',
   'tests/io-min-max.test.ts',
+  'tests/io-push-spread-lint.test.ts',
+  'tests/end-trim-lint.test.ts',
   'tests/parity.test.ts',
   'tests/native-fixes-parity.test.ts',
   'tests/font-group-parity.test.ts',

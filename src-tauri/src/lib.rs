@@ -11,6 +11,7 @@ mod live;
 #[cfg(target_os = "macos")]
 mod mac_quit;
 mod ole;
+mod ole_pres;
 mod open_dialog;
 mod portable;
 mod print;

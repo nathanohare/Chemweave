@@ -138,8 +138,14 @@ export function resolveSource(wb: Workbook, src: Source | undefined): Resolved |
   return { sheet, range, names, rows, header: own ? null : range.r1, first };
 }
 
-export const sourceKey = (src: Source | undefined): string => (src?.table ? `t:${src.table.toLowerCase()}` : `r:${(src?.range ?? '').replace(/^=/, '').replace(/\$/g, '').toUpperCase()}`);
-export const sourceName = (src: Source | undefined): string => src?.table ?? (src?.range ?? '').replace(/^=/, '').replace(/\$/g, '');
+/** A range's text with no = and no $ in its cells (a sheet's name keeps its own $: 'Costs ($)'!A1:B2). */
+const plainRange = (range: string): string => {
+  const text = range.replace(/^=/, '');
+  const bang = text.lastIndexOf('!');
+  return text.slice(0, bang + 1) + text.slice(bang + 1).replace(/\$/g, '');
+};
+export const sourceKey = (src: Source | undefined): string => (src?.table ? `t:${src.table.toLowerCase()}` : `r:${plainRange(src?.range ?? '').toUpperCase()}`);
+export const sourceName = (src: Source | undefined): string => src?.table ?? plainRange(src?.range ?? '');
 
 /** A column of a source by name (any case), else by its letter position (1-based number). */
 export function columnOf(res: Resolved, name: string | undefined): number | null {

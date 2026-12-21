@@ -9,11 +9,11 @@
 import type { Doc, StepRoles } from '../model';
 import type { Selection } from '../editor/arrange';
 import type { Vec } from '../geom';
+import { ROLE_LISTS } from '../chem/gone-atoms';
 
 type At = [number, number];
 interface SavedStep { t: At; h: At; roles: Partial<Record<keyof StepRoles, unknown>> }
 
-const ROLE_LISTS = ['reactants', 'products', 'above', 'below', 'plusses', 'inside'] as const;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const at = (p: Vec): At => [r2(p.x), r2(p.y)];
 

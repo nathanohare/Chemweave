@@ -82,6 +82,37 @@ export interface FrameOptions {
 }
 
 const lerp = (a: number, b: number, t: number) => a * (1 - t) + b * t;
+
+/**
+ * Which of `b`'s radical dots each of `a`'s goes to: the pairing that moves them least (a radical
+ * has one, two or three dots, so every pairing is tried; past that, by their order).
+ */
+export function nearestDots(a: readonly { dx: number; dy: number }[], b: readonly { dx: number; dy: number }[]): number[] {
+  const n = Math.min(a.length, b.length);
+  const plain = a.map((_, i) => i);
+  if (a.length !== b.length || n > 4) return plain;
+  let best = plain, bestCost = Infinity;
+  const pick = (done: number[], left: number[]) => {
+    if (!left.length) {
+      const cost = done.reduce((c, j, i) => c + Math.hypot(a[i].dx - b[j].dx, a[i].dy - b[j].dy), 0);
+      if (cost < bestCost - 1e-9) { bestCost = cost; best = done; }
+      return;
+    }
+    for (const j of left) pick([...done, j], left.filter((x) => x !== j));
+  };
+  pick([], plain);
+  return best;
+}
+
+/**
+ * Whether two spots of a radical dot are on the same side of their atom (no more than a right
+ * angle apart, seen from the atom): from the atom to each dot's middle (`spot`) where it is kept,
+ * not to the glyph's own place, which is off it by half the dot's width and its baseline.
+ */
+export function sameSide(a: { dx: number; dy: number; spot?: { x: number; y: number } }, b: { dx: number; dy: number; spot?: { x: number; y: number } }): boolean {
+  const u = a.spot ?? { x: a.dx, y: a.dy }, v = b.spot ?? { x: b.dx, y: b.dy };
+  return u.x * v.x + u.y * v.y >= 0;
+}
 const lerpV = (a: Vec, b: Vec, t: number): Vec => ({ x: a.x * (1 - t) + b.x * t, y: a.y * (1 - t) + b.y * t });
 const lerpC = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
@@ -598,9 +629,20 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
   const pushDots = (n: MNode, P: Map<string, Vec>, alpha: number, other?: MNode) => {
     if (!n.dots || alpha <= 0.01) return;
     const at = P.get(n.key)!;
+    // (each dot goes to the nearest of the other's spots, not the one in the same place in the list; a
+    // dot whose spot is on another side of the atom fades out there and in at its new spot, rather than
+    // travelling straight across the atom and its label)
+    const pairs = other?.dots ? nearestDots(n.dots, other.dots) : null;
     n.dots.forEach((d, i) => {
-      const g = other?.dots?.[i];
-      texts.push({ text: d.text, x: at.x + (g ? lerp(d.dx, g.dx, t) : d.dx), y: at.y + (g ? lerp(d.dy, g.dy, t) : d.dy), size: d.size, color: other ? lerpC(n.color, other.color, t) : n.color, alpha });
+      const g = pairs && other?.dots ? other.dots[pairs[i]] : undefined;
+      if (g && sameSide(d, g)) {
+        texts.push({ text: d.text, x: at.x + lerp(d.dx, g.dx, t), y: at.y + lerp(d.dy, g.dy, t), size: d.size, color: lerpC(n.color, other!.color, t), alpha });
+        return;
+      }
+      if (!g) { texts.push({ text: d.text, x: at.x + d.dx, y: at.y + d.dy, size: d.size, color: n.color, alpha }); return; }
+      const atB = PB.get(other!.key) ?? at;
+      if (fadeOut > 0.01) texts.push({ text: d.text, x: at.x + d.dx, y: at.y + d.dy, size: d.size, color: n.color, alpha: alpha * fadeOut });
+      if (fadeIn > 0.01) texts.push({ text: g.text, x: atB.x + g.dx, y: atB.y + g.dy, size: g.size, color: other!.color, alpha: alpha * fadeIn });
     });
   };
   for (const [a, na] of A.nodes) {
@@ -634,4 +676,11 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
   }
 
   return { lines, texts, boxes, rings };
+}
+
+/** What Save PNG Frames says it saved: the frames it could make, and how many it could not. */
+export function framesSavedText(saved: number, total: number, file: string): string {
+  if (saved >= total) return `Saved ${total} frames in ${file}.`;
+  const missed = total - saved;
+  return `Saved ${saved} of ${total} frames in ${file}; ${missed} ${missed === 1 ? 'frame' : 'frames'} could not be made.`;
 }

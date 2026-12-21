@@ -49,7 +49,11 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
     const k = Math.min(n - 1, Math.max(0, Math.ceil((v - lo) / width - 1e-9) - 1));
     counts[k]++;
   }
-  const labels = counts.map((_, k) => `${k === 0 && under === undefined ? '[' : '('}${short(lo + k * width)}, ${short(lo + (k + 1) * width)}]`);
+  // (the last bin before an overflow bin ends at the overflow value: what is past it is in that bin)
+  const labels = counts.map((_, k) => {
+    const end = over !== undefined && k === n - 1 ? over : lo + (k + 1) * width;
+    return `${k === 0 && under === undefined ? '[' : '('}${short(lo + k * width)}, ${short(end)}]`;
+  });
   if (under !== undefined) { labels.unshift(`≤ ${short(under)}`); counts.unshift(below); }
   if (over !== undefined) { labels.push(`> ${short(over)}`); counts.push(above); }
   return { labels, counts, width, ...(widened ? { widened } : {}) };
