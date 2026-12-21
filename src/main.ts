@@ -1711,7 +1711,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
     const here = sameDrawing('The structure');
     // (an engine that stopped, or a structure too big for it, is said; the box is left as it was)
     let told = false;
-    const mb = chem.ready ? await molfileOrSmiles(got.text, (t) => chem.smilesToMol(t).catch((e: unknown) => {
+    let mb = chem.ready ? await molfileOrSmiles(got.text, (t) => chem.smilesToMol(t).catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : String(e);
       if (/chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
       return null;
@@ -1905,17 +1905,19 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (sdNote) notes.push(sdNote);
 
   let ids: number[] = [];
+  const brackets: number[] = [];
   try {
     // (atom lists and query bonds in a molfile, which a drawing can't hold, counted as it is read for the paste)
     const query: QueryCounts = {};
     doc.edit('Paste', () => {
-      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep, query });
-      editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      // (with the repeat brackets drawn round them, which a paste moved clear or kept on the page takes along)
+      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep, query, shapes: brackets });
+      editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) };
       editor.placeClear(placingPage());
     });
     // (a molfile with no atoms adds nothing: the text is pasted as text instead)
     if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
-    selectNewAtoms(ids);
+    selectNewAtoms(ids, brackets);
     const told = [...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them`] : []), ...queryNotes(query)];
     if (told.length) notes.push(`Pasted the structure; ${told.join('; ')}.`);
     if (notes.length) flash(notes.join(' '), 8000);
@@ -2856,9 +2858,9 @@ function selectPastedReaction(atoms: number[], captions: number[], arrows: numbe
   editor.changed();
 }
 
-/** Select just these (new) atoms and their bonds. */
-function selectNewAtoms(ids: number[]): void {
-  editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+/** Select just these (new) atoms and their bonds, with the repeat brackets drawn round them. */
+function selectNewAtoms(ids: number[], brackets: number[] = []): void {
+  editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) };
   for (const id of ids) for (const b of doc.adj.get(id) ?? []) editor.sel.bonds.add(b);
   editor.changed();
 }
@@ -4125,9 +4127,10 @@ async function casToMolfile(got: { smiles: string; note: string } | { error: str
 }
 
 /** Adds a named structure centred at (x, y), its attachment points drawn as wavy lines. Use inside doc.edit (or `to`'s bulk). */
-function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts): number[] {
-  // (`fromFile`: a molfile typed or pasted in, whose "either" double bonds are drawn crossed)
-  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(got.fromFile ? { fromFile: true } : {}) });
+function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts, brackets?: number[]): number[] {
+  // (`fromFile`: a molfile typed or pasted in, whose "either" double bonds are drawn crossed; `brackets`: given,
+  // the repeat brackets drawn round it are added to it)
+  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(brackets ? { shapes: brackets } : {}), ...(got.fromFile ? { fromFile: true } : {}) });
   for (const i of got.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -5742,12 +5745,13 @@ const nameDialog = new NameDialog(async (name, closed) => {
   const query: QueryCounts = {};
   try {
     let ids: number[] = [];
+    const brackets: number[] = [];
     doc.edit('Structure from Name or SMILES', () => {
-      ids = addNamed(got, c.x, c.y, doc, query);
-      editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      ids = addNamed(got, c.x, c.y, doc, query, brackets);
+      editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) };
       editor.placeClear(placingPage());
     });
-    selectNewAtoms(ids);
+    selectNewAtoms(ids, brackets);
   } catch (err) {
     return { error: String(err) };
   }
