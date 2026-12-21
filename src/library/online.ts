@@ -211,15 +211,10 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     if (from === link.library || (!from && !byKey.has(r.zotero.key))) byKey.set(r.zotero.key, r);
   }
   // (only this Zotero library's collections can be gone from it: one synced before from another library is not gone
-  // because this one hasn't it. For one brought in before the library was recorded, only references in it that say
-  // their library, all the same one, tell whose it is. With none that do it is never deleted on a guess: it is
-  // recorded as no known library's, so no later sync takes it for its own either, until one brings it in again.)
-  const legacyOwner = (c: LibCollection): string | null => {
-    if (c.zotero || !c.id.startsWith('z-')) return null;
-    const from = new Set(lib.references.filter((r) => r.zotero?.library && r.collections?.includes(c.id)).map((r) => r.zotero!.library));
-    return from.size === 1 ? [...from][0] : UNKNOWN_LIBRARY;
-  };
-  const mine = (c: LibCollection) => (c.zotero ?? legacyOwner(c)) === link.library;
+  // because this one hasn't it. One brought in before the library was recorded is never deleted on a guess, whatever
+  // the references in it say (any can have been put there by hand): it is recorded as no known library's, so no later
+  // sync takes it for its own either, until one brings it in again.)
+  const mine = (c: LibCollection) => c.zotero === link.library;
   const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !cols.some((x) => x.id === c.id));
   /** The other libraries' collections, which stay: a reference of this one put in them stays in them. */
   const others = new Set(lib.collections.filter((c) => c.id.startsWith('z-') && !mine(c) && !cols.some((x) => x.id === c.id)).map((c) => c.id));
@@ -250,10 +245,9 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   const collections = lib.collections.filter((c) => !gone.includes(c)).map((c) => {
     const own = cols.find((x) => x.id === c.id);
     if (own) return own;
-    const owner = legacyOwner(c);
     // (a change like any other, just newer than the one kept on disk: at the same time as it, the save's merge
     // would keep that one, without its library, and the next sync would take it for this library's)
-    return owner ? { ...c, zotero: owner, modified: c.modified + 1 } : c;
+    return !c.zotero && c.id.startsWith('z-') ? { ...c, zotero: UNKNOWN_LIBRARY, modified: c.modified + 1 } : c;
   });
   // (and so for the references that don't say their library: the one synced last, when it is another)
   if (lastLibrary && lastLibrary !== link.library) {

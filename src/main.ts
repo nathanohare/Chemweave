@@ -430,7 +430,7 @@ import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './kee
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
-import { LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
+import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
 import { libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
@@ -16499,7 +16499,7 @@ const updates = new UpdateUI({
       finishTab();
       await siSavedAll();
       await ws.finishWrites();
-      if (!(await library.finish(LIBRARY_CLOSE_MS))) throw new Error('your library is still being moved, or a PDF is still being attached in it');
+      await finishForUpdate(library);
       // (an SI project's save under way finishes first: it decides whether its working copy stays)
       await Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false)));
       // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched

@@ -181,6 +181,22 @@ describe('Library Location: a PDF attached while the library is being moved', ()
       expect(await libraryMayClose(lib, async () => answer, () => {}, 10)).toBe(may);
     }
   });
+  it('an update that can’t wait any longer names what isn’t over: a move, a PDF or only a save', async () => {
+    const { finishForUpdate } = await import(/* @vite-ignore */ closingAt) as typeof import('../src/library/closing');
+    const never = new Promise<void>(() => {});
+    const saving = new Library(place([], () => never), 0, 60_000);
+    await saving.load();
+    saving.change((l) => ({ ...l, references: [ref('r-1')] }));
+    await expect(finishForUpdate(saving, 10)).rejects.toThrow('your library is still being saved');
+    const attaching = (await slow()).lib;
+    void attaching.attachPdf('r-1', bytes(1));
+    await expect(finishForUpdate(attaching, 10)).rejects.toThrow('a PDF is still being attached in your library');
+    const moving = new Library(place([ref('r-1')]), 0, 60_000);
+    await moving.load();
+    void moving.moveTo(place([], () => never));
+    await expect(finishForUpdate(moving, 10)).rejects.toThrow('your library is still being moved');
+    await finishForUpdate(new Library(place(), 0, 60_000), 10);
+  });
   it('a place that can’t be noted is said, after the move', async () => {
     const there = place(), lib = new Library(place([ref('r-1')]), 0, 60_000);
     await lib.load();
@@ -257,10 +273,27 @@ describe('Sync with Zotero: two Zotero libraries', () => {
       expect(now.deleted).toEqual({});
     }
   });
-  it('a collection with a reference that says its library is still deleted when that library has it no more', () => {
-    const lib = { ...old, references: [ref('r-1', { zotero: { key: 'I1', version: 1, library: 'users/1' }, collections: ['z-AAA'] })] };
-    expect(applyZotero(lib, { collections: [], items: [] }, B, 100, 'groups/2').lib.collections).toHaveLength(1);
-    expect(applyZotero(lib, { collections: [], items: [] }, A, 100, 'users/1').lib.collections).toEqual([]);
+  it('nor is one whose only reference that says its library names the one being synced', () => {
+    // (that reference may have been put there by hand: the others say nothing)
+    const lib = {
+      ...old,
+      references: [
+        ref('r-1', { zotero: { key: 'I1', version: 1, library: '' }, collections: ['z-AAA'] }),
+        ref('r-2', { zotero: { key: 'I2', version: 1, library: 'groups/2' }, collections: ['z-AAA'] }),
+      ],
+    };
+    for (const references of [lib.references, lib.references.slice(1)]) for (const last of ['users/1', 'groups/2', null]) {
+      const got = applyZotero({ ...lib, references }, { collections: [], items: [] }, B, 100, last).lib;
+      expect(got.collections.map((c) => [c.id, c.zotero])).toEqual([['z-AAA', UNKNOWN_LIBRARY]]);
+      expect(got.deleted).toEqual({});
+      expect(got.references.every((r) => r.collections?.includes('z-AAA'))).toBe(true);
+    }
+  });
+  it('a collection brought in again is that library’s, and goes when that library has it no more', () => {
+    const again = applyZotero(old, { collections: [{ key: 'AAA', data: { name: 'Reading' } }], items: [] }, A, 100).lib;
+    expect(again.collections.map((c) => c.zotero)).toEqual(['users/1']);
+    expect(applyZotero(again, { collections: [], items: [] }, B, 200, 'users/1').lib.collections).toHaveLength(1);
+    expect(applyZotero(again, { collections: [], items: [] }, A, 200).lib.collections).toEqual([]);
   });
   it('a reference brought up to date stays in the other library’s collections it was put in', () => {
     const lib = {
@@ -390,6 +423,32 @@ describe('Recover Unsaved Work: the copies offered after a crash', () => {
     expect(new TextDecoder().decode(mem.files.get('recovery/old/session.json')!.data)).not.toContain('asked');
     const [last] = await next.leftOver(7);
     expect([last.offered, last.tabs.length, toOffer(last).tabs.length]).toEqual([true, 3, 3]);
+  });
+  it('reopening the copy found since leaves the declined ones not asked about again', async () => {
+    const { mem, next, later } = await crash();
+    await next.markOffered((await next.leftOver(7))[0]);
+    later(1000);
+    await mem.put('recovery/old/tab-2.cdxml', new TextEncoder().encode('another'));
+    // (File > Versions and Recovery > Recover Unsaved Work lists both, and one is reopened)
+    await next.forget((await next.leftOver(7))[0], ['tab-2.cdxml']);
+    const [s] = await next.leftOver(7);
+    expect([s.offered, s.tabs.map((t) => t.name)]).toEqual([true, ['Canvas 1.cdx']]);
+  });
+  it('reopening one of the declined copies leaves only the copies found since to be asked about', async () => {
+    const { mem, next, later } = await crash();
+    const put = async (name: string) => { later(1000); await mem.put(`recovery/old/${name}`, new TextEncoder().encode(name)); };
+    await put('tab-2.cdxml');
+    await next.markOffered((await next.leftOver(7))[0]);
+    await put('tab-3.cdxml');
+    await next.forget((await next.leftOver(7))[0], ['tab-2.cdxml']);
+    const [s] = await next.leftOver(7);
+    expect(s.offered).toBe(false);
+    expect(s.tabs.map((t) => t.file)).toEqual(['tab-1.cdx', 'tab-3.cdxml']);
+    expect(toOffer(s).tabs.map((t) => t.file)).toEqual(['tab-3.cdxml']);
+    // (with the last declined one gone too, the one found since is still to be asked about)
+    await next.forget(s, ['tab-1.cdx']);
+    const [last] = await next.leftOver(7);
+    expect([last.offered, toOffer(last).tabs.map((t) => t.file)]).toEqual([false, ['tab-3.cdxml']]);
   });
   it('reopening or discarding a copy takes the older one of its tab with it, never a newer one', async () => {
     const { mem, next, later } = await crash();

@@ -428,7 +428,11 @@ export class Recovery {
       await this.store.remove(`${folder}/${keyPart(f)}`);
     }
     s.tabs = keep;
-    if (s.rebuilt !== 'unreadable') { await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(withoutRebuilt(s))); return; }
+    // (the copies asked about at a start before stay marked so: those found since are left out of the list
+    // written, so they are found again and asked about on their own; with none of the first left, the list has the others)
+    const asked = keep.filter((t) => s.asked?.includes(t.file));
+    const listed: Session = asked.length ? { ...s, tabs: asked, offered: true } : s;
+    if (s.rebuilt !== 'unreadable') { await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(withoutRebuilt(listed))); return; }
     // (a list that couldn't be read isn't written over: once no copy is left beside it, the folder goes)
     const left = await this.store.list(folder).catch(() => null);
     if (left && !left.some((f) => !f.folder && COPY_FILE.test(f.name))) await this.store.remove(folder);

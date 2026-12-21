@@ -2,7 +2,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
-import { Doc } from '../src/model';
+import { Doc, type Atom } from '../src/model';
 import { addChiralFlag, structureFlag } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
@@ -248,6 +248,46 @@ describe('Expand Generic Structure: review cases', () => {
     const variant = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['H']);
     expect(variant.atoms.has(r)).toBe(false);
     expect(mol(variant).formula).toBe('CH4');
+  });
+
+  it('keeps R = H bonded to nothing that has a charge, an unpaired electron or a mass of its own', () => {
+    /** A drawing of `atoms` and `bonds` with a lone R1 beside it, expanded with R1 = H. */
+    const expand = (atoms: [number, Partial<Atom>?][], bonds: [number, number, number][], lone: Partial<Atom>) => {
+      const doc = new Doc();
+      const r = doc.edit('Draw', () => {
+        const ids = atoms.map(([z, extra], i) => doc.addAtom(i * L, (i % 2) * L, z, extra).id);
+        for (const [p, q, order] of bonds) doc.addBond(ids[p], ids[q], order);
+        return doc.addAtom(12 * L, 0, 0, { label: 'R1', ...lone }).id;
+      });
+      const v = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['H']);
+      return { v, atom: v.atoms.get(r) };
+    };
+    // acetate and a proton: acetic acid, C2H4O2 (PubChem CID 176)
+    const acid = expand([[6], [6], [8], [8, { charge: -1 }]], [[0, 1, 1], [1, 2, 2], [1, 3, 1]], { charge: 1 });
+    expect(acid.atom).toMatchObject({ z: 1, label: null, charge: 1 });
+    expect(mol(acid.v).formula).toBe('C2H4O2');
+    // a sodium ion and hydride: sodium hydride, HNa (PubChem CID 24758)
+    const hydride = expand([[11, { charge: 1 }]], [], { charge: -1 });
+    expect(hydride.atom).toMatchObject({ z: 1, label: null, charge: -1 });
+    expect(mol(hydride.v).formula).toBe('HNa');
+    // a chlorine atom and a hydrogen atom: together hydrogen chloride, HCl (PubChem CID 313), in Hill order ClH
+    const pair = expand([[17, { radical: 'doublet' }]], [], { radical: 'doublet' });
+    expect(pair.atom).toMatchObject({ z: 1, label: null, radical: 'doublet' });
+    expect(mol(pair.v).formula).toBe('ClH');
+    // deuteride (a mass number on the R group) stays deuterium
+    expect(expand([[3, { charge: 1 }]], [], { charge: -1, isotope: 2 }).atom).toMatchObject({ z: 1, label: null, charge: -1, isotope: 2 });
+    expect(expand([[6]], [], { isotope: 2 }).atom).toMatchObject({ z: 1, isotope: 2 });
+  });
+
+  it('keeps a charged R = H on a carbon, whose charge the carbon doesn’t take over', () => {
+    const doc = new Doc();
+    const r = doc.edit('Draw', () => {
+      const c = doc.addAtom(0, 0), g = doc.addAtom(L, 0, 0, { label: 'R1', charge: 1 });
+      doc.addBond(c.id, g.id);
+      return g.id;
+    });
+    const v = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['H']);
+    expect(v.atoms.get(r)).toMatchObject({ z: 1, charge: 1 });
   });
 
   it('keeps R = H on tin, whose hydrogens are written rather than worked out', () => {

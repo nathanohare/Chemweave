@@ -22,3 +22,10 @@ export async function libraryMayClose(
   const what = lib.moving ? 'Your library is still being moved to its new place. If you close Chemweave now, it stays where it was, and a PDF waiting for the move is not attached.' : 'A PDF is still being attached in your library. If you close Chemweave now, it may not be kept.';
   return (await choose('Close Chemweave?', what, ['Cancel', 'Close Anyway'])) === 1;
 }
+
+/** Before an update is installed: wait for the library, for `ms` at most, and stop the update with what isn't over by then. */
+export async function finishForUpdate(lib: Pick<Library, 'busy' | 'finish' | 'moving'>, ms = LIBRARY_CLOSE_MS): Promise<void> {
+  if (await lib.finish(ms)) return;
+  if (!lib.busy) throw new Error('your library is still being saved, and the place it is kept in does not answer');
+  throw new Error(lib.moving ? 'your library is still being moved to its new place' : 'a PDF is still being attached in your library');
+}

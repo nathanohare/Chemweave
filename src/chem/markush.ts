@@ -198,7 +198,8 @@ function elementAtom(t: string): { z: number; isotope: number } | null {
  * The structure with these choices made, as a Doc of its own with the same atom and bond ids as
  * the source (so a caller can tell which atoms came from where). An R group typed H at the end of
  * a plain bond can be left out when its neighbor gains an implicit hydrogen. On a metal, a
- * wedge, a hash or inside a chain the H stays drawn. An empty choice
+ * wedge, a hash or inside a chain, or with a charge, an unpaired electron or a mass number of its
+ * own, the H stays drawn. An empty choice
  * leaves the site as drawn.
  */
 export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
@@ -423,6 +424,12 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         for (const id of s.atoms) {
           if (!tmp.atoms.has(id)) continue;
           if (t !== 'H') { relabel(id, t); continue; }
+          const a = tmp.atoms.get(id)!;
+          // (a mass number the R group has, when it is one of hydrogen's: D or T)
+          const isotope = a.isotope === 2 || a.isotope === 3 ? a.isotope : 0;
+          // one with a charge, an unpaired electron or a mass of its own (the H+ beside an acetate, a
+          // hydride, H•, D) is more than a hydrogen its neighbor shows without it: it always stays drawn
+          const plain = !a.charge && !a.radical && !isotope;
           const bonds = [...(tmp.adj.get(id) ?? [])].map((bid) => tmp.bonds.get(bid)!);
           const b = bonds[0];
           const neighbor = b && tmp.atoms.get(b.a1 === id ? b.a2 : b.a1);
@@ -442,14 +449,14 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
             tmp.addBond(a1, a2, order, display, { ...rest, id: bondId });
             return after === before + 1;
           };
-          if (bonds.length === 1 && b.display === 'solid' && b.order === 1 && neighbor && (neighbor.variable || implicit(neighbor, b))) {
+          if (plain && bonds.length === 1 && b.display === 'solid' && b.order === 1 && neighbor && (neighbor.variable || implicit(neighbor, b))) {
             const pt = [...(tmp.centresOf.get(id) ?? [])];
             tmp.removeAtom(id);
             for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);
-          } else if (!bonds.length && !tmp.centresOf.get(id)?.length && tmp.atoms.size > 1) {
+          } else if (plain && !bonds.length && !tmp.centresOf.get(id)?.length && tmp.atoms.size > 1) {
             // (bonded to nothing, there is no hydrogen to show: left as an atom it would add an H to the formula)
             tmp.removeAtom(id);
-          } else tmp.updateAtom(id, { z: 1, isotope: 0, label: null, ...fresh });
+          } else tmp.updateAtom(id, { z: 1, isotope, label: null, ...fresh });
         }
       } else if (tmp.atoms.has(s.atom)) {
         const e = elementAtom(String(v));
