@@ -27,7 +27,7 @@ import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, p
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
-import { maxOf } from './min-max';
+import { maxOf, pushAll } from './min-max';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
@@ -766,7 +766,7 @@ class OdtReader {
     if (into) {
       // (a paragraph after the first is after a line break, even when the first was empty)
       if (into.paras.length) into.runs.push({ ...base, text: '\n' });
-      into.runs.push(...runs);
+      pushAll(into.runs, runs);
       const { style: _s, ...cellPs } = ps;
       const { style: _t, ...cellSoft } = softPs;
       into.paras.push(cellPs, ...Array.from({ length: breaks }, () => ({ ...cellSoft })));

@@ -16,7 +16,7 @@
 
 import { unzipSync } from 'fflate';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
-import { MAX_PART_NESTING, nestedDeeperThan, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
+import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
@@ -454,11 +454,11 @@ export function partName(targetIn: string): string {
 
 type WBlock = { kind: 'p'; text: string; bold: string[]; images: string[] } | { kind: 'tbl'; el: Element };
 
-/** XML text parsed (DOCTYPE cut out); an Error named ParseError when it isn't well-formed, TooDeep when it nests more than MAX_PART_NESTING deep (parseNoDoctype refuses it). */
+/** XML text parsed (DOCTYPE cut out); an Error named ParseError when it isn't well-formed, TooDeep when it nests more than partNestingLimit() deep (parseNoDoctype refuses it). */
 export function parseXml(text: string): Document {
   const doc = parseNoDoctype(text);
   if (doc.getElementsByTagName('parsererror').length) {
-    const deep = nestedDeeperThan(text, MAX_PART_NESTING);
+    const deep = nestedDeeperThan(text, partNestingLimit());
     const e = new Error(deep ? 'nested too deep' : 'not well-formed');
     e.name = deep ? 'TooDeep' : 'ParseError';
     throw e;

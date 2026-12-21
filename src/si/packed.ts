@@ -75,6 +75,7 @@ export class ChangeCounter implements SiFolder {
 
   readText(rel: string): Promise<string | null> { return this.inner.readText(rel); }
   readBytes(rel: string): Promise<Uint8Array | null> { return this.inner.readBytes(rel); }
+  readOrLink(rel: string): Promise<Uint8Array | null | 'link'> { return this.inner.readOrLink?.(rel) ?? this.inner.readBytes(rel); }
   exists(rel: string): Promise<boolean> { return this.inner.exists(rel); }
   list(rel: string, extensions: readonly string[]): Promise<string[]> { return this.inner.list(rel, extensions); }
   entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> { return this.inner.entries(rel, opts); }
