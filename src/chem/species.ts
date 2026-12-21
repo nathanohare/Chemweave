@@ -59,10 +59,10 @@ function chargeOf(text: string): number {
 /** The text split into what is written and the charge after it. */
 export function splitCharge(raw: string): { body: string; charge: number } | null {
   let t = raw.trim().replace(/[−–]/g, '-').replace(/[₀-₉]/g, (c) => SUB[c]);
-  // superscript digits and signs at the end are the charge (SO₄²⁻)
-  const sup = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+$/.exec(t);
+  // superscript digits and signs at the end are the charge (SO₄²⁻), its sign typed on the line too (SO₄²−)
+  const sup = /(?:[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+[+-])$/.exec(t);
   if (sup) {
-    const q = chargeOf([...sup[0]].map((c) => SUP[c]).join(''));
+    const q = chargeOf([...sup[0]].map((c) => SUP[c] ?? c).join(''));
     if (Number.isNaN(q)) return null;
     t = t.slice(0, sup.index).trim();
     return { body: unbracket(t), charge: q };
