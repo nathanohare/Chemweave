@@ -10,7 +10,7 @@ import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
-import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
+import { arrowTextRefs, isLockedItem, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { figureHeld } from '../editor/frames';
 import { arrowMid, sweepThrough } from '../objects';
@@ -143,7 +143,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   // (a locked picture or figure stays where it is, as Clean Up Reaction leaves it, and so do the steps that lead
   // to it: a structure moved without it would pull their arrows off; everything those steps name is left out)
   const held = scope.unlocked ? figureHeld(doc).locked : null;
-  const isHeld = (it: Item) => !!held && (it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked));
+  const isHeld = (it: Item) => !!held && isLockedItem(doc, held, it);
   const out = new Set(items.filter(isHeld));
   if (held && (out.size || held.arrows.size)) {
     const partsOf = (r: StepRoles) => uniq(ROLE_LISTS.flatMap((k) => r[k] ?? []).map(find));

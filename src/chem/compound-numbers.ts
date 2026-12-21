@@ -120,6 +120,7 @@ export interface NumberPlan {
 /** What a chemist puts before a number for the compound's form: (±)-1, (R)-2, rac-3, ent-4. */
 const ID_FORM = /^(?:\([^()\s]{1,3}\)|rac|ent|epi)[-‐‑–]/;
 /** Single letters before a number that make a formula, not an ID: H2, N2, O2, F2, I2, P4, S8, C60. */
+// duplicate-ok: the names with a single letter only (C60 and N3 too), where pretty.ts lists formulas to write with subscripts
 const FORMULA_LETTER = new Set(['H2', 'D2', 'N2', 'N3', 'O2', 'O3', 'F2', 'I2', 'I3', 'P4', 'S8', 'C60', 'C70']);
 
 /**

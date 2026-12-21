@@ -41,6 +41,7 @@ export interface SmartFormat {
   resultsSize?: number;
 }
 
+// duplicate-ok: the numbers kept in a scheme's format, where settings-previews.ts lists the parts a preview points out
 const NUMS = ['speciesSize', 'textSize', 'resultsSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap', 'textGapBelow', 'plusGap', 'resultsGap', 'lead', 'headGap'] as const;
 /** The spacing a resized scheme writes out (scaled), so the next layout doesn't snap it back. */
 export const SPACING_FORMAT = ['arrowLength', 'structGap', 'textGap', 'textGapBelow', 'plusGap', 'resultsGap', 'lead', 'headGap'] as const;

@@ -337,6 +337,10 @@ function straighten(f: Frame): Frame {
   return { ...f, u, n };
 }
 
+/** Whether a scheme item is locked: in a locked figure (`held`: figureHeld's locked parts), or a locked picture. */
+export const isLockedItem = (doc: Doc, held: ReturnType<typeof figureHeld>['locked'], it: Item): boolean =>
+  it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked);
+
 /**
  * Clean Up Reaction: a plan for tidying the steps of these arrows (all reaction arrows when none
  * are given). Returns null when there is no reaction step to tidy.
@@ -376,7 +380,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const held = figureHeld(doc).locked;
   const touchesLocked = (ref: string): boolean => {
     const it = find(ref);
-    return !!it && (it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked));
+    return !!it && isLockedItem(doc, held, it);
   };
   const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
   const partsOf = (roles: StepRoles, ks: readonly (typeof PARTS)[number][] = PARTS): Item[] => ks.flatMap((k) => (roles[k] ?? []).map((r) => find(r)).filter((it): it is Item => !!it));

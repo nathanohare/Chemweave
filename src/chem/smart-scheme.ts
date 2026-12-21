@@ -18,7 +18,7 @@ import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, forwardHeads, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
-import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
+import { arrowFrame, atomsOf, moveItem, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
@@ -1838,15 +1838,6 @@ export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>,
 const touchedItem = (it: Item, before: ReadonlyMap<string, Entity | null>): boolean =>
   (it.caption !== undefined && before.has('c' + it.caption)) || it.atoms.some((id) => before.has('a' + id)) || (it.shape !== undefined && before.has('s' + it.shape));
 
-/** Move one of a step's conditions by d: a text, a drawn reagent or a reagent placeholder. */
-function shiftItem(doc: Doc, it: Item, d: Vec, together: ReturnType<typeof atomsOf>): void {
-  if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
-  else if (it.caption !== undefined) {
-    const c = doc.captions.get(it.caption);
-    if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
-  } else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
-}
-
 /** One step's arrow run again between its two species where they are now, its conditions going with it. */
 function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before: ReadonlyMap<string, Entity | null>): void {
   const a = read.slots[l.from], b = read.slots[l.to];
@@ -1876,7 +1867,7 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   // one moved in this change already, dragged along with the species)
   const going = [...l.above, ...l.below, ...l.inside].filter((it) => !handled(it));
   const together = atomsOf(going);
-  for (const it of going) shiftItem(doc, it, d, together);
+  for (const it of going) moveItem(doc, it, d, together);
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id && !before.has('r' + x.id)) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });
 }
 
@@ -1986,7 +1977,7 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
     // already, dragged along with the species)
     const going = (its: Item[]) => (before ? its.filter((it) => !touchedItem(it, before)) : its);
     const together = atomsOf(going([...l.above, ...l.below, ...l.inside]));
-    const moveAll = (its: Item[], by: Vec) => { for (const it of going(its)) shiftItem(doc, it, by, together); };
+    const moveAll = (its: Item[], by: Vec) => { for (const it of going(its)) moveItem(doc, it, by, together); };
     // the step's name (and, without small arrows, what comes in and goes out) keeps its place
     // beside the middle of the arrow, turning as the arrow there turns
     const a0 = alongCurve(oldPath, 0.5), a1 = alongCurve(path, 0.5);
@@ -1998,7 +1989,7 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
         const o = { x: p.x - a0.p.x, y: p.y - a0.p.y };
         const along = o.x * a0.d.x + o.y * a0.d.y, across = -o.x * a0.d.y + o.y * a0.d.x;
         const to = { x: a1.p.x + along * a1.d.x - across * a1.d.y, y: a1.p.y + along * a1.d.y + across * a1.d.x };
-        shiftItem(doc, it, sub(to, p), together);
+        moveItem(doc, it, sub(to, p), together);
       }
     };
     if (placed.has(0)) moveAll(l.above, placed.get(0)!); else beside(l.above);

@@ -76,6 +76,13 @@ export function moveItemShape(doc: Doc, id: number, d: Vec, moved: ReadonlySet<n
 }
 const NO_ATOMS: ReadonlySet<number> = new Set();
 
+/** Move a scheme item by `d`: a structure, a text or a shape (`together`: see moveItemShape). */
+export function moveItem(doc: Doc, it: Item, d: Vec, together: ReadonlySet<number>): void {
+  if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
+  else if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
+  else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
+}
+
 /** The atoms of items that are all moved by the same distance (what moveItemShape is given as `moved`). */
 export function atomsOf(items: Iterable<Item>): Set<number> {
   const out = new Set<number>();

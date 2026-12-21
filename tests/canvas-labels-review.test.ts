@@ -4,6 +4,8 @@
 // Number Compounds.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Doc, type Arrow, type StepRoles } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -198,6 +200,9 @@ describe('Expand Text', () => {
       expect(doc.shapes.get(f.id)!.frame).toMatchObject({ atoms: [a.id, b.id], captions: [] });
       expect(doc.atoms.get(b.id)).toMatchObject({ grp: 3, grpName: 'Reagents' });
     });
+    // (the command itself is in main.ts, which runs the whole program: that it does this for each text it draws out)
+    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
+    expect(main).toContain("joinGroupOf(doc, was, ids); nameInPlaceOf(doc, 'c' + d.id, ids);");
   });
 });
 
