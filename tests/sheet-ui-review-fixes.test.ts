@@ -506,6 +506,14 @@ describe('Copy as SMILES of a cell\'s structure (coordinators batch 1369)', () =
     // (and the cell itself keeps everything: its formulas still see the whole structure)
     expect(wb.sheet.cell(0, 0)?.structure?.contents.atoms).toHaveLength(2);
   });
+  it('says there is nothing to copy for a cell whose structure is hidden whole, as Copy As Molfile does', async () => {
+    const { mode, wb, flashes } = rig();
+    const drawing: Contents = { atoms: [{ id: 1, x: 0, y: 0, el: 'C', charge: 0, hidden: true } as never], bonds: [], arrows: [], shapes: [], captions: [] };
+    wb.edit('s', () => wb.sheet.setStructure(0, 0, drawing));
+    mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    expect(await mode.copySmiles()).toBeNull();
+    expect(flashes).toContain('There is nothing to copy.');
+  });
 });
 
 describe('12. Print preview shares Positions cache across pages', () => {

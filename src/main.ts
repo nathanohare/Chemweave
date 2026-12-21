@@ -1643,6 +1643,8 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     await keepPasteInside();
     // (a picture with its drawing inside: the message offers the picture itself, where the drawing went; not when another tab has come to the front meanwhile)
     if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);
+    // (the drawing is in: a picture's caller places no picture, also when another tab came to the front meanwhile)
+    return 'handled';
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
   else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
   else if (got.kind === 'table') pasteTable(got.rows);

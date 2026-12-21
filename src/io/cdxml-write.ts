@@ -54,7 +54,7 @@ import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf } from './min-max';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
-import { fragAtoms } from './kept-refs';
+import { fragSpans, fragAtomsIn } from './kept-refs';
 
 /**
  * The drawing's map-number look as the page tag's JSON: saved when the drawing has a look of its
@@ -3432,13 +3432,23 @@ class CdxmlWriter {
     }
     if (!added.length) return;
     const ided = this.idedFinder();
-    const idOf = (key: string): string | null => {
-      // (a structure: the fragment written for any of its atoms still here)
-      const atoms = fragAtoms(key);
-      if (atoms) {
-        for (const a of atoms) { const f = this.fragOfAtom.get(a); if (f) return f.getAttribute('id'); }
-        return null;
+    // (each structure reference worked out once, however many objects name it)
+    const fragIds = new Map<string, string[]>();
+    const idOf = (key: string): string[] => {
+      // (a structure: every fragment written for its atoms still here, one for each ion, as the writer splits them)
+      const spans = fragSpans(key);
+      if (spans) {
+        let got = fragIds.get(key);
+        if (!got) {
+          const fs = new Set(fragAtomsIn(spans, this.fragOfAtom).map((a) => this.fragOfAtom.get(a)!));
+          fragIds.set(key, got = [...fs].map((f) => f.getAttribute('id')).filter((id): id is string => !!id));
+        }
+        return got;
       }
+      const one = idOfThing(key);
+      return one ? [one] : [];
+    };
+    const idOfThing = (key: string): string | null => {
       const k = key;
       const kind = k[0] as Kind, id = Number(k.slice(1));
       if (!Number.isInteger(id)) return null;
@@ -3465,7 +3475,7 @@ class CdxmlWriter {
         for (const at of Array.from(e.attributes)) {
           if (!REF_ATTR.test(at.name)) continue;
           any = true;
-          const ids = at.value.trim().split(/\s+/).filter(Boolean).map((t) => (k.refs[t] ? idOf(k.refs[t]) : null)).filter((v): v is string => !!v);
+          const ids = at.value.trim().split(/\s+/).filter(Boolean).flatMap((t) => (k.refs[t] ? idOf(k.refs[t]) : []));
           if (ids.length) { e.setAttribute(at.name, [...new Set(ids)].join(' ')); named = true; } else e.removeAttribute(at.name);
         }
         return named || !any;

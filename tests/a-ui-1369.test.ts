@@ -9,14 +9,14 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 vi.mock('../src/render/picture', () => ({ recordPicture: () => ({}), pictureSvg: () => '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
-vi.mock('../src/updates', async (orig) => ({ ...(await orig<typeof import('../src/updates')>()), findRelease: vi.fn(), appVersion: vi.fn(async () => '1.0.0') }));
+vi.mock('../src/updates', async (orig) => ({ ...(await orig<typeof import('../src/updates')>()), findRelease: vi.fn(), publishedReleases: vi.fn(), appVersion: vi.fn(async () => '1.0.0') }));
 
 import { StylesPane, type StylesPaneHost } from '../src/ui/styles-pane';
 import { newDocument, type DocText } from '../src/document/document';
 import type { ParaStyle } from '../src/model';
 import type * as rt from '../src/richtext';
 import { UpdateUI } from '../src/ui/update-ui';
-import { findRelease, type Release } from '../src/updates';
+import { findRelease, publishedReleases, type Release } from '../src/updates';
 import { askEnergy } from '../src/ui/energy-dialog';
 import type { EnergyData } from '../src/design/energy';
 
@@ -82,6 +82,25 @@ describe('Check for Updates while an update downloads', () => {
     await tick();
     expect(card.querySelector('.update-progress')!.textContent).toContain('the network went away');
   });
+  it('leaves the download\'s card showing under What\'s New when the quiet check finds the update again, and looks nothing up on Check for Updates', async () => {
+    const r: Release = { version: '9.9.8', notes: '', install: (progress) => new Promise<void>(() => { progress(0.25); }) };
+    vi.mocked(findRelease).mockClear();
+    vi.mocked(findRelease).mockResolvedValue(r);
+    vi.mocked(publishedReleases).mockResolvedValue([{ tag_name: 'v1.0.0', body: 'Fixed: a thing.' }]);
+    const ui = new UpdateUI({ unkept: () => [], skipped: () => null, skip: () => {}, channel: () => 'latest', openPage: () => {}, closing: async () => {} });
+    await ui.quietCheck();
+    const card = [...document.querySelectorAll<HTMLElement>('.update-box')].at(-1)!;
+    [...card.querySelectorAll('button')].find((b) => b.textContent === 'Install and Restart')!.click();
+    await tick();
+    await ui.whatsNew();
+    expect(document.querySelector('.whats-new')).not.toBeNull();
+    await ui.quietCheck();
+    expect(card.hidden).toBe(false);
+    vi.mocked(findRelease).mockClear();
+    await ui.check();
+    expect(findRelease).not.toHaveBeenCalled();
+    expect(card.hidden).toBe(false);
+  });
 });
 
 describe('Energy Diagram: importing calculations again', () => {
@@ -130,6 +149,15 @@ describe('Energy Diagram: importing calculations again', () => {
     expect(theory.value).not.toBe(first);
     expect(theory.value).toMatch(/m06/i);
     expect(d.querySelector('.energy-import-note')!.textContent).not.toContain('different levels of theory');
+  });
+  it('takes the old level of theory out of the caption when the replacing files use several different ones', async () => {
+    const d = await open();
+    const theory = d.querySelector<HTMLInputElement>('input[name=theory]')!;
+    await importFiles(d, [file('a.log', gLog('b3lyp/6-31g(d)', -76.4)), file('b.log', gLog('b3lyp/6-31g(d)', -76.39))]);
+    expect(theory.value).toMatch(/b3lyp/i);
+    await importFiles(d, [file('a.log', gLog('m062x/def2tzvp', -76.4)), file('b.log', gLog('pbe1pbe/def2tzvp', -76.39))]);
+    expect(theory.value).not.toMatch(/b3lyp/i);
+    expect(d.querySelector('.energy-import-note')!.textContent).toContain('different levels of theory');
   });
   it('still replaces the level of theory an import filled in after the window is closed and opened again', async () => {
     const d = await open();

@@ -127,6 +127,8 @@ export interface Glyphs {
   rtl?: boolean;
   /** Its text's own direction, in a line with right-to-left text: right to left, left to right or digits (unset: spaces and punctuation). */
   dir?: Exclude<Dir, 'N'>;
+  /** Its direction is only the one rule N0 gave its brackets (a piece of brackets alone): not a letter that makes digits after it left to right (W7). */
+  paired?: boolean;
   /** Word's character effects it shows (word-look.ts). */
   look?: WordLook;
   /** Where its first character is in the whole text (line breaks count one). */
@@ -503,6 +505,8 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     const pSegs = segs[p];
     const pText = pSegs.map((s) => s.text).join('');
     const pLen = pText.length;
+    /** The paragraph's paired brackets and their directions (rule N0), worked out when a line first needs them. */
+    let paraBrackets: Brackets | null = null;
     const em = pSegs.length ? pSegs[0].base : sizes[p] || defaultSize;
     const pSpacing = ps.line && ps.line > 0 ? ps.line : spacing;
     // indents: list items hang their bullet or number in front of the text
@@ -786,21 +790,23 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       // (text raised or lowered by some points reaches above or below the line's own height in a
       // document, and the line makes room for it, as Word does; a plain subscript or superscript doesn't)
       let liftUp = 0, liftDown = 0;
-      // (rule N0 over the whole line's shown text, by offset in the paragraph: a pair of brackets
-      // takes one direction, and the pieces are cut where that says, though the line is cut into
-      // pieces, and runs, before the brackets could be paired)
-      const brackets = lineBrackets(pSegs, paraStart, pl.start, pl.end, !!ps.rtl);
+      // (rule N0 over the whole paragraph's shown text, by offset in the paragraph, as UAX #9 pairs brackets
+      // before lines are made: a pair of brackets takes one direction, also when the line breaks between
+      // them, and the pieces are cut where that says, though the line is cut into pieces, and runs, before
+      // the brackets could be paired. Only on a line with right-to-left letters, or in a right-to-left paragraph)
+      const brackets = ps.rtl || shownHasRtl(pSegs, paraStart, pl.start, pl.end) ? (paraBrackets ??= paragraphBrackets(pSegs, paraStart, pLen, !!ps.rtl)) : NO_BRACKETS;
       for (const s of pSegs) {
         const s0 = s.start - paraStart, s1 = s0 + s.text.length;
         const a = Math.max(pl.start, s0), b = Math.min(pl.end, s1);
         if (b <= a) continue;
         const t = s.text.slice(a - s0, b - s0);
         // (text with right-to-left letters, or a bracket given a direction: a piece for each stretch of one direction)
-        if (s.obj === undefined && !s.tab && !s.hide && (ps.rtl || hasRtl(t) || (brackets.size > 0 && [...brackets.keys()].some((k) => k >= a && k < b)))) {
-          for (const [ca, cb, rtl] of dirChunks(t, (k) => brackets.get(a + k))) {
+        if (s.obj === undefined && !s.tab && !s.hide && (ps.rtl || hasRtl(t) || bracketWithin(brackets.at, a, b))) {
+          for (const [ca, cb, rtl, paired] of dirChunks(t, (k) => brackets.dirs.get(a + k))) {
             const w = segWidth(s, a - s0 + ca, a - s0 + cb);
             const g: Glyphs = { text: t.slice(ca, cb), start: paraStart + a + ca, x, w, dy: s.dy, size: s.size, family: s.family, style: s.style, color: s.color, underline: s.underline };
             if (rtl) g.dir = rtl;
+            if (paired) g.paired = true;
             if (rtl === 'R') g.rtl = true;
             if (s.highlight) g.highlight = s.highlight;
             if (s.strike) g.strike = true;
@@ -915,28 +921,49 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
   return { lines, boxWidth, box, length: text.length, measure };
 }
 
+/** The paired brackets of a paragraph and the directions rule N0 gives them, by offset in the paragraph; `at` the same offsets in order. */
+type Brackets = { dirs: Map<number, 'L' | 'R'>; at: number[] };
+const NO_BRACKETS: Brackets = { dirs: new Map(), at: [] };
+
 /**
- * The directions rule N0 gives the paired brackets of a line (paragraph offsets `start` to `end`),
- * by offset in the paragraph: over the shown text of every run, a tab ending a stretch and a
- * figure counted as punctuation. Empty when the line has no right-to-left letter and the paragraph
- * runs left to right.
+ * The directions rule N0 gives the paired brackets of a paragraph (offsets 0 to `len`), by offset in
+ * the paragraph: over the shown text of every run, a tab ending a stretch and a figure counted as
+ * punctuation. Empty when the paragraph has no right-to-left letter and runs left to right.
  */
-function lineBrackets(pSegs: readonly Seg[], paraStart: number, start: number, end: number, rtl: boolean): Map<number, 'L' | 'R'> {
+function paragraphBrackets(pSegs: readonly Seg[], paraStart: number, len: number, rtl: boolean): Brackets {
   let text = '';
   const at: number[] = [];
   for (const s of pSegs) {
     if (s.hide) continue;
     const s0 = s.start - paraStart;
-    const a = Math.max(start, s0), b = Math.min(end, s0 + s.text.length);
+    const a = Math.max(0, s0), b = Math.min(len, s0 + s.text.length);
     if (b <= a) continue;
     const t = s.tab ? '\t' : s.obj !== undefined ? '\uFFFC' : s.text.slice(a - s0, b - s0);
     for (let k = 0; k < t.length; k++) at.push(s.tab || s.obj !== undefined ? a : a + k);
     text += t;
   }
-  const out = new Map<number, 'L' | 'R'>();
-  if (!rtl && !hasRtl(text)) return out;
-  for (const [k, d] of bracketDirs(text, rtl)) out.set(at[k], d);
-  return out;
+  if (!rtl && !hasRtl(text)) return NO_BRACKETS;
+  const dirs = new Map<number, 'L' | 'R'>();
+  for (const [k, d] of bracketDirs(text, rtl)) dirs.set(at[k], d);
+  return { dirs, at: [...dirs.keys()].sort((x, y) => x - y) };
+}
+
+/** Whether the shown text of a line (paragraph offsets `start` to `end`) has a right-to-left letter. */
+function shownHasRtl(pSegs: readonly Seg[], paraStart: number, start: number, end: number): boolean {
+  for (const s of pSegs) {
+    if (s.hide || s.tab || s.obj !== undefined) continue;
+    const s0 = s.start - paraStart;
+    const a = Math.max(start, s0), b = Math.min(end, s0 + s.text.length);
+    if (b > a && hasRtl(s.text.slice(a - s0, b - s0))) return true;
+  }
+  return false;
+}
+
+/** Whether a sorted list of offsets has one from `a` up to (not with) `b`: found by halving, not by going through the list for each piece. */
+function bracketWithin(at: readonly number[], a: number, b: number): boolean {
+  let lo = 0, hi = at.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (at[m] < a) lo = m + 1; else hi = m; }
+  return lo < at.length && at[lo] < b;
 }
 
 /**
@@ -962,7 +989,7 @@ function seenOrder(l: LaidLine, boxWidth: number, rtl: boolean): void {
     if (g.obj !== undefined) return null;
     return hasRtl(g.text) ? 'R' : /\p{L}/u.test(g.text) ? 'L' : /\p{Nd}/u.test(g.text) ? 'EN' : null;
   };
-  const { order, levels } = visualOrder(shown.map(dir), rtl);
+  const { order, levels } = visualOrder(shown.map(dir), rtl, shown.map((g) => !!g.paired));
   shown.forEach((g, i) => { if (levels[i] % 2 === 1 && !g.tab && g.obj === undefined) g.rtl = true; else delete g.rtl; });
   let x = lo;
   for (const i of order) { shown[i].x = x; x += shown[i].w; }

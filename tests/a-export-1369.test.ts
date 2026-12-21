@@ -67,6 +67,19 @@ describe('right-to-left text laid out in lines: a pair of brackets takes one dir
     const pieces = [...l.lines[0].pieces].filter((g) => !g.hidden).sort((a, b) => a.x - b.x);
     expect(pieces.map((g) => (g.rtl ? visualText(g.text, [...g.text].map(() => 1), true).text : g.text)).join('')).toBe('12.5% (abc) םולש');
   });
+  it('orders a number after a bracketed right-to-left phrase as the whole paragraph does (W7 before N0, once)', () => {
+    // (UAX #9: W7 runs before N0, so the brackets given a direction by N0 don't make the digits after them left to right)
+    for (const t of ['A (אב) 12 גד', 'x [שלום] 7 עד', 'A (אב) 12 גד (ab) 3']) expect(svgLine(t, false), t).toBe(seen(t, false));
+  });
+  it('pairs a bracket on one line with its partner on the next, as UAX #9 pairs them over the paragraph', () => {
+    // (wrapped at 60 pt, twelve characters a line: "שלום (abc" then "def) 12"; the whole paragraph's pair takes the paragraph's side)
+    const text = 'שלום (abc def) 12';
+    const l = layoutText({ runs: [{ text, font: 'Arial', size: 10 }], paras: [{ rtl: true, align: 'left' } as never], justify: 'left', wrap: 60 } as never, 10, measure);
+    expect(l.lines.length).toBeGreaterThan(1);
+    // (each bracket's piece goes the way N0 gives the pair over the whole paragraph: right to left, the paragraph's, as "abc" is L and the text before is R)
+    const brackets = l.lines.flatMap((ln) => ln.pieces.filter((g) => /[()]/.test(g.text)));
+    expect(brackets.map((g) => g.dir)).toEqual(brackets.map(() => 'R'));
+  });
 });
 
 describe('a near-total crop made a PNG', () => {
@@ -137,6 +150,35 @@ describe('a kept ChemDraw object naming a structure of several ions', () => {
     d.edit('Delete', () => { for (const id of [...d.atoms.keys()]) d.removeAtom(id); });
     expect(holdsRef(d, ref)).toBe(false);
   });
+  it('names every ion\'s structure when the drawing is written afresh, each ion its own fragment', () => {
+    const d = read();
+    const x = new DOMParser().parseFromString(writeCdxml(d), 'application/xml');
+    const frags = [...x.getElementsByTagName('fragment')].map((f) => f.getAttribute('id'));
+    expect(frags).toHaveLength(2);
+    const cp = [...x.getElementsByTagName('chemicalproperty')];
+    expect(cp).toHaveLength(1);
+    expect(cp[0].getAttribute('BasisObjects')!.split(' ').sort()).toEqual([...frags].sort());
+  });
+  it('keeps each object\'s reference short for a large structure named by many objects, and still finds it', () => {
+    // (a chain of 2000 carbons with 50 calculated properties naming it: each reference names the atoms as a span)
+    const ns = Array.from({ length: 2000 }, (_, i) => `<n id="${10 + i}" p="${i * 14} 100"/>`).join('');
+    const bs = Array.from({ length: 1999 }, (_, i) => `<b id="${3000 + i}" B="${10 + i}" E="${11 + i}"/>`).join('');
+    const props = Array.from({ length: 50 }, (_, i) => `<chemicalproperty id="${6000 + i}" ChemicalPropertyIsActive="yes" BasisObjects="2" ChemicalPropertyType="ChemicalName"/>`).join('');
+    const d = readCdxml(file(`<fragment id="2">${ns}${bs}</fragment>${props}`)).doc;
+    expect(d.kept).toHaveLength(50);
+    for (const k of d.kept) for (const r of Object.values(k.refs)) expect(r.length).toBeLessThan(40);
+    const first = Math.min(...d.atoms.keys());
+    d.edit('Delete', () => d.removeAtom(first));
+    expect(d.kept.every((k) => Object.values(k.refs).some((r) => holdsRef(d, r)))).toBe(true);
+  });
+  it('reads a damaged reference naming a vast span of atoms without going through each one', () => {
+    const d = new Doc();
+    d.edit('Draw', () => { d.addAtom(0, 0, 6); });
+    const t = performance.now();
+    expect(holdsRef(d, 'frag:a5-a999999999')).toBe(false);
+    expect(holdsRef(d, `frag:a0-a999999999`)).toBe(true);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
 });
 
 describe('a saved template with a contracted label', () => {
@@ -202,5 +244,16 @@ describe('the ways a saved template with contracted labels is offered', () => {
     expect(drawnSignature(t, way(0))).not.toBe(drawnSignature(t, way(Math.PI)));
     const choices = [0, Math.PI].map((a) => ({ pl: way(a), existing: new Map<number, number>() }));
     expect(distinctChoices(new Doc(), t, choices, false)).toHaveLength(2);
+  });
+  it('offers a template from a damaged settings file whose label group is not text, as placing reads it', async () => {
+    const { drawnSignature, moleculeSignature } = await import('../src/chem/template-choices');
+    const t = {
+      id: 'own-bad', name: 'Bad', group: 'own', attach: 0,
+      atoms: [[0, 0, 'C', 0], [1, 0, 'C', 0, 'R', { grp: { toString: null } }]],
+      bonds: [[0, 1, 1]],
+    } as never;
+    const pl = { origin: { x: 50, y: 50 }, scale: 14, angle: 0, mirror: false };
+    expect(() => drawnSignature(t, pl)).not.toThrow();
+    expect(() => moleculeSignature(new Doc(), t, { pl, existing: new Map<number, number>() })).not.toThrow();
   });
 });

@@ -18,6 +18,7 @@ import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
+import { fragRef } from './kept-refs';
 import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
@@ -1534,7 +1535,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     let got = fragKeys.get(f);
     if (got === undefined) {
       const ns = kids(f).filter((c) => c.nodeName === 'n' && refOf().has(c)).map((c) => refOf().get(c)!).filter((k) => k[0] === 'a');
-      got = ns.length ? `frag:${ns.join(',')}` : null;
+      // (as spans of atom ids, "frag:a10-a40": a large structure named by many objects is not its atom list in each)
+      got = ns.length ? fragRef(ns.map((k) => Number(k.slice(1)))) : null;
       fragKeys.set(f, got);
     }
     return got;
@@ -1550,7 +1552,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           if (!/^\d+$/.test(tok) || refs[tok]) continue;
           const target = byId.get(tok);
           let key = target ? refOf().get(target) : undefined;
-          // a structure is named by its atoms ("frag:a10,a11,a12"): it is there while any of them is (holdsRef)
+          // a structure is named by its atoms ("frag:a10-a12"): it is there while any of them is (holdsRef)
           if (!key && target?.nodeName === 'fragment') key = fragKey(target) ?? undefined;
           if (key) refs[tok] = key;
         }

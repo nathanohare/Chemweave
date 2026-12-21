@@ -2376,14 +2376,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const t = $<HTMLInputElement>('input[name=theory]');
       // (filled when empty, or when it still holds what an earlier import put there, so a pathway replaced by other
       // files doesn't keep the old level of theory in the caption; one typed by hand is kept. Files with
-      // different levels of theory leave an earlier import's alone: the note below says they differ)
+      // different levels of theory leave an earlier import's alone while energies in the diagram still use it,
+      // and otherwise put the first new one there: the note below says they differ)
       const auto = theory ? theory + (kind === 'E' ? ' (electronic energies)' : '') : '';
       const ownWas = autoTheory !== null && t.value === autoTheory;
       // (an energy still in the diagram read with the caption's level of theory: a file of this import
       // whose level of theory couldn't be read doesn't take that caption away from another pathway)
       const stillUsed = ownWas && [...theories].some((x) => autoTheory === x || autoTheory === `${x} (electronic energies)`);
       if (!t.value.trim() && auto) { t.value = auto; autoTheory = auto; }
-      else if (ownWas && theories.size <= 1 && (auto || !stillUsed)) { t.value = auto; autoTheory = auto || null; }
+      else if (ownWas && (theories.size <= 1 || !stillUsed) && (auto || !stillUsed)) { t.value = auto; autoTheory = auto || null; }
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;

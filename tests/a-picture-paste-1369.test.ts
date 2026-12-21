@@ -54,6 +54,25 @@ describe('a picture holding a drawing, whose paste is cancelled', () => {
     // (a drawing with no atoms, which a species box can't take: the picture is placed instead)
     expect(await paste('refused')).toBeUndefined();
   });
+  it('says the drawing was pasted once it is in, also when another tab came to the front while it was kept inside the page', async () => {
+    let left = false, offered = 0;
+    const deps = {
+      sameDrawing: () => ({ left: () => left }),
+      flash: () => {},
+      editor: { selectedHolder: () => null, changed: () => {}, placeClear: () => {}, sel: null },
+      doc: { style: {} },
+      isEmpty: () => false, deckNow: () => null, fitPasted: () => {}, slideContentArea: () => null,
+      typicalBondLength: () => 0, pastePoint: () => ({ x: 0, y: 0 }), labelsAllowPaste: async () => true,
+      askStereoGroups: async () => 'renumber', historyMark: () => ({}), pastedElementListNote: () => '',
+      pasteDrawing: async () => ({ sel: {}, note: '' }), placingPage: () => null,
+      // (the fixed-edge question while the drawing is kept inside the page: another tab comes to the front)
+      keepPasteInside: async () => { left = true; },
+      offerInsertAsPicture: () => { offered++; },
+    };
+    const f = new Function(...Object.keys(deps), `${js(fnSource('async function pasteFrom('))}; return pasteFrom;`)(...Object.values(deps)) as (read: () => unknown) => Promise<unknown>;
+    expect(await f(() => ({ kind: 'drawing', doc: { bounds: () => null }, picture: { mime: 'image/png', bytes: new Uint8Array([1]) } }))).toBe('handled');
+    expect(offered).toBe(0);
+  });
   it('pasteFrom says when it was cancelled', () => {
     const src = fnSource('async function pasteFrom(');
     expect(src).toContain("if (pick === 'cancel' || here.left()) return 'cancelled';");
