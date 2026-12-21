@@ -261,7 +261,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
-import { idText, labelClashes, parseIdStart, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
+import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, moveItemShape, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -5166,12 +5166,11 @@ async function schemeSettings(): Promise<void> {
  */
 async function numberCompounds(): Promise<void> {
   const next = editor.sel.atoms.size ? editor.nextCompoundNumber() : 1;
-  const startText = idText(numbering.style, next, 0).replace(/^\d+(?=[a-z])/, '');
   const got = await ask('Number Compounds', [
     { name: 'style', label: 'Count', value: numbering.style, options: [
       { value: 'numbers', label: '1, 2, 3 …' }, { value: 'letters', label: '1a, 1b, 1c …' }, { value: 'lower', label: 'a, b, c …' },
       { value: 'upper', label: 'A, B, C …' }, { value: 'roman', label: 'i, ii, iii …' }, { value: 'ROMAN', label: 'I, II, III …' }] },
-    { name: 'start', label: 'Start at', value: numbering.style === 'letters' ? String(next) : startText, type: 'text', placeholder: '1, c or iii' },
+    { name: 'start', label: 'Start at', value: startText(numbering.style, next), type: 'text', placeholder: '1, c or iii' },
     { name: 'prefix', label: 'Before each', value: numbering.prefix, type: 'text', placeholder: 'e.g. S for S1, S2' },
     { name: 'suffix', label: 'After each', value: numbering.suffix, type: 'text', placeholder: 'e.g. ′' },
     { name: 'options', label: 'Options', value: '', type: 'heading' },
@@ -5221,24 +5220,22 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
     for (const c of doc.captions.values()) {
       if (c.attach?.role !== 'label') continue;
       const k = c.attach.atoms.map((a) => keys.get(a)).find((x) => x);
-      if (k) known.set(k, plainText(c.runs).trim());
+      const text = plainText(c.runs).trim();
+      if (k && text) known.set(k, text);
     }
   }
   // new IDs count on in the style Number Compounds last used, skipping any already in use
   const inUse = new Set([...doc.captions.values()].filter((c) => c.attach?.role === 'label').map((c) => plainText(c.runs).trim()));
   const base = numbering.style === 'numbers' || numbering.style === 'letters' ? editor.nextCompoundNumber() : 1;
-  let k = 0;
-  const freshId = () => {
-    let t: string;
-    do t = idText(numbering.style, base, k++, numbering.prefix, numbering.suffix); while (inUse.has(t));
-    inUse.add(t);
-    return t;
-  };
+  // (each structure's key, so copies of one count once)
+  const unlabelled = role === 'label' ? new Set(frags.map((f) => keys.get([...f][0]) ?? f).filter((k) => typeof k !== 'string' || !known.has(k))).size : 0;
+  const fresh = newIds(numbering.style, base, unlabelled, inUse, numbering.prefix, numbering.suffix);
+  if (!fresh) { flash('Roman numerals go up to MMMCMXCIX (3999), so there is no next one for this ID label. Count another way in Number Compounds, then add it again.', 8000); return; }
   const made: number[] = [];
   doc.edit(role === 'label' ? 'Add ID Label' : 'Add Caption', () => {
     for (const f of frags) {
       const k = keys.get([...f][0]);
-      const text = role === 'caption' ? '' : (k && known.get(k)) || freshId();
+      const text = role === 'caption' ? '' : (k && known.get(k)) || fresh.shift()!;
       if (k && role === 'label' && !known.has(k)) known.set(k, text);
       const c = doc.addCaption(lookCaption(doc, role, f, [{ text }]));
       placeAttached(doc, c, m);
@@ -12275,8 +12272,9 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   const counter = new ChangeCounter(new DiskFolder(w.root, siCall));
   let project: SiProjectT;
   try {
-    // (a project file just unpacked: its own files that name a renamed file by the old name are given the new one, before it is read)
-    if (w.renamed?.length && !opts.recovered && opts.create === undefined) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
+    // (its own files that name a file renamed as it was unpacked by the old name are given the new one, before it is
+    // read; a recovered copy's too: one an earlier version made may still have the old names)
+    if (w.renamed?.length && opts.create === undefined) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
     project = opts.create !== undefined ? await SiProject.create(siJournal(counter), opts.create) : await SiProject.open(siJournal(counter));
     project.file = file;
     if (opts.readOnly) project.readOnly = true;
@@ -12826,9 +12824,10 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   let project: SiProjectT;
   try {
     folder = bytes ? unpackToMemory(bytes, name, where) : new MemoryFolder(where);
-    // (names given another name as it was unpacked just now, not those a recovered copy carries: its files were changed when it was first opened)
+    // (files given another name as it was unpacked just now; and those a recovered copy carries: one an earlier version made may still name them by the old names)
     if (folder.renamed.length) await fixRenamedRefs(folder, folder.renamed, folder.renamedRoot);
     if (recoveredRenamed?.length) {
+      await fixRenamedRefs(folder, recoveredRenamed, '', true);
       const had = new Set(folder.renamed);
       for (const r of recoveredRenamed) if (!had.has(r)) { had.add(r); folder.renamed.push(r); }
     }
@@ -12874,13 +12873,14 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
 
 /**
  * Give the new names of files renamed as a project file was unpacked to the project's own files
- * that name them by the old one (si/renamed-refs.ts). A failure leaves them as they were: the
+ * that name them by the old one (si/renamed-refs.ts). `recovered`: the notes are those a web
+ * recovery copy carries, whose root isn't kept. A failure leaves the names as they were: the
  * project's page says which files were renamed.
  */
-async function fixRenamedRefs(folder: SiFolderT, renamed: readonly string[], root: string | { working: string; root: string }): Promise<void> {
+async function fixRenamedRefs(folder: SiFolderT, renamed: readonly string[], root: string | { working: string; root: string }, recovered = false): Promise<void> {
   try {
-    const { renamedMoves, rewriteRenamedRefs, workingRenamedRoot } = await import('./si/renamed-refs');
-    await rewriteRenamedRefs(folder, renamedMoves(renamed, typeof root === 'string' ? root : workingRenamedRoot(root.working, root.root)));
+    const { recoveredRenamedRoot, renamedMoves, rewriteRenamedRefs, workingRenamedRoot } = await import('./si/renamed-refs');
+    await rewriteRenamedRefs(folder, renamedMoves(renamed, recovered ? await recoveredRenamedRoot(folder, renamed) : typeof root === 'string' ? root : workingRenamedRoot(root.working, root.root)));
   } catch (e) {
     console.error('The names of renamed files could not be changed in the project', e);
   }
