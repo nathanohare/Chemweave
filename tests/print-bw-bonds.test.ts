@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { recolorMarkup } from '../src/print-color';
-import { inkFixes } from '../src/ui/print-ink';
+import { inkFixes, markLook, type Ground } from '../src/ui/print-ink';
 import { recordPicture } from '../src/render/picture';
 import { itemsToSvg } from '../src/render/svg';
 import { Doc } from '../src/model';
@@ -28,25 +28,39 @@ describe('Pure Black and White keeps bonds, arrows and symbols', () => {
   it('still prints a light background white', () => {
     expect(recolorMarkup('<svg><path d="M0 0" fill="#ffff00"/></svg>', 'bw')).toContain('fill="#ffffff"');
   });
-  it('makes white bonds black when the dark background they are on is made white for the words', () => {
-    const fills = [{ order: 1, ink: 'black' as const, x1: 0, y1: 0, x2: 100, y2: 50 }];
-    const word = { order: 2, white: false, x1: 10, y1: 10, x2: 60, y2: 22 }, bond = { order: 3, white: true, mark: true, x1: 10, y1: 30, x2: 60, y2: 30 };
-    const both = inkFixes(fills, [word, bond]);
-    expect([[...both.whiten], [...both.blacken]]).toEqual([[0], [1]]);
-    expect([...inkFixes(fills, [bond]).blacken]).toEqual([]);
+  it('draws each bond in the color that shows on what is under it', () => {
+    const on = (...g: Ground[]) => new Set(g);
+    expect(markLook(on('paper'), false)).toBe('black');
+    expect(markLook(on('dark'), false)).toBe('white');
+    expect(markLook(on('dark'), true)).toBe('white');
+    // white on a light color that prints white; on white it was not to be seen in color either
+    expect(markLook(on('tint', 'paper'), true)).toBe('black');
+    expect(markLook(on('paper'), true)).toBe('white');
+    // across a dark shape's edge, on a picture, and white across a light and a dark one: black with a white edge
+    for (const [g, white] of [[on('dark', 'paper'), false], [on('picture'), false], [on('dark', 'tint'), true]] as const) expect(markLook(g, white)).toBe('edged');
+    // (a white number on a black mark: the mark stays black)
+    expect(markLook(on('dark'), false, true)).toBe('edged');
   });
-  it('makes white bonds black on a light color that prints white, and leaves them hidden on white', () => {
+  it('never whitens a wedge for words across it, only for ones wholly on it', () => {
+    const slab = { order: 1, ink: 'black' as const, x1: 0, y1: 0, x2: 200, y2: 100 }, wedge = { order: 2, ink: 'black' as const, mark: true, x1: 40, y1: 20, x2: 60, y2: 60 };
+    const word = (x1: number, x2: number) => ({ order: 3, white: false, x1, x2, y1: 35, y2: 45 });
+    expect([...inkFixes([slab, wedge], [word(20, 80)]).whiten]).toEqual([0]);
+    expect([...inkFixes([slab, wedge], [word(45, 55)]).whiten].sort()).toEqual([0, 1]);
+    // (a white number a little wider than its mark, 100 in an attachment diamond, stays white on it)
+    expect([...inkFixes([wedge], [{ ...word(38, 62), white: true }]).blacken]).toEqual([]);
+    expect([...inkFixes([wedge], [{ ...word(0, 100), white: true }]).blacken]).toEqual([0]);
+  });
+  it('notes which light colors print white, in attributes and in styles', () => {
     expect(recolorMarkup('<svg><rect fill="#ffcc66"/><rect fill="#ffffff"/></svg>', 'bw')).toBe('<svg><rect data-tint="1" fill="#ffffff"/><rect fill="#ffffff"/></svg>');
-    const fill = { order: 1, ink: 'white' as const, x1: 0, y1: 0, x2: 100, y2: 50 }, bond = { order: 3, white: true, mark: true, x1: 10, y1: 30, x2: 60, y2: 30 };
-    expect([...inkFixes([{ ...fill, tint: true }], [bond]).blacken]).toEqual([0]);
-    expect([...inkFixes([fill], [bond]).blacken]).toEqual([]);
-    // running out over its edge, and onto a shape that stays dark
-    const out = { ...bond, x2: 160 }, dark = { order: 2, ink: 'black' as const, x1: 120, y1: 0, x2: 200, y2: 50 };
-    expect([...inkFixes([{ ...fill, tint: true }], [out]).blacken]).toEqual([0]);
-    expect([...inkFixes([{ ...fill, tint: true }, dark], [out]).blacken]).toEqual([]);
-    // (a slide's own white background under both)
-    const slide = { order: 0, ink: 'white' as const, x1: 0, y1: 0, x2: 960, y2: 540 };
-    expect([...inkFixes([slide, { ...fill, tint: true }], [out]).blacken]).toEqual([0]);
+    expect(recolorMarkup('<td style="background:#ffcc66;color:red"></td><td style="background:#fff"></td>', 'bw')).toMatch(/^<td data-tint="1" [^>]*><\/td><td style/);
+  });
+  it('leaves the box of an atom-map number a background', () => {
+    const doc = new Doc();
+    doc.bulk(() => { const a = doc.addAtom(20, 20), b = doc.addAtom(50, 20); doc.addBond(a.id, b.id, 1); Object.assign(a, { showNumber: true, atomNumber: '1', mapNo: 1 }); });
+    const pic = recordPicture(doc)!, svg = itemsToSvg(pic.items, pic.box, true);
+    const box = [...svg.matchAll(/<path [^>]*fill="#(?:fff|ffffff)"[^>]*>/g)].map((m) => m[0]);
+    expect(box.length).toBeGreaterThan(0);
+    for (const b of box) expect(b).not.toContain('data-ink');
   });
   it('looks at each bond where it is, not at all the bonds of a page as one', () => {
     const doc = new Doc();
@@ -67,13 +81,21 @@ describe('Pure Black and White keeps bonds, arrows and symbols', () => {
     const ring = (x1: number, x2: number) => [{ k: 'M', x: x1, y: x1 }, { k: 'L', x: x2, y: x1 }, { k: 'L', x: x2, y: x2 }, { k: 'Z' }] as const;
     const svg = (segs: unknown[], fill: string) => itemsToSvg([{ kind: 'path', segs, fill, ink: true } as never], { x1: 0, y1: 0, x2: 50, y2: 50 }, true).match(/<path/g);
     expect(svg([...ring(0, 40), ...ring(10, 30)], '#000000')).toHaveLength(1);
+    // (one with a hole keeps the rest apart; and a hostile file's many dashes and long color stay small)
+    expect(svg([...ring(0, 40), ...ring(10, 30), ...ring(60, 70)], '#000000')).toHaveLength(2);
+    expect(svg([...ring(0, 10), ...ring(20, 30)], `rgb(0, 0, 0${' '.repeat(5000)})`)).toHaveLength(1);
+    const dashes = Array.from({ length: 50_000 }, (_, i) => [{ k: 'M', x: i, y: 0 }, { k: 'L', x: i + 0.5, y: 0 }]).flat();
+    const many = itemsToSvg([{ kind: 'path', segs: dashes, stroke: { color: '#000', width: 1, cap: 'butt', join: 'miter' }, ink: true } as never], { x1: 0, y1: 0, x2: 50, y2: 50 }, true);
+    expect(many.match(/<path/g)!.length).toBeLessThanOrEqual(2000);
+    expect(many.match(/M/g)).toHaveLength(50_000);
     expect(svg([...ring(0, 10), ...ring(20, 30)], 'rgba(0,0,0,0.5)')).toHaveLength(1);
     expect(svg([...ring(0, 10), ...ring(20, 30)], '#000000')).toHaveLength(2);
   });
-  it('prints the head of a light arrow in a spreadsheet black', () => {
+  it('marks the line and head of an arrow in a spreadsheet', () => {
     const svg = objectSvg({ id: 1, kind: 'shape', shape: 'arrow', x: 0, y: 0, w: 80, h: 20, line: '#ffff00' } as never);
     expect(recolorMarkup(svg, 'bw')).not.toMatch(/fill="#ffffff"/);
     expect(recolorMarkup(svg, 'bw')).toMatch(/fill="#000000" data-ink/);
+    expect(svg.match(/data-ink/g)).toHaveLength(2);
   });
   it('marks the bonds in every page printed: documents, slides and drawings', () => {
     // (main.ts is the app's shell and can't be loaded in a test: the print code is checked in its source)

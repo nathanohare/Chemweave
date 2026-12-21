@@ -52,6 +52,12 @@ function isTint(v: string): boolean {
   return !!c && luma(c) >= 0.5 && luma(c) <= 0.97;
 }
 
+/** Whether a style attribute paints a light color behind something (a cell's or a box's background). */
+function lightInCss(css: string): boolean {
+  const last = [...css.matchAll(/(?:^|;)\s*(?:background(?:-color)?|fill)\s*:\s*([^;]+)/gi)].pop();
+  return !!last && (last[1].match(/#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-zA-Z]+\b/g) ?? []).some(isTint);
+}
+
 /** Every color in a value ("1px solid red", "#f00", "rgb(1, 2, 3)"), each changed; url(…) references kept. */
 function recolorValue(v: string, mode: ColorMode, paint: Paint): string {
   return v.replace(/url\([^)]*\)|#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-zA-Z]+\b/g, (tok) => (tok.startsWith('url(') ? tok : printColor(tok, mode, paint)));
@@ -97,6 +103,7 @@ export function recolorMarkup(html: string, mode: ColorMode): string {
       const a = an.toLowerCase();
       const v = dq ?? sq ?? '';
       const quote = dq !== undefined ? '"' : "'";
+      if (a === 'style' && mode === 'bw' && lightInCss(v)) tint = true;
       if (a === 'style') return `${sp}${an}${eq}${quote}${recolorCss(v, mode, text)}${quote}`;
       let p = ATTR_PAINT[a];
       if (!p) return all;

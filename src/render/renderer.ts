@@ -187,9 +187,12 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   return { text, size, at: { x: a.x + away.x * size * 0.8, y: a.y + away.y * size * 0.8 } };
 }
 
-/** Tell a recording (vector.ts) that what follows is ink, not a background; a real canvas has no use for it. */
-function markInk(ctx: CanvasRenderingContext2D, on: boolean): void {
-  if ('ink' in ctx) (ctx as { ink: boolean }).ink = on;
+/** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
+function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
+  if (!('ink' in ctx)) return false;
+  const c = ctx as { ink: boolean }, was = c.ink;
+  c.ink = on;
+  return was;
 }
 
 export class Renderer {
@@ -989,7 +992,10 @@ export class Renderer {
       const mapLook = docMapLook(doc.style);
       // (the box is measured at the weight the number is drawn in: the number's own bold face, or the bold of your own box format)
       const bold = !!(own?.face && own.face & 1) || (mapLook.look === 'custom' && mapLook.custom.bold);
+      // (its box is a background, for the number on it)
+      const inkWas = markInk(ctx, false);
       const look = paintMapBox(ctx, mapBox(p, measureText(a.atomNumber!, p.size, FONT_STACK, bold ? 'bold' : '')), a.mapNo!, doc.style.lineWidth, mapLook.look, mapLook.custom);
+      markInk(ctx, inkWas);
       ink = look.ink;
       // (not twice: a font with the weight written twice is no font, and the canvas keeps the one before)
       if (look.bold && !(own?.face && own.face & 1)) f = `bold ${f}`;

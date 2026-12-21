@@ -252,7 +252,7 @@ export function objectSvg(o: SheetObject): string {
   if (o.kind !== 'picture' || look.line !== 'none') {
     const d = clip ?? shapePath(shape, o.w, o.h, o.flipV);
     const lineish = isLine(o);
-    parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"/>`);
+    parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"${lineish ? ' data-ink="1"' : ''}/>`);
     const head = arrowHead(o, o.w, o.h, lw);
     if (head) parts.push(`<path d="${head}" fill="${line}" data-ink="1"/>`);
   }
