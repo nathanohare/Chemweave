@@ -12,7 +12,7 @@ import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
-import { COMPOUND, emptyContents, fieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, emptyContents, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -1879,6 +1879,8 @@ export interface RtfDeps {
   /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a NUMPAGES field shows in the saved file; 1 when not laid out). */
   pages?: string[];
   pageCount?: number;
+  /** Which text the markup view shown leaves out (deleted text in No Markup): it takes no number in the file either. */
+  gone?: (r: TextRun) => boolean;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -2054,7 +2056,7 @@ class RtfWriter {
 
   constructor(private t: DocText, private deps: RtfDeps) {
     this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
-    this.fields = fieldTexts(t, this.pageOf, this.pageTotal, undefined, this.seqCounts);
+    this.fields = savedFieldTexts(t, this.pageOf, this.pageTotal, deps.gone, this.seqCounts);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
@@ -2447,7 +2449,7 @@ class RtfWriter {
     if (o.kind === 'bib') {
       const base: TextRun = { ...r, obj: undefined, link: undefined };
       const entries: string[] = [];
-      for (const e of bibliography(this.t)) {
+      for (const e of bibliography(this.t, this.deps.gone)) {
         entries.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
       }
       // (plain text, every one: Word's BIBLIOGRAPHY field would be redone from Word's own source list, empty

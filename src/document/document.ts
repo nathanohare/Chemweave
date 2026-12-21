@@ -1125,14 +1125,20 @@ export function equationRun(id: number, style: rt.RunStyle): TextRun {
 
 /**
  * The text with each table's cells' text after its character, cell by cell: the order the
- * objects come in, for numbering captions and compounds wherever they are.
+ * objects come in, for numbering captions and compounds wherever they are. Text the markup view
+ * leaves out (`gone`) is left out with all it holds, but for its paragraph breaks.
  */
-export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false): TextRun[] {
-  if (!Object.values(t.objects).some((o) => o.kind === 'table' || o.kind === 'textbox' || o.kind === 'note')) return t.runs;
+export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false, gone?: (r: TextRun) => boolean): TextRun[] {
+  if (!gone && !Object.values(t.objects).some((o) => o.kind === 'table' || o.kind === 'textbox' || o.kind === 'note')) return t.runs;
   const out: TextRun[] = [];
   const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
     for (const r of runs) {
+      if (gone?.(r)) {
+        const breaks = r.obj === undefined ? r.text.replace(/[^\n]/g, '') : '';
+        if (breaks) out.push({ ...r, text: breaks });
+        continue;
+      }
       out.push(r);
       const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
       // a table's cells (and those of any table inside them)
@@ -1294,6 +1300,23 @@ export function pastedObjects(t: DocText, own: Record<number, DocObject>, sameDo
     ids.set(was, id);
     objects[id] = sameNumber(was, o) ? { kind: 'ref', target: was } : o;
   }
+  // figures copied as a group are a group of their own here, never part of one already in the document
+  const used = new Set<number | undefined>(Object.values(t.objects).map((o) => floatOf(o)?.group));
+  const groups = new Map<number, number[]>();
+  for (const id of ids.values()) {
+    const g = t.objects[id] ? undefined : floatOf(objects[id])?.group;
+    if (g !== undefined) groups.set(g, [...groups.get(g) ?? [], id]);
+  }
+  let free = 1;
+  for (const members of groups.values()) {
+    while (used.has(free)) free++;
+    // (one figure of a group, copied without the others, is in no group)
+    const g = members.length > 1 ? free++ : undefined;
+    for (const id of members) {
+      const { group: _g, ...fl } = floatOf(objects[id])!;
+      objects[id] = { ...objects[id], float: g === undefined ? fl : { ...fl, group: g } } as DocObject;
+    }
+  }
   // a reference copied from another document, to a caption or number that was not copied with it, points at nothing here (its number there is some other object's here)
   if (!sameDoc) for (const id of ids.values()) {
     const o = objects[id];
@@ -1385,6 +1408,7 @@ function romanValue(text: string): number | null {
  * "label and number" does: the caption's text from its start up to the number ("Figure S3").
  * A reference to a compound shows just its number. A citation shows the numbers of the
  * references it cites (in the order references are first cited).
+ * Text the markup view leaves out (`gone`: deleted text in No Markup) takes no number, and is given none here.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
 export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
@@ -1393,10 +1417,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   const top = t.runs;
   const resets = headingResets(t);
   // numbers inside tables count in their place too
-  t = { ...t, runs: flatRuns(t) };
+  t = { ...t, runs: flatRuns(t, false, gone) };
   const order = objectsInText(t.runs);
-  // (a note in text the markup view leaves out, as deleted text in No Markup, takes no number)
-  const left = gone ? new Set(t.runs.filter((r) => r.obj !== undefined && gone(r)).map((r) => r.obj)) : null;
   let foot = 0, end = 0;
   // a compound number deleted while later mentions remain: the first of them is the number now
   const standIns = order.some((id) => t.objects[id]?.kind === 'ref') ? compoundStandIns(t, order) : null;
@@ -1411,7 +1433,6 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     }
     // footnotes and endnotes are numbered apart, each in its own format
     if (o?.kind === 'note') {
-      if (left?.has(id)) continue;
       shown.set(id, o.end ? noteLabel(++end, t.notes?.end ?? END_FORMAT) : noteLabel(++foot, t.notes?.foot ?? FOOT_FORMAT));
       continue;
     }
@@ -1426,7 +1447,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     shown.set(id, o.hidden ? SEQ_HIDDEN_TEXT : o.text || String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
-    const lined = flatRuns({ runs: top, objects: t.objects }, true);
+    const lined = flatRuns({ runs: top, objects: t.objects }, true, gone);
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
     for (const id of order) {
@@ -1442,7 +1463,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     }
   }
   // (citations in footnotes too, as note styles put them)
-  if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts(t)) shown.set(id, s);
+  if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
     const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props, gone, shown };
@@ -1452,6 +1473,19 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       if (o?.kind === 'field') shown.set(id, fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
     }
   }
+  return shown;
+}
+
+/**
+ * What each field shows in a saved file: as fieldTexts in the view shown (`gone`), and for the fields
+ * that view leaves out, still in the file as tracked changes, what they show with everything counted.
+ */
+export function savedFieldTexts(t: Parameters<typeof fieldTexts>[0], pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+  const shown = fieldTexts(t, pages, pageCount, gone, numbers);
+  if (!gone) return shown;
+  const all = new Map<number, number>();
+  for (const [id, s] of fieldTexts(t, pages, pageCount, undefined, all)) if (!shown.has(id)) shown.set(id, s);
+  for (const [id, n] of all) if (numbers && !numbers.has(id)) numbers.set(id, n);
   return shown;
 }
 

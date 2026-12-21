@@ -451,13 +451,16 @@ export interface Citing {
 export const formatOf = (t: Pick<Citing, 'citeStyle' | 'citeOptions'>): CiteFormat => citeFormat(t.citeStyle, t.citeOptions);
 const asFormat = (style: CiteStyle | CiteFormat | undefined): CiteFormat => (typeof style === 'object' ? style : citeFormat(style ?? DEFAULT_STYLE));
 
-/** The ids of the fields in the text, in order, with those in a table's cells after the table and those in a footnote after its number. */
-export function fieldOrder(t: Pick<Citing, 'runs' | 'objects'>): number[] {
+/**
+ * The ids of the fields in the text, in order, with those in a table's cells after the table and those in a footnote after its number.
+ * `gone`: what the markup view leaves out (deleted text in No Markup), left out here with all it holds.
+ */
+export function fieldOrder(t: Pick<Citing, 'runs' | 'objects'>, gone?: (r: TextRun) => boolean): number[] {
   const out: number[] = [];
   const seen = new Set<number>();
   const walk = (runs: TextRun[]): void => {
     for (const r of runs) {
-      if (r.obj === undefined) continue;
+      if (r.obj === undefined || gone?.(r)) continue;
       for (let i = 0; i < r.text.length; i++) out.push(r.obj);
       if (seen.has(r.obj)) continue;
       seen.add(r.obj);
@@ -474,12 +477,15 @@ export function fieldOrder(t: Pick<Citing, 'runs' | 'objects'>): number[] {
 /**
  * The number each cited reference gets: 1 for the first cited, and so on in order of first
  * citation (within one citation, in the order its references were chosen). References that
- * are not cited, and citations of references that were deleted, get none.
+ * are not cited, and citations of references that were deleted, get none. Nor do those cited
+ * only in text the markup view leaves out (`gone`), except while a reference manager's own text
+ * is shown: it counted every citation, so its numbers and the list must both.
  */
-export function citationNumbers(t: Citing): Map<string, number> {
+export function citationNumbers(t: Citing, gone?: (r: TextRun) => boolean): Map<string, number> {
   const known = new Set((t.references ?? []).map((r) => r.id));
   const out = new Map<string, number>();
-  for (const id of fieldOrder(t)) {
+  const managed = !!gone && Object.values(t.objects).some((o) => o.kind === 'cite' && !!o.refs?.length && o.live?.text !== undefined && o.live.all === undefined && o.live.for === o.refs.join(' '));
+  for (const id of fieldOrder(t, managed ? undefined : gone)) {
     const o = t.objects[id];
     if (o?.kind !== 'cite') continue;
     for (const r of o.refs ?? []) if (known.has(r) && !out.has(r)) out.set(r, out.size + 1);
@@ -590,14 +596,16 @@ export function withCitesRaised<T extends Raisable>(t: T, sup: boolean): T {
 /** A citation Zotero is putting in (its text set, no references yet). */
 const managerPlaceholder = (o: { refs?: string[]; live?: ShownByManager }): boolean => !o.refs?.length && o.live?.text !== undefined && o.live.for === '';
 
-/** What every citation in the text shows, by its field's id. */
-export function citationTexts(t: Citing): Map<number, string> {
-  const numbers = citationNumbers(t);
+/** What every citation in the text shows, by its field's id (none for one the markup view leaves out, `gone`). */
+export function citationTexts(t: Citing, gone?: (r: TextRun) => boolean): Map<number, string> {
+  const numbers = citationNumbers(t, gone);
+  const inView = gone && new Set(fieldOrder(t, gone));
+  const left = inView && new Set(fieldOrder(t).filter((id) => !inView.has(id)));
   const all = [...numbers.keys()].join(' ');
   const f = formatOf(t);
   const out = new Map<number, string>();
   for (const [k, o] of Object.entries(t.objects)) {
-    if (o.kind !== 'cite') continue;
+    if (o.kind !== 'cite' || left?.has(Number(k))) continue;
     const refs = o.refs ?? [];
     // what Zotero (or a manager whose text was kept on open) showed, while the citation cites what it did then
     if (o.live?.text !== undefined && o.live.for === refs.join(' ') && (o.live.all === undefined || o.live.all === all)) { out.set(Number(k), o.live.text); continue; }
@@ -687,9 +695,9 @@ export function bibLabel(n: number, style?: CiteStyle | CiteFormat): string {
  * bibliography (or a manager's bibliography kept as Word had it) is up to date (the same
  * references cited, in the same order), its own entries.
  */
-export function bibliography(t: Citing): BibEntry[] {
+export function bibliography(t: Citing, gone?: (r: TextRun) => boolean): BibEntry[] {
   const style = formatOf(t);
-  const numbers = citationNumbers(t);
+  const numbers = citationNumbers(t, gone);
   const byId = new Map((t.references ?? []).map((r) => [r.id, r]));
   const cited = [...numbers.keys()];
   const zotero = Object.values(t.objects).find((o) => o.kind === 'bib' && o.live?.entries && o.live.for === cited.join(' '))?.live?.entries;

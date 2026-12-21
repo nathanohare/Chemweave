@@ -7,7 +7,7 @@ import { TextEditing, type ChangeKind } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
 import { cellMargins } from './table-styles';
 import { DocLayouter, boxTextTop, movedLayout, type DocLayout } from './doc-layout';
-import { reviewAuthor, revisionDate, type ReviewView } from './revisions';
+import { goneInView, hasChangesAnywhere, reviewAuthor, revisionDate, type ReviewView } from './revisions';
 import { setPart } from '../table';
 import { FigurePictures } from './figures';
 import { BOX_PAD, newDocument, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
@@ -39,6 +39,13 @@ const INDENT = 36;
 export const paragraphPages = new WeakMap<DocText, string[]>();
 /** How many pages each document was last laid out in (for the number of pages a Word file's fields show). */
 export const pageTotals = new WeakMap<DocText, number>();
+/** The markup view each document was last laid out in. */
+const reviewViews = new WeakMap<DocText, ReviewView>();
+/** Which text the markup view a document was last laid out in leaves out, so a saved file's numbers are those shown (none when nothing is tracked). */
+export function goneAsShown(t: DocText): ((r: TextRun) => boolean) | undefined {
+  const v = reviewViews.get(t);
+  return v && hasChangesAnywhere(t) ? (r) => goneInView(r, v) : undefined;
+}
 
 /**
  * A text box, note or table cell being typed into: its own editing, the object it makes of the
@@ -413,6 +420,7 @@ export class DocFile {
     this.printer ??= { layouter: new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) }), memo: null };
     this.printer.layouter.review = this.layouter.review;
     const t = this.t;
+    reviewViews.set(t, this.layouter.review);
     if (this.printer.memo?.t !== t) {
       const lay = this.printer.layouter.layout(t);
       this.printer.memo = { t, lay };
@@ -426,6 +434,7 @@ export class DocFile {
     const v = this.shown;
     if (this.memo?.frame !== frame || this.memo.view !== v) {
       const t = frame as DocText;
+      reviewViews.set(t, this.layouter.review);
       let lay: DocLayout;
       if (!continuous(v.kind)) {
         lay = this.layouter.layout(t);
