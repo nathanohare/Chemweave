@@ -13,6 +13,7 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 // cycle is harmless)
 import { diagramContents } from '../design/diagrams';
 import { addStructureParts } from './compound-parts';
+import { repeatBracketsOf } from '../chem/move-structure';
 
 export interface Selection {
   atoms: Set<number>;
@@ -114,7 +115,7 @@ function ownFocus(a: Pick<Unit, 'focus' | 'own'>, b: Pick<Unit, 'focus' | 'own'>
 export type Align = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
 
 /** The selection as separate objects: one per structure, caption, arrow and shape. */
-export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
+export function pieces(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const out: Unit[] = [];
   const seen = new Set<number>();
   // a frame that follows its contents is one object with them (as when dragged)
@@ -180,6 +181,25 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
 }
 
 /**
+ * The things to line up, space out, wrap or keep clear of each other: as pieces, with each structure's
+ * repeat brackets one object with it, picked or not. Moved on their own, or left where they were, they
+ * would enclose other atoms, and the structure would be another compound (chem/move-structure.ts).
+ */
+export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
+  const us = pieces(doc, sel, m);
+  const bracketsOf = repeatBracketsOf(doc);
+  const own = new Set<number>();
+  for (const u of us) for (const id of u.atoms.length ? bracketsOf(new Set(u.atoms)) : []) {
+    if (u.shapes.includes(id) || own.has(id)) continue;
+    own.add(id);
+    u.shapes.push(id);
+    // (a frame round its contents keeps its own box)
+    if (!doc.shapes.get(u.shapes[0])?.frame) u.box = unionRect(u.box, shapeBox(doc.shapes.get(id)!));
+  }
+  return own.size ? us.filter((u) => u.atoms.length || u.captions.length || u.arrows.length || u.shapes.length !== 1 || !own.has(u.shapes[0])) : us;
+}
+
+/**
  * The units with grouped things (Format > Group) joined into one, so a group lines up and spaces
  * out as a single object, as in PowerPoint (issue #405).
  */
@@ -232,7 +252,7 @@ export function atomsBox(doc: Doc, atoms: Iterable<number>, m: Measure): Rect {
 /** Box round everything selected. */
 export function selectionBox(doc: Doc, sel: Selection, m: Measure): Rect | null {
   let r: Rect | null = null;
-  for (const u of units(doc, sel, m)) r = unionRect(r, u.box);
+  for (const u of pieces(doc, sel, m)) r = unionRect(r, u.box);
   return r;
 }
 
@@ -411,6 +431,9 @@ export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<n
 
 export function snapshot(doc: Doc, sel: Selection, m: Measure): Snapshot {
   sel = withFrameContents(doc, sel);
+  // (a structure turned, turned over or resized takes its repeat brackets with it, picked or not)
+  const brackets = repeatBracketsOf(doc)(sel.atoms);
+  if (brackets.length) sel = { ...sel, shapes: new Set([...sel.shapes, ...brackets]) };
   const pick = <T>(ids: Set<number>, map: Map<number, T>) => [...ids].map((id) => map.get(id)).filter((x): x is T => !!x);
   // bonds turned over with a flip: those inside the selection
   const bonds = [...doc.bonds.values()].filter((b) => sel.atoms.has(b.a1) && sel.atoms.has(b.a2));

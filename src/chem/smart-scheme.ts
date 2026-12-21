@@ -25,6 +25,7 @@ import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
+import { repeatBracketsOf, structureMover } from './move-structure';
 
 export type SmartLayout = 'line' | 'rows' | 'snake' | 'down' | 'tree' | 'cycle';
 
@@ -581,7 +582,7 @@ function circleMiddle(doc: Doc, arrows: number[]): Vec | null {
 /** Move everything in a frame by (dx, dy). Call inside an edit. */
 function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
   const mem = frameMembers(doc, f);
-  doc.moveAtoms([...mem.atoms], dx, dy);
+  structureMover(doc)(mem.atoms, { x: dx, y: dy }, undefined, mem.shapes);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
   for (const id of mem.shapes) moveItemShape(doc, id, { x: dx, y: dy }, mem.atoms);
@@ -1662,6 +1663,8 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const scaleRun = (r: TextRun): TextRun => ({ ...r, size: Math.max(2, Math.round((r.size ?? baseSize) * k * 100) / 100) });
 
   const mem = frameMembers(doc, s.frame);
+  // (the structures' repeat brackets too, which the scheme doesn't list)
+  for (const id of repeatBracketsOf(doc)(mem.atoms)) mem.shapes.add(id);
   for (const aid of mem.atoms) {
     const a = doc.atoms.get(aid);
     if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
@@ -1819,8 +1822,9 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   // one moved in this change already, dragged along with the species)
   const going = [...l.above, ...l.below, ...l.inside].filter((it) => !handled(it));
   const together = atomsOf(going);
+  const move = structureMover(doc);
   for (const it of going) {
-    if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
+    if (it.atoms.length) move(it.atoms, d, together);
     else if (it.caption !== undefined) {
       const c = doc.captions.get(it.caption);
       if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
@@ -1854,12 +1858,12 @@ function simpleLoop(data: SmartData, read: SmartRead): boolean {
     && read.links.every((l, k) => l.from === k && l.to === (k + 1) % n);
 }
 
-/** Move everything of a species by d. */
-function shiftSlot(doc: Doc, slot: Slot, d: Vec): void {
+/** Move everything of a species by d (`move`: a structure with its repeat brackets, one mover for all the species moved). */
+function shiftSlot(doc: Doc, slot: Slot, d: Vec, move: ReturnType<typeof structureMover>): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
   const together = atomsOf([...slot.items, ...slot.labels]);
   for (const it of [...slot.items, ...slot.labels]) {
-    if (it.atoms.length) doc.moveAtoms(new Set(it.atoms), d.x, d.y);
+    if (it.atoms.length) move(it.atoms, d, together);
     if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
     if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
   }
@@ -1879,7 +1883,8 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
   if (!data || !read || !simpleLoop(data, read) || read.slots.length < 3) return false;
   const e = fitEllipse(read.slots.map((sl) => mid(sl.box)));
   if (!e) return false;
-  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }); }
+  const move = structureMover(doc);
+  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move); }
   refitCycle(doc, read, data.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap, e, undefined, !!data.reagentArrows);
   return true;
 }

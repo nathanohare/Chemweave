@@ -24,6 +24,7 @@ import { arialWidth } from '../text-metrics';
 import { tint } from '../colours';
 import { frameBox } from '../editor/frames';
 import { hasPins, followPins } from '../chem/pins';
+import { structureMover } from '../chem/move-structure';
 import { gluePoint, shapeBox } from '../objects';
 import { HEX_CELL, geoDef, sectorBox, sectorId, sliceId, textArea } from './geo';
 import { findIcons, iconsLoaded, isIconId, ICON_PREFIX } from './icons';
@@ -1687,6 +1688,8 @@ export function applyDiagramStructures(
       for (const aid of oldAtoms) doc.removeAtom(aid);
     }
 
+    // (a structure kept is moved with its repeat brackets, found before the new ones are put down)
+    const move = structureMover(doc);
     for (const [line, contents] of toPlace) {
       const placed = placeHeldContents(doc, contents);
       if (placed.atoms.size) placedByLine.set(line, placed);
@@ -1720,7 +1723,7 @@ export function applyDiagramStructures(
       const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2;
       const dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
       if (Math.hypot(dx, dy) >= 0.01) {
-        doc.moveAtoms(placed.atoms, dx, dy);
+        move(placed.atoms, { x: dx, y: dy });
         for (const cid of placed.captions) {
           const c = doc.captions.get(cid);
           if (c) doc.updateCaption(cid, { x: c.x + dx, y: c.y + dy });
@@ -1811,6 +1814,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
   const round2 = (v: number) => Math.round(v * 100) / 100;
   let structures: Set<number>[] | undefined;
   let shifted = false;
+  let move: ReturnType<typeof structureMover> | undefined;
   for (const frame of frames) {
     const prior = before.get('s' + frame.id) as Shape | null | undefined;
     if (!anyAtomChanged && !prior && !frame.diagram!.figs) continue;
@@ -1860,7 +1864,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
       if (!(room && b)) continue;
       const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2, dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
       if (Math.hypot(dx, dy) < 0.01) continue;
-      doc.moveAtoms(atoms, dx, dy);
+      (move ??= structureMover(doc))(atoms, { x: dx, y: dy });
       for (const c of doc.captions.values()) {
         if (movedCaps.has(c.id) || now.frame!.captions.includes(c.id)) continue;
         if (c.attach?.atoms.some((id) => atoms.has(id))) {

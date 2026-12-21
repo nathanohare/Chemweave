@@ -94,6 +94,7 @@ import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
+import { repeatBracketsOf } from '../chem/move-structure';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
@@ -399,6 +400,8 @@ interface Drag {
   ctrl: boolean;
   /** Ctrl+drag: the atoms there were before the copy was made, which stay put (a table or diagram copied over them doesn't take them along). */
   stay?: ReadonlySet<number>;
+  /** A drag that moves the selection: the repeat brackets that go with its structures, as they were round them when it began. */
+  brackets?: readonly number[];
   mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'sketch' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot';
   last: Vec;
   /** A TLC plate's spot pressed (the plate not locked): dragging moves it up or down its lane, changing its Rf. */
@@ -1889,7 +1892,7 @@ export class Editor {
         if (!d.wallBox) { const b = this.selBox(); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
         if (d.wallBox) to = clampMove(d.wallBox, to, walls);
       }
-      this.moveSelection(to.x - done.x, to.y - done.y, d.stay);
+      this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
       // arrows and lone pairs stuck to what moves go along with it as it goes
       if (hasPins(this.doc)) followPins(this.doc);
       d.applied = to;
@@ -6195,7 +6198,7 @@ export class Editor {
     return true;
   }
 
-  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>): void {
+  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>, drag?: { brackets?: readonly number[] }): void {
     const doc = this.doc;
     // a frame that follows its contents takes them with it
     const sel: Selection = { atoms: new Set(this.sel.atoms), bonds: this.sel.bonds, captions: new Set(this.sel.captions), arrows: new Set(this.sel.arrows), shapes: new Set(this.sel.shapes) };
@@ -6215,6 +6218,10 @@ export class Editor {
       const m = frameMembers(doc, f);
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
+    // the structures' repeat brackets go with them, picked or not (in a drag, those round them where it began)
+    const brackets = drag?.brackets ?? repeatBracketsOf(doc)(sel.atoms);
+    if (drag) drag.brackets = brackets;
+    for (const id of brackets) sel.shapes.add(id);
     doc.moveAtoms(sel.atoms, dx, dy);
     // (what is stuck to atoms moved with it keeps where it was put in step, so it stays stuck however far off them it is)
     const d = { x: dx, y: dy };
@@ -6786,11 +6793,12 @@ export class Editor {
    */
   autoArrange(): boolean {
     // (quick look first: three or more structures)
-    const frags = this.sel.atoms.size ? this.doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : this.wholeDrawingFragments();
+    const doc = this.doc;
+    const frags = this.sel.atoms.size ? doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : this.wholeDrawingFragments();
     if (frags.length < 3) return false;
     const us = this.gridUnits();
-    // three or more structures and nothing else (a scheme is Clean Up Reaction's to tidy)
-    if (us.length < 3 || us.some((u) => !u.atoms.length || u.arrows.length || u.shapes.length)) return false;
+    // three or more structures (with their repeat brackets) and nothing else (a scheme is Clean Up Reaction's to tidy)
+    if (us.length < 3 || us.some((u) => !u.atoms.length || u.arrows.length || u.shapes.some((id) => doc.shapes.get(id)?.kind !== 'bracket'))) return false;
     const boxes = us.map((u) => u.box);
     const shape = inferGrid(boxes);
     if (!shape) return false;
@@ -6889,9 +6897,11 @@ export class Editor {
       if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = rule(b); if (to !== b.display) turned.push([id, to]); }
       return { m, atoms, bonds, turned };
     });
+    // (each as it is before any is turned, with its own repeat brackets round it)
+    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure()));
     doc.edit(name, () => {
-      for (const { m, atoms, bonds, turned } of plans) {
-        const snap = snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure());
+      for (const [k, { m, atoms, turned }] of plans.entries()) {
+        const snap = snaps[k];
         transform(doc, snap, m.f, m.mirror);
         if (m.mirror) {
           for (const [id, display] of turned) doc.updateBond(id, { display });
@@ -8134,6 +8144,8 @@ export class Editor {
     const doc = this.doc, s = withFrameContents(this.doc, this.sel);
     const c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
     const at = (p: Vec): Vec => add(c, mul(sub(p, c), f));
+    // (with the structures' repeat brackets, picked or not)
+    const shapes = new Set([...s.shapes, ...repeatBracketsOf(doc)(s.atoms)]);
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
@@ -8158,7 +8170,7 @@ export class Editor {
         // (an end stuck to atoms resized with it stays stuck where it was put: see mapPin)
         doc.updateArrow(id, { tail: at(r.tail), head: at(r.head), headLength: r.headLength * f, headWidth: r.headWidth * f, ...own, ...(r.pin ? { pin: mapArrowPins(r.pin, at, s.atoms) } : {}) });
       }
-      for (const id of s.shapes) {
+      for (const id of shapes) {
         const sh = doc.shapes.get(id);
         if (!sh) continue;
         const p1 = at({ x: sh.x1, y: sh.y1 }), p2 = at({ x: sh.x2, y: sh.y2 });

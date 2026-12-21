@@ -4,7 +4,7 @@
 
 import type { Doc, Entity, Frame, Shape } from '../model';
 import type { Rect } from '../geom';
-import { selectionBox, POINTS, rememberingMeasure, units, type Measure, type Selection } from './arrange';
+import { selectionBox, POINTS, rememberingMeasure, pieces, type Measure, type Selection } from './arrange';
 import { shapeBox } from '../objects';
 
 /** The default gap round a frame's contents: half a bond length, as boxes round schemes are usually drawn. */
@@ -111,7 +111,7 @@ export function thingsInside(doc: Doc, r: Rect, m: Measure, skip?: number): Pick
   };
   const out = { atoms: [] as number[], captions: [] as number[], arrows: [] as number[], shapes: [] as number[] };
   const tol = 0.5;
-  for (const u of units(doc, all, m)) {
+  for (const u of pieces(doc, all, m)) {
     const b = u.box;
     if (b.x1 < r.x1 - tol || b.y1 < r.y1 - tol || b.x2 > r.x2 + tol || b.y2 > r.y2 + tol) continue;
     // a frame inside a frame stays a thing of its own
