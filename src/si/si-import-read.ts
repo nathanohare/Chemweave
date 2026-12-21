@@ -611,17 +611,49 @@ export function toLines(spans: Span[]): Line[] {
   return lines;
 }
 
-const PAGE_NUMBER = rx('^(?:page\\s*)?S?\\s?-?\\d{1,4}(?:\\s*(?:of|/)\\s*\\d+)?$', 'i');
+export const PAGE_NUMBER = rx('^(?:page\\s*)?S?\\s?-?\\d{1,4}(?:\\s*(?:of|/)\\s*\\d+)?$', 'i');
 export const TOP_BAND = 0.12;     // running heads are in the top 12% of a page (bottom: 8%)
 const NUMBERISH = /^[-−–+]?\d+(?:[.,]\d+)?$/;
-const stripDigits = (text: string): string => text.toLowerCase().replace(/\d+/g, '#');
+export const stripDigits = (text: string): string => text.toLowerCase().replace(/\d+/g, '#');
 
-/** Mostly numbers (an axis and peak labels), with a ppm axis or an NMR header; or hardly any text besides a spectrum's header. */
-function isSpectrumPage(lines: Line[]): boolean {
+/** The numbers of a line that is nothing else (an axis's tick labels, perhaps with "ppm" at its end), in order; none for any other line. */
+export function numberLine(text: string): number[] {
+  const words = text.split(/\s+/).filter((w) => w && !/^\(?ppm\)?$/i.test(w));
+  return words.length && words.every((w) => NUMBERISH.test(w)) ? words.map((w) => Number(w.replace(/[−–]/g, '-').replace(',', '.'))) : [];
+}
+
+/** Whether a line is a spectrum's axis: five numbers or more, evenly spaced (a tick label or two can be missing). */
+function isAxis(text: string): boolean {
+  const n = numberLine(text);
+  if (n.length < 5) return false;
+  const steps = n.slice(1).map((x, i) => x - n[i]);
+  const step = steps.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+  return step !== 0 && steps.every((s) => { const k = s / step; return k > 0.9 && k < 4.1 && Math.abs(k - Math.round(k)) < 0.1; });
+}
+
+const TABLE_CAPTION = rx('^(?:(?:Supplementary|Supporting)\\s+)?Table\\s+S?\\d', 'i');
+// a compound's data as text: a peak list after δ or in "7.26 (d, J = …", a mass found and calculated
+const DATA_TEXT = rx('δ\\s*:?\\s*[-−–]?\\d|\\bJ\\s?=\\s?\\d|\\(\\s*(?:br\\s+)?(?:s|d|t|q|m|dd|dt|td|ddd)\\s*,[^()]{0,40}\\d\\s?H\\b|\\bHR-?MS\\b|\\bcalc(?:ulate)?d\\b|\\bfound\\b');
+
+/** A table's page: its caption, or rows of numbers in the same number of columns. */
+function isTablePage(lines: Line[]): boolean {
+  if (lines.some((L) => match(TABLE_CAPTION, linePlain(L)))) return true;
+  const rows = new Map<number, number>();
+  for (const L of lines) {
+    const words = linePlain(L).split(/\s+/).filter(Boolean);
+    if (words.filter((w) => NUMBERISH.test(strip(w, '()[],;'))).length < 3 || !columnar(L)) continue;
+    rows.set(words.length, (rows.get(words.length) ?? 0) + 1);
+  }
+  return Math.max(0, ...rows.values()) >= 8;
+}
+
+/** Mostly numbers (an axis and peak labels), with a ppm axis or an NMR header; or hardly any text besides a spectrum's header. A table of shifts, and a few lines of a compound's data, are text. */
+export function isSpectrumPage(lines: Line[]): boolean {
   const words = lines.flatMap((L) => linePlain(L).split(/\s+/).filter(Boolean));
   if (!words.length) return false;
   const numbers = words.filter((w) => NUMBERISH.test(strip(w, '()[],;'))).length;
   const text = lines.map(linePlain).join(' ');
+  if (isTablePage(lines) || (search(DATA_TEXT, text) && !lines.some((L) => isAxis(linePlain(L))))) return false;
   // (a page with lines of body text is text, whatever it mentions)
   const bodyLines = lines.filter((L) => linePlain(L).length > 90).length;
   const header = search(rx('\\bNMR\\b|\\bHPLC\\b|\\bSFC\\b|chromatogram|\\bIR\\s+spectr|\\bCOSY\\b|\\bHSQC\\b|\\bHMBC\\b|\\bNOESY\\b', 'i'), text);

@@ -24,6 +24,8 @@ export interface ImportedReference {
   keep: boolean;
   /** "" / "done" / why Crossref could not fill it. */
   looked_up: string;
+  /** Which of the SI's reference lists it is in, from 0 (0 when there is one). */
+  list?: number;
 }
 
 const MARKERS: [string, string, RegExp][] = [
@@ -51,13 +53,23 @@ export function splitEntries(textsIn: string[]): [string, string][] {
   const [kind, first] = style(texts[0]);
   if (!kind) return texts.flatMap((t, i) => parts(String(i + 1), t));
   const joined = ' ' + texts.join(' ');
+  // (where each paragraph starts in it)
+  const paraStarts = new Set<number>();
+  let at = 1;
+  for (const t of texts) { paraStarts.add(at); at += t.length + 1; }
   const pattern = MARKERS.find(([n]) => n === kind)![1];
   const starts: [number, number, number][] = [];
   let pos = 0, n = first;
   for (;;) {
     // the next number, after a space (the end of the entry before)
-    const m = search(rx(pattern.replace('{n}', String(n)) + '\\s*(?=\\S)', '', (m, t) => /\s$/.test(t.slice(0, m.index))), joined, pos);
+    const marker = rx(pattern.replace('{n}', String(n)) + '\\s*(?=\\S)', '', (m, t) => /\s$/.test(t.slice(0, m.index)));
+    let m = search(marker, joined, pos);
     if (!m) break;
+    // (a marker at a paragraph's start before one inside a paragraph: the issue number of "2010, 75 (2), 123" is no entry's)
+    if (n > first && kind !== 'plain' && !paraStarts.has(m.index)) {
+      for (let later = search(marker, joined, m.end); later; later = search(marker, joined, later.end)) if (paraStarts.has(later.index)) { m = later; break; }
+      if (!paraStarts.has(m.index) && insideEntry(joined, m.index, m.end)) { pos = m.end; continue; }
+    }
     if (n > first && (kind === 'plain' || kind === 'dot') && !search(rx('[.)\\]\\d/a-z]\\s*$'), joined.slice(0, m.index))) {
       pos = m.end;          // ("… 100 159–185": a number inside an entry)
       continue;
@@ -68,6 +80,11 @@ export function splitEntries(textsIn: string[]): [string, string][] {
   }
   if (!starts.length) return texts.map((t, i) => [String(i + 1), t]);
   return starts.flatMap(([num, , e], k) => parts(String(num), strip(joined.slice(e, k + 1 < starts.length ? starts[k + 1][1] : joined.length))));
+}
+
+/** Whether "(2)" at [from, to) of a reference list is an issue number inside an entry: punctuation after it, or a volume before it and a page after it. */
+function insideEntry(list: string, from: number, to: number): boolean {
+  return /[,;:.)]/.test(list.charAt(to)) || (/\d\s*$/.test(list.slice(Math.max(0, from - 4), from)) && /\d/.test(list.charAt(to)));
 }
 
 /** An entry with parts "(a) …; (b) …" or "a) …; b) …" as one entry per part. */
@@ -280,6 +297,17 @@ export const readList = (texts: string[]): ImportedReference[] =>
   splitEntries(texts).map(([number, text]) => ({ number, text, ref: parseReference(text), keep: true, looked_up: '' }));
 
 // ---------------------------------------------------------------------- citations
+
+/**
+ * {number as cited: [reference IDs]} for the text that cites list `list`: its own numbers, and the other lists' for
+ * numbers it doesn't have (a second list numbered on from the first).
+ */
+export function citationMapFor(found: ImportedReference[], ids: Map<number, string>, list: number): Map<string, string[]> {
+  const pick = (k: number): Map<string, string[]> => citationMap(found, new Map([...ids].filter(([i]) => (found[i].list ?? 0) === k)));
+  const out = pick(list);
+  for (const k of new Set(found.map((r) => r.list ?? 0))) if (k !== list) for (const [n, rids] of pick(k)) if (!out.has(n)) out.set(n, rids);
+  return out;
+}
 
 /** {number as cited: [reference IDs]}: "3" cites all of 3a, 3b…; `ids` gives each kept imported reference's ID (by its index in `found`). */
 export function citationMap(found: ImportedReference[], ids: Map<number, string>): Map<string, string[]> {

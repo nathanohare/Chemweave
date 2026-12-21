@@ -15,7 +15,7 @@
 
 import { writeMarkup, type Run } from './markup';
 import { boldShare, paraMarkup, paraText, type Para } from './si-import-read';
-import { isSectionHeading, splitRuns, type ImportedCompound, type ImportedGP, type ImportPlan, type SeqItem } from './si-import';
+import { goesOnAsSentence, isSectionHeading, splitRuns, type ImportedCompound, type ImportedGP, type ImportPlan, type SeqItem } from './si-import';
 import { readList } from './si-import-refs';
 import { finditer, fullmatch, isUpper, lstrip, match, rx, rstrip, search, strip, sub } from './py';
 
@@ -53,6 +53,7 @@ export interface ImportedSection {
   compounds: ImportedCompound[];
   gps: ImportedGP[];
   keep: boolean;
+  list: number;            // which of the SI's reference lists its citations are to (from 0)
   note: string;            // what the review window says about it
 }
 
@@ -78,7 +79,8 @@ const GENERAL = rx('^(?:general(?:\\s+(?:information|remarks?|methods?|considera
 const REFERENCES = rx('^(?:(?:supplementary|supplemental|supporting|SI)\\s+)?(?:references?(?:\\s+and\\s+notes)?|notes\\s+and\\s+references|bibliography|literature(?:\\s+cited)?|cited\\s+literature)\\s*:?$', 'i');
 const SPECTRA = rx('\\b(?:spectra|traces|chromatograms|copies\\s+of)\\b|(?:\\b\\d{1,3}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s?[A-Z][a-z]?\\s?(?:\\{[^}]*\\})?\\s?NMR\\s*\\(', 'i');
 // (a spectrum's own header: "6a ¹H NMR (600 MHz, CDCl3)")
-export const CAPTION = rx('^(?P<label>(?:(?:Supplementary|Supporting)\\s+)?(?:Figure|Fig\\.|Scheme|Chart|Table|Graph)\\s+S?\\d+[A-Za-z]?)\\s*(?:[.:|—–-]\\s*)?(?P<rest>.*)$', 's');
+export const CAPTION = rx('^(?P<label>(?:(?:Supplementary|Supporting)\\s+)?(?:Figure|Fig\\.|Scheme|Chart|Table|Graph)\\s+S?\\d+[A-Za-z]?)\\s*(?:[.:|—–-]\\s*)?(?P<rest>.*)$', 's',
+  (m, t) => !goesOnAsSentence(t.slice(m.index + m.groups!.label.length)), false);
 
 /** "1.2. Synthesis" → "Synthesis"; "IV. Experimental" → "Experimental" (the program numbers its sections itself). */
 export function stripNumber(text: string): string {
@@ -330,10 +332,11 @@ export function outline(plan: ImportPlan, bodySize: number): void {
   const oldRefs = new Map<string, ReturnType<typeof readList>[number]>();
   for (const r of plan.references as ReturnType<typeof readList>) oldRefs.set(`${r.number}\u0000${r.text}`, r);
   const sections: ImportedSection[] = [];
-  let counter = 0;
+  const references: ReturnType<typeof readList> = [];
+  let counter = 0, list = 0;
   const make = (kind: ImportedSection['kind'], name: string, kw: Partial<ImportedSection> = {}): ImportedSection => {
     counter++;
-    const s: ImportedSection = { key: `x${counter}`, kind, name, heading: '', parent: '', text: '', figures: new Map(), compounds: [], gps: [], keep: true, note: '', ...kw };
+    const s: ImportedSection = { key: `x${counter}`, kind, name, heading: '', parent: '', text: '', figures: new Map(), compounds: [], gps: [], keep: true, list, note: '', ...kw };
     sections.push(s);
     return s;
   };
@@ -358,8 +361,13 @@ export function outline(plan: ImportPlan, bodySize: number): void {
     const hasData = its.some(([k]) => k === 'compound' || k === 'gp');
     const texts = its.filter(([k]) => k === 'para').map(([, o]) => o as Para);
     if (!hasData && h && match(REFERENCES, name)) {
-      plan.references = readList(texts.filter((p) => paraText(p) && !levels.has(p)).map(paraText)).map((r) => oldRefs.get(`${r.number}\u0000${r.text}`) ?? r);
-      make('references', name, { heading: paraText(h), note: `${plan.references.length} reference(s), listed under References.` });
+      // (a list for each part of the SI: the text up to a list cites that one, the text after the last list the last)
+      // (a reference read before is kept as it is: its tick, and what Crossref filled in)
+      const found = readList(texts.filter((p) => paraText(p) && !levels.has(p)).map(paraText)).map((r) => Object.assign(oldRefs.get(`${r.number}\u0000${r.text}`) ?? r, { list }));
+      references.push(...found);
+      plan.references = references;
+      make('references', name, { heading: paraText(h), note: `${found.length} reference(s), listed under References.` });
+      if (found.length) list++;
       return;
     }
     if (!hasData && h && search(SPECTRA, name)) {
@@ -377,6 +385,7 @@ export function outline(plan: ImportPlan, bodySize: number): void {
     }
     builder.dataChapter(h, name, its);
   });
+  for (const s of sections) s.list = Math.min(s.list, Math.max(0, list - 1));
   for (const s of sections) {       // (names and ticks changed in the review window are kept)
     const old = oldSections.get(identity(s, sections));
     if (old) { s.name = old.name; s.keep = old.keep; }
@@ -435,6 +444,9 @@ class Builder {
     const where = new Map<Para, number>();
     items.forEach(([k, o], i) => { if (k === 'para') where.set(o as Para, i); });
     let pending: [string, string] | null = null;      // [label, caption] waiting for a figure
+    // the figures that took a waiting caption, and the place in `lines` of the line it was
+    const taken: { key: string; caption: [string, string]; at: number }[] = [];
+    const pictured = (p: Para): boolean => p.objects.some((o) => o.kind !== 'mnova' && !!o.picture?.length && (!spectra || o.kind === 'picture'));
     // a paragraph's pictures and drawings, as figures
     const putObjects = (p: Para): void => {
       for (const o of p.objects) {
@@ -447,7 +459,7 @@ class Builder {
           [fig.label, fig.caption] = pending;
           pending = null;
           // (the caption came first: its line becomes the figure's)
-          for (let k = lines.length - 1; k >= 0; k--) if (lines[k] === captionMarker(fig.label, fig.caption)) { lines.splice(k, 1); break; }
+          for (let k = lines.length - 1; k >= 0; k--) if (lines[k] === captionMarker(fig.label, fig.caption)) { lines.splice(k, 1); taken.push({ key: fig.key, caption: [fig.label, fig.caption], at: k }); break; }
         }
         lines.push(rstrip(`!figure{${fig.key}} ${fig.caption}`));
       }
@@ -505,7 +517,29 @@ class Builder {
           lines.push(rstrip(`!figure{${fig.key}} ${caption}`));
           continue;
         }
+        if (pictured(p) && !isTableLabel(label)) {   // (the caption's own picture, above it by a line break or floating beside it)
+          pending = null;
+          putObjects(p);
+          const own = [...figures.values()].pop()!;
+          own.label = label;
+          own.caption = caption;
+          lines[lines.length - 1] = rstrip(`!figure{${own.key}} ${caption}`);
+          continue;
+        }
         const last = lines.length ? lines[lines.length - 1] : '';
+        // (right below a picture that took a caption waiting above it: this one is the picture's when it has the same
+        // number, or no picture of its own follows; the other goes back to where it was, as text)
+        const lastTaken = taken[taken.length - 1];
+        const above = lastTaken && !isTableLabel(label) && last === rstrip(`!figure{${lastTaken.key}} ${lastTaken.caption[1]}`) ? lastTaken : null;
+        if (above && (above.caption[0] === label || !(i < paras.length && pictured(paras[i])))) {
+          const fig = figures.get(above.key)!;
+          fig.label = label;
+          fig.caption = caption;
+          lines[lines.length - 1] = rstrip(`!figure{${fig.key}} ${caption}`);
+          lines.splice(above.at, 0, captionMarker(...above.caption));
+          taken.pop();
+          continue;
+        }
         const target = match(rx('!(figure|table)\\{(\\w+)\\}$'), strip(last));
         if (target && !isTableLabel(label) && target.group(1) === 'figure') {
           const fig = figures.get(target.group(2)!)!;
@@ -516,6 +550,7 @@ class Builder {
         }
         pending = [label, caption];
         lines.push(captionMarker(label, caption));
+        putObjects(p);      // (a table's caption: its picture stays a figure of its own)
         continue;
       }
       const level = this.levels.get(p);
