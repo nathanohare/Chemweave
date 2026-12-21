@@ -147,11 +147,11 @@ export function searchedShift(q: string): number | null {
   return m ? Number(m[1].replace('−', '-')) : null;
 }
 
-/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). */
-const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+))?/g;
+/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 (or 9.8 E-11: a space only before a signed power, so "5 E2" stays two) or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). */
+const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?/g;
 /** A cell that is one number and nothing else, in any of those forms. */
 // (the same pattern, kept in step with NUMBERS)
-const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+))?$/;
+const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?$/;
 
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
 export function cellNumbers(c: Cell): number[] {
@@ -163,7 +163,7 @@ export function cellNumbers(c: Cell): number[] {
   return [...c.matchAll(NUMBERS)]
     .map((m) => {
       const mantissa = m[1].replace('−', '-');
-      const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5])?.replace('−', '-');
+      const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace('−', '-');
       return Number(pow !== undefined ? `${mantissa}e${pow}` : mantissa);
     });
 }
@@ -398,10 +398,29 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
   const plain = text.replace(/\r\n?/g, '\n');
   const sep = (plain.split('\n').find((l) => l.trim()) ?? '').includes('\t') ? '\t' : ',';
   // the rows, read over the whole text rather than line by line: a quoted cell may hold a line
-  // break, as a spreadsheet's CSV writes one (tab-separated text keeps its quotes as typed). A quote
+  // break, as a spreadsheet's CSV writes one (tab-separated text keeps its quotes as typed, but for a
+  // cell with a line break in it, which a spreadsheet's copy puts in quotes: quotedLines). A quote
   // opens a quoted cell only at the cell's start (as the sheet's own CSV reader does); one inside a
   // cell, such as an inch mark, is just a character. A quote that is never closed is read again line
   // by line, so it takes the rest of its own line, not every row after it (review of #1302).
+  /**
+   * The end of a quoted cell with a line break in it that starts at `from` (the place of its closing
+   * quote) in tab-separated text, or -1 when the quote is just a character: a tab before the closing
+   * quote, or anything but a tab or the line's end after it, is another cell's.
+   */
+  const quotedLines = (from: number): number => {
+    let lines = false;
+    for (let i = from + 1; i < plain.length; i++) {
+      const ch = plain[i];
+      if (ch === '\t') return -1;
+      if (ch === '\n') lines = true;
+      else if (ch === '"') {
+        if (plain[i + 1] === '"') i++;
+        else return lines && (i + 1 >= plain.length || plain[i + 1] === '\t' || plain[i + 1] === '\n') ? i : -1;
+      }
+    }
+    return -1;
+  };
   const read = (spanLines: boolean): string[][] | null => {
     const out: string[][] = [];
     // (`filled`: the cell so far has more than spaces in it, kept as a flag rather than looked for
@@ -431,6 +450,13 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
         } else if (ch === '\n' && !spanLines) { quoted = false; endRow(); }
         else { if (ch === '\n') broke = true; cur += ch; }
       } else if (ch === '"' && sep === ',' && !filled) { quoted = true; broke = false; cur = ''; }
+      else if (ch === '"' && !filled) {
+        // (looked for once a cell: `filled` from here on)
+        const end = quotedLines(i);
+        cur = end < 0 ? cur + ch : plain.slice(i + 1, end).replaceAll('""', '"');
+        if (end > 0) i = end;
+        filled = true;
+      }
       else if (ch === sep) endCell();
       else if (ch === '\n') endRow();
       else { cur += ch; if (!space) filled = true; }

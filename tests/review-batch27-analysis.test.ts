@@ -166,6 +166,34 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     return w;
   };
 
+  it('Goal Seek refuses a changing cell in a spilled array', async () => {
+    const { wb, ui, state } = setup(['Sheet1'], 0);
+    wb.build(() => {
+      wb.sheet.setInput(0, 0, '=SEQUENCE(2)');
+      wb.sheet.setInput(0, 1, '=A2*2');
+    });
+    const d = goalSeekOn(ui, state);
+    refBoxes(d)[1].value = '$A$2';
+    await submit(d);
+    expect(d.querySelector('.tool-error')?.textContent).toContain('changing cell');
+    expect(wb.sheet.cell(1, 0)).toBeUndefined();
+    expect(wb.sheet.value(1, 0)).toBe(2);
+    ToolWindow.open?.close();
+  });
+
+  it('Data Table refuses an input cell in a spilled array', async () => {
+    const { wb, ui, state } = setup(['Sheet1'], 0);
+    wb.build(() => { wb.sheet.setInput(0, 3, '=SEQUENCE(2)'); });
+    state.sel = { r1: 0, c1: 0, r2: 2, c2: 1 };
+    ui.dataTableWindow();
+    const d = open();
+    refBoxes(d)[1].value = '$D$2';
+    await submit(d);
+    expect(d.querySelector('.tool-error')?.textContent).toContain('input cell');
+    expect(wb.sheet.dataTables).toHaveLength(0);
+    ToolWindow.open?.close();
+  });
+
   it('Cancel puts the cell back and leaves nothing to undo or redo', async () => {
     const { wb, ui, state } = model();
     const d = goalSeekOn(ui, state);

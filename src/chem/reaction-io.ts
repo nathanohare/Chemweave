@@ -2,6 +2,8 @@
 // species joined by dots) and MDL RXN files (V2000: a $RXN header, the counts of reactants and
 // products, then each species as a $MOL molfile). Agents are what is written over the arrow.
 
+import { sdRecords } from '../io/molfile-3d';
+
 export interface ReactionParts<T> {
   reactants: T[];
   agents: T[];
@@ -105,9 +107,14 @@ export function cxSmilesLeftOut(extras: string): string[] {
 /**
  * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES
  * link nodes were left out, ..."); empty when nothing is. Every path that draws a SMILES says it, as
- * pasting one does.
+ * pasting one does. An SD file's text put where one structure goes has its first record drawn: the
+ * others are said here too, so each of those paths says them.
  */
 export function cxLeftOutNote(text: string): string {
+  if (text.includes('$$$$')) {
+    const n = sdRecords(text.replace(/\r\n?/g, '\n')).filter((r) => r.includes('M  END')).length;
+    return n > 1 ? `Only the first of ${n.toLocaleString('en-US')} structures was used.` : '';
+  }
   const cx = cxSmiles(text.trim());
   const out = cx ? cxSmilesLeftOut(cx.extras) : [];
   return out.length ? `Its CXSMILES ${out.join(', ')} were left out, as a drawing cannot show them, so check that the structure drawn is the one meant.` : '';

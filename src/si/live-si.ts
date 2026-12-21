@@ -22,6 +22,7 @@ import { displayId, normalizeId, type IdReport } from './compound-ids';
 import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
 import { countQueries, queryNotes, readMolfile } from '../io/chem-formats';
 import { v2000Counts } from '../chem/engine-guard';
+import { cxLeftOutNote } from '../chem/reaction-io';
 import { elementNumber } from '../chem/elements';
 import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import type { ProjectWarning } from './project-warnings';
@@ -549,7 +550,8 @@ export function molfileProblems(text: string): string[] {
  * A molfile pasted as a compound's structure (si-mode.ts Paste Structure), as the reader takes it:
  * `refused` when it has an atom list ([C,N], NOT [C,N] or an empty one), a query with no formula,
  * which the reader would narrow to one atom, as molfileProblems refuses one for the Live Link;
- * `notes` for its other query features the reader narrows (query bonds, query atom properties).
+ * `notes` for its other query features the reader narrows (query bonds, query atom properties), and
+ * for the records of an SD file's text after the first, which are not used.
  */
 export function pastedMolfileQueries(text: string): { refused: string | null; notes: string[] } {
   let mol: ReturnType<typeof readMolfile> = null;
@@ -558,7 +560,8 @@ export function pastedMolfileQueries(text: string): { refused: string | null; no
   if (!mol) return { refused: null, notes: [] };
   const n = countQueries(mol, {});
   if (n.queryAtoms || n.queryNotLists || n.queryEmptyLists) return { refused: COPIED_ATOM_LIST, notes: [] };
-  return { refused: null, notes: queryNotes(n).map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`) };
+  const rest = cxLeftOutNote(text);
+  return { refused: null, notes: [...(rest ? [rest] : []), ...queryNotes(n).map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`)] };
 }
 
 const COPIED_ATOM_LIST = 'The copied structure has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).';

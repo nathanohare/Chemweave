@@ -659,6 +659,7 @@ export class SheetAnalysis {
       const fk = keyOf(a.range.r1, a.range.c1), ck = keyOf(b.range.r1, b.range.c1);
       if (!sh.formulas.has(fk)) return 'Cell must contain a formula.';
       if (sh.formulas.has(ck)) return 'Cell must contain a value (the changing cell can\'t hold a formula).';
+      if (sh.spillOwner.has(ck)) return 'Cell must contain a value (the changing cell can\'t be part of a spilled array).';
       const target = this.numberOf(to, 'To value');
       if (typeof target === 'string') return 'Invalid value: enter the number the formula should reach.';
       const start = sh.values.get(ck);
@@ -711,6 +712,7 @@ export class SheetAnalysis {
         if (c.sheet !== s) return 'Input cell reference is not valid: it must be on this sheet.';
         if (c.range.r1 !== c.range.r2 || c.range.c1 !== c.range.c2) return 'Input cell reference is not valid: enter one cell.';
         if (s.formulas.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value, not a formula.';
+        if (s.spillOwner.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value of its own: it can\'t be part of a spilled array.';
         return `=${absText(c.range, null)}`;
       };
       const ri = read(row, 'row input cell'), ci = read(col, 'column input cell');

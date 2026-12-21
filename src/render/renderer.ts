@@ -28,7 +28,7 @@ import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
-import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
@@ -680,7 +680,7 @@ export class Renderer {
       if (!o) continue;
       const ds = doc.style, w = bondWidths(ds, b);
       let h = w.lineWidth / 2;
-      if (b.order === 1 || b.order === PARTIAL || b.display === 'dative' || (b.order === 1.5 && b.plain && !b.circle) || this.bondInfo(doc, b).pi) {
+      if (b.order === 1 || b.order === PARTIAL || b.display === 'dative' || (b.order === 1.5 && (b.circle ? circledLook(b) : b.plain)) || this.bondInfo(doc, b).pi) {
         // (a dashed bond starts and ends with a dash, so it meets other lines as a plain one does)
         if (b.display === 'dative' || b.display === 'hash' || b.display === 'hashWedge' || b.display === 'wavy' || b.display === 'wavyWedge' || b.display === 'hydrogen') continue;
         if (b.display === 'bold') h = w.boldWidth / 2;
@@ -1632,10 +1632,11 @@ export class Renderer {
     // ChemDraw's aromatic bond drawn as one line (no ring circle): drawn as the single bond would be
     if (b.order === 1.5 && b.plain && !b.circle) { this.bondPaths(doc, { ...b, order: 1, plain: undefined }, p, q, bb); return; }
 
-    // an aromatic ring drawn with a circle: a plain line, and the stretch of each ring's circle
-    // that faces this bond
+    // an aromatic ring drawn with a circle: a plain line (or the bond's own look, a wedge or dashes,
+    // as a single bond has it), and the stretch of each ring's circle that faces this bond
     if (b.order === 1.5 && b.circle) {
-      line(b.display === 'bold' ? bold : thin, s, e);
+      if (circledLook(b)) this.bondPaths(doc, { ...b, order: 1, circle: undefined, plain: undefined }, p, q, bb);
+      else line(b.display === 'bold' ? bold : thin, s, e);
       for (const { center, radius, ellipse } of this.bondInfo(doc, b).circles ?? []) {
         if (ellipse) {
           // a ring seen at an angle: its circle is an ellipse
@@ -3454,6 +3455,15 @@ function ovalShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: n
  * minus the box itself (corners of radius `r`).
  */
 function shadowBand(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, d: number): void {
+  if (d <= 0) return;
+  // (a shadow as far off as the box is wide or high: the moved box doesn't meet the box, and shows whole)
+  if (d >= Math.min(w, h)) { ctx.roundRect(x + d, y + d, w, h, r); return; }
+  // (nearly so: the moved box's far corner is past where the box's round corners begin, so the outline
+  // below would cross itself; drawn in pieces instead)
+  if (d + r > Math.min(w, h)) {
+    traceRegion(ctx, shadowPieces(shapePolygons({ id: 0, kind: 'rect', x1: x, y1: y, x2: x + w, y2: y + h, rounded: true, radius: r })[0], d, d));
+    return;
+  }
   const R = x + w, B = y + h;
   if (r >= d && r > 0) {
     // the two rounded outlines cross near the top-right and bottom-left corners
@@ -3486,6 +3496,9 @@ function shadowBand(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
   }
   ctx.closePath();
 }
+
+/** Whether an aromatic bond of a ring drawn with a circle has a look of its own (a wedge, hashes, dashes), not a plain or bold line. */
+const circledLook = (b: Bond): boolean => !!b.display && b.display !== 'solid' && b.display !== 'bold';
 
 /** `tips`: the part-round tips of square-ended thin lines (see endTip). */
 interface BondBatch { thin: Path2D; bold: Path2D; dashed: Path2D; fills: Path2D; tips: Path2D }

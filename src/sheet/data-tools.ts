@@ -14,6 +14,7 @@ import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
 import { wildcardFinder, wildcardSource } from './fn-criteria';
 import { newValidation } from './validation';
+import { calculatedAt, cellHoldsContent } from './cell-holds';
 
 // ---------------------------------------------------------------- areas
 
@@ -899,8 +900,9 @@ function splitLines(s: Sheet, R: Range, o: SplitOptions): { r: number; parts: st
 }
 
 /**
- * How many cells a Text to Columns would write over that hold something (a value, a formula or a
- * structure), other than the cells being split: Excel asks before replacing them.
+ * How many cells a Text to Columns would write over that hold something (a value, a formula, a
+ * structure, a property column's or a spilled array's result), other than what is typed in the cells
+ * being split: Excel asks before replacing them.
  */
 export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
   let n = 0;
@@ -910,8 +912,8 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
     parts.forEach((_, i) => {
       if ((o.formats?.[i] ?? 'general') === 'skip') return;
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
-      const c = s.cell(row, col);
-      if (!(row === r && col === R.c1) && (c?.input || c?.structure)) n++;
+      const k = keyOf(row, col);
+      if (calculatedAt(s, k) || (!(row === r && col === R.c1) && cellHoldsContent(s.cells.get(k)))) n++;
       col++;
     });
   }
