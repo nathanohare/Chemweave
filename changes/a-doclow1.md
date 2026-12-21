@@ -14,4 +14,5 @@ Fixed: Document: with the white space between pages hidden, going to a page show
 Fixed: Document: zooming with pages side by side and comments shown keeps the page under the pointer in place.
 Fixed: Document: search results are highlighted on the pages again when the Navigation pane is opened again or another document is shown.
 Fixed: Document: Match This Paragraph also gives the style the paragraph's borders and shading, and it and New Style take the paragraph's Keep Lines Together and widow settings.
-Fixed: Document: Borders and Shading keeps each side's own line, and each selected paragraph's own borders, when only the shading is changed.
+Fixed: Document: Borders and Shading keeps each side's own line when only the shading is changed, and shows a dash for a side or shading that only some of the selected paragraphs have, which leaves them as they are until it is ticked or cleared.
+Fixed: Document, Slides, SI Project: accepting a Japanese, Chinese or Korean word with Enter no longer puts in and closes the Equation window.

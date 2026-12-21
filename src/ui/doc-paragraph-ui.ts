@@ -2,7 +2,7 @@
 // choices), the Borders and Shading window, a background colour for paragraphs, and sorting
 // paragraphs or a table's rows.
 
-import type { BorderLine, ParaBorders, TableData } from '../model';
+import type { BorderLine, ParaBorders, ParaStyle, TableData } from '../model';
 import type { TextEditing } from '../text/editing';
 import { fitParas, paraCount } from '../text/paragraphs';
 import * as rt from '../richtext';
@@ -84,10 +84,20 @@ export class DocParagraphUI {
     const f = this.host.file();
     if (!f) return;
     const ed = this.host.ed();
-    const cur = cleanBorders(ed.currentPara().border) ?? {};
-    const shade = ed.currentPara().shade;
-    const any = cur.top ?? cur.bottom ?? cur.left ?? cur.right ?? cur.between ?? this.line;
-    const side = (k: keyof ParaBorders, label: string): Field => ({ name: k, label, value: String(!!cur[k]), type: 'checkbox' });
+    const [first, last] = ed.selectedParas();
+    const picked = fitParas(ed.t.paras, paraCount(ed.text)).slice(first, last + 1);
+    // the caret's paragraph first: its lines and shading are the ones shown, then those of the others
+    const lead = [ed.currentPara(), ...picked];
+    const cur: ParaBorders = {};
+    for (const k of PARA_SIDES) { const from = lead.find((p) => cleanBorders(p.border)?.[k]); if (from) cur[k] = cleanBorders(from.border)![k]; }
+    const shade = lead.find((p) => p.shade)?.shade;
+    /** Whether the selected paragraphs have something: all, none, or only some of them. */
+    const having = (has: (p: ParaStyle) => boolean) => { const n = picked.filter(has).length; return n === 0 ? 'false' : n === picked.length ? 'true' : 'mixed'; };
+    const hasSide = (p: ParaStyle, k: ParaSide) => !!cleanBorders(p.border)?.[k];
+    const shown = Object.fromEntries(PARA_SIDES.map((k) => [k, having((p) => hasSide(p, k))])) as Record<ParaSide, string>;
+    const own = cleanBorders(lead[0].border) ?? cur;
+    const any = own.top ?? own.bottom ?? own.left ?? own.right ?? own.between ?? this.line;
+    const side = (k: ParaSide, label: string): Field => ({ name: k, label, value: shown[k], type: 'checkbox' });
     const preview = document.createElement('div');
     preview.className = 'para-border-preview';
     preview.setAttribute('role', 'group');
@@ -100,7 +110,7 @@ export class DocParagraphUI {
       button.type = 'button';
       button.className = `para-border-edge para-border-${key}`;
       button.setAttribute('aria-label', label);
-      button.setAttribute('aria-pressed', String(!!cur[key]));
+      button.setAttribute('aria-pressed', shown[key]);
       button.title = label;
       button.addEventListener('click', () => {
         preview.closest('form')?.querySelector<HTMLInputElement>(`[data-field="${key}"] input`)?.click();
@@ -120,24 +130,29 @@ export class DocParagraphUI {
       { name: 'style', label: 'Line', value: shownLine.style, options: LINE_STYLES.map(([v, label]) => ({ value: v, label })) },
       { name: 'w', label: 'Width', value: shownLine.w, unit: 'pt', options: widths.map((v) => ({ value: v, label: `${v} pt` })) },
       { name: 'color', label: 'Color', value: shownLine.color, type: 'color' },
-      { name: 'shaded', label: 'Shade the paragraphs', value: String(!!shade), type: 'checkbox' },
+      { name: 'shaded', label: 'Shade the paragraphs', value: having((p) => !!p.shade), type: 'checkbox' },
       { name: 'fill', label: 'Shading color', value: shownFill, type: 'color', disabledWhen: (values) => values.shaded !== 'true' },
-    ], { ok: 'Apply', body: preview, onInput: updatePreview, note: 'For the selected paragraphs. Paragraphs one after another with the same borders share one box. Saved as Word\'s paragraph borders and shading.' });
+    ], { ok: 'Apply', body: preview, onInput: updatePreview, note: 'For the selected paragraphs. A box with a dash means that only some of them have it: each stays as it is until you tick or clear the box. Paragraphs one after another with the same borders share one box. Saved as Word\'s paragraph borders and shading.' });
     this.host.focus();
     if (!got || this.host.file() !== f) return;
-    const line: BorderLine = { style: got.style as BorderLine['style'], w: Number(got.w) || 0.5, color: got.color || '#000000' };
-    // what was left as it was shown stays each paragraph's own: its sides with their own lines (and
-    // Word's kinds of line), and its shading. The dialog's line goes on the sides newly ticked, and
-    // on every ticked side when the line itself was changed.
+    // (a color left as it was shown is the one there, which the color box may not have been able to show)
+    const color = got.color.toLowerCase() === shownLine.color ? any.color || '#000000' : got.color;
+    const line: BorderLine = { style: got.style as BorderLine['style'], w: Number(got.w) || 0.5, color };
+    // A side ticked is put on the paragraphs without it (with the line shown for it), and one cleared
+    // is taken off; a paragraph that has a ticked side keeps its own line there (and Word's kind of
+    // line), unless the line was changed. A side left with a dash stays each paragraph's own. The
+    // shading goes the same way.
     const relined = got.style !== shownLine.style || got.w !== shownLine.w || got.color.toLowerCase() !== shownLine.color;
-    const touched = (k: ParaSide) => (got[k] === 'true') !== !!cur[k] || (relined && got[k] === 'true');
-    const reshaded = (got.shaded === 'true') !== !!shade || (!!shade && got.fill.toLowerCase() !== shownFill);
-    if (PARA_SIDES.some((k) => got[k] === 'true' && touched(k))) this.line = line;
-    const [first, last] = ed.selectedParas();
+    const refilled = got.fill.toLowerCase() !== shownFill;
+    if (PARA_SIDES.some((k) => got[k] === 'true' && (relined || shown[k] !== 'true'))) this.line = line;
     ed.setEachPara(first, last, (p) => {
       const b: ParaBorders = { ...p.border };
-      for (const k of PARA_SIDES) if (touched(k)) { if (got[k] === 'true') b[k] = { ...line }; else delete b[k]; }
-      return { border: cleanBorders(b), ...(reshaded ? { shade: got.shaded === 'true' ? got.fill : undefined } : {}) };
+      for (const k of PARA_SIDES) {
+        if (got[k] === 'false') delete b[k];
+        else if (got[k] === 'true' && (relined || !hasSide(p, k))) b[k] = { ...(relined ? line : cur[k] ?? line) };
+      }
+      const fill = got.shaded === 'false' ? undefined : got.shaded === 'true' && (refilled || !p.shade) ? (refilled ? got.fill : shade ?? got.fill) : p.shade;
+      return { border: cleanBorders(b), shade: fill };
     }, 'Borders and Shading');
   }
 

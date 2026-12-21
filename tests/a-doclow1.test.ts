@@ -14,6 +14,7 @@ import { addBookmark } from '../src/document/bookmarks';
 import type { QuickPart } from '../src/document/quick-parts';
 import type { Contents, ParaStyle } from '../src/model';
 import type { DocumentMode } from '../src/ui/doc-mode';
+import { askEquation } from '../src/ui/equation-dialog';
 import { threadCard } from '../src/ui/comment-cards';
 import { FigureOffer, proposeFigures } from '../src/ui/doc-figure-offer';
 import type { DocView } from '../src/ui/doc-view';
@@ -62,6 +63,17 @@ describe('Input-method words', () => {
     document.body.append(el);
     return { el, input: el.querySelector<HTMLElement>('.cmt-input')!, edit, cancelNew };
   };
+  it('accepted with Enter do not close the equation window', async () => {
+    const got = vi.fn();
+    void askEquation({ tex: 'x', font: 'Arial', ok: 'Insert' }).then(got);
+    const ta = document.querySelector<HTMLTextAreaElement>('dialog textarea')!;
+    for (const how of [{ isComposing: true }, { keyCode: 229 }]) expect(key(ta, 'Enter', how).defaultPrevented).toBe(false);
+    await tick();
+    expect(got).not.toHaveBeenCalled();
+    key(ta, 'Enter');
+    await tick();
+    expect(got).toHaveBeenCalledWith(expect.objectContaining({ tex: 'x' }));
+  });
   it('accepted with Enter do not save and close a comment', () => {
     for (const rich of [true, false]) for (const how of [{ isComposing: true }, { keyCode: 229 }]) {
       const c = card(rich);
@@ -157,6 +169,22 @@ describe('Preview Figures while the document changes', () => {
     f.ed.type('One\nTwo\nThree\n');
     expect(p.view.proposals![0].rect.y1).toBeGreaterThan(y + 20);
     await convert();
+    const got = frameOf(f)!;
+    for (const k of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(got[k] - want[k]), k).toBeLessThan(0.03);
+  }, 60000);
+  it('what is typed the moment after Convert to Figures does not move the figure\'s area', async () => {
+    const plain = await open(withAmine);
+    plain.dm.run('make-figures');
+    await convert();
+    const want = frameOf(plain.f)!;
+    const { dm, f } = await open(withAmine);
+    dm.run('make-figures');
+    const offer = (dm as unknown as { figureOffer: FigureOffer }).figureOffer;
+    const edited = offer.edited.bind(offer);
+    let typed = false;
+    offer.edited = () => { edited(); if (!typed) { typed = true; queueMicrotask(() => { offer.edited = () => {}; f.ed.setCaret(0); f.ed.type('One\nTwo\nThree\n'); }); } };
+    await convert();
+    expect(f.ed.text.startsWith('One\nTwo\nThree\n')).toBe(true);
     const got = frameOf(f)!;
     for (const k of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(got[k] - want[k]), k).toBeLessThan(0.03);
   }, 60000);
@@ -306,6 +334,28 @@ describe('Blank Page in a list', () => {
     p.inserts.blankPage();
     expect(pages(f)).toEqual(['First', '', 'item']);
     expect(f.t.paras.map((x) => !!x.list)).toEqual([true, false, true]);
+  });
+  it('at the start of an item leaves no empty item behind, and moves the item whole', async () => {
+    const list = { list: 'number' } as ParaStyle, own = { ...list, scheme: 'alpha', restart: true, startAt: 3 } as ParaStyle;
+    const { p, f, dm } = await open({ runs: [{ text: 'Zero\nFirst\nSecond' }], paras: [list, own, list] });
+    f.ed.setCaret(5);
+    p.inserts.blankPage();
+    expect(f.ed.text).toBe('Zero\n\n\nFirst\nSecond');
+    expect(pages(f)).toEqual(['Zero', '', 'First Second']);
+    expect(f.t.paras).toEqual([list, {}, { pageBreak: true }, { ...own, pageBreak: true }, list]);
+    dm.run('undo');
+    expect(f.t.paras).toEqual([list, own, list]);
+  });
+  it('in the middle of an item keeps the look of its number, and in an empty item after another leaves that one alone', async () => {
+    const own = { list: 'number', scheme: 'alpha' } as ParaStyle;
+    const { p, f } = await open({ runs: [{ text: 'First item\n\n' }], paras: [own, own, own] });
+    f.ed.setCaret(6);
+    p.inserts.blankPage();
+    expect(f.t.paras[2]).toEqual({ ...own, pageBreak: true });
+    const b = await open({ runs: [{ text: '\n' }], paras: [own, own] });
+    b.f.ed.setCaret(1);
+    b.p.inserts.blankPage();
+    expect(b.f.t.paras).toEqual([own, { pageBreak: true }, { pageBreak: true }]);
   });
 });
 
@@ -485,5 +535,42 @@ describe('Borders and Shading', () => {
     const blue = { ...red, color: '#0000ff' };
     expect(f.t.paras[0].border).toEqual({ top: blue, bottom: blue });
   });
+  it('shows a dash where the selected paragraphs differ, and leaves those as they are while it stays', async () => {
+    const paras: ParaStyle[] = [{ border: { top: red, bottom: thin }, shade: '#ffff00' }, {}, { border: { top: thin } }];
+    const { p, f } = await open(doc(paras));
+    f.ed.select(f.ed.text.length, 0);
+    void p.paragraphs.bordersDialog();
+    for (const k of ['top', 'bottom', 'shaded']) expect(box(k).indeterminate, k).toBe(true);
+    for (const k of ['left', 'right', 'between']) expect([box(k).indeterminate, box(k).checked], k).toEqual([false, false]);
+    expect(document.querySelector('.para-border-top')!.getAttribute('aria-pressed')).toBe('mixed');
+    expect(box('fill').disabled).toBe(true);
+    await ok();
+    expect(f.t.paras).toEqual(paras);
+  });
+  it('puts a side or shading ticked on the paragraphs without it, as it is shown, and takes one cleared off all', async () => {
+    const { p, f, dm } = await open(doc([{ border: { top: red, bottom: thin }, shade: '#ffff00' }, {}, { border: { top: thin } }]));
+    for (const [from, to] of [[f.ed.text.length, 0], [0, 4]]) {
+      f.ed.select(from, to);
+      void p.paragraphs.bordersDialog();
+      box('top').click();
+      box('bottom').click(); box('bottom').click();
+      box('shaded').click();
+      expect([box('top').checked, box('bottom').checked, box('shaded').checked]).toEqual([true, false, true]);
+      await ok();
+      const last = to === 0 ? { border: { top: thin }, shade: '#ffff00' } : { border: { top: thin } };
+      expect(f.t.paras).toEqual([{ border: { top: red }, shade: '#ffff00' }, { border: { top: red }, shade: '#ffff00' }, last]);
+      dm.run('undo');
+      expect(f.t.paras[1]).toEqual({});
+    }
+  });
+  it('puts a changed line on the ticked sides of every selected paragraph, and leaves a color it can\'t show as it was', async () => {
+    const odd = { ...red, color: '#ff000080' };
+    const { p, f } = await open(doc([{ border: { top: odd } }, { border: { top: thin } }]));
+    f.ed.select(f.ed.text.length, 0);
+    void p.paragraphs.bordersDialog();
+    expect([box('top').checked, box('top').indeterminate]).toEqual([true, false]);
+    choose('w', '6');
+    await ok();
+    expect(f.t.paras).toEqual([{ border: { top: { ...odd, w: 6 } } }, { border: { top: { ...odd, w: 6 } } }]);
+  });
 });
-

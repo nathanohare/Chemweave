@@ -1081,7 +1081,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 }
 .para-border-edge { position: absolute; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .para-border-edge::after { content: ''; position: absolute; border-color: currentColor; border-style: dashed; border-width: 0; }
-.para-border-edge[aria-pressed='true'] { color: var(--accent); }
+.para-border-edge:is([aria-pressed='true'], [aria-pressed='mixed']) { color: var(--accent); }
 .para-border-edge[aria-pressed='true']::after { border-style: solid; }
 .para-border-top, .para-border-bottom, .para-border-between { left: 12px; right: 12px; height: 16px; }
 .para-border-top { top: 0; }

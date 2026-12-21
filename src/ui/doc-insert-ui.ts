@@ -3,6 +3,7 @@
 // headings and bookmarks.
 
 import * as rt from '../richtext';
+import type { ParaStyle } from '../model';
 import type { TextEditing } from '../text/editing';
 import { paraAt, paraRange } from '../text/paragraphs';
 import type { DocFile } from '../document/doc-file';
@@ -244,17 +245,28 @@ export class DocInsertUI {
     if (!f) return;
     this.host.stopBox();
     const ed = f.ed;
+    // (what makes a paragraph the list item it is: all of it goes back on the rest of one split here)
+    const item = (q: ParaStyle = {}): Partial<ParaStyle> => ({ list: q.list, level: q.level, cont: q.cont, scheme: q.scheme, bullet: q.bullet, numType: q.numType, numLook: q.numLook, startAt: q.startAt, restart: q.restart });
+    const none = item();
     ed.together(() => {
+      const at = paraRange(ed.text, paraAt(ed.text, ed.focus));
+      const adds = !(ed.collapsed && ed.currentPara().list && at.start === at.end);
       ed.enter(false);
       let p = paraAt(ed.text, ed.focus);
       // in a list, the blank page's paragraph is not an item (Enter in an empty one would only end the
       // list, adding no paragraph); the rest of an item split here is one still, on the page after
-      const { list, level, cont } = ed.t.paras[p] ?? {};
+      let was = item(ed.t.paras[p]);
       const rest = paraRange(ed.text, p).end > ed.focus;
-      ed.setParas(p, p, { pageBreak: true, list: undefined, level: undefined, cont: undefined }, 'Blank Page');
+      // at the start of an item, the empty paragraph Enter left before it is no item: the whole item goes on the page after
+      const above = adds && p > 0 ? paraRange(ed.text, p - 1) : null;
+      if (above && above.start === above.end && ed.t.paras[p - 1]?.list) {
+        was = item(ed.t.paras[p - 1]);
+        ed.setParas(p - 1, p - 1, none, null);
+      }
+      ed.setParas(p, p, { pageBreak: true, ...none }, 'Blank Page');
       ed.enter(false);
       p = paraAt(ed.text, ed.focus);
-      ed.setParas(p, p, { pageBreak: true, ...(rest ? { list, level, cont } : {}) }, null);
+      ed.setParas(p, p, { pageBreak: true, ...(rest ? was : {}) }, null);
     });
     this.host.focus();
   }

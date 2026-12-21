@@ -77,6 +77,11 @@ const round = (x: number) => Math.round(x * 100) / 100;
 export async function makeFigures(f: DocFile, ps: Proposal[]): Promise<DocText> {
   // (loaded first: the text is read after it, so what was typed while it loaded is in the figures' document)
   const { insertDrawing } = await import('../io/clipboard');
+  return figuresMade(f, ps, insertDrawing);
+}
+
+/** The same with what it needs loaded: at once, so the text is the one the proposals were worked out for. */
+function figuresMade(f: DocFile, ps: Proposal[], insertDrawing: typeof import('../io/clipboard').insertDrawing): DocText {
   const t = f.t;
   const lay = f.layout();
   const style = t.drawingStyle;
@@ -239,16 +244,15 @@ export class FigureOffer {
   private async accept(): Promise<void> {
     const f = this.file;
     if (!f || !this.proposals) return;
-    // (loaded first, as makeFigures needs it: the proposals are read after it, so they are for the text as it is then)
-    await import('../io/clipboard');
+    // (loaded first, and nothing waited for after it: the proposals and the text they go into are of one moment)
+    const { insertDrawing } = await import('../io/clipboard');
     this.edited();
     const ps = this.proposals;
     if (!ps || this.file !== f) return;
     const n = ps.filter((p) => p.on).length;
-    const t = await makeFigures(f, ps);
+    const t = figuresMade(f, ps, insertDrawing);
     this.close();
-    // (another document shown while the figures were made: not put into it; makeFigures reads the
-    // text they go into only once what it waits for has loaded)
+    // (another document shown while that loaded: not put into it)
     if (this.hooks.file && this.hooks.file() !== f) return;
     if (n) this.hooks.apply(t, n === 1 ? 'Convert Structure to Figure' : 'Convert Structures to Figures');
   }
