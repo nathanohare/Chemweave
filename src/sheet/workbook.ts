@@ -2085,17 +2085,30 @@ export class Sheet {
    * Fill from a block into a larger one that extends it down, up, right or left (Ctrl+D,
    * Ctrl+R, and dragging the fill handle). Formulas move as they would when copied. With
    * `series`, numbers continue their steps (1, 2 → 3, 4) and text ending in a number or a
-   * compound letter counts on (S1 → S2, 2a → 2b); otherwise cells are copied.
+   * compound letter counts on (S1 → S2, 2a → 2b); otherwise cells are copied. Rows the filter hides
+   * are left as they are, and a series counts on over the rows showing.
    */
   fill(src: Range, dst: Range, series = false): void {
     const down = dst.r1 === src.r1 && dst.r2 > src.r2;
     const up = dst.r2 === src.r2 && dst.r1 < src.r1;
     const vertical = down || up || (dst.c1 === src.c1 && dst.c2 === src.c2);
-    const srcLen = vertical ? src.r2 - src.r1 + 1 : src.c2 - src.c1 + 1;
+    const out = this.filteredOut();
     const lines = vertical ? src.c2 - src.c1 + 1 : src.r2 - src.r1 + 1;
+    // the rows (or columns) filled from and to, in order, without those the filter hides
+    const run = (from: number, to: number): number[] => {
+      const list: number[] = [];
+      for (let i = from; i <= to; i++) if (!vertical || !out(i)) list.push(i);
+      return list;
+    };
+    const from = vertical ? run(src.r1, src.r2) : run(src.c1, src.c2);
+    const before = vertical ? run(dst.r1, src.r1 - 1) : run(dst.c1, src.c1 - 1);
+    const after = vertical ? run(src.r2 + 1, dst.r2) : run(src.c2 + 1, dst.c2);
+    const srcLen = from.length;
+    if (!srcLen) return;
     for (let l = 0; l < lines; l++) {
+      if (!vertical && out(src.r1 + l)) continue;
       // the source cells of this column (or row), in order
-      const at = (i: number): [number, number] => (vertical ? [src.r1 + i, src.c1 + l] : [src.r1 + l, src.c1 + i]);
+      const at = (i: number): [number, number] => (vertical ? [from[i], src.c1 + l] : [src.r1 + l, from[i]]);
       const srcCells = Array.from({ length: srcLen }, (_, i) => {
         const [r, c] = at(i);
         return { r, c, cell: this.cell(r, c), input: this.effectiveInput(r, c) };
@@ -2104,14 +2117,10 @@ export class Sheet {
       const numeric = series && nums.every((v) => typeof v === 'number');
       const step = numeric && nums.length > 1 ? ((nums[nums.length - 1] as number) - (nums[0] as number)) / (nums.length - 1) : 1;
       const textStep = series && !numeric && srcLen > 1 ? textSeriesStep(srcCells.map((s) => s.input)) : null;
-      const targets: [number, number][] = [];
-      if (vertical) {
-        for (let r = dst.r1; r <= dst.r2; r++) if (r < src.r1 || r > src.r2) targets.push([r, src.c1 + l]);
-      } else {
-        for (let c = dst.c1; c <= dst.c2; c++) if (c < src.c1 || c > src.c2) targets.push([src.r1 + l, c]);
-      }
-      for (const [r, c] of targets) {
-        const pos = vertical ? r - src.r1 : c - src.c1; // may be negative when filling up or left
+      // each target with its place in the run, counted from the first source cell: negative when filling up or left
+      const targets: [number, number][] = [...before.map((x, i): [number, number] => [x, i - before.length]), ...after.map((x, i): [number, number] => [x, srcLen + i])];
+      for (const [x, pos] of targets) {
+        const [r, c] = vertical ? [x, src.c1 + l] : [src.r1 + l, x];
         const idx = ((pos % srcLen) + srcLen) % srcLen;
         const s = srcCells[idx];
         let input = s.input;
@@ -2514,16 +2523,21 @@ export class Sheet {
   }
 
   /** The rows of the filtered table below its headers (reaching down to the last row of data, but not into a table below it). */
-  filterRows(): { r1: number; r2: number } | null {
-    const f = this.filter;
-    if (!f) return null;
-    const F = f.range;
+  /** (`F`: the rows a filter turned on for that table would have.) */
+  filterRows(F: Range | undefined = this.filter?.range): { r1: number; r2: number } | null {
+    if (!F) return null;
     // the filter of a table (Format as Table) holds the table's rows: cells below it are not its records
     const own = this.tables.find((t) => t.header && t.range.r1 === F.r1 && t.range.c1 <= F.c1 && t.range.c2 >= F.c2 && t.range.r2 >= F.r2);
     // (the Total Row under the records is not one of them: it is not sorted into them or hidden by the filter)
     if (own) return { r1: F.r1 + 1, r2: own.range.r2 - (own.totals ? 1 : 0) };
     const below = this.tables.filter((t) => t.range.r1 > F.r2 && t.range.c1 <= F.c2 && t.range.c2 >= F.c1).map((t) => t.range.r1 - 1);
     return { r1: F.r1 + 1, r2: Math.max(F.r2, Math.min(this.lastDataRow, ...below)) };
+  }
+
+  /** Tells whether a row is hidden by the filter: commands that work on what is shown pass over it, as Excel's do. (Rows hidden by hand are not.) */
+  filteredOut(): (row: number) => boolean {
+    const rows = this.hiddenRows.size && this.filter && Object.keys(this.filter.conditions).length ? this.filterRows() : null;
+    return rows ? (row) => row >= rows.r1 && row <= rows.r2 && this.hiddenRows.has(row) : () => false;
   }
 
   /** Hide the rows that fail the filter's conditions and show the rest (as Excel, once, not as cells change). */
