@@ -114,7 +114,7 @@ describe('every comparison of two files\' paths in the shell uses the shared one
   });
   it('the app\'s own folderKey and samePath are the shared ones', () => {
     const main = read('src/main.ts');
-    expect(main).toContain("import { pathKey, samePath } from './io/same-path'");
+    expect(main).toMatch(/import \{ (?:PathMap, )?pathKey, samePath \} from '\.\/io\/same-path'/);
     expect(main).not.toMatch(/const samePath = /);
   });
 });

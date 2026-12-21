@@ -5,8 +5,8 @@
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
 import { readCif, type CifBlock } from '../chem/cif';
-import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
-import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
+import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, siteMain, structureFromCif, type M3 } from '../chem/crystal';
+import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type XAtom, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 import { infoIcon } from './info-tip';
 
@@ -192,7 +192,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       };
       if (mols.length > 1) for (const m of mols) {
         const notes: string[] = [];
-        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m), notes)}`, !s.view.hiddenMolecules.includes(m), (on) => {
+        row(`Molecule ${m + 1}: ${moleculeFormula(s.atoms.filter((a) => a.mol === m), s.sharedSites, notes)}`, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
         }, notes.join(' ') || undefined);
       }
@@ -538,6 +538,50 @@ function overBonded(atoms: { el: string; xyz?: readonly number[] }[]): boolean {
   return at.some((a, i) => n[i] > (MOST_BONDS[a.el] ?? Infinity));
 }
 
+/**
+ * The elements that share a site with another element (a 50% Cl / 50% Br site: CIF lists each element as its own
+ * atom, at the same place, each with its occupancy). Atoms count as one site when they are under 0.5 Å apart
+ * (much closer than any bond, 0.74 Å in H2 being the shortest: CRC Handbook, bond lengths), each only partly there
+ * and the site's shares adding up to no more than one atom. H and D are left to the count of their own.
+ */
+function mixedSites<A extends { el: string; xyz?: readonly number[] }>(atoms: readonly A[], share: (a: A) => number): A[][] {
+  const out: A[][] = [];
+  const at = atoms.filter((a) => a.el !== 'H' && a.el !== 'D' && share(a) > 0 && share(a) < 1 - 1e-6 && a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite))
+    .sort((a, b) => a.xyz![0] - b.xyz![0]);
+  const root = at.map((_, i) => i);
+  const find = (i: number): number => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+  for (let i = 0; i < at.length; i++) {
+    const a = at[i].xyz!;
+    for (let j = i + 1; j < at.length && at[j].xyz![0] - a[0] < 0.5; j++) {
+      const b = at[j].xyz!;
+      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.5) root[find(j)] = find(i);
+    }
+  }
+  const sites = new Map<number, A[]>();
+  at.forEach((a, i) => { const r = find(i); sites.set(r, [...(sites.get(r) ?? []), a]); });
+  // (each site's atoms in the order they are listed)
+  const place = new Map(atoms.map((a, i) => [a, i]));
+  for (const site of sites.values()) {
+    const els = new Set(site.map((a) => a.el));
+    if (els.size >= 2 && site.reduce((t, a) => t + share(a), 0) <= 1 + 0.02) out.push(site.sort((a, b) => place.get(a)! - place.get(b)!));
+  }
+  return out;
+}
+
+/**
+ * A molecule's formula as the figure's atoms give it, a site the CIF shares between elements (drawn as one atom,
+ * its largest share: crystal.ts oneAtomPerSite) counted with every element's share there, so a 40/30/30 site
+ * still holds one atom.
+ */
+export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpec['sharedSites'], notes?: string[]): string {
+  const sites = new Map((sharedSites ?? []).map((s) => [s.label, s]));
+  return formulaOf(atoms.flatMap((a) => {
+    const s = sites.get(a.label);
+    if (!s || !s.shares.some((x) => x.element === a.el)) return [a];
+    return s.shares.map((x) => ({ ...a, el: x.element, occ: x.occupancy }));
+  }), notes);
+}
+
 export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
@@ -607,15 +651,71 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
     if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
   }
   const hd = { H: 0, D: 0 };
+  const share = (a: (typeof atoms)[number]) => { const w = weight(a); return top > 0 && top < 1 ? w / top : w; };
   for (const a of atoms) {
-    let w = weight(a);
-    if (top > 0 && top < 1) w /= top;
+    const w = share(a);
     // (deuterium keeps its own symbol, D, as in D₂O: IUPAC Red Book 2005, IR-3.3.2)
     n.set(a.el, (n.get(a.el) ?? 0) + w);
     if (a.el === 'H' || a.el === 'D') hd[a.el] += w;
   }
   // (rounded at the end, so 0.6 + 0.4 is one atom; an element whose sites add up to less than half an atom is left out)
+  const sums = new Map(n);
   for (const [e, c] of n) { const k = Math.round(c + 1e-6); if (k > 0) n.set(e, k); else n.delete(e); }
+  // (elements sharing a site, a 50% Cl / 50% Br one, are rounded together, so that site is one atom, not one of
+  // each: an atom is taken from the element rounded up the least while those elements come to more atoms than
+  // their shares add up to; on an even split the element the figure draws there is kept, the one with the largest
+  // share, the first listed on a tie (siteMain), as the formula has whole atoms only. A ring flipped over two
+  // orientations, S and C swapping places, already adds up and is left)
+  const sites = mixedSites(atoms, share);
+  const mixed = [...new Set(sites.flat().map((a) => a.el))];
+  const mains = new Map<string, number>();
+  for (const site of sites) { const e = siteMain(site, share).el; mains.set(e, (mains.get(e) ?? 0) + 1); }
+  const first = (e: string) => atoms.findIndex((a) => a.el === e);
+  const allowed = Math.round(mixed.reduce((t, e) => t + (sums.get(e) ?? 0), 0) + 1e-6);
+  const counted = new Map(mixed.map((e) => [e, n.get(e) ?? 0]));
+  // bounded: each pass takes one atom off a positive count, so at most as many passes as the atoms counted
+  while (mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) > allowed) {
+    const up = mixed.filter((e) => (n.get(e) ?? 0) > (sums.get(e) ?? 0) + 1e-6);
+    const pool = up.length ? up : mixed.filter((e) => (n.get(e) ?? 0) > 0);
+    const frac = (e: string) => (sums.get(e) ?? 0) - Math.floor(sums.get(e) ?? 0);
+    const drop = pool.sort((p, q) => frac(p) - frac(q) || (mains.get(p) ?? 0) - (mains.get(q) ?? 0) || first(q) - first(p))[0];
+    const k = (n.get(drop) ?? 0) - 1;
+    if (k > 0) n.set(drop, k); else n.delete(drop);
+  }
+  // (and an atom given back while those elements come to fewer atoms than their shares add up to: a site shared
+  // three ways, 40/30/30, rounds each share to none, yet holds one atom. One atom a site, a site with no share of
+  // half an atom first (the one rounding left empty); at that site to the element furthest below its share, then
+  // the one the figure draws there (siteMain), then the first listed; shortfalls within 1e-6 count as equal, as
+  // 0.1 + 0.2 and 0.3 do)
+  let given = false;
+  const filled = new Set<number>();
+  const emptySite = (i: number) => sites[i].every((a) => share(a) < 0.5 - 1e-6);
+  // bounded: each pass adds one atom, at most `allowed` passes
+  for (let pass = 0; pass < allowed && mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) < allowed; pass++) {
+    const short = (e: string) => (sums.get(e) ?? 0) - (n.get(e) ?? 0);
+    const open = sites.map((_, i) => i).filter((i) => !filled.has(i));
+    const picks = (open.length ? open : sites.map((_, i) => i)).flatMap((i) => [...new Set(sites[i].map((a) => a.el))].map((e) => ({ i, e })));
+    const best = picks.sort((p, q) => Number(emptySite(q.i)) - Number(emptySite(p.i))
+      || (Math.abs(short(q.e) - short(p.e)) > 1e-6 ? short(q.e) - short(p.e) : 0)
+      || (mains.get(q.e) ?? 0) - (mains.get(p.e) ?? 0) || first(p.e) - first(q.e))[0];
+    if (!best) break;
+    filled.add(best.i);
+    n.set(best.e, (n.get(best.e) ?? 0) + 1);
+    given = true;
+  }
+  // (and the formula says so, where an element of a shared site is left out of it)
+  if (given || mixed.some((e) => (n.get(e) ?? 0) < (counted.get(e) ?? 0))) {
+    // (the elements listed site by site, as crystalPartialNote does: a Cl/Br site and an F/I site are two pairs, not four elements at each)
+    const list = (xs: string[]) => (xs.length > 2 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs.join(' and '));
+    const kinds = [...new Set(sites.map((site) => list([...new Set(site.map((a) => a.el))])))];
+    // ("Cl and Br" for one kind of site; "Cl and Br, and by F and I," for two; "Cl and Br, by F and I, and by S and C," for more)
+    const els = kinds.length > 1 ? `${kinds.slice(0, -1).join(', by ')}, and by ${kinds[kinds.length - 1]},` : kinds[0];
+    // (as the rounding above gives the atoms: by each element's shares added up over the shared sites, two sites
+    // half Cl and half Br being one Cl and one Br; on an even split, to the element the figure draws there)
+    notes?.push(sites.length > 1
+      ? `Sites shared by ${els} count as one atom each in the formula: the atoms go to the elements by their shares added up over those sites, and on an even split to the element drawn there (the first listed).`
+      : `A site shared by ${els} counts as one atom in the formula: the element with the largest share there, or on an even split the first listed.`);
+  }
   // (a hydrogen site shared by H and D, half each, is one atom, not one of each: the D is counted
   // only where most of an atom's share is D, and the hydrogens added up stay as many as before)
   if (n.has('D')) {

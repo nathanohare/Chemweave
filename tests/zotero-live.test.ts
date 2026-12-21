@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import * as rt from '../src/richtext';
 import { newDocument, objectOffsets, objectRun, nextObjectId, type DocObject, type DocText } from '../src/document/document';
-import { bibliography, citationTexts } from '../src/document/references';
+import { bibliography, blankRef, citationTexts } from '../src/document/references';
 import { bibFromHtml, htmlSuper, htmlText, runZotero, withFieldType, zoteroFields, type ZoteroHost, type ZoteroPost } from '../src/document/zotero-live';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { DocLayouter } from '../src/document/doc-layout';
@@ -606,5 +606,41 @@ describe('Zotero citations in text boxes and headers', () => {
     expect(host.t.citeStyle).toBe('acs');
     expect(host.t.hf.bodies?.header?.runs.find((r) => r.obj === 3)?.sup).toBe(true);
     expect(boxRun(host, 1)?.sup).toBe(true);
+  });
+});
+
+describe('Zotero: unlinking several citations and a bibliography in one go', () => {
+  it('keeps each citation\'s number and the whole bibliography, with its subscripts and superscripts', async () => {
+    const host = new TestHost('');
+    const t = host.t;
+    const a = { ...blankRef('article', 'r-a'), authors: ['Fulmer, Gregory R.'], title: 'NMR Chemical Shifts', journal: 'Organometallics', year: '2010' };
+    const b = { ...blankRef('article', 'r-b'), authors: ['Smith, Jane'], title: 'A second paper', journal: 'Org. Lett.', year: '2020' };
+    // (sulfate, SO4 2-: PubChem CID 1117; a title as a style's HTML has it)
+    const entries = [
+      { label: '(1)', pieces: [{ text: 'Fulmer, G. R. NMR Chemical Shifts.' }] },
+      { label: '(2)', pieces: [{ text: 'Smith, J. On SO' }, { text: '4', sub: true }, { text: '2−', sup: true }, { text: '.' }] },
+    ];
+    host.t = {
+      ...t, references: [a, b],
+      objects: { 1: { kind: 'cite', refs: ['r-a'] }, 2: { kind: 'cite', refs: ['r-b'] }, 3: { kind: 'bib', live: { code: 'BIBL', for: 'r-a r-b', entries } } },
+      runs: [{ text: 'One' }, objectRun(1, { sup: true }), { text: ' two' }, objectRun(2, { sup: true }), { text: '.\n' }, objectRun(3)],
+    } as DocText;
+    const z = fakeZotero([
+      () => ['Application.getActiveDocument', []],
+      () => ['Field.removeCode', [D, '1']],
+      () => ['Field.removeCode', [D, '2']],
+      () => ['Field.removeCode', [D, '3']],
+      () => ['Document.complete', [D]],
+    ]);
+    expect(await runZotero('removeCodes', host, z.post)).toBe('done');
+    expect(rt.plainText(host.t.runs)).toBe('One1 two2.\n(1)\tFulmer, G. R. NMR Chemical Shifts.\n(2)\tSmith, J. On SO42−.');
+    expect(host.t.runs.find((r) => r.text === '4')?.sub).toBe(true);
+    expect(host.t.runs.find((r) => r.text === '2−')?.sup).toBe(true);
+  });
+
+  it('reads subscripts and superscripts in Zotero\'s bibliography HTML', () => {
+    // (sulfate, SO4 2-: PubChem CID 1117)
+    const got = bibFromHtml('<div class="csl-bib-body"><div class="csl-entry">Smith, J. On SO<sub>4</sub><sup>2−</sup> salts.</div></div>');
+    expect(got[0].pieces).toEqual([{ text: 'Smith, J. On SO' }, { text: '4', sub: true }, { text: '2−', sup: true }, { text: ' salts.' }]);
   });
 });

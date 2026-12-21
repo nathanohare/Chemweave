@@ -35,6 +35,12 @@ export const QM_METHODS: Record<QmProgram, string[]> = {
 
 /** An ORCA auxiliary basis set (ORCA manual, "Basis Sets", auxiliary basis sets: name/J, /JK, /C). */
 const ORCA_AUX = /^[\w()+*,-]+\/(?:J|JK|C)$/i;
+/**
+ * ORCA's semiempirical methods spelled with a slash, which are no Gaussian method/basis. The ORCA 6.1 manual,
+ * "Semiempirical Methods" (https://www.faccts.de/docs/orca/6.1/manual/), lists the simple keywords AM1, PM3,
+ * MNDO, ZINDO/1, ZINDO/2, ZINDO/S, ZNDDO/1 and ZNDDO/2 (INDO/S is not one).
+ */
+const ORCA_SLASH_METHOD = /^(?:ZINDO\/[12S]|ZNDDO\/[12])$/i;
 
 /**
  * The method to write for a program: the one typed, unless it is spelled for the other program
@@ -46,14 +52,59 @@ export function methodFor(program: QmProgram, typed: string): string {
   if (!m) return QM_METHODS[program][0];
   // ORCA's own words with a slash are auxiliary basis sets (def2/J, def2/JK, def2-TZVP/C): only a
   // method/basis word of Gaussian's spelling (B3LYP/6-31G(d)) makes it Gaussian's
-  const gaussianSlash = m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w));
-  if (program === 'orca') return gaussianSlash ? QM_METHODS.orca[0] : m;
+  const gaussianSlash = m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w) && !ORCA_SLASH_METHOD.test(w));
+  // (ORCA's keyword is ZINDO/S, and a bare ZINDO has none: the ZINDO that a ZINDO/S typed for ORCA was saved as in the Gaussian box, Gaussian's keyword for that method, means ZINDO/S, so it is written back as that)
+  if (program === 'orca') return gaussianSlash ? QM_METHODS.orca[0] : m.replace(/(^|\s)ZINDO(?=\s|$)/gi, '$1ZINDO/S');
   // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods,
   // an auxiliary basis set such as def2/J and the RI keywords RIJCOSX, RIJK and AutoAux) have no
   // slash but in the auxiliary basis set, which is no Gaussian method/basis
+  // (Gaussian's own keyword for the ZINDO/S method is ZIndo, which takes no basis set,
+  // https://gaussian.com/zindo/; ORCA's other slash methods have none there)
+  if (/^ZINDO\/S$/i.test(m)) return 'ZINDO';
+  if (m.split(/\s+/).some((w) => ORCA_SLASH_METHOD.test(w))) return QM_METHODS.gaussian[0];
   const orcaWord = /\bD3BJ\b|\bdef2-|-3c\b|\bRIJCOSX\b|\bRIJK\b|\bRIJONX\b|\bAutoAux\b/i.test(m) || m.split(/\s+/).some((w) => ORCA_AUX.test(w));
   const orcaStyle = QM_METHODS.orca.some((x) => x.toLowerCase() === m.toLowerCase()) || (!gaussianSlash && orcaWord);
   return orcaStyle ? QM_METHODS.gaussian[0] : m;
+}
+
+/**
+ * What is wrong with a charge and multiplicity typed for a model's atoms, or null: the electron count
+ * (the atoms' atomic numbers less the charge) must be above 0 and have the parity the multiplicity needs (an even
+ * number of electrons takes an odd multiplicity, an odd number an even one), and the multiplicity
+ * can be at most one more than the electrons (every one unpaired). Gaussian and ORCA stop at the start
+ * on an input that breaks either.
+ */
+export function chargeProblem(m: Model3d, charge: number, multiplicity: number): string | null {
+  const electrons = m.atoms.reduce((s, a) => s + a.z, 0) - charge;
+  // (negative numbers with a real minus sign, and "electron" in the singular for 1, as the UI style guide asks)
+  const num = (v: number) => (v < 0 ? `\u2212${-v}` : String(v));
+  const count = (v: number) => `${num(v)} electron${v === 1 ? '' : 's'}`;
+  if (electrons <= 0) return `A charge of ${num(charge)} leaves ${count(electrons)}.`;
+  if (multiplicity - 1 > electrons) return `A multiplicity of ${multiplicity} needs ${multiplicity - 1} unpaired electrons, and there ${electrons === 1 ? 'is only 1 electron' : `are only ${electrons} electrons`}.`;
+  if ((multiplicity - 1) % 2 !== electrons % 2) return `A charge of ${num(charge)} leaves ${count(electrons)}, which cannot have a multiplicity of ${multiplicity}: use ${electrons % 2 ? 'an even' : 'an odd'} multiplicity.`;
+  return null;
+}
+
+/**
+ * The multiplicity typed in the Gaussian/ORCA Input window, or why it can't be written: a whole
+ * number, 1 or more, written in digits ("2", "+2"; not "1.4", "1e0" or "two"), as xtbMultiplicity reads its box. Left empty, the model's own.
+ */
+export function qmMultiplicity(m: Model3d, typed: string): { multiplicity: number } | { error: string } {
+  const t = typed.trim();
+  if (!t) return { multiplicity: chargeAndMultiplicity(m).multiplicity };
+  if (!/^\+?\d+$/.test(t) || Number(t) < 1) return { error: 'The multiplicity is a whole number, 1 or more: 1 for a closed shell, 2 for a radical, 3 for a triplet.' };
+  return { multiplicity: Number(t) };
+}
+
+/**
+ * The charge typed in the Gaussian/ORCA Input window, or why it can't be written: a whole number, with a sign if negative or
+ * positive ("0", "-1", "−1", "+2"; not "1.4" or "abc"), not rounded to one. Left empty, the model's own.
+ */
+export function qmCharge(m: Model3d, typed: string): { charge: number } | { error: string } {
+  const t = typed.trim().replace(/\u2212/g, '-');
+  if (!t) return { charge: chargeAndMultiplicity(m).charge };
+  if (!/^[+-]?\d+$/.test(t)) return { error: 'The charge is a whole number: 0 for neutral, 1 for a cation, \u22121 for an anion.' };
+  return { charge: Number(t) };
 }
 
 /** The lowest multiplicity (2S+1) for a model's atoms: 1 for an even number of electrons, 2 for an odd one. */

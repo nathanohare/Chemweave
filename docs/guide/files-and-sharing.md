@@ -22,7 +22,7 @@ Open files with **File ▸ Open…** (Ctrl+O), or drop them onto the window. Pic
 - **.cdxml** is the default for canvases. When you save a ChemDraw file you opened, only what you changed is rewritten, so the rest stays exactly as ChemDraw wrote it.
 - **A damaged .cdxml file** (cut off by a failed copy or sync, say) doesn't open quietly. Chemweave says the file is damaged and asks **Cancel** or **Open Anyway**. Open Anyway shows what could be read as a new, unsaved drawing named like **File (Recovered).cdxml**, with a note that it is incomplete. The original is not changed, and **Save** asks for a new name, so the incomplete drawing can't replace it by accident.
 - **.cdx** is ChemDraw's binary format. It opens and saves, and it is what ChemDraw reads from the clipboard.
-- **Other programs' chemistry files** open as canvases in your drawing style, at your bond length: molfiles (.mol, V2000 and V3000), reaction files (.rxn, V2000 and V3000), Marvin documents (.mrv), Ketcher drawings (.ket), Chemical Markup Language (.cml) and ChemDoodle JSON (.json). Abbreviations the file marks (OMe, Boc) come back as labels, and a reaction keeps its starting materials, reagents and products. A 3-D molfile or SD record (a conformer from a modeling program, whose stereochemistry is in its geometry rather than in wedges) is laid out flat by the chemistry engine with its stereocenters and double-bond geometry kept, drawn with wedges. A canvas made from it saves the flat layout, not the 3-D coordinates; an SD file opened as a Spreadsheet writes each structure you haven't changed back as the file had it, 3-D coordinates included. **Save As** writes all these formats too, and .sdf (one record per structure). These formats hold less than .cdxml: molfiles and SD files keep the structures only, RXN the first reaction step, ChemDoodle JSON the structures and arrows, and Marvin, Ketcher and CML the structures, straight arrows, + signs and text. Molfiles, SD and RXN files are written as V2000, which every program reads, except that a file opened as V3000 is saved back as V3000, and a structure with more than 999 atoms or bonds is always written as V3000. The save message says what was left out, and AutoSave leaves these files alone. ACD/ChemSketch's .sk2 has no published description, so it can't be read: save from ChemSketch as .mol instead.
+- **Other programs' chemistry files** open as canvases in your drawing style, at your bond length: molfiles (.mol, V2000 and V3000), reaction files (.rxn, V2000 and V3000), Marvin documents (.mrv), Ketcher drawings (.ket), Chemical Markup Language (.cml) and ChemDoodle JSON (.json). Abbreviations the file marks (OMe, Boc) come back as labels, and a reaction keeps its starting materials, reagents and products. A 3-D molfile or SD record (a conformer from a modeling program, whose stereochemistry is in its geometry rather than in wedges) is laid out flat by the chemistry engine with its stereocenters and double-bond geometry kept, drawn with wedges. A canvas made from it saves the flat layout, not the 3-D coordinates; an SD file opened as a Spreadsheet writes each structure you haven't changed back as the file had it, 3-D coordinates included. **Save As** writes all these formats too, and .sdf (one record per structure). These formats hold less than .cdxml: molfiles and SD files keep the structures only, RXN the first reaction step, ChemDoodle JSON the structures and arrows, CML the structures and the first reaction step, and Marvin and Ketcher the structures, straight arrows, + signs and text. Molfiles, SD and RXN files are written as V2000, which every program reads, except that a file opened as V3000 is saved back as V3000, and a structure with more than 999 atoms or bonds is always written as V3000. The save message says what was left out, and AutoSave leaves these files alone. ACD/ChemSketch's .sk2 has no published description, so it can't be read: save from ChemSketch as .mol instead.
 - **.cds** is a ChemDraw style sheet. It opens like a drawing, and the app offers to keep its settings (bond length, line widths, label font) as one of your own drawing styles, so you can pick it in **Drawing Style** in any mode or start new drawings in it. Style sheets open but are never written back to: Save asks for a .cdxml or .cdx file.
 
 ### Structures in Office files
@@ -64,11 +64,11 @@ A figure wider than the column is shrunk by the journal, which makes its text an
 
 ### Other formats
 
-- **SMILES:** **Edit ▸ Copy As ▸ Copy as SMILES** (Ctrl+Alt+C) copies the selected structures as SMILES; **Edit ▸ Paste Special ▸ Paste SMILES** (Ctrl+Alt+P) draws them. A SMILES string pasted with Ctrl+V is drawn too.
-- **Molfile:** **File ▸ Export ▸ Export Molfile…** saves the selected structures (or all of them) as a .mol file; **Edit ▸ Copy As ▸ Copy as Molfile Text** copies them as text. A molfile pasted with Ctrl+V is drawn.
-- **CDXML text:** **Edit ▸ Copy As ▸ Copy as CDXML Text** copies the drawing as ChemDraw XML.
-- **SVG:** **Edit ▸ Copy As ▸ Copy as SVG** copies the selection (or the whole drawing) as an SVG picture, which stays sharp at any size in Word, PowerPoint, Inkscape and Illustrator. ChemDraw can't read SVG; use plain **Copy** for ChemDraw.
-- **Reactions:** **Edit ▸ Copy As ▸ Copy Reaction as SMILES** copies the selected reaction step (or the only one) as reaction SMILES (starting materials>reagents>products), and **Copy Reaction as RXN** as an MDL RXN file, for electronic notebooks and reaction databases. Paste either with Ctrl+V and the reaction is drawn: starting materials with + between them, the arrow with the reagents over it, and the products.
+- **SMILES:** **Edit ▸ Copy As ▸ Copy as SMILES** (Ctrl+Alt+C) copies the selected structures as SMILES (with nothing selected it copies nothing); **Edit ▸ Paste Special ▸ Paste SMILES** (Ctrl+Alt+P) draws them. A SMILES string pasted with Ctrl+V is drawn too.
+- **Molfile:** **File ▸ Export ▸ Export Molfile…** saves the selected structures (or all of them) as a .mol file; **Edit ▸ Copy As ▸ Copy as Molfile Text** copies the selected ones as text (with nothing selected it copies nothing). A molfile pasted with Ctrl+V is drawn.
+- **CDXML text:** **Edit ▸ Copy As ▸ Copy as CDXML Text** copies the selection as ChemDraw XML.
+- **SVG:** **Edit ▸ Copy As ▸ Copy as SVG** copies the selection as an SVG picture, which stays sharp at any size in Word, PowerPoint, Inkscape and Illustrator. ChemDraw can't read SVG; use plain **Copy** for ChemDraw.
+- **Reactions:** **Edit ▸ Copy As ▸ Copy Reaction as SMILES** copies the reaction step whose arrow is selected (or, with something else selected, the only step; with nothing selected it copies nothing) as reaction SMILES (starting materials>reagents>products), and **Copy Reaction as RXN** as an MDL RXN file, for electronic notebooks and reaction databases. Paste either with Ctrl+V and the reaction is drawn: starting materials with + between them, the arrow with the reagents over it, and the products.
 - **Many files at once:** **File ▸ Export ▸ Batch Convert…** turns a set of CDXML, CDX, molfile, SD, SMILES, RXN, Marvin, Ketcher, CML and ChemDoodle files into CDXML, CDX, molfiles, SVG or PNG pictures, or one SMILES list. Each record of an SD file and each line of a SMILES file becomes a file of its own, named after its title. The desktop app saves them in a folder you pick or in one zip; the web version saves a zip.
 - **SD files (.sdf):** open in a spreadsheet with one row per structure and its data fields as columns.
 - **PDF:** **File ▸ Export ▸ Export PDF…** for canvases, presentations, designs and documents. Structures and text stay sharp at any zoom. The fonts go inside the file, so it looks the same everywhere and passes journals' "all fonts embedded" checks. Arial, Helvetica and similar fonts are drawn with Arimo, Times with Tinos, Courier with Cousine, Calibri with Carlito and Cambria with Caladea: free fonts with exactly the same letter widths. The same free fonts stand in on screen on a computer that doesn't have Calibri or Cambria, so a Word document breaks its lines in the same places. Chinese, Japanese, Hebrew and Arabic letters, and symbols such as ✓, ■ and ① (Wingdings bullets too), are drawn with the free Noto Sans fonts that come with the app; only the files of them that hold characters the document uses go inside it. Hebrew and Arabic letters are drawn one by one, left to right, and Arabic letters are not yet joined. Any other character none of those has (an arrow such as →) uses the reader's Symbol font.
@@ -89,7 +89,7 @@ Double-click a file, or right-click it and choose **Open with ▸ Chemweave**, a
 
 <!-- index: SMILES, Molfile, Copy as SVG -->
 
-**Edit ▸ Copy** (Ctrl+C) copies the selection, or the whole drawing when nothing is selected.
+**Edit ▸ Copy** (Ctrl+C) copies the selection; with nothing selected it copies nothing.
 
 | Where you paste | What arrives |
 |---|---|
@@ -106,6 +106,7 @@ A drawing copied here and pasted into Word, PowerPoint or Excel is a Chemweave o
 
 - The document keeps a picture of the drawing, so it looks right on computers without Chemweave, in PDFs and when printed. Only editing needs the app.
 - Copying the object out of Word and pasting it here gives the drawing back, editable.
+- So that PowerPoint pastes the drawing and not its SMILES, a drawing copied as one of these objects carries its SMILES only for chemistry programs, not as plain text: pasted into Notepad or another program's search box it gives nothing (the app's own boxes still get the SMILES). **Copy As ▸ Copy as SMILES** copies the SMILES as text.
 - AutoSave doesn't save these tabs: Word gets the drawing when you press Save. If you close the Word document first, the drawing stays here as an unsaved drawing.
 - The installed app sets this up the first time it starts, for you only (no administrator needed). **Edit ▸ Settings ▸ Apps and System** turns it off, and then drawings paste as pictures (which still hold the drawing, so copying one back here keeps it editable). A portable copy leaves it off unless you check it there. Uninstalling removes it.
 
@@ -189,15 +190,22 @@ The web version keeps a recent list too in Chrome and Edge, which let a page ope
 
 ## Printing
 
-**File ▸ Print…** (Ctrl+P) asks a question or two, then opens your system's Print window, where you pick the printer and copies, or save a PDF. In the Windows app the printer, copies and pages are selected in Chemweave's own Print window instead, so pages print at their own size and the right way around (pick **Microsoft Print to PDF** to save a PDF).
+**File ▸ Print…** (Ctrl+P) opens the Print screen: the settings are on the left, and the pages on the right are shown exactly as they will print.
 
-| Tab | Choices |
+- **Pages** prints all of them, the current one, what is selected, or the ones you type (**Custom Print**: `1-3, 5, 8-`). **Odd/Even** then prints only the odd or the even ones of those.
+- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white; a fill with words on it prints white with an outline).
+- **Picture Quality** is the most dots per inch pictures print at: 300, 600 or 1200. Drawings, text and lines always print sharp.
+- **Paper**, **Orientation**, **Margins**, **Scaling** and **Pages per Sheet** set how the pages go on the paper. Check **Show Margins** and drag a line to change a margin.
+
+The choices are remembered for each mode. In the Windows app you also pick the printer, copies, collation and one or two sides here (**Microsoft Print to PDF** saves a PDF). On a Mac, on Linux and in the web version, **Print…** opens the system's Print window for those; keep its scale at 100% and its paper the same.
+
+| Tab | Its own choices |
 |---|---|
-| Canvas | Letter or A4; orientation to suit the drawing, portrait or landscape; actual size (smaller only if it wouldn't fit) or as large as fits |
-| Presentation | Full page slides, or handouts with 2, 3 (with lines for notes), 4, 6 or 9 to a page, optionally framed |
+| Canvas | Each page of the page grid (blank ones skipped) or the whole drawing on one page; the selected structures and objects by themselves |
+| Presentation | Full page slides, notes pages, the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
 | Design | The page at its own size |
-| Document | Every page as laid out on screen |
-| Spreadsheet | The whole sheet or the selected cells; portrait or landscape; with or without gridlines |
+| Document | **Print Markup** on (every tracked change marked) or off (as it would be with every change accepted); the selected text by itself |
+| Spreadsheet | The active sheet, the selected cells or the entire workbook; gridlines, headings and **Print Titles…**; the sheet's own page setup |
 
 ## Fonts
 

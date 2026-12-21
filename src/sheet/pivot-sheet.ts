@@ -91,6 +91,13 @@ export function wouldCover(s: Sheet, pt: PivotTable, R: Range): boolean {
     if (pt.last && inRange(pt.last, rowOf(k), colOf(k))) continue;
     return true;
   }
+  // cells that show something with nothing stored in them: a property column's values, an array's spilled ones
+  const mine = (a: Range) => !!pt.last && a.r1 >= pt.last.r1 && a.r2 <= pt.last.r2 && a.c1 >= pt.last.c1 && a.c2 <= pt.last.c2;
+  for (const [c, d] of s.colDefs) {
+    const col = { r1: d.firstRow, r2: s.lastDataRow, c1: c, c2: c };
+    if (d.firstRow <= s.lastDataRow && rangesOverlap(col, R) && !mine(col)) return true;
+  }
+  for (const sp of s.spills.values()) if (rangesOverlap(sp, R) && !mine(sp)) return true;
   return false;
 }
 

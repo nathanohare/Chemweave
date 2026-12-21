@@ -238,17 +238,31 @@ function styleInfo(z: Record<string, Uint8Array>): Styles {
     own.set(sid, { look, base: based ? wAttr(based, 'val') ?? '' : '' });
     if (wAttr(st, 'type') === 'paragraph' && ['1', 'true', 'on'].includes(wAttr(st, 'default') ?? '')) out.defaultPara = sid;
   }
-  const resolve = (id: string, seen: Set<string>): Look => {
-    const hit = out.look.get(id);
-    if (hit) return hit;
-    const s = own.get(id);
-    if (!s || seen.has(id)) return {};
-    seen.add(id);
-    const look = over(s.base ? resolve(s.base, seen) : {}, s.look);
-    out.look.set(id, look);
-    return look;
+  // Each style's look over the look of the style it is based on, and so on down the chain. The chain is
+  // followed in a loop, not by a call for each link: a file can base thousands of styles each on the
+  // next, which would run out of stack. It stops at a style already worked out, a missing one or one
+  // seen before in the chain (a loop), and the looks are then laid over each other from its far end.
+  const resolve = (id: string): void => {
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    let under: Look = {};
+    // bounded: each turn adds a new style to `seen`, so at most as many turns as there are styles
+    // (a style's own id may be '': read like any other, as before; an empty basedOn is no base)
+    for (let at: string | null = id; at !== null;) {
+      const hit = out.look.get(at);
+      if (hit) { under = hit; break; }
+      const s = own.get(at);
+      if (!s || seen.has(at)) break;
+      seen.add(at);
+      chain.push(at);
+      at = s.base || null;
+    }
+    for (let k = chain.length - 1; k >= 0; k--) {
+      under = over(under, own.get(chain[k])!.look);
+      out.look.set(chain[k], under);
+    }
   };
-  for (const id of own.keys()) resolve(id, new Set());
+  for (const id of own.keys()) resolve(id);
   return out;
 }
 
@@ -310,8 +324,11 @@ class DocxReader {
         out.push({ kind: 'picture', prog: '', name: '', picture: data, picture_name: name, group: this.groups, width_in: width });
       }
     };
-    const walk = (el: Element): void => {
-      for (const child of kids(el)) {
+    // (without calling itself: a hostile file nests thousands of content controls round a run)
+    const stack = kids(p).reverse();
+    while (stack.length) {
+      const child = stack.pop()!;
+      {
         if (is(child, MC_NS, 'Fallback') || is(child, W, 'object')) continue;
         if (is(child, W, 'drawing')) {
           const extent = child.getElementsByTagNameNS(WP_NS, 'extent')[0];
@@ -321,10 +338,9 @@ class DocxReader {
         } else if (is(child, W, 'pict')) {
           const shape = child.getElementsByTagNameNS(V_NS, 'shape')[0] ?? null;
           for (const img of Array.from(child.getElementsByTagNameNS(V_NS, 'imagedata'))) add(img.getAttributeNS(R_NS, 'id'), vmlWidth(shape));
-        } else walk(child);
+        } else for (let c = child.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
       }
-    };
-    walk(p);
+    }
     return out;
   }
 
@@ -389,23 +405,28 @@ function docxParagraph(p: Element, styles: Styles): [Run[], number][] {
       if (text) pieces[pieces.length - 1].push(R(text, bold, italic, valign, underline));
     }
   };
-  const walk = (el: Element): void => {
-    for (const child of kids(el)) {
-      if (child.namespaceURI === W && SKIP.has(child.localName)) continue;
-      if (is(child, W, 'r')) run(child);
-      else walk(child);
-    }
-  };
-  walk(p);
+  // (without calling itself: a hostile file nests thousands of content controls round a run)
+  const stack = kids(p).reverse();
+  while (stack.length) {
+    const child = stack.pop()!;
+    if (child.namespaceURI === W && SKIP.has(child.localName)) continue;
+    if (is(child, W, 'r')) run(child);
+    else for (let c = child.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
+  }
   return pieces.map((runs) => mergeRuns(runs)).filter((runs) => runs.length).map((runs) => [runs, level]);
 }
 
 /** `el`'s children with `local`, also inside content controls (not in nested tables). */
-function* own(el: Element, local: string): Generator<Element> {
-  for (const child of kids(el)) {
-    if (is(child, W, local)) yield child;
-    else if (is(child, W, 'sdt') || is(child, W, 'sdtContent') || is(child, W, 'customXml')) yield* own(child, local);
+function own(el: Element, local: string): Element[] {
+  const out: Element[] = [];
+  // (without calling itself: a hostile file nests thousands of content controls)
+  const stack = kids(el).reverse();
+  while (stack.length) {
+    const child = stack.pop()!;
+    if (is(child, W, local)) out.push(child);
+    else if (is(child, W, 'sdt') || is(child, W, 'sdtContent') || is(child, W, 'customXml')) for (let c = child.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
   }
+  return out;
 }
 
 /** A .docx opened: the result so far (with its `error` when it can't be read), the parts of its body, and what reads one of them. */
@@ -432,41 +453,51 @@ function openDocx(name: string, bytes: Uint8Array): { res: ReadResult; parts: El
   } catch { /* no relationships */ }
   const reader = new DocxReader(z, rels);
   let tables = 0;
-  const take = (child: Element, cell: Para['cell'] = null): void => {
-    if (is(child, W, 'p')) {
-      const objects = reader.objects(child);
-      let pieces = docxParagraph(child, styles);
-      if (!pieces.length && (objects.length || cell)) pieces = [[[], 0]];   // (only a drawing; or an empty table cell)
-      pieces.forEach(([runs, level], i) => {
-        res.paras.push(newPara(runs, { heading: level, table: !!cell, objects: i === 0 ? objects : [], cell }));
-      });
-    } else if (is(child, W, 'tbl')) {
-      if (cell) {          // (a table in a table: its cells' text only; a table in one of them is read once, through its cell)
-        for (const tr of own(child, 'tr')) for (const tc of own(tr, 'tc')) walk(tc, cell);
-        return;
-      }
-      tables++;
-      let r = 0;
-      for (const tr of own(child, 'tr')) {
-        let col = 0;
-        for (const tc of own(tr, 'tc')) {
-          let span = 1, merge = '';
-          const tcpr = find(tc, W, 'tcPr');
-          if (tcpr) {
-            const gs = find(tcpr, W, 'gridSpan');
-            const v = gs ? wAttr(gs, 'val') || '1' : '1';
-            span = /^\s*[-+]?\d+\s*$/.test(v) ? Math.max(1, parseInt(v, 10)) : 1;
-            const vm = find(tcpr, W, 'vMerge');
-            if (vm) merge = wAttr(vm, 'val') === 'restart' ? 'restart' : 'continue';
-          }
-          walk(tc, [tables, r, col, span, merge]);
-          col += span;
+  // (without calling itself: a hostile file nests thousands of content controls or tables; what is
+  // inside a thing is put on the stack last first, so it is read in document order before what follows)
+  const take = (first: Element): void => {
+    const stack: [Element, Para['cell']][] = [[first, null]];
+    const within = (els: [Element, Para['cell']][]) => { for (let i = els.length - 1; i >= 0; i--) stack.push(els[i]); };
+    while (stack.length) {
+      const [child, cell] = stack.pop()!;
+      if (is(child, W, 'p')) {
+        const objects = reader.objects(child);
+        let pieces = docxParagraph(child, styles);
+        if (!pieces.length && (objects.length || cell)) pieces = [[[], 0]];   // (only a drawing; or an empty table cell)
+        pieces.forEach(([runs, level], i) => {
+          res.paras.push(newPara(runs, { heading: level, table: !!cell, objects: i === 0 ? objects : [], cell }));
+        });
+      } else if (is(child, W, 'tbl')) {
+        const inside: [Element, Para['cell']][] = [];
+        if (cell) {          // (a table in a table: its cells' text only; a table in one of them is read once, through its cell)
+          for (const tr of own(child, 'tr')) for (const tc of own(tr, 'tc')) for (const k of kids(tc)) inside.push([k, cell]);
+          within(inside);
+          continue;
         }
-        r++;
-      }
-    } else if (['sdt', 'sdtContent', 'customXml', 'ins', 'smartTag'].some((t) => is(child, W, t))) walk(child, cell);
+        tables++;
+        let r = 0;
+        for (const tr of own(child, 'tr')) {
+          let col = 0;
+          for (const tc of own(tr, 'tc')) {
+            let span = 1, merge = '';
+            const tcpr = find(tc, W, 'tcPr');
+            if (tcpr) {
+              const gs = find(tcpr, W, 'gridSpan');
+              const v = gs ? wAttr(gs, 'val') || '1' : '1';
+              span = /^\s*[-+]?\d+\s*$/.test(v) ? Math.max(1, parseInt(v, 10)) : 1;
+              const vm = find(tcpr, W, 'vMerge');
+              if (vm) merge = wAttr(vm, 'val') === 'restart' ? 'restart' : 'continue';
+            }
+            const at: Para['cell'] = [tables, r, col, span, merge];
+            for (const k of kids(tc)) inside.push([k, at]);
+            col += span;
+          }
+          r++;
+        }
+        within(inside);
+      } else if (['sdt', 'sdtContent', 'customXml', 'ins', 'smartTag'].some((t) => is(child, W, t))) within(kids(child).map((k): [Element, Para['cell']] => [k, cell]));
+    }
   };
-  const walk = (parent: Element, cell: Para['cell']): void => { for (const child of kids(parent)) take(child, cell); };
   return { res, parts: kids(body), take: (child) => take(child) };
 }
 

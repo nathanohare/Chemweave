@@ -57,6 +57,8 @@ export class UpdateUI {
 
   /** File > Check for Updates…: always says what it found. */
   async check(): Promise<void> {
+    // (an update being downloaded or installed: its card shows, and nothing is looked up meanwhile)
+    if (this.busy && this.box?.isConnected) { this.box.hidden = false; return; }
     const mine = await appVersion();
     const channel = this.host.channel(), stable = channel === 'stable';
     const where = 'Edit ▸ Settings ▸ General chooses between Stable and Latest updates.';
@@ -95,6 +97,10 @@ export class UpdateUI {
   }
 
   private offer(r: Release, channel: UpdateChannel = this.host.channel()): void {
+    // (an update being downloaded or installed keeps its card, showing even under What's New: another check
+    // meanwhile leaves it as it is, as a new card would leave the download's progress and any failure writing
+    // into one no longer shown)
+    if (this.busy && this.box?.isConnected) return;
     this.box?.remove();
     const box = document.createElement('div');
     box.className = 'update-box';

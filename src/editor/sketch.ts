@@ -332,12 +332,7 @@ export class Sketcher {
     if (!this.h.locked?.()) return false;
     const doc = this.h.doc, L = this.L;
     // (a structure that isn't drawn, a hidden figure's or a hidden ChemDraw object's, is not one to refuse ink over)
-    const nearBond = (p: Vec, bd: Bond) => {
-      if (!drawnBond(doc, bd)) return false;
-      const p1 = doc.atoms.get(bd.a1), p2 = doc.atoms.get(bd.a2);
-      return !!p1 && !!p2 && distToSegment(p, p1, p2) <= 0.3 * L;
-    };
-    return pts.some((p) => doc.atomsNear(p, 0.5 * L).some((a) => drawn(doc, a)) || doc.bondsNear(p, 0.3 * L).some((bd) => nearBond(p, bd)));
+    return pts.some((p) => doc.atomsNear(p, 0.5 * L).some((a) => drawn(doc, a)) || doc.bondsNear(p, 0.3 * L).some((bd) => drawnBond(doc, bd)));
   }
 
   /** Said when ink passes through a locked structure instead of changing it. */
@@ -392,7 +387,8 @@ export class Sketcher {
     // a straight stroke is a bond (or a minus, when small), never a letter on an atom
     if (k.kind === 'line' && k.vertices.length <= 2) return false;
     if (startsOnAtom && k.kind === 'line') return false;
-    return !!nearestAtom(this.h.doc, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, 0.45 * L);
+    // (an atom of a locked figure counts too: the letter then reaches letters(), which refuses it, rather than being drawn as a ring or chain)
+    return !!nearestDrawn(this.h.doc, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, 0.45 * L);
   }
 
   /** Read the letters waiting now. */
@@ -506,7 +502,7 @@ export class Sketcher {
       // (clear of every structure: nothing within the ring, on its edges or under the stroke)
       const R = Math.max(...verts.map((v) => dist(v, k.centre)));
       const edges = verts.flatMap((v, i) => resample([v, verts[(i + 1) % n]], 0.1 * L));
-      if (doc.atomsNear(k.centre, R + 0.5 * L).some((a) => drawn(doc, a)) || this.touchesLocked([...edges, ...r])) { this.passLocked(); return; }
+      if ([...nearby].some((bd) => drawnBond(doc, bd)) || doc.atomsNear(k.centre, R + 0.5 * L).some((a) => drawn(doc, a)) || this.touchesLocked([...edges, ...r])) { this.passLocked(); return; }
     } else if (best) {
       const side = (best.b.x - best.a.x) * (k.centre.y - best.a.y) - (best.b.y - best.a.y) * (k.centre.x - best.a.x) >= 0 ? 1 : -1;
       verts = fusedRing(best.a, best.b, n, side);

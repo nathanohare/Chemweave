@@ -86,6 +86,11 @@ describe('sections', () => {
     expect(pageNumText(12, 'decimal')).toBe('12');
   });
 
+  it('writes a huge first page number from a file in digits, in every format', () => {
+    for (const fmt of ['lowerRoman', 'upperRoman'] as const) expect(pageNumText(1e9, fmt)).toBe('1000000000');
+    for (const fmt of ['lowerLetter', 'upperLetter'] as const) expect(pageNumText(1e12, fmt)).toBe('1000000000000');
+  });
+
   it('keeps a section break with the first part of a paragraph split in two, and Backspace takes it off', () => {
     const t = docOf(['one', { text: 'twothree', para: { section: { kind: 'nextPage' } } }]);
     const text = 'one\ntwothree';

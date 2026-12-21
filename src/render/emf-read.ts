@@ -11,6 +11,7 @@
 import { cssFamily } from './css-string';
 import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
+import { rasterSize } from './image-header';
 import { hasRtl, visualText } from '../text/bidi';
 
 export interface EmfSvg {
@@ -35,6 +36,8 @@ const mul = (p: M, q: M): M => [
 ];
 
 const num = (v: number): string => String(Math.round(v * 100) / 100);
+/** A value in a unit square (a crop of a picture), to a millionth: two places would move a crop by up to half a percent. */
+const fine = (v: number): string => String(Math.round(v * 1e6) / 1e6);
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const colorRef = (v: number): string => '#' + [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff].map((c) => c.toString(16).padStart(2, '0')).join('');
 
@@ -119,12 +122,27 @@ export function rgbaToPng(rgba: Uint8Array, w: number, h: number): Uint8Array {
 
 type Bitmap = { kind: 'rgba'; w: number; h: number; rgba: Uint8Array; /** Its rows were stored top first (a negative height). */ topDown?: boolean } | { kind: 'file'; mime: string; bytes: Uint8Array };
 
-/** How many pixels a device-independent bitmap's header says it holds. */
-function dibPixels(bmi: Uint8Array): number {
+/**
+ * How many pixels a device-independent bitmap holds: what its header says, or, for a JPEG or PNG
+ * inside it (BI_JPEG, BI_PNG), what that picture's own header says, which is what is decoded when it
+ * is drawn (a damaged or hostile file can give a small bitmap header to a huge picture). Null for a
+ * JPEG or PNG that isn't one (the browser decodes it by its own bytes, whatever the header names)
+ * or whose size can't be read: it isn't drawn, as EMF+ bitmaps of no readable size aren't (emf-plus.ts).
+ */
+function dibPixels(bmi: Uint8Array, bits: Uint8Array): number | null {
   if (bmi.length < 12) return 0;
   const dv = new DataView(bmi.buffer, bmi.byteOffset, bmi.byteLength);
   if (dv.getUint32(0, true) === 12) return dv.getUint16(4, true) * Math.abs(dv.getInt16(6, true));
-  return bmi.length < 16 ? 0 : Math.abs(dv.getInt32(4, true) * dv.getInt32(8, true));
+  const said = bmi.length < 16 ? 0 : Math.abs(dv.getInt32(4, true) * dv.getInt32(8, true));
+  const comp = bmi.length >= 20 ? dv.getUint32(16, true) : 0;
+  if (comp !== 4 && comp !== 5) return said;
+  // (the file's own first bytes: a PNG's signature, PNG specification 5.2; a JPEG's SOI marker and the
+  // next marker's FF, ITU T.81 B.1.1.2 and B.2.1)
+  const is = comp === 5
+    ? bits.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => bits[i] === v)
+    : bits.length >= 3 && bits[0] === 0xff && bits[1] === 0xd8 && bits[2] === 0xff;
+  const size = is ? rasterSize(bits, comp === 4 ? 'image/jpeg' : 'image/png') : null;
+  return size ? Math.max(said, size.w * size.h) : null;
 }
 
 /**
@@ -365,6 +383,8 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   const fillStroke = (d: string) => { fill(d); stroke(d); };
 
   // ---- clipping: each new clip is the old one narrowed (an SVG clipPath clipped by the last)
+  /** ETO_CLIPPED's clips made so far, by the clip they are within and their rectangle. */
+  const textClips = new Map<string, string>();
   const addClip = (d: string, rule: 'nonzero' | 'evenodd' = 'nonzero', from = s.clip): string => {
     const id = `emfclip${++clipIds}`;
     defs.push(`<clipPath id="${id}"${from ? ` clip-path="url(#${from})"` : ''}><path d="${d}" clip-rule="${rule}"/></clipPath>`);
@@ -495,12 +515,30 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     }
     if (bmiOff + bmiSize > size || bitsOff + bitsSize > size) return;
     const bmi = bytes.subarray(off + bmiOff, off + bmiOff + bmiSize), bits = bytes.subarray(off + bitsOff, off + bitsOff + bitsSize);
-    if ((pixels += dibPixels(bmi)) > 50e6) return;
+    const n = dibPixels(bmi, bits);
+    if (n === null || (pixels += n) > 50e6) return;
     const dib = decodeDib(bmi, bits, !!blend?.perPixel);
     if (!dib) return;
     let href: string;
-    if (dib.kind === 'file') href = `data:${dib.mime};base64,${base64(dib.bytes)}`;
-    else {
+    if (dib.kind === 'file') {
+      href = `data:${dib.mime};base64,${base64(dib.bytes)}`;
+      // (a JPEG or PNG of which only a part is drawn: the whole picture placed so that part fills the
+      // destination, cut to it; rows counted from its top, as the picture file has them. Only a part
+      // that lies inside the picture: BitBlt gives the destination's size as the source's, and a
+      // record's size can disagree with the picture's own, and those draw the whole picture as before)
+      const whole = rasterSize(dib.bytes, dib.mime);
+      const [sx, sy, sw, sh] = src;
+      const inside = !!whole && sw > 0 && sh > 0 && sx >= 0 && sy >= 0 && sx + sw <= whole.w && sy + sh <= whole.h;
+      if (whole && inside && (sx || sy || sw !== whole.w || sh !== whole.h)) {
+        const m = mul([dw, 0, 0, dh, dx, dy], T);
+        const id = `emfclip${++clipIds}`;
+        defs.push(`<clipPath id="${id}"><rect width="1" height="1"/></clipPath>`);
+        const opacity = blend && blend.constant < 255 ? ` opacity="${num(blend.constant / 255)}"` : '';
+        put(`<g transform="matrix(${m.map(num).join(' ')})"${opacity}><g clip-path="url(#${id})"><image x="${fine(-sx / sw)}" y="${fine(-sy / sh)}" width="${fine(whole.w / sw)}" height="${fine(whole.h / sh)}" preserveAspectRatio="none" href="${href}"/></g></g>`);
+        images++;
+        return;
+      }
+    } else {
       // the part of the bitmap that is drawn (rows counted from the bottom, as Windows does, unless
       // the bitmap is stored top row first); nothing when it lies wholly outside the bitmap
       const [sx, sy, sw, sh] = src;
@@ -590,12 +628,21 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const v = s.textAlign & 24;
     const base = v === 24 ? 0 : v === 8 ? -0.212 * size : 0.905 * size;
     const tf = `translate(${num(px)} ${num(py)})${Math.abs(angle) > 0.01 ? ` rotate(${num(angle)})` : ''}`;
+    const r = [i32(o + 56), i32(o + 60), i32(o + 64), i32(o + 68)];
+    const rectOk = r[2] > r[0] && r[3] > r[1];
+    // ETO_CLIPPED (0x4): the text, and the background behind it, cut to the record's rectangle as well as the clip
+    // (one clip for each rectangle within one clip: an Office table's cells clip every text to its cell)
+    let clip = s.clip;
+    if (options & 0x4 && rectOk) {
+      const d = rectPath(r[0], r[1], r[2], r[3]), key = `${s.clip ?? ''}\u0000${d}`;
+      clip = textClips.get(key) ?? addClip(d);
+      textClips.set(key, clip);
+    }
     if (options & 0x2) {
       // opaque: the given rectangle filled with the background colour first
-      const r = [i32(o + 56), i32(o + 60), i32(o + 64), i32(o + 68)];
-      if (r[2] > r[0] && r[3] > r[1]) fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 });
+      if (rectOk) fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 });
     } else if (s.bkOpaque) {
-      put(`<rect transform="${tf}" x="${num(start)}" y="${num(base - 0.905 * size)}" width="${num(total)}" height="${num(1.117 * size)}" fill="${s.bkColor}"/>`);
+      put(`<rect transform="${tf}" x="${num(start)}" y="${num(base - 0.905 * size)}" width="${num(total)}" height="${num(1.117 * size)}" fill="${s.bkColor}"/>`, clip);
     }
     let xs = '';
     if (hasDx) {
@@ -615,7 +662,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const putText = (el: string, clip: string | null, held: boolean) => { if (held) pathTexts.push({ el, clip, color: s.textColor }); else put(el, clip); };
     putText(`<text transform="${tf}" x="${hasDx ? xs : anchor ? '0' : num(start)}" y="${num(base)}" font-family="${esc(family)}"` +
       ` font-size="${num(size)}"${f.weight >= 600 ? ' font-weight="bold"' : ''}${f.italic ? ' font-style="italic"' : ''}` +
-      `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, s.clip, inPath);
+      `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, clip, inPath);
     if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1]];
   };
 
@@ -690,11 +737,14 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         const kinds = o + 28 + n * (short ? 4 : 8);
         let d = '';
         for (let i = 0; i < pts.length; i++) {
-          const k = kinds + i < recEnd ? bytes[kinds + i] : 2;
+          const kindAt = (j: number) => (kinds + j < recEnd ? bytes[kinds + j] : 2);
+          const k = kindAt(i);
+          // (a Bézier's close flag is on its end point, the third of its points)
+          let closes = !!(k & 1);
           if ((k & 6) === 6) d += `M${P(...pts[i])}`;
-          else if ((k & 6) === 4 && i + 2 < pts.length) { d += `${d ? '' : `M${P(...cp)}`}C${P(...pts[i])} ${P(...pts[i + 1])} ${P(...pts[i + 2])}`; i += 2; }
+          else if ((k & 6) === 4 && i + 2 < pts.length) { d += `${d ? '' : `M${P(...cp)}`}C${P(...pts[i])} ${P(...pts[i + 1])} ${P(...pts[i + 2])}`; i += 2; closes = !!(kindAt(i) & 1); }
           else d += (d ? 'L' : `M${P(...cp)}L`) + P(...pts[i]);
-          if (k & 1) d += 'Z';
+          if (closes) d += 'Z';
           cp = pts[i];
         }
         if (d) openFigure(d);
@@ -722,8 +772,10 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         break;
       }
       case 44: { // RoundRect
-        const [l, t, r, b] = [i32(o + 8), i32(o + 12), i32(o + 16), i32(o + 20)];
-        const rx = Math.min(Math.abs(r - l) / 2, i32(o + 24) / 2), ry = Math.min(Math.abs(b - t) / 2, i32(o + 28) / 2);
+        // (a box given right to left or bottom to top is the same box: put in order, or the corners cross)
+        const [x1, y1, x2, y2] = [i32(o + 8), i32(o + 12), i32(o + 16), i32(o + 20)];
+        const l = Math.min(x1, x2), r = Math.max(x1, x2), t = Math.min(y1, y2), b = Math.max(y1, y2);
+        const rx = Math.min((r - l) / 2, Math.abs(i32(o + 24)) / 2), ry = Math.min((b - t) / 2, Math.abs(i32(o + 28)) / 2);
         const kx = K * rx, ky = K * ry;
         closedFigure(`M${P(l + rx, t)}L${P(r - rx, t)}C${P(r - rx + kx, t)} ${P(r, t + ry - ky)} ${P(r, t + ry)}` +
           `L${P(r, b - ry)}C${P(r, b - ry + ky)} ${P(r - rx + kx, b)} ${P(r - rx, b)}` +

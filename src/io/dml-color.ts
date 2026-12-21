@@ -23,6 +23,23 @@ export function dmlFraction(v: string | null | undefined, dflt = 0): number {
 }
 
 const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+
+/**
+ * How opaque a colour element (srgbClr, schemeClr...) makes its colour, 0 to 1, from `base`, the
+ * opacity of the colour it starts from (for a theme fill style's placeholder colour, phClr, the
+ * opacity of the colour it is used with). Its alpha changes in the order written: alpha sets the
+ * opacity, alphaMod multiplies it, alphaOff adds to it (ECMA-376 Part 1, 20.1.2.3.1 to 20.1.2.3.3).
+ */
+export function opacityOf(clr: Element | null | undefined, base = 1): number {
+  let a = clamp(base);
+  for (const m of clr ? [...clr.children] : []) {
+    const v = m.getAttribute('val');
+    if (m.localName === 'alpha') a = clamp(dmlFraction(v, 1));
+    else if (m.localName === 'alphaMod') a = clamp(a * dmlFraction(v, 1));
+    else if (m.localName === 'alphaOff') a = clamp(a + dmlFraction(v, 0));
+  }
+  return a;
+}
 /** sRGB's transfer curve (IEC 61966-2-1), each way. */
 const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);

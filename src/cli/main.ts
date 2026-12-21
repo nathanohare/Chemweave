@@ -10,6 +10,7 @@ import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
 import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, runFigureCommand } from './figure-tools';
+import { CLI_PART_NESTING, MAX_PART_NESTING, setPartNesting } from '../io/xml';
 
 /** --dpi and --background for PNG pictures. */
 function pngOptions(dpi: string | undefined, background: string | undefined): PngOptions {
@@ -63,6 +64,8 @@ Options:
       --dpi <number>     Resolution of PNG pictures (300 when left out).
       --background <color>  Color behind PNG pictures (white, #ffffff); transparent when left out.
       --json             Print info as JSON.
+      --max-nesting <levels>  Refuse a file with parts nested deeper than this (${CLI_PART_NESTING} when left out,
+                         at most ${MAX_PART_NESTING}, as in the app): deeper ones are slow to read here.
   -h, --help             This help.
   -v, --version          The version.
 `;
@@ -178,7 +181,9 @@ async function info(inputs: string[], o: Opts): Promise<number> {
     process.stdout.write(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}\n`);
     if (!r.structures.length) process.stdout.write('  No structures.\n');
     r.structures.forEach((s, i) => {
-      const head = r.structures.length > 1 ? `  Structure ${i + 1}\n` : '';
+      // (numbered as set_stereo counts structures: a salt grouped with its counterions names theirs too)
+      // (also for one entry that is a grouped salt, or not structure 1: the JSON says it, so the text does; outside review of #1285)
+      const head = r.structures.length > 1 || s.includes?.length || (s.structure && s.structure !== 1) ? `  Structure ${s.structure || i + 1}${s.includes ? ` (with ${s.includes.length === 1 ? 'structure' : 'structures'} ${s.includes.join(', ')})` : ''}\n` : '';
       if (s.error) { process.stdout.write(`${head}    ${s.error}\n`); return; }
       process.stdout.write(head + [
         `Formula: ${s.formula}${s.charge ? ` (charge ${s.charge > 0 ? '+' : ''}${s.charge})` : ''}`,
@@ -208,7 +213,7 @@ export async function run(argv: string[]): Promise<number> {
       options: {
         output: { type: 'string', short: 'o' }, to: { type: 'string', short: 't' }, 'out-dir': { type: 'string', short: 'd' },
         force: { type: 'boolean', short: 'f' }, dpi: { type: 'string' }, background: { type: 'string' }, json: { type: 'boolean' }, smiles: { type: 'boolean' }, name: { type: 'boolean' },
-        help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
+        help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, 'max-nesting': { type: 'string' },
         ...FIGURE_OPTIONS,
       },
     });
@@ -220,6 +225,11 @@ export async function run(argv: string[]): Promise<number> {
   const [command, ...rest] = parsed.positionals;
   if (v.version) { process.stdout.write(VERSION + '\n'); return 0; }
   if (v.help || !command || command === 'help') { process.stdout.write(HELP); return command || v.help ? 0 : 2; }
+  // (a file nested very deep is refused sooner here than in the app: the command line's XML parser
+  // takes time growing with the square of the depth, CLI_PART_NESTING in io/xml.ts)
+  const nesting = v['max-nesting'] === undefined ? CLI_PART_NESTING : Number(v['max-nesting']);
+  if (!Number.isInteger(nesting) || nesting < 1 || nesting > MAX_PART_NESTING) { log(`--max-nesting takes a whole number from 1 to ${MAX_PART_NESTING}.`); return 2; }
+  setPartNesting(nesting);
   let png: PngOptions;
   try {
     png = pngOptions(v.dpi, v.background);

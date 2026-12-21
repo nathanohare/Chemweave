@@ -6,8 +6,8 @@ import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
-import { orbitalParts } from '../chem/orbitals';
-import { minOf } from './min-max';
+import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
+import { fragSpans, fragAtomsIn } from './kept-refs';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
@@ -56,9 +56,12 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
     // order, and an orbital's parts are told apart by their order, coordinators #796)
     // (an orbital part from a file written before orbitals were numbered is numbered here, by the parts it
     // sits with in the whole drawing: once only some of them are copied the order no longer tells, coordinators #1164)
-    let topOrb = 0;
-    for (const x of doc.shapes.values()) if (x.orb?.id !== undefined && x.orb.id > topOrb) topOrb = x.orb.id;
+    const usedOrbs: number[] = [];
+    for (const x of doc.shapes.values()) if (x.orb?.id !== undefined) usedOrbs.push(x.orb.id);
+    const nextOrb = orbitalIdSource(usedOrbs);
+    // (each part's number, found once for all the parts of its orbital)
     const numbered = new Map<number, number>();
+    const partsOf = orbitalPartsOf(doc);
     for (const id of [...ids.shapes].sort((a, b) => a - b)) {
       const s = doc.shapes.get(id);
       // a placeholder for a picture from ChemDraw has no picture in it to copy
@@ -70,10 +73,12 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
         delete copy.ring;
       }
       if (copy.orb && copy.orb.id === undefined) {
-        const parts = orbitalParts(doc, id);
-        const first = minOf([id, ...parts.map((x) => x.id)]);
-        let n = numbered.get(first);
-        if (n === undefined) numbered.set(first, (n = ++topOrb));
+        let n = numbered.get(id);
+        if (n === undefined) {
+          n = nextOrb();
+          for (const x of partsOf(id)) numbered.set(x.id, n);
+          numbered.set(id, n);
+        }
         copy.orb = { ...copy.orb, id: n };
       }
       out.addShape(copy);
@@ -95,10 +100,13 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
 
 /**
  * Whether a drawing has the thing a kept ChemDraw object's reference names (Doc.kept): "a12" an atom,
- * "b3" a bond, "c3" a caption, "r2" an arrow, "s4" a shape, "frag:a12" the structure named by its atom.
+ * "b3" a bond, "c3" a caption, "r2" an arrow, "s4" a shape, "frag:a12-a13" the structure named by its
+ * atoms, there while any of them is (one ion of a salt hidden or deleted leaves the structure).
  */
 export function holdsRef(d: Doc, ref: string): boolean {
-  const bare = ref.startsWith('frag:') ? ref.slice(5) : ref;
+  const spans = fragSpans(ref);
+  if (spans) return fragAtomsIn(spans, d.atoms, true).length > 0;
+  const bare = ref;
   const id = Number(bare.slice(1));
   const m = ({ a: d.atoms, b: d.bonds, c: d.captions, r: d.arrows, s: d.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
   return !!m?.has(id);

@@ -10,7 +10,7 @@
 // the bond itself (its σ bond) goes or comes.
 
 import { Doc, type Shape } from '../model';
-import { orbitalParts } from '../chem/orbitals';
+import { orbitalPartsOf } from '../chem/orbitals';
 import { shapeBox } from '../objects';
 import type { Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
@@ -138,7 +138,7 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
       if (fill || line || sign || chem) take.add(s.id);
     }
     // (worked through until nothing more comes, as a ChemDraw orbital's lobes each meet the next)
-    const todo = [...take];
+    const todo = [...take], partsOf = orbitalPartsOf(doc);
     const add = (t: Shape) => { if (!t.hidden && !take.has(t.id)) { take.add(t.id); todo.push(t.id); } };
     while (todo.length) {
       const s = doc.shapes.get(todo.pop()!)!;
@@ -146,7 +146,7 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
         for (const t of doc.shapes.values()) if (t.kind === 'bracket' && t.bracketPair === s.bracketPair) add(t);
       } else if (s.orb) {
         // (only this orbital's parts: a group can hold several orbitals, one far from the scheme)
-        for (const t of orbitalParts(doc, s.id)) add(t);
+        for (const t of partsOf(s.id)) add(t);
       } else if (s.orbital && s.grp !== undefined) {
         // (a ChemDraw orbital's other parts: those in its group touching it, as an orbital's lobes
         // meet at their atom, and not stuck to another atom)

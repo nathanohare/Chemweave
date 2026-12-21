@@ -12,14 +12,13 @@ import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } fr
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, generalFitting } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
-import { unitEntry } from '../sheet/units';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { RichInput } from './rich-input';
 
 /** Keys that format the selected text while typing in a cell. */
 const TYPING_KEYS: Record<string, ToggleLook> = { b: 'bold', i: 'italic', u: 'underline', 2: 'bold', 3: 'italic', 4: 'underline', 5: 'strike' };
-import { DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
+import { clearOfChartsOn, DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
 import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
 import { drawChart, hitPart, ChartHits, Box } from '../render/chart-draw';
@@ -51,6 +50,9 @@ const SPLIT_BAR = 5;
 /** Calibri, as Excel uses, with stand-ins that have the same widths elsewhere. */
 export const CELL_FONT = "Calibri, Carlito, 'Segoe UI', Arial, sans-serif";
 export const CELL_SIZE = 11;
+
+/** The most cells one copy takes, and one paste repeated over a larger selection fills (the sheet's and the Chart Pane's). */
+export const MAX_BLOCK_CELLS = 2e6;
 const PAD = STRUCTURE_PAD;
 
 export interface Cursor { r: number; c: number }
@@ -112,6 +114,8 @@ export interface SheetViewHost {
   invalid?(rule: Validation, text: string): Promise<'retry' | 'keep' | 'cancel'>;
   /** Page Layout view: a header or footer was double-clicked (open the Header and Footer window). */
   headerFooter?(): void;
+  /** Escape or an edit cancelled a pending copy or cut. */
+  cancelCopy?(cutOnly?: boolean): void;
 }
 
 /**
@@ -451,6 +455,19 @@ export class SheetView {
     this.restoreScroll();
     this.render();
     this.host.changed();
+  }
+
+  /**
+   * Do `fn` as if sheet `i` were showing (its rows measured as the grid would draw them, for
+   * printing the whole workbook), then have the sheet showing back: nothing is drawn or changed.
+   */
+  asSheet<T>(i: number, fn: () => T): T {
+    const wb = this.wb;
+    if (!wb || !wb.sheets[i] || i === wb.active) return fn();
+    const was = wb.active;
+    wb.active = i;
+    this.metricsKey = '';
+    try { return fn(); } finally { wb.active = was; this.metricsKey = ''; }
   }
 
   private saveScroll(): void {
@@ -922,7 +939,10 @@ export class SheetView {
   }
 
   /** A new chart moved down below any chart it would cover. */
-  clearOfCharts(c: Chart, sheet = this.sheet!): Chart {
+  clearOfCharts(c: Chart, sheet = this.sheet!, widths?: Map<number, number>): Chart {
+    // (another sheet than the one showing: by its own columns and rows, not this one's; with the
+    // column widths the command is about to set, by those)
+    if (sheet !== this.sheet || widths?.size) return clearOfChartsOn(c, sheet, this.autoHeights(sheet), widths);
     let cur = c;
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (let k = 0; k < 50; k++) {
@@ -1190,6 +1210,13 @@ export class SheetView {
       const img = o.src ? this.objectImage(o.src) : null;
       const c = pictureCrop(o);
       const clip = pictureClip(o);
+      // (a flipped picture is mirrored whole, its clip shape too: a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6)
+      const flipped = !!(o.flipH || o.flipV);
+      if (flipped) {
+        ctx.save();
+        ctx.translate(o.flipH ? w : 0, o.flipV ? h : 0);
+        ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
+      }
       if (clip) {
         ctx.save();
         ctx.beginPath();
@@ -1209,6 +1236,7 @@ export class SheetView {
         if (clip) { ctx.beginPath(); traceShape(ctx, clip, 0, 0, w, h); ctx.stroke(); }
         else ctx.strokeRect(0, 0, w, h);
       }
+      if (flipped) ctx.restore();
       return;
     }
     if (isLine(o)) {
@@ -1395,10 +1423,7 @@ export class SheetView {
     const key = `${s.uid}|${this.wb!.edits}`;
     if (this.breakCache?.key === key) return this.breakCache;
     const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language));
-    const { rows, cols } = breakLines(p);
-    // breaks between two pages (not the edges of what prints), which Page Break Preview can drag
-    const innerRows = new Set(p.pages.filter((a) => p.pages.some((b) => b.rows[1] === a.rows[0] - 1 && b.cols[0] === a.cols[0])).map((a) => a.rows[0]));
-    const innerCols = new Set(p.pages.filter((a) => p.pages.some((b) => b.cols[1] === a.cols[0] - 1 && b.rows[0] === a.rows[0])).map((a) => a.cols[0]));
+    const { rows, cols, innerRows, innerCols } = breakLines(p);
     this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), pages: p.pages, innerRows, innerCols };
     return this.breakCache;
   }
@@ -1592,7 +1617,7 @@ export class SheetView {
           ctx.fillRect(x - 1, y - 1, w + 1, h + 1);
         }
         if (look?.bar) this.drawDataBar(look.bar, x, y, w, h);
-        if (look?.icon) this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, Math.min(14 * z, h - 4));
+        if (look?.icon) { const sz = Math.min(14 * z, h - 4); if (sz > 0) this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, sz); }
         if (s.sparklines.length) {
           const sp = sparklineAt(s.sparklines, rr, cc);
           if (sp) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
@@ -1835,6 +1860,7 @@ export class SheetView {
 
   /** An icon of an icon set at the left of a cell: level 0 the lowest, 2 the highest. */
   private drawIcon(set: string, level: number, x: number, cy: number, size: number): void {
+    if (size <= 0) return;
     const ctx = this.ctx;
     const colours = ['#e0453a', '#f2b81b', '#3a9b4a'];
     const col = colours[level];
@@ -2027,11 +2053,11 @@ export class SheetView {
     const s = this.sheet!;
     const ctx = this.ctx;
     const v = s.values.get(keyOf(r, c)) ?? null;
-    style = this.chemLook(style, v);
-    const shown = formatValue(v, style?.numFmt);
-    let text = shown.text;
     // part of the text bold, italic… (typed text only, shown as typed)
     const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined;
+    style = this.chemLook(style, v, runs);
+    const shown = formatValue(v, style?.numFmt);
+    let text = shown.text;
     let looks = runs && runs.map((x) => x.text).join('') === text ? looksOf(text, runs) : undefined;
     // the whole cell struck through, lowered or raised (the Font group, G5-26): drawn as runs, which
     // take those from the cell's look
@@ -2157,8 +2183,8 @@ export class SheetView {
   }
 
   /** The cell's look with chemistry on where its text has a formula in it (see showsChem). */
-  private chemLook(style: CellStyle | undefined, v: unknown): CellStyle | undefined {
-    return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem) ? { ...style, chem: true } : style;
+  private chemLook(style: CellStyle | undefined, v: unknown, runs?: TextRun[]): CellStyle | undefined {
+    return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem, runs) ? { ...style, chem: true } : style;
   }
 
   private piecesWidth(text: string, style: CellStyle | undefined): number {
@@ -2850,7 +2876,7 @@ export class SheetView {
   setTyping(text: string, start = text.length, end = start): void {
     if (!this.editing) this.beginFromBar();
     this.pointRef = null;
-    this.input.value = text;
+    this.input.setTypedValue(text, end);
     this.input.setSelectionRange(start, end);
     this.fitInput();
   }
@@ -2940,6 +2966,7 @@ export class SheetView {
     this.pointRef = null;
     this.input.hidden = true;
     this.copied = null;
+    this.host.cancelCopy?.(true);
     if (changed || fillCells) {
       wb.edit('Typing', () => {
         if (allSelected) {
@@ -3013,7 +3040,7 @@ export class SheetView {
     // something else than the typing reads as: a trial recalculates what depends on the cell twice;
     // outside review of #1078)
     const fmt = s.styleAt(r, c)?.numFmt;
-    if (s.colDefs.has(c) || percentEntry(text, fmt) !== text || unitEntry(text, fmt).input !== text) {
+    if (s.colDefs.has(c) || percentEntry(text, fmt) !== text || s.unitEntryAt(r, c, text, fmt).input !== text) {
       return this.wb!.trial(() => this.typeInto(s, r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
     }
     return passes(rule, typed.value, formatValue(typed.value, fmt ?? typed.format).text, s, host, r, c);
@@ -3247,6 +3274,7 @@ export class SheetView {
     if (k === 'F3' && this.host.f3) { e.preventDefault(); this.host.f3(e); return; }
     if (k === 'Escape') {
       if (this.copied) { this.copied = null; this.render(); }
+      this.host.cancelCopy?.(true);
       return;
     }
     if (k === ' ' && ctrl && !e.shiftKey) { e.preventDefault(); this.selectCols(); return; }
@@ -3280,6 +3308,7 @@ export class SheetView {
     const areas = this.areas();
     wb.edit('Clear', () => { for (const r of areas) s.clear(r, 'contents'); }, this.place());
     this.copied = null;
+    this.host.cancelCopy?.(true);
     this.metricsKey = '';
     this.render();
   }
@@ -3645,7 +3674,7 @@ export class SheetView {
       }, this.place());
       this.metricsKey = '';
       this.render();
-    } else if (d.kind === 'fill' && !sameRange(d.src, d.to)) {
+    } else if (d.kind === 'fill' && !sameRange(d.src, d.to) && this.fillFits(d.to)) {
       const src = d.src;
       const series = this.fillSeries(s, src, d.ctrl);
       wb.edit('Fill', () => s.fill(src, d.to, series), this.place(), () => ({ sheet: s, sel: d.to }));
@@ -3713,10 +3742,16 @@ export class SheetView {
 
   /** Does a fill from these cells count on (1, 2 → 3; S1 → S2) or copy? As in Excel: a single number is copied (Ctrl counts on), anything else counts on (Ctrl copies). */
   private fillSeries(s: Sheet, src: Range, ctrl: boolean): boolean {
-    const nums = [];
-    for (let r = src.r1; r <= src.r2; r++) for (let c = src.c1; c <= src.c2; c++) nums.push(readTyped(s.effectiveInput(r, c) ?? '').value);
-    const single = nums.length === 1 && typeof nums[0] === 'number';
+    // (only one cell can be a single number: the cells of a larger block aren't read at all)
+    const single = src.r1 === src.r2 && src.c1 === src.c2 && typeof readTyped(s.effectiveInput(src.r1, src.c1) ?? '').value === 'number';
     return single ? ctrl : !ctrl;
+  }
+
+  /** Whether a fill over these cells is small enough to make (as Fill Down's, the typing's): if not, says so. */
+  private fillFits(to: Range): boolean {
+    if ((to.r2 - to.r1 + 1) * (to.c2 - to.c1 + 1) <= MAX_CELLS) return true;
+    this.host.flash(`That is more than ${MAX_CELLS.toLocaleString('en-US')} cells. Select fewer cells, or fill a part at a time.`, 5000);
+    return false;
   }
 
   /** Double-clicking the fill handle fills down as far as the column beside it has data (Excel's). */
@@ -3738,6 +3773,7 @@ export class SheetView {
     }
     if (end === src.r2) return;
     const to = { ...src, r2: end };
+    if (!this.fillFits(to)) return;
     // as dragging the handle does: numbers and compound numbers count on, a single number is copied
     const series = this.fillSeries(s, src, false);
     wb.edit('Fill', () => s.fill(src, to, series), this.place(), () => ({ sheet: s, sel: to }));
@@ -3772,7 +3808,8 @@ export class SheetView {
       const c = s.cells.get(k)!;
       const style = s.styleAt(r, index);
       if (c.structure) w = Math.max(w, this.host.structureBox(c.structure).w * STRUCTURE_SCALE + 2 * PAD);
-      const look = this.chemLook(style, s.values.get(k) ?? null);
+      const value = s.values.get(k) ?? null;
+      const look = this.chemLook(style, value, typeof value === 'string' ? runsOf(c) : undefined);
       if (c.structure) continue;
       w = Math.max(w, (look?.chem ? this.piecesWidth(s.shownText(r, index), look) / this.zoom : this.textWidth(s.shownText(r, index), this.font(style, 1))) + 10);
     }
@@ -4087,8 +4124,10 @@ export class SheetView {
   /** A tip for a cell: an error's reason, or that a value was typed over a calculated one. */
   /** Where a cell links to: its own link, or the address in its HYPERLINK formula. */
   linkOf(r: number, c: number): string | null {
-    const cell = this.sheet?.cell(r, c);
-    return cell?.link ?? linkOfFormula(cell?.input);
+    const s = this.sheet;
+    if (!s) return null;
+    return s.cell(r, c)?.link ?? linkOfFormula(s.formulas.get(keyOf(r, c)),
+      (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
   }
 
   private tipFor(r: number, c: number): string {

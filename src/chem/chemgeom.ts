@@ -94,15 +94,15 @@ export function lookFrom(doc: Doc, from: Atom | Bond | undefined): { atom: Parti
   };
 }
 
-/** An existing atom at p (within the merge distance), ignoring `except`. */
-export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>): Atom | undefined {
+/** An existing atom at p (within the merge distance), ignoring `except`, and any atom `ok` refuses (the editor passes what Lock Structures holds). */
+export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>, ok?: (atomId: number) => boolean): Atom | undefined {
   let best: Atom | undefined;
   let bd = tol;
   for (const a of doc.atomsNear(p, tol)) {
     // (a ring's middle, where a metal's hapto bond ends, is not an atom to join; nor is an atom of a
     // ChemDraw object hidden in the Selection Pane, which isn't shown and can't be picked; nor one of a
     // hidden or locked figure's structures: atomPickable)
-    if (except?.has(a.id) || a.multi || !atomPickable(doc, a.id)) continue;
+    if (except?.has(a.id) || a.multi || !atomPickable(doc, a.id) || (ok && !ok(a.id))) continue;
     const d = dist(a, p);
     if (d <= bd) { bd = d; best = a; }
   }
@@ -342,6 +342,8 @@ export interface PlaceOptions {
   scale?: number;
   /** The atom or bond the ring is drawn on, whose look its new atoms and bonds take (see lookFrom). */
   like?: Atom | Bond;
+  /** An atom the ring may join: the editor passes what Lock Structures holds (a locked atom is never joined). */
+  ok?: (atomId: number) => boolean;
 }
 
 /**
@@ -402,12 +404,11 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
  * The atoms a ring at these points would reuse (as placeRing finds them), without changing anything:
  * the existing atom at each point, or undefined where a new one would be made.
  */
-export function ringAtomsAt(doc: Doc, pts: Vec[], existing?: (number | undefined)[]): (number | undefined)[] {
+export function ringAtomsAt(doc: Doc, pts: Vec[], existing?: (number | undefined)[], ok?: (atomId: number) => boolean): (number | undefined)[] {
   const tol = dist(pts[0], pts[1]) * MERGE_FRACTION;
   const used = new Set<number>();
   return pts.map((p, i) => {
-    const ex = existing?.[i];
-    const id = (ex !== undefined && atomPickable(doc, ex) ? ex : undefined) ?? atomAt(doc, p, tol, used)?.id;
+    const id = existing?.[i] ?? atomAt(doc, p, tol, used, ok)?.id;
     if (id !== undefined) used.add(id);
     return id;
   });
@@ -426,10 +427,9 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
   const scaled = opts.scale && opts.scale !== 1 ? { s: opts.scale } : {};
   const look = opts.like ? lookFrom(doc, opts.like) : { atom: scaled, bond: scaled };
   for (let i = 0; i < n; i++) {
-    const ex = opts.existing?.[i];
-    let id = ex !== undefined && atomPickable(doc, ex) ? ex : undefined;
+    let id = opts.existing?.[i];
     if (id === undefined) {
-      const hit = atomAt(doc, pts[i], tol, used);
+      const hit = atomAt(doc, pts[i], tol, used, opts.ok);
       id = hit ? hit.id : doc.addAtom(pts[i].x, pts[i].y, 6, look.atom).id;
     }
     used.add(id);
@@ -456,9 +456,9 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
  * Returns the new or joined atom. A bond already there takes the new order and look, unless
  * `keep` (a chain drawn along it, which leaves a double bond double).
  */
-export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6, keep = false): Atom {
+export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6, keep = false, ok?: (atomId: number) => boolean): Atom {
   const L = bondLength(doc, from);
-  const hit = atomAt(doc, p, L * MERGE_FRACTION, new Set([from.id]));
+  const hit = atomAt(doc, p, L * MERGE_FRACTION, new Set([from.id]), ok);
   const look = lookFrom(doc, from);
   const to = hit ?? doc.addAtom(p.x, p.y, z, look.atom);
   const ex = doc.bondBetween(from.id, to.id);
@@ -536,10 +536,10 @@ function sideOf(doc: Doc, start: number, pivot: number): Set<number> | null {
 }
 
 /** Sprout a bond from an atom in the automatic direction. */
-export function sprout(doc: Doc, atomId: number, order = 1, display: BondDisplay = 'solid', z = 6, dir?: Vec): Atom {
+export function sprout(doc: Doc, atomId: number, order = 1, display: BondDisplay = 'solid', z = 6, dir?: Vec, ok?: (atomId: number) => boolean): Atom {
   const a = doc.atoms.get(atomId)!;
   const d = dir ?? sproutDir(doc, atomId, order);
-  return bondTo(doc, a, add(a, mul(d, bondLength(doc, a))), order, display, z);
+  return bondTo(doc, a, add(a, mul(d, bondLength(doc, a))), order, display, z, false, ok);
 }
 
 /**
