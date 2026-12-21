@@ -468,7 +468,7 @@ function unstyle(t: TableData, plain: string, oldBlack = false): TableData {
       // (what it kept goes with its color as it is now)
       return y.color === x.color ? y : finishRunKept(y);
     });
-    const out: TableCell = { ...cell, runs: merge(runs) };
+    const out: TableCell = { ...cell, runs: merge(runs, true) };
     if (out.fill && look?.fill && out.fill.toLowerCase() === look.fill.toLowerCase()) delete out.fill;
     // (a cell with no fill in a style that gives it none, or in no style, says nothing more by it)
     if (out.noFill && !look?.fill) delete out.noFill;
@@ -3857,7 +3857,7 @@ class Reader {
       }
       pos += r.text.length;
     }
-    return merge(out);
+    return merge(out, true);
   }
 
   /**
@@ -4042,6 +4042,13 @@ class Reader {
     let lineSpacing: number | undefined, lineHeight: number | undefined;
     const ps = paragraphsOf(body);
     const mathAt: { at: number; i: number }[] = [];
+    // each line, for the blank ones: the '\n' that starts it (none for the first) and the size and font of what ends it
+    const lineAt: { nl: TextRun | null; from: number; size?: number; font?: string }[] = [{ nl: null, from: 0 }];
+    const newLine = () => {
+      const nl: TextRun = { text: '\n' };
+      runs.push(nl);
+      lineAt.push({ nl, from: runs.length });
+    };
     ps.forEach((p, pi) => {
       const pPr = kid(p, 'pPr');
       const lvl = Math.max(0, Math.min(8, Number(pPr?.getAttribute('lvl') ?? 0)));
@@ -4096,7 +4103,9 @@ class Reader {
       // our lists put the marker one step in per level; anything further in is extra indent
       const pieces = unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br' || (k.localName === 'm' && k.namespaceURI === NS_A14));
       const firstSize = (() => {
-        const first = pieces.find((k) => k.localName !== 'br');
+        // (a paragraph with no text has the size of its first line break, or of its end mark)
+        const first = pieces.find((k) => k.localName !== 'br') ?? pieces[0];
+        if (!first) return runSizePt(inherit(kid(p, 'endParaRPr'), chain, lvl, (e) => e.getAttribute('sz'), true)) * scale;
         // (an equation's size is its own runs')
         const rPr = first?.localName === 'm' ? first.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(first, 'rPr');
         const v = inherit(rPr, chain, lvl, (e) => e.getAttribute('sz'), true) ?? kid(p, 'endParaRPr')?.getAttribute('sz') ?? null;
@@ -4113,11 +4122,20 @@ class Reader {
       if (after) para.spaceAfter = after;
       const extra = (list ? marL + indent : marL) - (list ? lvl * 1.6 * firstSize : 0);
       if (extra > 1) para.indent = +extra.toFixed(2);
-      if (pi > 0) runs.push({ text: '\n' });
+      // (a line with no text is as tall as its end says: the line break's or, for the last, the paragraph's end mark's,
+      // ECMA-376 Part 1, 21.1.2.2.1 br and 21.1.2.2.3 endParaRPr)
+      const endLine = (rPr: Element | null) => {
+        const line = lineAt[lineAt.length - 1];
+        if (runs.slice(line.from).some((r) => r.text)) return;
+        line.size = Math.round(runSizePt(inherit(rPr, chain, lvl, (e) => e.getAttribute('sz'), true)) * scale * 10) / 10;
+        line.font = this.font(inheritEl(rPr, chain, lvl, ['latin'], true)?.getAttribute('typeface') ?? null, title);
+      };
+      if (pi > 0) newLine();
       paras.push(para);
       for (const k of pieces) {
         if (k.localName === 'br') {
-          runs.push({ text: '\n' });
+          endLine(kid(k, 'rPr'));
+          newLine();
           // (a line of the same paragraph, not a paragraph of its own: no space between the lines, as one set
           // in PowerPoint's a:br, ECMA-376 Part 1, 21.1.2.2.1; `soft` is how a line break is kept here)
           paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true });
@@ -4205,13 +4223,21 @@ class Reader {
         // (a line break inside the run's text, _x000B_: a line of the same paragraph, as an a:br is above)
         if (mathTex === null && r.text.includes('\n')) {
           r.text.split('\n').forEach((piece, j) => {
-            if (j) { runs.push({ text: '\n' }); paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true }); }
+            if (j) { endLine(rPr); newLine(); paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true }); }
             if (piece) runs.push({ ...r, text: piece });
           });
           continue;
         }
         runs.push(r);
       }
+      endLine(kid(p, 'endParaRPr'));
+    });
+    // (a blank line's size is that of the '\n' that starts it; a blank first line's, which none starts, that of the text's
+    // first character, the '\n' after it, where that starts a line with text)
+    lineAt.forEach((l) => {
+      if (l.size === undefined) return;
+      const nl = l.nl ?? (lineAt[1]?.size === undefined ? lineAt[1]?.nl : undefined);
+      if (nl) Object.assign(nl, { size: l.size }, l.font ? { font: l.font } : {});
     });
     // a list's start kept only where it starts again (PowerPoint puts it on every item: an item
     // with the same start as the one before goes on counting). Counted once through with the starts
@@ -4333,7 +4359,11 @@ function placeSlideLinks(slides: PptxSlide[], ids: Map<number, number>, place: (
   for (const s of slides) s.contents = relinkValues(s.contents, fix) as Contents;
 }
 
-function merge(runs: TextRun[]): TextRun[] {
+/**
+ * Neighboring runs that look the same as one. A '\n' goes with the run before it, unless it has a size of its own (a blank
+ * line's); with `done` (runs merged before, whose '\n' without a size has the usual one) only where it looks the same.
+ */
+function merge(runs: TextRun[], done = false): TextRun[] {
   const same = (a: TextRun, b: TextRun) => {
     const ka = Object.keys(a).filter((k) => k !== 'text'), kb = Object.keys(b).filter((k) => k !== 'text');
     return ka.length === kb.length && ka.every((k) => (a as unknown as Record<string, unknown>)[k] === (b as unknown as Record<string, unknown>)[k]);
@@ -4341,7 +4371,7 @@ function merge(runs: TextRun[]): TextRun[] {
   const out: TextRun[] = [];
   for (const r of runs) {
     const last = out[out.length - 1];
-    if (r.text === '\n' && last) last.text += '\n';
+    if (r.text === '\n' && last && !done && (r.size === undefined || r.size === last.size)) last.text += '\n';
     else if (last && same(last, r)) last.text += r.text;
     else out.push({ ...r });
   }

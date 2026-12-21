@@ -464,3 +464,37 @@ describe('black, not-bold and theme-colored text in the cells of a styled PowerP
     expect(shown(t, 0, 0)[0].color?.toLowerCase()).toBe('#ffffff');
   });
 });
+
+describe('a blank line with a text size of its own', () => {
+  // 21.1.2.2.3 endParaRPr: the size of an empty paragraph
+  const box = (paras: string) => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xf(50, 50, 300, 200)}${rect}<a:noFill/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>${paras}</p:txBody></p:sp>`;
+  const big = (t: string) => `<a:p>${r(t, ' sz="1800"')}</a:p>`;
+  const gap = (sz: number) => `<a:p><a:endParaRPr lang="en-US" sz="${sz}"/></a:p>`;
+  const sizes = (got: PptxRead) => {
+    const c = got.slides[0].contents.captions[0];
+    return layoutText(c, got.master.drawing.captionSize, measure).lines.map((l) => l.size);
+  };
+  const read = (paras: string) => readPptx(deck(() => box(paras)));
+
+  it('is as tall as that, here and saved', async () => {
+    const got = read(big('one') + gap(600) + big('two') + gap(600) + gap(1200) + big('three'));
+    expect(sizes(got)).toEqual([18, 6, 18, 6, 12, 18]);
+    const saved = await saveAgain(got);
+    const sz = [...slideOf(saved).matchAll(/<a:p>(?:(?!<\/a:p>|<a:r>).)*<a:endParaRPr[^>]*sz="(\d+)"/g)].map((m) => m[1]);
+    expect(sz).toEqual(['600', '600', '1200']);
+    expect(sizes(readPptx(saved))).toEqual([18, 6, 18, 6, 12, 18]);
+    // (with a word changed in PowerPoint, so its text is read as PowerPoint has it)
+    expect(sizes(readPptx(withSlide(saved, (x) => x.replace('<a:t>two</a:t>', '<a:t>four</a:t>'))))).toEqual([18, 6, 18, 6, 12, 18]);
+  });
+
+  it('is read at the start of the box and between line breaks too', () => {
+    expect(sizes(read(gap(600) + big('one')))).toEqual([6, 18]);
+    const br = '<a:br><a:rPr lang="en-US" sz="600"/></a:br>';
+    expect(sizes(read(`<a:p>${r('one', ' sz="1800"')}<a:br><a:rPr lang="en-US" sz="1800"/></a:br>${br}${r('two', ' sz="1800"')}</a:p>`))).toEqual([18, 6, 18]);
+  });
+
+  it('adds no run where the size is the same', () => {
+    const c = read(big('one') + gap(1800) + big('two')).slides[0].contents.captions[0];
+    expect(c.runs).toHaveLength(1);
+  });
+});

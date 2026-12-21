@@ -561,6 +561,10 @@ export function paraGroupsOf(c: Caption): number[][] {
 /** A caption's paragraphs as PowerPoint paragraphs. */
 export function paragraphsXml(c: Caption, explicit: Explicit | null, defaultSize: number, measure: Measure, hlink?: LinkXml, clr: ColourXml = srgbXml): string {
   const paras = splitParagraphs(c.runs);
+  // a blank line's size: that of the '\n' that starts it (the first line's: of the text's first character), as it is laid out
+  const starts: (number | undefined)[] = [c.runs[0]?.size];
+  for (const r of c.runs) for (const ch of r.text) if (ch === '\n') starts.push(r.size);
+  const blankSize = (j: number) => (paras[j].some((r) => r.text) ? undefined : starts[j]);
   const styles = fitParas(c.paras, paras.length);
   const lists = listInfo(styles);
   const markers = lists.map((x) => x.marker);
@@ -595,7 +599,7 @@ export function paragraphsXml(c: Caption, explicit: Explicit | null, defaultSize
     const i = group[0];
     const runs = paras[i];
     const ps: ParaStyle = styles[i];
-    const em = runs[0]?.size ?? explicit?.size ?? defaultSize;
+    const em = blankSize(i) ?? runs[0]?.size ?? explicit?.size ?? defaultSize;
     const attrs: string[] = [];
     const align = ps.align ?? c.justify;
     // what the file had that isn't read here (pptx-keep.ts); its margins and level while the paragraph is unchanged
@@ -644,9 +648,15 @@ export function paragraphsXml(c: Caption, explicit: Explicit | null, defaultSize
       at('indent', kept.indent);
     }
     if (kept?.a) attrs.push(kept.a.trim());
-    const sizeAttr = explicit ? ` sz="${Math.round(em * 100)}"` : '';
-    const body = group.map((j) => paras[j].map((r) => runXml(r, explicit, hlink, clr, paras[j])).join('')).join(`<a:br><a:rPr ${lang}${sizeAttr} dirty="0"/></a:br>`);
-    const end = `<a:endParaRPr ${lang}${sizeAttr} dirty="0"/>`;
+    // (a line with no text is as tall in PowerPoint as what ends it says: the line break, or the paragraph's end mark)
+    const sizeAttr = (j: number) => {
+      const blank = !paras[j].some((r) => r.text);
+      const size = blank ? starts[j] ?? explicit?.size : explicit ? em : undefined;
+      return size ? ` sz="${Math.round(size * 100)}"` : '';
+    };
+    const last = group[group.length - 1];
+    const body = group.map((j) => paras[j].map((r) => runXml(r, explicit, hlink, clr, paras[j])).join('') + (j === last ? '' : `<a:br><a:rPr ${lang}${sizeAttr(j)} dirty="0"/></a:br>`)).join('');
+    const end = `<a:endParaRPr ${lang}${sizeAttr(last)} dirty="0"/>`;
     return `<a:p><a:pPr ${attrs.join(' ')}>${inner}</a:pPr>${body}${end}</a:p>`;
   }).join('');
 }
