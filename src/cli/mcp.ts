@@ -69,7 +69,7 @@ const TOOLS: Tool[] = [
   {
     name: 'read_drawing',
     title: 'Read a chemistry file',
-    description: `Read a drawing or structure file (${IN_EXTENSIONS.join(', ')}) and report what is in it: for each drawing (each record of an SD or SMILES file), the objects it holds, its text, and each structure's SMILES, formula, molecular weight, exact mass, charge, InChI and InChIKey, with its number as set_stereo counts structures (a salt grouped with its counterions is one entry; "includes" gives their numbers). A polymer (a repeat group labeled with a letter, n) has a formula such as C2H6(C2H4)n, no SMILES, InChI or single mass, and a "polymer" field with each repeat unit's and the end groups' formula and masses. Records that can't be read are listed (those on the page asked for). Each drawing's index is its place in the file, counting from 0; view_drawing and app_add_file take it.`,
+    description: `Read a drawing or structure file (${IN_EXTENSIONS.join(', ')}) and report what is in it: for each drawing (each record of an SD or SMILES file), the objects it holds, its text, and each structure's SMILES, formula, molecular weight, exact mass, charge, InChI and InChIKey, with its number as set_stereo counts structures (a salt grouped with its counterions is one entry; "includes" gives their numbers). A polymer (a repeat group with a label that is not a whole number, such as n) has a formula such as C2H6(C2H4)n, no SMILES, InChI or single mass, and a "polymer" field with each repeat unit's and the end groups' formula and masses (no "polymer" field with an R group or with a wildcard atom in a unit, and null end-group masses with a wildcard atom in the end groups); with a charged repeat unit its charge is null and "polymer" has each part's. Records that can't be read are listed (those on the page asked for). Each drawing's index is its place in the file, counting from 0; view_drawing and app_add_file take it.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -208,7 +208,7 @@ const TOOLS: Tool[] = [
   {
     name: 'app_read_drawing',
     title: 'Read the drawing open in Chemweave',
-    description: `Read the drawing in an open Chemweave tab (the one in front unless "tab" is given): its objects, text and each structure's SMILES, formula, masses, InChI and InChIKey (a polymer, a repeat group labeled n, as read_drawing gives it: a formula such as C2H6(C2H4)n and a "polymer" field, no SMILES), the structures selected there (front tab only), and a picture of it. Any Canvas tab can be read; a Presentation or Design tab only while in front (its slide or page showing). ${LIVE_NOTE}`,
+    description: `Read the drawing in an open Chemweave tab (the one in front unless "tab" is given): its objects, text and each structure's SMILES, formula, masses, InChI and InChIKey (a polymer, a repeat group with a label that is not a whole number, such as n, as read_drawing gives it: a formula such as C2H6(C2H4)n and a "polymer" field, no SMILES), the structures selected there (front tab only), and a picture of it. Any Canvas tab can be read; a Presentation or Design tab only while in front (its slide or page showing). ${LIVE_NOTE}`,
     inputSchema: { type: 'object', properties: { ...TAB_PROP, picture: { type: 'boolean', description: 'Show a picture of the drawing too (default true).' } } },
     async run(args) {
       const tab = typeof args.tab === 'string' || typeof args.tab === 'number' ? args.tab : undefined;

@@ -40,7 +40,7 @@ import { chiralPrefs } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { labelGraph } from '../src/chem/labels';
-import { repeatGroups, expandNumbered } from '../src/chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts } from '../src/chem/polymer';
 import { withLeftUnits, withRepeats } from '../src/ui/analysis-panel';
 import type { FragmentResult } from '../src/worker/chem-worker';
 
@@ -200,9 +200,7 @@ async function panelNumbers(doc: Doc, props = true) {
   const ids = [...doc.atoms.keys()];
   const x = expandNumbered(doc, ids, groups);
   const raw = x ? toMolfile(x.doc, x.ids) : toMolfile(doc, ids);
-  const at = new Map(raw.map.map((id, k) => [id, k]));
-  const moved = new Map<number, [number, number]>();
-  for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  const moved = movedCuts(x, raw);
   const ex = { ...raw, map: x ? raw.map.map((id) => (x.copies.has(id) ? -1 : id)) : raw.map, moved, left: x ? x.left : groups };
   const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
   return withLeftUnits(doc, groups, ex, props ? r : { ...r, props: undefined }, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);

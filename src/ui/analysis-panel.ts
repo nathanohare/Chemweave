@@ -689,7 +689,8 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
   const label = (k: DescriptorKey) => fmt(k)?.label ?? DESC_LABELS[k] ?? '';
   for (const k of keys) {
     if (r.partial && k !== 'formula') continue;
-    if (k === 'formula') line([...labelRuns(label(k)), ...fc(r.formula, r.charge)]);
+    // (a polymer's formula has each part's charge in it: none for the whole at its end)
+    if (k === 'formula') line([...labelRuns(label(k)), ...fc(r.formula, r.polymer ? 0 : r.charge)]);
     else if (k === 'name') { if (name) line([...labelRuns(label(k)), ...nameRuns(name)]); }
     else if (k === 'exact') line([...labelRuns(label(k)), { text: r.exact.toFixed(dpOf(k, 4)) }]);
     else if (k === 'mw') line([...labelRuns(label(k)), { text: r.mw.toFixed(dpOf(k, 2)) }]);
@@ -743,7 +744,7 @@ export interface RepeatUnit {
  * times in all, so the result is an ordinary molecule. A polymer (n) can't be weighed whole: its
  * formula is written with the unit in brackets, (C2H4)n, and `polymer` describes the parts.
  */
-export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: FragmentResult; polymer?: { ends: string; units: { text: string; formula: string; exact: number; mw: number }[]; endExact: number; endMw: number; partial?: boolean; wildEnds?: boolean } } {
+export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: FragmentResult; polymer?: { ends: string; units: { text: string; formula: string; exact: number; mw: number; charge?: number }[]; endExact: number; endMw: number; partial?: boolean; wildEnds?: boolean } } {
   if (units.some((u) => u.partial)) r = { ...r, partial: true };
   if (!units.length || r.error || !r.props) return { r };
   let counts = { ...r.props.counts };
@@ -770,9 +771,11 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   for (const u of letters) { add(u.counts, -1); exact -= u.exact; mw -= u.mw; endCharge -= u.charge ?? 0; }
   counts = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
   const ends = Object.keys(counts).length ? hillFormula(counts, endCharge) : '';
-  const parts = letters.map((u) => ({ text: u.text, formula: hillFormula(u.counts, u.charge ?? 0), exact: u.exact, mw: u.mw }));
+  const parts = letters.map((u) => ({ text: u.text, formula: hillFormula(u.counts, u.charge ?? 0), exact: u.exact, mw: u.mw, ...(u.charge ? { charge: u.charge } : {}) }));
   const formula = ends + parts.map((p) => `(${p.formula})${p.text}`).join('');
-  return { r: { ...r, formula, exact, mw, charge, props: undefined, polymer: true }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
+  // (its charge is the end groups' own, as its masses are: a charged unit's is given with the unit,
+  // never one copy of it as the whole polymer's)
+  return { r: { ...r, formula, exact, mw, charge: endCharge, props: undefined, polymer: true }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
 }
 
 /**
@@ -788,7 +791,7 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
 export async function withLeftUnits(
   doc: Doc,
   groups: readonly RepeatGroup[],
-  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]>; joins?: [number, number][]; left: RepeatGroup[] },
+  ex: Parameters<typeof weighLeftUnits>[1] & { left: RepeatGroup[] },
   r: FragmentResult,
   fragments: Parameters<typeof weighLeftUnits>[3],
   stale: () => boolean = () => false,

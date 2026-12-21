@@ -10,6 +10,7 @@ import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
 import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, runFigureCommand } from './figure-tools';
+import { plainLine, plainText } from './plain-text';
 import { CLI_PART_NESTING, MAX_PART_NESTING, setPartNesting } from '../io/xml';
 
 /** --dpi and --background for PNG pictures. */
@@ -76,7 +77,7 @@ async function exists(path: string): Promise<boolean> {
   try { await access(path); return true; } catch { return false; }
 }
 
-const log = (s: string) => process.stderr.write(s + '\n');
+const log = (s: string) => process.stderr.write(plainText(s) + '\n');
 
 /** Write the output of a command that makes one file (draw): to standard output for "-". */
 async function put(path: string, w: Written, force: boolean): Promise<void> {
@@ -178,13 +179,13 @@ async function info(inputs: string[], o: Opts): Promise<number> {
   }
   if (o.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return problems ? 1 : 0; }
   for (const r of results) {
-    process.stdout.write(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}\n`);
+    process.stdout.write(`${plainLine(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}`)}\n`);
     if (!r.structures.length) process.stdout.write('  No structures.\n');
     r.structures.forEach((s, i) => {
       // (numbered as set_stereo counts structures: a salt grouped with its counterions names theirs too)
       // (also for one entry that is a grouped salt, or not structure 1: the JSON says it, so the text does; outside review of #1285)
       const head = r.structures.length > 1 || s.includes?.length || (s.structure && s.structure !== 1) ? `  Structure ${s.structure || i + 1}${s.includes ? ` (with ${s.includes.length === 1 ? 'structure' : 'structures'} ${s.includes.join(', ')})` : ''}\n` : '';
-      if (s.error) { process.stdout.write(`${head}    ${s.error}\n`); return; }
+      if (s.error) { process.stdout.write(`${head}    ${plainLine(s.error)}\n`); return; }
       process.stdout.write(head + [
         `Formula: ${s.formula}${s.charge ? ` (charge ${s.charge > 0 ? '+' : ''}${s.charge})` : ''}`,
         // (none for a structure with a wildcard atom: its note says why)
@@ -193,14 +194,15 @@ async function info(inputs: string[], o: Opts): Promise<number> {
         // (a polymer's masses, per repeat unit and for the end groups, as the Analysis panel gives them)
         ...(s.polymer ? [
           ...s.polymer.units.map((u) => `Repeat unit (${u.formula})${u.text}: ${u.mw.toFixed(2)} g/mol, exact mass ${u.exactMass.toFixed(4)}`),
-          ...(s.polymer.ends ? [`End groups ${s.polymer.ends}: ${s.polymer.endsMw.toFixed(2)} g/mol, exact mass ${s.polymer.endsExactMass.toFixed(4)}`] : []),
+          ...(s.polymer.endsMw === null || s.polymer.endsExactMass === null ? [`End groups ${s.polymer.ends ? `${s.polymer.ends} and` : 'with'} a wildcard atom (*): no masses`]
+            : s.polymer.ends ? [`End groups ${s.polymer.ends}: ${s.polymer.endsMw.toFixed(2)} g/mol, exact mass ${s.polymer.endsExactMass.toFixed(4)}`] : []),
         ] : []),
         `SMILES: ${s.smiles ?? '(not available)'}`,
         ...(s.inchi ? [`InChI: ${s.inchi}`] : []),
         ...(s.inchiKey ? [`InChIKey: ${s.inchiKey}`] : []),
         ...(s.unreadLabels.length ? [`Labels not read as chemistry: ${s.unreadLabels.join(', ')}`] : []),
         ...(s.note ? [s.note] : []),
-      ].map((l) => `  ${l}\n`).join(''));
+      ].map((l) => `  ${plainLine(l)}\n`).join(''));
     });
   }
   return problems ? 1 : 0;
