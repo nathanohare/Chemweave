@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'fflate';
 import { respond, engineWorks } from '../worker/chem-respond';
 import { tooDeep } from '../chem/engine-guard';
-import { setStereoEngine, stereoReady } from '../chem/off-screen-stereo';
+import { STEREO_LEFT_OUT, setStereoEngine, stereoReady } from '../chem/off-screen-stereo';
 import type { Doc } from '../model';
 import type { ChemRequest, ChemResponse } from '../worker/chem-worker';
 
@@ -63,14 +63,12 @@ export async function ask<T extends ChemResponse['type']>(m: Omit<Extract<ChemRe
   return answer as Extract<ChemResponse, { type: T }>;
 }
 
-let stereoOn = false;
-/** The R/S and E/Z labels a drawing shows, worked out before it is drawn or written, as the app has them. */
-export async function labelsReady(doc: Doc): Promise<void> {
-  if (!stereoOn) {
-    stereoOn = true;
-    setStereoEngine(async (mols) => (await ask<'stereo'>({ type: 'stereo', mols })).results);
-  }
-  await stereoReady([doc]);
+// (from the start: a drawing read or measured before the first is written has its labels too)
+setStereoEngine(async (mols) => (await ask<'stereo'>({ type: 'stereo', mols })).results);
+
+/** The R/S and E/Z labels a drawing shows, worked out before it is drawn or written, as the app has them: a note when some could not be. */
+export async function labelsReady(doc: Doc): Promise<string[]> {
+  return await stereoReady([doc]) ? [] : [STEREO_LEFT_OUT];
 }
 
 /** A molfile laid out from SMILES (as pasting SMILES in the app does), or null when RDKit can't read it. */

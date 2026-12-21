@@ -687,10 +687,11 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
   const out = figs ? withoutFigureAtoms(d) : d;
+  const labels = CHEMISTRY_ONLY.has(format) ? [] : await labelsReady(out.doc);
   const w = await writeDrawingAs(out, format, png, o);
   // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
   // one the writer couldn't draw out is in its own notes)
-  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
+  const notes = [...w.notes, ...labels, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
@@ -710,7 +711,6 @@ function withoutFigureAtoms(d: Drawing): Drawing {
 async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o: WriteOptions): Promise<Written> {
   installDom();
   const doc = d.doc;
-  if (!CHEMISTRY_ONLY.has(format)) await labelsReady(doc);
   const v3000 = !!o.v3000;
   const chem = (w: { text: string; unknown: string[]; notes?: string[] }): Written => ({ data: w.text, notes: [...unknownNote(w.unknown), ...(w.notes ?? [])] });
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)

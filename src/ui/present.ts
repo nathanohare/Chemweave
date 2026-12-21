@@ -20,6 +20,8 @@ import type { Deck } from '../deck/deck';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 import { Player } from '../deck/playback';
 import { onImageReady, paintFewAtATime, repaintWhenPictures } from '../render/images';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
+import { labelledPaint, repaintWhenLabels } from './labelled-paint';
 import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
@@ -128,6 +130,7 @@ export class Presenter {
   constructor() {
     // (not painted over a black or white screen: the next paint shows the new pictures)
     onImageReady(() => { if (this.root) { this.player?.forget(); this.paint(); } });
+    onStereoWorkedOut(() => { if (this.root) this.player?.labelsCame(); });
   }
 
   get running(): boolean {
@@ -719,9 +722,10 @@ export class Presenter {
     grid.querySelector('.now')?.scrollIntoView?.({ block: 'center' });
     // the pictures a few at a time, so the grid comes up at once
     const open = () => this.grid === grid;
-    const paints = todo.map(([c, i]) => () => { if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); });
+    const paints = todo.map(([c, i]) => labelledPaint(() => d.slides[i] && d.docOf(i), () => { if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); }));
     // (pictures still loading draw grey at first: the slides again once they are in, a few at a time too, until the grid is closed)
-    this.gridRepaint = repaintWhenPictures(open, () => paintFewAtATime(paints, open));
+    const pictures = repaintWhenPictures(open, () => paintFewAtATime(paints, open)), labels = repaintWhenLabels(open, () => paints);
+    this.gridRepaint = () => { pictures(); labels(); };
     paintFewAtATime(paints, open);
   }
 

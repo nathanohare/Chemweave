@@ -1635,13 +1635,13 @@ export class Workspace {
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
-    await this.labelsReady(tab);
+    const labels = await this.labelsReady(tab) ? [] : [STEREO_LEFT_OUT];
     if (saving) this.notLent(tab);
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
-    if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
+    if (ext !== 'cdx') return { data: text, type: CDXML, note: saveNoteWith('', labels) };
     const told: string[] = [];
     const data = cdxmlToCdx(text, told);
-    return { data, type: CDX, note: told.length ? ` (${told.join('; ')})` : '' };
+    return { data, type: CDX, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };
   }
 
   /** Said once per tab after a Word or PowerPoint save that holds structures. */

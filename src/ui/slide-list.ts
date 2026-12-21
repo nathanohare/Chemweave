@@ -15,6 +15,7 @@
 
 import { clockText } from '../deck/show-link';
 import { EASE_OUT, fadeContent, motionMs, moving } from './motion';
+import type { Doc } from '../model';
 import type { Deck } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
 import { MASTER_PAGE } from '../deck/master-view';
@@ -120,6 +121,9 @@ function copyPicture(from: HTMLCanvasElement, to: HTMLCanvasElement): boolean {
   return true;
 }
 
+/** Changes when more of a slide's R/S and E/Z labels are known. */
+const labelsOf = (doc: Doc): number => doc.stereo?.version ?? 0;
+
 export class SlideList {
   private deck: Deck | null = null;
   /** Picked slides (by index), for deleting, duplicating or moving several. */
@@ -139,7 +143,7 @@ export class SlideList {
   private paintQueue: number[] = [];
   private paintTimer = 0;
   /** What each slide's picture shows (by slide id), so a rebuild paints only the slides that changed (F185). */
-  private painted = new Map<number, { stamp: string; thumb: HTMLCanvasElement; keys: Map<number, HTMLCanvasElement> }>();
+  private painted = new Map<number, { stamp: string; labels: number; thumb: HTMLCanvasElement; keys: Map<number, HTMLCanvasElement> }>();
   /** The slide whose section was last opened for it (a folded section opens when its slide is gone to). */
   private openedFor: { deck: Deck | null; slide: object | null } = { deck: null, slide: null };
   private grid: boolean;
@@ -535,6 +539,18 @@ export class SlideList {
     this.paintAll(true);
   }
 
+  /** R/S and E/Z labels have come: the slides painted without theirs are painted again, after those still waiting their turn. */
+  labelsCame(): void {
+    const deck = this.deck;
+    if (!deck) return;
+    const waiting = new Set(this.paintQueue);
+    deck.slides.forEach((s, i) => {
+      const was = this.painted.get(s.id);
+      if (was && !waiting.has(i) && was.labels !== labelsOf(deck.docOf(i))) this.paintQueue.push(i);
+    });
+    if (this.paintQueue.length && !this.paintTimer) this.paintTimer = this.nextFrame(() => { this.paintTimer = 0; this.runQueue(); });
+  }
+
   /** Paint the slides again: the one being edited at once, the others a few at a time so the list stays quick. */
   private paintAll(force: boolean): void {
     const deck = this.deck;
@@ -581,7 +597,7 @@ export class SlideList {
     const page = deck.page(i);
     const doc = deck.docOf(i);
     const { size: _size, master, ...rest } = page;
-    return [identity(doc), doc.version, doc.stereo?.version ?? 0, identity(master), deck.size.w, deck.size.h, this.wOf(i), this.keyW(), window.devicePixelRatio || 1, JSON.stringify(rest, shortLong), deck.slides[i].layout].join('|');
+    return [identity(doc), doc.version, labelsOf(doc), identity(master), deck.size.w, deck.size.h, this.wOf(i), this.keyW(), window.devicePixelRatio || 1, JSON.stringify(rest, shortLong), deck.slides[i].layout].join('|');
   }
 
   private paint(i: number, force = false): void {
@@ -592,7 +608,7 @@ export class SlideList {
     const tw = this.wOf(i), h = Math.round((tw * deck.size.h) / deck.size.w);
     const dpr = window.devicePixelRatio || 1;
     const id = deck.slides[i].id;
-    const stamp = this.stampOf(i);
+    const stamp = this.stampOf(i), labels = labelsOf(deck.docOf(i));
     const was = this.painted.get(id);
     const keys = this.keyLists.get(i);
     const keyCanvases = new Map<number, HTMLCanvasElement>();
@@ -602,7 +618,7 @@ export class SlideList {
       const old = was.keys.get(k);
       return !!old && (old === c || copyPicture(old, c));
     })) {
-      this.painted.set(id, { stamp, thumb: canvas, keys: keyCanvases });
+      this.painted.set(id, { stamp, labels, thumb: canvas, keys: keyCanvases });
       return;
     }
     paintSlide(canvas, tw, h, dpr, deck.page(i), deck.docOf(i));
@@ -614,7 +630,7 @@ export class SlideList {
         paintSlide(c, w, kh, dpr, deck.page(i, k), deck.docOf(i));
       }
     }
-    this.painted.set(id, { stamp, thumb: canvas, keys: keyCanvases });
+    this.painted.set(id, { stamp, labels, thumb: canvas, keys: keyCanvases });
   }
 
   // ---------------------------------------------------------------- picking

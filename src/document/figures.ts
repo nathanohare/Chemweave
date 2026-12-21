@@ -53,7 +53,10 @@ export class FigurePictures {
   record(contents: Contents, style: DocStyle): Recorded {
     const got = this.recorded.get(contents);
     // (R/S and E/Z labels worked out since are drawn: chem/off-screen-stereo.ts)
-    if (got && got.style === style && got.labels === labelsOf(got.r.doc)) return got.r;
+    if (got && got.style === style && got.labels === labelsOf(got.r.doc)) {
+      if (got.r.doc.stereo?.settled === false) this.loadingSeen = true;
+      return got.r;
+    }
     const doc = structureDoc(contents, style);
     const labels = labelsOf(doc);
     const r = { doc, pic: recordPicture(doc, FIGURE_MARGIN) };
@@ -107,8 +110,10 @@ export class FigurePictures {
     let id = this.ids.get(contents);
     if (!id) { id = this.nextId++; this.ids.set(contents, id); }
     const step = Math.pow(STEP, Math.ceil(Math.log(Math.max(0.05, scale)) / Math.log(STEP)));
-    const labels = this.recorded.get(contents);
-    const key = `${id}@${step.toFixed(3)}@${labels ? labelsOf(labels.r.doc) : 0}`;
+    // (recorded first: the bitmap is kept under the labels it is drawn with)
+    if (!make && !this.recorded.has(contents)) return null;
+    const r = this.record(contents, style);
+    const key = `${id}@${step.toFixed(3)}@${this.recorded.get(contents)?.labels ?? 0}`;
     const got = this.bitmaps.get(key);
     if (got) {
       this.bitmaps.delete(key);
@@ -116,7 +121,6 @@ export class FigurePictures {
       return got;
     }
     if (!make) return null;
-    const r = this.record(contents, style);
     if (!r.pic) return null;
     const { canvas } = pictureCanvas(r.doc, r.pic, step * 72);
     // a picture in it still loading (a crystal structure, a photo): drawn without it for now, and

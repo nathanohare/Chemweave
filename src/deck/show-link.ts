@@ -4,18 +4,30 @@
 // In the desktop app the link is Tauri's events between windows; in a browser, a BroadcastChannel.
 
 import { isTauri } from '@tauri-apps/api/core';
-import { Doc, type Contents } from '../model';
+import { Doc, type Contents, type StereoInfo } from '../model';
 import { Deck, type LayoutId, type Master, type SlideSize, type SlideHF } from './deck';
 import type { Anim, Transition } from './animation';
 import type { Background } from './background';
 import type { CanvasData } from './canvas';
 import type { DeckRefs, RefListSpec, RefLook } from './slide-refs';
 
+/** The R/S and E/Z labels a slide shows, by atom and bond: the audience's window has no chemistry engine to work them out. */
+interface SentLabels { atoms: [number, string][]; bonds: [number, string][] }
+
+function labelsOf(doc: Doc): { labels?: SentLabels } {
+  const info = doc.stereo;
+  if (!info) return {};
+  const known = <T extends { id: number; showStereo?: boolean; stereoLabel?: unknown }>(all: Iterable<T>, of: (id: number) => string | null | undefined) =>
+    [...all].flatMap((x): [number, string][] => { const l = x.showStereo || x.stereoLabel ? of(x.id) : null; return l ? [[x.id, l]] : []; });
+  const labels = { atoms: known(doc.atoms.values(), (id) => info.atom(id)), bonds: known(doc.bonds.values(), (id) => info.bond(id)) };
+  return labels.atoms.length || labels.bonds.length ? { labels } : {};
+}
+
 /** Everything the audience window needs to show the slides. */
 export interface DeckData {
   size: SlideSize;
   master: Master;
-  slides: { layout: LayoutId; contents: Contents; transition?: Transition; anims?: Anim[]; background?: Background; hideGraphics?: boolean; hidden?: boolean; hf?: SlideHF; canvas?: CanvasData; ownItems?: boolean; refs?: string[]; refLook?: Partial<RefLook>; refList?: RefListSpec }[];
+  slides: { layout: LayoutId; contents: Contents; transition?: Transition; anims?: Anim[]; background?: Background; hideGraphics?: boolean; hidden?: boolean; hf?: SlideHF; canvas?: CanvasData; ownItems?: boolean; labels?: SentLabels; refs?: string[]; refLook?: Partial<RefLook>; refList?: RefListSpec }[];
   /** The presentation's references, for the reference lines at the foot of slides and the References slide. */
   refs?: DeckRefs;
   /** How the show plays, as the presenter's player does (Set Up Show): its slides in order, without animations, by its timings. */
@@ -46,7 +58,7 @@ export function deckData(deck: Deck, play?: DeckData['play']): DeckData {
   return {
     size: { ...deck.size },
     master: deck.master,
-    slides: deck.slides.map((s, i) => ({ layout: s.layout, contents: deck.docOf(i).contents(), transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ...(s.ownItems ? { ownItems: true } : {}), ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}) })),
+    slides: deck.slides.map((s, i) => ({ layout: s.layout, contents: deck.docOf(i).contents(), transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ...(s.ownItems ? { ownItems: true } : {}), ...labelsOf(deck.docOf(i)), ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}) })),
     ...(deck.settings.refs ? { refs: structuredClone(deck.settings.refs) } : {}),
     ...(play ? { play } : {}),
   };
@@ -56,6 +68,12 @@ export function deckData(deck: Deck, play?: DeckData['play']): DeckData {
 export function deckFromData(d: DeckData): Deck {
   const deck = new Deck(new Doc());
   deck.load(d.slides.map((s) => deck.makeSlide(s.layout, s.contents, '', { transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ownItems: s.ownItems, refs: s.refs, refLook: s.refLook, refList: s.refList })), d.size, d.master, undefined, d.refs ? { refs: d.refs } : {});
+  d.slides.forEach((s, i) => {
+    if (!s.labels) return;
+    const atoms = new Map(s.labels.atoms), bonds = new Map(s.labels.bonds);
+    const info: StereoInfo = { atom: (id) => atoms.get(id), bond: (id) => bonds.get(id) };
+    deck.docOf(i).stereo = info;
+  });
   return deck;
 }
 

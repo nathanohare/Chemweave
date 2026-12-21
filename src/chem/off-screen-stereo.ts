@@ -8,11 +8,11 @@
 import { Doc, type Atom, type Bond, type Contents, type StereoInfo } from '../model';
 import type { DocStyle } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
-import { LiveStereo, stereoJobOf, type StereoJob, type StereoRunner } from './live-stereo';
+import { LiveStereo, STEREO_BATCH, stereoJobOf, stereoKey, type StereoJob, type StereoRunner } from './live-stereo';
 import type { StereoTags } from './stereo';
 
 const KNOWN_MAX = 20000;
-/** How long a file being written waits for the engine: a stalled engine must not hold up a save. */
+/** How long a file being written waits for the engine's next answer: a stalled engine must not hold up a save. */
 export const STEREO_WAIT_MS = 10000;
 
 let run: StereoRunner | null = null;
@@ -23,6 +23,8 @@ let asked = new Map<string, Promise<void>>();
 let failed = new Set<string>();
 /** The engine kept a file waiting for the whole time: no other waits until it has answered something. */
 let stalled = false;
+/** Goes up with each answer: what waits looks again only then. */
+let answers = 0;
 let batch: { key: string; job: StereoJob }[] = [];
 let batchDone: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -30,7 +32,7 @@ const listeners = new Set<() => void>();
 /** Work out the labels of every drawing outside the window with `runner` (null: none are, as without an engine). */
 export function setStereoEngine(runner: StereoRunner | null): void {
   run = runner;
-  known = new Map(); asked = new Map(); failed = new Set(); batch = []; batchDone = null; stalled = false;
+  known = new Map(); asked = new Map(); failed = new Set(); batch = []; batchDone = null; stalled = false; answers++;
   Doc.offScreenStereo = runner ? infoOf : null;
 }
 
@@ -39,13 +41,18 @@ export function retryStereo(): void {
   stalled = false;
   if (!failed.size) return;
   failed.clear();
-  for (const f of [...listeners]) f();
+  answers++;
+  tellStereo();
 }
 
 /** Hear when labels asked for while painting are known, to paint again. Returns how to stop. */
 export function onStereoWorkedOut(f: () => void): () => void {
   listeners.add(f);
   return () => { listeners.delete(f); };
+}
+/** Tell them, for the window's own labels too, which change by themselves (LiveStereo.onChange). */
+export function tellStereo(): void {
+  for (const f of [...listeners]) f();
 }
 
 /** Shows a label whose text is worked out: not one typed by hand, nor a file's own, which stands. */
@@ -57,25 +64,40 @@ const showsStereo = (atoms: Iterable<Atom>, bonds: Iterable<Bond>): boolean => {
   return false;
 };
 
-/** Ask the engine; what is asked in one go is sent together. */
+/** The engine, its answers kept for every drawing: the window's labels are worked out through it too, so a copy of what shows there has them at once. */
+export const askStereo: StereoRunner = async (jobs) => {
+  const into = known;
+  try {
+    if (!run) throw new Error('No chemistry engine');
+    const got = await run(jobs);
+    if (into.size > KNOWN_MAX) into.clear();
+    jobs.forEach((j, i) => { if (got[i]) into.set(stereoKey(j), got[i]); });
+    return got;
+  } finally {
+    // (a failure is an answer too: nothing is stuck)
+    if (into === known) { answers++; stalled = false; }
+  }
+};
+
+/** Ask the engine; what is asked in one go is sent together, some at a time, each part drawn as it comes. */
 function ask(key: string, job: StereoJob): Promise<void> {
   const going = asked.get(key);
   if (going) return going;
   batch.push({ key, job });
   batchDone ??= Promise.resolve().then(async () => {
-    const mine = batch, asker = run, into = known, waiting = asked, broke = failed;
+    const mine = batch, into = known, waiting = asked, broke = failed;
     batch = []; batchDone = null;
-    let got: StereoTags[] | null = null;
-    try { got = asker ? await asker(mine.map((m) => m.job)) : null; } catch { /* said by the engine's own messages */ }
-    if (into.size > KNOWN_MAX) into.clear();
-    mine.forEach((m, i) => {
-      waiting.delete(m.key);
-      const r = got?.[i];
-      if (r) { into.set(m.key, r); broke.delete(m.key); } else broke.add(m.key);
-    });
-    if (!got || into !== known) return;
-    stalled = false;
-    for (const f of [...listeners]) f();
+    // bounded: one turn for each STEREO_BATCH (a constant) of the questions
+    for (let i = 0; i < mine.length; i += STEREO_BATCH) {
+      const part = mine.slice(i, i + STEREO_BATCH);
+      let ok = false;
+      if (into === known) try { await askStereo(part.map((m) => m.job)); ok = true; } catch { /* said by the engine's own messages */ }
+      for (const m of part) {
+        waiting.delete(m.key);
+        if (into.has(m.key)) broke.delete(m.key); else broke.add(m.key);
+      }
+      if (ok && into === known) tellStereo();
+    }
   });
   asked.set(key, batchDone);
   return batchDone;
@@ -88,7 +110,9 @@ class OffScreenStereo implements StereoInfo {
   private bonds = new Map<number, string | null>();
   /** Questions with no answer yet. */
   private open: { key: string; map: number[]; frag: Set<number>; job: StereoJob }[] = [];
-  private answers = 0;
+  private got = 0;
+  /** `answers` when the open questions were last looked at. */
+  private lookedAt = -1;
 
   constructor(private doc: Doc) {}
 
@@ -104,7 +128,7 @@ class OffScreenStereo implements StereoInfo {
     return this.bonds.get(id);
   }
 
-  get version(): number { this.look(); return this.answers; }
+  get version(): number { this.look(); return this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
 
   /** Resolves when nothing is left to answer, asking again what failed; false when some could not be. */
@@ -121,7 +145,8 @@ class OffScreenStereo implements StereoInfo {
       this.at = doc.contentsKey;
       this.atoms.clear(); this.bonds.clear();
       this.open = [];
-      this.answers = 0;
+      this.got = 0;
+      this.lookedAt = -1;
       const from: number[] = [];
       for (const a of doc.atoms.values()) if (wants(a)) from.push(a.id);
       for (const b of doc.bonds.values()) if (wants(b)) from.push(b.a1);
@@ -135,10 +160,12 @@ class OffScreenStereo implements StereoInfo {
         else this.apply(frag, [], { ok: true, atoms: [], bonds: [] });
       }
     }
-    if (!this.open.length) return;
+    // (asked for every atom and bond drawn: looked through again only once something was answered)
+    if (!this.open.length || this.lookedAt === answers) return;
+    this.lookedAt = answers;
     this.open = this.open.filter((o) => {
       const r = known.get(o.key);
-      if (r) { this.apply(o.frag, o.map, r); this.answers++; return false; }
+      if (r) { this.apply(o.frag, o.map, r); this.got++; return false; }
       if (!failed.has(o.key)) void ask(o.key, o.job);
       return true;
     });
@@ -169,33 +196,37 @@ function infoOf(doc: Doc): OffScreenStereo {
 
 /**
  * Wait until the labels shown in `docs` are known, for a file, a printout or a picture about to be
- * made from them. False when the engine could not say in STEREO_WAIT_MS: they are then left out.
+ * made from them. False when the engine could not say, or gave no answer to anything for
+ * STEREO_WAIT_MS: they are then left out. `atMost`: wait this long in all, however it goes.
  */
-export async function stereoReady(docs: Iterable<Doc>, ms = STEREO_WAIT_MS): Promise<boolean> {
+export async function stereoReady(docs: Iterable<Doc>, atMost?: number): Promise<boolean> {
   if (!run) return true;
   const open: (() => Promise<boolean>)[] = [];
   for (const d of docs) {
     const i = d.stereo;
     if (i instanceof OffScreenStereo) { if (!i.settled) open.push(() => i.ready()); }
-    // (the window's drawing, changed a moment ago)
-    else if (i instanceof LiveStereo && i.behind && showsStereo(d.atoms.values(), d.bonds.values())) open.push(() => i.update().then(() => true));
+    // (the window's drawing, changed a moment ago or failed on: its own labels are worked out again)
+    else if (i instanceof LiveStereo && !i.settled && showsStereo(d.atoms.values(), d.bonds.values())) open.push(async () => { void i.retry(); await i.update(); return i.settled; });
   }
   if (!open.length) return true;
   if (stalled) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), ms); });
+  const late = new Promise<null>((r) => {
+    const watch = (seen: number) => { timer = setTimeout(() => (atMost === undefined && answers !== seen ? watch(answers) : r(null)), atMost ?? STEREO_WAIT_MS); };
+    watch(answers);
+  });
   const got = await Promise.race([Promise.all(open.map((f) => f())), late]);
   clearTimeout(timer);
-  if (!got && ms >= STEREO_WAIT_MS) stalled = true;
+  if (!got && atMost === undefined) stalled = true;
   return !!got && got.every((x) => x);
 }
 
 /** stereoReady for a document's figures or a sheet's structures, which are kept as their contents. */
-export function stereoReadyFor(list: Iterable<Contents>, style: DocStyle, ms?: number): Promise<boolean> {
+export function stereoReadyFor(list: Iterable<Contents>, style: DocStyle): Promise<boolean> {
   const docs: Doc[] = [];
   if (run) for (const c of list) if (showsStereo(c.atoms, c.bonds)) docs.push(structureDoc(c, style));
-  return stereoReady(docs, ms);
+  return stereoReady(docs);
 }
 
-/** Said after saving or printing when stereoReady gave up. */
+/** Said after saving, printing or copying when stereoReady gave up. */
 export const STEREO_LEFT_OUT = 'Some R/S and E/Z labels could not be calculated, so they are left out.';

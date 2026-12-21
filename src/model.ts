@@ -471,11 +471,14 @@ export interface StereoInfo {
  * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
  * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
  * live, and are swapped for another tab's when one comes to the front). Null for null, and while
- * the labels are still being worked out: the copy then has its own worked out.
+ * the labels are still being worked out: the copy then has its own worked out. Not with `passing`,
+ * for a copy drawn at once and let go (a moving part, a frame of a turn): it is given what is known
+ * and never asks the engine itself, and whoever draws it does so again once more is known.
  */
-export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
+export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>, passing = false): StereoInfo | null {
+  if (!info) return null;
   // (nothing asked of the engine for it: nothing to keep)
-  if (!info || info.settled === false || (info.settled && !info.version)) return null;
+  if (!passing && (info.settled === false || (info.settled && !info.version))) return null;
   type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
   const keep = (kind: 'a' | 'b', id: number): Kept => ({
     label: kind === 'a' ? info.atom(id) : info.bond(id),

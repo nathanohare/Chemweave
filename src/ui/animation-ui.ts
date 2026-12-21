@@ -22,6 +22,7 @@ import type { View } from '../render/renderer';
 import { Player } from '../deck/playback';
 import { isCamera, timedCamera } from '../deck/canvas';
 import { onImageReady } from '../render/images';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
 
 export interface AnimationHooks {
   /** The deck showing in Slides mode (null in other modes). */
@@ -1033,7 +1034,8 @@ export class AnimationUI {
       if (withTransition && i > 0) player.show(i - 1, { atEnd: true });
       player.show(i, { transition: withTransition });
     };
-    const unwatch = onImageReady(() => { if (!player.busy) player.refresh(); });
+    const pictures = onImageReady(() => { if (!player.busy) player.refresh(); }), labels = onStereoWorkedOut(() => player.labelsCame());
+    const unwatch = () => { pictures(); labels(); };
     again.addEventListener('click', play);
     close.addEventListener('click', () => d.close());
     d.addEventListener('close', () => { clearTimeout(wait); player.stop(); unwatch(); d.remove(); });

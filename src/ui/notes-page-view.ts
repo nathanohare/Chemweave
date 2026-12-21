@@ -8,6 +8,7 @@ import { defaultNotesHF, DATE_FORMATS } from '../deck/deck';
 import { HANDOUT_COUNTS, defaultHandout, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
 import { paintSlide } from '../deck/slide-view';
 import { paintFewAtATime, repaintWhenPictures } from '../render/images';
+import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
 import { notesCharLooks, notesLookOf } from '../deck/notes-look';
 import { spliceLooks } from '../sheet/rich-text';
 import { ask } from './ask';
@@ -62,7 +63,7 @@ export class NotesPageView {
     const at = (el: HTMLElement, b: Box) => Object.assign(el.style, { left: `${b.x * k}px`, top: `${b.y * k}px`, width: `${b.w * k}px`, height: `${b.h * k}px` });
     // the slides' pictures are painted a few at a time after the pages are up (every one at once would hold the view back)
     const round = ++this.round;
-    const todo: (() => void)[] = [];
+    const todo: LabelledPaint[] = [];
     d.slides.forEach((s, i) => {
       const page = document.createElement('div');
       page.className = 'np-page';
@@ -84,7 +85,7 @@ export class NotesPageView {
       canvas.className = 'np-slide';
       canvas.title = `Slide ${i + 1}: click to edit it`;
       at(canvas, L.slide);
-      todo.push(() => paintSlide(canvas, L.slide.w * k, L.slide.h * k, window.devicePixelRatio || 1, d.page(i), d.docOf(i)));
+      todo.push(labelledPaint(() => d.slides[i] && d.docOf(i), () => paintSlide(canvas, L.slide.w * k, L.slide.h * k, window.devicePixelRatio || 1, d.page(i), d.docOf(i))));
       canvas.addEventListener('click', () => this.hooks.open(i));
       const ta = document.createElement('textarea');
       ta.className = 'np-notes';
@@ -116,7 +117,8 @@ export class NotesPageView {
     const live = () => round === this.round;
     // (the last pages' watch is let go first: it would otherwise wait on, holding their pictures, until a picture loads)
     this.unwatch?.();
-    this.unwatch = repaintWhenPictures(live, () => paintFewAtATime(todo, live));
+    const pictures = repaintWhenPictures(live, () => paintFewAtATime(todo, live)), labels = repaintWhenLabels(live, () => todo);
+    this.unwatch = () => { pictures(); labels(); };
     paintFewAtATime(todo, live);
   }
 

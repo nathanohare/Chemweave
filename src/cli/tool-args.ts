@@ -58,7 +58,7 @@ export function previewBackground(p: Picture): string {
  */
 export async function view(d: Drawing, strict = false): Promise<Content[]> {
   try {
-    await labelsReady(d.doc);
+    const labels = await labelsReady(d.doc);
     const p = recordPicture(d.doc, 4, undefined, cliMeasure);
     if (!p) return [];
     const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1, 1);
@@ -67,7 +67,7 @@ export async function view(d: Drawing, strict = false): Promise<Content[]> {
     const small = dpi < READABLE_DPI ? [`The drawing is large, so this picture is only ${dpi} dpi and small text may not be readable; convert_file to PNG at a higher dpi shows it in detail.`] : [];
     return [
       { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' },
-      ...[...small, ...notes.map((n) => `Picture: ${n}.`)].map((text) => ({ type: 'text' as const, text })),
+      ...[...small, ...labels, ...notes.map((n) => `Picture: ${n}.`)].map((text) => ({ type: 'text' as const, text })),
     ];
   } catch (e) {
     if (strict) throw new Error(`No picture could be made: ${(e as Error).message}`);

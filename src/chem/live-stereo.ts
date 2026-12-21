@@ -15,13 +15,15 @@ export type StereoRunner = (jobs: StereoJob[]) => Promise<StereoTags[]>;
 export function stereoJobOf(doc: Doc, frag: Set<number>): { map: number[]; key: string; job: StereoJob } | null {
   // (a ring drawn as a chair or boat shows its stereo by its shape, with no wedge)
   if (!mayHaveStereo(doc, frag) && !flatStandIn(doc, frag)) return null;
-  const ex = toMolfile(doc, frag, '', { stereo: true });
-  const key = ex.molblock + '|' + ex.inLabel.join(',') + '|' + ex.generic.map(([i, l]) => i + ':' + l).join(',');
-  return { map: ex.map, key, job: { molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic } };
+  // (in the order of the ids, not of the atom it was found from: a copy asks the same question)
+  const ex = toMolfile(doc, [...frag].sort((a, b) => a - b), '', { stereo: true });
+  const job = { molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic };
+  return { map: ex.map, key: stereoKey(job), job };
 }
+export const stereoKey = (j: StereoJob): string => j.molblock + '|' + j.skip.join(',') + '|' + j.generic.map(([i, l]) => i + ':' + l).join(',');
 
 /** Structures sent to the chemistry engine at a time, so edits in between are picked up quickly. */
-const BATCH = 150;
+export const STEREO_BATCH = 150;
 const CACHE_MAX = 20000;
 
 export class LiveStereo implements StereoInfo {
@@ -79,8 +81,8 @@ export class LiveStereo implements StereoInfo {
   atomEntries(): IterableIterator<[number, string]> { return this.atomLabels.entries(); }
   bondEntries(): [number, string][] { return [...this.bondLabels].map(([id, l]) => [id, l.label]); }
 
-  /** Whether something changed since the labels were worked out. */
-  get behind(): boolean { return !!this.running || this.watch.all || this.watch.ids.size > 0; }
+  /** False while something changed since the labels were worked out, or the engine failed on it: a copy then has its own worked out, not the old ones. */
+  get settled(): boolean { return !this.running && !this.watch.all && !this.watch.ids.size && !this.failed.size; }
 
   /** Bring the labels up to date with the drawing; resolves when they are. */
   update(): Promise<void> {
@@ -125,6 +127,7 @@ export class LiveStereo implements StereoInfo {
       const seen = new Set<number>();
       for (const id of w.ids) {
         if (!doc.atoms.has(id)) {
+          this.failed.delete(id);
           if (this.atomLabels.delete(id)) changedAtoms.add(id);
           this.known.delete(id);
           this.undecidedAtoms.delete(id);
@@ -144,6 +147,7 @@ export class LiveStereo implements StereoInfo {
 
     const pending: { frag: Set<number>; map: number[]; key: string; job: StereoJob }[] = [];
     for (const frag of frags) {
+      if (this.failed.size) for (const id of frag) this.failed.delete(id);
       const ask = stereoJobOf(doc, frag);
       if (!ask) { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }, changedAtoms, changedBonds); continue; }
       const hit = this.cache.get(ask.key);
@@ -152,8 +156,8 @@ export class LiveStereo implements StereoInfo {
     }
     this.report(changedAtoms, changedBonds);
 
-    for (let i = 0; i < pending.length; i += BATCH) {
-      const part = pending.slice(i, i + BATCH);
+    for (let i = 0; i < pending.length; i += STEREO_BATCH) {
+      const part = pending.slice(i, i + STEREO_BATCH);
       let results: StereoTags[];
       try {
         results = await this.run(part.map((p) => p.job));

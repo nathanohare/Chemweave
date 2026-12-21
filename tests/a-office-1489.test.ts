@@ -141,6 +141,14 @@ describe('stereo labels in a saved PowerPoint file', () => {
     expect(labelsInZip(got.data)).toEqual([]);
     expect(got.note).toContain('could not be calculated');
   });
+
+  it('are said to be left out of a ChemDraw file too', async () => {
+    const { ws, host } = workspace();
+    const tab = ws.active;
+    alanine(host, 100);
+    engine!.setStereoEngine(async () => { throw new Error('stopped'); });
+    expect((await ws.encode(tab, 'x.cdxml')).note).toContain('could not be calculated');
+  });
 });
 
 describe('stereo labels in a document', () => {
@@ -211,7 +219,6 @@ describe('stereo labels in converted files', () => {
   });
 
   it('are drawn by the command line', async () => {
-    engine?.setStereoEngine(null);
     const doc = new Doc();
     alanine(doc, 100, 'D'); butene(doc, 200);
     expect(labelsIn((await writeDrawing({ name: 'x', doc }, 'svg')).data as string)).toEqual(['(E)', '(R)']);

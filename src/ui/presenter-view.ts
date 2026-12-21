@@ -12,6 +12,8 @@ import { Player } from '../deck/playback';
 import { paintSlide } from '../deck/slide-view';
 import { ShowLink, AUDIENCE, deckData, clockText, type ShowMessage } from '../deck/show-link';
 import { onImageReady } from '../render/images';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
+import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
 import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
@@ -76,6 +78,8 @@ export class PresenterView {
 
   constructor() {
     onImageReady(() => { if (this.root) { this.player?.refresh(); this.paintNext(); } });
+    repaintWhenLabels(() => true, () => (this.root && this.nextPicture ? [this.nextPicture] : []));
+    onStereoWorkedOut(() => { if (this.root) this.player?.labelsCame(); });
   }
 
   get running(): boolean {
@@ -415,7 +419,11 @@ export class PresenterView {
     this.paintNext();
   }
 
+  /** The next slide's picture as last painted (none past the last slide). */
+  private nextPicture: LabelledPaint | null = null;
+
   private paintNext(): void {
+    this.nextPicture = null;
     if (!this.root || !this.deck || !this.player) return;
     // the next slide the show plays (hidden slides are skipped)
     const d = this.deck, now = this.player.i;
@@ -442,7 +450,8 @@ export class PresenterView {
       ctx.fillText('End of slide show', 12, 24);
       return;
     }
-    paintSlide(c, w, h, window.devicePixelRatio || 1, d.page(i, Math.max(0, nextKey)), d.docOf(i), '#111317');
+    this.nextPicture = labelledPaint(() => d.slides[i] && d.docOf(i), () => paintSlide(c, w, h, window.devicePixelRatio || 1, d.page(i, Math.max(0, nextKey)), d.docOf(i), '#111317'));
+    this.nextPicture();
   }
 
   private async fullscreen(on: boolean): Promise<void> {

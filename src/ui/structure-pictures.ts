@@ -34,7 +34,7 @@ export class StructurePictures {
     this.madeIn = this.style();
   }
 
-  private record(s: Structure): { doc: Doc; pic: Picture | null } {
+  private record(s: Structure): { doc: Doc; pic: Picture | null; labels: number } {
     this.fresh();
     let r = this.recorded.get(s.id);
     // (made again once more of its R/S and E/Z labels are known: chem/off-screen-stereo.ts)
@@ -63,7 +63,10 @@ export class StructurePictures {
   bitmap(s: Structure, scale: number, make: boolean): HTMLCanvasElement | null {
     this.fresh();
     const step = Math.pow(STEP, Math.ceil(Math.log(Math.max(0.05, scale)) / Math.log(STEP)));
-    const key = `${s.id}@${step.toFixed(3)}@${this.recorded.get(s.id)?.doc.stereo?.version ?? 0}`;
+    // (recorded first: the bitmap is kept under the labels it is drawn with)
+    if (!make && !this.recorded.has(s.id)) return null;
+    const r = this.record(s);
+    const key = `${s.id}@${step.toFixed(3)}@${r.labels}`;
     const got = this.bitmaps.get(key);
     if (got) {
       // used again: to the end of the queue
@@ -73,7 +76,6 @@ export class StructurePictures {
       return got.canvas;
     }
     if (!make) return null;
-    const r = this.record(s);
     if (!r.pic) return null;
     const { canvas } = pictureCanvas(r.doc, r.pic, step * 72);
     const now = Date.now();
