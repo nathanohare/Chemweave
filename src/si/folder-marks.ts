@@ -2,16 +2,21 @@
 // to the project knows that something printed from a file of its own (a section's text, a table, a
 // spectrum's PDF, a picture) changed since the project was last read.
 
-import { PRIVATE_DIR, PROJECT_FILE, TRASH_DIR } from './project';
+import { COMPOUNDS_DIR, PRIVATE_DIR, PROJECT_FILE, TRASH_DIR } from './project';
 import { SNAPSHOTS_DIR } from './snapshot';
 import type { SiFolder } from './folder';
 
 /** Folders at the project's top that nothing printed comes from, in any letter case (Windows and macOS have Build/ for build/). */
 const APART = new Set(['build', TRASH_DIR, SNAPSHOTS_DIR]);
 /** A compound's stored files (compounds/<id>/private/, at any depth of sections): raw data, never printed, and often many files. */
-const STORED = new RegExp(`(^|/)compounds/[^/]+/${PRIVATE_DIR}$`, 'i');
+const isStored = (path: string): boolean => {
+  const parts = path.toLowerCase().split('/');
+  return parts.length > 2 && parts[parts.length - 1] === PRIVATE_DIR && parts[parts.length - 3] === COMPOUNDS_DIR;
+};
 /** Folders listed at a time (each is a call to the app). */
 const AT_ONCE = 8;
+/** Folders inside folders looked into: far deeper than any project's. */
+const MOST_DEEP = 64;
 
 /** A mark for bytes, for a folder that doesn't know when a file last changed (one in memory): FNV-1a. */
 function markOf(b: Uint8Array): string {
@@ -36,16 +41,16 @@ export async function folderMarks(folder: SiFolder): Promise<string[]> {
     for (const e of entries) {
       if (e.link || (!rel && (APART.has(e.name.toLowerCase()) || e.name === PROJECT_FILE))) continue;
       const path = rel ? `${rel}/${e.name}` : e.name;
-      if (e.folder) { if (!STORED.test(path)) inside.push(path); continue; }
+      if (e.folder) { if (!isStored(path)) inside.push(path); continue; }
       const when = e.modified ?? await folder.readBytes(path).then((b) => (b ? markOf(b) : ''), () => 'unread');
       out.push(`${path}|${e.size ?? ''}|${when}`);
     }
     return inside;
   };
   let next = [''];
-  while (next.length) {
+  for (let depth = 0; next.length && depth < MOST_DEEP; depth++) {
     const found: string[] = [];
-    for (let i = 0; i < next.length; i += AT_ONCE) {
+    for (let i = 0; i < next.length; i += AT_ONCE) { // bounded: a fixed step of 8 over a list that doesn't grow
       for (const list of await Promise.all(next.slice(i, i + AT_ONCE).map(read))) for (const p of list) found.push(p);
     }
     next = found;
