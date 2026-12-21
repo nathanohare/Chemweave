@@ -714,17 +714,18 @@ function shownUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[]): { mol: FMol; s
     // (a copy joined to another copy or to the shown unit: the units' own bonds, left out; a copy
     // joined to the rest: that bond is the shown unit's, unless it has it already, as each unit of a
     // pendant group or a chelate is joined to the same atom)
-    if (ca && cb) continue;
+    // (or, of two groups side by side, the copy each ends in: the bond between their shown units)
+    if (mol.atoms[b.a] === undefined || mol.atoms[b.b] === undefined) continue;
     const a = parentOf.get(b.a) ?? b.a, c = parentOf.get(b.b) ?? b.b;
-    if (parentOf.has(ca ? b.b : b.a) || joined.has(key(a, c)) || mol.atoms[ca ? b.b : b.a] === undefined) continue;
-    const other = ca ? b.b : b.a;
+    if (joined.has(key(a, c))) continue;
     // (an atom of the shown unit itself: a bond between units)
-    if (mul.some((g) => g.parents.includes(other) && g.parents.includes(ca ? a : c))) continue;
+    if (mul.some((g) => g.parents.includes(a) && g.parents.includes(c))) continue;
     joined.add(key(a, c));
     bonds.push({ ...b, a: renum.get(a)!, b: renum.get(c)! });
-    const copy = ca ? b.a : b.b, parent = parentOf.get(copy)!;
-    const group = mul.find((g) => g.kind === 'MUL' && g.parents.includes(parent) && g.atoms.includes(copy));
-    if (group) farEnds.push({ bond: bonds.length - 1, from: renum.get(other)!, units: new Set(group.parents.map((k) => renum.get(k)!)), by: { x: mol.atoms[copy].x - mol.atoms[parent].x, y: mol.atoms[copy].y - mol.atoms[parent].y } });
+    for (const [copy, parent, other] of [...(ca ? [[b.a, a, c]] : []), ...(cb ? [[b.b, c, a]] : [])]) {
+      const group = mul.find((g) => g.kind === 'MUL' && g.parents.includes(parent) && g.atoms.includes(copy));
+      if (group) farEnds.push({ bond: bonds.length - 1, from: renum.get(other)!, units: new Set(group.parents.map((k) => renum.get(k)!)), by: { x: mol.atoms[copy].x - mol.atoms[parent].x, y: mol.atoms[copy].y - mol.atoms[parent].y } });
+    }
   }
   // (the rest of the structure beyond a chain's far bracket, moved along with the last unit when it
   // was written (polymer.ts farSideAlong), moved back by the same rule: the drawing as drawn)

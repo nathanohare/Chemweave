@@ -5,6 +5,7 @@
 
 import { Doc, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
+import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from './elements';
@@ -452,6 +453,14 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     for (const [id, a] of [...tmp.atoms]) if (a.multi && a.variable && !tmp.degree(id)) tmp.removeAtom(id);
   });
   return tmp;
+}
+
+/**
+ * A variant's molfile for telling which variants are the same structure: with its and/or stereo
+ * groups, so the two enantiomers R1 and R2 swapped give at a racemic (and) center are one racemate.
+ */
+export function variantMolfile(v: Doc): MolExport {
+  return toMolfile(v, v.atoms.keys(), '', { enhanced: true });
 }
 
 /**

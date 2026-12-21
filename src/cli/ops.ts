@@ -847,7 +847,8 @@ function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
 /**
  * For each structure set (structureSets, as describe_objects and Compare Drawings list them), the
  * index of its entry in `structures(doc)`, or -1 for a counterion grouped into a salt listed with
- * another structure (the salt's facts are given once, on the structure that starts it). Pairing
+ * another structure (the salt's facts are given once, on its largest structure, the cation of two
+ * the same size, whichever of them comes first in the file). Pairing
  * the two lists by position instead would give a structure after a grouped salt the facts of the
  * next one.
  */
@@ -855,14 +856,16 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
   const merged = mergeGroupedIons(doc, sets);
   const of = new Map<number, number>();
   merged.forEach((m, k) => { for (const id of m) of.set(id, k); });
-  const given = new Set<number>();
-  return sets.map((ids) => {
-    const first = ids.values().next().value;
-    const k = first === undefined ? undefined : of.get(first);
-    if (k === undefined || given.has(k)) return -1;
-    given.add(k);
-    return k;
+  const charge = (ids: Set<number>) => { let q = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) q += ionCharge(a); } return q; };
+  const entry = sets.map((ids) => { const first = ids.values().next().value; return first === undefined ? undefined : of.get(first); });
+  const holder = new Map<number, number>();
+  sets.forEach((ids, i) => {
+    const k = entry[i];
+    if (k === undefined) return;
+    const had = holder.get(k);
+    if (had === undefined || ids.size > sets[had].size || (ids.size === sets[had].size && charge(ids) > 0 && charge(sets[had]) <= 0)) holder.set(k, i);
   });
+  return entry.map((k, i) => (k !== undefined && holder.get(k) === i ? k : -1));
 }
 
 /**

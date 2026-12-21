@@ -147,8 +147,12 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // first atom), joined at a later atom can't be drawn out from there here: left as it is, not drawn
   // joined wrongly or with its mark moved to the joining atom (a ¹³C CH3CH2 joined at its CH2)
   if (a.group || a.charge || a.isotope || a.radical) return null;
-  const lg = labelGraph(a.label, own);
-  if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
+  const text = labelGraph(a.label, own);
+  if (!text || k >= text.atoms.length || text.atoms.some((x) => x.dummy)) return null;
+  // (a metal's neutral ligands give it their lone pairs here too, as labelSmiles has them: the two
+  // NH3 of CH2PtCl(NH3)2 joined at its Pt keep three hydrogens each)
+  const given = givenPairs(text, a.label, { ext: own, at: k });
+  const lg = given ? drawnComplex(text, a.label, own, k) ?? given : text;
   // (the label's graph with atom k first, so its SMILES starts there)
   const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
   const atoms = lg.atoms.map((_, i) => ({ ...lg.atoms[swap(i)] }));
@@ -755,7 +759,8 @@ const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3,
 
 /**
  * SMILES for a label with two or more bonds that stands for one atom with groups on it (PPh2 on
- * a metal and a ring, SiMe2 in a bridge, NMe2): all its bonds stay on that atom. Null for
+ * a metal and a ring, SiMe2 in a bridge, NMe2, the PdCl2 between two phosphines): all its bonds
+ * stay on that atom. Null for
  * anything else (a chain such as CH2CH2, whose bonds belong to different atoms).
  */
 export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
@@ -791,6 +796,8 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
     return !outsideValence(b) && !(o && isMetalAtom(o));
   }).map((b) => b.order);
   const inside = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
+  // (a transition metal, zinc or magnesium has no one number of bonds to keep to)
+  if (VALENCE[head.z] === undefined && isMetal(head.z)) return smi;
   return VALENCE[head.z] !== undefined && valenceOfBonds([...inside, ...outside], head.z) <= VALENCE[head.z] ? smi : null;
 }
 
@@ -873,7 +880,23 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
       chosen.pop();
     });
   };
-  choose(0, [], 0);
+  // (a metal with more than three ligands, WCl4: every way of turning them all would be too many to
+  // try, so each in turn takes its best place among the others', until none moves)
+  if (groups.length <= 3) choose(0, [], 0);
+  else {
+    const chosen = groups.map(() => -1);
+    const cost = (g: number, ai: number) => chosen.reduce((s2, aj, h) => (h === g || aj < 0 ? s2
+      : s2 + Math.max(0, (ideal - gap(angles[ai], angles[aj])) / ideal) ** 2 * 10 + between(options[g][ai].at, options[h][aj].at)), options[g][ai].crowd);
+    for (let round = 0, moved = true; moved && round < 10; round++) {
+      moved = false;
+      groups.forEach((_, g) => {
+        let to = Math.max(0, chosen[g]);
+        angles.forEach((_a, ai) => { if (cost(g, ai) < cost(g, to) - 1e-9) to = ai; });
+        if (to !== chosen[g]) { chosen[g] = to; moved = true; }
+      });
+    }
+    pick = chosen;
+  }
   groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = options[gi][pick[gi]].at[m]; }));
   const best = pts;
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
