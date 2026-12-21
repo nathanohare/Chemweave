@@ -364,9 +364,9 @@ export interface Token {
  * S or B (MeNBD is methylnorbornadiene, not MeN-B-D), and never in a metal's label (PtMe2COD is
  * cyclooctadiene on platinum).
  */
-function splitsAsFormula(out: readonly Token[], label: string, name: string): boolean {
+function splitsAsFormula(out: readonly Token[], hasMetal: () => boolean, name: string): boolean {
   const last = out[out.length - 1];
-  const noMetal = () => !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
+  const noMetal = () => !hasMetal();
   if (last?.kind === 'nick' && ['Ph', 'Me', 'Et', 'Bn', 'Bu', 'iPr', 'tBu'].includes(last.text)) return name.startsWith('C') && noMetal();
   if (!last || last.kind !== 'el' || isMetal(elementNumber(last.text) ?? 0)) return false;
   if (['C', 'H', 'O', 'N', 'S', 'B'].includes(last.text)) return true;
@@ -382,6 +382,10 @@ export function tokenize(label: string): Token[] {
   // Found once, as a test of the rest of the label per sign was quadratic in a long run of signs)
   let signTail = label.length;
   while (signTail > 0 && '+-−'.includes(label[signTail - 1])) signTail--;
+  // (whether the label has a metal symbol in it, for splitsAsFormula: worked out at most once, as a
+  // scan of the whole label per name tried was quadratic in a long label)
+  let metal: boolean | undefined;
+  const hasMetal = () => (metal ??= (label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0)));
   let i = 0;
   while (i < label.length) {
     const rest = label.slice(i);
@@ -391,7 +395,7 @@ export function tokenize(label: string): Token[] {
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
     const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
-      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, label, n)));
+      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, hasMetal, n)));
     if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
@@ -3218,39 +3222,90 @@ export const DONOR_ELEMENTS: ReadonlySet<number> = new Set([7, 8, 15, 16, 33, 34
 /**
  * Whether a contracted label's group has the same donor atoms (the same elements, as many of each)
  * as the group its name stands for: a multidentate ligand's name over a larger or smaller drawing of
- * the same donor set (an iPr pincer under the label PNP, a dppm with other groups on its phosphorus)
- * still gives the same donor sites. False when the name has no such atom (Ind, COD: their sites are
- * a pi system, which the group alone doesn't tell), so those are read by the group they keep.
+ * the same donor set (an iPr pincer under the label PNP, a dppm with other groups on its phosphorus,
+ * N-methylated en) still gives the same donor sites. False when the name has no such atom (Ind, COD:
+ * their sites are a pi system, which the group alone doesn't tell), so those are read by the group
+ * they keep. Each donor must match the name's by element, charge, whether it still has a lone pair
+ * as drawn (as givesLonePair of ligand-bonding.ts judges it: a quaternized N⁺ or the NH of a pyrrole
+ * has none) and its bonds' kind (single, double or aromatic, triple: a nitrile N is no amine N); the
+ * group must join by the atom the name joins by (en joined through a C is not the chelate); and each
+ * pair of donors must be as many bonds apart (4,4'-bipyridine under bpy cannot chelate).
  */
 export function sameDonorAtoms(a: { label?: string | null; group?: string }): boolean {
   if (!a.group || !a.label) return false;
+  // (asked on every electron count and Expand Label: worked out once for each name and group)
+  const key = `${nicknameVersion}\u0000${a.label}\u0000${a.group}`;
+  const was = donorsSame.get(key);
+  if (was !== undefined) return was;
   const named = labelGraph(a.label);
   const kept = atomLabelGraph(a, 0);
-  if (!named || !kept) return false;
-  // (each donor by its element and charge, so a quaternised N+ that has no lone pair left is not the
-  // neutral N the name has; and each pair of donors by how many bonds apart they are, so the same
-  // donors placed otherwise, 4,4'-bipyridine under bpy, are not the chelate the name stands for)
-  const donors = (g: MiniGraph) => {
-    const at = g.atoms.flatMap((x, k) => (!x.dummy && DONOR_ELEMENTS.has(x.z) ? [k] : []));
-    const kinds = at.map((k) => `${g.atoms[k].z}${g.atoms[k].charge || ''}`).sort().join(',');
-    const next = new Map<number, number[]>();
-    for (const b of g.bonds) { (next.get(b.a) ?? next.set(b.a, []).get(b.a)!).push(b.b); (next.get(b.b) ?? next.set(b.b, []).get(b.b)!).push(b.a); }
-    const pairs: string[] = [];
-    // (a breadth-first walk from each donor: a ligand's donors are few, its atoms some hundreds at most)
-    for (const [n, k] of at.entries()) {
-      const far = new Map([[k, 0]]);
-      // bounded: each atom joins the queue once (far holds those met)
-      for (let q = [k]; q.length;) {
-        const more: number[] = [];
-        for (const u of q) for (const v of next.get(u) ?? []) if (!far.has(v)) { far.set(v, far.get(u)! + 1); more.push(v); }
-        q = more;
-      }
-      for (const j of at.slice(n + 1)) pairs.push([g.atoms[k].z, g.atoms[j].z].sort((p, q) => p - q).join('-') + ':' + (far.get(j) ?? -1));
-    }
-    return kinds && `${kinds}|${pairs.sort().join(',')}`;
+  let same = false;
+  if (named && kept && named.atoms.length && kept.atoms.length) {
+    // (never null with no limit)
+    const want = donorSites(named)!;
+    // (the donors' kinds compared first, a sort of each list: the walks below are made only when the
+    // group has as many donors as the name, a few, so a large group costs one pass over its atoms)
+    const got = want.sites.length ? donorSites(kept, want.sites.length) : null;
+    same = !!got && want.kinds === got.kinds && want.join === got.join
+      && donorSpacing(named, want.sites) === donorSpacing(kept, got.sites);
+  }
+  if (donorsSame.size > 500) donorsSame.clear();
+  donorsSame.set(key, same);
+  return same;
+}
+/** sameDonorAtoms' answers, by name and group. */
+const donorsSame = new Map<string, boolean>();
+
+/**
+ * A ligand graph's donor atoms (DONOR_ELEMENTS, not dummies), each described by element, charge,
+ * whether it gives a lone pair and its bonds' kind; `join`, the same for the joining atom (the first).
+ * Null when there are more than `most` of them (no match for a name with that many).
+ */
+function donorSites(g: MiniGraph, most = Infinity): { sites: number[]; kinds: string; join: string } | null {
+  const sum = new Array<number>(g.atoms.length).fill(0);
+  const kind = new Array<number>(g.atoms.length).fill(1);
+  for (const b of g.bonds) for (const k of [b.a, b.b]) {
+    sum[k] += b.order;
+    kind[k] = Math.max(kind[k], b.order >= 3 ? 3 : b.order > 1 ? 2 : 1);
+  }
+  const describe = (k: number) => {
+    const x = g.atoms[k];
+    if (x.aromatic) kind[k] = Math.max(kind[k], 2);
+    if (x.dummy || !DONOR_ELEMENTS.has(x.z)) return `${x.dummy ? '*' : x.z}${x.charge || ''}`;
+    // (a lone pair to give as drawn, givesLonePair's test for an L donor: no charge, and its bonds
+    // and written hydrogens not past the element's lowest valence)
+    const low = lowestValence(x.z, x.charge);
+    const pair = !x.charge && low !== undefined && sum[k] + (x.hCount ?? 0) <= low + 1e-6;
+    return `${x.z}${x.charge || ''}${pair ? 'L' : ''}/${kind[k]}`;
   };
-  const want = donors(named);
-  return want !== '' && want === donors(kept);
+  const sites: number[] = [];
+  const kinds: string[] = [];
+  for (let k = 0; k < g.atoms.length; k++) {
+    if (g.atoms[k].dummy || !DONOR_ELEMENTS.has(g.atoms[k].z)) continue;
+    if (sites.length >= most) return null;
+    sites.push(k);
+    kinds.push(describe(k));
+  }
+  return { sites, kinds: kinds.sort().join(','), join: describe(0) };
+}
+
+/** Each pair of donor atoms of a graph by their elements and how many bonds apart they are, sorted. */
+function donorSpacing(g: MiniGraph, at: number[]): string {
+  const next = new Map<number, number[]>();
+  for (const b of g.bonds) { (next.get(b.a) ?? next.set(b.a, []).get(b.a)!).push(b.b); (next.get(b.b) ?? next.set(b.b, []).get(b.b)!).push(b.a); }
+  const pairs: string[] = [];
+  // (a breadth-first walk from each donor: called only when the donors are as many as the name's, a few)
+  for (const [n, k] of at.entries()) {
+    const far = new Map([[k, 0]]);
+    // bounded: each atom joins the queue once (far holds those met)
+    for (let q = [k]; q.length;) {
+      const more: number[] = [];
+      for (const u of q) for (const v of next.get(u) ?? []) if (!far.has(v)) { far.set(v, far.get(u)! + 1); more.push(v); }
+      q = more;
+    }
+    for (const j of at.slice(n + 1)) pairs.push([g.atoms[k].z, g.atoms[j].z].sort((p, q) => p - q).join('-') + ':' + (far.get(j) ?? -1));
+  }
+  return pairs.sort().join(',');
 }
 
 /** A CO label given to a metal is carbon monoxide, M←C⁻≡O⁺ to the chemistry engine, not a formyl group. */

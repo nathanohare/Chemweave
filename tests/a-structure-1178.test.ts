@@ -3,7 +3,10 @@
 // Coordinators batch: structure chemistry lows (labels, donors, polymers on the command line). Drawings
 // are built here in code with textbook structures; every expected chemistry value has its source beside it.
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { textRuns } from '../src/chem/arrow-text';
 import { saltSmilesMolfiles } from '../src/library/structures';
@@ -43,6 +46,15 @@ describe('Label reading stays linear in the label length', () => {
     expect(rNumberDigits('NR2')).toEqual([]);
     expect(rNumberDigits('CONHR2')).toEqual([5]);
   });
+  it('reads a long label with no metal and many names tried in linear time', () => {
+    // (each name such as COD tried after a nonmetal asked whether the whole label has a metal in it)
+    const r = scalesLinearly((n) => fastest(() => tokenize('PCOD'.repeat(n))), 1000, 8000);
+    expect(r.ok, `ratio ${r.ratio.toFixed(1)}, allowed ${r.allowed}`).toBe(true);
+    // (no source needed: how the label is read, unchanged) COD after a P in a label with no metal is
+    // read as the formula C, O, D; in a metal's label (Pt) it stays the cyclooctadiene name
+    expect(tokenize('PCOD').map((t) => t.text)).toEqual(['P', 'C', 'O', 'D']);
+    expect(tokenize('PtPCOD').some((t) => t.text === 'COD')).toBe(true);
+  });
 });
 
 describe('A ligand label over a group of its own: the donors must be the ones the name has', () => {
@@ -60,20 +72,46 @@ describe('A ligand label over a group of its own: the donors must be the ones th
   it('keeps 2,2\'-bipyridine under bpy, but not 4,4\'-bipyridine, whose N are not placed to chelate', () => {
     // 2,2'-bipyridine is a neutral chelating N,N donor, L2 (covalent bond classification, Green,
     // J. Organomet. Chem. 1995, 500, 127); 4,4'-bipyridine (PubChem CID 11107) can't chelate one metal
-    expect(sameDonorAtoms({ label: 'bpy', group: 'C1=CC=NC(=C1)C2=CC=CC=N2' })).toBe(true);
-    expect(sameDonorAtoms({ label: 'bpy', group: 'C1=CN=CC=C1C2=CC=NC=C2' })).toBe(false);
-    expect(on('bpy', 'C1=CC=NC(=C1)C2=CC=CC=N2')).toEqual(['L2']);
+    // (each group written from the N it joins the metal by, its first atom)
+    expect(sameDonorAtoms({ label: 'bpy', group: 'N1=CC=CC=C1C2=CC=CC=N2' })).toBe(true);
+    expect(sameDonorAtoms({ label: 'bpy', group: 'N1=CC=C(C=C1)C2=CC=NC=C2' })).toBe(false);
+    expect(on('bpy', 'N1=CC=CC=C1C2=CC=CC=N2')).toEqual(['L2']);
   });
-  it('does not take a quaternised N, which has no lone pair, for the pincer\'s pyridine N', () => {
+  it('does not take a quaternized N, which has no lone pair, for the pincer\'s pyridine N', () => {
     // an N-methylpyridinium N has four bonds and a + charge: no lone pair to give a metal
     // (Clayden, Organic Chemistry, 2nd ed., ch. 29), so this is not the PNP pincer's L3 set
     const pnp = 'P(C(C)C)(C(C)C)CC1=NC(CP(C(C)C)C(C)C)=CC=C1';
     expect(sameDonorAtoms({ label: 'PNP', group: pnp })).toBe(true);
     expect(sameDonorAtoms({ label: 'PNP', group: 'P(C(C)C)(C(C)C)CC1=[N+](C)C(CP(C(C)C)C(C)C)=CC=C1' })).toBe(false);
   });
+  it('needs the group to join by a donor, and each donor to keep a lone pair of the same kind', () => {
+    // ethylenediamine (en), H2NCH2CH2NH2, binds by both N (Green, J. Organomet. Chem. 1995, 500, 127);
+    // N,N'-dimethylethylenediamine (PubChem CID 8070) is a chelating diamine too
+    expect(sameDonorAtoms({ label: 'en', group: 'NCCN' })).toBe(true);
+    expect(sameDonorAtoms({ label: 'en', group: 'N(C)CCNC' })).toBe(true);
+    // ethylenediamine, and 1,2-diaminopropane (PubChem CID 6567), written from a C: the drawn group joins
+    // by that C, not by an N, so it does not join as the chelate
+    expect(sameDonorAtoms({ label: 'en', group: 'C(CN)N' })).toBe(false);
+    expect(sameDonorAtoms({ label: 'en', group: 'CC(N)CN' })).toBe(false);
+    // cyanogen, N≡C–C≡N (PubChem CID 9999): nitrile N, not amine N
+    expect(sameDonorAtoms({ label: 'en', group: 'N#CC#N' })).toBe(false);
+    // 2,2'-bipyrrole (PubChem CID 260036): each pyrrole N carries an H, its lone pair in the ring
+    // (Clayden, Organic Chemistry, 2nd ed., ch. 29), so it is no bpy
+    expect(sameDonorAtoms({ label: 'bpy', group: '[nH]1cccc1-c1ccc[nH]1' })).toBe(false);
+    expect(sameDonorAtoms({ label: 'bpy', group: 'n1ccccc1-c1ccccn1' })).toBe(true);
+  });
+  it('answers for a large group in time growing in step with its size', () => {
+    let run = 0;
+    // (a fresh group each run, as each answer is kept: a chain of N, and a long polyether)
+    const time = (make: (n: number) => string) => (n: number) => fastest(() => sameDonorAtoms({ label: 'en', group: make(n) + 'C'.repeat(++run % 7) }));
+    for (const make of [(n: number) => 'N'.repeat(n), (n: number) => 'C' + 'OCC'.repeat(n) + 'O', (n: number) => 'N' + 'C'.repeat(n) + 'N']) {
+      const r = scalesLinearly(time(make), 500, 4000);
+      expect(r.ok, `ratio ${r.ratio.toFixed(1)}, allowed ${r.allowed}`).toBe(true);
+    }
+  });
 });
 
-/** CH3–[CH2–CH2]–CH3 with brackets round the middle two carbons, labelled `label`. */
+/** CH3–[CH2–CH2]–CH3 with brackets round the middle two carbons, labeled `label`. */
 function butane(label: string): Doc {
   const doc = new Doc();
   doc.edit('d', () => {
@@ -105,6 +143,34 @@ describe('Command line: a polymer\'s n is counted as a repeat unit', () => {
     const [oct] = await structures(butane('3'));
     expect(oct.formula).toBe('C8H18');
   });
+});
+
+describe('Command line: info\'s text output gives a polymer\'s repeat unit and end groups', () => {
+  it('lists the repeat unit and the end groups with their masses, and no single SMILES', async () => {
+    const { writeDrawing } = await import('../src/cli/ops');
+    const { run } = await import('../src/cli/main');
+    const dir = mkdtempSync(join(tmpdir(), 'cw-polymer-'));
+    try {
+      const file = join(dir, 'polyethylene.cdxml');
+      writeFileSync(file, (await writeDrawing({ name: 'polyethylene', doc: butane('n') }, 'cdxml')).data);
+      const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      let text = '';
+      try {
+        expect(await run(['info', file])).toBe(0);
+        text = out.mock.calls.map((c) => String(c[0])).join('');
+      } finally { out.mockRestore(); err.mockRestore(); }
+      // polyethylene with methyl ends: unit C2H4, 2 × 12.011 + 4 × 1.008 = 28.05 g/mol, 2 × 12 + 4 ×
+      // 1.00782503 = 28.0313; end groups C2H6, 30.07 g/mol and 30.04695 (IUPAC standard atomic weights,
+      // abridged, 2021; AME2020, Wang et al., Chin. Phys. C 2021, 45, 030003)
+      expect(text).toContain('Formula: C2H6(C2H4)n');
+      expect(text).toContain('Repeat unit (C2H4)n: 28.05 g/mol, exact mass 28.0313');
+      // (30.04695 lies on the rounding edge of the fourth place: either way is right)
+      expect(text).toMatch(/End groups C2H6: 30\.07 g\/mol, exact mass 30\.04(69|70)\n/);
+      expect(text).toContain('SMILES: (not available)');
+      expect(text).not.toContain('Molecular weight:');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 60000);
 });
 
 describe('Assistant: the selected structures\' SMILES keep the counterions typed as text', () => {

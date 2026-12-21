@@ -817,7 +817,7 @@ export interface StructureInfo {
   unreadLabels: string[];
   error?: string;
   /**
-   * For a polymer (a repeat group labelled with a letter, n): the end groups and each repeat unit,
+   * For a polymer (a repeat group labeled with a letter, n): the end groups and each repeat unit,
    * with the masses of each, as the app's Analysis panel shows them; `mw` and `exactMass` are then null.
    */
   polymer?: { units: { text: string; formula: string; mw: number; exactMass: number }[]; ends: string; endsMw: number; endsExactMass: number };
