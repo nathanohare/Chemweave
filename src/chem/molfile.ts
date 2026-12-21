@@ -781,10 +781,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     // (a dative bond takes none of the atom's valence, any other its order)
     const takes = dative.has(b.id) || ateLater.has(b.id) ? 0 : joinValence(b), toM = otherIsMetal(doc, b, id);
-    let k = L && i ? labelAtomAt(L.label, L.ext, i, takes, toM) : null;
+    const atomAt = (ext: number, others: number) => (L && i ? labelAtomAt(L.label, ext, i, takes, toM, others) : null);
+    let k = L ? atomAt(L.ext, L.ext - takes) : null;
     // (the label was read without this bond, which can start it from its other end: Ph3PPdCl from its P,
     // not its Cl. The atom is then the one of that reading)
-    if (L && k && L.read !== L.ext) k = labelAtomAt(L.label, L.read, i!, takes, toM, L.read) ?? k;
+    if (L && k && L.read !== L.ext) k = atomAt(L.read, L.read) ?? k;
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
