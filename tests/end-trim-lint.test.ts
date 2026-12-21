@@ -38,7 +38,6 @@ export const KNOWN: Record<string, number> = {
   'src/si/ms-check.ts': 1,
   'src/si/ms-parse.ts': 2,
   'src/si/ms-read.ts': 1,
-  'src/si/nmr.ts': 1,
   'src/si/packed.ts': 1,
   'src/si/si-import.ts': 2,
   'src/si/unpack-memory.ts': 1,
