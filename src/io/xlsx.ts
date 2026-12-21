@@ -390,7 +390,12 @@ function ownNumber(rec: Record<string, number> | undefined, name: string): numbe
  * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' error bars
  * (our copy can say more, so it is kept where Excel's says the same).
  */
-function withExcelEdits(mine: Chart, excel: Chart): Chart {
+function withExcelEdits(was: Chart, excel: Chart): Chart {
+  // a column chart turned into bars in Excel (or bars into columns): ours, turned the same way (a
+  // bar chart's categories are its "y" axis here, xlsx-chart.ts), so what else Excel changed is
+  // read against our copy as Excel would have it
+  const flipped = (was.kind === 'bar' && excel.kind === 'column') || (was.kind === 'column' && excel.kind === 'bar');
+  const mine: Chart = flipped ? { ...was, kind: excel.kind, x: was.y, y: was.x } : was;
   const out: Chart = { ...mine };
   const text = (c: { title?: string; titleRuns?: TitleRun[] }) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
   // (the looks Excel's file can say and is given, xlsx-chart.ts titleParas: bold, italic, underline,
@@ -621,6 +626,8 @@ interface Model {
   sheets: ModelSheet[];
   /** The hidden sheet holding drop-down lists too long for Excel to hold typed, and each list as typed here, by the range it was given. */
   listSheet?: string;
+  /** Its sheetId, so a sheet of the workbook renamed to its name and hidden in Excel is not taken for it (files saved before: by name). */
+  listSheetId?: number;
   lists?: { ref: string; text: string }[];
   /** Custom views as this program holds them (Excel's copy can't say which rows each hides, or its print settings). */
   customViews?: CustomView[];
@@ -1612,6 +1619,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const rid = pkg.relate('xl/workbook.xml', RELS.worksheet, `worksheets/sheet${n}.xml`);
     sheetEntries.push(`<sheet name="${xml(listSheet)}" sheetId="${n}" state="hidden" r:id="${rid}"/>`);
     model.listSheet = listSheet;
+    model.listSheetId = n;
     model.lists = lists.map(({ ref, text }) => ({ ref, text }));
   }
 
@@ -2150,7 +2158,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   // that sheet's cells, by column: the lists as they are now (edited in Excel, or as saved)
   const listCells = new Map<number, Map<number, string>>();
   // (while it is still hidden: one shown in Excel, or a sheet of that name made there after it was deleted, is the workbook's own)
-  const listEl = model?.listSheet ? allSheetEls.find((el) => el.getAttribute('name') === model.listSheet && /^(hidden|veryHidden)$/.test(el.getAttribute('state') ?? '')) : undefined;
+  const listEl = model?.listSheet ? allSheetEls.find((el) => el.getAttribute('name') === model.listSheet && /^(hidden|veryHidden)$/.test(el.getAttribute('state') ?? '')
+    && (model.listSheetId === undefined || Number(el.getAttribute('sheetId')) === model.listSheetId)) : undefined;
   const listPath = listEl ? rels.get(rAttr(listEl, 'id') ?? '')?.target : undefined;
   for (const row of kids(kid(listPath ? pkg.xml(listPath)?.documentElement ?? null : null, 'sheetData'), 'row')) {
     for (const c of kids(row, 'c')) {
@@ -2299,15 +2308,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     return ms.grid ? readGridName(gridName?.textContent, ms.grid) : STILL;
   };
   // every sheet's, first (by its name now and as saved): a formula on one sheet may point at another
+  // (a name a sheet has now is that sheet's, though another sheet was saved with it: sheets renamed
+  // in a chain, A to B and B to C; the saved names first, and the names now over them)
   const sheetMovers = new Map<string, Mover>();
-  sheetEls.forEach((el, si) => {
-    const ms = savedSheetOf(el, si);
-    const m = ms ? moverOf(el, ms) : STILL;
-    if (m === STILL) return;
-    sheetMovers.set(book.sheets[si].name.toLowerCase(), m);
-    if (ms?.name) sheetMovers.set(ms.name.toLowerCase(), m);
-  });
-  const othersMoved = sheetMovers.size > 0;
+  const moversOf = sheetEls.map((el, si) => { const ms = savedSheetOf(el, si); return { ms, m: ms ? moverOf(el, ms) : STILL }; });
+  moversOf.forEach(({ ms, m }) => { if (ms?.name) sheetMovers.set(ms.name.toLowerCase(), m); });
+  moversOf.forEach(({ m }, si) => sheetMovers.set(book.sheets[si].name.toLowerCase(), m));
+  const othersMoved = moversOf.some(({ m }) => m !== STILL);
   // sheets renamed in Excel (found by their sheetId): the chemistry formulas saved as values name them as they were,
   // and are put back naming them as they are now, as Excel renamed them in its own formulas
   const renamed = new Map<string, string>();
@@ -2323,10 +2330,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     defs: (ms.defs ?? []).map((d) => (typeof d.def?.formula === 'string' ? { ...d, def: { ...d.def, formula: withNames(d.def.formula) } } : d)),
   };
   // (and the rules and validations kept out of Excel's copy for their chemistry: a custom rule's formula may lack its =)
-  const renamedRule = (cf: CondFormat): CondFormat => (!renamed.size || cf.rule.kind !== 'formula' ? cf : { ...cf, rule: { ...cf.rule, formula: withNames(cf.rule.formula) } });
+  const withNamesBare = (t: string) => (t.trim().startsWith('=') ? withNames(t.trim()) : withNames('=' + t.trim()).slice(1));
+  const renamedRule = (cf: CondFormat): CondFormat => (!renamed.size || cf.rule.kind !== 'formula' ? cf : { ...cf, rule: { ...cf.rule, formula: withNamesBare(cf.rule.formula) } });
   const renamedValidation = (v: Validation): Validation => {
     if (!renamed.size) return v;
-    const name = (t: string | undefined) => (t && (t.trim().startsWith('=') || v.kind === 'custom') ? (t.trim().startsWith('=') ? withNames(t.trim()) : withNames('=' + t.trim()).slice(1)) : t);
+    const name = (t: string | undefined) => (t && (t.trim().startsWith('=') || v.kind === 'custom') ? withNamesBare(t) : t);
     const value1 = name(v.value1), value2 = name(v.value2);
     return { ...v, ...(value1 !== undefined ? { value1 } : {}), ...(value2 !== undefined ? { value2 } : {}) };
   };

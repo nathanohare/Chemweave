@@ -339,6 +339,9 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
 }
 
 /** Open an old Excel workbook. */
+/** The most formatted empty cells (BLANK and MULBLANK records) read from one workbook; the rest keep no format. */
+export const MAX_BLANK_CELLS = 1_000_000;
+
 export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[] } {
   let streams: Map<string, Uint8Array>;
   try {
@@ -451,6 +454,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.autoChem = false;
   book.date1904 = date1904;
   let unreadFormulas = 0;
+  // formatted empty cells (BLANK and MULBLANK) read, and those left out past the limit
+  let blankCells = 0, blanksLeft = 0;
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
   const defined: DefinedName[] = [];
   book.build(() => {
@@ -479,6 +484,12 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (c >= MAX_COLS || (input === undefined && !style)) return;
         s.setCell(r, c, { input: input || undefined, style });
       };
+      const blank = (r: number, c: number, xf: number) => {
+        if (c >= MAX_COLS || !xfs[xf]) return;
+        if (blankCells >= MAX_BLANK_CELLS) { blanksLeft++; return; }
+        blankCells++;
+        put(r, c, xf, undefined);
+      };
       // dates counted from 1904 (the old Mac default) are held here counting from 1900, and saved as they were
       const num = (v: number, xf = -1) => (Number.isFinite(v) ? String(date1904 && xf >= 0 && holdsDate(xfs[xf]?.numFmt, v + DAYS_1900_TO_1904) ? v + DAYS_1900_TO_1904 : v) : undefined);
       let stringFor: { r: number; c: number; xf: number } | null = null;
@@ -499,11 +510,13 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             break;
           }
           // a formatted empty cell: its style only
-          case R.BLANK: if (d.length >= 6) put(r, c, xf, undefined); break;
+          // (up to MAX_BLANK_CELLS in the workbook: 2 bytes of a MULBLANK record make a cell, so a
+          // small damaged or hostile file could otherwise fill the memory with empty ones)
+          case R.BLANK: if (d.length >= 6) blank(r, c, xf); break;
           case R.MULBLANK: {
             if (d.length < 6) break;
             const last = u16(d, d.length - 2), n = Math.floor((d.length - 6) / 2);
-            for (let k = 0; k < n && c + k <= last; k++) put(r, c + k, u16(d, 4 + 2 * k), undefined);
+            for (let k = 0; k < n && c + k <= last; k++) blank(r, c + k, u16(d, 4 + 2 * k));
             break;
           }
           case R.BOOLERR: if (d.length >= 8) put(r, c, xf, d[7] ? ERRORS[d[6]] ?? '#N/A' : d[6] ? 'TRUE' : 'FALSE'); break;
@@ -524,7 +537,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             else if (d[6] === 1) fv = { v: d[8] !== 0 };
             else if (d[6] === 2) fv = { v: ERRORS[d[8]] ?? '#N/A', error: true };
             else fv = { v: '' }; // (text: filled in by the STRING record that follows; an empty string for 3)
-            if (!isNum && d[6] === 0) stringFor = { r, c, xf };
+            // (not for a column past XFD: its number would name a cell of the next row)
+            if (!isNum && d[6] === 0 && c < MAX_COLS) stringFor = { r, c, xf };
             if (!biff8) { put(r, c, xf, cached); unreadFormulas++; break; }
             if (d[at] === 0x01 && cce === 5) {
               const p = { r, c, xf, anchor: [u16(d, at + 1), u16(d, at + 3)] as [number, number], cached, fv };
@@ -618,6 +632,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   keepFileValues(book, fileVals);
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unreadFormulas) warnings.push(`${unreadFormulas} formula${unreadFormulas > 1 ? 's' : ''} could not be read and ${unreadFormulas > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
+  if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cells was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells).`);
   if (otherSheets) warnings.push(`${otherSheets} chart or macro sheet${otherSheets > 1 ? 's were' : ' was'} left out.`);
   warnings.push('Old .xls files open here but save as .xlsx (charts, pictures and macros in the .xls are not kept).');
   return { book, warnings };

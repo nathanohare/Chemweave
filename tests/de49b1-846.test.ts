@@ -307,17 +307,6 @@ describe('a structure row of a set height the same as a fitted one', () => {
 
 // ---------------------------------------------------------------- 18. bars and columns
 
-describe('a column chart turned into a bar chart in Excel', () => {
-  it('is not taken for the same chart', () => {
-    const base = { id: 1, at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 400, h: 300, x: {}, y: {}, series: [{ y: '=S!$B$1:$B$3', x: '=S!$A$1:$A$3' }] };
-    const column = { ...base, kind: 'column' } as unknown as Chart;
-    const bar = { ...base, kind: 'bar' } as unknown as Chart;
-    expect(sameChartData(column, bar)).toBe(false);
-    expect(sameChartData(column, { ...column })).toBe(true);
-    expect(sameChartData(bar, { ...bar })).toBe(true);
-  });
-});
-
 // ---------------------------------------------------------------- review round
 
 /** A BIFF8 FORMULA record ([MS-XLS] 2.4.127): its cached value's 8 bytes, then the parsed formula. */
@@ -384,5 +373,112 @@ describe('chemistry rules and validations naming a sheet renamed in Excel', () =
     expect(t.name).toBe('Raw');
     expect(t.condFormats[0].rule).toMatchObject({ kind: 'formula', formula: '=Raw!$B$1>MW("H2O")' });
     expect(t.validations[0].value1).toBe('=A1<MW("H2O")*Raw!$B$1');
+  });
+});
+
+// ---------------------------------------------------------------- outside review round
+
+describe('a column chart with a chemistry fit turned into a bar chart in Excel', () => {
+  it('stays ours, with its fit, as a bar chart with its axes swapped', async () => {
+    const { chartFromRange } = await import('../src/sheet/chart');
+    const wb = new Workbook(['S']);
+    const s = wb.sheets[0];
+    wb.build(() => {
+      [[1, 2], [2, 4], [3, 6]].forEach(([a, b], r) => { s.setCell(r, 0, { input: String(a) }); s.setCell(r, 1, { input: String(b) }); });
+      const c = chartFromRange(s, { r1: 0, c1: 0, r2: 2, c2: 1 }, 'column')!;
+      // a first-order fit: Excel has no trendline for it, so only our copy holds it
+      s.setCharts([{ ...c, x: { ...c.x, title: 'Run' }, y: { ...c.y, title: 'Yield' }, series: [{ ...c.series[0], fit: { kind: 'order1' } }] }]);
+    });
+    const f = await saved(wb);
+    const part = Object.keys(f).find((k) => /^xl\/charts\/chart\d+\.xml$/.test(k))!;
+    // Excel's Change Chart Type to bars: only the bar direction and the axes' sides change
+    f[part] = strToU8(text(f, part).replace('<c:barDir val="col"/>', '<c:barDir val="bar"/>'));
+    const { book } = await reopen(f);
+    const got = book.sheets[0].charts[0];
+    expect(got.kind).toBe('bar');
+    expect(got.series[0].fit?.kind).toBe('order1');
+    // (a bar chart's categories are its "y" axis here)
+    expect(got.y.title).toBe('Run');
+    expect(got.x.title).toBe('Yield');
+  });
+});
+
+describe('sheets renamed in a chain in Excel (A to B, B to C), a column put in on one of them', () => {
+  it('moves a chemistry formula only where the sheet it names now was changed', async () => {
+    const wb = new Workbook(['A', 'B', 'Calc']);
+    wb.build(() => {
+      wb.sheets[0].setInput(1, 0, 'CCO');
+      wb.sheets[1].setInput(1, 0, '=MW("CCO")');
+      wb.sheets[2].setInput(0, 0, '=MW(A!A2)');
+    });
+    const f = await saved(wb);
+    // Excel renames B to C, then A to B, and every formula and name with them
+    const rename = (t: string) => t.replace(/name="B"/, 'name="C"').replace(/name="A"/, 'name="B"').replace(/\bB!/g, 'C!').replace(/\bA!/g, 'B!');
+    let book = rename(text(f, 'xl/workbook.xml'));
+    // then puts a column in at the left of C (the sheet saved as B): its cells go right one, and its grid name with them
+    f['xl/worksheets/sheet2.xml'] = strToU8(text(f, 'xl/worksheets/sheet2.xml').replace(/ r="A(\d+)"/g, ' r="B$1"'));
+    book = book.replace(/(<definedName name="_ChemIllustrator_Grid" localSheetId="1"[^>]*>)C!\$A:\$A/, '$1C!$B:$B');
+    expect(book).toContain('C!$B:$B');
+    f['xl/workbook.xml'] = strToU8(book);
+    const back = (await reopen(f)).book;
+    expect(back.sheets.map((s) => s.name)).toEqual(['B', 'C', 'Calc']);
+    expect(back.sheets[2].cell(0, 0)?.input).toBe('=MW(B!A2)');
+  });
+});
+
+describe('an XLS workbook with very many formatted empty cells', () => {
+  it('keeps the formatting of the first million only, and says so', () => {
+    // MULBLANK records ([MS-XLS] 2.4.175) of 4,000 cells each, 2 bytes a cell: 251 rows make 1,004,000
+    const row = (r: number) => rec(0x00be, [...u16(r), ...u16(0), ...Array.from({ length: 4000 }, () => u16(0)).flat(), ...u16(3999)]);
+    const recs: number[] = [];
+    for (let r = 0; r < 251; r++) for (const b of row(r)) recs.push(b);
+    const { book, warnings } = readXls(xls(recs));
+    expect(book.sheet.cell(0, 0)?.style?.bold).toBe(true);
+    // (the last row's: past the first million)
+    expect(book.sheet.cell(250, 3999)).toBeUndefined();
+    expect(warnings.some((w) => /4,000 empty cells/.test(w))).toBe(true);
+  }, 30_000);
+});
+
+describe('a sheet of the workbook renamed in Excel to the name of the hidden drop-down list sheet, and hidden', () => {
+  it('is still a sheet of the workbook, the list sheet taken out', async () => {
+    const longItems = Array.from({ length: 60 }, (_, i) => `Reagent number ${i + 1}`).join(', ');
+    const wb = new Workbook(['Sheet1', 'Notes']);
+    wb.edit('v', () => wb.sheet.setValidations([newValidation([{ r1: 0, c1: 0, r2: 9, c2: 0 }], { kind: 'list', value1: longItems })]));
+    const f = await saved(wb);
+    let x = text(f, 'xl/workbook.xml');
+    // the generated list sheet deleted in Excel, then Notes renamed to its name and hidden
+    x = x.replace(/<sheet [^>]*name="Lists"[^>]*\/>/, '').replace(/name="Notes"/, 'name="Lists" state="hidden"');
+    f['xl/workbook.xml'] = strToU8(x);
+    const { book } = await reopen(f);
+    expect(book.sheets.map((s) => s.name)).toEqual(['Sheet1', 'Lists']);
+  });
+});
+
+describe('an XLS text-result formula record past column XFD', () => {
+  it('gives its text (the STRING record after it) to no cell of the next row', () => {
+    // =#N/A at A2, its cached value the error ([MS-XLS] 2.5.198.42, 2.5.97): kept as the file's value
+    const errAt = FORMULA(1, 0, [2, 0, 0x2a, 0, 0, 0, 0xff, 0xff], [0x1c, 0x2a]);
+    // a formula at column 16384, one past XFD, whose cached value is text (type 0, FFFF at the top: 2.5.133)
+    const past = FORMULA(0, MAX_COLS, [0, 0, 0, 0, 0, 0, 0xff, 0xff], [0x1e, ...u16(7)]);
+    // its text, in the STRING record that follows (2.4.268): "hi", 8-bit
+    const str = rec(0x0207, [...u16(2), 0, ...bytes('hi')]);
+    const { book } = readXls(xls([...errAt, ...past, ...str]));
+    expect(fileValues(book)(book.sheet, keyOf(1, 0))).not.toBe('hi');
+  });
+});
+
+describe('a chemistry rule formula held without its leading =, naming a sheet renamed in Excel', () => {
+  it('names the sheet as it is now', async () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    wb.build(() => {
+      s.setInput(0, 1, '2');
+      s.setCondFormats([newCondFormat([{ r1: 0, c1: 0, r2: 2, c2: 0 }], { kind: 'formula', formula: 'Data!$B$1>MW("H2O")', look: { fill: '#ffc7ce' } })]);
+    });
+    const f = await saved(wb);
+    f['xl/workbook.xml'] = strToU8(text(f, 'xl/workbook.xml').replace('name="Data"', 'name="Raw"').replace(/\bData!/g, 'Raw!'));
+    const { book } = await reopen(f);
+    expect(book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'formula', formula: 'Raw!$B$1>MW("H2O")' });
   });
 });

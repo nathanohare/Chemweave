@@ -180,6 +180,9 @@ function refsOf(book: Workbook, home: Sheet, text: string, depth = 0, used?: { h
   return refs;
 }
 
+/** The most blocks a Reader keeps what it found in (the rest are added up again each time they are read). */
+const MAX_RANGES = 200_000;
+
 /** What the cells a formula reads hold now, as one number; and the formula cells with kept values among them. */
 class Reader {
   private ranges = new Map<string, number>();
@@ -259,8 +262,10 @@ class Reader {
     const id = `${sheet.uid}|${r1}|${c1}|${r2}|${c2}`;
     let got = this.ranges.get(id);
     if (got === undefined) {
-      got = this.sum(sheet, r1, c1, r2, c2);
-      this.ranges.set(id, got);
+      // (an empty sheet's blocks hold nothing, and are not kept; nor more blocks than MAX_RANGES, as a
+      // 3-D reference reads each sheet it spans: many such formulas over many sheets would fill the memory)
+      got = sheet.values.size ? this.sum(sheet, r1, c1, r2, c2) : 0;
+      if (sheet.values.size && this.ranges.size < MAX_RANGES) this.ranges.set(id, got);
     }
     keptIn?.(sheet, r1, c1, r2, c2);
     return hash(`${id}|${got}`);
