@@ -8,7 +8,7 @@ import { Doc, enhancedText, outsideValence } from '../model';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
-import { exitParam, type Rect } from '../geom';
+import { inkCut, labelInk, placeInk, type Ink } from '../chem/label-ink';
 import { ACS_1996 } from '../style';
 import { circleIn, ellipseAxes } from '../chem/aromatic';
 import { chainArc, chainOrder } from '../chem/hapto';
@@ -173,15 +173,13 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   const P = (i: number) => ({ x: t.atoms[i][0] * k + ox, y: t.atoms[i][1] * k + oy });
 
   // Bonds stop short of labels, with the drawing's clearance.
-  const clear: Rect[][] = t.atoms.map((_, i) => {
-    const p = P(i), m = MARGIN * k;
-    return (layouts[i]?.boxes ?? []).map((b) => ({ x1: p.x + b.x1 * k - m, y1: p.y + b.y1 * k - m, x2: p.x + b.x2 * k + m, y2: p.y + b.y2 * k + m }));
+  const clear: Ink[][] = t.atoms.map((_, i) => {
+    const lay = layouts[i], p = P(i);
+    return lay ? labelInk(lay).flatMap((r) => (r ? [placeInk(r, p, k)] : [])) : [];
   });
   const ends = (a: number, b: number) => {
     const p = P(a), q = P(b);
-    let t1 = 0, t2 = 0;
-    for (const r of clear[a]) t1 = Math.max(t1, exitParam(p, q, r));
-    for (const r of clear[b]) t2 = Math.max(t2, exitParam(q, p, r));
+    let t1 = inkCut(p, q, clear[a], MARGIN * k), t2 = inkCut(q, p, clear[b], MARGIN * k);
     if (t1 + t2 >= 0.95) { t1 = Math.min(t1, 0.45); t2 = Math.min(t2, 0.45); }
     return [{ x: p.x + (q.x - p.x) * t1, y: p.y + (q.y - p.y) * t1 }, { x: q.x + (p.x - q.x) * t2, y: q.y + (p.y - q.y) * t2 }];
   };
@@ -322,14 +320,14 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     const c = arcEnd.get(members.join(' ')) ?? members.reduce((acc, i) => ({ x: acc.x + P(i).x / members.length, y: acc.y + P(i).y / members.length }), { x: 0, y: 0 });
     const p = P(m);
     let u = 0;
-    for (const r of clear[m]) u = Math.max(u, exitParam(p, c, r));
+    u = Math.max(u, inkCut(p, c, clear[m], MARGIN * k));
     line({ x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, c, 1, disp === 'dash');
   }
   // variable attachments: from the group (clear of its label) to the middle of its ring
   for (const [from, , ring, disp, , bo] of t.variable ?? []) {
     const m = middle(ring), c = { x: m.x * k + ox, y: m.y * k + oy }, p = P(from);
     let u = 0;
-    for (const r of clear[from]) u = Math.max(u, exitParam(p, c, r));
+    u = Math.max(u, inkCut(p, c, clear[from], MARGIN * k));
     const s = { x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, dash = disp === 'dash' || disp === 'hash';
     // (a double or triple one, an =O on any ring atom, as lines side by side; an aromatic one as
     // two, a quadruple one as four: #321 on #1145)

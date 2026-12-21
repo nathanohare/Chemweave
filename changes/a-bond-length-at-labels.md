@@ -1,0 +1,1 @@
+Fixed: Canvas: a bond to an atom label such as OH or NH keeps its visible length while a structure is rotated. Bonds now stop at the letter itself, at the drawing style's Margin Width, instead of at a box around it, which cut slanted bonds short; pictures, printing, slides, documents, reaction animations and template pictures draw them the same way.

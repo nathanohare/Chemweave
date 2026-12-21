@@ -9,6 +9,7 @@
 // interprets chemistry; it is lines, text and a depth per element.
 
 import type { Atom, Bond, BondDisplay, DoublePos, Doc } from '../model';
+import { labelInk, roundInk, type Ink } from '../chem/label-ink';
 import { labelSpec, type GlyphRun } from '../chem/labels';
 import { kindIn } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
@@ -34,8 +35,11 @@ export interface MLabel {
   /** The element the bonds meet ("O" for OMe), or "" when it can't be told. */
   attach: string;
   glyphs: Glyph[];
-  /** Where bonds stop, relative to the atom, margin included. */
+  /** The room each run takes, relative to the atom, margin included. */
   boxes: Rect[];
+  /** The letters of each run, relative to the atom: bonds stop `margin` short of them. */
+  ink: Ink[];
+  margin: number;
   color: RGB;
 }
 
@@ -317,6 +321,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const m = atomMargin(doc.style, a);
     const runs = lay.runs.filter((_, i) => i !== lay.charge);
     const boxes = lay.boxes.filter((_, i) => i !== lay.charge).map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
+    const ink = labelInk(lay).filter((_, i) => i !== lay.charge).map((r) => r ?? roundInk(0));
     // the glyph the bonds meet sits on the atom: the run across x = 0 on the label's own line
     const main = runs.length ? runs[0].dy : 0;
     let at = runs.findIndex((g) => Math.abs(g.dy - main) < 0.01 && g.dx <= 0.01 && g.dx + r.measure(g.text, g.size) >= -0.01);
@@ -326,7 +331,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), false, !!a.showCarbon);
     const canon = spec ? spec.tokens.map((t) => t.text + (t.count > 1 ? t.count : '')).join('') + (spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '') : shown;
     const head = spec?.tokens[0]?.text ?? '';
-    label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, color };
+    label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, ink, margin: m, color };
     if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color };
   } else if (a.charge) {
     // a charge beside a bare carbon, placed as the renderer places it
