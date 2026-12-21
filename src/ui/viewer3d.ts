@@ -18,7 +18,7 @@ import { ident, mul, axisTurn, skeleton, cleanerNearby, cleanestView, type M3, t
 import { depthShadePrefs } from '../render/depth-shade';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
-import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
+import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 
@@ -949,6 +949,7 @@ function fadeAmount(): number {
  * hartrees for xTB, kcal/mol for the force field), never beside the ΔE wording as if it were one.
  */
 export function conformerTip(method: string, e: number | null, lowest: number | null): string {
+  if (method === NOT_RELAXED) return 'MMFF94s+ has no parameters for one of the atoms, so these shapes are the torsion library\'s own, not relaxed, with no energies or populations.';
   const xtb = method.startsWith('GFN2');
   const de = e !== null && lowest !== null ? e - lowest : null;
   const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`;

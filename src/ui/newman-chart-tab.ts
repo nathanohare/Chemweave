@@ -33,19 +33,24 @@ export interface ChartHost<S> {
   scan(reversed: boolean, c: ChartChoice, progress: (text: string) => void): Promise<S>;
   paint(reversed: boolean, c: ChartChoice, scan: S, canvas: HTMLCanvasElement): void;
   copy(c: ChartChoice, scan: S): void;
+  /** What a finished scan really was, for the "i" note (left out, the note stays the general one). */
+  ran?(scan: S): ScanRan;
 }
 
-/**
- * The scan's note, from what the scan says it was (its method: "MMFF94s+, relaxed scan",
- * "MMFF94s+, rigid scan" or "GFN2-xTB (ALPB water) at MMFF94s+ relaxed scan shapes"), not from the
- * choice asked for: a scan that couldn't relax its shapes isn't called relaxed.
- */
-export function scanNote(step: number, method: string): string {
-  const rigid = /\brigid\b/.test(method);
-  const xtb = /^GFN2-xTB/.test(method);
-  const energies = xtb ? `${method.split(' at ')[0]} energies at MMFF94s+ ${rigid ? 'rigid' : 'relaxed'} shapes` : 'MMFF94s+';
-  const how = rigid ? 'the bond turned to each angle and the rest of the molecule left as it was' : 'the torsion held at each angle and everything else relaxed';
-  return `A ${rigid ? 'rigid' : 'relaxed'} scan in ${step}° steps: ${how} (${energies}), fitted with a cosine series.`;
+/** What a scan really was, for its note. */
+export interface ScanRan {
+  /** Everything else relaxed at each angle (true), or the bond only turned (false). */
+  relaxed: boolean;
+  /** What gave the energies, when not the MMFF94s+ scan itself: "GFN2-xTB (ALPB water)". */
+  energies?: string;
+}
+
+/** The scan's note, from what the scan says it was, not from the choice asked for: one that couldn't relax its shapes isn't called relaxed. */
+export function scanNote(step: number, ran: ScanRan): string {
+  const kind = ran.relaxed ? 'relaxed' : 'rigid';
+  const energies = ran.energies ? `${ran.energies} energies at MMFF94s+ ${kind} shapes` : 'MMFF94s+';
+  const how = ran.relaxed ? 'the torsion held at each angle and everything else relaxed' : 'the bond turned to each angle and the rest of the molecule left as it was';
+  return `A ${kind} scan in ${step}° steps: ${how} (${energies}), fitted with a cosine series.`;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -110,7 +115,8 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
   $<HTMLSelectElement>('select[name=step]').value = String(c.step);
   $<HTMLSelectElement>('select[name=insets]').value = c.insets;
   $<HTMLSelectElement>('select[name=layout]').value = c.layout;
-  const scanTip = 'A relaxed scan: the torsion is held at each angle and everything else relaxed, then fitted with a cosine series.';
+  // (before a scan has finished, or after one failed: says nothing of what a scan was)
+  const scanTip = 'The angle between the points of the scan. A cosine series is fitted through their energies.';
   const scanInfo = infoIcon(scanTip);
   $<HTMLElement>('select[name=step]').previousElementSibling!.append(' ', scanInfo);
   $<HTMLSelectElement>('select[name=names]').value = c.names;
@@ -151,8 +157,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
       if (ask !== asked) return;
       scan = got;
       status.textContent = '';
-      const said = (got as { method?: unknown } | null)?.method;
-      setInfo(scanInfo, scanNote(choice.step, typeof said === 'string' ? said : choice.method === 'xtb' ? 'GFN2-xTB at MMFF94s+ relaxed scan shapes' : 'MMFF94s+, relaxed scan'));
+      if (host.ran) setInfo(scanInfo, scanNote(choice.step, host.ran(got)));
       paint();
     } catch (e) {
       if (ask !== asked) return;

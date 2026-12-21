@@ -311,10 +311,9 @@ fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
 /// (src/io/files.ts FILE_THERE_ALREADY reads it, and the page picks another name).
 const FILE_THERE_ALREADY: &str = "A file of that name is there already: ";
 
-/// As write_bytes, but only as a new file: the name is taken first with a create-new open (the
-/// file system's own test, so a folder reached by two paths, a mapped drive and its network path
-/// or a symbolic link, or another window saving into it at the same moment, can't both have it),
-/// then written as write_bytes writes, over that empty file. Batch Convert's files into a folder.
+/// As write_bytes, but only as a new file: the file system's own test of the name, so a folder
+/// reached by two paths (a mapped drive and its network path, or a symbolic link), or another window
+/// saving into it at the same moment, can't both have it. Batch Convert's files into a folder.
 fn write_bytes_new(path: &str, bytes: &[u8]) -> Result<(), String> {
     write_bytes_new_checked(path, bytes, cfg!(windows))
 }
@@ -323,34 +322,73 @@ fn write_bytes_new_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Re
     if refuse_devices && windows_device_path(path) {
         return Err(format!("Could not save {path}: it is not an ordinary file (it may be a pipe or a device)."));
     }
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(format!("{FILE_THERE_ALREADY}{path}")),
-        Err(e) => return Err(format!("Could not save {path}: {e}")),
-    }
-    write_bytes_checked(path, bytes, refuse_devices).inspect_err(|_| {
-        // (the empty file that held the name goes again, so a failed save leaves nothing behind)
-        let _ = std::fs::remove_file(path);
-    })
+    let target = PathBuf::from(path);
+    write_temp(&target, bytes)
+        .and_then(|tmp| put_in_place_new(&tmp, &target, |from, to| std::fs::hard_link(from, to), folders::rename_retrying))
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{FILE_THERE_ALREADY}{path}"),
+            _ => format!("Could not save {path}: {e}"),
+        })
+}
+
+/// Give the written temporary file `tmp` the name `target`, only when nothing has that name
+/// (AlreadyExists otherwise); `tmp` is gone afterwards either way. A hard link does it in one step:
+/// it never replaces a file, and a program watching the folder (OneDrive, an antivirus) never sees
+/// an empty one or holds the target up. Where the disk has no hard links (exFAT, some network
+/// shares), the name is taken with a create-new open and the temporary file renamed over it.
+/// (`link` and `rename` are given, so the tests can make each fail.)
+fn put_in_place_new(
+    tmp: &std::path::Path,
+    target: &std::path::Path,
+    link: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+    rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let put = match link(tmp, target) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop).and_then(|_| {
+                rename(tmp, target).inspect_err(|_| {
+                    // (the empty file that held the name goes again, so a failed save leaves nothing behind)
+                    if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) {
+                        let _ = std::fs::remove_file(target);
+                    }
+                })
+            })
+        }
+        linked => linked,
+    };
+    // (after the rename it is gone already; the save is made, or has failed, whatever comes of this)
+    let _ = folders::remove_retrying(tmp);
+    put
 }
 
 fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(1);
     if refuse_devices && windows_device_path(path) {
         return Err(format!("Could not save {path}: it is not an ordinary file (it may be a pipe or a device)."));
     }
     let target = PathBuf::from(path);
-    let tmp = temp_beside(&target, NEXT.fetch_add(1, Ordering::Relaxed));
     // (a rename a sync program or antivirus holds up for a moment is tried again)
-    // (made with the target's permissions, so a private file stays private)
-    folders::create_replacing(&tmp, &target)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
-        .and_then(|_| folders::rename_retrying(&tmp, &target))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("Could not save {path}: {e}")
+    write_temp(&target, bytes)
+        .and_then(|tmp| {
+            folders::rename_retrying(&tmp, &target).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })
         })
+        .map_err(|e| format!("Could not save {path}: {e}"))
+}
+
+/// Write a save's temporary file, next to its target; none is left when writing fails.
+/// (made with the target's permissions, so a private file stays private)
+fn write_temp(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let tmp = temp_beside(target, NEXT.fetch_add(1, Ordering::Relaxed));
+    match folders::create_replacing(&tmp, target).and_then(|mut f| std::io::Write::write_all(&mut f, bytes)) {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
 /// The temporary file a save writes first: next to the target, under a hidden name of this app's
@@ -810,6 +848,48 @@ mod tests {
         }
         // only the file written, no temporary file or name-holder left
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_create_new_save_without_hard_links_is_exclusive_and_cleans_up() {
+        use std::io::{Error, ErrorKind};
+        let dir = std::env::temp_dir().join(format!("ci-save-new-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tmp, target) = (dir.join("a.saving"), dir.join("aspirin.cdxml"));
+        let names = || {
+            let mut n: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+            n.sort();
+            n
+        };
+        // (a disk without hard links, as exFAT)
+        let no_links = |_: &std::path::Path, _: &std::path::Path| Err(Error::from(ErrorKind::Unsupported));
+        // the rename over the held name fails (another program has it open): no empty file, no temporary file
+        std::fs::write(&tmp, "first").unwrap();
+        let held = |_: &std::path::Path, to: &std::path::Path| {
+            assert_eq!(std::fs::metadata(to).unwrap().len(), 0);
+            Err(Error::from(ErrorKind::PermissionDenied))
+        };
+        let e = super::put_in_place_new(&tmp, &target, no_links, held).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::PermissionDenied);
+        assert!(names().is_empty(), "{:?}", names());
+        // the rename works: the file is written
+        std::fs::write(&tmp, "first").unwrap();
+        super::put_in_place_new(&tmp, &target, no_links, crate::folders::rename_retrying).unwrap();
+        assert_eq!(names(), ["aspirin.cdxml"]);
+        // a file is there: it stays as it is, and the temporary file goes
+        std::fs::write(&tmp, "second").unwrap();
+        let e = super::put_in_place_new(&tmp, &target, no_links, crate::folders::rename_retrying).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(names(), ["aspirin.cdxml"]);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "first");
+        // with hard links, nothing is renamed and no empty file is ever made
+        let other = dir.join("ethanol.cdxml");
+        std::fs::write(&tmp, "third").unwrap();
+        super::put_in_place_new(&tmp, &other, |a, b| std::fs::hard_link(a, b), |_, _| panic!("renamed")).unwrap();
+        assert_eq!(names(), ["aspirin.cdxml", "ethanol.cdxml"]);
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "third");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

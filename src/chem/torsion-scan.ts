@@ -163,13 +163,16 @@ export function scanTorsion(molblock: string, xyz: number[], t: [number, number,
 /**
  * Throws a readable reason when MMFF94s+ has no parameters for one of the molecule's atoms (boron
  * and most metals: OpenChemLib then can't assign an atom type), in place of the force field's own
- * message, so the scan says why it can't be made rather than giving its shapes another method's name.
+ * message, so the scan says why it can't be made. Any other failure is thrown on unchanged.
  */
 export function noMmffCheck(m: Molecule): void {
   try {
     new ForceFieldMMFF94(m, ForceFieldMMFF94.MMFF94SPLUS);
   } catch (e) {
-    const atom = /\(([A-Z][a-z]?)\)/.exec(String((e as Error)?.message ?? e))?.[1];
+    // (only that failure, "Couldn't assign an atom type to atom 3 (B)": any other is said as it is)
+    const said = String((e as Error)?.message ?? e);
+    if (!said.includes("Couldn't assign an atom type")) throw e;
+    const atom = /\(([A-Z][a-z]?)\)/.exec(said)?.[1];
     throw new Error(`MMFF94s+ has no parameters for ${atom ? `its ${atom} atom` : 'one of its atoms'}, so this bond can't be scanned.`);
   }
 }
