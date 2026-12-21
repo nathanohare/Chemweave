@@ -100,7 +100,7 @@ function wrapCell(text: string, width: number, widthOf: (t: string) => number): 
       const fits = (n: number) => widthOf(para.slice(at, at + n).trimEnd()) <= width;
       // the most characters that fit: about as many as in the line before, more while they do, then halving between
       let lo = 0, hi = Math.min(guess, rest);
-      while (lo < hi && fits(hi)) { lo = hi; hi = Math.min(rest, hi * 2); }
+      while (lo < hi && fits(hi)) { lo = hi; hi = Math.min(rest, hi * 2); } // bounded: lo grows each turn, to rest at most
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) lo = mid; else hi = mid; }
       let end = lo;
       if (lo < rest) {
