@@ -19,6 +19,7 @@ import { readTyped, maxOf } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
 import { WildcardTooLong } from '../sheet/fn-criteria';
 import { windowOpened } from './window-open';
+import { keepAboveFoot } from './float-box';
 
 export interface DataUiHost {
   readonly view: SheetView;
@@ -247,6 +248,7 @@ export class SheetData {
     document.body.append(d);
     // not modal: the sheet can be clicked and typed in while it is open
     d.show();
+    keepAboveFoot(d);
     windowOpened(d);
     what.focus();
     what.select();

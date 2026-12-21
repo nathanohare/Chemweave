@@ -14,6 +14,52 @@ export function windowFoot(): number {
   return Math.min(window.innerHeight, top > 0 ? top : window.innerHeight);
 }
 
+/** Panes told when the room above the status bar changes. */
+const footWatchers = new Set<() => void>();
+/** The status bar being watched (a new one is watched in its place). */
+let barWatched: HTMLElement | null = null;
+let barWatch: ResizeObserver | null = null;
+const tellFoot = () => { for (const f of [...footWatchers]) f(); };
+
+/**
+ * Call `f` when the foot of the room for floating panes may have moved: the window was resized, or
+ * the status bar was shown, hidden (Read Mode) or grew a line. Returns what stops it.
+ */
+export function onFootChange(f: () => void): () => void {
+  if (!footWatchers.size) window.addEventListener('resize', tellFoot);
+  footWatchers.add(f);
+  const bar = document.getElementById('status');
+  if (bar && bar !== barWatched && typeof ResizeObserver !== 'undefined') {
+    barWatch ??= new ResizeObserver(tellFoot);
+    barWatch.disconnect();
+    barWatch.observe(bar);
+    barWatched = bar;
+  }
+  return () => {
+    footWatchers.delete(f);
+    if (!footWatchers.size) window.removeEventListener('resize', tellFoot);
+  };
+}
+
+/**
+ * Put a floating window's top at `y`, or as near as keeps `least` px of it above the status bar;
+ * what doesn't fit above the bar scrolls inside it. Returns where its top went.
+ */
+export function placeAboveFoot(el: HTMLElement, y: number, least: number): number {
+  const foot = windowFoot();
+  const top = Math.max(0, Math.min(y, foot - least));
+  el.style.top = `${top}px`;
+  el.style.maxHeight = `${Math.max(least, foot - top)}px`;
+  return top;
+}
+
+/** Keep a window opened beside the work (`show()`, not a modal one) above the status bar until it closes. Call it once it shows. */
+export function keepAboveFoot(d: HTMLDialogElement, least = 120): void {
+  const keep = () => { if (d.open) placeAboveFoot(d, d.getBoundingClientRect().top, least); };
+  keep();
+  d.addEventListener('close', onFootChange(keep), { once: true });
+}
+
 export class FloatBox {
   readonly el: HTMLDivElement;
   readonly body: HTMLDivElement;
@@ -57,7 +103,11 @@ export class FloatBox {
     this.wireDrag(head);
     document.body.append(this.el);
     // a smaller window (or a bigger interface size) keeps it inside, its body scrolling
-    window.addEventListener('resize', () => { if (this.open && !this.docked && this.at) this.place(this.at.x, this.at.y); });
+    onFootChange(() => {
+      if (!this.open) return;
+      if (this.docked) this.stand();
+      else if (this.at) this.place(this.at.x, this.at.y);
+    });
   }
 
   get open(): boolean {
@@ -78,7 +128,8 @@ export class FloatBox {
       x = r.right - w;
       y = r.bottom + 6;
     }
-    this.place(x, y, w, h);
+    if (this.docked) this.stand();
+    else this.place(x, y, w, h);
     windowOpened(this.el);
     const first = [...this.body.querySelectorAll<HTMLElement>('input, select, button')].find((x) => x.offsetParent !== null);
     first?.focus();
@@ -100,14 +151,26 @@ export class FloatBox {
     this.pinBtn.innerHTML = on ? PINNED_ICON : PIN_ICON;
     this.pinBtn.title = on ? 'Unpin: float it over the window again' : 'Pin to the right side of the window';
     if (on) {
-      const side = document.querySelector('main') ?? document.querySelector('aside');
-      const top = side ? Math.max(0, side.getBoundingClientRect().top) : 0;
-      this.el.style.left = '';
-      this.el.style.top = `${top}px`;
-      this.el.style.maxHeight = '';
-    } else if (this.at) {
-      this.place(this.at.x, this.at.y);
+      this.stand();
+    } else {
+      this.el.style.bottom = '';
+      if (this.at) this.place(this.at.x, this.at.y);
     }
+  }
+
+  /** Down the right side: from the ribbon to the status bar. */
+  private stand(): void {
+    const side = document.querySelector('main') ?? document.querySelector('aside');
+    const top = side ? Math.max(0, side.getBoundingClientRect().top) : 0;
+    this.el.style.left = '';
+    this.el.style.top = `${top}px`;
+    this.el.style.bottom = `${Math.max(0, window.innerHeight - windowFoot())}px`;
+    this.el.style.maxHeight = '';
+  }
+
+  /** Move it to here (kept on screen and above the status bar), as if it had been left there. */
+  moveTo(x: number, y: number): void {
+    this.place(x, y);
   }
 
   private place(x: number, y: number, w = this.el.offsetWidth, h = this.el.offsetHeight): void {

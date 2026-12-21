@@ -10,6 +10,7 @@ import { aiAsk, aiName, aiBase, isLocalAddress, localOnlyBlock, type AiPrefs, ty
 import { buildQuestion, clearRequestLog, logRequest, parseAnswer, requestLog, requestLogPlace, sendSummary, type AssistantAction, type AssistantMode, type SendItem } from '../ai/assistant';
 import { showDialog } from './dialog-host';
 import { dragPress } from './drag-press';
+import { onFootChange, windowFoot } from './float-box';
 
 export interface AssistantHost {
   prefs(): AiPrefs;
@@ -129,7 +130,7 @@ export class AssistantBar {
     this.el.append(this.head, this.msgs, box);
     this.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); this.close(); } });
     document.body.append(this.el);
-    window.addEventListener('resize', () => { if (this.open) this.place(); });
+    onFootChange(() => { if (this.open) this.place(); });
   }
 
   get open(): boolean {
@@ -193,14 +194,18 @@ export class AssistantBar {
         s.height = `${Math.min(560, a.height - 24)}px`;
         this.sized = true;
       }
+      s.maxHeight = `${windowFoot()}px`;
       const w = this.el.offsetWidth || 420, ht = this.el.offsetHeight || 560;
       const at = this.at ?? { x: a.right - w - 12, y: a.top + 12 };
       s.left = `${Math.max(0, Math.min(at.x, window.innerWidth - w))}px`;
-      s.top = `${Math.max(0, Math.min(at.y, window.innerHeight - ht))}px`;
+      const foot = windowFoot(), top = Math.max(0, Math.min(at.y, foot - ht));
+      s.top = `${top}px`;
+      // (so sizing it from its corner stops at the status bar too)
+      s.maxHeight = `${foot - top}px`;
       s.bottom = '';
       return;
     }
-    s.height = '';
+    s.height = s.maxHeight = '';
     this.sized = false;
     s.bottom = `${Math.max(8, window.innerHeight - a.bottom + 12)}px`;
     if (look === 'pane') {
