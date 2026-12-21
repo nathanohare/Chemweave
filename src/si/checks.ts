@@ -17,6 +17,7 @@ import { ADDUCT_TYPED_KEY, defaultAdduct, eiIonization, fieldDef, hrmsAdduct, nu
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
 import { noIntegralText } from '../chem/nmr/check';
+import { NON_METALS } from '../text/charge-digits';
 import { headingInText, nearHeading } from './nmr-heading';
 import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
 import { sha } from '../sha';
@@ -379,8 +380,6 @@ export function hrmsTolerance(settings: Json): number {
   return Number.isFinite(n) && n > 0 ? n : 5;
 }
 
-/** Elements that are not metals: a formula ending in one of these ("C10H8N2+", "I3−") is an ordinary ion. */
-const NON_METALS = new Set(['H', 'D', 'T', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'Se', 'Br', 'Kr', 'I', 'Xe', 'At', 'Rn']);
 /**
  * For an M formula that ends in a count and one sign with no space, "Fe2+": the count is read as atoms with a
  * charge of 1, and could be meant as the charge. How to write the charge; '' when there is no doubt: another form, an
