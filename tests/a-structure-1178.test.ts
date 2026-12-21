@@ -26,10 +26,13 @@ describe('Label reading stays linear in the label length', () => {
   // (the cost of 8 times the text is held to 3 × 8 times the cost of the shorter one: a quadratic
   // reading is about 64 times; timed against itself, so a slow machine slows both alike)
   it('reads a long run of charge signs inside a label in linear time', () => {
-    tokenize('CH3');
-    const r = scalesLinearly((n) => fastest(() => tokenize('C' + '-'.repeat(n) + 'x')), 4000, 32000);
+    // (warmed up at the short length, and 12 times the text: the old reading's cost has a large part in
+    // step with the length, so at 8 times it was not always past the limit)
+    const cost = (n: number) => fastest(() => tokenize('C' + '-'.repeat(n) + 'x'));
+    cost(4000);
+    const r = scalesLinearly(cost, 4000, 48000);
     expect(r.ok, `ratio ${r.ratio.toFixed(1)}, allowed ${r.allowed}`).toBe(true);
-  });
+  }, 60000);
   it('reads a long run of charge signs at the end of a label in linear time, and still as the charge', () => {
     const r = scalesLinearly((n) => fastest(() => tokenize('NH3' + '+'.repeat(n))), 4000, 32000);
     expect(r.ok, `ratio ${r.ratio.toFixed(1)}, allowed ${r.allowed}`).toBe(true);
