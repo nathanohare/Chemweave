@@ -22,6 +22,7 @@ import { cleanLook, newProjectStyleLooks, readStyleLooks, readStyleLooksToChange
 import { SALT_LABEL_KEY, saltLabelStyle } from '../si/checks';
 import { HRMS_FORMULA_KEY, HRMS_FORMULA_STYLES, hrmsFormulaStyle } from '../si/fields';
 import { FIGURE_WRAPS, MAX_GAP, POSITIONS, POSITION_NAMES, WRAPS, WRAP_NAMES, ownPlacementCount, projectPlacement, storeProjectPlacement, type SiPosition, type SiWrap } from '../si/placement';
+import { trimEndNewlines } from '../text/space-runs';
 
 export interface SiSettingsHost {
   /** Change the project's settings and save them (says so when it can't). */
@@ -51,7 +52,7 @@ export function siSettingsWindow(p: SiProject, host: SiSettingsHost, page?: stri
     { id: 'impurities', title: 'NMR Impurities', words: 'nmr impurity impurities solvent residual peaks shifts singlet tolerance fulmer water grease check', open: () => impurities(p, host) },
     { id: 'dictionary', title: 'Dictionary', words: 'dictionary spelling words leave as written formula formatting check dictionary.txt', open: () => dictionary(p, host) },
   ];
-  new SettingsWindow(pages, null, { title: p.readOnly ? 'Project Settings (read-only)' : 'Project Settings', noDefault: true }).open(page);
+  new SettingsWindow(pages, null, { title: p.readOnly ? 'Project Settings (read-only)' : 'Project Settings', noDefault: true, once: true }).open(page);
 }
 
 async function output(p: SiProject, host: SiSettingsHost): Promise<void> {
@@ -395,8 +396,8 @@ async function dictionary(p: SiProject, host: SiSettingsHost): Promise<void> {
     { name: 'words', label: 'Words, one per line', value: text, type: 'textarea', placeholder: 'e.g. CDK2' },
   ], { ok: 'Save', note: `The project's own words (${DICTIONARY_FILE} in the project folder, shared with co-authors). They are never underlined, and are printed as written: “CDK2” is not subscripted. Lines starting with # are comments. Right-click an underlined word ▸ Add to This Project’s Dictionary adds one.` });
   if (!got || p.readOnly) return;
-  const next = got.words.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
-  if (next === text.replace(/\r\n?/g, '\n').replace(/\n+$/, '')) return;
+  const next = trimEndNewlines(got.words.replace(/\r\n?/g, '\n'));
+  if (next === trimEndNewlines(text.replace(/\r\n?/g, '\n'))) return;
   await host.save(async () => { await p.folder.writeText(DICTIONARY_FILE, next ? next + '\n' : ''); });
   host.dictionaryChanged();
 }

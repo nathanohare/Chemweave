@@ -15,6 +15,10 @@ import PICS from './solvent-pics.json';
  * Table 1 as printed: name | bp (°C) | mp (°C) | density (g/mL) | solubility in water
  * (g/100 g; M = miscible) | relative polarity | eluant strength | threshold limit (ppm) | vapor
  * pressure at 20 °C (hPa; * = at 25 °C) | dipole moment (D) | dielectric constant | viscosity (mPa s).
+ * Except the vapor pressures of water and heavy water: Table 1 prints 17.5 and 15, their values in mmHg
+ * under its hPa heading; here 23.4 (2.339 kPa at 20 °C, CRC Handbook of Chemistry and Physics,
+ * "Vapor Pressure of Water from 0 to 370 °C") and 20.0 (0.001999 MPa at 20 °C, Hill, MacMillan and
+ * Lee, J. Phys. Chem. Ref. Data 1982, 11, 1, Table 4).
  */
 const TABLE_1 = `
 acetic acid|118|16.6|1.049|M|0.648|>1|10|15.3|1.68|6.2|1.12
@@ -78,8 +82,8 @@ pentane|36.1|-129.7|0.626|0.004|0.009|0.00|600|573|0|1.84|0.23
 pyridine|115.5|-42|0.982|M|0.302|0.71|5|20|2.2|13|0.88
 tetrahydrofuran(THF)|66|-108.4|0.886|30 or M|0.207|0.57|200|200|1.63|7.5|0.46
 toluene|110.6|-93|0.867|0.05|0.099|0.29|50|29|0.36|2.4|0.55
-water|100.00|0.00|0.998|M|1.000|>>1||17.5|1.85|80.1|0.89
-water, heavy|101.3|4|1.107|M|0.991|||15|1.84|78.3|1.10
+water|100.00|0.00|0.998|M|1.000|>>1||23.4|1.85|80.1|0.89
+water, heavy|101.3|4|1.107|M|0.991|||20.0|1.84|78.3|1.10
 p-xylene|138.3|13.3|0.861|0.02|0.074|0.26|100|15|0|2.27|0.65
 `;
 
@@ -220,7 +224,7 @@ export const SOLVENTS_TABLE: KbTable = {
     { key: 'polarity', label: 'Polarity', numeric: true, info: `Relative polarity: the normalized solvent polarity (ETN), from the shift of a dye's absorption band in the solvent: water 1.000, tetramethylsilane 0. Higher is more polar. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from ${SOLVENT_EFFECTS}.` },
     { key: 'eluant', label: 'Eluant ε°', numeric: true, info: `Eluant strength: ε° on alumina: how strongly the solvent moves compounds down an alumina column. Higher elutes faster; on silica the values are lower but in much the same order. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from ${SOLVENT_EFFECTS}, p 495.` },
     { key: 'tlv', label: 'TLV (ppm)', numeric: true, info: `Threshold limit value (TLV) for exposure: the airborne concentration, in ppm, that workers may breathe day after day without harm (an 8-hour time-weighted average). Lower means more toxic by breathing. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from ${SOLVENT_EFFECTS}, pp 501–502; check your country's current limits.` },
-    { key: 'vp', label: 'VP (hPa)', numeric: true, info: 'Vapor pressure (VP) at 20 °C, in hectopascals (1 hPa = 0.75 mmHg); values marked * are at 25 °C. Higher evaporates faster and fills the air sooner. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from Solvents and Solvent Effects in Organic Chemistry and ChemIDplus.' },
+    { key: 'vp', label: 'VP (hPa)', numeric: true, info: 'Vapor pressure (VP) at 20 °C, in hectopascals (1 hPa = 0.75 mmHg); values marked * are at 25 °C. Higher evaporates faster and fills the air sooner. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from Solvents and Solvent Effects in Organic Chemistry and ChemIDplus, except water and heavy water: Table 1 prints their values in mmHg (17.5 and 15); 23.4 and 20.0 hPa are from the CRC Handbook of Chemistry and Physics (water, 2.339 kPa) and J. Phys. Chem. Ref. Data 1982, 11, 1 (heavy water, 1.999 kPa).' },
     { key: 'dipole', label: 'Dipole (D)', numeric: true, info: 'Dipole moment in debye (D). Zero for symmetric molecules (benzene, CCl₄, hexane) even when their bonds are polar.' },
     { key: 'dielectric', label: 'ε', numeric: true, info: 'Dielectric constant (relative permittivity, ε): how well the solvent separates charges. Above about 15, ions and charged intermediates are well stabilized (polar solvents); below about 5, hardly at all.' },
     { key: 'viscosity', label: 'η (cP)', numeric: true, info: 'Viscosity (η) in centipoise (cP), the same number as millipascal-seconds (mPa·s). Water is 0.89 at 25 °C. Thicker solvents run slower through a column or a filter. Source: Properties of Solvents Used in Organic Chemistry, Table 1, except 1-hexanol: Table 1 prints 0.59 (the solubility figure repeated); 4.6 is the measured value at 25 °C (J. Chem. Eng. Data 2015, 60, 1945, doi:10.1021/je501133u, via NIST TRC ThermoML).' },
@@ -233,6 +237,7 @@ export const SOLVENTS_TABLE: KbTable = {
   sources: [
     TABLE_1_SOURCE,
     { label: 'J. Chem. Eng. Data 2015, 60, 1945 (1-hexanol viscosity, 4.56 mPa·s at 25 °C; Table 1 prints 0.59)', url: 'https://doi.org/10.1021/je501133u' },
+    { label: 'J. Phys. Chem. Ref. Data 1982, 11, 1 (heavy water vapor pressure, 1.999 kPa at 20 °C; Table 1 prints 15, in mmHg)', url: 'https://doi.org/10.1063/1.555661' },
     { label: 'ICH Q3C(R8) Impurities: Guideline for Residual Solvents, 2021 (class)', url: 'https://database.ich.org/sites/default/files/ICH_Q3C-R8_Guideline_Step4_2021_0422_1.pdf' },
   ],
 };

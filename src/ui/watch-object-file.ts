@@ -7,11 +7,16 @@ import { avoidDeviceName, fitName } from '../si/ids';
  * The name an object's file is written under, from its name made safe (`safe`): cut to Windows'
  * 255 characters, keeping its extension, with no dot or space left at the end of a cut. Its
  * extension is the written name's ("notes.txt." made safe is "notes.txt"), "bin" when it has none.
+ * Characters that show nothing or turn the text around are taken out first (control characters,
+ * zero-width characters, line and paragraph separators, the direction marks and overrides), so
+ * "report\u202Egpj.exe" is written, and asked about, as "reportgpj.exe", not shown as "reportexe.jpg".
  */
 export function objectFile(safe: string): { name: string; extension: string } {
   const tidy = (t: string): string => t.replace(/[ .]+$/, '') || 'file';
+  // eslint-disable-next-line no-control-regex
+  const plain = safe.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, '');
   // (a cut can leave a device name, "con      x" as "con": made safe again)
-  const name = tidy(fitName(avoidDeviceName(tidy(fitName(safe)))));
+  const name = tidy(fitName(avoidDeviceName(tidy(fitName(plain)))));
   return { name, extension: /\.([^.\\/]+)$/.exec(name)?.[1] ?? 'bin' };
 }
 

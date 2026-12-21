@@ -455,7 +455,7 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       const p = page(seen[i]);
       const rl = look.ranks[rk[i]];
       const ring = g.ring !== undefined && ringBoth;
-      const el = /^[A-Z][a-z]?/.exec(g.label.replace(/^[⁰¹²³⁴⁵⁶⁷⁸⁹]+/, ''))?.[0] ?? 'C';
+      const el = /^[A-Z][a-z]?/.exec(g.label)?.[0] ?? 'C';
       // a label such as Ac (acetyl), Pr (propyl) or Ar (aryl) is a group on a carbon, not actinium, praseodymium or argon (review F063)
       const group = GROUP_LIKE.has(el) || el === 'Ar';
       const plain = ring || (g.label === el && elementNumber(el) !== undefined && !group);
@@ -463,7 +463,7 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       // drawn in italics; review F437), as a Newman projection writes them
       const bold = rl.bold || tx?.bold, italic = !ring && (rl.italic || tx?.italic);
       // (an element written alone gets its symbol as a label, so its letters can be italic)
-      const labelled = !plain || italic || !!g.group;
+      const labelled = !plain || italic;
       const a = doc.addAtom(p.x, p.y, ring || group ? 6 : elementNumber(el) ?? 6, {
         // (with the SMILES of a charged group its label can't hold, NH2+CH3: chargedGroupSmiles)
         ...(labelled ? { label: g.label, ...(g.group ? { group: g.group } : {}) } : {}), ...(rl.color !== '#000000' && !ring ? { color: rl.color } : {}),
@@ -644,6 +644,14 @@ export function structureKey(doc: Doc, ids: Iterable<number>): string {
     if (b && b.a1 === id && inSet.has(b.a2)) bonds.push(`${b.a1}-${b.a2}:${b.order}:${b.display}`);
   }
   return atoms.join(',') + '|' + bonds.sort().join(',');
+}
+
+/**
+ * The key of the whole structure an atom belongs to as it is now. A key taken over a list of atoms made
+ * earlier does not see an atom bonded to them since; this one does.
+ */
+export function fragmentKey(doc: Doc, atom: number): string {
+  return structureKey(doc, doc.fragmentOf(atom));
 }
 
 /** Draw a projection's viewing mark at the bond as it is now drawn (the old one goes). Returns the mark. Call inside an edit. */

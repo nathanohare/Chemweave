@@ -10,6 +10,7 @@ import { GEAR } from './ribbon-live';
 import { fixedText, minusText } from './minus-text';
 import { dragPress } from './drag-press';
 import { upgradeInfoIcons } from './info-tip';
+import { svgDataUrl } from '../io/xml';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -367,7 +368,7 @@ export async function svgToPng(svg: string, scale = 2): Promise<Uint8Array> {
   const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(solid)!;
   const w = +m[1], h = +m[2];
   const img = new Image();
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(solid);
+  img.src = svgDataUrl(solid);
   await img.decode();
   const c = document.createElement('canvas');
   c.width = Math.round(w * scale); c.height = Math.round(h * scale);
@@ -392,6 +393,8 @@ export interface SpectrumWindowHost {
   checkData?(): void;
   /** The window's quality setting was changed (the panel's list follows the rows that quality gives). */
   qualityChanged?(): void;
+  /** The window's spectrometer frequency was changed (the panel's Peak Report follows it); optional. */
+  mhzChanged?(): void;
   /** Opens Settings ▸ NMR Prediction; optional. */
   openSettings?(): void;
 }
@@ -488,7 +491,7 @@ export class SpectrumWindow {
       hd.addEventListener('pointerup', up);
       hd.addEventListener('pointercancel', up);
     });
-    el.querySelector('.nmr-spec-mhz')!.addEventListener('change', (e) => { this.sf = Number((e.target as HTMLSelectElement).value); this.refresh(); });
+    el.querySelector('.nmr-spec-mhz')!.addEventListener('change', (e) => { this.sf = Number((e.target as HTMLSelectElement).value); this.refresh(); host.mhzChanged?.(); });
     el.querySelector('.nmr-spec-quality')!.addEventListener('change', (e) => { this.quality = (e.target as HTMLSelectElement).value as NmrQuality; this.refresh(); host.qualityChanged?.(); });
     el.querySelector('.nmr-spec-solvent')?.addEventListener('change', (e) => sol?.set((e.target as HTMLSelectElement).value));
     el.querySelector('.nmr-spec-check')?.addEventListener('click', () => host.checkData?.());

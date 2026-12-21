@@ -38,6 +38,14 @@ function safeSegment(s: string): string {
   return isDeviceName(t) ? tidy(fitName('_' + t)) : t;
 }
 
+/** A string's length in UTF-8 bytes. */
+const encoder = new TextEncoder();
+function utf8Length(t: string): number {
+  // (names are almost always plain ASCII, where the length is the length: no copy made)
+  // eslint-disable-next-line no-control-regex
+  return /^[\x00-\x7f]*$/.test(t) ? t.length : encoder.encode(t).length;
+}
+
 /** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
 function rawEntryParts(name: string): string[] | null {
   const n = name.replace(/\\/g, '/');
@@ -113,11 +121,14 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     const parts = rawEntryParts(k);
     if (!parts) continue;
     // (each folder counted once, as planning keeps it, so a big shallow project is never refused)
-    let key = '';
+    // (counted in UTF-8 bytes, as the desktop app and the writer below count it, not in UTF-16 units)
+    let key = '', keyLen = 0;
     for (let d = 0; d < parts.length; d++) {
-      key = d ? `${key}/${parts[d].toLowerCase()}` : parts[d].toLowerCase();
-      if (d + 1 === parts.length) keyChars += key.length;
-      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += key.length; }
+      const part = parts[d].toLowerCase();
+      key = d ? `${key}/${part}` : part;
+      keyLen += (d ? 1 : 0) + utf8Length(part);
+      if (d + 1 === parts.length) keyChars += keyLen;
+      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += keyLen; }
     }
     if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${name} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.`);
     // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
@@ -271,6 +282,8 @@ function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8
     const parts = path.split('/');
     // (a hidden file is kept only when the project file it was opened from held it: one made since, such as the lock, is not the person's)
     if (parts.some((x) => x.startsWith('~$') || isAppFile(x)) || (isHidden(path) && !folder.keptHidden.has(path))) continue;
+    // (build/ by that very name only: memory keeps every name as written, so a Build/ here is the
+    // person's own, folder.ts sharedSpecialFolder)
     if (parts[0] === 'build' || skip.includes(parts[0])) continue;
     out.push([path, folder.files.get(path)!]);
   }
@@ -295,19 +308,34 @@ export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []
  * (the Word snapshot: packed.ts packSkips). Refused only above what the desktop app opens (a file
  * it can open is never refused here); `reopenWarning` says when this web version could not open it.
  */
-export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number } = {}): Uint8Array {
+export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number; planChars?: number } = {}): Uint8Array {
   if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_PACK_BYTES;
   // (no prototype; a file named __proto__ is refused when a project file is opened)
   const z: Zippable = Object.create(null) as Zippable;
-  let count = 0, total = 0;
+  let count = 0, total = 0, keyChars = 0;
+  const planDirs = new Set<string>();
   for (const [path, bytes] of packable(folder, skip)) {
     // (the limits the desktop app opens with: a file saved over them could not be opened again there, and would have replaced one that could)
     count += 1;
     total += bytes.length;
     if (count > maxEntries) throw new SiUnpackError(`${folder.where} holds too many files (more than ${maxEntries}) to be saved as a project file.`);
     if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again.`);
+    // (and the depth and folder paths the reader above refuses: a file saved over them could not be opened again)
+    // (parts as the reader counts them: a backslash is a separator there too, and empty and "." parts are dropped)
+    const parts = path.replace(/\\/g, '/').split('/').filter((p) => p !== '' && p !== '.');
+    if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${folder.where} has a file nested ${MAX_NAME_PARTS} or more folders deep, too deep to be saved as a project file that can be opened again.`);
+    // (the key's length in UTF-8 bytes, as the desktop app counts it against the same limit, not in UTF-16 units)
+    let key = '', keyLen = 0;
+    for (let d = 0; d < parts.length; d++) {
+      const part = parts[d].toLowerCase();
+      key = d ? `${key}/${part}` : part;
+      keyLen += (d ? 1 : 0) + utf8Length(part);
+      if (d + 1 === parts.length) keyChars += keyLen;
+      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += keyLen; }
+    }
+    if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${folder.where} holds too many deeply nested folders to be saved as a project file that can be opened again.`);
     const ext = (/\.([^./]+)$/.exec(path)?.[1] ?? '').toLowerCase();
     z[path] = [bytes, { level: STORED.has(ext) ? 0 : 6 }];
   }

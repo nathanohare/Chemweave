@@ -35,14 +35,26 @@ export function turnMorphFor(m: MorphStep, idOf: (id: number) => number | undefi
   return out.pairs || out.shifts || out.slides ? out : undefined;
 }
 
+/** The atoms a turn step's pairing names. */
+function namedBy(m: MorphStep): number[] {
+  return [...(m.pairs ?? []).flat(), ...(m.shifts ?? []).flat(), ...(m.slides ?? []).flat(2)];
+}
+
 /**
  * Keep a turn step's pairing on its second structure (`atoms`), in place of one kept there before;
  * one left on the step's other structures (`others`: the first structure, once the two swapped
- * sides) is taken off. Call inside an edit.
+ * sides) for this same step is taken off. A pairing there that names none of `atoms` is the step
+ * before's (that structure is the second of an earlier turn step), and stays, whichever steps
+ * the animation shows now. Call inside an edit.
  */
 export function setTurnMorph(doc: Doc, atoms: number[], m: MorphStep | undefined, others: number[] = []): void {
   const holder = m ? turnHolder(doc, atoms) : undefined;
-  for (const id of [...atoms, ...others]) if (id !== holder && doc.atoms.get(id)?.turnMorph) doc.updateAtom(id, { turnMorph: undefined });
+  const mine = new Set(atoms);
+  for (const id of atoms) if (id !== holder && doc.atoms.get(id)?.turnMorph) doc.updateAtom(id, { turnMorph: undefined });
+  for (const id of others) {
+    const t = doc.atoms.get(id)?.turnMorph;
+    if (t && namedBy(t).some((x) => mine.has(x))) doc.updateAtom(id, { turnMorph: undefined });
+  }
   if (holder !== undefined) doc.updateAtom(holder, { turnMorph: m });
 }
 
@@ -74,16 +86,24 @@ export function tidyTurnMorph(doc: Doc, before: ReadonlyMap<string, unknown>): n
     jobs.push({ m, near });
   }
   let moved = 0;
+  const size = (m: MorphStep | undefined) => (m?.pairs?.length ?? 0) + (m?.shifts?.length ?? 0) + (m?.slides?.length ?? 0);
   for (const j of jobs) {
+    // (the pairs, shifts and slides naming an atom that is gone go: they could not be resolved, and an animation would only say so)
+    const live = turnMorphFor(j.m, (id) => (doc.atoms.has(id) ? id : undefined));
+    const pruned = size(live) !== size(j.m);
+    const tidy = () => { if (pruned && j.from !== undefined) doc.updateAtom(j.from, { turnMorph: live }); };
     const lands = (j.m.pairs ?? []).map((p) => p[1]).filter((id) => doc.atoms.has(id));
     const start = lands[0] ?? j.near.find((id) => doc.atoms.has(id));
-    if (start === undefined) continue;
+    if (start === undefined) { tidy(); continue; }
     const frag = doc.fragmentOf(start);
-    if (j.from !== undefined && frag.has(j.from)) continue;
+    if (j.from !== undefined && frag.has(j.from)) { tidy(); continue; }
     const holder = turnHolder(doc, frag);
-    if (holder === undefined || holder === j.from) continue;
+    if (holder === undefined || holder === j.from) { tidy(); continue; }
     if (j.from !== undefined) doc.updateAtom(j.from, { turnMorph: undefined });
-    doc.updateAtom(holder, { turnMorph: j.m });
+    // (nothing left to keep: the holder, which may have a pairing of its own, is not written to)
+    const keep = pruned ? live : j.m;
+    if (!keep) continue;
+    doc.updateAtom(holder, { turnMorph: keep });
     moved++;
   }
   return moved;

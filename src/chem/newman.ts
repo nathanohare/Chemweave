@@ -6,7 +6,6 @@
 // No OpenChemLib here, so the drawing code and the window can use it cheaply.
 
 import { elementNumber, SYMBOLS } from './elements';
-import { graphSmiles } from './group-smiles';
 
 export type V3 = [number, number, number];
 
@@ -142,8 +141,9 @@ export function newmanView(mol: NewmanMol, xyz: number[], front: number, back: n
   const k = norm3(sub3(pb, pf));
   const ring = ringThrough(mol, front, back, nb);
   const labelled = (drawn: string | null, a: number, centre: number): { label: string; group?: string } => {
+    if (drawn !== null) return { label: drawn };
     const group = chargedGroupSmiles(mol, a, centre, nb);
-    return { label: drawn ?? groupLabel(mol, a, centre, nb), ...(group ? { group } : {}) };
+    return { label: groupLabel(mol, a, centre, nb), ...(group ? { group } : {}) };
   };
   const groups = (centre: number, other: number): NewmanGroup[] => nb[centre].filter((n) => n.atom !== other).map((n) => ({
     atom: n.atom, angle: 0, ...labelled(opts.drawn?.(n.atom) ?? null, n.atom, centre),
@@ -266,19 +266,6 @@ function groupAtoms(mol: NewmanMol, start: number, from: number, nb: { atom: num
 const hCount = (mol: NewmanMol, a: number, nb: { atom: number; order: number }[][]) => nb[a].filter((n) => mol.atoms[n.atom].z === 1).length;
 const heavy = (mol: NewmanMol, a: number, nb: { atom: number; order: number }[][], not: number) => nb[a].filter((n) => n.atom !== not && mol.atoms[n.atom].z !== 1);
 
-function isotope(mol: NewmanMol, i: number): number {
-  const mass = mol.atoms[i].mass;
-  return mass !== undefined && Number.isSafeInteger(mass) && mass > 0 ? mass : 0;
-}
-
-function isotopeSymbol(mol: NewmanMol, i: number): string {
-  const mass = isotope(mol, i);
-  const z = mol.atoms[i].z;
-  if (z === 1 && (mass === 2 || mass === 3)) return mass === 2 ? 'D' : 'T';
-  const prefix = mass ? String(mass).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)]) : '';
-  return prefix + elementSymbol(z);
-}
-
 /** A key for a small group: each heavy atom with its hydrogens and the bond to it, depth first. */
 function shapeKey(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][], depth = 0): string {
   const el = elementSymbol(mol.atoms[a].z);
@@ -312,27 +299,18 @@ function isPhenyl(mol: NewmanMol, a: number, from: number, nb: { atom: number; o
 
 /** How a group is written on the projection: CH3, OH, Ph, CO2Me; a larger one by a condensed formula, R when even that is long. */
 export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string {
-  if (mol.atoms[a].z === 1) return isotopeSymbol(mol, a);
+  if (mol.atoms[a].z === 1) return 'H';
+  if (isPhenyl(mol, a, from, nb)) return 'Ph';
   const atoms = groupAtoms(mol, a, from, nb);
-  const labelled = atoms?.some((x) => isotope(mol, x));
-  if (!labelled && isPhenyl(mol, a, from, nb)) return 'Ph';
   const key = shapeKey(mol, a, from, nb);
   const known = KNOWN[key] ?? (atoms ? KNOWN[benzylKey(mol, a, from, nb)] : undefined);
-  if (known && atoms && !labelled) return known[0];
+  if (known && atoms) return known[0];
   // in a ring through the bond, or anything else: the atom and its hydrogens (CH2), then the rest if it is a short unbranched chain
   // (with each atom's charge, as the known groups write theirs, CO2−: NH3+, O−; an atom's charge is never dropped)
   // (a charge of two or more written with raised digits, NH3²⁺ not NH32+, so the number isn't read as the H count)
   const q = (x: number) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? String(Math.abs(c)).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]) : '') + (c > 0 ? '+' : '−') : ''; };
-  const one = (x: number) => {
-    const hydrogens = new Map<string, number>();
-    for (const { atom } of nb[x]) if (mol.atoms[atom].z === 1) {
-      const symbol = isotopeSymbol(mol, atom);
-      hydrogens.set(symbol, (hydrogens.get(symbol) ?? 0) + 1);
-    }
-    const hs = [...hydrogens].map(([s, n]) => s + (n > 1 ? String(n) : '')).join('');
-    return isotopeSymbol(mol, x) + hs + q(x);
-  };
-  const head = one(a);
+  const el = elementSymbol(mol.atoms[a].z), h = hCount(mol, a, nb);
+  const head = el + (h ? 'H' + (h > 1 ? h : '') : '') + q(a);
   if (!atoms) return head;
   let text = head, prev = from, cur = a;
   for (let i = 0; i < 3; i++) {
@@ -340,7 +318,8 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
     if (!next.length) return text;
     if (next.length > 1 || next[0].order !== 1) break;
     prev = cur; cur = next[0].atom;
-    text += one(cur);
+    const hh = hCount(mol, cur, nb);
+    text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '') + q(cur);
   }
   return heavy(mol, cur, nb, prev).length ? text + 'R' : text;
 }
@@ -353,26 +332,9 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
  * written by its known name, or one with a ring in it, which stays the generic group it was.
  */
 export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string | undefined {
-  const atoms = groupAtoms(mol, a, from, nb);
-  if (!atoms) return undefined;
-  if (atoms.some((x) => isotope(mol, x))) {
-    // An isotope on hydrogen belongs to an explicit atom, outside the ordinary H count.
-    const keep = atoms.filter((x) => mol.atoms[x].z !== 1 || isotope(mol, x));
-    if (keep.length > 160 || keep[0] !== a) return undefined;
-    const index = new Map(keep.map((x, i) => [x, i]));
-    const labelled = keep.map((x) => {
-      const { z, charge } = mol.atoms[x];
-      const hCount = nb[x].filter((n) => mol.atoms[n.atom].z === 1 && !isotope(mol, n.atom)).length;
-      return { z, charge, hCount, iso: isotope(mol, x) || undefined, dummy: false, aromatic: false };
-    });
-    const bonds = mol.bonds.flatMap((b) => {
-      const u = index.get(b.a), v = index.get(b.b);
-      return u === undefined || v === undefined ? [] : [{ a: u, b: v, order: b.order }];
-    });
-    return graphSmiles({ atoms: labelled, bonds }, 1);
-  }
   if (mol.atoms[a].z === 1 || isPhenyl(mol, a, from, nb)) return undefined;
-  if (KNOWN[shapeKey(mol, a, from, nb)] || KNOWN[benzylKey(mol, a, from, nb)]) return undefined;
+  const atoms = groupAtoms(mol, a, from, nb);
+  if (!atoms || KNOWN[shapeKey(mol, a, from, nb)] || KNOWN[benzylKey(mol, a, from, nb)]) return undefined;
   const hv = atoms.filter((x) => mol.atoms[x].z !== 1);
   if (!hv.some((x) => mol.atoms[x].charge) || hv.length > 40) return undefined;
   // (a branched group too, NMe3+ as [N+]([CH3])([CH3])[CH3], with its double and triple bonds, CH=NH2+; one

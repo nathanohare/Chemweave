@@ -8,18 +8,6 @@ import { isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment } from '../geom';
 import { ringsThroughBond } from './aromatic';
 
-/** Three carbons joined by two consecutive double bonds, coordinated through their middle. */
-export function hapticAllene(doc: Doc, ids: readonly number[]): boolean {
-  if (ids.length !== 3 || ids.some((id) => doc.atoms.get(id)?.z !== 6)) return false;
-  const edges = [doc.bondBetween(ids[0], ids[1]), doc.bondBetween(ids[1], ids[2]), doc.bondBetween(ids[2], ids[0])];
-  let doubles = 0;
-  for (const b of edges) if (b && !outsideValence(b)) {
-    if (b.order !== 2) return false;
-    doubles++;
-  }
-  return doubles === 2;
-}
-
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 
 /** ηⁿ, as written before a ligand's name or formula. */
@@ -59,8 +47,9 @@ export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): 
     for (const bid of doc.adj.get(a.id) ?? []) {
       if (seen.has(bid)) continue;
       seen.add(bid);
-      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond)
-      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
+      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond, nor through an atom that can't be picked: a hidden
+      // shortcut atom inside a ring would otherwise make every shortest ring pass through it)
+      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
         if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
         // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
         if (ok && !ring.every(ok)) continue;

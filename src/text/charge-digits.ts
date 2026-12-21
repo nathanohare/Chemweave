@@ -10,7 +10,9 @@
 //   ([Fe(CN)6]4- → [Fe(CN)₆]⁴⁻, [Co(NH3)6]3+, [M+10H]10+);
 // - two or more digits after an element or a ")": the last one is the charge and the rest the
 //   count before it (SO42- → SO₄²⁻, PO43-, Cr2O72-, S2O82-, Hg22+, B12H122-, Fe(CN)63-);
-//   if that last digit is 0 it is all count and nothing is raised (C60-); carbon alone with two
+//   if that last digit is 0 it is all count and nothing is raised (C60-); if it is 1 it is left
+//   and said why, a charge of 1 having no digit (C12H22O11+ is a count of 11) though NO31- may be
+//   typed for nitrate, NO₃⁻, with a charge digit of 1; carbon alone with two
 //   digits can't be told either (C78+ is the fullerene cation C₇₈⁺; C22- is acetylide C₂²⁻, which
 //   is raised), so all but C22- are left and said why;
 // - one digit after a formula of two or more elements, or after a ")": it is the count of what
@@ -27,8 +29,6 @@
 
 import type { FixEdit } from './chemtext';
 import { elementNumber } from '../chem/elements';
-import { FORMULA_GROUP_NAMES, formulaSymbols } from '../chem/r-numbers';
-const GROUPS = new Set([...FORMULA_GROUP_NAMES, 'Py']);
 
 /** The non-metals (and metalloids that form anions), whose lone-digit ions are ambiguous. */
 const NON_METALS = new Set(['H', 'D', 'T', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn']);
@@ -59,8 +59,9 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       let s = at;
       while (s > 0 && /[A-Za-z0-9()[\]]/.test(text[s - 1])) s--;
       const formula = text.slice(s, at);
-      const symbols = formulaSymbols(formula);
-      if (!symbols?.length || symbols.some((x) => elementNumber(x) === undefined && !GROUPS.has(x))) continue;
+      if (!/^(?:[A-Z][a-z]?|\d|[()[\]])+$/.test(formula)) continue;
+      const symbols = formula.match(/[A-Z][a-z]?/g) ?? [];
+      if (!symbols.length || symbols.some((x) => elementNumber(x) === undefined && !/^(Me|Et|Pr|Bu|Ph|Ac|Bn|Bz|Ts|Ms|Tf|Cp|Py)$/.test(x))) continue;
       if (digits.length >= 2) {
         // carbon clusters/fullerenes (C78+, C84+) and C/H/D/T organic ions (C12H25+, C6H13+)
         // commonly have multi-digit counts; only acetylide C22- is raised automatically
@@ -68,6 +69,10 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
           unsure.push(formula + digits + m[2]);
           continue;
         }
+        // (a last digit of 1: by the Red Book part of the count, a charge of 1 not being written, so
+        // C12H22O11+ is a count of 11 and a charge of 1; but NO31- may be typed meaning a charge of
+        // 1-, so it is left as typed and said, not raised)
+        if (digits.endsWith('1')) { unsure.push(formula + digits + m[2]); continue; }
         n = 1;
       }
       // (a metal and one O with a lone digit and a + sign: an oxo cation, VO²⁺ or VO₂⁺, TiO²⁺ or TiO₂⁺)

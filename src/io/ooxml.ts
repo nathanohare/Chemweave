@@ -2,8 +2,9 @@
 // of XML parts, described in the published Office Open XML standard (ECMA-376).
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
-import { cfbStreams, isCfb } from './cfb';
-import { withoutDoctype } from './xml';
+import { cfbPeek, isCfb } from './cfb';
+import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
+import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
 export const EMU = 12700;
@@ -74,6 +75,33 @@ export function xml(s: string): string {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/**
+ * A DrawingML run's text (its a:t) as PowerPoint shows it: a line break written as _x000B_ (a vertical tab, which
+ * XML can't hold, in the _xHHHH_ escape Office uses for such characters, ECMA-376 Part 1, 22.9.2.19 ST_Xstring) is
+ * a line break, and _x005F_ before an escape is a typed underscore ("_x005F_x000B_" is the text "_x000B_"). Only
+ * these two are decoded: what else PowerPoint decodes in a:t isn't known here.
+ */
+export function runTextOf(t: string): string {
+  return t.includes('_x') ? t.replace(/_x005[Ff]_(?=x[0-9A-Fa-f]{4}_)|_x000[Bb]_/g, (m) => (m.toLowerCase() === '_x005f_' ? '_' : '\n')) : t;
+}
+
+/** A run's text for its a:t: as xml(), with an underscore before x and four hex digits and an underscore written _x005F_, so runTextOf gives the text back. */
+export function runTextXml(s: string): string {
+  return xml(s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_'));
+}
+
+/**
+ * An on/off setting as Office writes it: ST_OnOff (ECMA-376 Part 1, 22.9.2.7: "1", "true", "on", and
+ * "0", "false", "off") or xsd:boolean ("1", "true", "0", "false"). A missing or unreadable value
+ * gives `dflt`. Readers each compared with "1" and "true" their own way, and several missed "on"
+ * (tests/single-entry-point.test.ts counts the raw comparisons, which may only go down).
+ */
+export function onOff(v: string | null | undefined, dflt = false): boolean {
+  if (v === '1' || v === 'true' || v === 'on') return true;
+  if (v === '0' || v === 'false' || v === 'off') return false;
+  return dflt;
+}
+
 /** Escape text for an XML attribute: as xml(), with tabs and line breaks kept (a parser turns bare ones into spaces). */
 export function xmlAttr(s: string): string {
   return xml(s).replace(/\t/g, '&#9;').replace(/\n/g, '&#10;').replace(/\r/g, '&#13;');
@@ -88,9 +116,11 @@ export function hex6(color: string | undefined): string {
   m = /^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c);
   if (m) return (m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toUpperCase();
   const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(c);
-  if (rgb) return [rgb[1], rgb[2], rgb[3]].map((v) => Number(v).toString(16).padStart(2, '0')).join('').toUpperCase();
+  // (each part 0 to 255, as CSS clamps one: rgb(999, 0, 0) is red, not seven digits)
+  if (rgb) return [rgb[1], rgb[2], rgb[3]].map((v) => Math.min(255, Number(v)).toString(16).padStart(2, '0')).join('').toUpperCase();
   const named: Record<string, string> = { black: '000000', white: 'FFFFFF', red: 'FF0000', blue: '0000FF', green: '008000' };
-  return named[c.toLowerCase()] ?? '000000';
+  // (only its own names: not "constructor" or another name every object has)
+  return Object.hasOwn(named, c.toLowerCase()) ? named[c.toLowerCase()] : '000000';
 }
 
 /**
@@ -153,6 +183,12 @@ export class Package {
     for (let n = list.length + 2; list.some((r) => r.id === id); n++) id = `rId${n}`;
     list.push({ id, type, target, external });
     return id;
+  }
+
+  /** Where relationship `id` of part `from` goes (as it was related), or undefined. */
+  targetOf(from: string, id: string): string | undefined {
+    from = this.byKey.get(partKey(from)) ?? this.relFrom.get(partKey(from)) ?? from;
+    return this.rels.get(from)?.find((r) => r.id === id)?.target;
   }
 
   has(path: string): boolean {
@@ -247,9 +283,12 @@ export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 export function resolvePath(from: string, target: string): string {
   // some writers give a target with Windows backslashes (media\image1.png)
   target = target.replace(/\\/g, '/');
-  if (target.startsWith('/')) return target.slice(1);
-  const parts = from.split('/');
-  parts.pop();
+  // (a target from the package root, "/xl/../media/a.png", has its . and .. taken out too: ECMA-376
+  // Part 2 §9.3.4 resolves a relative reference against the source part, and an absolute one
+  // is a part name with no dot segments, so one is settled here)
+  const root = target.startsWith('/');
+  const parts = root ? [] : from.split('/');
+  if (!root) parts.pop();
   for (const seg of target.split('/')) {
     if (seg === '..') parts.pop();
     else if (seg && seg !== '.') parts.push(seg);
@@ -279,10 +318,54 @@ export function zipEntryBytes(f: { size: number; originalSize: number }): number
 
 export const PASSWORD_NOTE = 'This file is protected with a password. Open it in Word, Excel or PowerPoint, take the password off, and save it again.';
 
-/** Is this an Office file saved with a password to open (whatever its name says)? */
-export function passwordProtected(bytes: Uint8Array): boolean {
-  if (!isCfb(bytes)) return false;
-  try { return cfbStreams(bytes).has('EncryptedPackage'); } catch { return false; /* a damaged compound file */ }
+/** How much of an Excel file's stream is looked at for its FILEPASS record. */
+const BIFF_LOOK = 64 * 1024;
+
+/**
+ * Is this an OpenDocument file of any kind saved with a password, whatever its name says? Its first file, `mimetype`, names
+ * OpenDocument, and its manifest gives encryption data (ODF 1.3 Part 2, 4.8 encryption-data); only the manifest is unpacked.
+ */
+export function odfWithPassword(bytes: Uint8Array): boolean {
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
+  const head = new TextDecoder('latin1').decode(bytes.subarray(30, 120));
+  if (!head.startsWith('mimetypeapplication/vnd.oasis.opendocument.')) return false;
+  try {
+    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked; and only the first one listed,
+    // as a damaged zip can list the same name many times)
+    let seen = false;
+    const files = unzipSync(bytes, { filter: (f) => {
+      if (seen || f.name !== 'META-INF/manifest.xml') return false;
+      seen = true;
+      return zipEntryBytes(f) < 4 * 1024 * 1024;
+    } });
+    const m = files['META-INF/manifest.xml'];
+    return !!m && strFromU8(m).includes('encryption-data');
+  } catch { return false; /* a damaged zip: its own reader says so */ }
+}
+
+/** What a file saved with a password to open is, by its markers: a new Office file ('ooxml'), a legacy Word file ('doc') or a legacy Excel file ('xls'); null when it is none. Only the start of the streams that hold the markers is read. */
+export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null {
+  if (!isCfb(bytes)) return null;
+  try {
+    const s = cfbPeek(bytes, { WordDocument: 512, Workbook: BIFF_LOOK, Book: BIFF_LOOK });
+    if (s.has('EncryptedPackage')) return 'ooxml';
+    // (a Word file's FIB: its magic number, and fEncrypted among the flags at 0x0A; [MS-DOC] 2.5.1)
+    // (Word 6 and Word 95 write the FIB with the magic number 0xA5DC, Word 97 and later 0xA5EC, the flags in the same place)
+    const wd = s.get('WordDocument');
+    if (wd && wd.length >= 12 && (wd[0] === 0xec || wd[0] === 0xdc) && wd[1] === 0xa5 && (wd[0x0b] & 0x01)) return 'doc';
+    // (an Excel file's globals begin with a BOF and have a FILEPASS record when encrypted; [MS-XLS] 2.4.117)
+    const wb = s.get('Workbook') ?? s.get('Book');
+    if (wb && wb.length >= 4 && wb[0] === 0x09 && wb[1] === 0x08) {
+      // (the records are walked as far as the part of the stream read: a FILEPASS follows the globals' first records, but a file can have many before it)
+      for (let at = 0; at + 4 <= wb.length; ) {
+        const id = wb[at] | (wb[at + 1] << 8);
+        if (id === 0x002f) return 'xls';
+        if (id === 0x000a) break;
+        at += 4 + (wb[at + 2] | (wb[at + 3] << 8));
+      }
+    }
+    return null;
+  } catch { return null; /* a damaged compound file */ }
 }
 
 /**
@@ -293,7 +376,8 @@ export function passwordProtected(bytes: Uint8Array): boolean {
 export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
   // Office saves a file with a password to open as a compound file holding the encrypted zip
   // ([MS-OFFCRYPTO]: streams EncryptionInfo and EncryptedPackage)
-  if (passwordProtected(bytes)) throw new PackageError(PASSWORD_NOTE);
+  // (a legacy Word or Excel file with a password, whatever its name says, is a compound file too: no zip inside)
+  if (passwordKind(bytes) !== null) throw new PackageError(PASSWORD_NOTE);
   let total = 0, largest = 0;
   try {
     unzipSync(bytes, { filter: (f) => { const n = zipEntryBytes(f); total += n; largest = Math.max(largest, n); return false; } });
@@ -335,6 +419,9 @@ export function partText(b: Uint8Array): string {
   return strFromU8(b);
 }
 
+/** Where Strict Open XML's names live (after http://). */
+const STRICT_HOST = 'purl.oclc.org/ooxml/';
+
 /**
  * A Strict Office Open XML part's text with its namespaces and relationship types made the usual
  * (Transitional) ones, so the readers find their elements. Office saves Strict files (Excel's "Strict
@@ -343,6 +430,67 @@ export function partText(b: Uint8Array): string {
  * such as percentages ("50%" for 50000) in DrawingML, are not changed here.
  */
 export function fromStrict(text: string): string {
+  if (!text.includes(STRICT_HOST)) return text;
+  const out: string[] = [];
+  // only the markup is changed, never text between tags, a comment or CDATA: a cell or a hyperlink
+  // that holds one of these addresses as its own words keeps them (and so does a relationship's
+  // Target, where the address is a real link); namespace declarations, relationship types and
+  // attributes that are wholly a Strict address (graphicData's uri) are where Strict writes its own
+  // (a string scan with indexOf, not a pattern built from the text: the maintainer; only a tag that holds
+  // an address is cut out and rewritten, so a part of millions of tags is scanned in one pass)
+  let copied = 0, at = 0;
+  // (where the next quote of each kind and the next address are, found again only once passed: no search repeats)
+  let dq = -2, sq = -2, url = -2;
+  for (let guard = 0; at < text.length && guard <= text.length; guard++) {
+    const lt = text.indexOf('<', at);
+    if (lt < 0) break;
+    let end: number;
+    let markup = false;
+    if (text.startsWith('<!--', lt)) { end = text.indexOf('-->', lt + 4); end = end < 0 ? text.length : end + 3; }
+    else if (text.startsWith('<![CDATA[', lt)) { end = text.indexOf(']]>', lt + 9); end = end < 0 ? text.length : end + 3; }
+    else if (text.startsWith('<?', lt) || text.startsWith('<!', lt)) { end = text.indexOf('>', lt + 2); end = end < 0 ? text.length : end + 1; }
+    else {
+      markup = true;
+      // the end of the tag, past quoted values
+      let i = lt + 1;
+      end = text.length;
+      for (let hop = 0; hop <= text.length; hop++) {
+        const gt = text.indexOf('>', i);
+        if (gt < 0) break;
+        if (dq !== -1 && dq < i) dq = text.indexOf('"', i);
+        if (sq !== -1 && sq < i) sq = text.indexOf("'", i);
+        const q = dq < 0 ? sq : sq < 0 ? dq : dq < sq ? dq : sq;
+        if (q < 0 || q > gt) { end = gt + 1; break; }
+        const close = text.indexOf(text[q], q + 1);
+        if (close < 0) break;
+        i = close + 1;
+      }
+    }
+    if (markup) {
+      if (url !== -1 && url < lt) url = text.indexOf(STRICT_HOST, lt);
+      if (url >= 0 && url < end) {
+        const was = text.slice(lt, end), now = strictTag(was);
+        if (now !== was) { out.push(text.slice(copied, lt), now); copied = end; }
+      }
+    }
+    at = end;
+  }
+  out.push(text.slice(copied));
+  return out.join('');
+}
+
+/** The Strict names in one tag's xmlns declarations, relationship Type and attributes that are wholly a Strict address, made Transitional. */
+function strictTag(tag: string): string {
+  return tag.replace(/(\s)([\w.:-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (all, sp: string, name: string, eq: string, value: string) => {
+    if (name === 'xmlns' || name.startsWith('xmlns:') || name === 'Type') return sp + name + eq + strictNames(value);
+    // (an address as the whole value, such as graphicData's uri; a link's Target stays as it is)
+    const inner = value.slice(1, -1);
+    if (name !== 'Target' && inner.startsWith(`http://${STRICT_HOST}`) && !inner.includes(' ')) return sp + name + eq + strictNames(value);
+    return all;
+  });
+}
+
+function strictNames(text: string): string {
   return text.replace(/http:\/\/purl\.oclc\.org\/ooxml\/(?:officeDocument\/(\w+)(\/\w+)?|(drawingml|wordprocessingml|presentationml|spreadsheetml|schemaLibrary)\/(\w+))/g,
     (_all, doc?: string, rel?: string, family?: string, name?: string) => {
       const rename = (n: string) => (n === 'extendedProperties' ? 'extended-properties' : n === 'customProperties' ? 'custom-properties' : n);
@@ -375,6 +523,14 @@ export class PackageReader {
     return this.entry(path) !== undefined;
   }
 
+  /** Leave a part out of the package (a damaged optional one), so it reads as not there. */
+  drop(path: string): void {
+    const name = this.entry(path);
+    if (name === undefined) return;
+    delete this.files[name];
+    this.byKey = null;
+  }
+
   /** Every part's path. */
   names(): string[] {
     return Object.keys(this.files);
@@ -395,8 +551,11 @@ export class PackageReader {
     if (t === null) return null;
     // (its DOCTYPE cut out, as for OpenDocument parts: entities it declares are never expanded;
     // coordinators #805)
-    const doc = new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
-    if (doc.getElementsByTagName('parsererror').length) throw new Error(`${path} is not readable XML`);
+    const text = withoutDoctype(t);
+    // (a part nested very deep is refused before it is parsed: partNestingLimit(), MAX_PART_NESTING in the app)
+    if (nestedDeeperThan(text, partNestingLimit())) throw partTooDeep(path);
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new PartRefused(`${path} is not readable XML`);
     return doc;
   }
 
@@ -500,8 +659,22 @@ export function zipHas(bytes: Uint8Array, entry: string): boolean {
 
 /**
  * Alt text for a picture of structures: their SMILES, so screen readers, search and other
- * programs can get the chemistry back.
+ * programs can get the chemistry back. A CXSMILES's and/or stereo groups (|&1:1|, a racemate) are
+ * said in words after the plain SMILES, so a screen reader doesn't read out bars and colons:
+ * "racemic" or "relative configuration" when one group holds every stereocenter, otherwise
+ * "with some stereocenters racemic or relative".
  */
 export function structureAltText(smiles: string | null): string {
-  return smiles ? `Chemical structure (SMILES): ${smiles}` : 'Chemical structure or scheme';
+  if (!smiles) return 'Chemical structure or scheme';
+  const bar = smiles.indexOf(' |');
+  if (bar < 0) return `Chemical structure (SMILES): ${smiles}`;
+  const groups = cxStereoGroups(smiles);
+  const kinds = new Set(groups.map((g) => g.kind));
+  // ("racemic" or "relative configuration" only when one group holds every centre: two groups, or a
+  // centre left out, is not one racemate)
+  const whole = groups.length === 1 && stereoAtoms(smiles).every((i) => groups[0].atoms.includes(i));
+  const words = !kinds.has('o') && !kinds.has('&') ? ''
+    : !whole ? 'with some stereocenters racemic or relative'
+    : kinds.has('&') ? 'racemic' : 'relative configuration';
+  return `Chemical structure (SMILES): ${smiles.slice(0, bar)}${words ? `, ${words}` : ''}`;
 }

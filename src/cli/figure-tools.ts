@@ -293,7 +293,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
       properties: {
         input: { type: 'string', description: 'The drawing to change.' },
         index: INPUT_PROPS.index,
-        structure: { type: ['integer', 'string'], minimum: 1, description: 'Which structure of the drawing, counting from 1 (default 1).' },
+        structure: { type: ['integer', 'string'], minimum: 1, description: 'Which structure of the drawing, counting from 1 (default 1): the "structure" number read_drawing gives each one.' },
         flag: { type: 'string', enum: ['abs', 'rel', 'rac', 'none'] },
         groups: { type: ['array', 'string'], description: 'The groups, or their JSON text.', items: { type: 'object', properties: { type: { type: 'string', enum: ['abs', 'and', 'or', 'none'] }, group: { type: 'integer', minimum: 1 }, atoms: { type: ['array', 'string'], items: { type: 'integer', minimum: 1 } } }, required: ['type'] } },
         ...OUTPUT_PROPS,

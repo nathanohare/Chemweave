@@ -732,7 +732,7 @@ describe('SI Project', () => {
       { nucleus: '1H', text: '' },
       { nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H)' },
     ]);
-    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'CDCl3']);
+    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'CDCl₃']);
     expect(nmrConditions(compound([{ nucleus: '1H', text: '' }]), '1H')).toEqual(['', '']);
   });
 });

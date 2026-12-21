@@ -268,14 +268,15 @@ describe('compressed pictures in CDXML', () => {
     expect(shown(padded)).toBe(false);
   }, 30000);
   it('unpacks files only through a capped inflater', () => {
-    // fflate's unzlibSync/inflateSync/gunzipSync/unzipSync/decompressSync with no output buffer
-    // unpack whatever a file holds, on the UI thread. Code that reads files from anywhere uses
-    // inflateCapped or its own size limits; these uses read only what the app itself ships:
-    const OWN: Record<string, string> = {
-      'src/io/font-embed.ts': 'the fonts the app bundles',
-      'src/io/png-hash.ts': 'unpacks into a buffer sized from the PNG header, at most 64 MB',
-      'src/worker/opsin-worker.ts': 'the OPSIN data the app ships',
-      'src/cli/engine.ts': 'the OPSIN data the command line ships',
+    // fflate's unzlibSync/inflateSync/gunzipSync/unzipSync/decompressSync with no output buffer, and
+    // its unzlib/inflate/gunzip/unzip/decompress (which unpack off the UI thread but have no output
+    // buffer at all), unpack whatever a file holds. Code that reads files from anywhere uses
+    // inflateCapped or its own size limits; these calls read only what the app itself ships (how
+    // many calls with no output buffer each file may have, not the whole file):
+    const OWN: Record<string, { why: string; plain: number }> = {
+      'src/io/font-embed.ts': { why: 'the fonts the app bundles', plain: 1 },
+      'src/worker/opsin-worker.ts': { why: 'the OPSIN data the app ships', plain: 1 },
+      'src/cli/engine.ts': { why: 'the OPSIN data the command line ships', plain: 1 },
     };
     // zip files whose entries' stated sizes are added up and checked against a limit first (a
     // filter pass that unpacks nothing; fflate unpacks an entry into a buffer of its stated size)
@@ -289,22 +290,37 @@ describe('compressed pictures in CDXML', () => {
       'src/si/unpack-memory.ts': { why: 'SI project zips: the entries and stated sizes are counted and refused over the limit before unpacking', plain: 0 },
     };
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith('.ts') ? [join(dir, d.name)] : []));
-    for (const path of files('src')) {
-      // (the lists are written with /, as on every system but Windows)
-      const f = path.split(sep).join('/');
-      if (f in OWN) continue;
-      const src = readFileSync(path, 'utf8');
-      let plain = 0;
-      for (const m of src.matchAll(/\b(unzlibSync|inflateSync|gunzipSync|decompressSync|unzipSync)\(([^)]*)\)/g)) {
-        // (with an output buffer, or in a zip reader listed above that checks its sizes first: a
-        // filter elsewhere may only pick entries by name and unpack them uncapped)
-        if (/\bout\s*:/.test(m[2])) continue;
-        const sized = SIZED_FIRST[f];
-        if (sized && /\bfilter\s*:/.test(m[2])) continue;
-        if (sized && ++plain <= sized.plain) continue;
-        expect.soft(`${f}: ${m[0]}`).toBe('a capped unpack');
-      }
-    }
+    const results = auditUnpacks(files('src').map((path) => ({ file: path.split(sep).join('/'), src: readFileSync(path, 'utf8') })), OWN, SIZED_FIRST);
+    expect.soft(results).toEqual([]);
+  });
+
+  it('the unpack audit sees async calls, renamed and whole-module imports and an option after a nested bracket', () => {
+    const one = (src: string, own: Record<string, { why: string; plain: number }> = {}) => auditUnpacks([{ file: 'src/x.ts', src }], own, {});
+    // (a whole file listed as the app's own no longer passes a second call of a file's data)
+    expect(one(`import { gunzipSync } from 'fflate';\nconst a = gunzipSync(shipped);\nconst b = gunzipSync(fromFile);`, { 'src/x.ts': { why: 'shipped', plain: 1 } })).toHaveLength(1);
+    expect(one(`import { unzip } from 'fflate';\nunzip(bytes, (err, files) => use(files));`)).toHaveLength(1);
+    expect(one(`import { unzlibSync as unpack } from 'fflate';\nconst t = unpack(bytes);`)).toHaveLength(1);
+    // (the output buffer after a nested bracket is still seen, and one inside a nested call is not the call's own)
+    expect(one(`import { unzlibSync } from 'fflate';\nconst t = unzlibSync(bytes.slice(4), { out: new Uint8Array(n) });`)).toEqual([]);
+    expect(one(`import { unzlibSync } from 'fflate';\nconst t = unzlibSync(pick({ out: 1 }));`)).toHaveLength(1);
+    // (a function of the file's own with one of those names is not fflate's)
+    expect(one(`export function inflate(raw: Uint8Array) { return raw; }\ninflate(bytes);`)).toEqual([]);
+    // (fflate's module imported whole, or by import(), with double quotes or from a part of it; a space before the
+    // bracket; a Sync unpacker of fflate's passed on by another file of the app's)
+    expect(one(`import * as fflate from 'fflate';\nconst t = fflate.unzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const fflate = await import('fflate');\nconst t = fflate.gunzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const { gunzipSync } = await import('fflate');\nconst t = gunzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const { unzip: open } = await import("fflate");\nopen(bytes, done);`)).toHaveLength(1);
+    expect(one(`import { unzlibSync } from "fflate";\nconst t = unzlibSync (bytes);`)).toHaveLength(1);
+    expect(one(`import { inflate } from 'fflate/browser';\ninflate(bytes, done);`)).toHaveLength(1);
+    expect(one(`import { unzipSync } from './wrapper';\nconst t = unzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`import * as fflate from 'fflate';\nconst t = fflate.unzipSync(bytes, { out: new Uint8Array(n) });`)).toEqual([]);
+    // (a Sync unpacker called on an expression, or on a name of another module's: as the audit before this one)
+    expect(one(`const t = (await import('fflate')).gunzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const t = lib.fflate.unzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const t = (await import('fflate')).gunzipSync(bytes, { out: new Uint8Array(n) });`)).toEqual([]);
+    // (a method of the file's own that is not a Sync unpacker's name is still the file's)
+    expect(one(`import { inflate } from 'fflate';\nconst t = stream.inflate(bytes);`)).toEqual([]);
   });
 });
 
@@ -332,3 +348,78 @@ describe('Insert ▸ Isotope Pattern on a cell still being worked out', () => {
     expect(inputs.some((t) => t.includes('$C$10'))).toBe(true);
   }, 30000);
 });
+
+/** fflate's unpacking calls with no cap, in source files (see "unpacks files only through a capped inflater"). */
+function auditUnpacks(sources: { file: string; src: string }[], own: Record<string, { why: string; plain: number }>, sizedFirst: Record<string, { why: string; plain: number }>): string[] {
+  const UNPACKERS = new Set(['unzlibSync', 'inflateSync', 'gunzipSync', 'decompressSync', 'unzipSync', 'unzlib', 'inflate', 'gunzip', 'decompress', 'unzip']);
+  const bad: string[] = [];
+  for (const { file, src } of sources) {
+    // (the names fflate's unpackers are imported under in this file, renamed ones too: import { a as b } from
+    // 'fflate' or "fflate/browser", and const { a: b } = await import('fflate'); and the names its whole module is
+    // imported under, import * as ns or const ns = await import(...), whose ns.unzipSync( is a call too)
+    const local = new Map<string, string>();
+    const spaces = new Set<string>();
+    const named = [...src.matchAll(/import\s*(?:type\s+)?\{([^}]*)\}\s*from\s*['"]fflate(?:\/[\w-]+)?['"]/g)].map((m) => [m[1], /\s+as\s+/] as const)
+      .concat([...src.matchAll(/\{([^}]*)\}\s*=\s*(?:await\s+)?import\(\s*['"]fflate(?:\/[\w-]+)?['"]\s*\)/g)].map((m) => [m[1], /\s*:\s*/] as const));
+    for (const [list, rename] of named) {
+      for (const part of list.split(',')) {
+        const [name, as] = part.trim().replace(/^type\s+/, '').split(rename);
+        if (UNPACKERS.has(name)) local.set(as ?? name, name);
+      }
+    }
+    for (const m of src.matchAll(/(?:import\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s+from\s*['"]fflate(?:\/[\w-]+)?['"]|\b([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?import\(\s*['"]fflate(?:\/[\w-]+)?['"]\s*\))/g)) spaces.add(m[1] ?? m[2]);
+    // (as the audit before this one: fflate's Sync unpackers called by name count in every file, even with no
+    // import from fflate seen here, one passed on by a file of the app's own say)
+    for (const n of UNPACKERS) if (n.endsWith('Sync') && !local.has(n)) local.set(n, n);
+    let plain = 0;
+    for (const m of src.matchAll(/\b(?:([A-Za-z_$][\w$]*)\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/g)) {
+      // (ns.unzipSync( of fflate's module; x.inflate( of anything else is a method of the file's own)
+      // (and, as the audit before this one, a Sync unpacker's name called on anything: (await import('fflate')).gunzipSync(x)
+      // or a.fflate.unzipSync(x), whose left side is no name of this file's; outside review of #1304)
+      const sync = m[2].endsWith('Sync') && UNPACKERS.has(m[2]);
+      const name = m[1] ? ((spaces.has(m[1]) || sync) && UNPACKERS.has(m[2]) ? m[2] : undefined) : local.get(m[2]);
+      // (not a method or a definition of the file's own with the same name: x.inflate(, function inflate()
+      const before = src.slice(Math.max(0, m.index - 10), m.index);
+      if (!name || /\bfunction\s+$/.test(before) || (!sync && /\.\s*$/.test(before))) continue;
+      const { args, end } = callArgs(src, m.index + m[0].length);
+      // (the keys of the call's own option object, its second argument: not those of an object inside a nested call)
+      const keys = optionKeys(args[1] ?? '');
+      if (name.endsWith('Sync') && keys.includes('out')) continue;
+      const sized = sizedFirst[file];
+      if (sized && keys.includes('filter')) continue;
+      const allowed = sized ?? own[file];
+      if (allowed && ++plain <= allowed.plain) continue;
+      bad.push(`${file}: ${m[1] ? `${m[1]}.` : ''}${m[2]}(${src.slice(m.index + m[0].length, end).slice(0, 60)})`);
+    }
+  }
+  return bad;
+}
+
+/** A call's arguments from just after its opening bracket, split at its own commas (brackets inside are kept whole). */
+function callArgs(src: string, from: number): { args: string[]; end: number } {
+  const args: string[] = [];
+  let depth = 0, cur = '';
+  for (let i = from; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0) { args.push(cur); return { args, end: i }; }
+      depth--;
+    } else if (ch === ',' && depth === 0) { args.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  return { args, end: src.length };
+}
+
+/** The keys written at the top level of an object literal ("{ out: x, filter: f }" → out, filter). */
+function optionKeys(arg: string): string[] {
+  const t = arg.trim();
+  if (!t.startsWith('{')) return [];
+  let depth = 0, top = '';
+  for (const ch of t) {
+    if (ch === '(' || ch === '[' || ch === '{') { depth++; if (depth === 1) continue; }
+    else if (ch === ')' || ch === ']' || ch === '}') depth--;
+    if (depth === 1) top += ch;
+  }
+  return [...top.matchAll(/(?:^|,)\s*([A-Za-z_$][\w$]*)\s*:/g)].map((m) => m[1]);
+}

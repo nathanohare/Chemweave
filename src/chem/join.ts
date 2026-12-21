@@ -18,8 +18,6 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
     if (other === keep || doc.bondBetween(keep, other)) continue;
     // keep the bond's direction, so a wedge still starts where it did
     const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(b);
-    if (b.a1 === drop) delete rest.beginAttach;
-    else delete rest.endAttach;
     if (b.a1 === drop) doc.addBond(keep, other, b.order, b.display, rest);
     else doc.addBond(other, keep, b.order, b.display, rest);
   }
@@ -154,16 +152,23 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
       ...(m.shifts ? { shifts: m.shifts.map(([u, v, w]): [number, number, number] => [one(u), one(v), one(w)]) } : {}),
       ...(m.slides ? { slides: m.slides.map(([[a, b], [c, d]]): [[number, number], [number, number]] => [[one(a), one(b)], [one(c), one(d)]]) } : {}),
     };
-    // (two pairs now naming one atom would make the whole pairing fail: the first is kept; a pairing
-    // the join didn't touch is left as it was)
-    if (next.pairs && m.pairs?.some(([a, b]) => a === drop || b === drop)) {
+    // (a pairing the join didn't touch is left as it was)
+    if (![...(m.pairs ?? []), ...(m.shifts ?? []), ...(m.slides ?? []).flat()].flat().includes(drop)) return m;
+    // (two pairs now naming one atom would make the whole pairing fail: the first is kept; so would a pair of an atom
+    // with itself, a shift or slide naming one atom twice or moving a bond onto itself, or one given twice: they go)
+    const once = <T>(xs: T[]): T[] => { const seen = new Set<string>(); return xs.filter((x) => { const k = JSON.stringify(x); if (seen.has(k)) return false; seen.add(k); return true; }); };
+    if (next.pairs) {
       const starts = new Set<number>(), ends = new Set<number>();
       next.pairs = next.pairs.filter(([a, b]) => {
-        if (starts.has(a) || ends.has(b)) return false;
+        if (a === b || starts.has(a) || ends.has(b)) return false;
         starts.add(a); ends.add(b);
         return true;
       });
     }
+    if (next.shifts) next.shifts = once(next.shifts.filter(([u, v, w]) => u !== v && w !== u && w !== v));
+    if (next.slides) next.slides = once(next.slides.filter(([[a, b], [c, d]]) => a !== b && c !== d && !(a === c && b === d) && !(a === d && b === c)));
+    for (const k of ['pairs', 'shifts', 'slides'] as const) if (next[k] && !next[k]!.length) delete next[k];
+    if (!next.pairs && !next.shifts && !next.slides) return undefined;
     return JSON.stringify(next) === JSON.stringify(m) ? m : next;
   };
   for (const a of [...doc.atoms.values()]) if (a.id !== drop && a.turnMorph && morph(a.turnMorph) !== a.turnMorph) doc.updateAtom(a.id, { turnMorph: morph(a.turnMorph) });

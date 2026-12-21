@@ -3,17 +3,22 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
+import { PASSWORD_NOTE, passwordKind } from '../io/ooxml';
 import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { chargedGroups, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
+import { expandNumbered, numberedLeft, repeatGroups, type RepeatExpansion } from '../chem/polymer';
+import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
+export { numberedLeft } from '../chem/polymer';
+import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
+import type { Selection } from '../editor/editor';
 import { extensionOf, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
-import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
+import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
 import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
@@ -95,7 +100,7 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
     if (p.atoms.some((a) => taken.has(a))) continue;
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
-    if (chargedGroups(doc, atoms).size) {
+    if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
       // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
       // one can see; rule 6 review of the follow-up to PR #1202)
       const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });
@@ -126,14 +131,47 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  */
 export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[]): string {
   const species = placeSpecies(doc, s.ions);
+  // (each numbered repeat group drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3 is
+  // hexane, never the propane its drawn atoms alone are. The kept molfile holds the whole molecule
+  // with the group as a multiple group (read back here as its brackets and the unit drawn); the
+  // drawing kept beside it (libraryPart) keeps the brackets as drawn)
+  const x = drawnOut(doc, s.atoms);
+  const d = x?.doc ?? doc, ids = x?.ids ?? s.atoms;
   // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's
   // (engineMolfileOf): a racemate is the same library entry whichever way it was added)
-  return forFile ? molfileToKeep(doc, s.atoms, species, flagOwners, mols) : toMolfile(doc, s.atoms, '', { species, enhanced: true }).molblock;
+  // (the chiral flags from the drawing, which the drawn-out copy has no shapes for: a Rac or Rel
+  // flag kept in the library's SMILES, so a racemate is not taken for one enantiomer)
+  const owners = flagOwners ?? (x ? flagOwnersOf(doc) : undefined);
+  return forFile ? molfileToKeep(d, ids, species, owners, mols, repeatsToWrite(doc, s.atoms, x)) : toMolfile(d, ids, '', { species, enhanced: true, ...(owners ? { flagOwners: owners } : {}) }).molblock;
 }
+
+/**
+ * What a Compound Library entry keeps of a structure's drawing (taken with extractDrawing): its atoms
+ * and bonds, the ions typed in its salt, its chiral flag (which its molfile has, so the structure put
+ * back from the library has it too) and the brackets of its repeat groups with their labels, so it is
+ * put back as drawn (CH3–[CH2]4–CH3 with its brackets, not the propane its atoms alone are).
+ * `owners`: each structure's chiral flag (flagOwners).
+ */
+export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }, owners: Map<number, Shape>): Selection {
+  const atoms = new Set(part.atoms);
+  const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
+  const shapes = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
+  for (const g of repeatGroups(doc)) if (g.inner.some((id) => atoms.has(id))) { shapes.add(g.label.id); shapes.add(g.other.id); }
+  return { atoms, bonds, captions: new Set(part.ions.map((c) => c.id)), arrows: new Set(), shapes };
+}
+
+/** A structure with its numbered repeat groups drawn out (null when it has none to draw out). */
+function drawnOut(doc: Doc, atoms: number[]): RepeatExpansion | null {
+  const groups = repeatGroups(doc);
+  return groups.length ? expandNumbered(doc, atoms, groups) : null;
+}
+
 
 /** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
 export function foundIn(doc: Doc, spot: Spot): Found[] {
-  return withSalts(doc, structuresIn(doc)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s) }));
+  // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
+  // another compound, which would be found for that one)
+  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s) }));
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */
@@ -219,6 +257,8 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     if (scene && query) addQueryCounts(query, scene);
     return scene ? foundIn(sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, { kind: 'drawing' }) : [];
   }
+  // (one saved with a password is a compound file, not a zip: said so, not counted as one with no structures)
+  if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
   if (!zip(bytes)) return [];
   if (WORD_ZIPS.includes(ext)) return foundInDocument(await read.document(bytes, name));
   if (ext === 'xlsx' || ext === 'xlsm') return foundInWorkbook(await read.sheet(bytes, name));

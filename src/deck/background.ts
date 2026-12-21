@@ -42,7 +42,7 @@ export type Background =
      */
     fit: 'stretch' | 'fill' | 'fit' | 'tile';
     transparency?: number;
-    /** Stretch: the part of the picture used (fractions cut off each side). */
+    /** Stretch: the part of the picture used (fractions cut off each side). Tile: a crop PowerPoint had, kept for saving (not shown here). */
     crop?: Sides;
     /** Stretch: how far in from each edge of the slide the picture stops (fractions; negative goes past the edge). */
     offsets?: Sides;
@@ -217,6 +217,16 @@ export function pictureFrame(bg: Extract<Background, { kind: 'picture' }>, w: nu
     return { crop: none, offsets: { l: o, t: 0, r: o, b: 0 } };
   }
   return { crop: bg.crop ?? none, offsets: bg.offsets ?? none };
+}
+
+/**
+ * A picture background with another Size (Format Background): a crop stays only while the picture is tiled or
+ * untiled as before, since a tiled picture's crop (kept from a file, not shown here) is no stretched picture's crop.
+ */
+export function withPictureFit(p: Extract<Background, { kind: 'picture' }>, fit: Extract<Background, { kind: 'picture' }>['fit']): Extract<Background, { kind: 'picture' }> {
+  if ((p.fit === 'tile') === (fit === 'tile')) return { ...p, fit };
+  const { crop: _crop, ...rest } = p;
+  return { ...rest, fit };
 }
 
 /** Where tiling starts on a w × h slide, for a tile tw × th. */

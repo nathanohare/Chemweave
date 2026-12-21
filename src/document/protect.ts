@@ -217,6 +217,8 @@ export function legacyKey(password: string): string {
 
 const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const toB64 = (b: Uint8Array): string => btoa(String.fromCharCode(...b));
+/** Is this base64 a salt can be read from? A damaged file's may not be (atob throws on it). */
+const readableB64 = (s: string): boolean => { try { atob(s); return true; } catch { return false; } };
 
 /** The bytes of a string as UTF-16, low byte first (as Word hashes text). */
 function utf16(s: string): Uint8Array {
@@ -290,6 +292,8 @@ export function passwordOpens(p: Protection, password: string): boolean {
   // (a file can say any count of rounds, and the check runs them all before anything else can happen: past ten million, Word's own limit, it is left shut)
   const spin = p.spin ?? 100000;
   if (!spinAllowed(spin)) return false;
+  // (a salt that is not base64, from a damaged file: no password matches it, and the check says so rather than failing)
+  if (!readableB64(p.salt)) return false;
   return wordHash(password, p.salt, p.alg, spin) === p.hash;
 }
 
@@ -299,5 +303,7 @@ export async function passwordOpensAsync(p: Protection, password: string): Promi
   if (!password) return false;
   const spin = p.spin ?? 100000;
   if (!spinAllowed(spin)) return false;
+  // (a salt that is not base64, from a damaged file: no password matches it, and the check says so rather than failing)
+  if (!readableB64(p.salt)) return false;
   return (await wordHashAsync(password, p.salt, p.alg, spin)) === p.hash;
 }

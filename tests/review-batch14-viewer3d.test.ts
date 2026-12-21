@@ -313,6 +313,9 @@ describe('F824: a second click on Export leaves no menu behind to swallow Escape
     const seen = vi.fn();
     document.addEventListener('keydown', seen);
     button('Export ▾').click();
+    // (pressed again, Export closes its menu, as a menu button does; a third press opens it again)
+    button('Export ▾').click();
+    expect(document.querySelectorAll('.v3d-menu')).toHaveLength(0);
     button('Export ▾').click();
     expect(document.querySelectorAll('.v3d-menu')).toHaveLength(1);
     // a menu item chosen from the keyboard closes the menu

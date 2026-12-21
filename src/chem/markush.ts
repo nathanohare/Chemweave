@@ -3,11 +3,11 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, outsideValence, type Atom, type Bond } from '../model';
-import { labelWithGroups, rGroupsOf } from './rgroup';
+import { Doc, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
+import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
@@ -58,7 +58,7 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
 /** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */
 export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[] {
   const ids = [...atomIds].filter((id) => doc.atoms.has(id));
-  const out: GenericSite[] = rGroupsOf(doc, ids, true).map((g) => ({ kind: 'rgroup', label: g.label, atoms: g.atoms }));
+  const out: GenericSite[] = rGroupsOf(doc, ids).map((g) => ({ kind: 'rgroup', label: g.label, atoms: g.atoms }));
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (a.label && !a.multi && isElementList(a.label)) {
@@ -197,8 +197,8 @@ function elementAtom(t: string): { z: number; isotope: number } | null {
 /**
  * The structure with these choices made, as a Doc of its own with the same atom and bond ids as
  * the source (so a caller can tell which atoms came from where). An R group typed H at the end of
- * a plain bond is left out (its place goes back to an implicit hydrogen); one on a wedge, a hash
- * or inside a chain becomes a drawn H, so the stereo and the structure stay. An empty choice
+ * a plain bond can be left out when its neighbor gains an implicit hydrogen. On a metal, a
+ * wedge, a hash or inside a chain the H stays drawn. An empty choice
  * leaves the site as drawn.
  */
 export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
@@ -415,10 +415,6 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     // the points are gone once all their groups are placed (one still holding a group left as drawn,
     // its choice empty, stays with it)
     for (const p of points) if (tmp.atoms.has(p) && !tmp.degree(p)) tmp.removeAtom(p);
-    const values: Record<string, string> = Object.create(null);
-    sites.forEach((s, i) => {
-      if (s.kind === 'rgroup' && pick[i] !== undefined) values[s.label] = String(pick[i]).trim();
-    });
     sites.forEach((s, i) => {
       const v = pick[i];
       if (v === undefined || v === '' || s.kind === 'position') return;
@@ -426,16 +422,22 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         const t = String(v).trim();
         for (const id of s.atoms) {
           if (!tmp.atoms.has(id)) continue;
-          const original = src.atoms.get(id)?.label;
-          if (original && original !== s.label) {
-            const label = labelWithGroups(original, values);
-            if (label) tmp.updateAtom(id, { ...fresh, label });
-            continue;
-          }
           if (t !== 'H') { relabel(id, t); continue; }
           const bonds = [...(tmp.adj.get(id) ?? [])].map((bid) => tmp.bonds.get(bid)!);
-          // left out only at the end of a plain bond; otherwise a drawn H keeps the stereo and the chain
-          if (bonds.length <= 1 && bonds.every((bb) => bb.display === 'solid' && bb.order === 1)) {
+          const b = bonds[0];
+          const neighbor = b && tmp.atoms.get(b.a1 === id ? b.a2 : b.a1);
+          // A variable attachment with no substituent disappears. At an ordinary atom the
+          // bond can disappear only if its removal returns exactly one implicit hydrogen: never on
+          // a metal or tin (statedH: their hydrogens are written, not worked out), nor on an atom
+          // bonded to a metal, whose freed valence the metal bond can take instead (Pd–PHMe2 would
+          // become the phosphido Pd–PMe2; Doc.valenceSum)
+          const implicit = (a: Atom): boolean => {
+            if (a.multi || a.label || !hasImplicitH(a.z) || statedH(a.z) || isMetal(a.z)) return false;
+            if ([...(tmp.adj.get(a.id) ?? [])].some((bid) => { const bb = tmp.bonds.get(bid)!; return isMetalAtom(tmp.atoms.get(bb.a1 === a.id ? bb.a2 : bb.a1)); })) return false;
+            const used = tmp.valenceSum(a.id);
+            return implicitHydrogens(a.z, used - 1, a.charge) === implicitHydrogens(a.z, used, a.charge) + 1;
+          };
+          if (bonds.length === 1 && b.display === 'solid' && b.order === 1 && neighbor && (neighbor.variable || implicit(neighbor))) {
             const pt = [...(tmp.centresOf.get(id) ?? [])];
             tmp.removeAtom(id);
             for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);

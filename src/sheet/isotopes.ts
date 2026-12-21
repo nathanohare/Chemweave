@@ -160,7 +160,7 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
     }
   }
   const ion = ionCounts(counts, adduct);
-  if (!ion) return ERR.value(`${adduct.label} removes more atoms than the molecule has`);
+  if (!ion) return ERR.value(`${adduct.label} removes atoms the molecule does not have, or every atom of it`);
   const key = [...ion].sort().map(([e, n]) => `${e}${n}`).join('') + `|${adduct.z}`;
   let list = kept.get(key);
   if (list === undefined) {

@@ -70,7 +70,7 @@ function measureCell(lay: DocLayouter, t: DocText, runs: TextRun[], paras: Table
     for (let i = 0; i < line.length; i++) if (line[i] === OBJECT_CHAR && !shown.has(from + i)) around.add(i);
     let at = 0;
     for (const end of breakPoints(line, around, true)) {
-      const piece = line.slice(at, end).replace(/\s+$/, '');
+      const piece = line.slice(at, end).trimEnd();
       if (piece) min = Math.max(min, own(rt.sliceRuns(runs, from + at, from + at + piece.length), undefined) + margins);
       at = end;
     }

@@ -14,6 +14,7 @@ import { DEFAULT_STYLE, citeFormat, type CiteFormat } from './cite-styles';
 import type { RefLink } from './live-cites';
 import { after } from '../regex-behind';
 import { charOfNumber } from '../text/char-number';
+import { withoutBom } from '../text/bom';
 
 export type RefType = 'article' | 'book' | 'chapter' | 'thesis' | 'web' | 'misc';
 
@@ -417,7 +418,7 @@ export function parseRis(text: string): Reference[] {
 
 /** BibTeX or RIS, whichever the text is. */
 export function parseReferenceText(text: string): Reference[] {
-  const t = text.replace(/^﻿/, '');
+  const t = withoutBom(text);
   return /^TY  -/m.test(t) ? parseRis(t) : parseBibtex(t);
 }
 
@@ -604,6 +605,43 @@ export function citationTexts(t: Citing): Map<number, string> {
     out.set(Number(k), citeText(nums, f));
   }
   return out;
+}
+
+/** A reference's details as a manager's kept text shows them, and the library item it is linked to. */
+// (with its type: a book and an article are written differently; outside review of #1287)
+const shownKey = (r: Reference): string => JSON.stringify([r.type, ...TEXT_FIELDS.map((k) => (r[k] ?? '').trim()), r.authors.map((a) => a.trim()), r.typed ?? null, r.live ? [r.live.app, r.live.id] : null]);
+
+/**
+ * The text with what a reference manager last showed (a citation's text, a bibliography's
+ * entries) forgotten wherever it names a reference that `after` changes (another DOI, title,
+ * authors or year, or its library link dropped): that text is of the old paper, so the document
+ * (and the Word file saved from it) shows the reference as it is now. The fields' codes are kept.
+ */
+export function forgetShownText<T extends Citing>(t: T, after: Reference[]): T {
+  const before = new Map((t.references ?? []).map((r) => [r.id, shownKey(r)]));
+  const gone = new Set(after.filter((r) => before.has(r.id) && before.get(r.id) !== shownKey(r)).map((r) => r.id));
+  if (!gone.size) return t;
+  const names = (f: string | undefined) => !!f && f.split(' ').some((id) => gone.has(id));
+  let objects: Citing['objects'] | undefined;
+  for (const [k, o] of Object.entries(t.objects)) {
+    const l = o.live;
+    if (!l || !names(l.for) || (o.kind === 'cite' ? l.text === undefined : o.kind !== 'bib' || !l.entries)) continue;
+    const { text: _t, entries: _e, ...rest } = l;
+    void _t; void _e;
+    objects ??= { ...t.objects };
+    objects[Number(k)] = { ...o, live: rest };
+  }
+  return objects ? { ...t, objects } : t;
+}
+
+/**
+ * Copied figures and fields (`objects`, copied with the references `copied`) as they go into a
+ * document whose references are `here`: a citation's or bibliography's text that a reference
+ * manager showed is forgotten where the document has other details for the reference it names (the
+ * reference was changed after the copy was made), as forgetShownText does for the document's own.
+ */
+export function shownTextFor<O extends Citing['objects']>(objects: O, copied: Reference[] | undefined, here: Reference[] | undefined): O {
+  return forgetShownText({ runs: [], objects, references: copied ?? [] }, here ?? []).objects as O;
 }
 
 /** Citations (by field id) that cite a reference no longer in the list. */
@@ -825,7 +863,7 @@ function trimComma(ps: Piece[]): Piece[] {
 
 /** The entry with its full stop, and any note after it. */
 function finishNote(ps: Piece[], r: Reference): Piece[] {
-  const out = finish(ps.map((p) => ({ ...p, text: p.text })).filter((p) => p.text).map((p, i, all) => (i === all.length - 1 ? { ...p, text: p.text.replace(/\s+$/, '') } : p)));
+  const out = finish(ps.map((p) => ({ ...p, text: p.text })).filter((p) => p.text).map((p, i, all) => (i === all.length - 1 ? { ...p, text: p.text.trimEnd() } : p)));
   const note = r.note.trim();
   if (note) out.push(...finish([{ text: (out.length ? ' ' : '') + note }]));
   return out;
