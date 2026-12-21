@@ -6,6 +6,8 @@
 // which Python keeps as a float): reading remembers where those were, and writing puts the
 // ".0" back, also when the value there has been changed since.
 
+import { withoutBom } from '../text/bom';
+
 /** Values read as decimals: the objects and arrays they are in, and their keys ("*" in a list: every number in it). */
 const floats = new WeakMap<object, Set<string>>();
 
@@ -56,7 +58,7 @@ export const isFloat = (holder: object, key: string | number): boolean => {
 
 /** Read JSON text (a byte-order mark at the start is skipped, as Python's utf-8-sig does). */
 export function parsePyJson(text: string): unknown {
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  text = withoutBom(text);
   let i = 0;
   const n = text.length;
   const fail = (what: string): never => { throw new SyntaxError(`${what} at character ${i}`); };

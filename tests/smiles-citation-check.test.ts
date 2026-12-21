@@ -2,7 +2,7 @@
 // a test needs a source near it. (The SMILES strings below are test input for the check, not
 // chemistry facts: no source needed: they only have to read as SMILES.)
 import { describe, expect, it } from 'vitest';
-import { addedLines, chemistryValue, cited, literals, looksLikeSmiles, problems } from '../scripts/smiles-citation-check.mjs';
+import { addedLines, chemistryValue, cited, literals, looksLikeSmiles, problems, chemImports, selfReference } from '../scripts/smiles-citation-check.mjs';
 
 describe('R8: expected SMILES and masses in tests have a source', () => {
   it('reads SMILES and leaves words, paths and short ambiguous strings alone', () => {
@@ -72,7 +72,7 @@ describe('R8: expected SMILES and masses in tests have a source', () => {
   it('reports only added lines, with their file and line number', () => {
     // (no source needed: inputs to the check)
     const text = "it('a', () => {\n  expect(s).toBe('CC(=O)O');\n  expect(s).toBe('c1ccccc1'); // benzene, PubChem CID 241\n});";
-    expect(problems('tests/x.test.ts', text, [2, 3])).toEqual(['tests/x.test.ts:2: the SMILES CC(=O)O has no source within eight lines above it (R8: a PubChem CID, DOI, book or "no source needed: <why>")']);
+    expect(problems('tests/x.test.ts', text, [2, 3])).toEqual(['tests/x.test.ts:2: the SMILES CC(=O)O has no source within eight lines above it (R8: a PubChem CID, DOI, book or "no source needed: <why>"; a value the code under test works out is not a source)']);
     expect(problems('tests/x.test.ts', text, [3])).toEqual([]);
   });
 
@@ -84,5 +84,43 @@ describe('R8: expected SMILES and masses in tests have a source', () => {
       'diff --git a/tests/c.test.ts b/tests/c.test.ts', 'deleted file mode 100644', '--- a/tests/c.test.ts', '+++ /dev/null', '@@ -1 +0,0 @@', '-x',
     ].join('\n');
     expect(Object.fromEntries(addedLines(diff))).toEqual({ 'tests/a.test.ts': [3, 11, 12], 'tests/b.test.ts': [1, 2] });
+  });
+});
+
+describe('an expected value the chemistry code works out itself', () => {
+  const text = "import { exactMass, formulaOf } from '../src/chem/mass';\nimport { readCdxml } from '../src/io/cdxml';\n";
+  const names = chemImports(text);
+
+  it('reads the names imported from the chemistry code only', () => {
+    expect([...names]).toEqual(['exactMass', 'formulaOf']);
+  });
+
+  it('finds an expected value made by calling the code under test on a written-out input', () => {
+    expect(selfReference("expect(m).toBe(exactMass('C6H6'));", names)).toBe('an expected value made by exactMass() itself');
+    expect(selfReference("const expected = formulaOf(exactMass('CCO'), 2);", names)).toBe('an expected value made by formulaOf() itself');
+  });
+
+  it('leaves a value written out, a comparison of two results, a fixture and code outside chemistry', () => {
+    // no source needed: these are lines of test code, not chemistry values
+    expect(selfReference('expect(m).toBeCloseTo(78.047, 3);', names)).toBeNull();
+    expect(selfReference("expect(exactMass('c1ccccc1')).toBe(exactMass('C1=CC=CC=C1'));", names)).toBeNull();
+    expect(selfReference('const expected = exactMass(fixture);', names)).toBeNull();
+    expect(selfReference("expect(x).toBe(readCdxml('<a/>'));", names)).toBeNull();
+  });
+
+  it('reads imports from a subfolder, a default and a namespace import, and wrapped or optioned calls', () => {
+    const more = chemImports("import { exactMass } from '../../src/chem/mass';\nimport smiles, { readSmiles } from '../src/chem/smiles';\nimport * as nmr from '../src/chem/nmr/shifts';\nimport type { Atom } from '../src/chem/atom';\n");
+    expect([...more].sort()).toEqual(['exactMass', 'nmr.*', 'readSmiles', 'smiles']);
+    expect(selfReference("expect(m).toBe(exactMass('C6H6', { charge: 1 }));", more)).toBe('an expected value made by exactMass() itself');
+    expect(selfReference("expect(m).toBe(Math.round(exactMass('C6H6')));", more)).toBe('an expected value made by exactMass() itself');
+    expect(selfReference("expect(ms).toEqual([exactMass('CO')]);", more)).toBe('an expected value made by exactMass() itself');
+    expect(selfReference("expect(s).toBe(nmr.shiftOf('CCO'));", more)).toBe('an expected value made by nmr.shiftOf() itself');
+    expect(selfReference("expect(exactMass(drawn)).toBe(exactMass('C6H6'));", more)).toBe('an expected value made by exactMass() itself');
+  });
+
+  it('counts in problems() and takes a stated source', () => {
+    // no source needed: inputs to the check
+    const file = `${text}it('x', () => {\n  expect(m).toBe(exactMass('C6H6'));\n  // no source needed: the same function's output for a second input, compared as text\n  expect(n).toBe(exactMass('C6H5'));\n});\n`;
+    expect(problems('tests/x.test.ts', file, [4, 6])).toEqual([expect.stringContaining('tests/x.test.ts:4: an expected value made by exactMass() itself')]);
   });
 });
