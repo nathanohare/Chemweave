@@ -128,6 +128,37 @@ export function machineFactor(base, typical = TYPICAL_MS) {
   return { factor: Math.min(FACTOR_RANGE[1], Math.max(FACTOR_RANGE[0], raw)), raw, count: ratios.length };
 }
 
+/** Under this much of its time before, a measure (or the machine factor) counts as faster, not as jitter. */
+export const FASTER_LIMIT = 0.85;
+
+/**
+ * The typical times a pull request's own speed-ups have left too high: [{ k, typical }], with the time
+ * to put in TYPICAL_MS for each, or [] (nearly always).
+ *
+ * The factor tells a fast machine from fast code only while a quarter of the measures or fewer got faster,
+ * and one change can speed up more: six of the 19 save or open CDXML. Merged with their typical times
+ * left as they were, every later pull request's machine would read as faster than it is, and measures
+ * nobody touched would fail the shorter budgets. The base branch alone can't tell that from the other
+ * measures having got slower, which must fail, so the factor isn't changed for it. Here it can be told:
+ * both sides ran on the same machine, so a factor that drops is the code's doing. The pull request that
+ * makes the speed-up is therefore asked for the new typical times (which also holds the code to them).
+ *
+ * Asked only when the measures that stayed as they were would come near failing (within 15% of their
+ * budgets): one that makes everything faster alike only makes the factor smaller, and nothing fails.
+ */
+export function staleTypical(base, head, typical = TYPICAL_MS) {
+  const was = machineFactor(base, typical), now = machineFactor(head, typical);
+  // (too few measures on either side to read a factor from: NaN, nothing to compare)
+  if (!(now.raw < was.raw * FASTER_LIMIT)) return [];
+  // (the factors as measured, not kept inside FACTOR_RANGE: a fast machine's would hide here what a later job on another one meets)
+  const before = budgetsFor(was.raw, typical), after = budgetsFor(now.raw, typical);
+  const near = (k, budgets) => typical[k] >= INSTANT_MS && head[k] > budgets[k] * FASTER_LIMIT;
+  if (!Object.keys(typical).some((k) => near(k, after) && !near(k, before))) return [];
+  return Object.keys(typical)
+    .filter((k) => typical[k] >= INSTANT_MS && head[k] > 0 && head[k] < base[k] * FASTER_LIMIT && head[k] / was.factor < typical[k] * FASTER_LIMIT)
+    .map((k) => ({ k, typical: Number((head[k] / was.factor).toPrecision(3)) }));
+}
+
 /** Each measure's budget in ms on a machine `factor` times slower than a typical one. */
 export function budgetsFor(factor, typical = TYPICAL_MS) {
   return Object.fromEntries(Object.entries(typical).map(([k, t]) => [k, Math.max(INSTANT_MS, t * factor * (ALLOWANCES[k] ?? ALLOWANCE))]));
@@ -179,6 +210,8 @@ for (const { k, now, budget } of over)
     ? `\n"${k}" has a typical time in scripts/bench-gate.mjs TYPICAL_MS but bench/core.bench.ts no longer measures it. Rename it with the measure.`
     : `\n"${k}" takes ${now.toFixed(0)} ms, over its ${budget.toFixed(0)} ms budget on this machine (${(now / m.factor).toFixed(0)} ms on a typical machine, typical ${TYPICAL_MS[k]} ms; scripts/bench-gate.mjs TYPICAL_MS). Make it faster, or raise its typical time with the reason in the pull request.`);
 if (slower) console.log(`\n${slower} measure${slower === 1 ? '' : 's'} more than ${Math.round((LIMIT - 1) * 100)}% slower than the base branch. If that is expected, say why in the pull request.`);
-if (slower || over.length) process.exit(1);
+const stale = staleTypical(base, head);
+if (stale.length) console.log(`\nThis pull request makes so many measures faster that later ones would take the Checks machines for faster than they are, and fail measures nobody touched. Put the faster times in scripts/bench-gate.mjs TYPICAL_MS here (staleTypical says why):\n${stale.map(({ k, typical }) => `  '${k}': ${typical},`).join('\n')}`);
+if (slower || over.length || stale.length) process.exit(1);
 console.log('\nNo measure got noticeably slower, and every measure is within its budget.');
 }
