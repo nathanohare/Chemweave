@@ -496,7 +496,7 @@ function movedRange(r: Range, m: Mover): Range | null {
 /** A formula written for a range's top-left cell, moved with the range (null when a cell it points at was taken out). */
 function movedHomeFormula(f: string, sheet: string, from: Range, to: Range, m: Mover): string | null {
   const text = f.startsWith('=') ? f : '=' + f;
-  const out = moveFormula(text, sheet, { row: from.r1, col: from.c1 }, { row: to.r1, col: to.c1 }, m);
+  const out = moveFormula(text, sheet, { row: from.r1, col: from.c1 }, { row: to.r1, col: to.c1 }, m, true, 'own');
   return out === null ? null : f.startsWith('=') ? out : out.replace(/^=/, '');
 }
 

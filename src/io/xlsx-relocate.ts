@@ -334,8 +334,10 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
    * single cell of this sheet with a relative row (=MW(A5)) goes where the grid's name lists its row, as Excel moves
    * it, not with the formula's own cell (rows taken out between the two move only one of them); with the cell when
    * the name doesn't list it.
+   * 'own': a property column's or a rule's formula, written for the first of its cells (=SUM(B2:C2) in row 2): a block's
+   * relative rows are each cell's own row too, and go with that first cell, whatever rows were put in or taken out.
    */
-  cells = false): string | null {
+  cells: boolean | 'own' = false): string | null {
   if (m === STILL && from.row === to.row && from.col === to.col) return text;
   let lost = false;
   const out = mapRefs(text, (r) => {
@@ -349,12 +351,12 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // or taken out between the two cells would make it too long or too short, and the formula's cell staying put says
     // nothing of rows taken out above its end. Its end is where the grid's name lists its row, else not known
     // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
-    const listedEnds = here && !whole && !!r.b && !!o.rowListed && (!r.a.absRow || !r.b.absRow);
+    const listedEnds = cells !== 'own' && here && !whole && !!r.b && !!o.rowListed && (!r.a.absRow || !r.b.absRow);
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
     // (`listed`: only as the grid's name lists it, nothing guessed, for the places looked through to find what is left of a block)
     const rowNow = (c: CellRef, i: number, listed = false): number | null => {
       if (whole) return i;
-      if (cells && here && !r.b && !c.absRow && o.rowListed) {
+      if (cells === true && here && !r.b && !c.absRow && o.rowListed) {
         const v = o.rowListed(i);
         if (v === null) return o.rowGone?.(i) ? GONE : null;
         if (v !== undefined) return v >= 0 && v < MAX_ROWS ? v : null;
@@ -555,7 +557,7 @@ export function restoreSheet(
     // it starts under its header row, wherever that went (rows put in under the header are in the table)
     const head = def.firstRow > 0 ? m.row(def.firstRow - 1) : null;
     const c = m.col(col), first = head !== null ? head + 1 : m.row(def.firstRow);
-    const formula = c === null || first === null ? null : moveFormula(def.formula, s.name, { row: def.firstRow, col }, { row: first, col: c }, m, false);
+    const formula = c === null || first === null ? null : moveFormula(def.formula, s.name, { row: def.firstRow, col }, { row: first, col: c }, m, false, 'own');
     if (c !== null && first !== null && formula !== null) s.setColDef(c, { ...def, firstRow: first, formula });
   }
 

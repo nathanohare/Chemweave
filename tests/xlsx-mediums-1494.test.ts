@@ -447,3 +447,86 @@ describe('1494 ▸ Excel\'s filter with (Blanks) unticked', () => {
     expect(hiddenRows(zero)).toEqual([1]);
   });
 });
+
+// ---------------------------------------------------------------- rows put in and taken out in Excel
+
+/**
+ * Put `n` rows in before row `at` (1-based) of the file's `no`th sheet, `name`, or take out -n rows from it, as Excel
+ * does: the sheet's cells move, and so do the references to it in the defined names (Chemweave's hidden one too, ECMA-376
+ * Part 1, 18.2.5) and in the charts. Chemweave's own part is left alone, as Excel leaves it.
+ */
+function excelRows(f: Files, no: number, name: string, at: number, n: number): void {
+  const gone = (r: number) => n < 0 && r >= at && r < at - n;
+  const now = (r: number) => (r < at ? r : r + n);
+  const sheet = `xl/worksheets/sheet${no}.xml`;
+  edit(f, sheet, (t) => t.replace(/<row r="(\d+)".*?(?:<\/row>|\/>(?=<row|<\/sheetData))/gs, (all, r: string) => (gone(Number(r)) ? '' : all.replace(/(<row r="|<c r="[A-Z]+)(\d+)/g, (_, a: string, x: string) => a + now(Number(x)))))
+    .replace(/(autoFilter ref|sqref)="([^"]*)"/g, (_, a: string, v: string) => `${a}="${v.replace(/([A-Z]+)(\d+):([A-Z]+)(\d+)/g, (_all, c: string, x: string, d: string, y: string) => `${c}${gone(Number(x)) ? at : now(Number(x))}:${d}${gone(Number(y)) ? at - 1 : now(Number(y))}`)}"`));
+  const moved = (t: string) => t.split(`${name}!`).map((part, i) => {
+    if (!i) return part;
+    return part.replace(/^(\$?[A-Z]*\$?)(\d+)(?::(\$?[A-Z]*\$?)(\d+))?/, (all, a: string, x: string, b: string | undefined, y: string | undefined) => {
+      if (/^\$?[A-Z]+\$?$/.test(all)) return all;
+      let lo = Number(x), hi = Number(y ?? x);
+      while (lo <= hi && gone(lo)) lo++;
+      while (hi >= lo && gone(hi)) hi--;
+      return lo > hi ? '#REF!' : `${a}${now(lo)}${b === undefined ? '' : `:${b}${now(hi)}`}`;
+    });
+  }).join(`${name}!`);
+  const names = Object.keys(f).filter((k) => /^xl\/charts\/chart\d+\.xml$/.test(k));
+  f['xl/workbook.xml'] = strToU8(text(f, 'xl/workbook.xml').replace(/(<definedName [^>]*>)([^<]*)/g, (_, tag: string, t: string) => tag + moved(t)));
+  for (const k of names) f[k] = strToU8(text(f, k).replace(/<c:f>([^<]*)<\/c:f>/g, (_, t: string) => `<c:f>${moved(t)}</c:f>`));
+}
+/** Give a sheet another name, as Excel does: in the list of sheets, the defined names and the charts. */
+function excelRename(f: Files, from: string, to: string): void {
+  edit(f, 'xl/workbook.xml', (t) => t.replace(`<sheet name="${from}"`, `<sheet name="${to}"`).split(`${from}!`).join(`${to}!`));
+  for (const k of Object.keys(f)) if (/^xl\/charts\/chart\d+\.xml$/.test(k)) f[k] = strToU8(text(f, k).split(`${from}!`).join(`${to}!`));
+}
+
+// ---------------------------------------------------------------- V11-24
+
+describe('1494 ▸ a property column over a block of its own row, after rows change in Excel', () => {
+  const file = async (formula = '=SUM(B2:C2)') => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    put(s, [['Run', 'x', 'y', 'Sum'], ['a', '1', '10'], ['b', '2', '20'], ['c', '3', '30']]);
+    s.setColDef(3, { formula, firstRow: 1 });
+    return saved(wb);
+  };
+  const column = (wb: Workbook, rows: number[]) => rows.map((r) => shows(wb.sheets[0], r, 3));
+
+  it('a row put in under the header, between others or above the header moves no value to another row', async () => {
+    for (const [at, rows, formula] of [[2, [2, 3, 4], '=SUM(B2:C2)'], [3, [1, 3, 4], '=SUM(B2:C2)'], [1, [2, 3, 4], '=SUM(B3:C3)']] as const) {
+      const f = await file();
+      excelRows(f, 1, 'Data', at, 1);
+      const { book, warnings } = await reopen(f);
+      expect(book.sheets[0].colDefs.get(3)?.formula, `row ${at}`).toBe(formula);
+      expect(column(book, [...rows]), `row ${at}`).toEqual([11, 22, 33]);
+      expect(warnings.join(' ')).not.toContain('changed in another program');
+    }
+  });
+
+  it('the first row of data taken out keeps the formula', async () => {
+    const f = await file();
+    excelRows(f, 1, 'Data', 2, -1);
+    const { book } = await reopen(f);
+    expect(book.sheets[0].colDefs.get(3)).toMatchObject({ formula: '=SUM(B2:C2)', firstRow: 1 });
+    expect(column(book, [1, 2])).toEqual([22, 33]);
+  });
+
+  it('a fixed end still goes where Excel moved it', async () => {
+    const f = await file('=SUM(B$1:B2)');
+    excelRows(f, 1, 'Data', 1, 2);
+    expect((await reopen(f)).book.sheets[0].colDefs.get(3)).toMatchObject({ formula: '=SUM(B$3:B4)', firstRow: 3 });
+  });
+
+  it('a chemistry rule over a block of its own row keeps its formula too', async () => {
+    const wb = new Workbook(['Data']);
+    put(wb.sheets[0], [['A', 'B'], ['CCO', 'CO'], ['CO', 'CO'], ['CCO', 'CCO']]);
+    const formula = '=SUM(MW($A2:$B2))>100';
+    wb.sheets[0].setCondFormats([newCondFormat([{ r1: 1, c1: 0, r2: 3, c2: 1 }], { kind: 'formula', formula, look: { bold: true } })]);
+    const f = await saved(wb);
+    excelRows(f, 1, 'Data', 2, -1);
+    const [cf] = (await reopen(f)).book.sheets[0].condFormats;
+    expect(cf.rule).toMatchObject({ formula });
+    expect(cf.ranges).toEqual([{ r1: 1, c1: 0, r2: 2, c2: 1 }]);
+  });
+});

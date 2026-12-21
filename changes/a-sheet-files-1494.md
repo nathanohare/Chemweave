@@ -7,3 +7,4 @@ Fixed: Spreadsheet: 3 Stars icon sets in an Excel file are read, and saved as Ex
 Fixed: Spreadsheet: dates left out of a PivotTable in Excel, by unticking them or by a report filter on one date, stay left out after Refresh and in the file saved next.
 Fixed: Spreadsheet: a picture or shape turned about 90 or 270 degrees keeps its shape and place when opened from an Excel file, and in Excel when saved from here.
 Fixed: Spreadsheet: a filter with (Blanks) unticked in Excel hides the empty rows when it is applied again, not the rows with 0, and is saved the same.
+Fixed: Spreadsheet: a property column whose formula reads a block of its own row (=SUM(B2:C2)) keeps the right row after rows are put in or taken out under its header in Excel.
