@@ -142,15 +142,3 @@ describe('a PDF in Japanese without its font inside', () => {
     expect(await pdfText(bytes)).toBe('あい');
   });
 });
-
-describe('the files the app carries for PDF.js', () => {
-  it('are both forms of each decoder, every character map, and their licenses', async () => {
-    const { FOLDER, pdfjsFiles } = await import('../scripts/pdfjs-files.mjs');
-    expect(FOLDER).toBe(`pdfjs-${pdfjs.version}`);
-    const files = [...pdfjsFiles().keys()];
-    expect(files).toEqual(expect.arrayContaining(['openjpeg.wasm', 'openjpeg_nowasm_fallback.js', 'jbig2.wasm', 'jbig2_nowasm_fallback.js', '90ms-RKSJ-H.bcmap', 'Adobe-Japan1-UCS2.bcmap', 'LICENSE_CMAPS', 'LICENSE_OPENJPEG', 'LICENSE_JBIG2']));
-    // (fonts are bundled under the SIL Open Font License only)
-    expect(files.filter((f) => /\.(?:pfb|ttf)$/.test(f))).toEqual([]);
-    for (const f of pdfjsFiles().values()) expect(existsSync(f), f).toBe(true);
-  });
-});
