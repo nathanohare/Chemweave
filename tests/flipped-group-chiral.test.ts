@@ -79,3 +79,17 @@ describe('a wedged structure in a flipped PowerPoint group', () => {
     expect(said(await deck(true, ['flipH', 'flipV'], 'flipH'))).toBe(true);
   });
 });
+
+describe('a wedged structure in groups nested more than 32 deep (outside review)', () => {
+  // (groups past 32 levels are read into the group round them, their flips not applied: one flipped
+  // there mirrors the structure on the slide but not here, which is said so)
+  const groups = (flipped: number[]): Flip[] => Array.from({ length: 40 }, (_, i) => (flipped.includes(i) ? 'flipH' : null));
+  it('is said to be the other enantiomer when a deeper group is flipped one way', async () => {
+    expect(said(await deck(true, groups([36])))).toBe(true);
+  });
+  it('is not when the deeper groups flip it back, or none is flipped, or it has no wedge', async () => {
+    expect(said(await deck(true, groups([35, 38])))).toBe(false);
+    expect(said(await deck(true, groups([])))).toBe(false);
+    expect(said(await deck(false, groups([36])))).toBe(false);
+  });
+});

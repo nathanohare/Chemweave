@@ -7,6 +7,7 @@
 import { Doc } from '../model';
 import { Deck, DESIGN_SIZES, type SlideSize } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
+import { picturesMissed, repaintWhenPictures } from '../render/images';
 import { DESIGN_TEMPLATES, TEMPLATE_CATEGORIES, type DesignTemplate, fillTemplate, readyTemplate, templateSize } from '../design/templates';
 import { sizeLabel } from './design-panel';
 import { type TemplateCard, showTemplateWindow } from './template-window';
@@ -101,17 +102,28 @@ function thumb(t: DesignTemplate): HTMLCanvasElement {
     const size = templateSize(t);
     const deck = Deck.design(new Doc(), size, (d) => fillTemplate(d, t));
     const doc = deck.docOf(0);
-    try {
-      paintSlide(c, THUMB_W, THUMB_H, devicePixelRatio, { size, master: deck.master, layout: 'blank', index: 0 }, doc, 'rgba(0,0,0,0)');
-      const keep = document.createElement('canvas');
-      keep.width = c.width; keep.height = c.height;
-      keep.getContext('2d')?.drawImage(c, 0, 0);
-      // (only the pictures for one pixel size are kept: those for the screen left behind go)
-      for (const k of [...drawn.keys()]) if (!k.endsWith(`|${devicePixelRatio}`)) drawn.delete(k);
-      drawn.set(at, keep);
-    } catch {
-      // a picture that can't be drawn here (no canvas) leaves the card plain
-    }
+    // (true once it is drawn with its pictures in, and kept)
+    const paint = (): boolean => {
+      try {
+        const missed = picturesMissed();
+        paintSlide(c, THUMB_W, THUMB_H, devicePixelRatio, { size, master: deck.master, layout: 'blank', index: 0 }, doc, 'rgba(0,0,0,0)');
+        // (kept only once its pictures are in: one with grey boxes would be shown again as it is)
+        if (picturesMissed() !== missed) return false;
+        const keep = document.createElement('canvas');
+        keep.width = c.width; keep.height = c.height;
+        keep.getContext('2d')?.drawImage(c, 0, 0);
+        // (only the pictures for one pixel size are kept: those for the screen left behind go)
+        for (const k of [...drawn.keys()]) if (!k.endsWith(`|${devicePixelRatio}`)) drawn.delete(k);
+        drawn.set(at, keep);
+        return true;
+      } catch {
+        // a picture that can't be drawn here (no canvas) leaves the card plain
+        return false;
+      }
+    };
+    // (its pictures still loading draw grey at first: drawn and kept again once they are in, and no longer waited for then)
+    if (paint()) return;
+    const unwatch = repaintWhenPictures(c, () => { if (paint()) unwatch(); });
   });
   return c;
 }

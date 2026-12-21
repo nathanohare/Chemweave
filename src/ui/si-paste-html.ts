@@ -17,6 +17,8 @@ const BLOCKS = new Set(['P', 'DIV', 'LI', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H
 const CELLS = new Set(['TD', 'TH']);
 /** Elements that start on a line of their own (or a cell of their own): white space beside one is only the markup's. */
 const APART = new Set([...BLOCKS, ...CELLS, 'UL', 'OL', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'BR', 'HR', 'BLOCKQUOTE', 'PRE']);
+/** Elements whose text is never pasted: styles, scripts, the page's head and title, and an SVG's description, metadata and definitions. */
+const NOT_TEXT = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'DESC', 'METADATA', 'DEFS']);
 
 /** What pasted HTML holds, in order: words in a look, line breaks, cell breaks, and SI links. */
 type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; cell?: true } | { k: 'ref'; ref: string; cls: string; label: string; look: Look };
@@ -26,7 +28,7 @@ type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; ce
  * walk both kinds of paste share). With `cells`, a table's cells are apart by tabs and its rows
  * by line breaks, as their text/plain has them.
  */
-function pieces(html: string, cells: boolean): Piece[] {
+function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = () => true, left?: { out: boolean }): Piece[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const out: Piece[] = [];
   let startedAt = -1;
@@ -43,8 +45,9 @@ function pieces(html: string, cells: boolean): Piece[] {
       return;
     }
     if (!(node instanceof Element)) return;
-    const tag = node.tagName;
-    if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'HEAD' || tag === 'TITLE') return;
+    // (upper case: an SVG's <style> and <title> keep their tag names in lower case; an SVG's <desc>, <metadata> and <defs> are not shown either)
+    const tag = node.tagName.toUpperCase();
+    if (NOT_TEXT.has(tag)) return;
     if (tag === 'BR') { out.push({ k: 'br' }); return; }
     // (with `cells`, a tab as Word writes one: the spaces inside it are only for programs that don't know it, as in Document's paste)
     const tabs = cells ? /mso-tab-count\s*:\s*(\d+)/i.exec(node.getAttribute('style') ?? '') : null;
@@ -52,6 +55,9 @@ function pieces(html: string, cells: boolean): Piece[] {
     // a mention, citation or inline structure copied from an SI text box: the link itself (its label is drawn again)
     const ref = (node as HTMLElement).dataset?.ref;
     if (ref && (ref.startsWith(MENTION) || ref.startsWith(CITE) || ref.startsWith(STRUCT))) {
+      // (one the box pasted into can't show, a structure kept in another scheme's folder, is left out:
+      // it would show as "?" there and be dropped from the SI without a word)
+      if (!keep(ref)) { if (left) left.out = true; return; }
       out.push({ k: 'ref', ref, cls: ref.startsWith(CITE) ? 'si-cite' : ref.startsWith(STRUCT) ? 'si-inline-struct' : 'si-mention', label: (node.textContent ?? '').trim() || '?', look });
       return;
     }
@@ -94,9 +100,13 @@ const wrap = (s: string, look: Look): string => {
   return s;
 };
 
-/** The pasted HTML as plain text with only <b>, <i>, <u>, <sub>, <sup> and SI links (line breaks as <br> when `multiline`, else spaces). */
-export function cleanPastedHtml(html: string, multiline: boolean): string {
-  const out = pieces(html, false).map((p) => {
+/**
+ * The pasted HTML as plain text with only <b>, <i>, <u>, <sub>, <sup> and SI links (line breaks as <br> when `multiline`,
+ * else spaces); `keep` says which links the box pasted into keeps (all of them without it), and `left.out` is set when
+ * one was left out: then the copied text/plain, which still has its label, must not be pasted in its place.
+ */
+export function cleanPastedHtml(html: string, multiline: boolean, keep?: (ref: string) => boolean, left?: { out: boolean }): string {
+  const out = pieces(html, false, keep, left).map((p) => {
     switch (p.k) {
       case 'text': return wrap(esc(p.s), p.look);
       case 'ref': return wrap(`<span class="${p.cls}" contenteditable="false" data-ref="${attr(p.ref)}">${esc(p.label)}</span>`, p.look);
@@ -115,7 +125,7 @@ export interface PastedLook { a: number; b: number; look: Partial<Record<'bold' 
  * underlined, subscript or superscript (those alike next to each other joined), for the Live
  * Preview, which takes text and formats it as Home ▸ Font does.
  */
-export function pastedLooks(html: string): { text: string; looks: PastedLook[] } {
+export function pastedLooks(html: string): { text: string; looks: PastedLook[]; leftOut?: true } {
   let text = '';
   const looks: PastedLook[] = [];
   /** Spaces before a break go (and what they formatted). */
@@ -141,7 +151,10 @@ export function pastedLooks(html: string): { text: string; looks: PastedLook[] }
     if (last && last.b === a && JSON.stringify(last.look) === JSON.stringify(l)) last.b = text.length;
     else looks.push({ a, b: text.length, look: l });
   };
-  for (const p of pieces(html, true)) {
+  // (an inline structure, @struct{…}, is a picture in a scheme's conditions: the Live Preview takes
+  // text only, so it is left out rather than pasted as its "?")
+  const left = { out: false };
+  for (const p of pieces(html, true, (ref) => !ref.startsWith(STRUCT), left)) {
     if (p.k === 'text') add(p.s, p.look);
     else if (p.k === 'ref') add(p.label, p.look);
     // (a tab between cells at the very start is a first cell left empty: kept, or the cells after it move left; a tab Word wrote at the start of a paragraph is not)
@@ -150,5 +163,6 @@ export function pastedLooks(html: string): { text: string; looks: PastedLook[] }
   trimEnd();
   // (no line breaks at the end)
   while (text.endsWith('\n')) { text = text.slice(0, -1); trimEnd(); }
-  return { text, looks };
+  // (`leftOut`: an inline structure was left out, so the copied text/plain, which has its label, is not to be pasted instead)
+  return { text, looks, ...(left.out ? { leftOut: true as const } : {}) };
 }

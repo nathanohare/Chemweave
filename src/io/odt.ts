@@ -27,7 +27,7 @@ import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, p
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
-import { maxOf } from './min-max';
+import { maxOf, pushAll } from './min-max';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
@@ -82,8 +82,13 @@ export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were 
 const MAX_DEPTH = 64;
 /** How many times blocks past MAX_DEPTH can be read flat inside one another (a table in flat text holds more). */
 const MAX_FLAT = 4;
+/** Said when drawn shapes in the text (other than pictures and text boxes) are left out of an OpenDocument file. */
+export const ODT_SHAPES_NOTE = 'Drawn shapes were left out (pictures and text boxes in shape groups were read).';
+/** What a draw: element can hold that is not a shape of its own (ODF 1.3 Part 3, 10.3 and 10.6): not said as a shape left out. */
+const DRAW_PARTS = new Set(['glue-point', 'enhanced-geometry', 'equation', 'handle', 'param', 'image-map', 'contour-polygon', 'contour-path']);
 /** Said when styles.xml could not be read. */
 const DAMAGED_STYLES = 'The styles of this file were damaged and were left out; the text was read.';
+const DAMAGED_META = 'A part of this file that holds its properties was damaged and was left out; the text was read.';
 /** Said when lists, sections or text nested deeper than that are read flat. */
 export const NESTED_LIST = `Lists, sections and text nested more than ${MAX_DEPTH} levels deep were read flat: their text is kept, their nesting is not.`;
 
@@ -199,7 +204,7 @@ class OdtReader {
   read(): { doc: DocText; warnings: string[] } {
     // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
     // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
-    const parse = (name: string) => xmlPart(this.part(name));
+    const parse = (name: string) => xmlPart(this.part(name), name);
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');
@@ -224,8 +229,11 @@ class OdtReader {
     const hf = this.masterHf(stylesDoc, content, body);
     // the document's title (dc:title in meta.xml, ODF 1.3 Part 3, 4.3.1; saved the same way)
     // (meta.xml is optional: a damaged one, an unclosed comment or an entity, costs the title, not the document)
-    let title: string | undefined;
-    try { title = parse('meta.xml')?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim(); } catch { title = undefined; }
+    // (and is said, as docx-read says a damaged properties part; settings.xml holds only how the program last showed the file, which isn't read)
+    let meta: Document | null = null;
+    try { meta = parse('meta.xml'); } catch { meta = null; }
+    if (!meta && this.part('meta.xml')) this.warnings.add(DAMAGED_META);
+    const title = meta?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
     return { doc: this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
   }
 
@@ -758,7 +766,7 @@ class OdtReader {
     if (into) {
       // (a paragraph after the first is after a line break, even when the first was empty)
       if (into.paras.length) into.runs.push({ ...base, text: '\n' });
-      into.runs.push(...runs);
+      pushAll(into.runs, runs);
       const { style: _s, ...cellPs } = ps;
       const { style: _t, ...cellSoft } = softPs;
       into.paras.push(cellPs, ...Array.from({ length: breaks }, () => ({ ...cellSoft })));
@@ -824,6 +832,10 @@ class OdtReader {
       }
       if (n.nodeType !== 1) continue;
       const c = n as Element;
+      // (a drawing's shape in the text, ODF 1.3 Part 3, 10.3: a frame is a picture or a text box; a group, draw:g, and a link
+      // round shapes, draw:a (10.4.12), are looked into for their frames; any other shape, draw:custom-shape, draw:rect and the
+      // like, is left out with its own text, which is the shape's, not the paragraph's, and said so, as for Word files)
+      if (c.namespaceURI === NS.draw && c.localName !== 'frame') { this.drawShapes(c, look, out, link, cell); continue; }
       switch (c.localName) {
         case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name'), 'text').text) }, out, link, cell); break;
         case 'a': this.inline(c, look, out, attr(c, 'xlink', 'href') ?? undefined, cell); break;
@@ -863,6 +875,29 @@ class OdtReader {
           // fields (page numbers, dates, references) and anything else: the text they show
           this.inline(c, look, out, link, cell);
       }
+    }
+  }
+
+  /**
+   * A drawing's shape met in a paragraph's text other than a frame (ODF 1.3 Part 3, 10.3): a group (draw:g, 10.3.15) or a
+   * link (draw:a, 10.4.12) is looked into, at any depth, for the frames in it, which are read as pictures and text boxes in
+   * the paragraph, in the order of the text; any other shape is left out (said once). Walked with a list of what is left,
+   * not by calling itself, so deep groups in a damaged file can't overflow the stack.
+   */
+  private drawShapes(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell: boolean): void {
+    const todo: [Element, string | undefined][] = [[el, link]];
+    for (let next = todo.pop(); next; next = todo.pop()) {
+      const [c, at] = next;
+      if (c.namespaceURI !== NS.draw) continue;
+      if (c.localName === 'frame') { this.frame(c, look, out, cell, at); continue; }
+      if (c.localName === 'g' || c.localName === 'a') {
+        const to = c.localName === 'a' ? attr(c, 'xlink', 'href') ?? at : at;
+        for (let k = c.lastElementChild; k; k = k.previousElementSibling) todo.push([k, to]);
+        continue;
+      }
+      // (what a shape holds of its own, not a shape: its glue points, its outline's geometry and the like)
+      if (DRAW_PARTS.has(c.localName)) continue;
+      this.warnings.add(ODT_SHAPES_NOTE);
     }
   }
 
@@ -1181,6 +1216,8 @@ function bodyText(el: Element, inherited?: string): [string, string | undefined]
     const e = n as Element;
     const name = e.localName;
     if (n !== el && (name === 'note' || name === 'annotation' || name === 'frame' || name === 'deletion')) continue;
+    // (nor a drawing's shape, as inlineIn leaves it out)
+    if (n !== el && e.namespaceURI === NS.draw) continue;
     // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)
     if (e.namespaceURI === NS.text) {
       if (name === 'tab') { out.push(['\t', link]); continue; }

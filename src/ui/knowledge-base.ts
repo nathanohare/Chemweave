@@ -1213,7 +1213,9 @@ export class KnowledgeBaseWindow {
       { name: 'paste', label: 'Or paste the table', value: '', type: 'textarea', placeholder: 'Tab- or comma-separated; first line is the header', help: 'Leave this empty to choose a CSV or tab-separated file. Columns named "1H" or "13C" (ppm) are searched as chemical shifts.' },
     ], { ok: 'Import', note: 'A custom table, kept on this computer only and never shared with Chemweave. The first line names the columns.' });
     if (!how) return;
-    let text = how.paste.trim(), name = how.title.trim();
+    // (the paste as it is, not trimmed: a leading tab is the heading of an unnamed first column, and
+    // taking it off would move every heading one column left of its values)
+    let text = how.paste.trim() ? how.paste : '', name = how.title.trim();
     if (!text) {
       const f = await this.host.pickTable();
       if (!f) return;

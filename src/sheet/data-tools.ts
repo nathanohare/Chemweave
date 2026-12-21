@@ -679,7 +679,10 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       if (r >= MAX_ROWS || c >= MAX_COLS) continue;
       // (a cell an array spilled into has no input but shows a value: not blank for Paste Values)
       const spilled = from?.input === undefined && block.shown?.[si]?.[sj] !== undefined;
-      const blank = !from?.input && !from?.structure && !spilled;
+      // (a cell holding only a picture placed in it is not blank while the picture is pasted with it: see `asIs` below)
+      const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
+      const richGoes = !!from?.rich && !op && !block.foreign && block.from === s.wb && (o.what === 'all' || o.what === 'no-borders' || valuesOnly);
+      const blank = !from?.input && !from?.structure && !richGoes && !spilled;
       if (o.skipBlanks && blank) continue;
       const old = s.cell(r, c);
       if (o.what === 'notes') {
@@ -691,7 +694,6 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       // what goes in: a formula moved to its new cell, or what it showed when copied
       let input = from?.input;
       const shown = block.shown?.[si]?.[sj];
-      const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
       if (valuesOnly && input === undefined && shown !== undefined) input = shown;
       else if (input?.startsWith('=')) {
         if (valuesOnly && shown !== undefined) input = shown;
@@ -734,7 +736,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       // pasted as it was, and a legacy array formula (not turned on its side)
       const everything = (o.what === 'all' || o.what === 'no-borders') && !op;
       const same = everything && !!from?.input && input === from.input;
+      // (and a picture placed in the cell, as a plain paste keeps it: with All, and with Values as it is the cell's value,
+      // within the workbook that holds the picture; not a formula's, whose value is pasted in its place)
+      const asIs = !op && !block.foreign && input === from?.input && (everything || (valuesOnly && !input?.startsWith('=')));
       const kept = {
+        ...(asIs && from?.rich && block.from === s.wb ? { rich: { ...from.rich } } : {}),
         ...(same && from?.runs ? { runs: from.runs } : {}),
         ...(same && from?.compound ? { compound: from.compound } : {}),
         ...(everything && !o.transpose && from?.array && input?.startsWith('=') ? { array: { ...from.array } } : {}),
@@ -851,7 +857,9 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
       const old = s.cell(row, col);
       const input = f === 'text' ? (p ? `'${p}` : '') : p;
-      if (input) s.setCell(row, col, { input, style: f === 'text' ? { ...old?.style, numFmt: '@' } : old?.style, link: old?.link });
+      // a General piece is read as typing is: 5% or 10/22/2026 gets the format typing gives
+      if (input && f !== 'text') s.setInput(row, col, input);
+      else if (input) s.setCell(row, col, { input, style: { ...old?.style, numFmt: '@' }, link: old?.link });
       else s.setCell(row, col, { style: old?.style });
       col++;
     });
@@ -914,7 +922,8 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
 
 /**
  * Common words spelled with element symbols ("No" is nobelium, "OK" oxygen and potassium): read
- * as words, so "No" and "no" are still a repeat. NO (nitric oxide) beside No is the cost.
+ * as words, so "No" and "no" are still a repeat. Under an explicit chemistry heading, an
+ * all-capitals formula made of separate element symbols (NO) keeps its own spelling.
  */
 const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of', 'if', 'is', 'so', 'us', 'ok', 'hi', 'ho', 'now', 'sun']);
 
@@ -1022,8 +1031,9 @@ const CHEMICAL_HEADING = /smiles|structure|formula/i;
  */
 function rowKey(s: Sheet, cols: number[], head: number | null, first: number, last: number): (r: number) => string {
   const chemical = new Map<number, boolean>();
+  const explicit = new Set<number>();
   for (const c of cols) {
-    if (head !== null && CHEMICAL_HEADING.test(s.shownText(head, c))) { chemical.set(c, true); continue; }
+    if (head !== null && CHEMICAL_HEADING.test(s.shownText(head, c))) { chemical.set(c, true); explicit.add(c); continue; }
     let n = 0, like = 0, signal = false;
     for (let r = first; r <= last; r++) {
       if (s.cell(r, c)?.structure) { n++; like++; signal = true; continue; }
@@ -1036,7 +1046,12 @@ function rowKey(s: Sheet, cols: number[], head: number | null, first: number, la
   }
   const exact = (r: number, c: number): boolean => {
     if (s.cell(r, c)?.structure) return true;
-    return !!chemical.get(c) && moleculeLike(s.shownText(r, c).trim());
+    if (!chemical.get(c)) return false;
+    const t = s.shownText(r, c).trim();
+    if (explicit.has(c) && /^[A-Z]{2}$/.test(t) && WORDS.has(t.toLowerCase())) {
+      return formulaPart(t, false) && formulaPart(t[0] + t[1].toLowerCase(), false);
+    }
+    return moleculeLike(t);
   };
   // a drawing with no molecule worked out (still calculating, which shows as …, an error, or no
   // SMILES: a diagram, or no chemistry engine) is matched by the drawing itself, never by what it

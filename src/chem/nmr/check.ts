@@ -8,7 +8,7 @@ import { bracketStop, multParts, plainDigits, plainSpaces, peakCount, peakMultip
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { PEAK_DETAILS_START, SHIFT_DECIMAL, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote } from './frequency';
+import { PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutReferences } from './frequency';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -251,8 +251,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   const named = reportSolvent(text);
   if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
   else if (head) {
-    // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents)
-    const sol = preferredSolvent(head.before + ' ' + head.after);
+    // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents; not a
+    // reference's, "CDCl3 capillary", "external reference (TMS, CDCl3)": withoutReferences, outside review of PR #1282)
+    const sol = preferredSolvent(withoutReferences(head.before + ', ' + head.after));
     if (sol) out.solvent = sol.name;
   }
   // (a header after the shifts, "δ 7.26 (s, 1H) (400 MHz, CDCl3)", is taken out of the text; the shifts stay)
@@ -267,7 +268,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")
   // (the δ of the heading, not one written again after a comma before a later shift of the same
   // list: "δH (400 MHz, CDCl3) 7.26 (s, 1H), δH 2.10 (s, 3H)")
-  if (delta >= 0 && !/,\s*$/.test(body.slice(0, delta))) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d{1,3}[a-z']*\s*\(\s*[-−]?\d+\.\d)/, '');
+  // (but a δ after the header's comma, "(101 MHz, CDCl3), δ 171, 60", is the heading: outside review of PR #1290)
+  if (delta >= 0 && (!/,\s*$/.test(body.slice(0, delta)) || /^[\s,]*$/.test(body.slice(0, delta)))) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d{1,3}[a-z']*\s*\(\s*[-−]?\d+\.\d)/, '');
   // ("ppm" between a shift and its brackets, as in "7.26 ppm (s, 1H)")
   body = body.replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
   // (a δC or δH written again later in the list before a label with its shift in brackets, "δC1
@@ -289,14 +291,18 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     }
   } else {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*(\\())?`, 'g');
-    // (a whole number is a shift in the run of numbers that starts the list straight after an early header, "(101 MHz,
-    // CDCl3) 170, 128, 21" or "C=O 170, CH 128.4", as the SI Project reads it (listStartsAt); elsewhere bare whole
-    // numbers are no shifts: years, counts)
-    let run = !!head && !head.late && delta < 0 && listStartsAt(body, 0), runEnd = 0;
+    // (a whole number is a shift in the run of numbers that starts the list straight after an early header or a δ, "(101
+    // MHz, CDCl3) 170, 128, 21", "C=O 170, CH 128.4", "δ 171 C, 60 CH2, 21 CH3", as the SI Project reads it (listStartsAt;
+    // after a δ: outside review of PR #1282); elsewhere bare whole numbers are no shifts: years, counts)
+    let run = (delta >= 0 || (!!head && !head.late)) && listStartsAt(body, 0), runEnd = 0;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
+      // (a number with a unit after it, or a year, is a condition and no shift, and ends the list's first run: "170.5,
+      // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCondition, as the SI Project reads
+      // them; outside review of PR #1282)
+      if (!m[3] && isCondition(body, m.index, m.index + m[0].length)) { run = false; continue; }
       if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
@@ -309,8 +315,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   }
   return out;
 }
-/** What may stand between two shifts of a list's first run: a comma, semicolon or line break, and a short label ("CH"). */
-const RUN_GAP = /^[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
+/** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
+ *  outside review of PR #1282), a comma, semicolon or line break, and a short label ("CH"). */
+const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
 
 /**
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label

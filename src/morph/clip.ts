@@ -38,6 +38,12 @@ export interface Plan {
    * no step of their own, but part of the scheme as drawn (the Whole Scheme style shows them).
    */
   still?: number[];
+  /**
+   * Turn steps whose two structures an equivalency sign actually joins (`signs[i]` for step i):
+   * a structure split off on its own only because a sign is elsewhere on its side (A + B = B′)
+   * is not a redrawing. Left out when no step is joined so.
+   */
+  signs?: boolean[];
 }
 
 export type StepKind = 'morph' | 'turn' | 'next';
@@ -214,6 +220,8 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       }
     }
     if (g.length > 1) g.sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * f.u.x + (p.y - q.y) * f.u.y; });
+    // (one taken in this way across an equivalency sign is a redrawing, each its own, as `side` makes them)
+    if (g.some((a) => g.some((b) => a !== b && linked(a, b)))) s.r = g.map((it) => [it]);
   }
 
   const groups: Item[][] = [];
@@ -229,6 +237,8 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
+    const signs = kinds.map((k, i) => k === 'turn' && groups[i].length === 1 && groups[i + 1]?.length === 1 && linked(groups[i][0], groups[i + 1][0]));
+    if (signs.some(Boolean)) out.signs = signs;
     // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
     const used = new Set(arrows), taken = new Set(groups.flat().map((it) => it.ref));
     const still = new Set<number>();
@@ -487,6 +497,18 @@ export function savedMorph(doc: Doc, plan: Plan, i: number): MorphStep | undefin
   return undefined;
 }
 
+/**
+ * A step whose atoms move across the page (not turned in 3-D): the product laid over the start by this pairing, and
+ * how its frames turn, change Kekulé structure and flip. As buildSteps makes such a step, and Edit Pairing for a turn
+ * that could not be measured in 3-D with the pairs typed.
+ */
+export function flatFit(A: MScene, Bdrawn: MScene, map: Mapping): { B: MScene; opt: FrameOptions } {
+  const B = align(A, Bdrawn, map);
+  const turn = turnPlan(A, B, map.nmap);
+  const kek = kekuleShift(A, B, map.nmap, map.bmap);
+  return { B, opt: { turn, kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null, flip: reflectionAxis(A, B, map.nmap) } };
+}
+
 /** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
 export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphStep | undefined)[], probe = 25): Step[] {
   const anums = plan.poses.some((p) => p) || plan.kinds.includes('turn') ? sourceAttr(doc, 'AtomNumber') : undefined;
@@ -552,14 +574,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       flat = false;
       map = resolve({}, A, Bdrawn, kind === 'turn');
     }
-    const B = align(A, Bdrawn, map);
-    const turn = turnPlan(A, B, map.nmap);
-    const kek = kekuleShift(A, B, map.nmap, map.bmap);
-    const opt: FrameOptions = {
-      turn,
-      kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null,
-      flip: reflectionAxis(A, B, map.nmap),
-    };
+    const { B, opt } = flatFit(A, Bdrawn, map);
     out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...keptNote(error), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });
     prev = B;
   }

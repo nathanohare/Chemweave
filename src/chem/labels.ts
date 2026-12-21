@@ -4,7 +4,7 @@
 import { passParam, type Rect } from '../geom';
 import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -357,12 +357,20 @@ export interface Token {
  * Split label text into tokens. Abbreviations win over elements, as in ChemDraw
  * (so "Ac" is acetyl and "Pr" is propyl).
  */
-/** May a name such as COD (DT_FORMULA) be read as a formula here: right after C, H, O, N, S or B, or after another nonmetal in a label with no metal? */
-function splitsAsFormula(out: readonly Token[], label: string): boolean {
+/**
+ * May a name such as COD (DT_FORMULA) be read as a formula here: right after C, H, O, N, S or B, or
+ * after another nonmetal in a label with no metal? And right after an organic group (Ph, Me), in a
+ * label with no metal, when the name starts with its carbon (PhCOD, benzaldehyde-d), not with N, O,
+ * S or B (MeNBD is methylnorbornadiene, not MeN-B-D), and never in a metal's label (PtMe2COD is
+ * cyclooctadiene on platinum).
+ */
+function splitsAsFormula(out: readonly Token[], label: string, name: string): boolean {
   const last = out[out.length - 1];
+  const noMetal = () => !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
+  if (last?.kind === 'nick' && ['Ph', 'Me', 'Et', 'Bn', 'Bu', 'iPr', 'tBu'].includes(last.text)) return name.startsWith('C') && noMetal();
   if (!last || last.kind !== 'el' || isMetal(elementNumber(last.text) ?? 0)) return false;
   if (['C', 'H', 'O', 'N', 'S', 'B'].includes(last.text)) return true;
-  return !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
+  return noMetal();
 }
 
 export function tokenize(label: string): Token[] {
@@ -379,7 +387,7 @@ export function tokenize(label: string): Token[] {
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
     const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
-      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, label)));
+      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, label, n)));
     if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
@@ -404,7 +412,8 @@ export function tokenize(label: string): Token[] {
       }
       const chainIn = open >= 0 && out[open + 1]?.kind === 'el' && ['C', 'Si'].includes(out[open + 1].text);
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
-      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest));
+      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+        || (before?.text === '(' && /^Pt-?Bu3\)/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
       // atom: CONiPr2 or SO2NiPr2, an amide or sulfonamide; review of PR #1074)
@@ -1307,6 +1316,7 @@ export function kekulize(g: MiniGraph): MiniBond[] {
   const degree = g.atoms.map(() => 0);
   const used = g.atoms.map(() => 0);
   for (const b of g.bonds) {
+    if (b.order === 9) continue;
     degree[b.a]++; degree[b.b]++;
     const order = b.order === 1.5 ? 1 : b.order;
     used[b.a] += order;
@@ -2670,6 +2680,20 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
 
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
   const r: LabelRead = { g: null, over: [] };
+  if (!NICKNAMES[label]) label = metalFormula(label);
+  if (label === '(RhCl(COD))2' && !NICKNAMES[label]) {
+    // The two RhCl(COD) units share chlorides. The extra coordination bonds
+    // are added by givenPairs for drawing and files, without consuming valence.
+    const unit = buildLabel('RhCl(COD)', 0);
+    if (!unit.g) return r;
+    const n = unit.g.atoms.length;
+    r.g = {
+      atoms: [...unit.g.atoms, ...unit.g.atoms].map((a) => ({ ...a })),
+      bonds: [...unit.g.bonds, ...unit.g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n }))],
+    };
+    r.over = [...unit.over, ...unit.over.map((o) => ({ ...o, atom: o.atom + n }))];
+    return r;
+  }
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
   if (!nick && (isGenericLabel(label) || isElementList(label))) r.g = { atoms: [{ z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [] };
@@ -2696,14 +2720,18 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     // (a mass number written before it goes with the first element's atoms, wherever they end up)
     const lead = items?.[0];
     if (mass && items && lead && 'tok' in lead && lead.tok.kind === 'el') items = [{ ...lead, tok: { ...lead.tok, mass } }, ...items.slice(1)];
-    const rev = items && ext > 0 ? reversedItems(items, ext) : null;
+    // (a group 13 metal written after its ligands, Me2Al, Et2AlCl or ClAlEt2, joined by the metal,
+    // which takes the bond as an acceptor, as AlEt2Cl is: not by its Cl or an ethyl carbon)
+    const rev = items && ext > 0 ? (ateFirst(items) ?? reversedItems(items, ext)) : null;
     if (rev === 'unread') items = null;
     else if (rev) {
       const t = rev.map(itemText).join('');
       // (not with a mass number written in it, which the abbreviation's atoms wouldn't keep)
       if (NICKNAMES[t] && !rev.some((x) => 'tok' in x && !!x.tok.mass)) nick = t;
       else items = rev;
-    } else if (items && ext === 0) items = carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? leadingGroupsFirst(items) ?? items;
+    // (a group 13 metal written after its ligands taking a dative bond, ClAlEt2 or EtAlCl2, read from the
+    // metal too, the acceptor, as for an ordinary bond; outside review of PR #1318)
+    } else if (items && ext === 0) items = carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? leadingGroupsFirst(items) ?? items;
   }
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];
@@ -2712,8 +2740,56 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     b.seq(items);
     r.g = b.finish();
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
+    // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a
+    // dative bond: N≡N and O=O, as the species are, not the N–N or O–O chain a count is read as,
+    // which the valence rule fills with hydrogens to hydrazine or hydrogen peroxide)
+    // (only uncharged: a charge given the label is the molfile writer's to place, which keeps the chain
+    // for it, as before: O=O with an O⁻ is no valid structure; diatomicOrder)
+    // (and only the element itself, not an abbreviation of one's own or a file's under the name, its
+    // atoms what it was defined as; outside review of PR #1318)
+    const order = ext === 0 && !charge && !nick ? diatomicOrder(label) : undefined;
+    const z = elementNumber(label.trim()[0]);
+    if (order && r.g?.atoms.length === 2 && r.g.bonds.length === 1 && r.g.atoms.every((x) => !x.dummy && x.z === z)) r.g = { ...r.g, bonds: [{ ...r.g.bonds[0], order }] };
   }
   return r;
+}
+
+/** The bond of a homonuclear diatomic molecule a label of two atoms of the element is (N2, O2). */
+const DIATOMIC_ORDER: Record<string, number> = { N: 3, O: 2 };
+
+/**
+ * The bond order of the diatomic molecule a label is, N≡N for N2 and O=O for O2 (no charge written
+ * in it), or undefined for any other label. Read so when the label takes no bond from the structure.
+ */
+export function diatomicOrder(label: string): number | undefined {
+  const m = /^(N|O)2$/.exec(label.trim());
+  return m ? DIATOMIC_ORDER[m[1]] : undefined;
+}
+
+/** Group 13 metals, which take a fourth bond as an acceptor (an ate complex). */
+const ATE_METALS = new Set(['Al', 'Ga', 'In', 'Tl']);
+
+/** A bonded label with a group 13 metal written after its ligands (Me2Al, Et2AlCl, ClAlEt2) read from the metal, or null. */
+function ateFirst(items: Item[]): Item[] | null {
+  const lead = items[0];
+  if (lead && 'tok' in lead && lead.tok.kind === 'el' && ATE_METALS.has(lead.tok.text)) return null;
+  const metals = items.filter((it) => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0));
+  if (metals.length !== 1) return null;
+  const m = metals[0] as { tok: Token };
+  if (!ATE_METALS.has(m.tok.text) || m.tok.count > 1 || m.tok.charge || items.some(isBond)) return null;
+  const k = items.indexOf(m);
+  // (only groups before it, each ending where it is written (Me2, Cl, iBu2), as leadingGroupsFirst
+  // takes them: one Cl before it is enough here, ClAlEt2, as the metal is the acceptor either way)
+  // (and only one-bond groups after it too, Et2AlCl: a group after it that takes another bond, the O
+  // of Me2AlO or the CH2 of Me2AlCH2, carries the bond, the label read backwards; outside review of PR #1318)
+  const ends = (it: Item) => terminal(it) && !('tok' in it && it.tok.kind === 'generic');
+  if (!items.slice(0, k).every(ends) || !items.slice(k + 1).every(ends)) return null;
+  const front = items.slice(0, k).map((it): Item => {
+    if (!('tok' in it)) return 'group' in it && !it.hang ? { ...it, rev: true } : it;
+    const t = it.tok;
+    return t.kind === 'el' && Math.max(1, t.count) === 1 && !t.charge ? { group: [it], count: 1, charge: '', hang: true } : it;
+  });
+  return [m, ...front, ...items.slice(k + 1)];
 }
 
 /**
@@ -2803,6 +2879,9 @@ export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGr
  */
 export function labelAtomAt(label: string, ext: number, at: number, takes = 1, toMetal = false, others = ext - takes): number | null {
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
+  // (a metal complex read in another spelling, Pd[P(Ph)3]2 as Pd(PPh3)2: the characters of the text
+  // as written are not those it was read from, so no character tells an atom; the first atom joins)
+  if (metalFormula(label) !== label) return null;
   // (the graph first: it is null for a label too big to read, so the text is never spelled out past it)
   const g = labelGraph(label, ext);
   if (!g || g.atoms.length < 2) return null;

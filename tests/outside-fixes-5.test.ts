@@ -24,6 +24,7 @@ import type { TableData, TextRun } from '../src/model';
 import * as rt from '../src/richtext';
 import { boxOf } from '../src/objects';
 import { defaultMaster } from '../src/deck/deck';
+import { scalesLinearly } from './matrix';
 
 // (the dialog's answer is given by the test)
 const answer = vi.hoisted(() => ({ values: {} as Record<string, string> }));
@@ -261,13 +262,17 @@ describe('RTF reader ▸ an empty paragraph between a row\'s cells keeps its boo
 describe('RTF reader ▸ many optional hyphens before page breaks read quickly', () => {
   // (25,000 pairs: about 30 ms read in a straight line, over half a second when each one looked back over
   // all the empty runs before it; more pairs made the old code run out of memory, which stops the whole file)
-  it('reads a footnote of many \\- and \\page pairs in good time', () => {
-    const rtf = `{\\rtf1\\pard X{\\footnote ${'\\-\\page'.repeat(25000)} end}\\par}`;
-    const t0 = Date.now();
-    readRtf(rtfBytes(rtf));
-    expect(Date.now() - t0).toBeLessThan(300);
+  // (timed against a tenth as many, not against a fixed budget, so a slow or busy runner does not fail it: a reader
+  // that looks back over every run before each pair takes about a hundred times as long for ten times the pairs)
+  it('reads a footnote of many \\- and \\page pairs in time that grows with the pairs, not their square', () => {
+    const rtf = (n: number) => rtfBytes(`{\\rtf1\\pard X{\\footnote ${'\\-\\page'.repeat(n)} end}\\par}`);
+    // (the quickest of three reads of each, so a pause for garbage collection in one does not count)
+    const cost = (n: number) => { const b = rtf(n); let best = Infinity; for (let k = 0; k < 3; k++) { const t0 = performance.now(); readRtf(b); best = Math.min(best, performance.now() - t0); } return Math.max(best, 1); };
+    cost(2500);
+    const got = scalesLinearly(cost, 2500, 25000);
+    expect(got.ok, `ratio ${got.ratio.toFixed(1)} over ${got.allowed}`).toBe(true);
   });
-}, 30_000);
+}, 60_000);
 
 describe('Document ▸ the Drop-Down Form Field dialog keeps blank entries', () => {
   async function apply(items: string[], value: string | undefined, typed: string) {

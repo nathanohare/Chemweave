@@ -17,10 +17,18 @@ function extOf(name: string): string {
   return /\.([^.\\/]+)$/.exec(name)?.[1].toLowerCase() ?? '';
 }
 
-/** Whether a file shows its contents (otherwise it shows as an icon). */
-export function showsContents(name: string): boolean {
+/**
+ * Whether a file shows its contents (otherwise it shows as an icon). Given its bytes, a picture is
+ * told as objectPicture tells it, by what the bytes are and whether their size can be read, so a
+ * .tif holding a PNG shows its contents and a .png holding a TIFF an icon.
+ */
+export function showsContents(name: string, bytes?: Uint8Array): boolean {
   const ext = extOf(name);
-  return ext === 'xlsx' || ext === 'xlsm' || ext === 'pdf' || !!pictureMime(name, new Uint8Array(0));
+  if (ext === 'xlsx' || ext === 'xlsm' || ext === 'pdf') return true;
+  const mime = pictureMime(name, bytes ?? new Uint8Array(0));
+  if (bytes) return !!mime && !!imageSize(bytes, mime);
+  // (a TIFF picture can't be read here: it is shown as an icon, objectPicture)
+  return !!mime && mime !== 'image/tiff';
 }
 
 /**

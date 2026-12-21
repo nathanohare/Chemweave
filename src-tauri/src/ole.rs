@@ -6,13 +6,18 @@
 // Documents", IOleObject, IPersistStorage, IDataObject): nothing here comes from another program.
 //
 // - A drawing copied here goes on the clipboard as one of these objects ("Embed Source") as well
-//   as the picture, so Word pastes an object that keeps the drawing (CDXML, in a "CDXML" stream).
+//   as the picture, so Word pastes an object that keeps the drawing (CDXML, in a "CDXML" stream)
+//   and its picture (a presentation stream, ole_pres.rs: Word and PowerPoint draw the object from
+//   it, and refuse an object without one; coordinators #1434).
 // - Double-clicking it in Word starts this app (or reaches the running one) with the drawing,
 //   which opens in a tab of its own. Saving that tab puts the drawing and a fresh picture back in
 //   the Word document; closing the tab ends the editing.
 //
 // All the objects live on one thread of their own with its own message loop, as COM wants, so
-// Word's calls never run inside the window's event loop.
+// Word's calls never run inside the window's event loop. They are not agile (`Agile = false`):
+// the windows crate makes objects agile by default, and COM then hands Word's calls to its
+// multithreaded apartment instead, off this thread, where the open drawings (kept per thread) are
+// not found and their state is shared between threads unguarded (coordinators #1435).
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -83,9 +88,104 @@ pub fn ole_close(id: u32) -> Result<(), String> {
 #[tauri::command]
 pub fn ole_object_folder() -> Result<String, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join("Chemweave objects").join(format!("{stamp:x}"));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
+    let dir = objects_parent().join(format!("{stamp:x}"));
+    private_dir(&dir).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
     Ok(dir.to_string_lossy().into_owned())
+}
+
+/// The folder the objects' folders are made in. On Linux and other Unix systems the temporary
+/// folder is shared by every user, so it is named for this user ("Chemweave objects 1000"): one
+/// made by another user, first or on purpose, never stops this one's objects from opening.
+fn objects_parent() -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        // (SAFETY: getuid has no preconditions and cannot fail)
+        let me = unsafe { libc::getuid() };
+        std::env::temp_dir().join(format!("Chemweave objects {me}"))
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir().join("Chemweave objects")
+    }
+}
+
+/// A new folder that only this user can open: on Linux the system's temporary folder is shared by
+/// every user, so the object's file is not left readable by the others, and another user can't
+/// swap the folder for one of theirs. The folder above it must be a real folder of this user's
+/// (not a link, not another user's), made 0700 if this program made it earlier with a looser mode;
+/// the object's own folder must not be there already. Windows and macOS give each user a temporary
+/// folder of their own.
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    if let Some(parent) = dir.parent() {
+        b.recursive(true);
+        b.create(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let m = std::fs::symlink_metadata(parent)?;
+            // (SAFETY: getuid has no preconditions and cannot fail)
+            let me = unsafe { libc::getuid() };
+            if !m.file_type().is_dir() || m.uid() != me {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} belongs to another user", parent.display())));
+            }
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
+        b.recursive(false);
+    }
+    // (fails if something is there already, so a folder or link made beforehand is never used)
+    b.create(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod private_dir_tests {
+    use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn object_folder_is_only_this_users() {
+        let d = super::ole_object_folder().unwrap();
+        let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        let parent = std::path::Path::new(&d).parent().unwrap();
+        assert_eq!(std::fs::metadata(parent).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir(&d);
+    }
+
+    #[test]
+    fn each_user_has_a_folder_of_their_own_for_objects() {
+        // (SAFETY: getuid has no preconditions and cannot fail)
+        let me = unsafe { libc::getuid() };
+        let d = super::ole_object_folder().unwrap();
+        let parent = std::path::Path::new(&d).parent().unwrap();
+        assert_eq!(parent.file_name().unwrap().to_string_lossy(), format!("Chemweave objects {me}"));
+        let _ = std::fs::remove_dir(&d);
+    }
+
+    #[test]
+    fn a_folder_made_beforehand_is_not_used() {
+        let base = std::env::temp_dir().join(format!("chemweave-private-dir-test-{}", std::process::id()));
+        let leaf = base.join("x");
+        std::fs::create_dir_all(&leaf).unwrap();
+        assert!(super::private_dir(&leaf).is_err());
+        // nor a link in the place of the folder above
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(super::private_dir(&link.join("y")).is_err());
+        assert!(!real.join("y").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// Whether the object type is registered (Windows); always false elsewhere.
@@ -203,6 +303,7 @@ fn hand_over(app: &tauri::AppHandle, edit: Edit) {
 #[cfg(windows)]
 pub(crate) mod win {
     use super::{hand_over, Edit};
+    use crate::ole_pres;
     use crate::file_types::win::{delete_tree, exists, set_string};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
@@ -212,10 +313,10 @@ pub(crate) mod win {
     use tauri::Emitter;
     use windows::core::{implement, w, ComObject, IUnknown, IUnknownImpl, Interface, Ref, BOOL, GUID, HRESULT, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        CLASS_E_NOAGGREGATION, DV_E_DVASPECT, DV_E_FORMATETC, E_FAIL, E_NOTIMPL, E_OUTOFMEMORY, HGLOBAL, HWND, LPARAM, LRESULT, OLE_E_BLANK,
+        GlobalFree, CLASS_E_NOAGGREGATION, DV_E_DVASPECT, DV_E_FORMATETC, E_FAIL, E_NOTIMPL, E_OUTOFMEMORY, HGLOBAL, HWND, LPARAM, LRESULT, OLE_E_BLANK,
         OLE_E_NOCONNECTION, POINTL, RECT, SIZE, S_FALSE, S_OK, WPARAM,
     };
-    use windows::Win32::Graphics::Gdi::{DeleteEnhMetaFile, DeleteMetaFile, GetDC, GetWinMetaFileBits, ReleaseDC, SetEnhMetaFileBits, SetMetaFileBitsEx, LOGPALETTE, MM_ANISOTROPIC};
+    use windows::Win32::Graphics::Gdi::{DeleteEnhMetaFile, DeleteMetaFile, GetDC, GetEnhMetaFileBits, GetWinMetaFileBits, ReleaseDC, SetEnhMetaFileBits, SetMetaFileBitsEx, LOGPALETTE, MM_ANISOTROPIC};
     use windows::Win32::System::Com::StructuredStorage::{
         CreateILockBytesOnHGlobal, GetHGlobalFromILockBytes, IPersistStorage, IPersistStorage_Impl, IStorage, ReadClassStg,
         StgCreateDocfileOnILockBytes, StgOpenStorageOnILockBytes, WriteClassStg, WriteFmtUserTypeStg,
@@ -226,7 +327,7 @@ pub(crate) mod win {
         DVASPECT_CONTENT, FORMATETC, REGCLS_MULTIPLEUSE, STGMEDIUM, STGMEDIUM_0, STGM_CREATE, STGM_DIRECT, STGM_READ, STGM_READWRITE,
         STGM_SHARE_EXCLUSIVE, STGM_WRITE, TYMED_ENHMF, TYMED_HGLOBAL, TYMED_MFPICT,
     };
-    use windows::Win32::System::DataExchange::{RegisterClipboardFormatW, METAFILEPICT};
+    use windows::Win32::System::DataExchange::{RegisterClipboardFormatW, SetWinMetaFileBits, METAFILEPICT};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
     use windows::Win32::System::Ole::{
         CreateOleAdviseHolder, IEnumOLEVERB, IOleAdviseHolder, IOleClientSite, IOleObject, IOleObject_Impl, OleInitialize, OleRegEnumFormatEtc,
@@ -407,7 +508,8 @@ pub(crate) mod win {
 
     // ---- the class factory ----
 
-    #[implement(IClassFactory)]
+    // (not agile: Word's calls come through this thread's message loop, see the top of the file)
+    #[implement(IClassFactory, Agile = false)]
     struct Factory;
 
     impl IClassFactory_Impl for Factory_Impl {
@@ -432,6 +534,8 @@ pub(crate) mod win {
     struct State {
         cdxml: String,
         emf: Vec<u8>,
+        /// the size saved with the picture, for a picture that could not be read back
+        size: Option<SIZE>,
         site: Option<IOleClientSite>,
         advise: Option<IOleAdviseHolder>,
         data_advise: Option<IDataAdviseHolder>,
@@ -442,7 +546,9 @@ pub(crate) mod win {
         dirty: bool,
     }
 
-    #[implement(IOleObject, IDataObject, IPersistStorage)]
+    // (not agile, as Factory: every call runs on the object thread, which keeps OPEN, so `s` is
+    // never touched from two threads)
+    #[implement(IOleObject, IDataObject, IPersistStorage, Agile = false)]
     #[derive(Default)]
     struct Embedded {
         s: RefCell<State>,
@@ -458,12 +564,85 @@ pub(crate) mod win {
 
     /// The picture's size in hundredths of a millimetre, from the EMF header's frame.
     fn extent(emf: &[u8]) -> Option<SIZE> {
-        if emf.len() < 40 {
+        ole_pres::emf_size(emf).map(|(cx, cy)| SIZE { cx, cy })
+    }
+
+    /// The size a new, empty drawing answers with until it is saved (Insert > Object): 5 cm by
+    /// 2.5 cm, in hundredths of a millimetre. A container asks before it shows the object and
+    /// gives up on one with no size; the first save sends the drawing's own.
+    const NEW_SIZE: SIZE = SIZE { cx: 5000, cy: 2500 };
+
+    /// A new, empty drawing's picture: blank, NEW_SIZE, so GetExtent, GetData and the picture the
+    /// document saves with it all agree until the first save here sends the drawing's own.
+    fn blank_picture() -> Vec<u8> {
+        ole_pres::blank_emf(NEW_SIZE.cx, NEW_SIZE.cy)
+    }
+
+    /// An old-style metafile (WMF) made by Windows from the EMF, for programs that want one and
+    /// for the picture saved with the object. Windows keeps the EMF itself inside it as comments,
+    /// so it comes back whole (`emf_of`). It needs a reference device, the screen's: with none
+    /// the conversion can fail (coordinators #180).
+    fn wmf_of(emf: &[u8]) -> Option<Vec<u8>> {
+        unsafe {
+            let h = SetEnhMetaFileBits(emf);
+            if h.is_invalid() {
+                return None;
+            }
+            let screen = GetDC(None);
+            if screen.is_invalid() {
+                let _ = DeleteEnhMetaFile(Some(h));
+                return None;
+            }
+            let n = GetWinMetaFileBits(h, None, MM_ANISOTROPIC.0, screen);
+            let mut bits = vec![0u8; n as usize];
+            let got = if n > 0 { GetWinMetaFileBits(h, Some(&mut bits), MM_ANISOTROPIC.0, screen) } else { 0 };
+            let _ = ReleaseDC(None, screen);
+            let _ = DeleteEnhMetaFile(Some(h));
+            (got > 0).then(|| {
+                bits.truncate(got as usize);
+                bits
+            })
+        }
+    }
+
+    /// The EMF back from a picture saved with an object: an EMF as it is, or one Windows makes from
+    /// a WMF (the original, when the WMF was made from one).
+    fn emf_of(data: &[u8], size: SIZE) -> Option<Vec<u8>> {
+        if ole_pres::is_emf(data) {
+            return Some(data.to_vec());
+        }
+        unsafe {
+            let pict = METAFILEPICT { mm: MM_ANISOTROPIC.0, xExt: size.cx, yExt: size.cy, hMF: Default::default() };
+            let screen = GetDC(None);
+            let h = SetWinMetaFileBits(data, (!screen.is_invalid()).then_some(screen), Some(&pict));
+            if !screen.is_invalid() {
+                let _ = ReleaseDC(None, screen);
+            }
+            if h.is_invalid() {
+                return None;
+            }
+            let n = GetEnhMetaFileBits(h, None);
+            let mut bits = vec![0u8; n as usize];
+            let got = if n > 0 { GetEnhMetaFileBits(h, Some(&mut bits)) } else { 0 };
+            let _ = DeleteEnhMetaFile(Some(h));
+            (got > 0).then(|| {
+                bits.truncate(got as usize);
+                bits
+            })
+        }
+    }
+
+    /// The picture saved with an object (its first presentation stream), and its size.
+    fn read_picture(stg: &IStorage) -> Option<(Vec<u8>, SIZE)> {
+        let name = wide(ole_pres::PRES_STREAM);
+        let stream: IStream = unsafe { stg.OpenStream(PCWSTR(name.as_ptr()), None, STGM_READ | STGM_SHARE_EXCLUSIVE, 0) }.ok()?;
+        let bytes = read_all(&stream).ok()?;
+        let p = ole_pres::read_presentation(&bytes)?;
+        let size = SIZE { cx: p.width, cy: p.height };
+        if ![ole_pres::CF_METAFILEPICT, ole_pres::CF_ENHMETAFILE].contains(&p.format) {
             return None;
         }
-        let at = |i: usize| i32::from_le_bytes([emf[i], emf[i + 1], emf[i + 2], emf[i + 3]]);
-        let (l, t, r, b) = (at(24), at(28), at(32), at(36));
-        (r > l && b > t).then_some(SIZE { cx: r - l, cy: b - t })
+        Some((emf_of(p.data, size).unwrap_or_default(), size))
     }
 
     fn global(bytes: &[u8]) -> windows::core::Result<HGLOBAL> {
@@ -481,6 +660,10 @@ pub(crate) mod win {
 
     fn read_stream(stg: &IStorage) -> windows::core::Result<String> {
         let stream: IStream = unsafe { stg.OpenStream(STREAM, None, STGM_READ | STGM_SHARE_EXCLUSIVE, 0)? };
+        Ok(String::from_utf8_lossy(&read_all(&stream)?).into_owned())
+    }
+
+    fn read_all(stream: &IStream) -> windows::core::Result<Vec<u8>> {
         let mut out = Vec::new();
         let mut buf = vec![0u8; 65536];
         loop {
@@ -490,20 +673,88 @@ pub(crate) mod win {
                 break;
             }
             out.extend_from_slice(&buf[..got as usize]);
+            // (a document's bytes: a stream longer than any drawing is not read on without end)
+            if out.len() > ole_pres::MAX_STREAM {
+                return Err(E_OUTOFMEMORY.into());
+            }
         }
-        Ok(String::from_utf8_lossy(&out).into_owned())
+        Ok(out)
     }
 
-    fn write_storage(stg: &IStorage, cdxml: &str) -> windows::core::Result<()> {
+    /// The drawing (and the size of its picture, when it has one) in an object's storage. The size
+    /// is only a help for opening it before its picture is read (Load), so a size that can't be
+    /// written does not stop the drawing being saved.
+    fn write_storage(stg: &IStorage, cdxml: &str, size: Option<SIZE>) -> windows::core::Result<()> {
         unsafe {
             let stream = stg.CreateStream(STREAM, STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0)?;
-            let mut put = 0u32;
-            stream.Write(cdxml.as_ptr() as _, cdxml.len() as u32, Some(&mut put)).ok()?;
+            write_all(&stream, cdxml.as_bytes())?;
+            if let Some(size) = size {
+                let name = wide(ole_pres::SIZE_STREAM);
+                let _ = stg
+                    .CreateStream(PCWSTR(name.as_ptr()), STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0)
+                    .and_then(|stream| write_all(&stream, &ole_pres::size_bytes(size.cx, size.cy)));
+            }
             WriteClassStg(stg, &CLSID)?;
             let name: Vec<u16> = NAME.encode_utf16().chain(std::iter::once(0)).collect();
             WriteFmtUserTypeStg(stg, cf_cdxml(), PCWSTR(name.as_ptr()))?;
         }
         Ok(())
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// The size kept beside the drawing (ole_pres::SIZE_STREAM), if any.
+    fn read_size(stg: &IStorage) -> Option<SIZE> {
+        let name = wide(ole_pres::SIZE_STREAM);
+        let stream: IStream = unsafe { stg.OpenStream(PCWSTR(name.as_ptr()), None, STGM_READ | STGM_SHARE_EXCLUSIVE, 0) }.ok()?;
+        // (eight bytes are all it holds: no more is read of it)
+        ole_pres::read_size(&read_at_most(&stream, 8).ok()?).map(|(cx, cy)| SIZE { cx, cy })
+    }
+
+    /// Up to `max` bytes from the start of a stream (fewer when it is shorter).
+    fn read_at_most(stream: &IStream, max: usize) -> windows::core::Result<Vec<u8>> {
+        let mut out = vec![0u8; max];
+        let mut have = 0usize;
+        while have < max {
+            let mut got = 0u32;
+            unsafe { stream.Read(out[have..].as_mut_ptr() as _, (max - have) as u32, Some(&mut got)).ok()? };
+            if got == 0 {
+                break;
+            }
+            have += got as usize;
+        }
+        out.truncate(have);
+        Ok(out)
+    }
+
+    fn write_all(stream: &IStream, bytes: &[u8]) -> windows::core::Result<()> {
+        // (no more than Load reads back: a drawing saved that could not be opened again is refused)
+        if !ole_pres::fits_in_stream(bytes.len()) {
+            return Err(E_OUTOFMEMORY.into());
+        }
+        let mut put = 0u32;
+        unsafe { stream.Write(bytes.as_ptr() as _, bytes.len() as u32, Some(&mut put)).ok()? };
+        if put as usize != bytes.len() {
+            return Err(E_FAIL.into());
+        }
+        Ok(())
+    }
+
+    /// The picture saved with an object, as an old-style metafile (the presentation every
+    /// container reads, [MS-OLEDS] 2.3.4), in the first presentation stream. Only for an object
+    /// this app writes whole (the clipboard's): in a document, Windows' own handler keeps the
+    /// presentation streams itself and writes them after the drawing, from the picture this
+    /// object hands it.
+    fn write_picture(stg: &IStorage, emf: &[u8]) -> windows::core::Result<()> {
+        let size = extent(emf).ok_or_else(|| windows::core::Error::from(OLE_E_BLANK))?;
+        let wmf = wmf_of(emf).ok_or_else(|| windows::core::Error::from(E_FAIL))?;
+        let name = wide(ole_pres::PRES_STREAM);
+        unsafe {
+            let stream = stg.CreateStream(PCWSTR(name.as_ptr()), STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0)?;
+            write_all(&stream, &ole_pres::presentation(ole_pres::CF_METAFILEPICT, size.cx, size.cy, &wmf))
+        }
     }
 
     impl Embedded_Impl {
@@ -562,12 +813,15 @@ pub(crate) mod win {
     /// Put a saved drawing back in its document.
     pub fn save(id: u32, cdxml: String, emf: Vec<u8>) -> Result<(), String> {
         let obj = OPEN.with(|o| o.borrow().get(&id).cloned()).ok_or("This drawing is no longer open in the other program.")?;
+        // (one too large for the document to give back when it is opened again is not put in it)
+        if !ole_pres::fits_in_stream(cdxml.len()) {
+            return Err(ole_pres::TOO_LARGE.into());
+        }
         {
             let mut s = obj.s.borrow_mut();
             s.cdxml = cdxml;
-            if !emf.is_empty() {
-                s.emf = emf;
-            }
+            // (a drawing emptied before its save has no picture: a blank one, not the picture from before)
+            s.emf = ole_pres::saved_picture(emf, blank_picture);
             s.dirty = true;
         }
         let (site, data, advise) = {
@@ -629,7 +883,8 @@ pub(crate) mod win {
         fn SetHostNames(&self, app: &PCWSTR, doc: &PCWSTR) -> windows::core::Result<()> {
             let mut s = self.s.borrow_mut();
             s.app = text(app);
-            s.doc = text(doc);
+            // (Word names the document by its full path, PowerPoint by its name: the tab shows the name)
+            s.doc = ole_pres::document_name(&text(doc));
             Ok(())
         }
         fn Close(&self, option: &OLECLOSE) -> windows::core::Result<()> {
@@ -689,7 +944,13 @@ pub(crate) mod win {
             if aspect != DVASPECT_CONTENT {
                 return Err(DV_E_DVASPECT.into());
             }
-            extent(&self.s.borrow().emf).ok_or_else(|| OLE_E_BLANK.into())
+            let s = self.s.borrow();
+            // the picture's own size, else the size saved with it, else a new drawing's
+            match extent(&s.emf).or(s.size) {
+                Some(size) => Ok(size),
+                None if s.cdxml.trim().is_empty() => Ok(NEW_SIZE),
+                None => Err(OLE_E_BLANK.into()),
+            }
         }
         fn Advise(&self, sink: Ref<IAdviseSink>) -> windows::core::Result<u32> {
             let h = self.advise_holder()?;
@@ -735,27 +996,9 @@ pub(crate) mod win {
             if f.cfFormat == CF_METAFILEPICT.0 && f.tymed & TYMED_MFPICT.0 as u32 != 0 {
                 // an old-style metafile for programs that want one, made by Windows from the EMF
                 let size = extent(&s.emf).ok_or_else(|| windows::core::Error::from(OLE_E_BLANK))?;
+                let bits = wmf_of(&s.emf).ok_or_else(|| windows::core::Error::from(E_FAIL))?;
                 unsafe {
-                    let emf = SetEnhMetaFileBits(&s.emf);
-                    if emf.is_invalid() {
-                        return Err(E_OUTOFMEMORY.into());
-                    }
-                    // (the conversion needs a reference device, the screen's: with none it can fail;
-                    // coordinators #180)
-                    let screen = GetDC(None);
-                    if screen.is_invalid() {
-                        let _ = DeleteEnhMetaFile(Some(emf));
-                        return Err(E_FAIL.into());
-                    }
-                    let n = GetWinMetaFileBits(emf, None, MM_ANISOTROPIC.0, screen);
-                    let mut bits = vec![0u8; n as usize];
-                    let got = if n > 0 { GetWinMetaFileBits(emf, Some(&mut bits), MM_ANISOTROPIC.0, screen) } else { 0 };
-                    let _ = ReleaseDC(None, screen);
-                    let _ = DeleteEnhMetaFile(Some(emf));
-                    if got == 0 {
-                        return Err(E_FAIL.into());
-                    }
-                    let wmf = SetMetaFileBitsEx(&bits[..got as usize]);
+                    let wmf = SetMetaFileBitsEx(&bits);
                     if wmf.is_invalid() {
                         return Err(E_OUTOFMEMORY.into());
                     }
@@ -832,20 +1075,39 @@ pub(crate) mod win {
             }
         }
         fn InitNew(&self, _stg: Ref<IStorage>) -> windows::core::Result<()> {
-            // a new, empty drawing (Insert > Object in Word)
-            self.s.borrow_mut().cdxml.clear();
+            // a new, empty drawing (Insert > Object in Word), with a blank picture of its size
+            let mut s = self.s.borrow_mut();
+            s.cdxml.clear();
+            s.emf = blank_picture();
             Ok(())
         }
         fn Load(&self, stg: Ref<IStorage>) -> windows::core::Result<()> {
             let stg = stg.ok()?;
             let cdxml = read_stream(stg)?;
-            self.s.borrow_mut().cdxml = cdxml;
+            // and the picture saved with it, so the object has a size and a picture to hand out
+            // before it is first saved here (without it Word refused the pasted object; coordinators #1434)
+            let picture = read_picture(stg);
+            let size = read_size(stg);
+            let mut s = self.s.borrow_mut();
+            s.cdxml = cdxml;
+            s.size = size.or(picture.as_ref().map(|p| p.1));
+            if let Some((emf, _)) = picture {
+                s.emf = emf;
+            }
+            // (an empty drawing saved before it was drawn in, with no picture of its own: a blank one)
+            if s.emf.is_empty() && s.cdxml.trim().is_empty() {
+                s.emf = blank_picture();
+            }
             Ok(())
         }
         fn Save(&self, stg: Ref<IStorage>, _same: BOOL) -> windows::core::Result<()> {
             let stg = stg.ok()?;
-            let cdxml = self.s.borrow().cdxml.clone();
-            write_storage(stg, &cdxml)
+            let (cdxml, size) = {
+                let s = self.s.borrow();
+                (s.cdxml.clone(), extent(&s.emf).or(s.size))
+            };
+            // (the picture itself is the handler's to save, from GetData: see write_picture)
+            write_storage(stg, &cdxml, size)
         }
         fn SaveCompleted(&self, _stg: Ref<IStorage>) -> windows::core::Result<()> {
             self.s.borrow_mut().dirty = false;
@@ -862,17 +1124,28 @@ pub(crate) mod win {
 
     // ---- the clipboard ----
 
-    /// "Embed Source": an object holding this drawing, as a compound file in memory, which
-    /// Word pastes as one of our objects.
-    pub fn embed_source(cdxml: &[u8]) -> Result<HGLOBAL, String> {
-        let fail = |e: windows::core::Error| format!("The drawing could not be copied as an object: {}", e.message());
+    /// "Embed Source": an object holding this drawing and its picture (`emf`), as a compound file in
+    /// memory, which Word pastes as one of our objects. Word and PowerPoint draw the pasted object
+    /// from the picture without starting this app, and refuse one without it (coordinators #1434).
+    pub fn embed_source(cdxml: &[u8], emf: &[u8]) -> Result<HGLOBAL, String> {
+        // (the reason alone, as Windows words it: the page says what was left out around it)
+        let fail = |e: windows::core::Error| e.message().trim().to_string();
         unsafe {
             let bytes = CreateILockBytesOnHGlobal(None, false).map_err(fail)?;
-            let stg = StgCreateDocfileOnILockBytes(&bytes, STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE | STGM_DIRECT, 0).map_err(fail)?;
-            write_storage(&stg, &String::from_utf8_lossy(cdxml)).map_err(fail)?;
-            stg.Commit(0).map_err(fail)?;
-            drop(stg);
-            GetHGlobalFromILockBytes(&bytes).map_err(fail)
+            let made = (|| {
+                let stg = StgCreateDocfileOnILockBytes(&bytes, STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE | STGM_DIRECT, 0)?;
+                write_storage(&stg, &String::from_utf8_lossy(cdxml), extent(emf))?;
+                write_picture(&stg, emf)?;
+                stg.Commit(0)
+            })();
+            let h = GetHGlobalFromILockBytes(&bytes).map_err(fail)?;
+            if let Err(e) = made {
+                // (the memory is not let go of with the bytes: freed here, as the clipboard would)
+                drop(bytes);
+                let _ = GlobalFree(Some(h));
+                return Err(fail(e));
+            }
+            Ok(h)
         }
     }
 

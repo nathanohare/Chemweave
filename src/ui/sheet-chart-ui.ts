@@ -13,7 +13,7 @@ import { cellHoldsContent } from '../sheet/cell-holds';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
+  boundedChartFromRange, INSERT_CHART_CELLS, chartData, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -97,7 +97,14 @@ export class SheetCharts {
       this.host.flash('Select the numbers to chart first (with their header row, and for a scatter chart the x column first).', 6000);
       return;
     }
-    const chart = v.clearOfCharts(chartFromRange(s, R, kind));
+    // (a large, mostly empty selection, A1 and ZZ100000 say, charts only its columns with something
+    // in them; one still too large to draw is refused rather than freezing the program)
+    const made = boundedChartFromRange(s, R, kind);
+    if (!made) {
+      this.host.flash(`That selection is too large to chart: select fewer rows or columns (at most ${INSERT_CHART_CELLS.toLocaleString('en-US')} cells of data).`, 6000);
+      return;
+    }
+    const chart = v.clearOfCharts(made);
     this.host.edit(`Insert ${CHART_NAMES[kind].replace(/ \(.*/, '').replace(/\b(?!and\b)[a-z]/g, (c) => c.toUpperCase())} Chart`, (sh) => sh.setCharts([...sh.charts, chart]));
     v.pickChart(chart.id);
     v.focus();
@@ -141,7 +148,18 @@ export class SheetCharts {
     ]);
   }
 
+  /**
+   * Set by a holder that charts its own data (the Chart Pane): every change of type (the menu, the Type list) goes
+   * through it, so it can chart its block again as the new kind takes a table; `apply` makes the change itself.
+   */
+  kindHook: ((k: ChartKind, apply: () => void) => void) | null = null;
+
   setKind(k: ChartKind): void {
+    if (this.kindHook) { this.kindHook(k, () => this.applyKind(k)); return; }
+    this.applyKind(k);
+  }
+
+  private applyKind(k: ChartKind): void {
     this.patch((c) => {
       const out = withKind(c, k);
       if (k === 'pie' && c.legend === 'none') out.legend = 'right';

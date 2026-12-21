@@ -11,7 +11,8 @@ import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
-import { Workbook } from './sheet/workbook';
+import { Workbook, type Sheet, type CellStyle } from './sheet/workbook';
+import { colOf } from './sheet/refs';
 import { DocFile } from './document/doc-file';
 import { newDocument, usedObjects, type DocText } from './document/document';
 import type { DocStyle } from './style';
@@ -178,6 +179,17 @@ export interface WorkspaceHooks {
    * open what can be read anyway. Without it, a damaged file just doesn't open.
    */
   damagedFile?(name: string): Promise<'cancel' | 'open'>;
+  /**
+   * Saving a sheet as a CSV or SD file (`kind`) would leave out `lost` (its other sheets, formulas,
+   * formatting…): keep that format, use Save As (to save a workbook instead), or cancel. Without
+   * it, the file is saved in that format, and the save note says what it keeps.
+   */
+  valuesFile?(name: string, kind: 'csv' | 'sd', lost: string): Promise<'keep' | 'save-as' | 'cancel'>;
+  /**
+   * A sheet from a CSV or SD file saved as a workbook (`name`) has text longer than an Excel cell
+   * holds, which would be shortened: true to save it so. Without it, it is saved, and the save note says so.
+   */
+  excelLimit?(name: string): Promise<boolean>;
   /** AutoSave couldn't write a file (no window is shown for it). */
   autoSaveFailed?(tab: Tab, message: string): void;
   /**
@@ -222,7 +234,7 @@ export interface WorkspaceHooks {
 }
 
 /** File types AutoSave leaves alone: they keep only the values of one sheet, so saving loses the rest. */
-// (RTF and OpenDocument keep a document's structures only as pictures, and its fields and comments as text)
+// (RTF and OpenDocument keep a document's structures only as pictures, and its fields as text, and leave its comments out)
 const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json', 'rtf', 'odt']);
 
 /** What each kind of tab saves as (the first is the default). */
@@ -231,19 +243,107 @@ const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXC
 /**
  * The extension a copy of a tab is written with: its own when the file type can be saved, else the mode's
  * first type; a workbook with macros (a macro-enabled template, .xltm) falls to .xlsm, which keeps them.
+ * A workbook opened from a CSV or SD file, which hold one sheet's values, is copied as a workbook
+ * when it has more than one sheet (`sheets`) or its sheet holds what that file leaves out (`loses`,
+ * valuesFileLoses): the copy is the tab's file from then on, so nothing may be left out.
  */
-export function copyExtension(mode: Mode, name: string, macros: boolean): string {
+export function copyExtension(mode: Mode, name: string, macros: boolean, sheets = 1, loses = false): string {
   const own = extensionOf(name);
-  if (SAVE_TYPES[mode].some((x) => x.extension === own)) return own;
+  const oneSheetOnly = own === CSV.extension || own === SDF.extension;
+  if (SAVE_TYPES[mode].some((x) => x.extension === own) && !(mode === 'sheet' && oneSheetOnly && (sheets > 1 || loses))) return own;
   return mode === 'sheet' && macros ? XLSM.extension : SAVE_TYPES[mode][0].extension;
+}
+
+/**
+ * What a CSV or SD file (`ext`) of a sheet would leave out of it: its formulas (a file of values
+ * keeps only what they work out), property columns, charts or sparklines, and for a CSV, which
+ * keeps a structure only as its SMILES, its structures (for an SD file, those of more than one
+ * column: it keeps the others only as SMILES). (Not its formatting: opening a CSV itself formats its
+ * dates and percentages, which the file keeps as they show; see formattedByHand.)
+ */
+function valuesFileLosses(sheet: Sheet, ext: string): string[] {
+  const out: string[] = [];
+  let formulas = false, structures = false;
+  // (an SD file keeps one column's structures as its records' molfiles: those of any other column
+  // only as their SMILES)
+  const structureCols = new Set<number>();
+  for (const [k, c] of sheet.cells) {
+    if (c.input?.startsWith('=') || c.array) formulas = true;
+    if (ext === CSV.extension && c.structure) structures = true;
+    if (c.structure) { structureCols.add(colOf(k)); if (structureCols.size > 1) structures = true; }
+    if (formulas && structures) break;
+  }
+  if (formulas) out.push('formulas');
+  if (sheet.colDefs.size) out.push('property columns');
+  if (sheet.charts.length || sheet.sparklines.length) out.push('charts');
+  if (structures) out.push(ext === CSV.extension ? 'structures' : 'the structures outside the structure column');
+  return out;
+}
+
+/** Whether a CSV or SD file (`ext`) of a sheet would leave out something it holds (valuesFileLosses). */
+export function valuesFileLoses(sheet: Sheet, ext: string): boolean {
+  return valuesFileLosses(sheet, ext).length > 0;
+}
+
+/** CSV and SD files, which keep one sheet's values (and an SD file its structures) and nothing else. */
+const VALUES_FILES = new Set(['csv', 'sdf', 'sd']);
+
+/** The formatting a workbook read from a CSV or SD file came with, to tell formatting added by hand from it. */
+const formatsRead = new WeakMap<Workbook, string>();
+
+/**
+ * The formatting of every sheet of a workbook, as one string to compare. Number formats are left
+ * out: the file keeps each value as it shows (12%, a date, 5 mL, 1.50), and typing gives a cell
+ * the format of what was typed.
+ */
+function formatsOf(book: Workbook): string {
+  const look = (st: CellStyle | undefined): string | null => {
+    if (!st) return null;
+    const rest: CellStyle = { ...st };
+    delete rest.numFmt;
+    return Object.keys(rest).length ? JSON.stringify(rest) : null;
+  };
+  const lines = (m: Map<number, CellStyle>) => [...m].flatMap(([k, st]) => { const l = look(st); return l ? [`${k}:${l}`] : []; }).sort();
+  return JSON.stringify(book.sheets.map((s) => {
+    const cells: string[] = [];
+    for (const [k, c] of s.cells) { const l = look(c.style); if (l) cells.push(`${k}:${l}`); }
+    const ranges = s.rangeStyles.flatMap((x) => { const l = look(x.style); return l ? [`${JSON.stringify(x.range)}:${l}`] : []; });
+    const rows = lines(s.rowStyles), cols = lines(s.colStyles);
+    // (a sheet with none, as one added since, is the same as no sheet)
+    return cells.length || rows.length || cols.length || ranges.length ? [s.uid, cells.sort(), rows, cols, ranges] : null;
+  }).filter((x) => x));
+}
+
+/**
+ * Whether the sheets of a workbook read from a CSV or SD file have formatting other than what
+ * opening the file gave them (an SD file's header row): bold, fills or borders added by hand,
+ * which the file would leave out (not number formats: see formatsOf). False for a workbook not
+ * read from one.
+ */
+export function formattedByHand(book: Workbook): boolean {
+  const read = formatsRead.get(book);
+  return read !== undefined && read !== formatsOf(book);
+}
+
+/**
+ * What saving `book` as a CSV or SD file (`ext`) would leave out, in a few words ('' for nothing):
+ * its other sheets, what valuesFileLosses lists, and formatting added by hand.
+ */
+export function valuesFileLeavesOut(book: Workbook, ext: string): string {
+  const out: string[] = [];
+  const others = book.sheets.length - 1;
+  if (others > 0) out.push(others === 1 ? 'the other sheet' : `the other ${others} sheets`);
+  out.push(...valuesFileLosses(book.sheet, ext));
+  if (formattedByHand(book)) out.push('formatting');
+  return out.length > 1 ? `${out.slice(0, -1).join(', ')} and ${out[out.length - 1]}` : out.join('');
 }
 
 /** What each chemistry format is called in messages. */
 const FORMAT_NAMES: Record<ChemFormat, string> = { mol: 'molfile', sdf: 'SD file', rxn: 'RXN file', mrv: 'Marvin document', ket: 'Ketcher file', cml: 'CML file', cdjson: 'ChemDoodle JSON file' };
 
 /**
- * A drawing in another program's chemistry format. These keep structures (and, except molfiles
- * and SD files, straight arrows, + signs and text): what they can't hold is said, not stopped.
+ * A drawing in another program's chemistry format. These keep structures (and some of them
+ * arrows, + signs and text: exchangeKeeps): what they can't hold is said, not stopped.
  */
 /** A copy of a drawing to write a file from: nothing done in the app while the file is written changes it. */
 function frozenCopy(d: Doc): Doc {
@@ -259,11 +359,21 @@ function frozenCopy(d: Doc): Doc {
   return c;
 }
 
+/**
+ * What a chemistry exchange file keeps of a drawing, for the save message. CML is written with its
+ * molecules and the first reaction step only (no text boxes, arrows or + signs: writeCmlFile); Marvin
+ * and Ketcher files write their straight arrows, + signs and text.
+ */
+export function exchangeKeeps(type: FileType): string {
+  return type === MOL || type === SDF ? 'structures only' : type === RXN ? 'the first reaction step only' : type === CDJSON ? 'structures and arrows only'
+    : type === CML ? 'structures and the first reaction step only' : 'structures, straight arrows and text only';
+}
+
 function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { data: string; type: FileType; note: string } {
   const stem = name.replace(/\.[^.]+$/, '');
   const got = type === MOL ? writeMolFile(doc, stem, { v3000 }) : type === SDF ? writeSdfFile(doc, { v3000 }) : type === RXN ? writeRxnFile(doc, stem, { v3000 })
     : type === MRV ? writeMrvFile(doc) : type === KET ? writeKetFile(doc) : type === CML ? writeCmlFile(doc) : writeChemDoodleJson(doc);
-  const kept = type === MOL || type === SDF ? 'structures only' : type === RXN ? 'the first reaction step only' : type === CDJSON ? 'structures and arrows only' : 'structures, straight arrows and text only';
+  const kept = exchangeKeeps(type);
   const unknown = got.unknown.length ? `; labels kept as text, not read as chemistry: ${got.unknown.join(', ')}` : '';
   return { data: got.text, type, note: saveNoteWith(` (${kept}: save as .cdxml to keep everything${unknown})`, got.notes ?? []) };
 }
@@ -1073,6 +1183,7 @@ export class Workspace {
     const spare = at.behind ? null : this.spare();
     const t = this.makeTab('sheet', name, ref);
     t.book = book;
+    if (VALUES_FILES.has(extensionOf(name))) formatsRead.set(book, formatsOf(book));
     this.place(t, at);
     if (spare) this.dropUntouched(spare);
     const n = book.sheets.length;
@@ -1482,8 +1593,9 @@ export class Workspace {
       const book = tab.book!;
       const told: string[] = [];
       const data = await this.hooks.sheets.write(book, name, told);
-      // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
-      const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
+      // CSV files keep only the values of the sheet showing, SD files its structures and values: said
+      // here, asked about before writing when something is left out (writeOnce)
+      const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}${ext === 'csv' ? 'values only' : 'structures and values only'}: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
       return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: saveNoteWith(note, told), ...pictureNoteOf(told) };
     }
@@ -1525,7 +1637,9 @@ export class Workspace {
     const types = SAVE_TYPES[tab.mode];
     const ext = extensionOf(tab.name);
     // (a file of another kind, such as a template, as the usual kind: a workbook with macros as .xlsm)
-    const first = types.find((t) => t.extension === ext) ?? (tab.book?.macros ? XLSM : types[0]);
+    // (a CSV or SD file that would leave something out is offered as a workbook first, as its copy in a workspace is)
+    const workbook = !!tab.book && VALUES_FILES.has(ext) && valuesFileLeavesOut(tab.book, ext) !== '';
+    const first = (workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === ext)) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(tab.name, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
     await this.hooks.beforeSaveAs?.(tab, target.name);
@@ -1592,6 +1706,19 @@ export class Workspace {
     let enc;
     try {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
+      // a CSV or SD file that would leave something out (another sheet, formulas, formatting) is
+      // asked about first, as Excel asks whether to keep using that format; and a CSV or SD tab
+      // saved as a workbook whose long text an Excel cell can't hold, which it would shorten
+      if (tab.book && !auto) {
+        const ext = extensionOf(name);
+        const lost = VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
+        if (lost && this.hooks.valuesFile) {
+          const answer = await this.hooks.valuesFile(name, ext === 'csv' ? 'csv' : 'sd', lost);
+          if (answer === 'cancel') return false;
+          if (answer === 'save-as') return 'save-as';
+        }
+        if ((ext === 'xlsx' || ext === 'xlsm') && VALUES_FILES.has(extensionOf(tab.name)) && excelLimitNote(tab.book) && this.hooks.excelLimit && !(await this.hooks.excelLimit(name))) return false;
+      }
       const go = (await this.hooks.beforeWrite?.(tab, ref, name, how)) ?? 'go';
       if (go === 'stop') return false;
       if (go === 'save-as') return 'save-as';
@@ -1615,6 +1742,8 @@ export class Workspace {
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       await writeFile(ref, name, enc.data, enc.type);
+      // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
+      if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, formatsOf(tab.book));
       if (!auto) { enc.note = saveNoteWith(enc.note, [this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
       // (AutoSave shows no save note: a picture it could not make is still said, once until a save has none to say, as Save says it)
       else if (!enc.pictureNote) this.autoTold.delete(tab);
@@ -1690,7 +1819,7 @@ export class Workspace {
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
-        const ext = copyExtension(t.mode, t.name, !!t.book?.macros);
+        const ext = copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
         let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
         while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
         taken.add(name);

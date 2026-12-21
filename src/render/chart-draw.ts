@@ -16,6 +16,9 @@ import { itemsToSvg } from './svg';
 const least = (xs: number[]) => xs.reduce((a, b) => (b < a ? b : a), Infinity);
 const most = (xs: number[]) => xs.reduce((a, b) => (b > a ? b : a), -Infinity);
 
+/** The most entries a pie chart's legend lists (one for each slice, up to this). */
+export const PIE_LEGEND_MAX = 1000;
+
 type Ctx = CanvasRenderingContext2D | VectorContext;
 export interface Box { x: number; y: number; w: number; h: number }
 
@@ -106,6 +109,39 @@ export function textRuns(text: string): Run[] {
     buf += ch;
   }
   flush();
+  return out;
+}
+
+/**
+ * A fit's equation (y = 2e^0.5x, k = A·e^(−Ea/RT)) as markup: each power raised whole (e^{0.5x},
+ * e^{−Ea/RT}), not only its first character, and any other _, ^ or \\ kept as it is.
+ */
+export function fitMarkup(eq: string): string {
+  let out = '';
+  for (let i = 0; i < eq.length; i++) {
+    const ch = eq[i];
+    if (ch === '\\' || ch === '_' || ch === '{' || ch === '}') { out += ch === '_' || ch === '\\' ? `\\${ch}` : ch; continue; }
+    if (ch !== '^' || i + 1 >= eq.length) { out += ch === '^' ? '\\^' : ch; continue; }
+    let end: number;
+    let power: string;
+    if (eq[i + 1] === '(') {
+      // (a bracketed power: up to its closing bracket, the brackets left out once it is raised)
+      let depth = 0;
+      end = i + 1;
+      // bounded: by the equation's length
+      for (; end < eq.length; end++) { if (eq[end] === '(') depth++; else if (eq[end] === ')' && --depth === 0) break; }
+      power = eq.slice(i + 2, Math.min(end, eq.length));
+    } else {
+      end = i + 1;
+      // bounded: by the equation's length
+      while (end < eq.length && !/[\s)·]/.test(eq[end])) end++;
+      power = eq.slice(i + 1, end);
+      end--;
+    }
+    if (!power || power.includes('}')) { out += '\\^'; continue; }
+    out += `^{${power}}`;
+    i = end;
+  }
   return out;
 }
 
@@ -375,6 +411,20 @@ interface LegendItem { name: string; color: string; kind: 'line' | 'box' | 'fit'
 /** Is the chart 100% stacked (columns, bars or areas, each category's stack as shares of its whole)? */
 export const percentStacked = (chart: Chart): boolean => !!chart.stacked && !!chart.percent && (chart.kind === 'column' || chart.kind === 'bar' || chart.kind === 'area' || chart.kind === 'line');
 
+/**
+ * Where each point of a stacked column, bar or area chart ends on the value axis: the top of its piece of the
+ * stack (on columns and bars positive and negative values stack apart, as the bars are drawn; an area's run on).
+ */
+function stackEnds(data: SeriesData[], ncat: number, kind: Chart['kind']): number[][] {
+  const pos = new Array<number>(ncat).fill(0), neg = new Array<number>(ncat).fill(0);
+  return data.map((d) => d.ys.map((v, j) => {
+    if (kind === 'area') { pos[j] += Number.isFinite(v) ? v : 0; return pos[j]; }
+    if (!Number.isFinite(v)) return v;
+    if (v >= 0) { pos[j] += v; return pos[j]; }
+    neg[j] += v; return neg[j];
+  }));
+}
+
 /** Is the chart a stacked line chart (Excel's stacked and 100% stacked lines, each line over the ones before it)? */
 export const stackedLines = (chart: Chart): boolean => !!chart.stacked && chart.kind === 'line';
 
@@ -472,7 +522,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const legend: LegendItem[] = [];
   if (kind === 'pie') {
     const pal = chartPalette(chart);
-    (data[0]?.cats ?? []).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
+    // (no more entries than could be seen: a pie of a few hundred thousand rows has as many categories)
+    (data[0]?.cats ?? []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
   } else if (!hasLevels(kind)) {
     data.forEach((d, i) => {
       const s = chart.series[i];
@@ -490,7 +541,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const widths = legend.map((l) => measure(ctx, l.name, opt(fs, { plain: true })) + sw + 6);
     const rowH = fs * 1.5;
     if (chart.legend === 'right') {
-      const lw = Math.min(Math.max(...widths), w * 0.4);
+      const lw = Math.min(most(widths), w * 0.4);
       const lh = rowH * legend.length;
       const lx = right - lw;
       let ly = Math.max(top, top + (bottom - top - lh) / 2);
@@ -562,6 +613,16 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
     }
+    // (an error bar stands on the end of its piece of the stack, as it is drawn (endOf): the axis reaches its ends too)
+    const tops = stackEnds(data, ncat, kind);
+    data.forEach((d, i) => d.ys.forEach((v, j) => {
+      if (!Number.isFinite(v)) return;
+      const e = tops[i][j];
+      // (on a log axis a piece whose end is zero or less has no error bar drawn: its ends don't stretch the axis)
+      if (logSide.l && !(e > 0)) return;
+      if (d.plus) growY(e + (d.plus[j] || 0));
+      if (d.minus) growY(e - (d.minus[j] || 0));
+    }));
     // (a first piece that is an exact power of ten would sit on the axis's lowest tick and have no height: the axis
     // starts a power of ten lower, as Excel's does for a bar that starts at the minimum, so the piece shows)
     startBelowPower();
@@ -673,15 +734,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
    * (positive and negative values stack apart on columns and bars, as the bars are drawn), so data
    * labels and error bars sit on the end of each piece, as in Excel.
    */
-  const ends: number[][] | null = stackable ? (() => {
-    const pos = new Array<number>(ncat).fill(0), neg = new Array<number>(ncat).fill(0);
-    return data.map((d) => d.ys.map((v, j) => {
-      if (kind === 'area') { pos[j] += Number.isFinite(v) ? v : 0; return pos[j]; }
-      if (!Number.isFinite(v)) return v;
-      if (v >= 0) { pos[j] += v; return pos[j]; }
-      neg[j] += v; return neg[j];
-    }));
-  })() : null;
+  const ends: number[][] | null = stackable ? stackEnds(data, ncat, kind) : null;
   const endOf = (i: number, j: number, v: number) => (ends ? ends[i][j] : v);
   /** Where an error bar's end falls: on a log axis an end at or below zero runs off the axis' lower edge (not to NaN, which drops the bar). */
   const errAt = (v: number, i = -1) => {
@@ -757,7 +810,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     for (const f of fills) {
       ctx.beginPath();
       f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), clampY(valAt(v), plot)) : ctx.moveTo(catAt(j), clampY(valAt(v), plot))));
-      for (let j = f.low.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
+      // (back along the bottom from the series' own last category: a shorter series ends where its values do)
+      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
       ctx.closePath();
       ctx.fillStyle = stackable ? f.d.color : withAlpha(f.d.color, 0.75);
       (ctx as CanvasRenderingContext2D).fill();
@@ -973,10 +1027,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     polyline(ctx, pts, plot);
     ctx.setLineDash([]);
     // a chemistry fit's equation comes with what it works out (k, Ea, ΔH‡…)
-    const lines = [...(s.fit.showEq ? [fitEquation(f), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
+    // (the equation's powers are raised whole, e^{0.5x}; what it works out and R² are plain text)
+    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
     if (!lines.length) return;
     const lfs = fs * 0.95;
-    const bw = Math.max(...lines.map((l) => measure(ctx, l, opt(lfs)))), bh = lines.length * lfs * 1.3;
+    const lineOpt = (k: number, more: Partial<TextOpts> = {}) => opt(lfs, { ...more, plain: !(s.fit!.showEq && k === 0) });
+    const bw = most(lines.map((l, k) => measure(ctx, l, lineOpt(k)))), bh = lines.length * lfs * 1.3;
     let bx: number, by: number;
     if (s.fit.labelAt) { bx = plot.x + s.fit.labelAt.x * plot.w; by = plot.y + s.fit.labelAt.y * plot.h; }
     else {
@@ -998,7 +1054,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       }
       bx = best.x; by = best.y;
     }
-    lines.forEach((l, k) => text(ctx, l, bx, by + lfs * (1 + k * 1.3), opt(lfs, { color })));
+    lines.forEach((l, k) => text(ctx, l, bx, by + lfs * (1 + k * 1.3), lineOpt(k, { color })));
     fitLabels.push({ series: i, box: { x: bx - 2, y: by - 2, w: bw + 4, h: bh + 4 } });
   });
 
@@ -1161,7 +1217,8 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   }
   ctx.strokeStyle = AXIS;
   ctx.beginPath();
-  for (let j = 0; j < n; j++) { ctx.moveTo(cx, cy); const [x, y] = at(j, a.max); ctx.lineTo(x, y); }
+  // (to the outer ring whichever way the axis runs: with its order reversed, the maximum is at the middle)
+  for (let j = 0; j < n; j++) { ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
   ctx.stroke();
   // the series
   data.forEach((d, i) => {

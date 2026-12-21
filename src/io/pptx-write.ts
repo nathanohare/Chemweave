@@ -15,7 +15,7 @@ import { chartPictureNow } from '../render/chart-box-paint';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_CT, COMMENT_REL, writeSlideComments } from './pptx-comments';
 import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, type OleMark, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
-import { bakedPart, tidyFx } from '../render/picture-fx';
+import { bakedPart, isAdjustGd, tidyFx } from '../render/picture-fx';
 import { blipEffectsXml, pictureGeomXml } from './picture-xml';
 import { turnAbout, type Rect, type Vec } from '../geom';
 import { layoutText, ASCENT, FONT_STACK, PPT_SINGLE, type Measure } from '../text/layout';
@@ -35,7 +35,7 @@ import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, emb
 import { extractDrawing } from './clipboard';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
-import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes } from './ooxml';
+import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes, runTextXml } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
@@ -305,7 +305,8 @@ function highlightSpot(doc: Doc, h: Selection): { x: number; y: number; bond?: t
 
 /** A picture of part of a slide (structures, schemes): SVG and PNG, and the area it shows, in points. */
 /** `emf`: the same picture as an EMF, for a ChemDraw object to show until it is opened. */
-export interface DrawingPicture { svg: string; png: Uint8Array; box: Rect; emf?: Uint8Array }
+/** `note`: what the saved file should say about the picture (each note once), such as a cropped picture kept whole in the drawing for editing. */
+export interface DrawingPicture { svg: string; png: Uint8Array; box: Rect; emf?: Uint8Array; note?: string }
 
 export interface PptxOptions {
   /** A picture of a drawing (made by the app, which can draw). Null when there is nothing to show. */
@@ -431,8 +432,8 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
-import { placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
+import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { isPlaceholderPng, placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
 
@@ -483,7 +484,8 @@ function runXml(r: TextRun, explicit: { size: number; font: string } | null, hli
     else if (r.smallCaps) attrs.push('cap="small"');
     if (r.spacing) attrs.push(`spc="${Math.round(r.spacing * 100)}"`);
     if (r.noKern) attrs.push('kern="0"');
-    else if (now.kern) attrs.push(`kern="${now.kern}"`);
+    // (a kern size is a whole number of hundredths of a point from 0 to 400000, ST_TextNonNegativePoint, ECMA-376 Part 1, 20.1.10.75: anything else in a damaged tag is left out)
+    else if (now.kern && /^\d{1,6}$/.test(now.kern) && Number(now.kern) <= 400000) attrs.push(`kern="${now.kern}"`);
     const bl = p.pos === 'base' ? undefined : now.baseline(p.pos === 'sub', p.pos === 'sup');
     if (bl !== undefined && !r.formula) attrs.push(`baseline="${bl}"`);
     else if (p.pos === 'sub') attrs.push('baseline="-25000"');
@@ -501,8 +503,8 @@ function runXml(r: TextRun, explicit: { size: number; font: string } | null, hli
     const highlight = r.highlight ? `<a:highlight><a:srgbClr val="${hex6(r.highlight)}"/></a:highlight>` : '';
     const rPr = `<a:rPr ${attrs.join(' ')}${kept?.a ?? ''}>${ln}${fill}${shadow}${highlight}${now.ul}${latin}${click && now.plainLink ? click : ownColour(click, color)}${kept?.end ?? ''}</a:rPr>`;
     // a slide number or date: PowerPoint's field, which it fills in
-    if (r.field && /^(slidenum|datetime\d*)$/.test(r.field)) return `<a:fld id="${fieldId()}" type="${r.field}">${rPr}<a:t>${xml(p.text)}</a:t></a:fld>`;
-    return `<a:r>${rPr}<a:t>${xml(p.text)}</a:t></a:r>`;
+    if (r.field && /^(slidenum|datetime\d*)$/.test(r.field)) return `<a:fld id="${fieldId()}" type="${r.field}">${rPr}<a:t>${runTextXml(p.text)}</a:t></a:fld>`;
+    return `<a:r>${rPr}<a:t>${runTextXml(p.text)}</a:t></a:r>`;
   }).join('');
 }
 
@@ -564,10 +566,20 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
   // in or taken out counts on rather than showing the numbers written here)
   // (a new run, with its own start, wherever the count here doesn't go on from the item before:
   // a list restarted at another number)
-  let run: { type: string; level: number; at: number; i: number; next: number } | null = null;
+  // (a run for each level: items nested under one, deeper in the list, don't end it, as PowerPoint
+  // counts on at a level past the items below it; anything else between them does)
+  const runs = new Map<number, { type: string; at: number; i: number; next: number }>();
+  /** Whether the paragraphs after `from` up to `to` (not counting it) are all list items deeper than `level`. */
+  const nestedBetween = (from: number, to: number, level: number): boolean => {
+    for (let k = from + 1; k < to; k++) { const ps = styles[k]; if (!ps?.list || (ps.level ?? 0) <= level) return false; }
+    return true;
+  };
   // (`i` is the item's first paragraph and `last` its last: an item with a line break is several paragraphs here, one a:p)
   const autoNum = (i: number, last: number, type: string, level: number, n: number): string => {
-    if (!run || run.type !== type || run.level !== level || run.i !== i - 1 || run.next !== n) run = { type, level, at: n, i: last, next: n + 1 };
+    // (an item ends the runs nested deeper than it: the next item there starts afresh)
+    for (const l of [...runs.keys()]) if (l > level) runs.delete(l);
+    let run = runs.get(level);
+    if (!run || run.type !== type || !nestedBetween(run.i, i, level) || run.next !== n) runs.set(level, (run = { type, at: n, i: last, next: n + 1 }));
     else { run.i = last; run.next = n + 1; }
     // (startAt is a whole number from 1 to 32767, ST_TextBulletStartAtNum, ECMA-376 Part 1, 21.1.2.4.1)
     const at = Number.isFinite(run.at) ? Math.min(32767, Math.max(1, Math.trunc(run.at))) : 1;
@@ -846,16 +858,22 @@ class Writer {
   /** A picture from the writer's own `picture` option; null when the option has nothing to show, and undefined when it throws (never an aborted save); the caller says so. */
   private async drawn(...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>> | undefined> {
     try {
-      return await this.opts.picture(...args);
+      return this.noted(await this.opts.picture(...args));
     } catch {
       return undefined;
     }
   }
 
+  /** A drawn picture, its note (if any) said once in `notes`, each time it is used (a picture kept from before says it again, once). */
+  private noted<T extends DrawingPicture | null | undefined>(pic: T): T {
+    if (pic?.note) this.pictureLost(pic.note);
+    return pic;
+  }
+
   /** `drawn`, kept for `key` while it gives a picture (null: not kept, drawn each time). */
   private async drawnOnce(key: string | null, ...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>> | undefined> {
     try {
-      return await this.pictureOfCdxml.get(key, () => this.opts.picture(...args));
+      return this.noted(await this.pictureOfCdxml.get(key, () => this.opts.picture(...args)));
     } catch {
       return undefined;
     }
@@ -1206,7 +1224,7 @@ class Writer {
     if (rel.external) return this.pkg.relate(from, rel.type, rel.target ?? '', true);
     try {
       const { mime, bytes, ext } = fromDataUrl(rel.data ?? '');
-      return this.addMedia(from, bytes, rel.ext ?? ext ?? '', mime, rel.type);
+      return this.addMedia(from, bytes, rel.ext || ext || '', mime, rel.type);
     } catch {
       return '';
     }
@@ -1308,10 +1326,14 @@ class Writer {
       const still = p.video ? await this.rasterPoster(p.src!, box) : null;
       const v = p.video && still ? this.video(path, p.video, still.poster, box, id, p, still.svg) : '';
       if (v) { videos.push({ spid: id, media: p.video! }); out.push(v); id++; return; }
-      if (p.embed) { const o = this.embeddedObject(path, p, box, id); if (o) { out.push(o); id++; return; } }
+      // (an object whose own data can't be read goes in as the picture it shows, said so once that is written;
+      // one whose picture can't be written either is left out, said so)
+      let objectLost = false;
+      if (p.embed) { const o = await this.embeddedObject(path, p, box, id); if (o === null) objectLost = true; else if (o) { out.push(o); id++; return; } }
       const sid = id;
       const made = await this.picture(path, p.src!, box, p.name?.trim() || `Picture ${id - 1}`, id++, p.crop ?? null, p.look, p);
-      if (made) { out.push(made); return; }
+      if (made) { if (objectLost) this.pictureLost(OBJECT_LOST_NOTE); out.push(made); return; }
+      if (objectLost) this.pictureLost();
       // (a picture that could not be written: no shape is there, so no animation aims at it, no empty slot is left in its
       // group, and its number is free for the next shape)
       id = sid;
@@ -1444,7 +1466,7 @@ class Writer {
     const obj = was && !was.plain ? was : undefined;
     const keptOle = obj && this.deck.oleKept?.get(obj.id);
     // (a preview that is the gray box of an earlier save is never kept: the object is drawn again)
-    if (obj && keptOle && !sameBytes(keptOle.picture, placeholderPng()) && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
+    if (obj && keptOle && !isPlaceholderPng(keptOle.picture) && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
       const now = olePrint(d, sel);
       if (now.print === keptOle.print) {
         const id = next();
@@ -1469,8 +1491,13 @@ class Writer {
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
     // (a structure used again, its CDXML the same and no highlight of its own moving, is drawn once for this save, each use
     // still given its own picture part; one that couldn't be drawn is not kept, and is asked for again)
-    const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
-    const key = moving.length || cdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${cdxml}`);
+    // (from a copy that keeps each part's own Hide: `part` shows every part of an object hidden part by part, for its picture)
+    const hideTaken = [...part.captions.values()].some((c) => !c.hidden && d.captions.get(c.id)?.hidden) || [...part.shapes.values()].some((x) => !x.hidden && d.shapes.get(x.id)?.hidden);
+    const cdxml = writeCdxml(hideTaken ? withOwnHides(part, d) : part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
+    // (keyed on what the picture is drawn from: an object hidden as a whole is drawn with its parts shown, and its twin
+    // shown with a part hidden on its own must not take that picture)
+    const drawnCdxml = hideTaken ? writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
+    const key = moving.length || drawnCdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${drawnCdxml}`);
     let pic = kept ?? await this.drawnOnce(key, bare, prog ? { emf: true } : undefined);
     if (!pic) {
       // (a structure's picture that can't be made, or that the option gives nothing for though the structure has parts: the drawing is still saved, with its CDXML, under a light gray stand-in, so it stays on its slide and opens again here)
@@ -1591,18 +1618,25 @@ class Writer {
   /**
    * Another program's object from the file read (Shape.embed: an Excel worksheet, a Word document,
    * a PDF…), as PowerPoint writes one: its part, and the picture PowerPoint shows until it is
-   * opened (ECMA-376 Part 1, 19.3.2, oleObj). Empty when its picture can't be written.
+   * opened (ECMA-376 Part 1, 19.3.2, oleObj); an SVG picture is drawn as a PNG (300 dots per inch),
+   * and one that can't be made is a light gray stand-in, the object still kept. Null when the
+   * object's own data can't be read (it goes in as its picture, said so by the caller).
    */
-  private embeddedObject(path: string, p: Shape, box: Rect, id: number): string {
-    let pic: { mime: string; bytes: Uint8Array; ext?: string };
-    try {
-      pic = fromDataUrl(p.src ?? '');
-    } catch {
-      return '';
+  private async embeddedObject(path: string, p: Shape, box: Rect, id: number): Promise<string | null> {
+    if (!p.embed) return '';
+    let e: ReturnType<typeof embeddedPart>;
+    try { e = embeddedPart(p.embed); } catch { return null; }
+    let pic: { mime: string; bytes: Uint8Array; ext?: string } | null = null;
+    let ext: string | undefined;
+    try { pic = fromDataUrl(p.src ?? ''); ext = mediaExt(pic); } catch { pic = null; }
+    // (an object's picture is a plain one, which every program shows: an SVG one is drawn as a PNG)
+    if (pic && (ext === 'svg' || (!ext && /svg/i.test(pic.mime)))) {
+      const k = 300 / 72;
+      let png: Uint8Array | null = null;
+      try { png = await this.opts.svgToPng(new TextDecoder().decode(pic.bytes), Math.max(1, Math.round((box.x2 - box.x1) * k)), Math.max(1, Math.round((box.y2 - box.y1) * k))); } catch { png = null; }
+      if (png?.length) { pic = { mime: 'image/png', bytes: png }; ext = 'png'; } else pic = null;
     }
-    const ext = mediaExt(pic);
-    if (!ext || !p.embed) return '';
-    const e = embeddedPart(p.embed);
+    if (!pic || !ext) { this.pictureLost(PICTURE_STANDIN_OBJECT_NOTE); pic = { mime: 'image/png', bytes: placeholderPng() }; ext = 'png'; }
     let part: string;
     do part = `ppt/embeddings/${e.base}${++this.embedParts}.${e.ext}`; while (this.pkg.has(part) || this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
     // (noted with the ChemDraw objects' parts, so a ChemDraw object written after it takes another name)
@@ -1640,14 +1674,14 @@ class Writer {
     const png = this.addMedia(path, k.picture, k.pictureExt);
     const svg = k.svg ? this.addMedia(path, k.svg, 'svg') : null;
     // (a drawing of ours kept with it carries its ids; else the ids are written for it)
-    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin) })
-      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin) }) : null;
+    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin, prog) })
+      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin, prog) }) : null;
     const descr = k.descr || alt;
     return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(k.name || `Object ${id - 1}`, hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${emu(box.x2 - box.x1)}" cy="${emu(box.y2 - box.y1)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
-      `<p:oleObj name="${xmlAttr(k.objectName || chemdrawObjectName(prog))}" r:id="${rid}" imgW="${k.imgW || emu(box.x2 - box.x1)}" imgH="${k.imgH || emu(box.y2 - box.y1)}" progId="${xmlAttr(prog)}"><p:embed/>${picXml(0, '', png, svg, box, k.crop ?? null, null)}</p:oleObj>` +
+      `<p:oleObj name="${xmlAttr(k.objectName || chemdrawObjectName(prog))}" r:id="${rid}" imgW="${emuText(k.imgW) ?? emu(box.x2 - box.x1)}" imgH="${emuText(k.imgH) ?? emu(box.y2 - box.y1)}" progId="${xmlAttr(prog)}"><p:embed/>${picXml(0, '', png, svg, box, k.crop ?? null, null)}</p:oleObj>` +
       `</a:graphicData></a:graphic></p:graphicFrame>`;
   }
 
@@ -2050,7 +2084,8 @@ class Writer {
       }
       if (baked) {
         const blip = this.addMedia(from, baked, 'png');
-        return picXml(id, name, blip, null, box, crop, tagFor({ bytes: png, mime: 'image/png' }), look, descr, fx, more());
+        // (the original kept is the SVG itself, not a drawing of it at one size: it comes back as sharp as it went)
+        return picXml(id, name, blip, null, box, crop, tagFor({ bytes, mime }), look, descr, fx, more());
       }
       return picXml(id, name, this.addMedia(from, png, 'png'), this.addMedia(from, bytes, 'svg'), box, crop, tagFor(undefined, png), look, descr, fx, more());
     }
@@ -2267,7 +2302,7 @@ class Writer {
       const pPr = p.bullet ? '<a:pPr marL="171450" indent="-171450"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>' : '';
       const runs = p.runs.map((r) => {
         const look = `${r.bold ? ' b="1"' : ''}${r.italic ? ' i="1"' : ''}${r.underline ? ' u="sng"' : ''}${r.strike ? ' strike="sngStrike"' : ''}`;
-        return `<a:r><a:rPr ${lang}${look} dirty="0"/><a:t>${xml(r.text)}</a:t></a:r>`;
+        return `<a:r><a:rPr ${lang}${look} dirty="0"/><a:t>${runTextXml(r.text)}</a:t></a:r>`;
       }).join('');
       return `<a:p>${pPr}${runs || `<a:endParaRPr ${lang} dirty="0"/>`}</a:p>`;
     }).join('');
@@ -2411,14 +2446,11 @@ export function connectorSpPr(r: Arrow, lw: number, clr: ColourXml = srgbXml): {
   return { frame, geom, ln, curved: curved || !!r.elbow };
 }
 
-/** Adjust values as the reader writes them (Shape.adjust.gd): name and a plain value only. */
-const ADJUST_GD = /^(<a:gd name="[A-Za-z0-9]+" fmla="val -?\d+"\/>)+$/;
-
 /** A library shape's outline `w` × `h` points big: PowerPoint's preset when it has one, else a custom shape with these outlines (as PowerPoint and Word both write them). */
 export function geoGeomXml(geo: string | undefined, w: number, h: number, adjust?: Shape['adjust']): string {
   const def = geoDef(geo);
   // (with the adjust values the file gave this preset, while it is still that preset)
-  if (def.prst) return `<a:prstGeom prst="${def.prst}"><a:avLst>${adjust && adjust.prst === def.prst && typeof adjust.gd === 'string' && ADJUST_GD.test(adjust.gd) ? adjust.gd : ''}</a:avLst></a:prstGeom>`;
+  if (def.prst) return `<a:prstGeom prst="${def.prst}"><a:avLst>${adjust && adjust.prst === def.prst && isAdjustGd(adjust.gd) ? adjust.gd : ''}</a:avLst></a:prstGeom>`;
   const o = def.draw(w, h);
   const ta = textArea(def, 0, 0, w, h);
   // the text's box through guides (LibreOffice ignores a text box given as plain numbers)
@@ -2512,12 +2544,27 @@ function picXml(id: number, name: string, blipId: string, svgId: string | null, 
     `<p:spPr>${xfrm(box, rotAttr(more.rot) + flipAttrs(more))}${pictureLookXml(look, fx)}</p:spPr></p:pic>`;
 }
 
+/** A copy of shownOle's drawing with each text's and shape's own Hide as it is in `src` (the slide), for the CDXML tag and ChemDraw object. */
+function withOwnHides(part: Doc, src: Doc): Doc {
+  const out = new Doc();
+  out.style = { ...part.style };
+  out.background = part.background;
+  out.restoreContents(part.contents());
+  // (what the CDXML writer also reads from the copy: ChemDraw's kept objects and the stereo labels, ids being the same)
+  out.kept = structuredClone(part.kept);
+  out.stereo = part.stereo;
+  for (const c of out.captions.values()) if (src.captions.get(c.id)?.hidden) c.hidden = true;
+  for (const x of out.shapes.values()) if (src.shapes.get(x.id)?.hidden) x.hidden = true;
+  return out;
+}
+
 /**
  * A drawing's own copy (extractDrawing's) with its ChemDraw objects' hidden marks taken off, so the
  * picture of an object hidden in PowerPoint's Selection Pane is drawn whole (the slide view leaves it
  * out); the object's frame is what is hidden. An object every part of which has a Hide of its own as
  * well (a text-only object hidden part by part before it was hidden as a whole) is drawn with them
  * shown, so it still has a picture and is saved; in one with anything else, a part's own Hide stays.
+ * (withOwnHides gives the copy the CDXML tag and ChemDraw object are made from, each part's own Hide put back.)
  */
 function shownOle(d: Doc): Doc {
   type Part = { ole?: OleMark; hidden?: boolean };
@@ -2534,9 +2581,15 @@ function shownOle(d: Doc): Doc {
   return d;
 }
 
-/** The hash the CDX tag holds, of the drawing in an object's part. */
-function oleCdxHash(bin: Uint8Array): string {
-  const cdx = chemdrawInObject(bin);
+/**
+ * A size kept from the file as it was written there, when it is a whole number of EMU from 0 to
+ * 2147483647 (oleObj's imgW and imgH are ST_PositiveCoordinate32, ECMA-376 Part 1, 19.3.2.4); else null.
+ */
+const emuText = (v: string | undefined): string | null => (v && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? v : null);
+
+/** The hash the CDX tag holds, of the drawing in an object's part (`prog`: the object's program, for a part that doesn't name it). */
+function oleCdxHash(bin: Uint8Array, prog = ''): string {
+  const cdx = chemdrawInObject(bin, prog);
   return cdx ? bytesHash(cdx) : '';
 }
 
@@ -2589,12 +2642,15 @@ const PPT_PATTERN: Record<Pattern, string> = {
  * over a gradient, so a pattern goes over the gradient's first colour.
  */
 function patternOrGradient(s: Shape, fc: string, alpha: string, clr: ColourXml = srgbXml): string | null {
-  if (s.pattern) {
+  // (ours by PowerPoint's nearest; any other word, a PowerPoint preset's name too, is shown here as no pattern (patternAngles),
+  // so it is saved as the plain fill, never as prst="undefined")
+  const prst = s.pattern && Object.hasOwn(PPT_PATTERN, s.pattern) ? PPT_PATTERN[s.pattern] : null;
+  if (prst) {
     const fg = hex6(patternInk(s));
     const pc = patternClear(s);
     const fgAlpha = pc ? `<a:alpha val="${Math.round((1 - pc) * 100000)}"/>` : '';
     const bg = s.filled ? (s.fill === 'faded' ? srgbXml(tint('#' + fc, FADE), alpha) : clr(fc, alpha)) : '<a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr>';
-    return `<a:pattFill prst="${PPT_PATTERN[s.pattern]}"><a:fgClr>${clr(fg, fgAlpha)}</a:fgClr><a:bgClr>${bg}</a:bgClr></a:pattFill>`;
+    return `<a:pattFill prst="${prst}"><a:fgClr>${clr(fg, fgAlpha)}</a:fgClr><a:bgClr>${bg}</a:bgClr></a:pattFill>`;
   }
   if (s.filled && s.fill === 'gradient') {
     const to = hex6(s.fill2 ?? '#ffffff');
@@ -2626,7 +2682,8 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): s
     geom = `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`;
   }
   // a fill of its own colour, faded (a light tint) or shaded (light to full colour)
-  const fc = (s.fillColor ?? s.color ?? '#000000').replace('#', '').toUpperCase();
+  // (in full and checked, as every other color is written: a short #abc or a damaged tag's text is never written as it is)
+  const fc = hex6(s.fillColor ?? s.color ?? '#000000');
   // (see-through: its colours' alpha, as Format Shape's Transparency writes it, ECMA-376 Part 1, 20.1.2.3.1)
   const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
   const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';
@@ -2653,7 +2710,7 @@ function phShape(id: number, name: string, ph: string, f: { x: number; y: number
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr>` +
     `<p:spPr>${xfrm({ x1: f.x, y1: f.y, x2: f.x + f.w, y2: f.y + f.h })}${ph.includes('type="title"') || ph.includes('type="body"') ? '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' : ''}</p:spPr>` +
     `<p:txBody><a:bodyPr vert="horz" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" ${bodyAttrs}><a:noAutofit/></a:bodyPr><a:lstStyle>${lst}</a:lstStyle>` +
-    `<a:p><a:r><a:rPr ${lang}/><a:t>${xml(prompt)}</a:t></a:r><a:endParaRPr ${lang}/></a:p></p:txBody></p:sp>`;
+    `<a:p><a:r><a:rPr ${lang}/><a:t>${runTextXml(prompt)}</a:t></a:r><a:endParaRPr ${lang}/></a:p></p:txBody></p:sp>`;
 }
 
 /**
@@ -2667,7 +2724,7 @@ function refLinesShape(id: number, name: string, p: PlacedRefs, ink: string, tag
   const algn = p.align === 'right' ? 'r' : p.align === 'center' ? 'ctr' : 'l';
   const colour = `<a:solidFill><a:srgbClr val="${hex6(p.color ?? ink)}"/></a:solidFill>`;
   const run = (text: string, italic?: boolean, bold?: boolean) =>
-    `<a:r><a:rPr ${lang} sz="${Math.round(p.size * 100)}"${italic ? ' i="1"' : ''}${bold ? ' b="1"' : ''} dirty="0">${colour}<a:latin typeface="+mn-lt"/></a:rPr><a:t>${xml(text)}</a:t></a:r>`;
+    `<a:r><a:rPr ${lang} sz="${Math.round(p.size * 100)}"${italic ? ' i="1"' : ''}${bold ? ' b="1"' : ''} dirty="0">${colour}<a:latin typeface="+mn-lt"/></a:rPr><a:t>${runTextXml(text)}</a:t></a:r>`;
   // a paragraph for each reference: its lines as laid out here, joined again for PowerPoint to wrap
   const paras: string[] = [];
   let cur: string[] = [];
@@ -2691,9 +2748,9 @@ function footerShape(id: number, name: string, ph: string, r: Rect, m: Master, t
   const isNum = ph.includes('sldNum'), isDate = ph.includes('type="dt"');
   // today's date as a field PowerPoint keeps up to date, in the form picked; a fixed date as text
   const run = isNum
-    ? `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr ${lang}/><a:t>${xml(text || '‹#›')}</a:t></a:fld>`
-    : isDate && !m.dateFixed?.trim() ? `<a:fld id="{3E1A4C2B-7D9F-4B8E-9C61-2F0A5D7E8B13}" type="${safeDateFormat(m.dateFormat)}"><a:rPr ${lang}/><a:t>${xml(text)}</a:t></a:fld>`
-      : text ? `<a:r><a:rPr ${lang}/><a:t>${xml(text)}</a:t></a:r>` : '';
+    ? `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr ${lang}/><a:t>${runTextXml(text || '‹#›')}</a:t></a:fld>`
+    : isDate && !m.dateFixed?.trim() ? `<a:fld id="{3E1A4C2B-7D9F-4B8E-9C61-2F0A5D7E8B13}" type="${safeDateFormat(m.dateFormat)}"><a:rPr ${lang}/><a:t>${runTextXml(text)}</a:t></a:fld>`
+      : text ? `<a:r><a:rPr ${lang}/><a:t>${runTextXml(text)}</a:t></a:r>` : '';
   const algn = isNum ? 'r' : isDate ? 'l' : 'ctr';
   const lst = onSlide ? '' : `<a:lvl1pPr algn="${algn}"><a:defRPr sz="${Math.round(m.footerSize * 100)}"><a:solidFill><a:srgbClr val="${hex6(m.footerColor)}"/></a:solidFill></a:defRPr></a:lvl1pPr>`;
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr>` +

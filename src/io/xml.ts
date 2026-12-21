@@ -58,6 +58,14 @@ export function wellFormed(text: string): string {
 }
 
 /**
+ * An SVG picture as a data: address for an <img>. encodeURIComponent throws on a lone surrogate half
+ * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first.
+ */
+export function svgDataUrl(svg: string): string {
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wellFormed(svg));
+}
+
+/**
  * XML text without its DOCTYPE, internal subset included, so a file can neither fetch a DTD
  * nor declare entities that swell into a huge text. A DOCTYPE that can't be cut out cleanly
  * (so might still declare something) is refused. Each internal subset cut out is added to
@@ -72,7 +80,31 @@ export function withoutDoctype(text: string, subsets?: string[]): string {
   return got;
 }
 
-const doctypeRefused = () => new Error('This file declares XML entities, which are not allowed.');
+// (one of the reader's own refusals: a file that declares entities is refused, never read in part)
+const doctypeRefused = () => new PartRefused('This file declares XML entities, which are not allowed.');
+
+/**
+ * Where the DOCTYPE starting at `lt` ends (the index of its closing '>'), its internal subset stepped
+ * over with the quoted values, comments and processing instructions in it; -1 when it is never closed.
+ * Each internal subset is added to `subsets`, when given.
+ */
+function doctypeEnd(text: string, lt: number, subsets?: string[]): number {
+  let i = lt + 9, inSubset = false, subsetAt = -1;
+  while (i < text.length) {
+    const c = text[i];
+    if (inSubset) {
+      if (c === ']') { inSubset = false; subsets?.push(text.slice(subsetAt, i)); }
+      else if (c === '"' || c === "'") { const q = text.indexOf(c, i + 1); if (q < 0) return -1; i = q; }
+      // (a comment or processing instruction in the subset is stepped over whole: a quote or "]" in
+      // one is its text)
+      else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) return -1; i = q + 2; }
+      else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) return -1; i = q + 1; }
+    } else if (c === '[') { inSubset = true; subsetAt = i + 1; }
+    else if (c === '>') return i;
+    i++;
+  }
+  return -1;
+}
 
 /** The text with each DOCTYPE cut out (withoutDoctype), once over. */
 function cutDoctypes(text: string, subsets?: string[]): string {
@@ -96,20 +128,7 @@ function cutDoctypes(text: string, subsets?: string[]): string {
     if (/^entity/i.test(text.slice(lt + 2, lt + 8))) throw refuse();
     if (!/^doctype/i.test(text.slice(lt + 2, lt + 9))) { at = lt + 2; continue; }
     parts.push(text.slice(from, lt));
-    let i = lt + 9, inSubset = false, end = -1, subsetAt = -1;
-    while (i < text.length) {
-      const c = text[i];
-      if (inSubset) {
-        if (c === ']') { inSubset = false; subsets?.push(text.slice(subsetAt, i)); }
-        else if (c === '"' || c === "'") { const q = text.indexOf(c, i + 1); if (q < 0) throw refuse(); i = q; }
-        // (a comment or processing instruction in the subset is stepped over whole: a quote or "]" in
-        // one is its text)
-        else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) throw refuse(); i = q + 2; }
-        else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) throw refuse(); i = q + 1; }
-      } else if (c === '[') { inSubset = true; subsetAt = i + 1; }
-      else if (c === '>') { end = i; break; }
-      i++;
-    }
+    const end = doctypeEnd(text, lt, subsets);
     if (end < 0) throw refuse();
     from = at = end + 1;
   }
@@ -121,11 +140,14 @@ function cutDoctypes(text: string, subsets?: string[]): string {
 /**
  * Text parsed as XML with its DOCTYPE cut out, so entities it declares are never expanded (a use of
  * one is then a parser error); a DOCTYPE left unclosed or a stray ENTITY gives a parser error too,
- * so callers that check for one need no other check.
+ * as does text nested more than MAX_PART_NESTING deep (found before it is parsed, as for a part of
+ * an Office or OpenDocument file: Node's parser takes minutes over one nested tens of thousands
+ * deep), so callers that check for one need no other check.
  */
 export function parseNoDoctype(text: string, type: DOMParserSupportedType = 'application/xml'): Document {
   let cut: string;
   try { cut = withoutDoctype(text); } catch { cut = '<parsererror/>'; }
+  if (nestedDeeperThan(cut, partNestingLimit())) cut = '<parsererror/>';
   return new DOMParser().parseFromString(cut, type);
 }
 
@@ -199,6 +221,8 @@ export function withSvgEntities(text: string): string {
 export function checkedSvgText(text: string): string | null {
   let got: string;
   try { got = withSvgEntities(text); } catch { return null; }
+  // (nested deeper than any part is read: refused before it is parsed, as xmlPart refuses one)
+  if (nestedDeeperThan(got, partNestingLimit())) return null;
   if (typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
   return got;
 }
@@ -207,6 +231,8 @@ export function checkedSvgText(text: string): string | null {
 export function parseSvgText(text: string): Document {
   let got: string;
   try { got = withSvgEntities(text); } catch { got = '<parsererror/>'; }
+  // (nested deeper than any part is read: refused before it is parsed, which took the command line minutes)
+  if (nestedDeeperThan(got, partNestingLimit())) got = '<parsererror/>';
   return new DOMParser().parseFromString(got, 'image/svg+xml');
 }
 
@@ -215,8 +241,86 @@ export function parseSvgText(text: string): Document {
  * declares are never expanded, a use of one making it unreadable; an unclosed DOCTYPE throws), or
  * null when the part is missing or isn't XML.
  */
-export function xmlPart(bytes: Uint8Array | undefined): Document | null {
+export function xmlPart(bytes: Uint8Array | undefined, name = 'A part of this file'): Document | null {
   if (!bytes) return null;
-  const doc = new DOMParser().parseFromString(withoutDoctype(new TextDecoder().decode(bytes)), 'application/xml');
+  const text = withoutDoctype(new TextDecoder().decode(bytes));
+  if (nestedDeeperThan(text, partNestingLimit())) throw partTooDeep(name);
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
   return doc.getElementsByTagName('parsererror').length ? null : doc;
+}
+
+/**
+ * The most levels of elements inside elements an Office or OpenDocument part (a Word document, a
+ * slide, a sheet, content.xml), and any XML text read through parseNoDoctype: as many as the
+ * browser's own XML parser (Chromium's, in the web version and the desktop app on Windows) takes,
+ * so whatever opened before still opens (an assumption for WebKit's and Firefox's parsers, which
+ * were not checked). Real files nest a few dozen. Checked on the text before it is parsed
+ * (nestedDeeperThan): Node's parser (jsdom, on the command line) takes time growing with the square
+ * of the depth, about 40 s for a part 12,000 deep. Inside it, each reader walks its nesting without
+ * calling itself or caps the levels it reads as structure (tests/hostile-office-nesting.test.ts).
+ */
+export const MAX_PART_NESTING = 5000;
+
+/**
+ * The command line's own limit (chemweave and its MCP server, which parse with jsdom): a part 4,900
+ * deep took jsdom about 3 s to parse, and an OpenDocument file with sections in table cells nearer
+ * the cap 7 to 12 s; 2,000 levels take it about half a second. `--max-nesting` sets another, up to
+ * MAX_PART_NESTING.
+ */
+export const CLI_PART_NESTING = 2000;
+
+let partNesting = MAX_PART_NESTING;
+
+/** The most levels a part may nest here: MAX_PART_NESTING, unless the command line set its own (setPartNesting). */
+export const partNestingLimit = (): number => partNesting;
+
+/** Set the most levels a part may nest (1 to MAX_PART_NESTING), for every reader from now on. */
+export function setPartNesting(levels: number): void {
+  partNesting = Number.isFinite(levels) ? Math.max(1, Math.min(MAX_PART_NESTING, Math.round(levels))) : MAX_PART_NESTING;
+}
+
+/** A part a reader refuses with a reason of its own (nested too deep, not readable XML): the file is refused, never read in part. */
+export class PartRefused extends Error {}
+
+/** The error for a part nested deeper than partNestingLimit(): `name` cannot be read, it has `what` (parts, objects) nested too deep. */
+export const partTooDeep = (name: string, what = 'parts') => new PartRefused(`${name} cannot be read: it has ${what} nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
+
+/**
+ * Whether XML text has elements nested more than `max` levels deep, found in one pass over the text
+ * without parsing it (comments, CDATA, processing instructions and quoted attribute values skipped).
+ * Text that isn't well-formed may give either answer: the parser refuses it after.
+ */
+export function nestedDeeperThan(text: string, max: number): boolean {
+  let depth = 0;
+  const n = text.length;
+  let i = text.indexOf('<');
+  while (i >= 0) {
+    const c = text.charCodeAt(i + 1);
+    let end: number;
+    if (c === 47) { depth--; end = text.indexOf('>', i); } // </...>
+    else if (c === 33) { // <!-- -->, <![CDATA[ ]]> or a declaration
+      if (text.startsWith('<!--', i)) { end = text.indexOf('-->', i + 4); if (end >= 0) end += 2; }
+      else if (text.startsWith('<![CDATA[', i)) { end = text.indexOf(']]>', i + 9); if (end >= 0) end += 2; }
+      // (a DOCTYPE to its true end, its internal subset included: a '>' or an end tag written in a
+      // quoted value there is text, and would hide elements' nesting from this count if it ended the
+      // declaration; outside review of PR #1310)
+      else if (/^doctype/i.test(text.slice(i + 2, i + 9))) end = doctypeEnd(text, i);
+      else end = text.indexOf('>', i);
+    } else if (c === 63) { end = text.indexOf('?>', i + 2); if (end >= 0) end += 1; } // <? ?>
+    else {
+      // a start tag, to its '>' outside quoted values
+      let j = i + 1;
+      for (; j < n; j++) {
+        const ch = text.charCodeAt(j);
+        if (ch === 62) break;
+        if (ch === 34 || ch === 39) { j = text.indexOf(ch === 34 ? '"' : "'", j + 1); if (j < 0) return false; }
+      }
+      if (j >= n) return false;
+      if (text.charCodeAt(j - 1) !== 47 && ++depth > max) return true;
+      end = j;
+    }
+    if (end < 0) return false;
+    i = text.indexOf('<', end + 1);
+  }
+  return false;
 }

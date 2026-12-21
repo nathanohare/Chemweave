@@ -18,6 +18,7 @@ import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
+import { fragRef } from './kept-refs';
 import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
@@ -31,7 +32,7 @@ import { DEG, boundArcDegrees } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype, nestingDepth, MAX_NESTING, MAX_OBJECT_ID } from './xml';
+import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
@@ -44,7 +45,7 @@ import { cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
 import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
-import { withLevel } from '../design/mo';
+import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
@@ -53,7 +54,8 @@ import { stereoAnchor, stereoSense } from '../chem/stereo';
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
-import { minOf, maxOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
+import { cutTo } from '../text/space-runs';
 import { plainMeasure } from '../chem/reaction';
 
 export interface ReadStats {
@@ -239,6 +241,9 @@ function innerHasStereo(inner: Element): boolean {
   return false;
 }
 
+/** The error for a ChemDraw file nested more than `levels` deep, naming the limit. */
+const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read: it has objects nested too deeply (more than ${levels.toLocaleString('en-US')} levels).`);
+
 /**
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
  * names by those ids, such as a slide's own references kept beside its drawings, find them again).
@@ -251,7 +256,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
-  const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
+  // (nested deeper than is read, MAX_NESTING below, or than the command line's --max-nesting: refused
+  // before it is parsed, which took the command line minutes. The root element is a level of the text
+  // but not of nestingDepth, hence the one more. Counted in the text as it is parsed, its DOCTYPEs cut
+  // out: one written where no declaration goes would hide what follows it from the count)
+  const most = Math.min(partNestingLimit(), MAX_NESTING + 1);
+  const parse = (t: string) => {
+    const cut = withoutDoctype(t);
+    if (nestedDeeperThan(cut, most)) throw tooDeep(most - (most > MAX_NESTING ? 1 : 0));
+    return new DOMParser().parseFromString(cut, 'application/xml');
+  };
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
   let xml = parse(text);
   /** The text that was read: the source a save starts from (not the bytes after the drawing, nor a damaged file's unreadable end). */
@@ -277,7 +291,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const root = xml.documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('This does not look like a CDXML file.');
   // (the drawing is read by walks that call themselves once per level: a file nested thousands deep is refused, not read until the stack overflows)
-  if (nestingDepth(root) > MAX_NESTING) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
+  if (nestingDepth(root) > MAX_NESTING) throw tooDeep(MAX_NESTING);
   decodeTags(root);
   hoistOwnTags(root);
   const doc = new Doc();
@@ -443,7 +457,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
 
   const fonts = new Map<string, string>();
   const ft = all.find((e) => e.nodeName === 'fonttable');
-  if (ft) for (const f of kids(ft)) if (f.nodeName === 'font') fonts.set(f.getAttribute('id') ?? '', f.getAttribute('name') ?? 'Arial');
+  // (a font's name is cut to 80 characters, as the style's fonts are: a damaged file can make it any length)
+  if (ft) for (const f of kids(ft)) if (f.nodeName === 'font') fonts.set(f.getAttribute('id') ?? '', cutTo(f.getAttribute('name') ?? 'Arial', 80));
   // the drawing's label and caption fonts (a Symbol font is only for single characters)
   for (const [attr, key] of [['LabelFont', 'labelFont'], ['CaptionFont', 'captionFont']] as const) {
     const name = fonts.get(root.getAttribute(attr) ?? '');
@@ -633,7 +648,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (n.getAttribute('ShowAtomStereo') === 'yes') extra.showStereo = true;
       const enh = n.getAttribute('EnhancedStereoType');
       if (enh === 'Absolute') extra.enhStereo = { type: 'abs' };
-      else if (enh === 'And' || enh === 'Or') extra.enhStereo = { type: enh === 'And' ? 'and' : 'or', group: num(n, 'EnhancedStereoGroupNum', 1) };
+      else if (enh === 'And' || enh === 'Or') {
+        // (a group number is a whole number from 1: one such as 2.5 or -1 would make a molfile's
+        // STERAC2.5 collection, which no reader takes; read as group 1; outside review of #1285)
+        const g = num(n, 'EnhancedStereoGroupNum', 1);
+        extra.enhStereo = { type: enh === 'And' ? 'and' : 'or', group: Number.isInteger(g) && g >= 1 ? g : 1 };
+      }
       const groupTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === GROUP_TAG)?.getAttribute('Value');
       // (a group saved with its label text counts only while ChemDraw shows that text: a label
       // retyped there, OMe to OEt, means a different group)
@@ -1013,7 +1033,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const c = captionOf(t);
       if (!c) return;
       if (cell.runs.length) cell.runs.push({ text: '\n' });
-      cell.runs.push(...c.runs);
+      pushAll(cell.runs, c.runs);
       if (c.paras) cell.paras = c.paras;
       // text lined up on purpose keeps it; ChemDraw's own text sits where it was clicked, so
       // it takes its column's alignment here
@@ -1521,6 +1541,18 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (!byXmlIdMap) { byXmlIdMap = new Map(); for (const e of all) { const id = e.getAttribute('id'); if (id) byXmlIdMap.set(id, e); } }
     return byXmlIdMap;
   };
+  // (each fragment's key made once, not once for each kept object naming it)
+  const fragKeys = new Map<Element, string | null>();
+  const fragKey = (f: Element): string | null => {
+    let got = fragKeys.get(f);
+    if (got === undefined) {
+      const ns = kids(f).filter((c) => c.nodeName === 'n' && refOf().has(c)).map((c) => refOf().get(c)!).filter((k) => k[0] === 'a');
+      // (as spans of atom ids, "frag:a10-a40": a large structure named by many objects is not its atom list in each)
+      got = ns.length ? fragRef(ns.map((k) => Number(k.slice(1)))) : null;
+      fragKeys.set(f, got);
+    }
+    return got;
+  };
   const keepXml = (el: Element) => {
     const byId = xmlById();
     const refs: Record<string, string> = {};
@@ -1532,11 +1564,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           if (!/^\d+$/.test(tok) || refs[tok]) continue;
           const target = byId.get(tok);
           let key = target ? refOf().get(target) : undefined;
-          // a structure is named by its first atom ("frag:a10")
-          if (!key && target?.nodeName === 'fragment') {
-            const n = kids(target).find((c) => c.nodeName === 'n' && refOf().has(c));
-            if (n) key = `frag:${refOf().get(n)}`;
-          }
+          // a structure is named by its atoms ("frag:a10-a12"): it is there while any of them is (holdsRef)
+          if (!key && target?.nodeName === 'fragment') key = fragKey(target) ?? undefined;
           if (key) refs[tok] = key;
         }
       }
@@ -2492,7 +2521,15 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
     // molecular orbitals made from it name, as they were)
     let via = s.plate.mo;
     mo.levels.forEach((l, i) => { if (via.levels[i] && l.label !== via.levels[i].label) via = withLevel(via, i, { label: l.label }); });
-    if (via !== s.plate.mo) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map((l, i) => (l.from !== undefined && via.levels[i]?.from !== undefined ? { ...l, from: via.levels[i].from!, ...(via.levels[i].fromSide ? { fromSide: via.levels[i].fromSide } : {}) } : l)) } };
+    // (what an orbital is made from is via's, its side too: an orbital of one of each side whose two sides now share one
+    // name is made from that name alone, with no side, so its fromSide 'each' goes as well)
+    const made = (l: MoLevel, i: number): MoLevel => {
+      const v = via.levels[i];
+      if (l.from === undefined || v?.from === undefined) return l;
+      const { fromSide: _side, ...rest } = l;
+      return { ...rest, from: v.from, ...(v.fromSide ? { fromSide: v.fromSide } : {}) };
+    };
+    if (via !== s.plate.mo) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map(made) } };
   }
   // every changed text must be one the data holds, or none is taken
   if (hits.size !== pairs.length) return false;

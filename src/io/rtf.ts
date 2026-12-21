@@ -2,7 +2,7 @@
 // mode. Text with its fonts, sizes, bold and italic, underline, strikethrough, sub- and
 // superscripts and colours; paragraphs with their alignment, indents, spacing and headings;
 // page breaks, tabs, tables, pictures (PNG and JPEG), footnotes and the page's size and margins.
-// What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
+// What RTF can't hold of ours (live fields, citations) is saved as the text it shows; comments are left out.
 
 import { addUnique } from './add-unique';
 import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
@@ -75,6 +75,8 @@ interface CharState {
   deleted?: boolean; revised?: boolean; authDel?: number; auth?: number; dttmDel?: number; dttm?: number;
   /** \ucN: how many characters after a \uN stand in for it. */
   uc: number;
+  /** A footnote nested too deep (MAX_NOTE_NESTING), read as the text of the one round it: its \\ftnalt is not that one's. */
+  flatNote?: boolean;
   /** What the group's text goes to. */
   dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv';
 }
@@ -122,6 +124,13 @@ export function fromCodePage(bytes: number[], cp: number): string {
 
 /** Said when a table in a text box or a note is read as text: such a table is not kept as one. */
 const NESTED_TABLE_NOTE = 'A table inside a text box or a note was read as its text, with a tab after each cell.';
+/**
+ * The most notes and text boxes read inside one another (Word puts neither in a footnote or a text box
+ * of its own; RTF can write any number). One deeper is read as text of the one round it: a document
+ * of thousands of them, one in the next, overflowed the stack when it was read.
+ */
+const MAX_NOTE_NESTING = 8;
+const DEEP_NOTES_NOTE = `Notes and text boxes nested more than ${MAX_NOTE_NESTING} levels deep were read as the text of the one round them.`;
 
 const SYMBOLS: Record<string, string> = {
   emdash: '—', endash: '–', bullet: '•', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', '~': '\u00a0', '-': '', _: '‑', zwj: '\u200d', zwnj: '\u200c',
@@ -533,9 +542,10 @@ class RtfReader {
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
       // (a caption number with no result text: in the look round it)
       if (this.field.seq && !this.field.seq.placed) this.place(this.seqObject(this.field.seq, !!this.st.hidden), this.look());
-      // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its body paragraph, as docx-read keeps them
+      // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its paragraph, a cell's too (the index
+      // and table of authorities read the cells of a table on its paragraph's page), as docx-read keeps them
       const ins = this.field.inst.trim();
-      if (!this.note && (!this.ps.intbl || this.maybe) && /^(XE|TA)\b/i.test(ins)) {
+      if (!this.note && /^(XE|TA)\b/i.test(ins)) {
         const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null, ta = xe ? null : parseTa(ins);
         if (xe) this.xe.push(xe);
         if (ta) this.ta.push(ta);
@@ -721,7 +731,7 @@ class RtfReader {
   private cellParaStyle(): ParaStyle {
     const ps = this.paraStyle();
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
-    // (a paragraph that may be settled as the body's keeps its index and authority entries; one in a cell has them only from while it was in doubt)
+    // (and its index and authority entries)
     if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
     if (this.ta.length) { ps.ta = this.ta; this.ta = []; }
     return ps;
@@ -772,6 +782,11 @@ class RtfReader {
       this.wordCount.set(key, seen);
       // (an item that begins a list or a level begins the count again, even where it has the start the item before had: Restart Numbering)
       if (this.counter.clone().step(out).n !== want) { out.startAt = want; if (began) out.restart = true; }
+    } else if (lv && out.list === 'bullet' && !out.cont) {
+      // (a bulleted item of the list starts its deeper levels' counts again, as a numbered one does: Word restarts a level after any item
+      // above it, ECMA-376 Part 1, 17.9.10 lvlRestart, whatever that item shows)
+      const seen = this.wordCount.get(lv.restart ? `ls${ls}` : `list${lv.listId}`);
+      if (seen) seen.length = Math.min(seen.length, (out.level ?? 0) + 1);
     }
     this.counter.step(out);
   }
@@ -1073,13 +1088,15 @@ class RtfReader {
         return;
       case 'tb': this.ps.tabKind = undefined; this.ps.tabLeader = undefined; return;
       case 'footnote': {
+        // (one deep inside others: its text is theirs)
+        if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); st.dest = 'text'; st.flatNote = true; return; }
         // the note's text, kept apart; its mark (\chftn) is already in the text
         this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], body: this.leaveBody() });
         st.dest = 'text';
         return;
       }
       // an endnote, which RTF writes as a footnote marked \ftnalt
-      case 'ftnalt': if (this.note) this.note.end = true; return;
+      case 'ftnalt': if (this.note && !st.flatNote) this.note.end = true; return;
       case 'deff': this.defaultFont = n ?? 0; return;
       case 'ansicpg': this.cp = n ?? 1252; return;
       // the Macintosh character set (RTF 1.9.1, Character Sets: \\mac), Mac Roman for \'hh
@@ -1390,6 +1407,7 @@ class RtfReader {
       case 'shprslt': this.st.dest = sh.hadText ? 'skip' : 'text'; return;
       case 'shptxt':
         sh.hadText = true;
+        if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); this.st.dest = 'text'; return; }
         this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, box: true, paras: [], body: this.leaveBody() });
         // (the box's own paragraphs: nothing carried in from the one the shape is in)
         this.ps = {};
@@ -1809,7 +1827,15 @@ function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle)
   let runs = rt.normalizeRuns(c.runs);
   const text = rt.plainText(runs);
   if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-  const paras = [...c.paras.slice(0, paraCount(rt.plainText(runs)) - 1), last].map(({ style: _s, ...p }) => p);
+  const count = paraCount(rt.plainText(runs));
+  // (a cell ending in \par before \cell, as pandoc writes it: that \par's paragraph is the last one, its marks, index entries and citations kept)
+  const ended = text.endsWith('\n') ? c.paras[count - 1] : undefined;
+  const tail: ParaStyle = { ...last };
+  for (const k of ['marks', 'xe', 'ta'] as const) {
+    const got = [...(ended?.[k] ?? []), ...(last[k] ?? [])];
+    if (got.length) (tail as Record<string, unknown>)[k] = got;
+  }
+  const paras = [...c.paras.slice(0, count - 1), tail].map(({ style: _s, ...p }) => p);
   return { runs: runs.length ? runs : [{ text: '' }], ...(paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras } : {}) };
 }
 

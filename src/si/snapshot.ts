@@ -10,10 +10,9 @@ import { zipSync, type Zippable } from 'fflate';
 import { slugify } from './ids';
 import { SiProjectError, type SiProject } from './project';
 import { besideFolderOf, isSnapshotDocx } from './snapshot-docx';
-import { MemoryFolder, isAppFile, type SiFolder } from './folder';
+import { MemoryFolder, isAppFile, ownInSpecial, sharedSpecialFolder, type SiFolder } from './folder';
 
 export const SNAPSHOTS_DIR = 'snapshots';
-const SKIP_TOP = new Set(['build', SNAPSHOTS_DIR]);
 const STORED = /\.(pdf|png|jpe?g|gif|zip|docx|xlsx|pptx|7z|gz|mp4|tif?f|webp)$/i;
 const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -48,10 +47,23 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
   // file there never brings in the rest, as packing (si_file.rs files_of_but) keeps them)
   const under = new Set([...(kept === 'all' ? [] : kept)].flatMap((k) => k.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))));
   const keep = (path: string, folder: boolean): boolean => kept === 'all' || (folder ? under.has(path) : kept.has(path));
+  // (a Build/ or Snapshots/ of the person's own that Chemweave's build/ or snapshots/ files land in,
+  // on a disk that doesn't tell case apart: kept, but for those files: folder.ts sharedSpecialFolder)
+  const shared = new Map<string, 'build' | 'snapshots'>();
   const walk = async (rel: string, inHidden: boolean): Promise<void> => {
-    for (const e of await p.folder.entries(rel, { hidden: kept === 'all' || kept.size > 0 })) {
+    const list = await p.folder.entries(rel, { hidden: kept === 'all' || kept.size > 0 });
+    if (!rel) {
+      for (const n of ['build', SNAPSHOTS_DIR] as const) {
+        const s = await sharedSpecialFolder(p.folder, list, n);
+        if (s !== null) shared.set(s, n);
+      }
+    }
+    const special = shared.get(rel);
+    for (const e of list) {
       if (count > SNAPSHOT_MAX_FILES) return;
-      if (!rel && (SKIP_TOP.has(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
+      // (build/ and snapshots/ by those very names: Chemweave's own)
+      if (!rel && (e.name === 'build' || e.name === SNAPSHOTS_DIR || (!e.folder && isSnapshotDocx(e.name)))) continue;
+      if (special && ownInSpecial(special, e.name, e.folder)) continue;
       if (e.name.startsWith('.tmp-') || e.link || e.appData) continue;
       const hidden = inHidden || e.name.startsWith('.');
       if (e.name.startsWith('.') && isAppFile(e.name)) continue;

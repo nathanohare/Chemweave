@@ -85,7 +85,7 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
     marks();
     box.addEventListener('input', marks);
     read = () => {
-      const text = ri.value.replace(/\s+$/, '');
+      const text = ri.value.trimEnd();
       return { text, runs: runsOf(text, ri.charLooks.slice(0, text.length)) };
     };
     focus = () => { ri.focus(); ri.setSelectionRange(ri.value.length, ri.value.length); };
@@ -104,7 +104,7 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
     ta.addEventListener('input', () => { ta.rows = Math.min(8, Math.max(2, ta.value.split('\n').length)); });
     if (people?.length) mentionPicker(ta, people);
     box = ta;
-    read = () => ({ text: ta.value.replace(/\s+$/, ''), runs: null });
+    read = () => ({ text: ta.value.trimEnd(), runs: null });
     focus = () => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); };
   }
   let done = false;

@@ -1075,6 +1075,8 @@ export interface Attachment {
   adduct?: string;
   /** For descriptors: the structure as it was when they were worked out (they are redone when it changes). */
   sig?: string;
+  /** The formula is being shown until the requested descriptors are available again. */
+  formulaFallback?: boolean;
   /** For descriptors: keep the text as it is (typed over by hand) instead of working it out again. */
   keepText?: boolean;
 }
@@ -2066,7 +2068,7 @@ export class Doc {
    * ChemDraw objects this program doesn't show but keeps for writing back (plain bracketed groups,
    * chemical properties): each one's XML, and which of the drawing's things ("a12", "s5") the
    * ids in it named, so a writer can point them at those things again. A structure (fragment) is
-   * named by its first atom as "frag:a12".
+   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts).
    */
   kept: { xml: string; refs: Record<string, string> }[] = [];
   /** Live R/S and E/Z labels from the chemistry engine (not saved, not undone). */

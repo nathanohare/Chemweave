@@ -41,16 +41,35 @@ export function arrowTexts(doc: Doc, m: Measure, r: Arrow, items = schemeItems(d
 
 /** Text with each numbered step on a line of its own ("1. n-BuLi; 2. PhCHO" → two lines). */
 export function splitStepsText(text: string): string {
-  return text.replace(new RegExp(`\\s*[;,]\\s*(?=${STEP_MARK}\\s)`, 'gi'), '\n');
+  let out = '', from = 0;
+  for (const [a, b] of stepCuts(text)) { out += text.slice(from, a) + '\n'; from = b; }
+  return out + text.slice(from);
+}
+
+/**
+ * Where the separators between numbered steps are in `text` ("; " before "2. "), with the spaces
+ * round them: [start, end) of each. The pattern starts at the separator and the spaces before it
+ * are taken in a loop, as one starting with `\s*` would retry from each space of a long run.
+ */
+function stepCuts(text: string): [number, number][] {
+  const re = new RegExp(`[;,]\\s*(?=${STEP_MARK}\\s)`, 'gi');
+  const cuts: [number, number][] = [];
+  let last = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    let a = m.index;
+    // bounded: a goes down by one to last
+    while (a > last && /\s/.test(text[a - 1])) a--;
+    cuts.push([a, m.index + m[0].length]);
+    last = m.index + m[0].length;
+  }
+  return cuts;
 }
 
 /** Caption runs with each numbered step on a line of its own, keeping their formatting; null when nothing would change. */
 export function splitStepRuns(runs: TextRun[]): TextRun[] | null {
   const text = plainText(runs);
   if (!isNumberedList(text)) return null;
-  const re = new RegExp(`\\s*[;,]\\s*(?=${STEP_MARK}\\s)`, 'gi');
-  const cuts: [number, number][] = [];
-  for (let m = re.exec(text); m; m = re.exec(text)) if (m[0].length) cuts.push([m.index, m.index + m[0].length]);
+  const cuts = stepCuts(text);
   if (!cuts.length) return null;
   let out = runs;
   for (const [a, b] of cuts.reverse()) out = rt.replaceRange(out, a, b, [{ ...rt.styleOf(rt.sliceRuns(out, a, a + 1)[0] ?? { text: '' }), text: '\n' }]);
@@ -297,7 +316,7 @@ export function adoptSideCaption(doc: Doc, m: Measure, r0: Arrow, id: number, si
 export function setSideText(doc: Doc, m: Measure, r: Arrow, side: ArrowSide, text: string): void {
   const have = arrowTexts(doc, m, r)[side];
   const cur = have[0];
-  const t = text.replace(/\r/g, '').replace(/\s+$/, '');
+  const t = text.replace(/\r/g, '').trimEnd();
   if (cur) {
     if (plainText(cur.runs) === t) return;
     if (!t.trim()) doc.removeCaption(cur.id);

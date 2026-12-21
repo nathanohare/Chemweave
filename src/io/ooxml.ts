@@ -3,7 +3,7 @@
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
-import { withoutDoctype } from './xml';
+import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
@@ -75,6 +75,21 @@ export function xml(s: string): string {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/**
+ * A DrawingML run's text (its a:t) as PowerPoint shows it: a line break written as _x000B_ (a vertical tab, which
+ * XML can't hold, in the _xHHHH_ escape Office uses for such characters, ECMA-376 Part 1, 22.9.2.19 ST_Xstring) is
+ * a line break, and _x005F_ before an escape is a typed underscore ("_x005F_x000B_" is the text "_x000B_"). Only
+ * these two are decoded: what else PowerPoint decodes in a:t isn't known here.
+ */
+export function runTextOf(t: string): string {
+  return t.includes('_x') ? t.replace(/_x005[Ff]_(?=x[0-9A-Fa-f]{4}_)|_x000[Bb]_/g, (m) => (m.toLowerCase() === '_x005f_' ? '_' : '\n')) : t;
+}
+
+/** A run's text for its a:t: as xml(), with an underscore before x and four hex digits and an underscore written _x005F_, so runTextOf gives the text back. */
+export function runTextXml(s: string): string {
+  return xml(s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_'));
+}
+
 /** Escape text for an XML attribute: as xml(), with tabs and line breaks kept (a parser turns bare ones into spaces). */
 export function xmlAttr(s: string): string {
   return xml(s).replace(/\t/g, '&#9;').replace(/\n/g, '&#10;').replace(/\r/g, '&#13;');
@@ -89,9 +104,11 @@ export function hex6(color: string | undefined): string {
   m = /^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c);
   if (m) return (m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toUpperCase();
   const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(c);
-  if (rgb) return [rgb[1], rgb[2], rgb[3]].map((v) => Number(v).toString(16).padStart(2, '0')).join('').toUpperCase();
+  // (each part 0 to 255, as CSS clamps one: rgb(999, 0, 0) is red, not seven digits)
+  if (rgb) return [rgb[1], rgb[2], rgb[3]].map((v) => Math.min(255, Number(v)).toString(16).padStart(2, '0')).join('').toUpperCase();
   const named: Record<string, string> = { black: '000000', white: 'FFFFFF', red: 'FF0000', blue: '0000FF', green: '008000' };
-  return named[c.toLowerCase()] ?? '000000';
+  // (only its own names: not "constructor" or another name every object has)
+  return Object.hasOwn(named, c.toLowerCase()) ? named[c.toLowerCase()] : '000000';
 }
 
 /**
@@ -292,6 +309,28 @@ export const PASSWORD_NOTE = 'This file is protected with a password. Open it in
 /** How much of an Excel file's stream is looked at for its FILEPASS record. */
 const BIFF_LOOK = 64 * 1024;
 
+/**
+ * Is this an OpenDocument file of any kind saved with a password, whatever its name says? Its first file, `mimetype`, names
+ * OpenDocument, and its manifest gives encryption data (ODF 1.3 Part 2, 4.8 encryption-data); only the manifest is unpacked.
+ */
+export function odfWithPassword(bytes: Uint8Array): boolean {
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
+  const head = new TextDecoder('latin1').decode(bytes.subarray(30, 120));
+  if (!head.startsWith('mimetypeapplication/vnd.oasis.opendocument.')) return false;
+  try {
+    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked; and only the first one listed,
+    // as a damaged zip can list the same name many times)
+    let seen = false;
+    const files = unzipSync(bytes, { filter: (f) => {
+      if (seen || f.name !== 'META-INF/manifest.xml') return false;
+      seen = true;
+      return zipEntryBytes(f) < 4 * 1024 * 1024;
+    } });
+    const m = files['META-INF/manifest.xml'];
+    return !!m && strFromU8(m).includes('encryption-data');
+  } catch { return false; /* a damaged zip: its own reader says so */ }
+}
+
 /** What a file saved with a password to open is, by its markers: a new Office file ('ooxml'), a legacy Word file ('doc') or a legacy Excel file ('xls'); null when it is none. Only the start of the streams that hold the markers is read. */
 export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null {
   if (!isCfb(bytes)) return null;
@@ -299,8 +338,9 @@ export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null 
     const s = cfbPeek(bytes, { WordDocument: 512, Workbook: BIFF_LOOK, Book: BIFF_LOOK });
     if (s.has('EncryptedPackage')) return 'ooxml';
     // (a Word file's FIB: its magic number, and fEncrypted among the flags at 0x0A; [MS-DOC] 2.5.1)
+    // (Word 6 and Word 95 write the FIB with the magic number 0xA5DC, Word 97 and later 0xA5EC, the flags in the same place)
     const wd = s.get('WordDocument');
-    if (wd && wd.length >= 12 && wd[0] === 0xec && wd[1] === 0xa5 && (wd[0x0b] & 0x01)) return 'doc';
+    if (wd && wd.length >= 12 && (wd[0] === 0xec || wd[0] === 0xdc) && wd[1] === 0xa5 && (wd[0x0b] & 0x01)) return 'doc';
     // (an Excel file's globals begin with a BOF and have a FILEPASS record when encrypted; [MS-XLS] 2.4.117)
     const wb = s.get('Workbook') ?? s.get('Book');
     if (wb && wb.length >= 4 && wb[0] === 0x09 && wb[1] === 0x08) {
@@ -499,8 +539,11 @@ export class PackageReader {
     if (t === null) return null;
     // (its DOCTYPE cut out, as for OpenDocument parts: entities it declares are never expanded;
     // coordinators #805)
-    const doc = new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
-    if (doc.getElementsByTagName('parsererror').length) throw new Error(`${path} is not readable XML`);
+    const text = withoutDoctype(t);
+    // (a part nested very deep is refused before it is parsed: partNestingLimit(), MAX_PART_NESTING in the app)
+    if (nestedDeeperThan(text, partNestingLimit())) throw partTooDeep(path);
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new PartRefused(`${path} is not readable XML`);
     return doc;
   }
 

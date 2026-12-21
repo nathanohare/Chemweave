@@ -174,7 +174,7 @@ export const LIBRARY_FIELDS: readonly FieldDef[] = [
     { key: 'eluent', label: 'Eluent', kind: 'combo', placeholder: '10% iPrOH/hexanes', learn: true },
     num('flow', 'Flow', { placeholder: '1.0', suffix: 'mL/min' }), num('wavelength', 'λ', { placeholder: '254', suffix: 'nm' }),
     num('t_major', 'tR major', { htmlLabel: '<i>t</i><sub>R</sub> major', placeholder: '12.3', suffix: 'min' }), num('t_minor', 'tR minor', { htmlLabel: '<i>t</i><sub>R</sub> minor', placeholder: '14.8', suffix: 'min' }),
-  ] },
+  ], filledParts: ['value'] },
   { key: 'dr', label: 'Diastereomeric ratio', kind: 'parts', parts: [text('value', 'dr', { placeholder: '10:1' }), text('method', 'Determined by', { placeholder: '¹H NMR of the crude mixture' })], filledParts: ['value'] },
   { key: 'ea', label: 'Elemental analysis', kind: 'parts', parts: [
     text('calcd', 'Calcd', { placeholder: 'C, 65.21; H, 5.47; N, 6.08' }), text('found', 'Found', { placeholder: 'C, 65.03; H, 5.52; N, 6.01' }),

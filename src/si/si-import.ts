@@ -21,6 +21,7 @@ import { boldShare, cleanSpace, mergeRuns, newPara, paraMarkup, paraText, R, run
 import { outline } from './si-import-text';
 import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub } from './py';
 import { charBefore } from '../regex-behind';
+import { oneSpace } from '../text/space-runs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Values = Record<string, any>;
@@ -311,8 +312,13 @@ export function labelsFromSuperscripts(f: string): string {
   });
 }
 
+/** Subscript digits (C₈H₁₄NO, [M+NH₄]⁺) as plain ones, as the NMR reader takes them: one character each, so places in the text stay. */
+const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
+
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
-export function parseHrms(text: string): [Values, string, string] {
+export function parseHrms(textIn: string): [Values, string, string] {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(subToDigits(textIn));
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
@@ -464,7 +470,9 @@ function saysLabeled(name: string, line: string): (isotope: string) => boolean {
   return (isotope) => named.has(isotope);
 }
 
-export function parseIr(text: string): Values {
+export function parseIr(textIn: string): Values {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(textIn);
   const head = search(KEY.get('ir')!, text);
   let rest = head ? text.slice(head.end) : text;
   const value: Values = {};
@@ -482,7 +490,9 @@ export function parseIr(text: string): Values {
 
 const STAINS = rx('^(?:UV.*|KMnO.*|CAM|PMA|p-?anisaldehyde|anisaldehyde|vanillin|ninhydrin|I2|iodine|phosphomolybdic.*|ceric.*|Dragendorff.*|.*\\bstain)$', 'i');
 
-export function parseRf(text: string): Values {
+export function parseRf(textIn: string): Values {
+  // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
+  const text = oneSpace(textIn);
   const m = search(rx('R\\s?f\\s*(?:value)?\\s*[=:]?\\s*(?P<v>\\d?\\.\\d+|\\d(?:\\.\\d+)?)'), text);
   if (!m) return {};
   const value: Values = { value: m.group('v') };
@@ -577,15 +587,21 @@ export function parseMp(textIn: string): Values {
   return value;
 }
 
-export function parseRotation(text: string): Values {
+export function parseRotation(textIn: string): Values {
+  // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
+  const text = oneSpace(textIn);
   // (the temperature and line, "D20", "20D", "^{20}_{D}" or "D 20", then "=", ":", a space or the
   // sign before the value: "[α]D20 +12.3" is +12.3, not a temperature "D20 +12." and a value "3";
   // a temperature with decimals only before "=" or ":", "[α]D 22.5 = +10.2")
   const m = search(rx('\\[\\s*[αa]\\s*\\]\\s*(?P<a>[^=:\\s(]*)(?:\\s+(?P<b>[^=:\\s(+\\-−–\\d][^=:\\s(]*|\\d{1,3}(?:\\.\\d+)?(?=\\s*[=:])|\\d{1,3}(?![\\d.,])))?(?:\\s*[=:]\\s*|\\s+|(?=[+\\-−–]))(?P<v>[+\\-−–]?\\s*\\d+(?:\\.\\d+)?)'), text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-') };
-  const temp = /\d+(?:\.\d+)?/.exec((m.group('a') ?? '') + (m.group('b') ?? ''));
-  if (temp) value.temperature = temp[0];
+  // (a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", not the temperature; the field prints
+  // [α]D, so a rotation at another line than D (589 nm) is kept as text to print as written)
+  const nums = [...`${m.group('a') ?? ''} ${m.group('b') ?? ''}`.matchAll(/\d+(?:\.\d+)?/g)].map((t) => t[0]);
+  if (nums.some((t) => Number(t) >= 300 && Number(t) !== 589)) return {};
+  const temp = nums.find((t) => Number(t) < 300);
+  if (temp) value.temperature = temp;
   const [inside] = paren(lstrip(text.slice(m.end), ' ,'), 0);
   if (inside) {
     const cm = search(rx('\\bc\\s*[=:]?\\s*(?P<c>\\d+(?:\\.\\d+)?)'), inside);
@@ -597,19 +613,25 @@ export function parseRotation(text: string): Values {
   return value;
 }
 
-export function parseEa(text: string): Values {
+export function parseEa(textIn: string): Values {
+  // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
+  const text = oneSpace(subToDigits(textIn));
   const value: Values = {};
   const f = search(rx('calc(?:ulate)?d\\.?\\s*(?:for\\s*)?(?P<f>[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*)\\s*[:;,]?', 'i'), text);
   const typed = f ? labelsFromSuperscripts(f.group('f')!) : '';
   if (f && /\d/.test(typed)) value.formula = rstrip(typed, ':;,.');
-  const calcd = search(rx('calc(?:ulate)?d[^:]*?:?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
+  // (what stands between "calcd" and the values, "for C9H8O4:", read to 200 characters: unbounded,
+  // it was read to the text's end from each "calcd", seconds for a few thousand lines of them)
+  const calcd = search(rx('calc(?:ulate)?d[^:]{0,200}?:?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
   const found = search(rx('found\\s*[:]?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
   if (calcd) value.calcd = strip(calcd.group('v')!, ' ;,.');
   if (found) value.found = strip(found.group('v')!, ' ;,.');
   return 'calcd' in value || 'found' in value ? value : {};
 }
 
-export function parseDr(text: string): Values {
+export function parseDr(textIn: string): Values {
+  // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
+  const text = oneSpace(textIn);
   const m = search(rx('(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)'), text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
@@ -622,7 +644,9 @@ const COLUMN = rx('\\b(?:chiral(?:pak|cel)|lux|whelk|cyclobond|daicel|regis|phen
 const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*)*');
 
 /** ee or er with how it was measured. */
-export function parseEe(text: string): Values {
+export function parseEe(textIn: string): Values {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(textIn);
   const value: Values = {};
   let m = search(rx('(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b'), text);
   if (m) value.value = m.group('v')!.replace(/\s+/g, '') + '% ee';
@@ -658,8 +682,13 @@ export function parseCcdc(text: string): Values {
   return m ? { ccdc: m.group('v') } : {};
 }
 
+/** The most characters at a sentence's end read as its citation numbers ("[3-5, 12]", "3,4"). */
+const CITE_REACH = 400;
+
 /** [the sentence without its citation numbers, the numbers]: "…literature.3,4" → ["…literature.", ["3", "4"]]. */
 export function citations(textIn: string): [string, string[]] {
+  // (the text as it was given, its spaces and line breaks kept: the pattern below is only tried in its
+  // last CITE_REACH characters, so a long run of spaces costs little)
   let text = textIn;
   let cites: string[] = [];
   const numbers = (spec: string): string[] => {
@@ -671,8 +700,10 @@ export function citations(textIn: string): [string, string[]] {
     }
     return out;
   };
+  // (looked for in the last CITE_REACH characters: tried from each place before, a long run of
+  // "1,1,1…" took seconds, and the numbers at a sentence's end are never that long)
   const m = search(rx('(?:\\s*(?:\\[|\\()\\s*(?P<a>\\d+(?:\\s*[-–,]\\s*\\d+)*)\\s*(?:\\]|\\))|\\s?(?P<b>\\d+(?:\\s*[-–,]\\s*\\d+)*))\\s*\\.?\\s*$', '',
-    (m, t) => m.groups!.b === undefined || /[a-z.)]$/.test(t.slice(0, m.index)), false), text);
+    (m, t) => m.groups!.b === undefined || /[a-z.)]$/.test(t.slice(0, m.index)), false), text, Math.max(0, text.length - CITE_REACH));
   if (m) {
     cites = numbers(m.group('a') ?? m.group('b')!);
     text = rstrip(text.slice(0, m.index));

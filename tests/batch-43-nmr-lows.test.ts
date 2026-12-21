@@ -16,6 +16,9 @@ import { prettyChem } from '../src/kb/pretty';
 let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 
+/** Text with its tags taken out, again until none is left (so a tag split by another can't survive). */
+const withoutTags = (html: string) => { let s = html; for (let was = ''; was !== s; ) { was = s; s = s.replace(/<[^>]*>/g, ''); } return s; };
+
 describe('Check NMR Data: a peak counted for two carbons with one matched', () => {
   it('says how many of its carbons have no match, not that the whole peak has none', () => {
     const [list] = parsePeakLists('13C NMR (101 MHz, CDCl3) δ 128.5 (2C).');
@@ -50,7 +53,7 @@ describe('the 1H report: two signals that both print 0.00', () => {
       { atoms: [0], label: '1', numbers: [1], h1: hit(0.004), hCount: 3, mult: 's' },
       { atoms: [1], label: '2', numbers: [2], h1: hit(-0.004), hCount: 6, mult: 's' },
     ];
-    const text = nmrReportHtml(rows as Parameters<typeof nmrReportHtml>[0], 'CDCl3').replace(/<[^>]+>/g, '');
+    const text = withoutTags(nmrReportHtml(rows as Parameters<typeof nmrReportHtml>[0], 'CDCl3'));
     expect(text.match(/[−-]?0\.00/g)).toHaveLength(1);
     expect(text).toMatch(/9H/);
     // (and Copy as SI text the same, -0.001 and -0.003 as one 0.00, not "-0.00")

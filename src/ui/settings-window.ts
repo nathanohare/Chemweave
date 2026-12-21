@@ -105,11 +105,14 @@ export class SettingsWindow {
   /** While a page is being applied: whether as the default (a page about the open file reads this). */
   mode: ApplyMode = 'apply';
 
-  /** `title`: the window's name (Settings); `noDefault`: Apply only, with no Set as Default (settings kept in a file, such as an SI project's). */
+  /** Watches the page's pane for the page's own window (disconnected when a window made for one opening closes). */
+  private watcher: MutationObserver | null = null;
+
+  /** `title`: the window's name (Settings); `noDefault`: Apply only, with no Set as Default (settings kept in a file, such as an SI project's); `once`: made for one opening, so closing it takes it out of the page. */
   constructor(
     private pages: SettingsPage[],
     private host: SettingsHost | null = null,
-    private opts: { title?: string; noDefault?: boolean; aliases?: Record<string, SettingsAlias> } = {},
+    private opts: { title?: string; noDefault?: boolean; once?: boolean; aliases?: Record<string, SettingsAlias> } = {},
   ) {}
 
   get isOpen(): boolean { return !!this.d?.open; }
@@ -236,12 +239,13 @@ export class SettingsWindow {
     this.pane.addEventListener('change', changed);
     this.pane.addEventListener('click', () => setTimeout(changed, 0));
     // a page saved or cancelled closes its window: show the page again, with its new values
-    new MutationObserver((records) => {
+    this.watcher = new MutationObserver((records) => {
       for (const r of records) {
         for (const n of r.addedNodes) if (n instanceof HTMLDialogElement) { this.current = n; this.fitPage(n); }
         for (const n of r.removedNodes) if (n === this.current) this.pageClosed();
       }
-    }).observe(this.pane, { childList: true });
+    });
+    this.watcher.observe(this.pane, { childList: true });
     this.pane.addEventListener('close', (e) => { if (e.target === this.current) this.pageClosed(); }, true);
     document.body.append(d);
     this.d = d;
@@ -403,6 +407,13 @@ export class SettingsWindow {
     this.pane?.replaceChildren();
     this.aside?.replaceChildren();
     was?.close();
+    // (a window made for one opening, as each Project Settings is: taken out of the page with its watcher, not left behind closed)
+    if (this.opts.once && this.d) {
+      this.watcher?.disconnect();
+      this.watcher = null;
+      this.d.remove();
+      this.d = null;
+    }
   }
 
   private fillList(): SettingsPage[] {
@@ -456,6 +467,8 @@ export class SettingsWindow {
   }
 
   private show(id: string): void {
+    // (a window made for one opening that has closed meanwhile shows nothing)
+    if (!this.d) return;
     const p = this.pageOf(id);
     this.page = p.id;
     for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.page === p.id);

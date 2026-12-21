@@ -11,7 +11,8 @@ export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number 
 function headerSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    if (mime === 'image/png' && b.length >= 24) return { w: dv.getUint32(16), h: dv.getUint32(20) };
+    // (each only with its signature: a TIFF or other file named .png is no PNG; PNG, section 5.2)
+    if (mime === 'image/png' && b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { w: dv.getUint32(16), h: dv.getUint32(20) };
     if (mime === 'image/gif' && b.length > 10) return { w: dv.getUint16(6, true), h: dv.getUint16(8, true) };
     // (an OS/2 BMP's BITMAPCOREHEADER, 12 bytes, holds its size as two 16-bit words at 18 and 20;
     // the later headers, 40 bytes and up, as two 32-bit numbers at 18 and 22, the height negative

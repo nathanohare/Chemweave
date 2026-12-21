@@ -8,12 +8,13 @@
 import type { Doc, MorphStep } from '../model';
 import type { Rect, Vec } from '../geom';
 import { planOf, buildSteps, keepsMorph, savedMorph, setTurnMorph, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
-import { frame } from '../morph/frame';
+import { frame, framesSavedText, type FrameOptions } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
+import type { MScene } from '../morph/scene';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
-import { resolve, MappingError } from '../morph/mapping';
+import { resolve, MappingError, type Mapping } from '../morph/mapping';
 import { TurnError } from '../morph/rotate';
-import { configOf, keptText, solidTurn } from '../morph/clip';
+import { configOf, flatFit, keptText, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
 import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
@@ -101,6 +102,16 @@ const button = (text: string, title?: string): HTMLButtonElement => {
   return b;
 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
+
+/**
+ * "This rotation could not be measured in 3-D", "with these pairs" only when there are pairs typed, with why (`reason`, a
+ * TurnError's message) and what happens instead (`then`). A reason that is a sentence of its own ("… Pair them by hand.")
+ * follows as its own sentence, not in brackets.
+ */
+export function unmeasured(reason: string, byPairs: boolean, then = ''): string {
+  const head = `This rotation could not be measured in 3-D${byPairs ? ' with these pairs' : ''}`;
+  return /^[A-Z].*\.$/.test(reason) ? `${head}${then}. ${reason}` : `${head} (${reason})${then}.`;
+}
 
 /** " π bonds lost: 1=2. Gained: 4=5." for bonds that only change order (their σ bond stays); empty when none. */
 function piText(sm: { piLost: [string, string][]; piGained: [string, string][] }, n: (k: string) => string): string {
@@ -444,7 +455,7 @@ export class AnimateDialog {
         if (t?.reflected) row.append(el('div', 'animate-error', 'The two 3-D structures are mirror images, so no rotation maps one to the other; this rotation is the closest match.'));
       }
       row.append(head, facts);
-      if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : s.kept ? keptText(s) : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
+      if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? unmeasured(s.error, false, ', so the atoms move across the page instead') : s.kept ? keptText(s) : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
       this.stepsList.append(row);
     });
   }
@@ -542,18 +553,33 @@ export class AnimateDialog {
      * measured again. Throws MappingError (the pairing doesn't fit) or TurnError (the turn can't be
      * measured with it); anything else is a fault, not the pairing's, and is not caught here.
      */
-    const measure = (mm: MorphStep) => {
-      if (base.solid) return solidTurn(A, base.solid, configOf(mm, A, base.solid.Bdrawn));
+    const measure = (mm: MorphStep): { B: MScene; map: Mapping; opt: FrameOptions; flat?: string } => {
+      if (base.solid) {
+        const Bd = base.solid.Bdrawn;
+        try {
+          return solidTurn(A, base.solid, configOf(mm, A, Bd));
+        } catch (e) {
+          // a step that already moves its atoms across the page, its turn not measured in 3-D (buildSteps keeps what it
+          // tried, so other pairs can turn it in 3-D), still does so with pairs that don't: a warning, not a pairing that
+          // can't be saved or cleared. That is so whether the saved pairing then fitted on the page or not (buildSteps
+          // marks the step flat only when it did): what counts is that it is not turned in 3-D now. (A step that turns in
+          // 3-D keeps refusing pairs it can't turn with; a pairing that doesn't fit throws either way.)
+          if (!(e instanceof TurnError) || base.turn) throw e;
+          const flatMap = resolve(configOf(mm, A, Bd), A, Bd, true);
+          return { ...flatFit(A, Bd, flatMap), map: flatMap, flat: e.message };
+        }
+      }
       return { B, map: resolve(configOf(mm, A, B), A, B, base.kind === 'turn'), opt };
     };
     /** What is wrong with the pairing, in words; null for a fault that is not the pairing's. */
     const problem = (e: unknown): string | null =>
-      e instanceof MappingError ? e.message : e instanceof TurnError ? `This rotation could not be measured in 3-D with these pairs (${e.message}).` : null;
+      e instanceof MappingError ? e.message : e instanceof TurnError ? unmeasured(e.message, !!m.pairs?.length) : null;
     const refresh = () => {
       err.textContent = '';
       try {
         const got = measure(current());
         B = got.B; map = got.map; opt = got.opt;
+        if (got.flat !== undefined) err.textContent = unmeasured(got.flat, !!m.pairs?.length, ', so the atoms move across the page instead');
       } catch (e) {
         const say = problem(e);
         if (say === null) throw e;
@@ -863,8 +889,10 @@ export class AnimateDialog {
       if (!blob) continue;
       files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
     }
+    const saved = Object.keys(files).length;
+    if (!saved) { this.say('None of the frames could be made, so nothing was saved.', true); return; }
     const bytes = zipSync(files);
-    if (await this.write(target, bytes, ZIP)) this.say(`Saved ${f.n} frames in ${target.name}.`);
+    if (await this.write(target, bytes, ZIP)) this.say(framesSavedText(saved, f.n, target.name), saved < f.n);
   }
 
   private say(text: string, bad = false): void {

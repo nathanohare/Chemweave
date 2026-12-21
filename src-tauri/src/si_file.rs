@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
-use crate::folders::rename_retrying;
+use crate::folders::{rename_retrying, rename_retrying_unless};
 
 /// The project's own file, by which a project folder is known.
 const PROJECT_FILE: &str = "project.json";
@@ -744,6 +744,25 @@ fn files_of(root: &Path, skip: &[String], hidden: Option<&std::collections::Hash
 
 /// files_of, leaving out the folder `app_data` (canonical) wherever it is in the project.
 fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::HashSet<String>>, app_data: Option<&Path>) -> Result<Vec<(String, PathBuf)>, String> {
+    files_of_on(root, skip, hidden, app_data, shared_build(root))
+}
+
+/// The folder by build's name in other letter case (Build/) that Chemweave's build/ files land in:
+/// there is no build/ by that very name (read from the names, as a disk that doesn't tell case
+/// apart finds root/build for a folder stored as Build too) and root/build is found all the same,
+/// which only a disk that doesn't tell case apart does. Chemweave never makes a Build/, so it is the
+/// person's own and is kept, all but Chemweave's undo holding folder in it (as src/si/folder.ts
+/// sharedSpecialFolder). None on a disk that tells case apart.
+fn shared_build(root: &Path) -> Option<String> {
+    let names: Vec<String> = std::fs::read_dir(root).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    if names.iter().any(|n| n == "build") || !root.join("build").is_dir() {
+        return None;
+    }
+    names.into_iter().find(|n| n.eq_ignore_ascii_case("build"))
+}
+
+/// files_of_but, given the folder build/'s files land in (shared_build), which only the disk tells.
+fn files_of_on(root: &Path, skip: &[String], hidden: Option<&std::collections::HashSet<String>>, app_data: Option<&Path>, shared_build: Option<String>) -> Result<Vec<(String, PathBuf)>, String> {
     let every = hidden.is_some_and(|h| h.contains("*"));
     let listed = |path: &str| hidden.is_some_and(|h| every || h.contains(path));
     // (the folders the listed files are in, worked out once: a save looks each hidden folder up in it)
@@ -772,7 +791,12 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
             if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) || (cfg!(windows) && crate::windows_device_path(&name)) {
                 continue;
             }
+            // (build/ by that very name only, on every disk: a Build/ is the person's own)
             if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
+                continue;
+            }
+            // (Chemweave's undo holding folder, build/chemweave-undo, where it lands in the person's Build/)
+            if name == "chemweave-undo" && shared_build.as_deref() == Some(rel.as_str()) && e.file_type().is_ok_and(|t| t.is_dir()) {
                 continue;
             }
             let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
@@ -943,7 +967,8 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
     })();
     match result {
         // (stopped while it was written or checked: never put in place of the file)
-        Ok(size) => match unless_pack_cancelled(|| rename_retrying(&temp, file)) {
+        // (asked again before each try: one waiting for another program to let go of the file isn't made after a stop)
+        Ok(size) => match rename_retrying_unless(&temp, file, pack_cancelled) {
             Some(Ok(())) => Ok(size),
             Some(Err(e)) => {
                 let _ = std::fs::remove_file(&temp);
@@ -1068,7 +1093,7 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
     let shown = file.clone();
     // (off the main thread: a large project takes a moment)
     tauri::async_runtime::spawn_blocking(move || {
-        let working = root.join(fresh_id());
+        let working = root.join(working_id());
         // (the project's folder is named as the file is, so a project with no title is called that)
         let stem = name.unwrap_or_else(|| Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
         let into = working.join(safe_name(&stem));
@@ -1089,7 +1114,7 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
 /// Project): gives the working folder and the project's folder in it (made, empty).
 #[tauri::command]
 pub fn si_new_working(app: tauri::AppHandle, name: String) -> Result<serde_json::Value, String> {
-    let working = working_root(&app)?.join(fresh_id());
+    let working = working_root(&app)?.join(working_id());
     let project = working.join(safe_name(&name));
     std::fs::create_dir_all(&project).map_err(|e| format!("Could not make the folder {}: {e}", project.display()))?;
     // (a new project keeps no hidden file: none came with it)
@@ -1180,16 +1205,6 @@ fn pack_cancelled() -> bool {
     PACK_TOKEN.with(|t| t.borrow().as_ref().is_some_and(|t| packs().cancelled.contains_key(t)))
 }
 
-/// `then` unless the save this thread is making was stopped. (A stop that comes once the file is
-/// being put in place is too late: the save is done by then. The lock isn't held meanwhile, as
-/// putting it in place may wait a moment for another program to let go of the file.)
-fn unless_pack_cancelled<T>(then: impl FnOnce() -> T) -> Option<T> {
-    if pack_cancelled() {
-        return None;
-    }
-    Some(then())
-}
-
 /// The message of a save stopped by `si_pack_cancel` (the app knows it by this start).
 pub(crate) const PACK_STOPPED: &str = "The save was stopped";
 
@@ -1212,9 +1227,21 @@ pub async fn si_discard_working(app: tauri::AppHandle, working: String) -> Resul
     .map_err(|e| format!("Could not delete the working copy: {e}"))?
 }
 
-/// Whether a working folder's name says this run of the app made it (its last part is the process id).
+/// The names of the working folders this run of the app made (working_id).
+static MADE_HERE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A name for a new working folder (fresh_id), noted as this run's own (made_by_me).
+fn working_id() -> String {
+    let id = fresh_id();
+    MADE_HERE.lock().unwrap_or_else(|e| e.into_inner()).push(id.clone());
+    id
+}
+
+/// Whether this run of the app made a working folder, by its name. The process id at the end of the
+/// name is not enough: a copy left by a crash whose process id the system has given to this run since
+/// would be taken for this run's own, and never offered back.
 fn made_by_me(name: &str) -> bool {
-    name.rsplit('-').next() == Some(std::process::id().to_string().as_str())
+    MADE_HERE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|n| n == name)
 }
 
 /// The working folders there are (for recovery): each folder's path, when it last changed (ms
@@ -1656,6 +1683,80 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_build_folder_in_other_letter_case_on_every_disk() {
+        // (Chemweave makes build/ by that very name only, so a Build/ is the person's own, kept on a
+        // disk that doesn't tell case apart too, where build/'s files land in it; only Chemweave's
+        // undo holding folder there is left out)
+        let base = tmp("pack-build-case");
+        let p = base.join("P");
+        std::fs::create_dir_all(p.join("Build")).unwrap();
+        std::fs::write(p.join("project.json"), br#"{"title":"P"}"#).unwrap();
+        std::fs::write(p.join("Build/notes.txt"), "own").unwrap();
+        std::fs::create_dir_all(p.join("Build/chemweave-undo/u1")).unwrap();
+        std::fs::write(p.join("Build/chemweave-undo/u1/a.txt"), "held").unwrap();
+        let file = base.join("P.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        let wanted: Vec<&str> = if p.join("build").is_dir() { vec!["Build/notes.txt", "project.json"] } else { vec!["Build/chemweave-undo/u1/a.txt", "Build/notes.txt", "project.json"] };
+        assert_eq!(names, wanted);
+        // (as a disk that doesn't tell case apart reads it, where build/'s files land in Build/:
+        // the person's files there are kept, Chemweave's undo holding folder is not)
+        let names: Vec<String> = files_of_on(&p, &[], None, None, Some("Build".into())).unwrap().into_iter().map(|(rel, _)| rel).collect();
+        assert_eq!(names, vec!["Build/notes.txt", "project.json"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_build_folders_in_other_letter_case_with_no_build_on_a_disk_that_tells_case_apart() {
+        let base = tmp("pack-build-two");
+        let p = base.join("P");
+        std::fs::create_dir_all(p.join("BUILD")).unwrap();
+        // (a disk that tells case apart only, asked of the disk itself: on one that doesn't, the
+        // second folder is the first)
+        if p.join("Build").exists() {
+            std::fs::remove_dir_all(&base).unwrap();
+            return;
+        }
+        std::fs::create_dir_all(p.join("Build")).unwrap();
+        std::fs::write(p.join("project.json"), br#"{"title":"P"}"#).unwrap();
+        std::fs::write(p.join("BUILD/a.txt"), "own").unwrap();
+        std::fs::write(p.join("Build/b.txt"), "own").unwrap();
+        let file = base.join("P.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["BUILD/a.txt", "Build/b.txt", "project.json"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_a_build_folder_in_other_letter_case_beside_build() {
+        // (a disk that tells case apart only, asked of the disk itself: on one that doesn't, Build
+        // and build are one folder)
+        let base = tmp("pack-build-beside");
+        let p = base.join("P");
+        std::fs::create_dir_all(p.join("build")).unwrap();
+        if p.join("BUILD").exists() {
+            std::fs::remove_dir_all(&base).unwrap();
+            return;
+        }
+        std::fs::create_dir_all(p.join("Build")).unwrap();
+        std::fs::write(p.join("project.json"), br#"{"title":"P"}"#).unwrap();
+        std::fs::write(p.join("build/undo.json"), "{}").unwrap();
+        std::fs::write(p.join("Build/notes.txt"), "own").unwrap();
+        let file = base.join("P.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Build/notes.txt", "project.json"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn packs_and_unpacks_a_project() {
         let base = tmp("pack");
         let p = base.join("NaBH4 SI");
@@ -1912,9 +2013,12 @@ mod tests {
 
     #[test]
     fn knows_its_own_working_folders() {
-        assert!(made_by_me(&fresh_id()));
+        assert!(made_by_me(&working_id()));
         assert!(!made_by_me("1795557452-12-1"));
         assert!(!made_by_me("x"));
+        // (a copy left by an earlier run whose process id this run was given: not this run's own)
+        assert!(!made_by_me(&format!("1795557452-12-{}", std::process::id())));
+        assert!(!made_by_me(&fresh_id()));
     }
 
     #[test]

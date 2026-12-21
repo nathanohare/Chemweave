@@ -18,7 +18,7 @@ import { RichInput } from './rich-input';
 
 /** Keys that format the selected text while typing in a cell. */
 const TYPING_KEYS: Record<string, ToggleLook> = { b: 'bold', i: 'italic', u: 'underline', 2: 'bold', 3: 'italic', 4: 'underline', 5: 'strike' };
-import { DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
+import { clearOfChartsOn, DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
 import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
 import { drawChart, hitPart, ChartHits, Box } from '../render/chart-draw';
@@ -50,6 +50,9 @@ const SPLIT_BAR = 5;
 /** Calibri, as Excel uses, with stand-ins that have the same widths elsewhere. */
 export const CELL_FONT = "Calibri, Carlito, 'Segoe UI', Arial, sans-serif";
 export const CELL_SIZE = 11;
+
+/** The most cells one copy takes, and one paste repeated over a larger selection fills (the sheet's and the Chart Pane's). */
+export const MAX_BLOCK_CELLS = 2e6;
 const PAD = STRUCTURE_PAD;
 
 export interface Cursor { r: number; c: number }
@@ -923,7 +926,10 @@ export class SheetView {
   }
 
   /** A new chart moved down below any chart it would cover. */
-  clearOfCharts(c: Chart, sheet = this.sheet!): Chart {
+  clearOfCharts(c: Chart, sheet = this.sheet!, widths?: Map<number, number>): Chart {
+    // (another sheet than the one showing: by its own columns and rows, not this one's; with the
+    // column widths the command is about to set, by those)
+    if (sheet !== this.sheet || widths?.size) return clearOfChartsOn(c, sheet, this.autoHeights(sheet), widths);
     let cur = c;
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (let k = 0; k < 50; k++) {
@@ -1404,10 +1410,7 @@ export class SheetView {
     const key = `${s.uid}|${this.wb!.edits}`;
     if (this.breakCache?.key === key) return this.breakCache;
     const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language));
-    const { rows, cols } = breakLines(p);
-    // breaks between two pages (not the edges of what prints), which Page Break Preview can drag
-    const innerRows = new Set(p.pages.filter((a) => p.pages.some((b) => b.rows[1] === a.rows[0] - 1 && b.cols[0] === a.cols[0])).map((a) => a.rows[0]));
-    const innerCols = new Set(p.pages.filter((a) => p.pages.some((b) => b.cols[1] === a.cols[0] - 1 && b.rows[0] === a.rows[0])).map((a) => a.cols[0]));
+    const { rows, cols, innerRows, innerCols } = breakLines(p);
     this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), pages: p.pages, innerRows, innerCols };
     return this.breakCache;
   }
@@ -2860,7 +2863,7 @@ export class SheetView {
   setTyping(text: string, start = text.length, end = start): void {
     if (!this.editing) this.beginFromBar();
     this.pointRef = null;
-    this.input.value = text;
+    this.input.setTypedValue(text, end);
     this.input.setSelectionRange(start, end);
     this.fitInput();
   }
@@ -3658,7 +3661,7 @@ export class SheetView {
       }, this.place());
       this.metricsKey = '';
       this.render();
-    } else if (d.kind === 'fill' && !sameRange(d.src, d.to)) {
+    } else if (d.kind === 'fill' && !sameRange(d.src, d.to) && this.fillFits(d.to)) {
       const src = d.src;
       const series = this.fillSeries(s, src, d.ctrl);
       wb.edit('Fill', () => s.fill(src, d.to, series), this.place(), () => ({ sheet: s, sel: d.to }));
@@ -3726,10 +3729,16 @@ export class SheetView {
 
   /** Does a fill from these cells count on (1, 2 → 3; S1 → S2) or copy? As in Excel: a single number is copied (Ctrl counts on), anything else counts on (Ctrl copies). */
   private fillSeries(s: Sheet, src: Range, ctrl: boolean): boolean {
-    const nums = [];
-    for (let r = src.r1; r <= src.r2; r++) for (let c = src.c1; c <= src.c2; c++) nums.push(readTyped(s.effectiveInput(r, c) ?? '').value);
-    const single = nums.length === 1 && typeof nums[0] === 'number';
+    // (only one cell can be a single number: the cells of a larger block aren't read at all)
+    const single = src.r1 === src.r2 && src.c1 === src.c2 && typeof readTyped(s.effectiveInput(src.r1, src.c1) ?? '').value === 'number';
     return single ? ctrl : !ctrl;
+  }
+
+  /** Whether a fill over these cells is small enough to make (as Fill Down's, the typing's): if not, says so. */
+  private fillFits(to: Range): boolean {
+    if ((to.r2 - to.r1 + 1) * (to.c2 - to.c1 + 1) <= MAX_CELLS) return true;
+    this.host.flash(`That is more than ${MAX_CELLS.toLocaleString('en-US')} cells. Select fewer cells, or fill a part at a time.`, 5000);
+    return false;
   }
 
   /** Double-clicking the fill handle fills down as far as the column beside it has data (Excel's). */
@@ -3751,6 +3760,7 @@ export class SheetView {
     }
     if (end === src.r2) return;
     const to = { ...src, r2: end };
+    if (!this.fillFits(to)) return;
     // as dragging the handle does: numbers and compound numbers count on, a single number is copied
     const series = this.fillSeries(s, src, false);
     wb.edit('Fill', () => s.fill(src, to, series), this.place(), () => ({ sheet: s, sel: to }));

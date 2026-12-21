@@ -251,9 +251,10 @@ describe('adding NMR reports', () => {
     nmr = fileOf(o, a).values as Json;
     expect((nmr.nmr as Json[]).map((r) => r.text)).toEqual(['1H NMR (400 MHz, CDCl3) δ 7.50 (d, J = 8.0 Hz, 2H).', c13, h2]);
     expect((nmr.nmr as Json[])[2].id).toMatch(/^r-[0-9a-f]{8}$/);
-    // with "replace", the first report of that nucleus gets the new text
+    // with "replace" and two 1H reports, which one is meant can't be told: the one named by its id gets the new text
     const fixed = '1H NMR (400 MHz, CDCl3) δ 7.49 (d, J = 8.0 Hz, 2H).';
-    expect((await call(o, { op: 'si-add-nmr', compound: '2a', nucleus: '1H', text: fixed, replace: true })).done).toBe('2a: replaced the 1H report.');
+    expect((await call(o, { op: 'si-add-nmr', compound: '2a', nucleus: '1H', text: fixed, replace: true })).error).toMatch(/can't be told/);
+    expect((await call(o, { op: 'si-add-nmr', compound: '2a', nucleus: '1H', id: 'r-00000001', text: fixed, replace: true })).done).toBe('2a: replaced the 1H report.');
     expect(((fileOf(o, a).values as Json).nmr as Json[])[0]).toMatchObject({ id: 'r-00000001', text: fixed });
   });
 
@@ -515,9 +516,11 @@ describe('the changes asked for in review', () => {
   it('sets the HRMS species and formula, but not its report files; drops spaces around values', async () => {
     const o = await open();
     const b = byPrinted(o, '2b');
-    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { species: 'frag:CC', formula: 'C8H8FNO' } })).done).toBe('Set HRMS of 2b.');
-    expect(fileOf(o, b).values).toMatchObject({ hrms: { species: 'frag:CC', formula: 'C8H8FNO' } });
-    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { reports: [] } })).error).toMatch(/report files, which can't be added through the live link/);
+    // (a piece's key can't be checked while the structure isn't read, as here with no chemistry engine: refused, with when to try again; outside review of #1295)
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { species: 'frag:CC', formula: 'C8H8FNO' } })).error).toMatch(/try again in a moment/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { species: 'whole', formula: 'C8H8FNO' } })).done).toBe('Set HRMS of 2b.');
+    expect(fileOf(o, b).values).toMatchObject({ hrms: { species: 'whole', formula: 'C8H8FNO' } });
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { reports: ['spectrum.pdf'] } })).error).toMatch(/report files, which can't be added through the live link/);
     expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: ' 57 ', mass_unit: ' mg' } })).done).toBe('Set Yield of 2b.');
     expect(fileOf(o, b).values).toMatchObject({ yield: { percent: '57', mass_unit: 'mg' } });
   });
@@ -680,7 +683,7 @@ describe('the MCP server\'s SI tools', () => {
     const tools = new Map(got.result.tools.map((t) => [t.name, t]));
     expect(Object.keys(tools.get('app_read_si')!.inputSchema.properties)).toEqual(['tab', 'compound', 'section', 'brief']);
     expect(tools.get('app_set_si_field')!.inputSchema.required).toEqual(['compound', 'field', 'value']);
-    expect(Object.keys(tools.get('app_add_si_nmr')!.inputSchema.properties)).toEqual(['tab', 'compound', 'nucleus', 'text', 'reports', 'replace']);
+    expect(Object.keys(tools.get('app_add_si_nmr')!.inputSchema.properties)).toEqual(['tab', 'compound', 'nucleus', 'text', 'id', 'reports', 'replace']);
     expect(Object.keys(tools.get('app_flag_si_field')!.inputSchema.properties)).toEqual(['tab', 'compound', 'field', 'comment', 'resolve', 'replace']);
     // (the guide for AI assistants names the same tools and arguments, and tells them to use them while the project is open)
     const guide = readFileSync(join(__dirname, '..', 'docs', 'guide', 'si-import-for-ai.md'), 'utf8');

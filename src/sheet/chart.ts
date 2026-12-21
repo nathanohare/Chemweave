@@ -11,7 +11,7 @@
 
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
-import { Range, colName, quoteSheet, keyOf, parseCellRef } from './refs';
+import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef, MAX_ROWS } from './refs';
 import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
@@ -288,9 +288,13 @@ export const newChartId = (): number => nextChartId++;
  */
 export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => string = (f) => f?.kind ?? ''): boolean {
   // a chart of levels goes to Excel as bars of the same cells (xlsx-chart.ts): Excel draws no
-  // Sankey chart or decomposition tree, and can't drill into a treemap
-  const kindOf = (k: ChartKind) => (k === 'bar' || hasLevels(k) ? 'column' : k);
-  if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
+  // Sankey chart or decomposition tree, and can't drill into a treemap; its stand-in bars turned into
+  // columns there leave it ours. Bars turned into columns (or columns into bars) in Excel chart the
+  // same cells: our copy stays, with its fits, and takes Excel's direction (xlsx.ts withExcelEdits)
+  const bars = (k: ChartKind) => k === 'bar' || k === 'column';
+  const standsIn = (k: ChartKind, other: ChartKind) => hasLevels(k) && (bars(other) || hasLevels(other));
+  const sameKind = a.kind === b.kind || (bars(a.kind) && bars(b.kind)) || standsIn(a.kind, b.kind) || standsIn(b.kind, a.kind);
+  if (!sameKind || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
   // (and the same category levels: an outer level added or taken away in Excel is Excel's edit)
   // (levels only where the kind shows them: an x-y chart, a histogram and a box and whisker chart have none)
@@ -362,8 +366,14 @@ export function unionParts(text: string | undefined): string[] | null {
 }
 
 /**
+ * The most cells one reference of a chart reads: a whole column's (a series over a whole sheet with a far cell in use
+ * would read billions).
+ */
+export const MAX_REF_CELLS = MAX_ROWS;
+
+/**
  * The values of a reference in reading order, leaving out hidden rows and columns unless asked.
- * A union of blocks (see `unionParts`) gives each block's values in turn.
+ * A union of blocks (see `unionParts`) gives each block's values in turn. At most MAX_REF_CELLS cells are read.
  */
 export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): Value[] | null {
   const parts = unionParts(text);
@@ -372,7 +382,7 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
     for (const part of parts) {
       const got = refValues(wb, part, home, showHidden, leaveOut);
       if (!got) return null;
-      out.push(...got);
+      for (const v of got) { if (out.length >= MAX_REF_CELLS) break; out.push(v); }
     }
     return out;
   }
@@ -382,10 +392,11 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
   const out: Value[] = [];
   const r2 = Math.min(r.r2, Math.max(s.lastRow, r.r1)), c2 = Math.min(r.c2, Math.max(s.lastCol, r.c1));
   const out2 = leaveOut?.get(s);
-  for (let row = r.r1; row <= r2; row++) {
-    if (!showHidden && s.hiddenRows.has(row)) continue;
-    if (out2?.has(row)) continue;
-    for (let col = r.c1; col <= c2; col++) {
+  // (the cells looked at, hidden ones too, so a block of hidden columns is no way round the limit)
+  let seen = 0;
+  for (let row = r.r1; row <= r2 && seen < MAX_REF_CELLS; row++) {
+    if ((!showHidden && s.hiddenRows.has(row)) || out2?.has(row)) { seen++; continue; }
+    for (let col = r.c1; col <= c2 && seen < MAX_REF_CELLS; col++, seen++) {
       if (!showHidden && s.hiddenCols.has(col)) continue;
       out.push(s.values.get(keyOf(row, col)) ?? null);
     }
@@ -595,20 +606,23 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
  * for a scatter chart the first column is x and each other column a series; for other charts a
  * first column of text gives the categories.
  */
-export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind): Chart {
+export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind, keep?: (col: number) => boolean): Chart {
   if (hasLevels(kind)) return levelChartOfRange(sheet, r, kind);
   const isNum = (row: number, col: number) => typeof sheet.value(row, col) === 'number';
   const isText = (row: number, col: number) => typeof sheet.value(row, col) === 'string' && sheet.value(row, col) !== '';
-  let header = false;
-  for (let c = r.c1; c <= r.c2; c++) if (isText(r.r1, c) && r.r2 > r.r1 && (isNum(r.r1 + 1, c) || c > r.c1)) header = true;
+  const header = rangeHasHeader(sheet, r);
   const first = header ? r.r1 + 1 : r.r1;
   const textCats = r.c2 > r.c1 && !isNum(first, r.c1) && isText(first, r.c1);
   const firstIsX = r.c2 > r.c1 && (isXY(kind) || textCats) && kind !== 'histogram';
   const ref = (c1: number, rr1: number, rr2: number) => refText(sheet.name, { r1: rr1, c1, r2: rr2, c2: c1 });
   const series: Series[] = [];
+  // (the column of each series' numbers)
+  const cols: number[] = [];
   // a bubble chart takes its columns in pairs: the heights, then the sizes
   const stride = kind === 'bubble' ? 2 : 1;
   for (let c = firstIsX || (kind === 'histogram' && textCats) ? r.c1 + 1 : r.c1; c <= r.c2; c += stride) {
+    if (keep && !keep(c) && !(stride === 2 && c + 1 <= r.c2 && keep(c + 1))) continue;
+    cols.push(c);
     series.push({
       ...(header ? { name: ref(c, r.r1, r.r1) } : {}),
       ...(firstIsX ? { x: ref(r.c1, first, r.r2) } : {}),
@@ -619,8 +633,8 @@ export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind): Chart {
   // a pie and a histogram chart one column of numbers
   if (kind === 'pie' || kind === 'histogram') series.splice(1);
   const xTitle = isXY(kind) && header && firstIsX ? String(sheet.value(r.r1, r.c1) ?? '') : undefined;
-  const yTitle = isXY(kind) && header && series.length === 1 ? String(sheet.value(r.r1, r.c1 + 1) ?? '') : undefined;
-  const yCol = firstIsX || (kind === 'histogram' && textCats) ? r.c1 + 1 : r.c1;
+  const yCol = cols[0] ?? (firstIsX || (kind === 'histogram' && textCats) ? r.c1 + 1 : r.c1);
+  const yTitle = isXY(kind) && header && series.length === 1 ? String(sheet.value(r.r1, yCol) ?? '') : undefined;
   return {
     id: nextChartId++,
     kind,
@@ -633,6 +647,50 @@ export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind): Chart {
     w: 480,
     h: 290,
   };
+}
+
+/** The most cells a chart made from a selection is drawn from (series times rows); more would take seconds and gigabytes. */
+export const INSERT_CHART_CELLS = 1_000_000;
+
+/**
+ * A new chart of a block of cells for Insert, as `chartFromRange` makes it, but bounded: a block
+ * larger than the cap (A1 and ZZ100000 selected, say) leaves out the series of its columns with
+ * nothing in them, and null when what is left is still larger than the cap.
+ */
+export function boundedChartFromRange(sheet: Sheet, r: Range, kind: ChartKind, cap = INSERT_CHART_CELLS): Chart | null {
+  const area = (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+  if (area <= cap) return chartFromRange(sheet, r, kind);
+  // (a chart of levels takes every column as a level: nothing to leave out)
+  if (hasLevels(kind)) return null;
+  const first = rangeHasHeader(sheet, r) ? r.r1 + 1 : r.r1;
+  // the columns with something in their data rows: typed, drawn, spilled or a property column's
+  // (formatting alone doesn't count, as Sheet.clipToValues counts it)
+  const filled = new Set<number>();
+  for (const k of sheet.keysIn({ ...r, r1: first })) {
+    const c = sheet.cells.get(k);
+    if (c?.input || c?.structure) filled.add(colOf(k));
+  }
+  for (const sp of sheet.spills.values()) {
+    if (sp.r1 > r.r2 || sp.r2 < first || sp.c1 > r.c2 || sp.c2 < r.c1) continue;
+    for (let c = Math.max(sp.c1, r.c1); c <= Math.min(sp.c2, r.c2); c++) filled.add(c);
+  }
+  for (const [c, def] of sheet.colDefs) {
+    if (c >= r.c1 && c <= r.c2 && Math.max(first, def.firstRow) <= Math.min(r.r2, sheet.lastDataRow)) filled.add(c);
+  }
+  // (built from the filled columns alone, so a pie or histogram takes the first of them, and a
+  // chart left with one series is titled as one made with one)
+  const chart = chartFromRange(sheet, r, kind, (c) => filled.has(c));
+  if (!chart.series.length || chart.series.length * (r.r2 - first + 1) > cap) return null;
+  return chart;
+}
+
+/** Whether a block's first row names its series, as chartFromRange reads it. */
+function rangeHasHeader(sheet: Sheet, r: Range): boolean {
+  const isNum = (row: number, col: number) => typeof sheet.value(row, col) === 'number';
+  const isText = (row: number, col: number) => typeof sheet.value(row, col) === 'string' && sheet.value(row, col) !== '';
+  if (r.r2 <= r.r1) return false;
+  for (let c = r.c1; c <= r.c2; c++) if (isText(r.r1, c) && (isNum(r.r1 + 1, c) || c > r.c1)) return true;
+  return false;
 }
 
 /**

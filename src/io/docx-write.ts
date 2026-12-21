@@ -67,15 +67,15 @@ import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
-import { placeholderPicture } from './picture-placeholder';
+import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
 
 export interface DocxDeps {
   /** A drawing's picture for Word: PNG bytes, an SVG Word shows instead when it can, and its own size in points. */
   /** A drawing's picture: just round what is drawn, or a figure's whole area (`frame`, never cut short of what is drawn). */
-  picture(contents: Contents, style: DocStyle, frame?: FigureFrame): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array } | null>;
+  picture(contents: Contents, style: DocStyle, frame?: FigureFrame): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array; /** What the saved file should say about it (`warn`), such as a cropped picture kept whole in the drawing for editing. */ note?: string } | null>;
   /** A PNG of an SVG picture, for Word versions that can't show SVG (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
@@ -387,6 +387,41 @@ class DocxWriter {
    * begins at a level further in (Word keeps counting such a level on from the list before).
    */
   private numberedList(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
+    let got = this.pickNumbered(p, info, before, cur);
+    if (p.list !== 'number' || p.cont) return got;
+    const level = Math.max(0, Math.min(8, p.level ?? 0));
+    // (a level further in that Word would go on counting from earlier items of the list, past deeper ones, where ListCounter counts it
+    // afresh, a. bullet i. then a. again: a list that starts the level again, as for the item after a bullet; worked out as Word counts)
+    if (level > 0 && got > 0 && info?.n !== undefined && got === cur && this.ownNext(got, level, false) !== info.n) got = this.newList(`n${p.scheme ?? ''}`, info.n, level);
+    if (got > 0) this.ownNext(got, level, true);
+    return got;
+  }
+
+  /** Word's counts of the lists made here, by their levels (abstractNum): each level's last number, and a list's own start for a level not yet counted in it. */
+  private ownCounts = new Map<number, { c: (number | undefined)[]; pend: (number | undefined)[] }>();
+  private ownUsed = new Set<number>();
+  /**
+   * The number Word gives the next item of list `num` (made here) at `level`, as wordNext counts a kept list's: lists on the same levels count on
+   * from each other, a list's start override (w:startOverride) taking effect at its first item, and an item starting the levels further in again
+   * (w:lvlRestart's default); `commit` counts the item.
+   */
+  private ownNext(num: number, level: number, commit: boolean): number {
+    const n = this.nums[num - 1];
+    if (!n || n.kept !== undefined) return NaN;
+    const was = this.ownCounts.get(n.abs) ?? { c: [], pend: [] };
+    const st = commit ? was : { c: [...was.c], pend: [...was.pend] };
+    if (commit) this.ownCounts.set(n.abs, st);
+    if (!this.ownUsed.has(num)) {
+      if (n.restart) for (let i = 0; i < 9; i++) st.pend[i] = n.at?.level === i ? n.at.value : 1;
+      else if (n.at) st.pend[n.at.level] = n.at.value;
+      if (commit) this.ownUsed.add(num);
+    }
+    if (st.pend[level] !== undefined) { st.c[level] = st.pend[level]; st.pend[level] = undefined; } else st.c[level] = st.c[level] === undefined ? 1 : st.c[level]! + 1;
+    for (let m = level + 1; m < 9; m++) st.c[m] = undefined;
+    return st.c[level]!;
+  }
+
+  private pickNumbered(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
     if (p.list !== 'number') return cur;
     const key = `n${p.scheme ?? ''}`;
     const level = Math.max(0, Math.min(8, p.level ?? 0));
@@ -1796,32 +1831,33 @@ class DocxWriter {
    * (an OLE compound file, or an Office file of its own) named by its program, so Word opens it
    * in that program on a double-click. Always in line with the text.
    */
-  private async embedded(main: string, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
-    let mime: string, bytes: Uint8Array;
-    try {
-      ({ mime, bytes } = await this.wordPicture(fromDataUrl(o.src)));
-    } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
-      return '';
-    }
-    const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
-    let ext = MIME_EXT[mime];
-    if (!ext || ext === 'svg') {
-      if (mime !== 'image/svg+xml' || !this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
-      const k = 300 / 72;
-      const png = await this.svgPng(bytes, size, k);
-      if (!png) return '';
-      bytes = png;
-      ext = 'png';
-    }
+  private async embedded(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
     let part: ReturnType<typeof embeddedPart>;
     try {
       part = embeddedPart(e);
     } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
-      return '';
+      // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows, said so
+      // once that picture is written; one that can't be either is left out, which picture says)
+      const { embed: _e, ...plain } = o;
+      const got = await this.picture(main, id, plain, rPr);
+      if (got) this.deps.warn?.(OBJECT_LOST_NOTE);
+      return got;
     }
-    const img = this.media(main, bytes, ext);
+    const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
+    // its picture, or (one that can't be made) a light gray stand-in at its size: the object itself is still saved, to open in its program
+    let shown: { bytes: Uint8Array; ext: string } | null = null;
+    try {
+      const { mime, bytes } = await this.wordPicture(fromDataUrl(o.src));
+      const ext = MIME_EXT[mime];
+      if (ext && ext !== 'svg') shown = { bytes, ext };
+      else if (mime === 'image/svg+xml' && this.deps.svgToPng) {
+        // (one that can't be drawn is said so below, as the gray stand-in)
+        const png = await this.svgPng(bytes, size, 300 / 72, false);
+        if (png?.length) shown = { bytes: png, ext: 'png' };
+      }
+    } catch { shown = null; }
+    if (!shown) { this.deps.warn?.(PICTURE_STANDIN_OBJECT_NOTE); shown = { bytes: placeholderPng(), ext: 'png' }; }
+    const img = this.media(main, shown.bytes, shown.ext);
     return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
@@ -1846,7 +1882,7 @@ class DocxWriter {
       // that failed is not kept: it is asked for again)
       pic = (await this.drawn.get(drawingKey(o.contents, o.frame), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame))) ?? null;
     } catch { pic = null; }
-    if (pic) return pic;
+    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return pic; }
     // (a figure still waiting for its structures has nothing to show)
     if (emptyContents(o.contents)) return null;
     this.deps.warn?.(PICTURE_STANDIN_NOTE);
@@ -1858,12 +1894,12 @@ class DocxWriter {
     try { return await this.deps.smiles?.(contents, style) ?? null; } catch { return null; }
   }
 
-  /** An SVG picture as a PNG `size` big at `k` pixels a point; null (said so) where it can't be drawn, so that one picture is left out and the file is saved without it. */
-  private async svgPng(svg: Uint8Array, size: { w: number; h: number }, k: number): Promise<Uint8Array | null> {
+  /** An SVG picture as a PNG `size` big at `k` pixels a point; null where it can't be drawn (said so, unless `say` is false: the caller says what it does instead), so that one picture is left out and the file is saved without it. */
+  private async svgPng(svg: Uint8Array, size: { w: number; h: number }, k: number, say = true): Promise<Uint8Array | null> {
     try {
       return await this.deps.svgToPng!(new TextDecoder().decode(svg), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
     } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
+      if (say) this.deps.warn?.(PICTURE_LOST_NOTE);
       return null;
     }
   }
@@ -1952,7 +1988,7 @@ class DocxWriter {
 
   private async picture(main: string, id: number, o: DocObject, rPr: string): Promise<string> {
     if (o.kind === 'picture' && o.chart) return this.chart(main, id, o, o.chart, rPr);
-    if (o.kind === 'picture' && o.embed) return this.embedded(main, o, o.embed, rPr);
+    if (o.kind === 'picture' && o.embed) return this.embedded(main, id, o, o.embed, rPr);
     // a structure saved as a ChemDraw object: one that came from a ChemDraw object, or any when
     // structures are saved as ChemDraw objects (in the line only, and not turned: as Word keeps objects)
     if (o.kind === 'drawing' && !floatOf(o) && !o.rot && !o.flipH && !o.flipV && !o.frame && !lookOf(o)) {
@@ -2882,11 +2918,18 @@ function tableRun(r: TextRun, font: string, size: number, para?: readonly TextRu
   const parts: string[] = [fontsXml(r.font ?? font)];
   if (r.bold) parts.push('<w:b/><w:bCs/>');
   if (r.italic) parts.push('<w:i/><w:iCs/>');
+  // (capitals and the color behind the text too, which a cell Word changed comes back with: its runs are read as Word has them;
+  // in CT_RPr's order, ECMA-376 Part 1, 17.3.2.28)
+  if (r.allCaps) parts.push('<w:caps/>');
+  if (r.smallCaps) parts.push('<w:smallCaps/>');
   if (r.strike) parts.push(strikeXml(r));
   if (r.color) parts.push(`<w:color w:val="${hex6(r.color)}"/>`);
   const s = r.size ?? size;
   parts.push(`<w:sz w:val="${half(s)}"/><w:szCs w:val="${half(s)}"/>`);
+  const hl = r.highlight ? highlightName(r.highlight) : null;
+  if (hl) parts.push(`<w:highlight w:val="${hl}"/>`);
   if (r.underline) parts.push(underlineXml(r));
+  if (r.highlight && !hl) parts.push(`<w:shd w:val="clear" w:color="auto" w:fill="${hex6(r.highlight)}"/>`);
   if (r.formula && !r.sub && !r.sup) {
     return rt.formulaPartsIn(para, r).map((p) => run(`<w:rStyle w:val="${FORMULA_STYLE}"/>${parts.join('')}${p.pos !== 'base' ? `<w:vertAlign w:val="${p.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}`, p.text)).join('');
   }

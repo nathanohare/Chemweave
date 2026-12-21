@@ -397,7 +397,10 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
             const qx = Math.max(0, Math.abs(lx) - (it.w / 2 - r)), qy = Math.max(0, Math.abs(ly) - (it.h / 2 - r));
             if (qx * qx + qy * qy > r * r) continue;
           }
-          const sx = Math.min(px.w - 1, Math.floor((c.l + (u / it.w) * fw) * px.w)), sy = Math.min(px.h - 1, Math.floor((c.t + (v / it.h) * fh) * px.h));
+          // (a side cropped by a negative amount is an inset: outside the picture's own pixels, see-through)
+          const fx = c.l + (u / it.w) * fw, fy = c.t + (v / it.h) * fh;
+          if (fx < 0 || fy < 0 || fx > 1 || fy > 1) continue;
+          const sx = Math.min(px.w - 1, Math.floor(fx * px.w)), sy = Math.min(px.h - 1, Math.floor(fy * px.h));
           const from = (sy * px.w + sx) * 4, al = px.rgba[from + 3];
           R += px.rgba[from] * al; G += px.rgba[from + 1] * al; B += px.rgba[from + 2] * al; A += al;
         }

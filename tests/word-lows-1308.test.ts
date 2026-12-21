@@ -528,8 +528,10 @@ describe('a picture that cannot be made is left out with a note, never an aborte
     it('says so for an embedded object whose picture can\'t be made, and a picture converter that throws at once', async () => {
       const embed = { prog: 'Package', part: 'ole', ext: 'bin', data: `data:application/octet-stream;base64,AAAA`, name: 'x.bin' };
       const notes: string[] = [];
-      await writeDocx(picture(SVG, { embed }), { picture: boom, warn: (n) => notes.push(n) } as never);
-      expect(notes).toEqual([NOTE]);
+      const saved = await writeDocx(picture(SVG, { embed }), { picture: boom, warn: (n) => notes.push(n) } as never);
+      // (the object is kept, under a gray box: its own data still opens in its program)
+      expect(notes).toEqual(["An embedded object's picture could not be drawn, so it was saved as a gray box; the object itself is kept."]);
+      expect(Object.keys(unzipSync(saved)).some((k) => k.startsWith('word/embeddings/'))).toBe(true);
       const webp = 'data:image/webp;base64,AAAA';
       const notes2: string[] = [];
       const out = await writeDocx(picture(webp), { picture: boom, pictureToPng: (() => { throw new Error('sync'); }) as never, warn: (n) => notes2.push(n) } as never);

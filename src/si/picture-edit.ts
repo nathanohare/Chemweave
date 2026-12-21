@@ -213,9 +213,10 @@ export function shownWidth(w: number, h: number, e: PictureEdit): number {
 export function svgText(bytes: Uint8Array): string {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
   const declared = /<\?xml[^>]*encoding\s*=\s*["']([^"']+)["']/i.exec(head)?.[1];
-  const utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+  // (by its byte order mark: TextDecoder's 'utf-16' is little-endian whatever the mark says)
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : '';
   let text: string;
-  try { text = new TextDecoder(utf16 ? 'utf-16' : declared || 'utf-8').decode(bytes); } catch { text = new TextDecoder().decode(bytes); }
+  try { text = new TextDecoder(utf16 || declared || 'utf-8').decode(bytes); } catch { text = new TextDecoder().decode(bytes); }
   return text.replace(/^(\uFEFF?<\?xml[^>]*encoding\s*=\s*)(["'])[^"']*\2/i, '$1$2UTF-8$2');
 }
 

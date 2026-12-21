@@ -233,7 +233,9 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
     const lvls = kids(cache, 'lvl');
     const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => kids(l, 'pt')), cut);
     // (a reference with no cache covers every level its block has, as the Excel reader counts them)
-    const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length || Number.MAX_SAFE_INTEGER, n, seriesAcross(el));
+    // (which way the block runs is told by the count the file gives, as the Excel reader tells it: none when it gives none)
+    const given = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0) || 0;
+    const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length || Number.MAX_SAFE_INTEGER, given, seriesAcross(el));
     if (!block) continue;
     lvls.forEach((lvl, li) => {
       if (li >= block.levels || !room(n)) return;
@@ -340,7 +342,8 @@ export function themeColorsOf(pkg: PackageReader, from: string): Record<string, 
   for (const c of kids(scheme)) {
     const v = kids(c)[0];
     if (!v) continue;
-    const hex = v.localName === 'sysClr' ? v.getAttribute('lastClr') : v.localName === 'srgbClr' ? v.getAttribute('val') : null;
+    // (a system color without the color it last was: the window's is white, the rest black, as PowerPoint's reader has it)
+    const hex = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? (v.getAttribute('val') === 'window' ? 'FFFFFF' : '000000') : v.localName === 'srgbClr' ? v.getAttribute('val') : null;
     if (hex && /^[0-9a-f]{6}$/i.test(hex)) out[c.localName] = hex;
   }
   return out;

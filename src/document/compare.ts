@@ -17,7 +17,7 @@ import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import { innerObjects, nextObjectId, type DocObject, type DocText } from './document';
 import { countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
-import { findDuplicate, newRefId, normaliseDoi, type Reference } from './references';
+import { findDuplicate, forgetShownText, newRefId, normaliseDoi, type Reference } from './references';
 
 export type CompareLevel = 'word' | 'char';
 
@@ -373,11 +373,15 @@ class Builder {
  */
 export function compareDocuments(original: DocText, revised: DocText, opts: CompareOptions): { doc: DocText; changes: number } {
   const level = opts.level ?? 'word';
-  const A = acceptedText(original), B = acceptedText(revised);
-  const ca = cellsOf(A, 0), cb = cellsOf(B, 1);
-  const ta = tokensOf(ca, objectKeys(A), level), tb = tokensOf(cb, objectKeys(B), level);
+  const B = acceptedText(revised);
+  const { refs, map } = joinReferences(B.references ?? [], original.references ?? []);
+  // (the original's citations and bibliographies brought over no longer show a reference manager's
+  // kept text of a reference the revised copy changed: the result has the revised copy's details)
+  // (compared as they are, so a bibliography both show alike still matches)
+  const A0 = acceptedText(original), A = forgetShownText(A0, refs);
+  const ca = cellsOf(A0, 0), cb = cellsOf(B, 1);
+  const ta = tokensOf(ca, objectKeys(A0), level), tb = tokensOf(cb, objectKeys(B), level);
   const ops = tidy(tokenDiff(ta, tb));
-  const { refs, map } = joinReferences(B.references ?? [], A.references ?? []);
   const out = new Builder(B, A, map, 1);
   const who = { author: opts.author, date: opts.date ?? revisionDate() };
   const ins = revText({ kind: 'ins', ...who }), del = revText({ kind: 'del', ...who });
@@ -419,14 +423,17 @@ const gapText = (g: Cell[], keys: [Map<number, string>, Map<number, string>]) =>
  * theirs. The revised copy's changes made without tracking are marked as `author`'s. Gives the
  * new document and how many changes it has.
  */
-export function combineDocuments(original: DocText, revised: DocText, opts: CompareOptions): { doc: DocText; changes: number } {
+export function combineDocuments(original: DocText, revised0: DocText, opts: CompareOptions): { doc: DocText; changes: number } {
   const level = opts.level ?? 'word';
-  const ca = cellsOf(original, 0), cb = cellsOf(revised, 1);
+  const { refs, map } = joinReferences(original.references ?? [], revised0.references ?? []);
+  // (as in Compare: the revised copy's citations brought over don't show a reference manager's kept
+  // text of a reference the original has other details for)
+  const revised = forgetShownText(revised0, refs);
+  const ca = cellsOf(original, 0), cb = cellsOf(revised0, 1);
   const so = slotsOf(ca), sr = slotsOf(cb);
-  const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original), objectKeys(revised)];
+  const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original), objectKeys(revised0)];
   const ta = tokensOf(so.base, keys[0], level), tb = tokensOf(sr.base, keys[1], level);
   const ops = tidy(tokenDiff(ta, tb));
-  const { refs, map } = joinReferences(original.references ?? [], revised.references ?? []);
   const out = new Builder(original, revised, map, 0);
   const who = { author: opts.author, date: opts.date ?? revisionDate() };
   const ins = revText({ kind: 'ins', ...who }), del = revText({ kind: 'del', ...who });
