@@ -45,18 +45,20 @@ export interface SiFolder {
 export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; link?: boolean; appData?: boolean }
 
 /**
- * The name at the project folder's top that is its special folder `name` (`build`, `snapshots`),
- * among the entries there (`top`): the one by that very name, or, when there is none, a folder by
- * it in other (ASCII) letter case that the folder finds by the lower-case name too. That is a disk
- * that doesn't tell case apart (Windows, macOS as set up out of the box), where a folder stored as
- * Build is the one Chemweave writes build/ into, so it is left out of the project's copies as
- * build/ is. On a disk that tells case apart, and in the web's folder in memory, a Build/ is the
- * person's own folder and is kept, as is a file named BUILD. Null when there is none.
+ * Where, at the project folder's top, Chemweave's own files for its special folder `name` (`build`,
+ * `snapshots`) land when there is no folder by that very name: a folder by it in other (ASCII)
+ * letter case (Build/) that the folder finds by the lower-case name too. That is a disk that
+ * doesn't tell case apart (Windows, macOS as set up out of the box), where Chemweave writes build/
+ * into the person's Build/. Chemweave never makes a Build/ itself, so that folder is the person's
+ * own and stays in the project's copies; only what Chemweave put in it is left out (ownInSpecial).
+ * On a disk that tells case apart, and in the web's folder in memory, null. Null when there is a
+ * folder by that very name, which is the one left out whole (build/ from every copy, snapshots/
+ * from snapshots; a project file keeps snapshots/).
  */
-export async function topFolderName(folder: SiFolder, top: Iterable<{ name: string; folder: boolean }>, name: 'build' | 'snapshots'): Promise<string | null> {
+export async function sharedSpecialFolder(folder: SiFolder, top: Iterable<{ name: string; folder: boolean }>, name: 'build' | 'snapshots'): Promise<string | null> {
   let other: string | null = null;
   for (const e of top) {
-    if (e.name === name) return e.name;
+    if (e.name === name) return null;
     // (ASCII letters only, tested before lower-casing: "\u212a" (KELVIN SIGN) lower-cases to "k")
     if (other === null && e.folder && /^[a-z]+$/i.test(e.name) && e.name.toLowerCase() === name) other = e.name;
   }
@@ -64,6 +66,18 @@ export async function topFolderName(folder: SiFolder, top: Iterable<{ name: stri
   // memory, which keeps every name as written)
   return other !== null && (await folder.exists(name).catch(() => false)) ? other : null;
 }
+
+/**
+ * What Chemweave itself puts in its special folder, by the name inside it: in build/, the undo
+ * holding folder (UNDO_HOLDING); in snapshots/, the snapshots, by the very names Save Snapshot
+ * gives them (snapshot.ts saveSnapshot: date, time to the second, the label as a slug, a number
+ * in brackets for a second one), so a zip of the person's own named by a date is kept. Left out
+ * of the project's copies from a shared folder (sharedSpecialFolder).
+ */
+export function ownInSpecial(name: 'build' | 'snapshots', entry: string, folder: boolean): boolean {
+  return name === 'build' ? folder && entry === 'chemweave-undo' : !folder && OWN_SNAPSHOT.test(entry);
+}
+const OWN_SNAPSHOT = /^\d{4}-\d{2}-\d{2}_\d{6}(?:_[a-z0-9_-]{1,48})?(?: \(\d+\))?\.zip$/;
 
 /** Changes that are never held up: the lock itself, and Chemweave's own working files in build/. */
 const unguarded = (rel: string): boolean => /^(\.lock$|build(\/|$))/.test(rel);
