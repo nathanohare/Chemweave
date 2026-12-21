@@ -6,6 +6,7 @@ import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
+import { labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
 import { notAfter } from '../regex-behind';
@@ -694,9 +695,9 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     // the structure is the atom's element and the label doesn't give a mass of its own, as the
     // molfile writer writes it on that atom (not on OMe on a carbon, which joins by its O)
     const head = isotope > 0 ? labelGraph(label)?.atoms[0] : undefined;
-    const own = !!head && !head.dummy && !head.iso && head.z === z;
+    const own = !!head && !head.dummy && !head.iso && labelMarksGoTo(z, head.z, label, isotope);
     const tokens = tokenize(label);
-    return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(tokens, z) } : {}) };
+    return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(tokens, head.z) } : {}) };
   }
   if (z === 6 && degree > 0 && isotope === 0 && !showCarbon) return null;
   const h = hasImplicitH(z) ? implicitHydrogens(z, bondOrderSum, charge) : 0;

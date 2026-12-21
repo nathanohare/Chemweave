@@ -545,8 +545,8 @@ function passNumbers(doc: Doc, from: Atom, to: number): void {
   const mine: Partial<Atom> = {
     // (only when that atom is the label's own element, as the molfile writer puts them: HN on a
     // deuterium doesn't give its N mass 2)
-    ...(from.isotope && target && !target.isotope && labelMarksGoTo(from.z, target.z) ? { isotope: from.isotope } : {}),
-    ...(from.radical && target && !target.radical && labelMarksGoTo(from.z, target.z) ? { radical: from.radical } : {}),
+    ...(from.isotope && target && !target.isotope && labelMarksGoTo(from.z, target.z, from.group ? null : from.label, from.isotope) ? { isotope: from.isotope } : {}),
+    ...(from.radical && target && !target.radical && labelMarksGoTo(from.z, target.z, from.group ? null : from.label, 'radical') ? { radical: from.radical } : {}),
     ...(from.mapNo ? { mapNo: from.mapNo } : {}),
     ...(from.atomNumber !== undefined ? { atomNumber: from.atomNumber } : {}),
     ...(from.showNumber !== undefined ? { showNumber: from.showNumber } : {}),
@@ -887,11 +887,12 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   // none and it is the drawn atom's element, as the molfile writer puts them; otherwise they go: HN
   // drawn out from a deuterium is no ²H-nitrogen. A contracted group's atom drops its isotope on any
   // change that doesn't name one, so it is always named here.)
-  const own = labelMarksGoTo(a.z, head);
+  // (or its heavy atom's, where the label was typed hydrogen first: HC on a ¹³C)
+  const text = a.group ? null : a.label;
   doc.updateAtom(a.id, {
     z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0),
-    isotope: o.iso ? o.iso : own && a.isotope ? a.isotope : 0,
-    ...(!own && a.radical ? { radical: undefined } : {}),
+    isotope: o.iso ? o.iso : a.isotope && labelMarksGoTo(a.z, head, text, a.isotope) ? a.isotope : 0,
+    ...(a.radical && !labelMarksGoTo(a.z, head, text, 'radical') ? { radical: undefined } : {}),
   });
   // (the label's characters are gone: its bonds keep no attach character at its end; the other end's stays)
   for (const bid of doc.adj.get(a.id) ?? []) {
