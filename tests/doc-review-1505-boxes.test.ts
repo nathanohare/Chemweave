@@ -108,6 +108,42 @@ describe('structures and pictures in a text box', () => {
     expect(images(t, lay)).toEqual([expect.objectContaining({ x: pic.x, y: pic.y, w: 80, h: 40 })]);
   });
 
+  const noteWith = (more: object, extra: Partial<DocText> = {}) => doc({ runs: [{ text: 'Text' }, objectRun(1)], paras: [{}], objects: { 1: { kind: 'note', runs: [objectRun(2)] }, 2: picture(2000, 1000, more) }, ...extra });
+  const inNote = (t: DocText) => {
+    const lay = layouter().layout(t), pic = lay.objects.find((o) => o.id === 2)!, pg = lay.pages[pic.page];
+    return { lay, pic, left: pg.x + pg.setup.left, right: pg.x + pg.w - pg.setup.right };
+  };
+
+  it('fit a footnote\'s width beside its number, with their frame', () => {
+    for (const more of [{}, { look: { frame: 6 } }]) {
+      const { pic, right } = inNote(noteWith(more));
+      const edge = pic.x + pic.w + (more.look?.frame ?? 0) / 2;
+      expect(edge).toBeLessThanOrEqual(right + 0.01);
+      expect(edge).toBeGreaterThan(right - 10);
+    }
+  });
+
+  it('fit the page a footnote is on, or its whole width under columns', () => {
+    const d = newDocument();
+    // a first section on wide paper, then the note's on narrow
+    const { pic, right } = inNote(noteWith({}, { page: { ...d.page, w: 792, h: 612 }, runs: [{ text: 'Wide\nText' }, objectRun(1)], paras: [{}, { section: { kind: 'nextPage', page: { ...d.page, w: 400, h: 600 } } }] }));
+    expect(pic.page).toBe(1);
+    expect(pic.x + pic.w).toBeLessThanOrEqual(right + 0.01);
+    expect(pic.x + pic.w).toBeGreaterThan(right - 10);
+    const cols = inNote(noteWith({}, { page: { ...d.page, cols: 2 } }));
+    expect(cols.lay.cols.n).toBe(2);
+    expect(cols.pic.w).toBeGreaterThan(cols.lay.textW * 1.5);
+  });
+
+  it('fit a box or a cell with their frame', () => {
+    const t = doc({ runs: [objectRun(1), { text: '\n' }, objectRun(3)], paras: [{}, {}], objects: { 1: box([objectRun(2)]), 2: picture(400, 200, { look: { frame: 6 } }), 3: table([[objectRun(4)], [{ text: 'b' }]]), 4: picture(400, 200, { look: { frame: 6 } }) } });
+    const lay = layouter().layout(t);
+    const at = lay.objects.find((o) => o.id === 1)!, pic = lay.objects.find((o) => o.id === 2)!, inCell = lay.objects.find((o) => o.id === 4)!;
+    expect(pic.x + pic.w + 3).toBeLessThanOrEqual(at.x + at.w - 7.2 + 0.01);
+    const tb = lay.tables.get(3)!;
+    expect(inCell.x + inCell.w + 3).toBeLessThanOrEqual(tb.rows[0].x + tb.xs[1] - tb.pads[0][0].right + 0.01);
+  });
+
   it('keep the text typed into the box laid out as the page draws it', () => {
     const f = new DocFile(inBox(100, 60));
     const ed = f.editBox(1)!;
@@ -223,6 +259,19 @@ describe('bars by tracked changes', () => {
     expect(got.bars[1].y1).toBeCloseTo(n.y, 1);
   });
 
+  it('are by the rows of a table put into a header', () => {
+    const d = newDocument();
+    const t = (tracked: boolean) => doc({
+      runs: [by('Reviewer', 'Text')], paras: [{}],
+      hf: { ...d.hf, bodies: { header: { runs: [tracked ? { ...objectRun(1), rev: by('Reviewer', '').rev } : objectRun(1)] } } },
+      objects: { 1: table([[{ text: 'a' }], [{ text: 'b' }]]) },
+    });
+    expect(bars(t(false)).bars).toHaveLength(1);
+    const got = bars(t(true)), h = got.lay.hfs[0].tables[0].tb;
+    expect(got.bars).toHaveLength(2);
+    expect(got.bars[0]).toMatchObject({ y1: h.rows[0].y, y2: h.rows[0].y + h.hs[0] });
+  });
+
   it('join up where a changed line of the text is beside a changed box', () => {
     const t = doc({ runs: [objectRun(1), by('Reviewer', 'Text')], paras: [{}], objects: { 1: box([by('Reviewer', 'two')]) } });
     expect(bars(t).bars).toHaveLength(1);
@@ -312,6 +361,17 @@ describe('the caret in a box when the page is laid out again', () => {
     }
   });
 
+  it('moves with it when a command changes the document above it', () => {
+    for (const open of [(f: DocFile) => f.editCell(2, 0, 0), (f: DocFile) => f.editBox(1)]) {
+      const f = f0();
+      open(f);
+      const was = drift(f), y = f.box!.ed.caret().y1;
+      f.ed.update({ ...f.t, paras: [{ ...f.t.paras[0], spaceBefore: 100 }, ...f.t.paras.slice(1)] } as DocText, 'Paragraph');
+      expect(drift(f)).toBeCloseTo(was, 3);
+      expect(f.box!.ed.caret().y1).toBeGreaterThan(y + 50);
+    }
+  });
+
   it('moves with it when fonts or figures arrive, and in another view', () => {
     const f = f0();
     f.editCell(2, 0, 0);
@@ -344,5 +404,17 @@ describe('a line break in a paragraph with borders', () => {
     expect(one).toHaveLength(1);
     expect(one[0].between).toBeUndefined();
     expect(one[0].y2 - one[0].y1).toBeLessThan(two[0].y2 - two[0].y1);
+  });
+
+  it('goes on in one box with the next paragraph when that has the same settings, and not when it hasn\'t', () => {
+    const b = { ...all, between: line };
+    const three = (next: ParaStyle) => layouter().layout(doc({
+      runs: [{ text: 'One\nTwo\nThree' }], paras: [{ firstLine: 18, border: b }, { firstLine: 18, border: b, soft: true }, { border: b, ...next }],
+    })).frames;
+    const same = three({ firstLine: 18 });
+    expect(same).toHaveLength(1);
+    // (the one line between the two paragraphs)
+    expect(same[0].between?.ys).toHaveLength(1);
+    expect(three({})).toHaveLength(2);
   });
 });

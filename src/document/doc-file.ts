@@ -101,7 +101,8 @@ export class DocFile {
     this.ed.guard = (before, after) => allowedEdit(before as DocText, after as DocText);
     this.ed.refused = () => this.onRefused();
     this.ed.onChange = (kind) => {
-      if (kind === 'text') this.edits++;
+      // (a cell, box or note typed into may have moved, whatever changed)
+      if (kind === 'text') { this.edits++; this.box?.ed.relayout(); }
       this.listener(kind);
     };
   }

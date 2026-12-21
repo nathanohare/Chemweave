@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { docMode } from './doc-mode-harness';
 import { newDocument, objectRun, type DocObject, type DocText, type Float } from '../src/document/document';
+import { revText } from '../src/document/revisions';
 import * as rt from '../src/richtext';
 import type { DocView } from '../src/ui/doc-view';
 
@@ -21,14 +22,25 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 const framed = (w: number, h: number, more: object = {}): DocObject => ({ kind: 'picture', src: PNG, w, h, px: { w: 1, h: 1 }, look: { frame: 1 }, ...more });
 
 /** What the screen draws: each rectangle traced, and each area filled, in order. */
-function drawn(view: DocView): { k: string; at: number[] }[] {
-  const out: { k: string; at: number[] }[] = [];
+function drawn(view: DocView): { k: string; at: number[]; shows: (x: number, y: number) => boolean }[] {
+  const out: { k: string; at: number[]; shows: (x: number, y: number) => boolean }[] = [];
   const noop = () => undefined;
+  // (the clips in force, each a path of rectangles, to tell where a thing drawn shows)
+  let path: number[][] = [], clips: number[][][] = [];
+  const kept: number[][][][] = [];
   const ctx = new Proxy({}, {
     get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
       : k === 'getTransform' ? () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })
       : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
-      : k === 'rect' || k === 'fillRect' ? (...at: number[]) => { out.push({ k, at }); }
+      : k === 'beginPath' ? () => { path = []; }
+      : k === 'save' ? () => { kept.push(clips); }
+      : k === 'restore' ? () => { clips = kept.pop() ?? []; }
+      : k === 'clip' ? () => { clips = [...clips, path]; }
+      : k === 'rect' || k === 'fillRect' ? (...at: number[]) => {
+        const now = clips;
+        out.push({ k, at, shows: (x, y) => now.every((c) => c.some((r) => x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3])) });
+        if (k === 'rect') path.push(at);
+      }
       : noop),
     set: () => true,
   });
@@ -81,6 +93,36 @@ describe('figures in a text box on the screen', () => {
   }, 60000);
 });
 
+describe('Review > Show Markup', () => {
+  it('lists the reviewers whose changes are only in a cell, box, note or header', async () => {
+    const d = newDocument();
+    const by = (who: string) => ({ text: 'new', rev: revText({ kind: 'ins', author: who, date: '2026-10-14T21:00:00Z' }) });
+    const { dm } = await docMode({
+      runs: [by('First'), objectRun(1), objectRun(2), { text: '\n' }, objectRun(3)], paras: [{}, {}],
+      hf: { ...d.hf, bodies: { header: { runs: [by('Fifth')] } } },
+      objects: {
+        1: { kind: 'textbox', runs: [by('Second')], w: 100, float: { wrap: 'square', x: 0, y: 0 } },
+        2: { kind: 'note', runs: [by('Third')] } as DocObject,
+        3: { kind: 'table', table: { cols: [100], rows: [[{ runs: [by('Fourth')] }]] } } as DocObject,
+      },
+    });
+    (dm as never as { showMarkupMenu(x: number, y: number): void }).showMarkupMenu(0, 0);
+    for (const who of ['First', 'Second', 'Third', 'Fourth', 'Fifth']) expect(document.body.textContent).toContain(who);
+  }, 60000);
+});
+
+describe('Wrap Text for a figure in a text box or note', () => {
+  it('leaves it in its line, with no step of Undo', async () => {
+    const note = { runs: [{ text: 'Text' }, objectRun(1)], paras: [{}], objects: { 1: { kind: 'note', runs: [objectRun(2)] } as DocObject, 2: framed(100, 60) } };
+    for (const d of [boxDoc(), note]) {
+      const { dm, f } = await docMode(d);
+      const was = f.t;
+      dm.setWrap(2, 'square');
+      expect(f.t).toBe(was);
+    }
+  }, 60000);
+});
+
 describe('figures floating in a header on the screen', () => {
   it('are drawn at their place, and over the faded text while the header is typed into', async () => {
     const d = newDocument();
@@ -100,5 +142,9 @@ describe('figures floating in a header on the screen', () => {
     const fade = got.findIndex((x) => x.k === 'fillRect' && x.at[2] === pg.w && x.at[1] > pg.top + 1 && x.at[3] > 300);
     expect(fade).toBeGreaterThan(-1);
     expect(got.findIndex((x, i) => i > fade && x.k === 'rect' && near(x.at, spot))).toBeGreaterThan(fade);
+    // and once at each place, beside the header's text and over the page's (a see-through one would come out darker)
+    const y0 = got[fade].at[1];
+    expect(y0).toBeGreaterThan(spot.y);
+    for (const y of [y0 - 5, y0 + 5]) expect(got.filter((x) => x.k === 'rect' && near(x.at, spot) && x.shows(spot.x + 60, y))).toHaveLength(1);
   }, 60000);
 });

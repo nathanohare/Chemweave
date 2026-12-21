@@ -1193,6 +1193,11 @@ export function cellHolding(t: Pick<DocText, 'objects'>, id: number): { id: numb
   return null;
 }
 
+/** Whether an object is in the text of a text box, footnote or endnote. */
+export function inBoxOrNote(t: Pick<DocText, 'objects'>, id: number): boolean {
+  return Object.values(t.objects).some((o) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((x) => x.obj === id));
+}
+
 /** Every object the text uses, with those inside tables. */
 export function usedObjects(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'hf' | 'paras'>>): Set<number> {
   const used = new Set(objectsInText(flatRuns(t)));

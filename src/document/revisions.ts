@@ -541,8 +541,8 @@ export function showChanges(runs: TextRun[], view: ReviewView = ALL_MARKUP, colo
   });
 }
 
-/** Every reviewer with changes in the runs, in the order they first appear. */
-export const reviewers = (runs: TextRun[]): string[] => [...authorColours(runs).keys()];
+/** Every reviewer with changes in the document (its table cells, text boxes, notes, headers and footers too), those in its text first. */
+export const reviewers = (t: WithObjects): string[] => [...documentColours(t).keys()];
 
 /**
  * The text as a markup view shows it (for copying it to other programs): what the view hides

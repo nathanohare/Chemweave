@@ -576,15 +576,19 @@ export class DocLayouter {
         }
       }
     }
-    // structures and pictures in a text box fit its width, between its inner margins
-    for (const o of Object.values(t.objects)) {
-      if (o.kind !== 'textbox') continue;
-      const room = Math.max(6, o.w - 2 * BOX_PAD.x);
-      for (const x of o.runs) {
+    // structures and pictures in a box, a cell or a note fit the room there, with their frame's or shadow's
+    const fitIn = (runs: TextRun[], room: number) => {
+      for (const x of runs) {
         const n = x.obj !== undefined ? t.objects[x.obj] : undefined;
-        if (n?.kind === 'drawing') sizes.set(x.obj!, shownSize(drawingOwnSize(n, () => this.deps.drawingSize(n.contents, t.drawingStyle)), n.scale ?? 1, room));
-        else if (n?.kind === 'picture') sizes.set(x.obj!, shownSize({ w: n.w, h: n.h }, n.scale ?? 1, room));
+        if (n?.kind !== 'drawing' && n?.kind !== 'picture') continue;
+        const [l, , r] = lookExtent(lookOf(n));
+        const own = n.kind === 'drawing' ? drawingOwnSize(n, () => this.deps.drawingSize(n.contents, t.drawingStyle)) : { w: n.w, h: n.h };
+        sizes.set(x.obj!, shownSize(own, n.scale ?? 1, Math.max(6, room - l - r)));
       }
+    };
+    // (in a text box, between its inner margins)
+    for (const o of Object.values(t.objects)) {
+      if (o.kind === 'textbox') fitIn(o.runs, o.w - 2 * BOX_PAD.x);
     }
     // text boxes: their text laid out in the box, which grows to fit it
     const boxes = new Map<number, TextLayout>();
@@ -603,12 +607,7 @@ export class DocLayouter {
       tb.rows.forEach((row, r) => row.forEach((cell, c) => {
         if (isCovered(tb, r, c)) return;
         const m = cellMargins(tb, r, c);
-        const room = Math.max(6, xs[c + spanOf(tb, r, c)] - xs[c] - m.left - m.right);
-        for (const x of cell.runs) {
-          const n = x.obj !== undefined ? t.objects[x.obj] : undefined;
-          if (n?.kind === 'drawing') sizes.set(x.obj!, shownSize(drawingOwnSize(n, () => this.deps.drawingSize(n.contents, t.drawingStyle)), n.scale ?? 1, room));
-          else if (n?.kind === 'picture') sizes.set(x.obj!, shownSize({ w: n.w, h: n.h }, n.scale ?? 1, room));
-        }
+        fitIn(cell.runs, xs[c + spanOf(tb, r, c)] - xs[c] - m.left - m.right);
       }));
     }
     // the bibliography's entries (worked out once: every bibliography in the text shows them)
@@ -787,7 +786,11 @@ export class DocLayouter {
     const sep = 1.2 * nst.size;
     const noteLay = (id: number, w: number): TextLayout | null => {
       const o = t.objects[id];
-      return o?.kind === 'note' ? this.noteText(t, o.runs, o.paras, fields.get(id) ?? '', w, fields, maths, sizes) : null;
+      if (o?.kind !== 'note') return null;
+      const label = fields.get(id) ?? '';
+      // (beside its number, in the width of the section it is in)
+      fitIn(o.runs, w - this.noteLabelRoom(label, nst));
+      return this.noteText(t, o.runs, o.paras, label, w, fields, maths, sizes);
     };
     const noteH = (id: number) => { const l = noteLay(id, fullW); return l ? l.box.y2 - l.box.y1 : 0; };
     let feet: { id: number; line: number }[] = [];
@@ -1545,6 +1548,11 @@ export class DocLayouter {
     return lay;
   }
 
+  /** The room a note's number takes before its first line. */
+  private noteLabelRoom(label: string, st: NamedStyle): number {
+    return this.deps.measure(label, 0.75 * st.size, withStack(st.font), '') + 0.3 * st.size;
+  }
+
   /**
    * A footnote's or endnote's text laid out `w` wide, in the notes' style: its number (`label`)
    * in superscript before the first line, which starts after it (the number is shown, not typed).
@@ -1557,7 +1565,7 @@ export class DocLayouter {
     const ps = fitParas(paras, paraCount(rt.plainText(runs)));
     const family = withStack(st.font);
     const small = 0.75 * st.size;
-    const lw = this.deps.measure(label, small, family, '') + 0.3 * st.size;
+    const lw = this.noteLabelRoom(label, st);
     const first = ps.map((p, i) => (i === 0 ? { ...p, firstLine: (p.firstLine ?? 0) + lw } : p));
     // fields in the note (a citation, as note styles put them) show their text
     // (and equations, structures and pictures take their laid-out room, sitting on the baseline like a letter)

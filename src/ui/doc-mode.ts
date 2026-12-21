@@ -130,7 +130,7 @@ import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionA
 import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
-  floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
+  floatOf, lookExtent, lookOf, cellHolding, inBoxOrNote, innerObjects, emptyContents, traceOf, type TraceLook,
   WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
@@ -1760,7 +1760,7 @@ export class DocumentMode {
     const v = f.review;
     const tick = (on: boolean, label: string) => `${on ? '✓' : '\u2003'} ${label}`;
     const set = (patch: Partial<ReviewView>) => { f.review = { ...f.review, ...patch }; this.view.paint(); };
-    const people = reviewers(f.t.runs);
+    const people = reviewers(f.t);
     const hidden = v.hidden ?? [];
     popupMenu(x, y, [
       [tick(v.insDel !== false, 'Insertions and Deletions'), () => set({ insDel: v.insDel === false })],
@@ -2017,7 +2017,7 @@ export class DocumentMode {
       item(look?.frame ? 'Remove Frame' : 'Add Frame', () => this.setLook(picked, { frame: look?.frame ? undefined : 0.75, frameColor: undefined }), 'A thin black line around it (Format in the panel sets its width and color)');
       item(look?.shadow ? 'Remove Shadow' : 'Add Shadow', () => this.setLook(picked, { shadow: look?.shadow ? undefined : 'soft' }), 'A soft shadow down and to the right');
       // Wrap Text opens beside its row, as in Word
-      const nested = this.file ? cellHolding(this.file.t, picked) !== null : false;
+      const nested = this.file ? cellHolding(this.file.t, picked) !== null || inBoxOrNote(this.file.t, picked) : false;
       const now = floatOf(this.file?.t.objects[picked])?.wrap ?? 'inline';
       const wraps: MenuItem[] = [];
       for (const [v, label, title] of WRAPS) {
@@ -4257,6 +4257,7 @@ export class DocumentMode {
     if (!o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox')) return;
     if (!fl && o.kind === 'textbox') return;
     if (fl && cellHolding(f.t, id)) { this.host.flash('A structure or picture in a table cell stays in its line.'); return; }
+    if (fl && inBoxOrNote(f.t, id)) { this.host.flash('A structure or picture in a text box or note stays in its line.'); return; }
     // already so (Wrap Text's choice it has): no step of Undo
     const cur = floatOf(o);
     if (JSON.stringify(cur ?? null) === JSON.stringify(fl)) return;

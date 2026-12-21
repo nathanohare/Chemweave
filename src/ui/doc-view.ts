@@ -634,7 +634,7 @@ export class DocView {
       const win = endless ? this.inView(lay, page, oy) : null;
       const p = win ? { ...page, first: win.first, end: win.end } : page;
       const shows = (y1: number, y2: number) => !win || (y2 >= win.top && y1 <= win.bottom);
-      if (!endless) { drawHeaderFooter(ctx, t, p); drawHfBodies(ctx, t, lay, p.index, (o) => this.object(ctx, t, o, lay)); drawLineNumbers(ctx, lay, p.index, '#555'); drawChangeBars(ctx, lay, p.index); }
+      if (!endless) { drawHeaderFooter(ctx, t, p); drawHfBodies(ctx, t, lay, p.index, (o) => this.hfObject(ctx, t, lay, p, o, !!ov.hf)); drawLineNumbers(ctx, lay, p.index, '#555'); drawChangeBars(ctx, lay, p.index); }
       drawParaShading(ctx, lay.frames, p.index);
       // the found text and the selection, under the text
       const from = lay.text.lines[p.first]?.start ?? 0;
@@ -927,6 +927,30 @@ export class DocView {
     }
   }
 
+  /** The page's text between its header and footer (from under the one to over the other), faded while they are typed into. */
+  private hfBetween(t: DocText, lay: DocLayout, p: PageBox): { yh: number; yf: number } {
+    const size = Math.min(10, styleOf(t, undefined).size);
+    const placed = (kind: 'header' | 'footer') => lay.hfs.find((h) => h.page === p.index && h.kind === kind)?.whole.box;
+    const hb = placed('header'), fb = placed('footer');
+    return {
+      yh: Math.max(hb ? hb.y2 : p.top + p.setup.header + size * 1.25, p.top + p.setup.header + size) + 3,
+      yf: Math.min(fb ? fb.y1 : p.top + p.h - p.setup.footer - size * 1.2, p.top + p.h - p.setup.footer - size) - 3,
+    };
+  }
+
+  /** A header's or footer's figure; one floating over the page's text while the header is typed into is left to hfMarks there, which draws it over the fade. */
+  private hfObject(ctx: CanvasRenderingContext2D, t: DocText, lay: DocLayout, p: PageBox, o: PlacedObject, editing: boolean): void {
+    if (!editing || !o.wrap) { this.object(ctx, t, o, lay); return; }
+    const { yh, yf } = this.hfBetween(t, lay, p);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(p.x, p.top, p.w, yh - p.top);
+    ctx.rect(p.x, Math.max(yh, yf), p.w, p.top + p.h - Math.max(yh, yf));
+    ctx.clip();
+    this.object(ctx, t, o, lay);
+    ctx.restore();
+  }
+
   /**
    * Header and footer editing, as in Word: each page's text faded (or hidden, with Show Document
    * Text off), a dashed line under each header and over each footer with its name on a tag, and
@@ -935,14 +959,10 @@ export class DocView {
   private hfMarks(ctx: CanvasRenderingContext2D, t: DocText, lay: DocLayout, visible: PageBox[], at: (p: PageBox) => void, hf: HfOverlay): void {
     const k = this.zoom;
     const secs = sectionsOf(t);
-    const size = Math.min(10, styleOf(t, undefined).size);
     const accent = HF_LINE;
     for (const p of visible) {
       at(p);
-      const placed = (kind: 'header' | 'footer') => lay.hfs.find((h) => h.page === p.index && h.kind === kind)?.whole.box;
-      const hb = placed('header'), fb = placed('footer');
-      const yh = Math.max(hb ? hb.y2 : p.top + p.setup.header + size * 1.25, p.top + p.setup.header + size) + 3;
-      const yf = Math.min(fb ? fb.y1 : p.top + p.h - p.setup.footer - size * 1.2, p.top + p.h - p.setup.footer - size) - 3;
+      const { yh, yf } = this.hfBetween(t, lay, p);
       // the page's own text faded, or hidden
       ctx.fillStyle = hf.showText ? 'rgba(255, 255, 255, 0.55)' : '#fff';
       ctx.fillRect(p.x, yh, p.w, Math.max(0, yf - yh));
