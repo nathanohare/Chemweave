@@ -348,11 +348,14 @@ function withNameFormulas(src: string, host: ValidationHost): string | null {
   for (let i = 0; i < parts.length; i++) {
     // (text in quotes, and a word followed by ( or ! (a function or a sheet), are not names)
     const bare = parts[i].replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'!/g, ' ');
-    for (const m of bare.matchAll(/(?:^|[^\w.$])([A-Za-z_\\][\w.]*)(?![\w.]*\s*[(!])/g)) {
-      const key = m[1].toUpperCase();
+    for (const m of bare.matchAll(/[\p{L}\p{M}\p{Nd}_.$\\]+/gu)) {
+      let next = m.index + m[0].length;
+      while (/\s/.test(bare[next] ?? '')) next++;
+      if (!/^[\p{L}_\\]/u.test(m[0]) || bare[next] === '(' || bare[next] === '!') continue;
+      const key = m[0].toUpperCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      const f = host.nameFormula(m[1]);
+      const f = host.nameFormula(m[0]);
       if (f === undefined) continue;
       if (parts.length > 64) return null;
       parts.push(f.trim().startsWith('=') ? f.trim() : '=' + f.trim());
