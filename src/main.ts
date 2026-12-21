@@ -50,7 +50,7 @@ import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } fr
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
-import { atomsBox, type Align, units, moveUnit, joinLoose } from './editor/arrange';
+import { atomsBox, type Align, units, moveUnit, joinLoose, withFrameContents } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
@@ -5213,8 +5213,9 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
   const atoms = [...(lone ?? (any ? editor.sel.atoms : drawnAtomIds(doc)))];
   // (nothing picked, Export Molfile: the whole drawing's rule, drawingSpecies: an ion grouped with a
-  // structure, text set to Chemical, or ions that balance its charge; a picked text box always counts)
-  if (!any) return { atoms, species: drawingSpecies(doc, editor.measure()) };
+  // structure, text set to Chemical, or ions that balance its charge, the charge of the structures
+  // written, a hidden figure's left out; a picked text box always counts)
+  if (!any) return { atoms, species: drawingSpecies(doc, editor.measure(), undefined, atoms) };
   const caps = new Set<Caption>([...chosen, ...groupedIons(doc, atoms, editor.measure())]);
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
@@ -7943,8 +7944,10 @@ async function matchFocalPoints(): Promise<void> {
  */
 function flipSelection(axis: 'h' | 'v', keep: boolean): void {
   // (read before only where it may be wanted: a plain flip, or a kept one with a bold bond, which a Haworth ring has)
-  const read = chem.ready && (!keep || [...doc.bonds.values()].some((b) => b.display === 'bold' && (editor.sel.bonds.has(b.id) || editor.sel.atoms.has(b.a1))));
-  const ids = read ? flipStructureAtoms(doc, editor.sel.atoms, editor.sel.bonds) : [];
+  // (with what a selected auto-fit frame holds, which the flip turns over with it)
+  const all = withFrameContents(doc, editor.sel);
+  const read = chem.ready && (!keep || [...doc.bonds.values()].some((b) => b.display === 'bold' && (all.bonds.has(b.id) || all.atoms.has(b.a1))));
+  const ids = read ? flipStructureAtoms(doc, all.atoms, all.bonds) : [];
   const before = ids.length ? flipMolfile(doc, ids) : '';
   const sel = { atoms: new Set(editor.sel.atoms), bonds: new Set(editor.sel.bonds), captions: new Set(editor.sel.captions), arrows: new Set(editor.sel.arrows), shapes: new Set(editor.sel.shapes) };
   const r = editor.flip(axis, keep);
@@ -7956,7 +7959,11 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
       const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
       void flipChangedMolecule(before, after(), smiles).then((changed) => {
         if (!changed || doc.contentsKey !== key || doc.topStep !== step || deckNow()?.historyLength !== history) return;
+        // (only while the drawing is in front: Undo goes to a spreadsheet's, a document's or an SI project's own history)
+        if (siActive() || sheetActive() || docActive()) return;
         undo();
+        // (not undone, a drag under way: not flipped again either)
+        if (doc.topStep === step && deckNow()?.historyLength === history) return;
         editor.sel = sel;
         editor.flip(axis, true, false);
         flash('Flipped as an ordinary ring, its bold edge turned hashed, so each stereocenter keeps its configuration.', 6000);
@@ -7981,7 +7988,7 @@ function flipped(r: boolean | 'stereo', other?: Promise<boolean>): void {
       run: () => { if (still()) undo(); else flash('Not undone: something else has changed since the flip. Use Undo until the flip is taken back.', 6000); },
     });
     // (a meso structure flipped is the same molecule: nothing to say)
-    if (other) void other.then((yes) => { if (yes) say(); });
+    if (other) void other.then((yes) => { if (yes && still()) say(); });
     else say();
   }
 }

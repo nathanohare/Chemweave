@@ -35,7 +35,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionSpecies, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
+import { allSpecies, captionSpecies, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
@@ -2121,6 +2121,13 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
   return ex.molblock;
 }
 
+/** The atoms `ids` with each numbered repeat group drawn out, as the kept molfile writes them (drawingMolfileToKeep). */
+function drawnOut(doc: Doc, ids: number[]): { md: Doc; mids: number[]; owners: MolfileOptions['flagOwners']; reps: RepeatToWrite[] | undefined } {
+  const groups = repeatGroups(doc);
+  const x = groups.length ? expandNumbered(doc, ids, groups) : null;
+  return { md: x?.doc ?? doc, mids: x?.ids ?? ids, owners: x ? flagOwners(doc) : undefined, reps: groups.length ? repeatsToWrite(doc, ids, x) : undefined };
+}
+
 /**
  * A whole drawing as the molfile kept for files (an SI compound's structure.mol): its structures
  * and the counterions typed as text beside them, so a counterion (BF4−) is kept with the cation and
@@ -2139,10 +2146,7 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   // atoms alone are, for every program that reads it, and reads back here as drawn, its brackets
   // and the unit shown, for the picture and Edit Structure; the chiral flags from the drawing, which
   // the drawn-out copy has no shapes for)
-  const groups = repeatGroups(doc);
-  const x = groups.length ? expandNumbered(doc, ids, groups) : null;
-  const md = x?.doc ?? doc, mids = x?.ids ?? ids, owners = x ? flagOwners(doc) : undefined;
-  const reps = groups.length ? repeatsToWrite(doc, ids, x) : undefined;
+  const { md, mids, owners, reps } = drawnOut(doc, ids);
   const plain = molfileToKeep(md, mids, [], owners, notes ? plainMols : undefined, reps);
   const ions = drawingSpecies(doc, plainMeasure(doc), plain);
   if (ions.length) {
@@ -2169,12 +2173,14 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
  * Chemical. A drawing with no structure is its typed species, every one.
  * A selection keeps counting what was selected (chemistryInSelection in main.ts).
  * `plain`: the drawing's kept molfile without any of them, when it is already written.
+ * `atomIds`: the structures counted, when not every atom (Export Molfile leaves out a hidden figure's).
  */
-export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?: string): PlacedSpecies[] {
+export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?: string, atomIds?: readonly number[]): PlacedSpecies[] {
   if (!doc.captions.size) return [];
-  if (!doc.atoms.size) return allSpecies(doc, m);
+  const ids = atomIds ? atomIds.filter((id) => doc.atoms.has(id)) : [...doc.atoms.keys()];
+  if (!ids.length) return allSpecies(doc, m);
   const groups = new Set<number>();
-  for (const a of doc.atoms.values()) if (a.grp !== undefined) groups.add(a.grp);
+  for (const id of ids) { const g = doc.atoms.get(id)!.grp; if (g !== undefined) groups.add(g); }
   const kept = new Set<Caption>(), rest: Caption[] = [];
   for (const c of doc.captions.values()) {
     if (!captionSpecies(doc, c, m)) continue;
@@ -2186,7 +2192,7 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?:
   // (the charge each reads as, Species.charge, as groupedIons counts it)
   let keptCharge = 0;
   for (const c of kept) keptCharge += captionSpecies(doc, c, m)?.charge ?? 0;
-  const { ions, times } = balancingCaptions(doc, rest, keptCharge, m, plain);
+  const { ions, times } = balancingCaptions(doc, ids, rest, keptCharge, m, plain);
   for (const c of ions) kept.add(c);
   // (in the drawing's own order of text boxes, as every text box was taken before)
   const out = placeSpecies(doc, [...doc.captions.values()].filter((c) => kept.has(c)), m);
@@ -2210,13 +2216,14 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?:
  * structure would have to be written more than once (one pyridinium beside SO4²⁻), none: the ions
  * are left uncounted rather than written unbalanced. None for a neutral drawing.
  */
-function balancingCaptions(doc: Doc, caps: readonly Caption[], extra: number, m: Measure, plain?: string): { ions: Caption[]; times: number } {
+function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Caption[], extra: number, m: Measure, plain?: string): { ions: Caption[]; times: number } {
   const none: { ions: Caption[]; times: number } = { ions: [], times: 1 };
   if (!caps.length) return none;
-  const ids = [...doc.atoms.keys()];
-  // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
+  // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all, each
+  // numbered repeat group drawn out as every whole-drawing file writes it ([CH2–NMe2⁺]3 is +3): the
   // ions taken balance what is written, not a count of our own that could differ from it)
-  const left = (readMolfile(plain ?? molfileToKeep(doc, ids), { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0) + extra;
+  const written = () => { const d = drawnOut(doc, [...ids]); return molfileToKeep(d.md, d.mids, [], d.owners, undefined, d.reps); };
+  const left = (readMolfile(plain ?? written(), { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0) + extra;
   if (!left) return none;
   // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
   // large structure; any atom of a drawing whose charge is in a contracted group only)
@@ -2253,7 +2260,9 @@ function balancingCaptions(doc: Doc, caps: readonly Caption[], extra: number, m:
   // (a salt drawn with one of each ion, the typed ion standing for two or more: the nearest whose
   // charge goes into what is left a whole number of times, written that many times; the smallest
   // whole numbers, the drawn structure once)
-  const whole = opposite.find((x) => Math.abs(left) % Math.abs(x.q) === 0);
+  // (no more than a salt's formula ever has, MAX_SALT_COUNT: a charge no structure has, from a damaged
+  // file, leaves the ion uncounted rather than written hundreds of times)
+  const whole = opposite.find((x) => Math.abs(left) % Math.abs(x.q) === 0 && Math.abs(left) / Math.abs(x.q) <= MAX_SALT_COUNT);
   return whole ? { ions: [whole.c], times: Math.abs(left) / Math.abs(whole.q) } : none;
 }
 

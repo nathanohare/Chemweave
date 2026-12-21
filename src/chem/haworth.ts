@@ -163,8 +163,8 @@ export function turnHaworthRings(doc: Doc, rings: readonly HaworthRing[]): void 
       const o = doc.atoms.get(g.at)!;
       for (const id of g.atoms) {
         const a = doc.atoms.get(id)!;
-        const dx = a.x - o.x, dy = a.y - o.y, t = dx * u.x + dy * u.y;
-        doc.updateAtom(id, { x: o.x + 2 * t * u.x - dx, y: o.y + 2 * t * u.y - dy });
+        const turn = (x: number, y: number) => { const dx = x - o.x, dy = y - o.y, t = dx * u.x + dy * u.y; return { x: o.x + 2 * t * u.x - dx, y: o.y + 2 * t * u.y - dy }; };
+        doc.updateAtom(id, { ...turn(a.x, a.y), ...withXyz(a, turn) });
       }
       straighten(doc, h, g, u);
       // (mirrored once more, a double bond's second line goes back to its side)
@@ -213,7 +213,17 @@ function straighten(doc: Doc, h: HaworthRing, g: HaworthRing['groups'][number], 
   const c = Math.cos(want - now), sn = Math.sin(want - now);
   for (const id of g.atoms) {
     const a = doc.atoms.get(id)!;
-    const dx = a.x - at.x, dy = a.y - at.y;
-    doc.updateAtom(id, { x: at.x + c * dx - sn * dy, y: at.y + sn * dx + c * dy });
+    const turn = (x: number, y: number) => { const dx = x - at.x, dy = y - at.y; return { x: at.x + c * dx - sn * dy, y: at.y + sn * dx + c * dy }; };
+    doc.updateAtom(id, { ...turn(a.x, a.y), ...withXyz(a, turn) });
   }
+}
+
+/**
+ * A stored 3-D place moved in the page's plane as the atom is, its depth kept, as transform
+ * (arrange.ts) moves it with a flip: so it stays where the atom is drawn.
+ */
+function withXyz(a: { xyz?: [number, number, number] }, f: (x: number, y: number) => { x: number; y: number }): { xyz?: [number, number, number] } {
+  if (!a.xyz) return {};
+  const q = f(a.xyz[0], a.xyz[1]);
+  return { xyz: [q.x, q.y, a.xyz[2]] };
 }

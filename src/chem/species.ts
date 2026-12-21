@@ -134,7 +134,7 @@ const HALIDES = new Set(['F', 'Cl', 'Br', 'I']);
 const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN'];
 
 /** The most of one ion a salt written as one formula is read with. */
-const MAX_SALT_COUNT = 24;
+export const MAX_SALT_COUNT = 24;
 
 /** A salt written as one formula: a cation (with a count) and an anion from the list (NaBF4, K2CO3, Ca(OTf)2, NBu4PF6). */
 function readSalt(body: string): Species | null {

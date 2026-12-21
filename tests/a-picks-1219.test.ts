@@ -45,6 +45,7 @@ import { smilesLine, writeBatchItem } from '../src/io/batch-convert';
 import { structureMolfile } from '../src/sheet/structure-doc';
 import { groupedIons, placeSpecies } from '../src/chem/species';
 import { haworthRings } from '../src/chem/haworth';
+import { withFrameContents } from '../src/editor/arrange';
 
 window.requestAnimationFrame = () => 0;
 
@@ -258,6 +259,7 @@ describe('Flip, Preserve Stereochemistry falls back to the ordinary flip when th
       doc, editor: ed, chem: { ready: true, molToSmiles: smiles }, deckNow: () => null,
       flipStructureAtoms, flipMolfile, flipChangedMolecule, flipMadeOtherMolecule,
       undo: () => ed.undo(), flash: (m: string) => said.push(m), flipped: () => {},
+      withFrameContents, siActive: () => false, sheetActive: () => false, docActive: () => false,
     };
     return new Function(...Object.keys(deps), `${js}; return flipSelection;`)(...Object.values(deps)) as (axis: 'h' | 'v', keep: boolean) => void;
   };

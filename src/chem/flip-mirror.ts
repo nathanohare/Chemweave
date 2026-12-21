@@ -4,7 +4,8 @@
 // mirror image for it (the maintainer's choice); a chiral one is the enantiomer, and Flip says so.
 
 import type { Doc } from '../model';
-import { toMolfile } from './molfile';
+import { drawnOutMolfile } from './molfile';
+import { axialTags } from './axial';
 
 /** The atoms of every structure that the selected atoms and bonds are part of, the structures a flip turns over. */
 export function flipStructureAtoms(doc: Doc, atoms: Iterable<number>, bonds: Iterable<number>): number[] {
@@ -15,9 +16,13 @@ export function flipStructureAtoms(doc: Doc, atoms: Iterable<number>, bonds: Ite
   return [...out];
 }
 
-/** The structures' molfile as the chemistry engine reads it (the one read before and after a flip). */
+/**
+ * The structures' molfile as the chemistry engine reads it (the one read before and after a flip):
+ * each numbered repeat group drawn out, and each generic label (R1, R2, Ar) written as a numbered
+ * "*", so R1–CH(OH)–CH(OH)–R2 is not read as a meso compound with two equal ends.
+ */
 export function flipMolfile(doc: Doc, ids: readonly number[]): string {
-  return toMolfile(doc, ids, '').molblock;
+  return drawnOutMolfile(doc, ids, { genericKeys: new Map() }).molblock;
 }
 
 /** Whether isomeric SMILES show a configuration: a stereocentre (@) or a double bond's (/ or \\). */
@@ -28,11 +33,17 @@ const showsStereo = (smi: string): boolean => /[@/\\]/.test(smi);
  * SMILES differ. Also true when the engine can't read either (`smiles` gives null or fails), so
  * the warning is given as before, never lost, and when the engine reads no configuration at all
  * before the flip: the chirality is then one it can't read (an allene drawn with a wedge, a biaryl
- * whose ortho group is wedged), so their equal SMILES say nothing of the mirror image.
+ * whose ortho group is wedged), so their equal SMILES say nothing of the mirror image; and so
+ * when the structures show such an axis beside a configuration the engine does read.
  */
 export async function flipMadeOtherMolecule(before: string, after: string, smiles: (molblock: string) => Promise<string | null>): Promise<boolean> {
   const [a, b] = await read(before, after, smiles);
-  return !a || !b || a !== b || !showsStereo(a);
+  return !a || !b || a !== b || !showsStereo(a) || hasAxis(before);
+}
+
+/** Whether the structures show an axis of chirality the engine can't read (an allene or a biaryl drawn with a wedge), beside any it can. */
+function hasAxis(molblock: string): boolean {
+  try { const t = axialTags(molblock); return t.atoms.length > 0 || t.bonds.length > 0; } catch { return true; }
 }
 
 /**
