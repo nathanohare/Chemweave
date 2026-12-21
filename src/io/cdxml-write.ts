@@ -2734,6 +2734,7 @@ class CdxmlWriter {
     if (fills.length) tag.fills = fills;
     if (noFills.length) tag.noFills = noFills;
     if (t.style) tag.style = t.style;
+    if (t.style && t.styleColor) tag.styleColor = t.styleColor;
     if (t.look) tag.look = t.look;
     table.appendChild(this.el('objecttag', { TagType: 'String', Name: TABLE_TAG, Value: JSON.stringify(tag), Visible: 'no' }));
     if (!hasParts) return table;

@@ -45,7 +45,7 @@ import { implicitHydrogens } from '../chem/elements';
 import { BOND_STYLES, bondStylesFor, displayForOrder, dropSecondLine } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
 import { canMerge, deleteColumn, deleteRow, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, setColumnAlign, setColumnWidth, setRowSpan, setSpan, spanOf, splitCell, type TablePart } from '../table';
-import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle } from '../deck/table-styles';
+import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle, withSlideStyle } from '../deck/table-styles';
 import type { Measure } from '../text/layout';
 import { colourButton } from './colour-picker';
 import { centreEnd, haptoText, splitHapto } from '../chem/hapto';
@@ -1325,8 +1325,8 @@ export class StylePanel {
     const styleNow = slideTableStyle(t.style)?.id ?? `lines-${t.lines}`;
     const styles: Opt<string>[] = [...TABLE_LINES.map(([k, label]): Opt<string> => [`lines-${k}`, `No style: ${/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`]), ...SLIDE_TABLE_STYLES.map((x): Opt<string> => [x.id, x.name])];
     this.select('Table style', styles, styleNow, (v) => {
-      if (v.startsWith('lines-')) { const { style: _, ...rest } = t; set('Table Style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
-      else set('Table Style', { ...t, style: v });
+      if (v.startsWith('lines-')) { const { style: _, styleColor: _c, ...rest } = t; set('Table Style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
+      else set('Table Style', withSlideStyle(t, v));
     });
     if (slideTableStyle(t.style)) {
       // PowerPoint's Table Style Options

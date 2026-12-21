@@ -1822,6 +1822,8 @@ export interface TableData {
    * see deck/table-styles.ts); in documents Word's, by its style id (document/table-styles.ts).
    */
   style?: string;
+  /** The color of a PowerPoint `style`, #rrggbb, where its deck's theme gives it another than Office's own. */
+  styleColor?: string;
   /** Which parts the style picks out (PowerPoint's and Word's Table Style Options). */
   look?: TableLook;
   /** Documents: the margins of every cell (Word's default cell margins), when not the standard ones. */

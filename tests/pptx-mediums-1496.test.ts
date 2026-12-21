@@ -20,7 +20,7 @@ import { Package, NS, REL } from '../src/io/ooxml';
 import { layoutTable } from '../src/table';
 import { layoutText } from '../src/text/layout';
 import { arialWidth } from '../src/text-metrics';
-import { styledRuns, slideCellLook } from '../src/deck/table-styles';
+import { styledRuns, slideCellLook, withSlideStyle } from '../src/deck/table-styles';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const opts: PptxOptions = {
@@ -223,5 +223,54 @@ describe('a table cell set to No Fill in PowerPoint', () => {
     const back = [...readCdxml(writeCdxml(doc)).doc.shapes.values()].find((s) => s.kind === 'table')!.table!;
     expect(back.style).toBe('pp-medium2-1');
     expect(back.rows.map((row) => row.map((c) => !!c.noFill))).toEqual([[true, false], [false, false]]);
+  });
+});
+
+describe('PowerPoint\'s default table style in a deck with its own theme colors', () => {
+  // the accents of the theme Office has had since 2023: its accent 1 is 156082
+  const accents = ['156082', 'E97132', '196B24', '0F9ED5', 'A02B93', '4EA72E'];
+  const xml = tableXml(MEDIUM2_1, ' firstRow="1" bandRow="1"', plainRows());
+
+  it('comes in and is saved in the theme\'s accent, its header text white and bold', async () => {
+    const got = readPptx(deck(() => xml, { accents }));
+    const t = tableOf(got);
+    expect(fillShown(t, 0, 0)).toBe('#156082');
+    expect(shown(t, 0, 0)[0]).toMatchObject({ color: '#ffffff', bold: true });
+    expect(fillShown(t, 1, 0)).toBeDefined();
+    expect(fillShown(t, 1, 0)).not.toBe(fillShown(t, 2, 0));
+    expect(t).toMatchObject({ style: 'pp-medium2-1', styleColor: '#156082', look: { bandRows: true } });
+    expect(got.warnings.filter((w) => /table/i.test(w))).toEqual([]);
+    const saved = await saveAgain(got);
+    expect(slideOf(saved)).toContain('156082');
+    expect(slideOf(saved)).not.toContain('4472C4');
+    expect(slideOf(saved)).toContain(MEDIUM2_1);
+    expect(tableOf(readPptx(saved))).toEqual(t);
+  });
+
+  it('keeps the style itself where the theme\'s colors are the style\'s', () => {
+    expect(tableOf(readPptx(deck(() => xml))).style).toBe('pp-medium2-1');
+  });
+
+  it('keeps the style of a table saved here when one cell\'s fill was changed in PowerPoint', async () => {
+    const saved = await saveTable({ cols: [60, 60], rows: [[{ runs: [{ text: 'A' }] }, { runs: [{ text: 'B' }] }], [{ runs: [{ text: '1' }] }, { runs: [{ text: '2' }] }]], head: 1, lines: 'acs', style: 'pp-medium2-1' });
+    const t = tableOf(readPptx(withSlide(saved, (x) => x.replace(/<a:solidFill><a:srgbClr val="4472C4"\/><\/a:solidFill><\/a:tcPr>/, `${solid('00B050')}</a:tcPr>`))));
+    expect(t.style).toBe('pp-medium2-1');
+    expect(t.rows[0][0].fill?.toLowerCase()).toBe('#00b050');
+  });
+
+  it('keeps the theme\'s color through copying as CDXML, and in another style of the same accent', () => {
+    const t = tableOf(readPptx(deck(() => xml, { accents })));
+    const doc = new Doc();
+    doc.edit('table', () => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: 100, y2: 50, table: t }); });
+    const again = [...readCdxml(writeCdxml(doc)).doc.shapes.values()].find((s) => s.table)?.table;
+    expect(again).toMatchObject({ style: 'pp-medium2-1', styleColor: '#156082' });
+    expect(slideCellLook(withSlideStyle(t, 'pp-light1-1'), 0, 0)?.lines.top?.color).toBe('#156082');
+    expect(withSlideStyle(t, 'pp-light1-2').styleColor).toBeUndefined();
+  });
+
+  it('is black in a deck with black for the style with no accent, and its dark text color in another', () => {
+    const plain = tableXml('{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}', ' firstRow="1"', plainRows());
+    expect(fillShown(tableOf(readPptx(deck(() => plain))), 0, 0)).toBe('#000000');
+    expect(fillShown(tableOf(readPptx(deck(() => plain, { dk1: '1B2A3C' }))), 0, 0)).toBe('#1b2a3c');
   });
 });
