@@ -1348,7 +1348,7 @@ class Reader {
         ...refs, layout: lay, contents, ...notes, ...shows, ...flags,
         ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}),
         ...(animsOut.length ? { anims: animsOut } : {}), ...(comments.length ? { comments } : {}), ...(hf ? { hf } : {}),
-        ...(canvas ? { canvas } : {}),
+        ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
       };
     }
   }

@@ -284,4 +284,10 @@ describe('a slide read in part', () => {
     expect(got.warnings).toContain('Part of slide 1 could not be read; what was read of it came in, but not its background.');
     expect(got.slides[0].anims?.map((a) => [a.effect, a.target.id])).toEqual([['wipe', id]]);
   });
+
+  it('still has its own copies of the layout items, not the layout\'s too', async () => {
+    const got = readFaulty(await save([{ id: 1, layout: 'blank', doc: textDoc('One'), notes: '', ownItems: true } as SlideData]));
+    expect(got.warnings.some((w) => w.startsWith('Part of slide 1 could not be read'))).toBe(true);
+    expect(got.slides[0].ownItems).toBe(true);
+  });
 });
