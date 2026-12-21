@@ -9,6 +9,7 @@ import type { BackgroundRemoval, PictureFx } from '../model';
 import { SEPIA_LIGHT, WASHOUT, isAdjustGd, knownShape, tidyFx } from '../render/picture-fx';
 import { hex6, kid, kids, NS } from './ooxml';
 import { applyColorMods, dmlFraction } from './dml-color';
+import { presetColorHex } from '../css-colors';
 
 /** Office 2010's drawing namespace, and the blip extension that holds a picture's layer and effects. */
 export const NS_A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
@@ -96,10 +97,11 @@ function colourIn(el: Element | null): string | null {
   const v = el.getAttribute('val') ?? '';
   let hex: string | null = null;
   if (el.localName === 'srgbClr' && /^[0-9a-f]{6}$/i.test(v)) hex = v;
-  else if (el.localName === 'prstClr' || el.localName === 'schemeClr') {
-    if (/^(black|dk1|tx1)$/i.test(v)) hex = '000000';
-    else if (/^(white|lt1|bg1)$/i.test(v)) hex = 'ffffff';
-  } else if (el.localName === 'sysClr') hex = el.getAttribute('lastClr') ?? '000000';
+  else if (el.localName === 'prstClr') hex = presetColorHex(v);
+  else if (el.localName === 'schemeClr') {
+    if (/^(dk1|tx1)$/i.test(v)) hex = '000000';
+    else if (/^(lt1|bg1)$/i.test(v)) hex = 'ffffff';
+  } else if (el.localName === 'sysClr') hex = el.getAttribute('lastClr') ?? (v === 'window' ? 'FFFFFF' : '000000');
   return hex ? applyColorMods(hex, kids(el)) : null;
 }
 
@@ -144,8 +146,13 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
         break;
       }
       case 'clrChange': {
+        // Set Transparent Color: the color made see-through (its clrTo with alpha 0, as Office writes it).
+        // A color changed to another opaque one, as other programs may write, isn't that: not kept here
         const from = colourIn(kids(kid(el, 'clrFrom'))[0] ?? null);
-        if (from) fx.clear = from;
+        const to = kids(kid(el, 'clrTo'))[0] ?? null;
+        const alpha = to ? kids(to).find((k) => k.localName === 'alpha') : undefined;
+        if (from && alpha && num(alpha, 'val', 1) < 1) fx.clear = from;
+        else dropped = true;
         break;
       }
       case 'extLst': {

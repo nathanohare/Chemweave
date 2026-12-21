@@ -8660,7 +8660,7 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   // an object in a document someone sent could be a program in disguise: anything but a
   // document or picture is opened only after the person says yes, as Word asks
   if (!SAFE_OBJECT_FILE.test(written.name)
-    && !window.confirm(`This object is a file named "${file.name}". Files like this can run programs on your computer. Open it only if you trust the document's source. Open it?`)) return null;
+    && !window.confirm(`This object is a file named "${written.name}". Files like this can run programs on your computer. Open it only if you trust the document's source. Open it?`)) return null;
   let path: string;
   try {
     const dir = await invoke<string>('ole_object_folder');
