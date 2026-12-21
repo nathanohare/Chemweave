@@ -468,8 +468,10 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     own.set(s, len);
     longest.set(way(f, s), Math.max(longest.get(way(f, s)) ?? 0, len));
   }
-  /** Where the first row of a scheme starts across the page: later rows start there too. */
-  let rowStart: number | null = null;
+  /** Where the first row of each scheme starts across the page (by its first step): its later rows start there too. */
+  const rowStart = new Map<Step, number>();
+  /** The first step of the scheme each step laid out so far is in. */
+  const firstOf = new Map<Step, Step>();
 
   for (const st of order) {
     const { arrow, roles } = st;
@@ -493,6 +495,11 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     // the starting material nearest the arrow (or one already placed by an earlier step) stays put
     const groupsR = clusters(R.sort((a, b) => inFrame(f, boxOf(b)).t2 - inFrame(f, boxOf(a)).t2), boxOf, f, 0.6 * bond);
     const anchor = groupsR.find((gr) => gr.some((it) => placed.has(it))) ?? groupsR[0];
+    // (a step goes on from the scheme that made its starting material)
+    const from = (anchor ?? R).map((it) => producedBy.get(it)).find((s) => s && firstOf.has(s));
+    const first = from ? firstOf.get(from)! : st;
+    firstOf.set(st, first);
+    const start0 = rowStart.get(first);
     // a step that goes on from the end of the row above starts a new row: it stays on its own line
     let wrapped = false;
     if (anchor) {
@@ -510,7 +517,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
         }
       }
       if (!wrapped) f = { ...f, tail: at(f, q.t2 + ahead + g, focalS(anchor, f) ?? (q.s1 + q.s2) / 2) };
-      else if (rowStart !== null && f.u.x === 1 && f.u.y === 0) f = { ...f, tail: { x: rowStart, y: f.tail.y } };
+      else if (start0 !== undefined && f.u.x === 1 && f.u.y === 0) f = { ...f, tail: { x: start0, y: f.tail.y } };
     }
     // (between structures that stay: the arrow runs from the first to the last of them, as far as its text allows, else it stays as drawn)
     let pinnedL: number | null = null;
@@ -562,9 +569,9 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
 
     lineUp(wrapped ? groupsR.filter((gr) => gr !== anchor) : groupsR, -g, -1, 'reactants');
     // (the row's own starting materials: a wrapped step's anchor is the end of the row above, not where this row starts)
-    if (rowStart === null && f.u.x === 1 && f.u.y === 0) {
+    if (start0 === undefined && f.u.x === 1 && f.u.y === 0) {
       const here = wrapped && anchor ? R.filter((it) => !anchor.includes(it)) : R;
-      rowStart = here.length ? minOf(here.map((it) => boxOf(it).x1)) : f.tail.x;
+      rowStart.set(first, here.length ? minOf(here.map((it) => boxOf(it).x1)) : f.tail.x);
     }
     const groupsP = clusters(P.sort((a, b) => inFrame(f, boxOf(a)).t1 - inFrame(f, boxOf(b)).t1), boxOf, f, 0.6 * bond);
     lineUp(groupsP, L + g, 1, 'products');

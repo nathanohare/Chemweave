@@ -7398,7 +7398,7 @@ export class Editor {
   arrangeScheme(opts: ArrangeOptions): boolean | 'unchanged' {
     const m = this.fullMeasure();
     const s = this.sel;
-    const plan = planArrange(this.doc, m, { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows }, opts);
+    const plan = planArrange(this.doc, m, { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows, unlocked: true }, opts);
     if (!plan) return false;
     const top = this.doc.topStep;
     const made = applyArrange(this.doc, m, plan);
