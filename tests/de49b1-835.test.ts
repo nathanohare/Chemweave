@@ -2,7 +2,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
-import { parseUserTable } from '../src/kb/tables';
+import { parseUserTable, tableTsv } from '../src/kb/tables';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { pivotParts } from '../src/io/xlsx-pivot';
 import { hammettSigma } from '../src/sheet/fn-chem';
@@ -227,6 +227,75 @@ describe('Compound files', () => {
     dv.setUint32(entry(0) + 76, 1, true);
     b[entry(1) + 66] = 1;
     dv.setUint32(entry(1) + 68, 999, true); dv.setUint32(entry(1) + 72, FREE, true); dv.setUint32(entry(1) + 76, FREE, true);
+    expect([...cfbStreams(b).keys()]).toEqual(['CONTENTS']);
+  });
+});
+
+// outside review of #1302
+
+describe('Knowledge base: a stray quote in an imported CSV table', () => {
+  // (a long run of quotes in one cell)
+  it('reads each quote once, not the whole cell again for each one', () => {
+    const field = ' '.repeat(2000) + 'x' + '"'.repeat(2000);
+    const trim = vi.spyOn(String.prototype, 'trim');
+    const t = parseUserTable(`Name,Note\nBenzene,${field}\n`, 'Mine', 'mine')!;
+    const calls = trim.mock.calls.length;
+    trim.mockRestore();
+    expect(t.rows[0].note).toBe('x' + '"'.repeat(2000));
+    // (a few for each cell, not one for each of the 2,000 quotes)
+    expect(calls).toBeLessThan(100);
+  });
+});
+
+describe('Knowledge base: a stray quote in an imported CSV table', () => {
+  // (a stray quote closed on a later row)
+  it('keeps the later rows apart when the quote that closes it is not at a cell end', () => {
+    const t = parseUserTable('Name,Note\nTube,"5 wide\nBenzene,"aromatic"\nToluene,x\n', 'Mine', 'mine')!;
+    expect(t.rows.map((r) => r.name)).toEqual(['Tube', 'Benzene', 'Toluene']);
+    expect(t.rows[1].note).toBe('aromatic');
+  });
+  it('still reads a quoted cell holding a line break as one cell', () => {
+    const t = parseUserTable('Name,Note\nEthanol,"a solvent\nand a fuel"\nBenzene,"aromatic"\n', 'Mine', 'mine')!;
+    expect(t.rows.map((r) => r.name)).toEqual(['Ethanol', 'Benzene']);
+    expect(t.rows[0].note).toBe('a solvent\nand a fuel');
+  });
+});
+
+describe('Knowledge base: a CSV table the user imports', () => {
+  // (copying it when its heading holds a line break)
+  it('writes the heading on one line, so the pasted sheet gets no extra row', () => {
+    const t = parseUserTable('Name,"Boiling\npoint"\nEthanol,78\nBenzene,80\n', 'Mine', 'mine')!;
+    const tsv = tableTsv(t, t.rows.map((row) => ({ row })) as Parameters<typeof tableTsv>[1]);
+    expect(tsv.split('\n')).toHaveLength(3);
+    expect(tsv.split('\n')[0]).toBe('Name\tBoiling point');
+  });
+});
+
+describe('PDFs kept with library references', () => {
+  // (an id spelled like another reference’s file name)
+  it('gets a file name of its own when that name is already taken', () => {
+    const taken = pdfFileName('CON');
+    const lookalike = taken.replace(/\.pdf$/, '');
+    expect(pdfFileName(lookalike, [taken])).not.toBe(taken);
+    expect(pdfFileName(lookalike, [taken.toUpperCase()])).not.toBe(taken);
+    expect(pdfFileName(lookalike, [taken])).toMatch(/\.pdf$/);
+  });
+});
+
+describe('Compound files', () => {
+  // (a link to an unused directory entry)
+  it('still finds the streams by name when a folder’s link points at an unused entry', () => {
+    const b = writeCfb([['Box', new Uint8Array([1, 2, 3])], ['CONTENTS', new Uint8Array([4, 5, 6])]]);
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const dir = (dv.getUint32(0x30, true) + 1) * 512;
+    const entry = (i: number) => dir + 128 * i;
+    const FREE = 0xffffffff;
+    // [MS-CFB] 2.6.1: a directory sector holds four 128-byte entries; the fourth is unused (type 0)
+    expect(b[entry(3) + 66]).toBe(0);
+    // root → Box (a storage), whose sibling link points at the unused entry: CONTENTS can't be reached
+    dv.setUint32(entry(0) + 76, 1, true);
+    b[entry(1) + 66] = 1;
+    dv.setUint32(entry(1) + 68, 3, true); dv.setUint32(entry(1) + 72, FREE, true); dv.setUint32(entry(1) + 76, FREE, true);
     expect([...cfbStreams(b).keys()]).toEqual(['CONTENTS']);
   });
 });

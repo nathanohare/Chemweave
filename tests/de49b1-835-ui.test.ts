@@ -26,3 +26,20 @@ describe('Raise Charge Digits', () => {
     expect(raised(4999, 0)).toBe(false);
   });
 });
+
+describe('A compound cell given Raise Charge Digits', () => {
+  it('keeps a compound cell\'s card when it raises the charge in its name (outside review of #1302)', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheets[0];
+    // the iron(III) ion, Fe³⁺, typed with its charge on the line, made a compound cell (card made up here)
+    const card = { cid: 1, name: 'Fe3+', fields: { Name: 'Fe3+' } };
+    wb.edit('t', () => { s.setInput(2, 1, 'Fe3+'); s.setCompound(2, 1, card); });
+    mode.view.select({ r1: 0, c1: 0, r2: 10, c2: 5 }, { r: 0, c: 0 });
+    expect(mode.run('cell-raise-charges')).toBe(true);
+    expect((s.cell(2, 1)?.runs ?? []).some((run) => run.pos === 'sup')).toBe(true);
+    expect(s.cell(2, 1)?.compound?.name).toBe('Fe3+');
+    wb.undo();
+    expect(s.cell(2, 1)?.compound?.name).toBe('Fe3+');
+    expect((s.cell(2, 1)?.runs ?? []).some((run) => run.pos === 'sup')).toBe(false);
+  });
+});

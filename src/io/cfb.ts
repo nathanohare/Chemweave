@@ -140,6 +140,8 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<
     if (i >= entries.length || seen.has(i)) { if (i !== 0xffffffff) damaged = true; continue; }
     seen.add(i);
     const e = entries[i];
+    // (a link to an entry that is neither a stream nor a folder, an unused one, is damage too; outside review of #1302)
+    if (e.type !== 1 && e.type !== 2) { damaged = true; continue; }
     todo.push([e.left, path], [e.right, path]);
     if (e.type === 2 && !out.has(path + e.name)) out.set(path + e.name, stream(e));
     else if (e.type === 1) { folders = true; if (want === 'all') todo.push([e.child, `${path}${e.name}/`]); }

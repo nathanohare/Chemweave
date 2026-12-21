@@ -1055,7 +1055,7 @@ export class SheetMode {
     const v = this.view, s = v.sheet;
     if (!s) return;
     v.commitEdit();
-    const changes: { r: number; c: number; input: string; runs: TextRun[] | undefined }[] = [];
+    const changes: { r: number; c: number; runs: TextRun[] | undefined }[] = [];
     const notes: string[] = [];
     for (const a of v.areas()) {
       // (only the cells in use, in reading order: a whole column or a big selection is looked at whole, none skipped)
@@ -1071,10 +1071,17 @@ export class SheetMode {
         if (chargeNote.text) notes.push(chargeNote.text);
         if (!edits.length) continue;
         for (const e of edits) for (let i = e.start; i < e.end; i++) looks[i] = { ...looks[i], pos: 'sup' };
-        changes.push({ r, c, input: cell.input, runs: runsFrom(text, looks) });
+        changes.push({ r, c, runs: runsFrom(text, looks) });
       }
     }
-    if (changes.length) this.edit('Raise Charge Digits', (sh) => { for (const ch of changes) sh.setRichInput(ch.r, ch.c, ch.input, ch.runs); });
+    // (only the runs change: the cell keeps everything else it holds, a compound's card, a drawing, an
+    // array formula's block, which typing the text in again would drop; outside review of #1302)
+    if (changes.length) this.edit('Raise Charge Digits', (sh) => {
+      for (const ch of changes) {
+        const old = sh.cell(ch.r, ch.c);
+        if (old) sh.setCell(ch.r, ch.c, { ...old, runs: runsOf({ input: old.input, runs: ch.runs }) });
+      }
+    });
     if (notes.length) this.host.flash(notes[0], 6000);
     else if (!changes.length) this.host.flash('No charges to raise: select cells with ions such as Fe³⁺ or SO₄²⁻.');
   }
