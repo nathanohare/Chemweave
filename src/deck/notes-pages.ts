@@ -92,6 +92,29 @@ export function frameSvg(f: PageFrame, t: ReturnType<typeof pageTexts>, font = '
   return text(t.header, f.header, false) + text(t.date, f.date, true) + text(t.footer, f.footer, false) + text(t.number, f.number, true);
 }
 
+let characters: Intl.Segmenter | null | undefined;
+
+/**
+ * How much of `w` fits in `width`, in UTF-16 units: all of it, or up to the end of a character as it is read (never half
+ * a surrogate pair or a letter without its accents), at least the first however narrow the width.
+ */
+function fitting(w: string, width: number, size: number, measure: (s: string, size: number) => number): number {
+  const fits = (n: number) => !(measure(w.slice(0, n), size) > width);
+  // (doubled, then halved, so only about a line's worth is measured however long the piece is)
+  let lo = 0, hi = 1;
+  while (hi < w.length && fits(hi)) { lo = hi; hi *= 2; }
+  if (hi >= w.length) { hi = w.length; if (fits(hi)) return hi; }
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) lo = mid; else hi = mid; }
+  if (characters === undefined) characters = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  const head = w.slice(0, lo + 64);
+  let end = 0;
+  for (const c of characters ? Array.from(characters.segment(head), (g) => g.segment) : Array.from(head)) {
+    if (end && end + c.length > lo) break;
+    end += c.length;
+  }
+  return end;
+}
+
 /**
  * The notes as lines of text in the notes box, wrapped to its width (`measure` gives a text's
  * width at a size). Lines past the bottom are left off.
@@ -105,8 +128,10 @@ export function notesLines(text: string, box: Box, size: number, measure: (s: st
     let line = '';
     const push = () => { if (y <= box.y + box.h) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
     if (!para.trim()) { push(); continue; }
-    for (const w of words) {
+    for (let w of words) {
       if (line && measure(line + w, size) > box.w && w.trim()) push();
+      // a piece wider than the box (Chinese or Japanese, a long web address) is broken between characters
+      if (!line && w.trim()) for (let n = fitting(w, box.w, size, measure); n < w.length; n = fitting(w, box.w, size, measure)) { line = w.slice(0, n); w = w.slice(n); push(); }
       line += line || w.trim() ? w : '';
     }
     if (line) push();

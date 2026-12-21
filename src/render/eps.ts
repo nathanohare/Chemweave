@@ -57,9 +57,12 @@ export function ascii85(b: Uint8Array): string {
   return out + '~>';
 }
 
-/** Glyph names for Windows' Western characters that ISO Latin-1 puts elsewhere (0x80–0x9F, and the straight quotes). */
+/**
+ * Glyph names for Windows' Western characters that ISO Latin-1 puts elsewhere (0x80–0x9F, and the straight quotes),
+ * and the hyphen, whose code is a minus sign in PostScript's ISOLatin1Encoding (PostScript Language Reference, third edition, Appendix E).
+ */
 const WIN_ANSI_NAMES: Record<number, string> = {
-  0x27: 'quotesingle', 0x60: 'grave',
+  0x27: 'quotesingle', 0x2d: 'hyphen', 0x60: 'grave',
   0x80: 'Euro', 0x82: 'quotesinglbase', 0x83: 'florin', 0x84: 'quotedblbase', 0x85: 'ellipsis', 0x86: 'dagger', 0x87: 'daggerdbl',
   0x88: 'circumflex', 0x89: 'perthousand', 0x8a: 'Scaron', 0x8b: 'guilsinglleft', 0x8c: 'OE', 0x8e: 'Zcaron', 0x91: 'quoteleft',
   0x92: 'quoteright', 0x93: 'quotedblleft', 0x94: 'quotedblright', 0x95: 'bullet', 0x96: 'endash', 0x97: 'emdash', 0x98: 'tilde',

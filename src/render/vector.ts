@@ -12,7 +12,7 @@ export type Seg =
   | { k: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
   | { k: 'Z' };
 
-export interface StrokeStyle { color: string; width: number; cap: CanvasLineCap; join: CanvasLineJoin }
+export interface StrokeStyle { color: string; width: number; cap: CanvasLineCap; join: CanvasLineJoin; /** How far a mitered corner's point may reach before it is cut off flat, in half line widths (a canvas's miterLimit; 10 when left out). */ miter?: number }
 
 /**
  * A rectangle that cuts off what is drawn outside it (what a canvas's clip() to a rectangle does,
@@ -166,6 +166,7 @@ interface State {
   lineWidth: number;
   lineCap: CanvasLineCap;
   lineJoin: CanvasLineJoin;
+  miterLimit: number;
   font: string;
   dash: number[];
   /** How opaque what is drawn is (globalAlpha), 1 to 0; folded into the colours as they are recorded. */
@@ -193,7 +194,7 @@ export class VectorContext {
    */
   constructor(private charWidth: CharWidth | null = null, private advances: ((text: string, size: number, family: string, bold: boolean, italic: boolean) => number[] | null) | null = null) {}
   private path = new VecPath();
-  private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', font: '10px Arial', dash: [], alpha: 1, m: null };
+  private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, font: '10px Arial', dash: [], alpha: 1, m: null };
   private stack: State[] = [];
   textBaseline: CanvasTextBaseline = 'alphabetic';
   imageSmoothingEnabled = true;
@@ -208,6 +209,9 @@ export class VectorContext {
   set lineCap(v: CanvasLineCap) { this.st.lineCap = v; }
   get lineJoin(): CanvasLineJoin { return this.st.lineJoin; }
   set lineJoin(v: CanvasLineJoin) { this.st.lineJoin = v; }
+  get miterLimit(): number { return this.st.miterLimit; }
+  // (a canvas keeps the limit it has when given one that is no number above 0)
+  set miterLimit(v: number) { if (Number.isFinite(v) && v > 0) this.st.miterLimit = v; }
   get globalAlpha(): number { return this.st.alpha; }
   set globalAlpha(v: number) { if (Number.isFinite(v) && v >= 0 && v <= 1) this.st.alpha = v; }
   get font(): string { return this.st.font; }
@@ -303,7 +307,7 @@ export class VectorContext {
   stroke(p?: VecPath | Path2D): void {
     const segs = ((p as VecPath | undefined) ?? this.path).segs;
     if (!segs.length) return;
-    const stroke: StrokeStyle = { color: this.st.strokeStyle, width: this.st.lineWidth * this.stretch().both, cap: this.st.lineCap, join: this.st.lineJoin };
+    const stroke: StrokeStyle = { color: this.st.strokeStyle, width: this.st.lineWidth * this.stretch().both, cap: this.st.lineCap, join: this.st.lineJoin, ...(this.st.miterLimit !== 10 ? { miter: this.st.miterLimit } : {}) };
     this.put({ kind: 'path', segs: this.moved(this.st.dash.length ? dashed(segs, this.st.dash) : segs), stroke });
   }
 

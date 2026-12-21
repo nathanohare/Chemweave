@@ -145,7 +145,7 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
       if (it.fill) out.push(`<path d="${pathData(it.segs)}" ${paint('fill', it.fill)}/>`);
       else if (it.stroke) {
         const st = it.stroke;
-        out.push(`<path d="${pathData(it.segs)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"/>`);
+        out.push(`<path d="${pathData(it.segs)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"${st.join === 'miter' ? ` stroke-miterlimit="${n(Math.max(1, st.miter ?? 10))}"` : ''}/>`);
       }
     } else if (it.kind === 'image') {
       // turned about its middle, and flipped about it (Arrange ▸ Flip) before turning, as the PDF has it
