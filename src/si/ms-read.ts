@@ -393,7 +393,8 @@ function tableGrid(tbl: Element): string[][] {
       let text = cellText(tc);
       if (mergedAbove(tc) && grid.length && col < grid[grid.length - 1].length) text = grid[grid.length - 1][col];
       row.push(text);
-      for (let k = 1; k < gridSpan(tc); k++) row.push('');
+      // (and the row's spans together too: a row of cells that each claim them all is as damaged)
+      for (let k = 1, n = Math.min(gridSpan(tc), WORD_MAX_COLS - col); k < n; k++) row.push('');
     }
     grid.push(row);
   }

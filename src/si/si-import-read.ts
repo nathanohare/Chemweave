@@ -480,12 +480,13 @@ function openDocx(name: string, bytes: Uint8Array): { res: ReadResult; parts: El
         for (const tr of own(child, 'tr')) {
           let col = 0;
           for (const tc of own(tr, 'tc')) {
+            // (held to the columns a Word table can have, over the whole row: a damaged span would make rows of billions of cells)
             let span = 1, merge = '';
             const tcpr = find(tc, W, 'tcPr');
             if (tcpr) {
               const gs = find(tcpr, W, 'gridSpan');
               const v = gs ? wAttr(gs, 'val') || '1' : '1';
-              span = /^\s*[-+]?\d+\s*$/.test(v) ? Math.min(WORD_MAX_COLS, Math.max(1, parseInt(v, 10))) : 1;
+              span = /^\s*[-+]?\d+\s*$/.test(v) ? Math.max(1, Math.min(WORD_MAX_COLS - col, parseInt(v, 10))) : 1;
               const vm = find(tcpr, W, 'vMerge');
               if (vm) merge = wAttr(vm, 'val') === 'restart' ? 'restart' : 'continue';
             }

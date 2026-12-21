@@ -81,7 +81,7 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<
     for (let i = 0; i < size / 4; i++) fat.push(at + 4 * i + 4 <= b.length ? u32(at + 4 * i) : END);
   }
 
-  /** A chain of sectors joined up (stopping at a loop or the file's end). */
+  /** A chain of sectors joined up (stopping at a loop, or at a sector past the file's end: a long chain of those, walked for each of thousands of streams, would add nothing and take minutes). */
   const chain = (start: number, table: number[], read: (n: number) => Uint8Array, most = Infinity): Uint8Array => {
     const parts: Uint8Array[] = [];
     const seen = new Set<number>();
@@ -89,6 +89,7 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<
     for (let s = start; s !== END && s !== FREE && s < table.length && !seen.has(s) && have < most; s = table[s]) {
       seen.add(s);
       const part = read(s);
+      if (!part.length) break;
       have += part.length;
       parts.push(part);
     }

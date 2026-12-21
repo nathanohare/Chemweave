@@ -14,6 +14,8 @@
 //   PDF's figures are cut out of their pages later (si-import-pdf.ts).
 
 import { writeMarkup, type Run } from './markup';
+import { maxOf } from '../io/min-max';
+import { rowsWithin } from '../table';
 import { boldShare, paraMarkup, paraText, type Para } from './si-import-read';
 import { isSectionHeading, splitRuns, type ImportedCompound, type ImportedGP, type ImportPlan, type SeqItem } from './si-import';
 import { readList } from './si-import-refs';
@@ -703,11 +705,13 @@ export function tableOf(cells: Para[]): any {
   }
   if (!byPos.size) return {};
   const all = [...byPos.values()];
-  const nRows = Math.max(...all.map((v) => v.r)) + 1;
-  const nCols = Math.max(...all.map((v) => v.c + v.span));
+  const nCols = maxOf(all.map((v) => v.c + v.span));
+  // (rows past the most cells a table may have here are left out: a damaged file's one very wide row makes every row as wide)
+  const nRows = Math.min(maxOf(all.map((v) => v.r)) + 1, rowsWithin(nCols));
   const rows: Cell[][] = Array.from({ length: nRows }, () => Array.from({ length: nCols }, () => ({ text: '' })));
   for (const v of all.sort((a, b) => a.r - b.r || a.c - b.c)) {
     const { r, c } = v;
+    if (r >= nRows) break;
     if (v.merge === 'continue') {
       rows[r][c] = null;
       let k = r - 1;                 // (the cell this one is merged into)

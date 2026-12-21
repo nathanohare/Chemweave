@@ -299,7 +299,7 @@ export function openReview(o: ReviewOptions): void {
   none.addEventListener('click', () => { for (const r of rows) r.tick.checked = false; count(); });
   aiAll?.addEventListener('click', async () => {
     aiAll.disabled = true;
-    for (const r of rows) if (!closed && r.checked && r.checked.problems.length && !r.typed) await readRow(r, o.alt!.read);
+    for (const r of rows) if (!closed && r.checked && r.checked.problems.length && !r.typed && !busy(r)) await readRow(r, o.alt!.read);
     aiAll.disabled = false;
   });
   count();

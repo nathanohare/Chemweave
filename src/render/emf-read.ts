@@ -275,11 +275,11 @@ export function emfToSvg(bytes: Uint8Array): EmfSvg | null {
 }
 
 /**
- * How deep metafiles inside a metafile's EMF+ records are drawn (a program puts one in, as Word for Mac does), and
- * how long the SVG of one may be: each level is written inside the next as base64, a third longer, so a
- * small damaged file nested tens deep would grow to hundreds of megabytes.
+ * How deep metafiles inside a metafile's EMF+ records are drawn (a program puts one in, as Word for Mac does):
+ * each level is written inside the next as base64, a third longer, so a small damaged file nested tens deep
+ * would grow to hundreds of megabytes.
  */
-const MOST_DEEP = 3, MOST_NESTED = 32e6;
+const MOST_DEEP = 3;
 
 function playEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   // a damaged picture (a record shorter than its contents) is no picture, rather than a failed paste or open
@@ -982,10 +982,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   flush();
   if (openClip) body.push('</g>');
   if (!drawn && plus.length) {
-    const metafile = (b: Uint8Array) => {
-      const got = depth < MOST_DEEP ? playEmf(b, depth + 1) : null;
-      return got && got.svg.length <= MOST_NESTED ? got : null;
-    };
+    const metafile = (b: Uint8Array) => (depth < MOST_DEEP ? playEmf(b, depth + 1) : null);
     const got = playEmfPlus(plus, [fx, fy, fw, fh], { png: rgbaToPng, base64, metafile }, clipIds);
     defs.push(...got.defs);
     body.push(...got.body);

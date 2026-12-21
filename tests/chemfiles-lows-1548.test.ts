@@ -20,6 +20,7 @@ import { dataUrl } from '../src/render/images';
 import { readGridName, STILL } from '../src/io/xlsx-relocate';
 import { readDocx as readManuscript } from '../src/si/ms-read';
 import { readSiDocx } from '../src/si/si-import-read';
+import { tableOf } from '../src/si/si-import-text';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS, putEnergy, type EnergyData } from '../src/design/energy';
 import { POINTS } from '../src/editor/arrange';
 import { pickDrawings } from '../src/ui/import-pick';
@@ -192,6 +193,27 @@ describe('a compound file whose streams share one long chain', () => {
     const b = file(40, 400_000, true);
     expect(() => cfbStreams(b)).toThrow(/streams are longer than the file/);
   });
+  it('and quickly when that chain is all past the file\'s end', () => {
+    // (a file of 4096-byte sectors whose sector table chains sectors that are not in the file, and a
+    // directory of streams that all start there: walked to the end for each, it took seconds)
+    const S = 4096, FATS = 40, DIRS = 4, per = S / 4;
+    const b = new Uint8Array((1 + FATS + DIRS) * S), dv = new DataView(b.buffer);
+    b.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    dv.setUint16(0x1e, 12, true); dv.setUint16(0x20, 6, true);
+    dv.setUint32(0x30, FATS, true); dv.setUint32(0x38, 4096, true); dv.setUint32(0x3c, 0xfffffffe, true); dv.setUint32(0x44, 0xfffffffe, true);
+    for (let i = 0; i < 109; i++) dv.setUint32(0x4c + 4 * i, i < FATS ? i : 0xffffffff, true);
+    for (let i = 0; i < FATS * per; i++) dv.setUint32(S + 4 * i, i >= FATS && i < FATS + DIRS - 1 ? i + 1 : i < FATS + DIRS ? 0xfffffffe : i + 1, true);
+    for (let i = 0; i < DIRS * S / 128; i++) {
+      const at = (1 + FATS) * S + 128 * i;
+      dv.setUint16(at, 65 + (i % 26), true); dv.setUint16(at + 2, 200 + i, true); dv.setUint16(at + 64, 6, true);
+      b[at + 66] = i ? 2 : 5;
+      for (const o of [68, 72, 76]) dv.setUint32(at + o, 0xffffffff, true);
+      dv.setUint32(at + 116, FATS + DIRS, true); dv.setUint32(at + 120, 0x7fffffff, true);
+    }
+    const t = performance.now();
+    expect([...cfbStreams(b).values()].every((s) => !s.length)).toBe(true);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
   it('reads a sound one, and a look at a stream\'s start is not longer than the stream', () => {
     expect([...cfbStreams(file(40, 400_000, false)).values()].map((s) => s.length).sort((a, b) => b - a).slice(0, 2)).toEqual([400_000, 4096]);
     expect(cfbPeek(file(2, 5000, false), { S1: 9000 }).get('S1')!.length).toBe(4096);
@@ -263,10 +285,15 @@ describe('a Word table cell that says it spans a huge number of columns', () => 
     const r = readSiDocx('made.docx', word);
     expect(r.paras.filter((p) => p.cell).map((p) => p.cell!.slice(2, 4))).toEqual([[0, 63], [63, 1]]);
   });
+  it('and a row of such cells makes a table no wider than its cells need', () => {
+    const many = zipSync({ 'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W}><w:body><w:tbl><w:tr>${cell('A', `<w:gridSpan w:val="${SPAN}"/>`).repeat(100)}</w:tr><w:tr>${cell('B')}</w:tr></w:tbl><w:p/></w:body></w:document>`) });
+    // (the first cell's 63 columns, then one for each of the other 99)
+    expect(tableOf(readSiDocx('made.docx', many).paras.filter((p) => p.cell)).columns).toHaveLength(162);
+  });
   it('and in the Manuscript Check', () => {
-    // (a yield under its title: both stand after a cell held to 63 columns)
+    // (a yield under its title: both stand after the 63 columns a row can span)
     const row = (a: string, span: number, b: string) => `<w:tr>${cell(a)}${cell('', `<w:gridSpan w:val="${span}"/>`)}${cell(b)}</w:tr>`;
-    const table = zipSync({ 'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W}><w:body><w:tbl>${row('Product', SPAN, 'Yield (%)')}${row('3a', 63, '88')}</w:tbl><w:p/></w:body></w:document>`) });
+    const table = zipSync({ 'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W}><w:body><w:tbl>${row('Product', SPAN, 'Yield (%)')}${row('3a', 62, '88')}</w:tbl><w:p/></w:body></w:document>`) });
     expect(readManuscript('made.docx', table).records).toMatchObject([{ id: '3a', yield: '88' }]);
   });
 });
