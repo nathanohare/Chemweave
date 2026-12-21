@@ -2184,6 +2184,8 @@ export class Editor {
     // inside a ring: the ring is picked (for Set as Focal Point and the ring's commands), or with
     // its structure already picked, the menu's focal point commands are for the ring
     this.contextRing = null;
+    // (an MO diagram's own commands only for a click on it: one inside a ring returns before it is looked for)
+    this.contextMo = null;
     // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
     if (!h && !this.structuresLocked) {
       // (nor a ring of a hidden or locked figure, whose atoms can't be picked: a larger ring round it is)
@@ -2649,7 +2651,8 @@ export class Editor {
       // (a double bond tool with its own second line, dashed or bold, gives the bond that line)
       // (a bond drawn as a double for a ChemDraw order this program has none for, 2.5, becomes a plain
       // double bond: the order chosen by hand replaces the file's; coordinators #1065, from #1002)
-      if (b.order !== 2 || b.line2 !== t.line2 || b.fileOrder) doc.updateBond(id, { order: 2, display: 'solid', line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
+      // (and a crossed, dashed or bold one becomes plain, as one drawn over again does: finishDraw)
+      if (b.order !== 2 || b.display !== 'solid' || b.line2 !== t.line2 || b.fileOrder) doc.updateBond(id, { order: 2, display: 'solid', line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
       else {
         const next: Record<string, Bond['dpos']> = { auto: 'center', center: 'right', right: 'left', left: 'auto' };
         doc.updateBond(id, { dpos: next[b.dpos] });
@@ -8587,6 +8590,8 @@ export class Editor {
     const hot = this.markedHot();
     this.doc.lastMark = undefined;
     if (hot) { this.sel = emptySel(); this.setKeyHot(hot); }
+    // (what the step hid again, as Hide done over leaves it: not shown, so not selected, for Delete to take)
+    this.dropHiddenFromSelection();
     this.changed();
   }
 
@@ -10319,7 +10324,8 @@ export class Editor {
       variable: t.kind === 'bond' && !!t.variable,
       drag: d && !d.moved && drag !== 'draw' && drag !== 'pan' ? 'none' : drag,
       over: over === 'atom' || over === 'bond' || over === 'arrow' || over === 'shape' || over === 'caption' ? over : null,
-      handle: h && (h.kind === 'arrow' || h.kind === 'shape') ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line' } : undefined,
+      // (none for a picture being cropped, which the keys don't change)
+      handle: h && (h.kind === 'arrow' || h.kind === 'shape') && !(h.kind === 'shape' && h.id === this.cropping) ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line' } : undefined,
       fixedAngles: this.options.fixedAngles,
       fixedLength: this.options.fixedLength,
       snapping: this.smartGuides || !!this.moveSnap || this.guidesSnap(),

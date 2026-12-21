@@ -372,3 +372,58 @@ describe('text opened and closed with nothing typed', () => {
     expect(doc.topStep).toBe(top);
   });
 });
+
+describe('smaller canvas fixes', () => {
+  it('keeps what Redo hides out of the selection', () => {
+    const { doc, ed } = editor();
+    let id = 0;
+    doc.edit('Build', () => { id = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 50, y2: 50 }).id; });
+    doc.edit('Hide', () => doc.updateShape(id, { hidden: true }));
+    ed.undo();
+    expect(ed.sel.shapes.has(id)).toBe(true);
+    ed.redo();
+    expect(doc.shapes.get(id)!.hidden).toBe(true);
+    expect(ed.sel.shapes.size).toBe(0);
+  });
+
+  for (const display of ['wavy', 'dash', 'bold'] as const) it(`makes a ${display} double bond plain with the Double Bond tool`, () => {
+    const { doc, ed } = editor();
+    let id = 0;
+    doc.edit('Build', () => { const [a, b] = chain(doc, 2, 0, 0); id = doc.bondBetween(a, b)!.id; doc.updateBond(id, { order: 2, display }); });
+    const tool = { kind: 'bond', order: 2, display: 'solid' };
+    doc.edit('Click', () => ed.clickBond(id, tool, { x: 5, y: 0 }));
+    expect(doc.bonds.get(id)).toMatchObject({ order: 2, display: 'solid', dpos: 'auto' });
+    // (a plain one clicked again still turns its second line to the next side)
+    doc.edit('Click', () => ed.clickBond(id, tool, { x: 5, y: 0 }));
+    expect(doc.bonds.get(id)!.dpos).toBe('center');
+  });
+
+  it("forgets the orbital diagram's place when the next right-click is inside a ring", () => {
+    const { doc, ed } = editor();
+    doc.edit('Build', () => {
+      const L = doc.style.bondLength, ring = Array.from({ length: 6 }, (_, i) => doc.addAtom(100 + L * Math.cos(i * Math.PI / 3), 100 + L * Math.sin(i * Math.PI / 3), 6).id);
+      ring.forEach((x, i) => doc.addBond(x, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+    });
+    ed.contextMo = { frame: 99, level: null, column: 'left', e: 0.5 };
+    ed.docPoint = () => ({ x: 100, y: 100 });
+    ed.contextPick(new MouseEvent('contextmenu'));
+    expect(ed.contextRing).toHaveLength(6);
+    expect(ed.contextMo).toBeNull();
+  });
+
+  it('gives no key hints for a text box handle or a crop handle', () => {
+    const { doc, ed } = editor();
+    let id = 0;
+    doc.edit('Build', () => { id = doc.addShape({ kind: 'picture', src: '', x1: 0, y1: 0, x2: 50, y2: 50 }).id; });
+    ed.tool = { kind: 'select' };
+    const hints = (handle: object): string[] => {
+      ed.drag = { start: { x: 0, y: 0 }, startScreen: { x: 0, y: 0 }, hit: null, button: 0, moved: true, shift: false, alt: false, ctrl: false, mode: 'handle', last: { x: 5, y: 5 }, handle };
+      return ed.statusState().dragKeys.map((k: string[]) => k[0]);
+    };
+    expect(hints({ kind: 'shape', id, which: 'se', at: { x: 0, y: 0 } })).toEqual(['Shift', 'Ctrl']);
+    ed.cropping = id;
+    expect(hints({ kind: 'shape', id, which: 'se', at: { x: 0, y: 0 } })).toEqual([]);
+    ed.cropping = null;
+    expect(hints({ kind: 'caption', id: 1, which: 'se', at: { x: 0, y: 0 } })).toEqual([]);
+  });
+});

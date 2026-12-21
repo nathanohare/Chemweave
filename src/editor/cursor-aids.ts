@@ -133,6 +133,8 @@ export function modifierHints(s: HintState, m: Mods): ModHint[] {
       // moving the view: no key changes it, so the tool's own hints would only mislead
       return out;
     case 'handle':
+      // (a text box's handles and a picture's crop handles take no key)
+      if (!s.handle) return out;
       if (s.handle?.kind === 'arrow') {
         if (s.handle.which === 'tail' || s.handle.which === 'head') add('Alt', 'any angle');
         else if (s.handle.which[0] === 'b') { add('Alt', 'sharp corner'); add('Shift', '15° steps'); }
