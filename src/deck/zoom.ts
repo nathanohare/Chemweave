@@ -6,10 +6,10 @@
 
 import type { Doc, Shape } from '../model';
 import type { Rect } from '../geom';
+import { imageLoading, picturesDecoded } from '../render/images';
 import { layoutDef, slideBackground, type Deck, type SlideSize } from './deck';
 import { paintSlide } from './slide-view';
 import { slideOfLink } from '../links';
-import { imageLoading, picturesDecoded } from '../render/images';
 
 /** Where `n` zoom pictures go in an area: a grid of slide-shaped boxes, a gap between them, centred. */
 export function zoomGrid(n: number, size: SlideSize, area: Rect, gap = 16): Rect[] {
