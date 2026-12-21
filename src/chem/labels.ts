@@ -377,6 +377,7 @@ function splitsAsFormula(out: readonly Token[], label: string, name: string): bo
 }
 
 /** Nonmetals that make molecules and ions of several atoms of their own (N2+, N3−, O2+, I3−): a digit after one counts atoms. */
+// duplicate-ok: the tooltip's list is of formulas (P4, S8, C60 and boranes too), this one leaves out C and B, whose ions a label writes with the charge's digit
 const COUNTED_ALONE = new Set(['H', 'D', 'T', 'N', 'O', 'F', 'P', 'S', 'Cl', 'Se', 'Br', 'I']);
 /** The ions of one such atom that are written with the charge's digit: oxide, sulfide and selenide, phosphide. */
 const ATOM_ANION: Record<string, string> = { O: '2', S: '2', Se: '2', P: '3' };
@@ -2385,7 +2386,8 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
     }
     // (O2N first is a nitro group: O2NCH2, O2NC6H4, as CH2NO2 and C6H4NO2 read forwards)
     if (units.length > 2 && first.tok.text === 'O' && first.tok.count === 2 && el(mid, 'N')) {
-      return [...flip([...units.slice(2)].reverse().flat()), { tok: { kind: 'nick', text: 'NO2', count: 1, charge: '' } }];
+      const nitro = 'NO2';
+      return [...flip([...units.slice(2)].reverse().flat()), { tok: { kind: 'nick', text: nitro, count: 1, charge: '' } }];
     }
     return flip([...units].reverse().flat());
   }

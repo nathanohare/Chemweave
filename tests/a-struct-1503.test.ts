@@ -60,6 +60,7 @@ function reads(label: string, smiles: string) {
 describe('issue 1503: labels read as the group they name', () => {
   it('N2+ is the diazonium group, and I3- and the like count their atoms', () => {
     // benzenediazonium: C6H5–N≡N, one + in all
+    // (no source needed: the constitution its formula or name writes out, drawn by hand)
     reads('N2+', 'c1ccccc1[N+]#N');
     expect(labelTip('N2+')?.formula).toBe('N2+');
     // (its + given by the charge tool, and the diazo group on a double bond, H2C=N2: no hydrogen either)
@@ -156,6 +157,7 @@ describe('issue 1503: Contract Label with a drawn-out ligand on a metal', () => 
     }
   });
   it('still contracts the metal with an amide, a methyl or the phosphine alone', () => {
+    // (no source needed: the complex drawn above, written out atom by atom)
     const amide = complex(7, 2);
     expect(selectedGroup(amide.doc, amide.ids)).toMatchObject({ smiles: '[Pd](Cl)N(C)C' });
     const methyl = complex(6, 0);
@@ -235,7 +237,7 @@ describe('issue 1503: a template fused onto a single bond keeps its double bonds
     for (const [id, smiles] of [['pyrrole', 'C1CCc2[nH]ccc2C1'], ['furan', 'C1CCc2occc2C1'], ['thiophene', 'C1CCc2sccc2C1'], ['imidazole', 'C1CCc2[nH]cnc2C1']]) expect(structure(onRing(id).doc), id).toBe(canonical(smiles));
   });
   it('pyrimidine moves its double bonds and leaves the drawn bond as it was', () => {
-    // 5,6,7,8-tetrahydroquinazoline
+    // 5,6,7,8-tetrahydroquinazoline (no source needed: the constitution its formula or name writes out, drawn by hand)
     const { doc } = onRing('pyrimidine');
     expect(structure(doc)).toBe(canonical('C1CCc2ncncc2C1'));
     expect([...doc.bonds.values()][0].order).toBe(1);
