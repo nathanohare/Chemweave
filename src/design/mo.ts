@@ -1022,7 +1022,11 @@ export function withLevel(spec0: MoSpec, index: number, patch: Partial<MoLevel> 
         if (!l.from) return l;
         const parts = l.from.split(',').map((x) => x.trim()).filter(Boolean);
         if (l.fromSide === was.column) return { ...l, from: renamed(l.from) };
-        if (l.fromSide === 'each' && parts.length === 2 && moPlain(parts[mine]) === old[0]) { const q = [...parts]; q[mine] = now[0]; return { ...l, from: q.join(', ') }; }
+        if (l.fromSide === 'each' && parts.length === 2 && moPlain(parts[mine]) === old[0]) {
+          // (this side's new name is the one it is made from on the other side: made from that name of both, as above)
+          if (moPlain(parts[1 - mine]) === now[0]) { const { fromSide: _s, ...rest } = l; return { ...rest, from: parts[1 - mine] }; }
+          const q = [...parts]; q[mine] = now[0]; return { ...l, from: q.join(', ') };
+        }
         if (!l.fromSide && parts.length === 1 && moPlain(parts[0]) === old[0]) return { ...l, from: mine === 0 ? `${now[0]}, ${parts[0]}` : `${parts[0]}, ${now[0]}`, fromSide: 'each' as const };
         return l;
       });

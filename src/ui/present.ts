@@ -118,7 +118,7 @@ export class Presenter {
   private rehearse: {
     bar: HTMLDivElement; slide: HTMLSpanElement; total: HTMLSpanElement; pause: HTMLButtonElement;
     i: number; t0: number; paused: number | null; before: number; times: Map<number, number>; recordings: Map<number, Blob>;
-    rec: Recorder | null; tick: number; pending: Promise<void>[];
+    rec: Recorder | null; tick: number; pending: Promise<void>[]; latest: Map<number, Promise<void>>;
     /** Your notes for the slide showing, under the slide (Record's teleprompter); null when turned off. */
     notes: HTMLDivElement; notesBtn: HTMLButtonElement;
     /** The 3, 2, 1 before recording starts: the clock waits for it. */
@@ -163,7 +163,7 @@ export class Presenter {
     };
     this.player = player;
     const actions = (this.actions = new ShowActions(deck, player, canvas, {
-      go: (i) => this.go(i, false), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
+      go: (i, pos) => this.go(i, false, pos), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
       grid: () => this.openGrid(), look: () => this.updateCorner(),
     }));
     const ink = (this.ink = new ShowInk(root, canvas, { slide: () => player.i, place: () => player.slidePlace }));
@@ -335,7 +335,7 @@ export class Presenter {
     notes.setAttribute('aria-live', 'polite');
     root.append(bar, notes);
     this.rehearse = {
-      bar, slide, total, pause, i: -1, t0: performance.now(), paused: null, before: 0, times: new Map(), recordings: new Map(), rec, tick: 0, pending: [],
+      bar, slide, total, pause, i: -1, t0: performance.now(), paused: null, before: 0, times: new Map(), recordings: new Map(), rec, tick: 0, pending: [], latest: new Map(),
       notes, notesBtn, countdown: 0,
     };
     this.showNotes(notesWanted());
@@ -442,7 +442,14 @@ export class Presenter {
     r.before += t - (r.times.get(r.i) ?? 0);
     r.times.set(r.i, t);
     const i = r.i;
-    if (r.rec) r.pending.push(r.rec.finish().then((blob) => { if (blob) r.recordings.set(i, blob); }));
+    if (r.rec) {
+      r.recordings.delete(i);
+      const pending = r.rec.finish().then((blob) => {
+        if (blob && r.latest.get(i) === pending) r.recordings.set(i, blob);
+      });
+      r.latest.set(i, pending);
+      r.pending.push(pending);
+    }
     r.i = -1;
   }
 

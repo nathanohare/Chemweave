@@ -181,9 +181,18 @@ export function pairSolid(SA: MScene, SB: MScene): [NodeMap, string] {
   const small = 0.8 * Math.min(SA.nodes.size, SB.nodes.size);
   const na = [...SA.nodes].filter(([, n]) => n.anum), nb = [...SB.nodes].filter(([, n]) => n.anum);
   if (na.length && nb.length) {
-    const inv = new Map(nb.map(([k, n]) => [n.anum!, k]));
+    // (a number two atoms have names neither, and one on another element in the other pose is not that atom)
+    const unique = (nodes: typeof na) => {
+      const byNum = new Map<string, string | null>();
+      for (const [k, n] of nodes) byNum.set(n.anum!, byNum.has(n.anum!) ? null : k);
+      return byNum;
+    };
+    const from = unique(na), inv = unique(nb);
     const nm: NodeMap = new Map();
-    for (const [k, n] of na) { const b = inv.get(n.anum!); if (b !== undefined) nm.set(k, b); }
+    for (const [k, n] of na) {
+      const b = inv.get(n.anum!);
+      if (from.get(n.anum!) === k && b != null && SB.nodes.get(b)!.el === n.el) nm.set(k, b);
+    }
     if (nm.size >= small) return [nm, 'ChemDraw atom numbering'];
   }
   const ka = [...SA.nodes.keys()].filter((k) => SA.nodes.get(k)!.xyz), kb = [...SB.nodes.keys()].filter((k) => SB.nodes.get(k)!.xyz);

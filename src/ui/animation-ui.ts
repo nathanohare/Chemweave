@@ -15,13 +15,33 @@ import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
 import {
   TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
-  mainAnims, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
+  expandParas, splitParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
   type Anim, type CameraMove, type AnimTarget, type Effect, type Part, type PathKind, type Transition, type TransitionKind,
 } from '../deck/animation';
 import type { View } from '../render/renderer';
-import { Player } from '../deck/playback';
+import { Player, captionParas } from '../deck/playback';
 import { isCamera, timedCamera } from '../deck/canvas';
 import { onImageReady } from '../render/images';
+
+/** Click numbers by the original animation row, using the same paragraph expansion as playback. */
+function clickNumbers(doc: Doc, anims: Anim[], parts: Part[]): Map<number, number[]> {
+  const paras = (id: number) => captionParas(doc, id);
+  const expanded = anims.flatMap((a, i) => expandParas([a], paras).map((anim) => ({ anim, i })));
+  const split = splitParas(parts, expanded.map((x) => x.anim), (id) => paras(id)?.length ?? 1);
+  const main = expanded.filter(({ anim }) => !anim.trigger && (isCamera(anim) || partOf(split, anim.target)));
+  const out = new Map<number, number[]>();
+  let n = 0;
+  for (const st of buildSteps(main.map((x) => x.anim))) {
+    if (!st.auto) n++;
+    for (const it of st.items) {
+      const i = main[it.index].i;
+      const clicks = out.get(i) ?? [];
+      if (!clicks.includes(n)) clicks.push(n);
+      out.set(i, clicks);
+    }
+  }
+  return out;
+}
 
 export interface AnimationHooks {
   /** The deck showing in Slides mode (null in other modes). */
@@ -725,18 +745,31 @@ export class AnimationUI {
       return;
     }
     const mine = (a: Anim) => a.effect === 'turn3d' && partOf(parts, a.target) === part;
-    const had = this.anims().filter(mine);
-    const got = await this.hooks.keyViews(Math.min(...part.sel.atoms), had.map((a) => a.view ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]), had[0]?.dur ?? 1.5);
-    if (!got) return;
-    // the new views take the place of the first it had (or go at the end)
+    const deck = this.hooks.deck(), slide = deck?.current;
     const all = this.anims();
-    const at = all.findIndex(mine);
-    const rest = all.filter((a) => !mine(a));
+    const had = all.filter(mine);
+    const dur = had[0]?.dur ?? 1.5;
+    const got = await this.hooks.keyViews(Math.min(...part.sel.atoms), had.map((a) => a.view ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]), dur);
+    // (the slide or its animations changed while the window was open: the views were made for others)
+    if (!got || this.hooks.deck() !== deck || deck?.current !== slide || this.hooks.doc() !== doc || this.anims().some((a, i) => a !== all[i]) || this.anims().length !== all.length) return;
     const target = had[0]?.target ?? targetOf(part);
-    const fresh = got.views.map((view): Anim => ({ target, effect: 'turn3d', start: 'click', dur: got.dur, delay: 0, view }));
-    const where = at < 0 ? rest.length : all.slice(0, at).filter((a) => !mine(a)).length;
-    const anims = [...rest.slice(0, where), ...fresh, ...rest.slice(where)];
-    this.picked = fresh.length ? where : null;
+    // (each view keeps what starts it and when; one added comes on a click, of the same trigger as the last)
+    const lastTrigger = had[had.length - 1]?.trigger;
+    const fresh = got.views.map((view, i): Anim => ({
+      ...(had[i] ?? { target, effect: 'turn3d', start: 'click', delay: 0, ...(lastTrigger ? { trigger: lastTrigger } : {}) }),
+      dur: got.dur === dur ? had[i]?.dur ?? dur : got.dur, view,
+    }));
+    // each view in the place of the one it was, new ones after the last (or at the end)
+    const last = all.lastIndexOf(had[had.length - 1]);
+    let n = 0;
+    const anims = all.flatMap((a, i) => {
+      if (!mine(a)) return [a];
+      const replacement = fresh.slice(n, i === last ? fresh.length : n + 1);
+      n++;
+      return replacement;
+    });
+    if (last < 0) anims.push(...fresh);
+    this.picked = fresh.length ? anims.indexOf(fresh[0]) : null;
     this.setAnims(anims, fresh.length ? '3-D Rotation' : 'Remove 3-D Rotation');
   }
 
@@ -834,14 +867,7 @@ export class AnimationUI {
       return;
     }
     const parts = slideParts(doc);
-    const steps = buildSteps(mainAnims(anims));
-    const mainIndex = anims.map((a, i) => (a.trigger ? -1 : i)).filter((i) => i >= 0);
-    const clickOf = new Map<number, number>();
-    let n = 0;
-    for (const st of steps) {
-      if (!st.auto) n++;
-      for (const it of st.items) clickOf.set(mainIndex[it.index], st.auto ? 0 : n);
-    }
+    const clickOf = clickNumbers(doc, anims, parts);
     this.list.replaceChildren(...anims.map((a, i) => {
       const part = partOf(parts, a.target);
       const row = document.createElement('div');
@@ -855,7 +881,9 @@ export class AnimationUI {
       row.draggable = true;
       const num = document.createElement('span');
       num.className = 'an-num';
-      num.textContent = a.trigger ? '⚡' : a.start === 'click' ? String(clickOf.get(i)) : '';
+      const clicks = clickOf.get(i) ?? [];
+      num.textContent = a.trigger ? '⚡' : a.start === 'click' && clicks.length ? String(clicks[0]) : '';
+      if (clicks.length > 1) num.title = `Clicks ${clicks.join(', ')}, a paragraph each`;
       if (a.trigger) num.title = `Trigger: plays when ${partName(doc, partOf(parts, a.trigger))} is clicked in the show`;
       const when = document.createElement('span');
       when.className = 'an-when';
@@ -907,19 +935,14 @@ export class AnimationUI {
     if (!anims.length) return;
     const doc = this.hooks.doc();
     const parts = slideParts(doc);
-    const steps = buildSteps(mainAnims(anims));
+    const clicks = clickNumbers(doc, anims, parts);
     const labels = new Map<Part, string[]>();
-    let n = 0;
-    for (const st of steps) {
-      if (!st.auto) n++;
-      for (const it of st.items) {
-        const p = partOf(parts, it.anim.target);
-        if (!p) continue;
-        const l = labels.get(p) ?? [];
-        const s = String(st.auto ? 0 : n);
-        if (!l.includes(s)) l.push(s);
-        labels.set(p, l);
-      }
+    for (const [i, numbers] of clicks) {
+      const p = partOf(parts, anims[i].target);
+      if (!p) continue;
+      const l = labels.get(p) ?? [];
+      for (const n of numbers) if (!l.includes(String(n))) l.push(String(n));
+      labels.set(p, l);
     }
     for (const a of anims) {
       const p = a.trigger ? partOf(parts, a.target) : undefined;

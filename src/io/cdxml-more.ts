@@ -412,9 +412,9 @@ export function arrowMoreIn(r: Arrow, v: Record<string, unknown>, ref: RefIn): v
 }
 
 /** A frame's members by their ids in the file (ones not in it are left out). */
-function frameOut(f: Frame, ref: RefOut): Record<string, string[]> {
+function frameOut(f: Frame, ref: RefOut) {
   const ids = (kind: RefKind, list: number[]) => list.map((id) => ref(kind, id)).filter((x): x is string => x !== null);
-  return { atoms: ids('a', f.atoms), captions: ids('c', f.captions), arrows: ids('r', f.arrows), shapes: ids('s', f.shapes) };
+  return { atoms: ids('a', f.atoms), ...(f.speciesAtoms ? { speciesAtoms: f.speciesAtoms.map((list) => list.map((id) => ref('a', id) ?? '')) } : {}), captions: ids('c', f.captions), arrows: ids('r', f.arrows), shapes: ids('s', f.shapes) };
 }
 
 /** A shape's settings: its name and hidden (Selection Pane, Layers), a placeholder's label, a frame's made labels and members, and a pin. */
@@ -446,6 +446,8 @@ export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): v
   if (s.frame && fm && typeof fm === 'object') {
     const ids = (kind: RefKind, list: unknown) => (Array.isArray(list) ? list : []).map((x) => ref(String(x))).filter((r): r is { kind: RefKind; id: number } => r?.kind === kind).map((r) => r.id);
     s.frame = { ...s.frame, atoms: ids('a', fm.atoms), captions: ids('c', fm.captions), arrows: ids('r', fm.arrows), shapes: ids('s', fm.shapes) };
+    // (an atom no longer there keeps its place in the list, as 0)
+    if (Array.isArray(fm.speciesAtoms)) s.frame.speciesAtoms = fm.speciesAtoms.map((list) => (Array.isArray(list) ? list : []).map((x) => { const r = x ? ref(String(x)) : null; return r?.kind === 'a' ? r.id : 0; }));
   }
   const pin = pinIn(v.pin, ref);
   if (pin) s.pin = pin;

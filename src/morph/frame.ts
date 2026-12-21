@@ -403,7 +403,8 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
         if (side === 0 && sideB === 0) { /* a centred pair at both ends */ } else if (!(ring && alternating(A, ring))) {
           const w = Math.min(Math.max((t - 0.35) / 0.3, 0), 1);
           side = side * (1 - w) + sideB * w;
-          if (Math.abs(side) < 0.02) side = 0.02 * (sideB > 0 ? 1 : -1);
+          // (kept off zero on the way, where the pair would be drawn centred; at the end it is as drawn, centred too)
+          if (w > 0 && w < 1 && sideB !== 0 && Math.abs(side) < 0.02) side = 0.02 * (sideB > 0 ? 1 : -1);
         }
       }
       if (opt.openness?.has(aid) && a.order === 2 && bb.order === 2) {
@@ -432,7 +433,9 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     }
     const going = !bmap.has(aid) && !shifts.has(aid);
     if (alpha <= 0.01) continue;
-    const stA = stereoOf(A, aid, PA);
+    const sa = stereoOf(A, aid, PA);
+    // (from the bond's end where it now is: a shifted bond's end walks away from its atom)
+    const stA = sa && { ...sa, begin: p0 };
     const tgtB = bmap.get(aid) ?? shifts.get(aid)?.tgt;
     let stB: Stereo | null = null, narrowB = a.b;
     if (tgtB !== undefined) {
@@ -443,7 +446,7 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       const sh = shifts.get(aid);
       const image = (k: string) => nmap.get(sh && k === sh.mover ? sh.dest : k);
       narrowB = image(a.b) === bb.b ? a.b : a.e;
-      if (s) stB = { ...s, begin: PA.get(narrowB)! };
+      if (s) stB = { ...s, begin: narrowB === a.b ? p0 : p1 };
     }
     let stereo = stA;
     const differs = (stA?.display ?? 'solid') !== (stB?.display ?? 'solid') || (stA && stB && narrowB !== a.b);

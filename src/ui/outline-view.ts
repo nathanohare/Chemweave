@@ -6,7 +6,7 @@
 // show as on the slide, and Ctrl+B, Ctrl+I and Ctrl+U set them, as in PowerPoint's outline.
 
 import type { Deck } from '../deck/deck';
-import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLook, type TitleKept } from '../deck/outline';
+import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLine, type OutlineLook, type TitleKept } from '../deck/outline';
 import { RichInput } from './rich-input';
 import type { RunLook, ToggleLook } from '../sheet/rich-text';
 
@@ -229,8 +229,9 @@ export class OutlineView {
     const o = slideOutline(d.docOf(i));
     // (a title is one line: a line break pasted in is a space)
     const t = o.title === null ? null : title.value.replace(/\n/g, ' ');
-    const b = o.body === null ? null : parseOutline(body.value);
-    const looks = { title: title.lookList(), body: bodyLooks(body.value, body.lookList()) };
+    const lines = parseOutline(body.value, o.body ?? []);
+    const b = o.body === null ? null : lines;
+    const looks = { title: title.lookList(), body: bodyLooks(body.value, body.lookList(), lines) };
     const now = outlineLooks(d.docOf(i));
     const kept = title.edits();
     title.settle();
@@ -264,14 +265,14 @@ export class OutlineView {
       const before = v.slice(0, Math.max(0, start - 1));
       // (the words keep their looks on the new slide)
       const all = body.lookList();
-      const moved = { title: all.slice(start, end), body: bodyLooks(after, all.slice(end + 1)) };
-      body.value = start > 0 ? before : '';
       const d = this.hooks.deck();
       if (!d) return;
+      const rest = parseOutline(after, slideOutline(d.docOf(i)).body ?? []);
+      const moved = { title: all.slice(start, end), body: bodyLooks(after, all.slice(end + 1), rest) };
+      body.value = start > 0 ? before : '';
       // the lines taken out of this slide and the new slide they make are one step to undo
       const was = d.historyLength;
       this.commit(i, title, body);
-      const rest = parseOutline(after);
       d.insertSlide(i + 1, 'title-content', (doc) => { applyOutline(doc, lines[0], rest, moved); }, 'New Slide');
       d.joinSince(was, 'New Slide');
       if (!this.current(d)) this.rebuild(true);
@@ -303,12 +304,12 @@ export class OutlineView {
   }
 }
 
-/** Each body line's characters' looks, its level's tabs (or four spaces) at its start left out (as parseOutline reads it). */
-function bodyLooks(text: string, looks: OutlineLook[]): OutlineLook[][] {
+/** Each body line's characters' looks, its level's tabs (or four spaces) at its start left out (`lines`: as parseOutline reads it). */
+function bodyLooks(text: string, looks: OutlineLook[], lines: OutlineLine[]): OutlineLook[][] {
   if (!text) return [];
   let at = 0;
-  return text.split('\n').map((line) => {
-    const lead = /^((?:\t| {4})*)/.exec(line)![1].length;
+  return text.split('\n').map((line, i) => {
+    const lead = line.length - lines[i].text.length;
     const l = looks.slice(at + lead, at + line.length);
     at += line.length + 1;
     return l;

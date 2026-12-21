@@ -345,3 +345,19 @@ describe('F791 to F793: ink in the show', () => {
     expect(t.changed).toEqual([1]);
   });
 });
+
+it('drops a previous recording when its latest visit is silent even if the old recording finishes late', async () => {
+  let finishOld!: (b: Blob | null) => void;
+  const old = new Promise<Blob | null>((resolve) => { finishOld = resolve; });
+  const rec = { finish: vi.fn().mockReturnValueOnce(old).mockResolvedValueOnce(null) };
+  const r = { i: 0, before: 0, rec, times: new Map<number, number>(), recordings: new Map<number, Blob>(), pending: [] as Promise<void>[], latest: new Map<number, Promise<void>>() };
+  const fake = { rehearse: r, elapsed: () => 2 };
+  const p = Presenter.prototype as unknown as { closeSlide(): void };
+  p.closeSlide.call(fake);
+  r.i = 0;
+  p.closeSlide.call(fake);
+  finishOld(new Blob(['example']));
+  await Promise.all(r.pending);
+  expect(r.recordings.has(0)).toBe(false);
+  expect(r.times.get(0)).toBe(2);
+});

@@ -125,6 +125,8 @@ export class SlideList {
   /** Picked slides (by index), for deleting, duplicating or moving several. */
   picked = new Set<number>();
   private anchor = 0;
+  /** The ids of the slides as last listed: what `picked` and `anchor` number. */
+  private pickedIds: number[] = [];
   private list: HTMLDivElement;
   /** Each slide's item (by index); slides in folded sections have none. */
   private items: (HTMLDivElement | undefined)[] = [];
@@ -208,6 +210,11 @@ export class SlideList {
   show(deck: Deck | null): void {
     this.deck = deck;
     this.painted.clear();
+    this.thumbPending.clear();
+    this.paintQueue = [];
+    clearTimeout(this.thumbTimer);
+    if (this.paintTimer) { this.cancelFrame(this.paintTimer); this.paintTimer = 0; }
+    this.pickedIds = deck?.slides.map((s) => s.id) ?? [];
     this.picked = new Set(deck ? [deck.index] : []);
     this.anchor = deck?.index ?? 0;
     this.rebuild();
@@ -216,13 +223,25 @@ export class SlideList {
   /** The slides were added, removed, reordered or switched. */
   rebuild(): void {
     const deck = this.deck;
-    if (!deck) { this.list.replaceChildren(); this.items = []; this.heads = []; return; }
+    if (!deck) {
+      this.list.replaceChildren(); this.items = []; this.heads = [];
+      // (nothing here keeps the deck last shown, or its pictures)
+      this.shownDeck = null; this.shownAt.clear(); this.keyLists.clear();
+      this.openedFor = { deck: null, slide: null };
+      this.pickedIds = [];
+      return;
+    }
     const add = this.el.querySelector<HTMLButtonElement>('.sl-add');
     if (add) add.textContent = deck.inMasterView ? '+ Insert Layout' : '+ New Slide';
     this.list.setAttribute('aria-label', deck.inMasterView ? 'Slide Master and layouts' : this.grid ? 'Slide Sorter' : 'Slides');
-    // keep picked slides that still exist, and always the one being edited
-    this.picked = new Set([...this.picked].filter((i) => i < deck.slides.length));
+    // the picked slides that still exist stay picked (by id: deleting one renumbers those after it), and always the one being edited
+    const ids = new Set([...this.picked].map((i) => this.pickedIds[i]));
+    const anchorId = this.pickedIds[this.anchor];
+    this.pickedIds = deck.slides.map((s) => s.id);
+    this.picked = new Set(this.pickedIds.flatMap((id, i) => ids.has(id) ? [i] : []));
     if (!this.picked.has(deck.index)) this.picked = new Set([deck.index]);
+    const anchor = this.pickedIds.indexOf(anchorId);
+    this.anchor = anchor >= 0 ? anchor : deck.index;
     // going to a slide that sits in a folded section opens the section, but only then: the
     // section holding the slide being edited can be folded like any other (F838)
     // (the slide itself is remembered, not its number: deleting a slide before it moves its number)

@@ -154,15 +154,15 @@ export class PresenterView {
     player.noAnimation = !!opts.noAnimation;
     player.noNarration = !!opts.noNarration;
     player.useTimings = !opts.manual;
-    player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true });
-    player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first }); } else this.setBlank('end'); };
+    player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true, ...(player.position >= 0 ? { pos: player.position } : {}) });
+    player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first, transition: true, ...(player.order ? { pos: 0 } : {}) }); } else this.setBlank('end'); };
     // (a zoom's box goes to the audience in slide points, as taps do: its window may be another shape)
     const inSlide = (r: { x1: number; y1: number; x2: number; y2: number }) => {
       const at = player.slidePlace, k = at.k || 1;
       return { x1: (r.x1 - at.x) / k, y1: (r.y1 - at.y) / k, x2: (r.x2 - at.x) / k, y2: (r.y2 - at.y) / k };
     };
     const actions = (this.actions = new ShowActions(deck, player, this.els.canvas, {
-      go: (i) => this.go(i, false), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
+      go: (i, pos) => this.go(i, false, pos), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
       zoomed: (i, rect, out) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect), out }),
       tapped: (x, y) => this.link?.send({ kind: 'tap', x, y }),
       flew: (key, go) => this.link?.send({ kind: 'fly', key, go }),
@@ -261,6 +261,8 @@ export class PresenterView {
       // shown as open again, where it was)
       this.player.quiet = true;
       if (this.audience === 'none') { this.audience = this.audienceWhere; this.update(); }
+      // (it opens with nothing moving, so this one stops moving too: one click then does the same in both)
+      this.player.settle();
       this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.reached, ...(this.player.showPos >= 0 ? { pos: this.player.showPos } : {}) });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });

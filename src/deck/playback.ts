@@ -1983,10 +1983,18 @@ export class Player {
   }
 
   /** Go to where the presenter's show has got to (slide `i`, `done` steps played), whatever this one was in the middle of. */
-  follow(i: number, done: number, transition = false): void {
+  follow(i: number, done: number, transition = false, pos?: number): void {
     // (a step being played counts as reached: an audience idle at the step before plays it, one still playing the step before is brought up to it)
-    if (this.i === i) for (let k = 0; k < 8 && this.done + (this.moving?.kind === 'step' ? 1 : 0) < done; k++) this.next();
-    else this.show(i, { transition, done });
+    if (this.i === i && (pos === undefined || this.position === pos)) for (let k = 0; k < 8 && this.done + (this.moving?.kind === 'step' ? 1 : 0) < done; k++) this.next();
+    else this.show(i, { transition, done, pos });
+  }
+
+  /**
+   * Finish what is moving: a transition, then the animations it starts by itself. A window opened now is
+   * shown the slide with them played (`reached`), so the next click does the same in both.
+   */
+  settle(): void {
+    for (let k = 0; k < 4 && this.moving; k++) this.finish();
   }
 
   /** A click: finish what is moving, else play the next animations, else go on to the next slide that isn't hidden. */
