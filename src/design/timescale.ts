@@ -1,7 +1,7 @@
 // Reading the dates of Gantt chart and dated timeline lines (diagrams.ts), and the axis they go on.
 //
 // A line says what and when: "Column chromatography: 3 – 7 Mar 2026". The when is one point or two
-// joined by a dash, "to", "until" or "through". A point is a calendar date (14 Mar 2026, Mar 14,
+// joined by a dash (or a plain hyphen), "to", "until" or "through". A point is a calendar date (14 Mar 2026, Mar 14,
 // 2026-03-14), a month (March, Mar 2026, 2026-03), a quarter (Q3 or Q3 2026), or a counted step
 // (Week 4, Day 12, Run 3, or just 3). A point covers its whole day, month, quarter or step, so a
 // range runs from the start of its first point to the end of its last, and a single point is a
@@ -74,15 +74,35 @@ function readPoint(raw: string): Point | null {
 
 const RANGE_JOIN = /\s*[–—]\s*|\s*\.\.\s*|\s+(?:-|to|until|till|through|thru)\s+/i;
 
-/** A when: its first point and, for a range, its last; null when it isn't one. */
-function readWhen(s: string): { a: Point; b?: Point } | null {
-  const bits = s.split(RANGE_JOIN);
-  if (bits.length > 2) return null;
-  let a = readPoint(bits[0]);
+type When = { a: Point; b?: Point };
+
+/**
+ * The words a counted step can start with when its range is joined by a hyphen with no spaces
+ * ("Week 2-5"). Other words there are more likely a list of compounds ("compounds 2-5") or a name
+ * ("BINAP 2-5") than a stretch of time, so those need a dash or spaces.
+ */
+const STEP_WORDS = new Set([
+  'week', 'wk', 'day', 'month', 'hour', 'hr', 'h', 'minute', 'min', 'year', 'yr', 'quarter', 'semester', 'term', 'sprint', 'session',
+  'step', 'stage', 'phase', 'round', 'run', 'cycle', 'batch', 'trial', 'experiment', 'expt', 'visit', 'period', 'shift', 'lecture', 'class',
+]);
+const countsTime = (word: string): boolean => {
+  const w = word.toLowerCase();
+  return STEP_WORDS.has(w) || (w.endsWith('s') && STEP_WORDS.has(w.slice(0, -1)));
+};
+
+/** A range from the words of its two ends; null when they don't read as one. */
+function readRange(first: string, last: string): When | null {
+  let a = readPoint(first);
   if (!a) return null;
-  if (bits.length === 1) return { a };
-  let b = readPoint(bits[1]);
-  if (!b) return null;
+  let b = readPoint(last);
+  if (!b) {
+    // a day and a year after a month and day, the American way ("Mar 14 – 20, 2026")
+    const m = /^(\d{1,2})(?:\s*,\s*|\s+)(\d{4})$/.exec(last.trim());
+    if (!m || !a.cal || a.day === undefined) return null;
+    const day = Number(m[1]), year = Number(m[2]);
+    if (day < 1 || day > daysIn(year, a.month) || (a.year ?? year) > year || ((a.year ?? year) === year && day < a.day)) return null;
+    return { a, b: { ...a, day, year } };
+  }
   // a bare day number against a full date shares its month and year ("3 – 7 Mar", "Mar 3 – 7")
   const dayNo = (p: Point) => (!p.cal && !p.word && Number.isInteger(p.n) && p.n >= 1 && p.n <= 31 ? p.n : 0);
   if (b.cal && b.day !== undefined && dayNo(a)) a = { ...b, day: dayNo(a) };
@@ -91,6 +111,33 @@ function readWhen(s: string): { a: Point; b?: Point } | null {
   // "Week 2 – 5": the second step goes by the first one's word
   if (!a.cal && !b.cal && !b.word) b = { ...b, word: a.word };
   return { a, b };
+}
+
+/** A when: its first point and, for a range, its last; null when it isn't one. */
+function readWhen(s: string): When | null {
+  const bits = s.split(RANGE_JOIN);
+  if (bits.length > 2) return null;
+  if (bits.length === 2) return readRange(bits[0], bits[1]);
+  const a = readPoint(s);
+  return a ? { a } : readHyphened(s);
+}
+
+/**
+ * A range joined by a hyphen without spaces ("Apr-May 2026", "3-7 Mar 2026", "Week 2-5"), read only
+ * when the words aren't a date by themselves (2026-03-14). Two bare numbers ("3-7") are left alone:
+ * they are as likely compounds or a ratio.
+ */
+function readHyphened(s: string): When | null {
+  // (no range is written longer than this; a long line of hyphens isn't tried at each of them)
+  if (s.length > 80) return null;
+  for (let i = 1; i < s.length - 1; i++) {
+    if (!/[-\u2010\u2011]/.test(s[i])) continue;
+    const got = readRange(s.slice(0, i), s.slice(i + 1));
+    if (!got?.b) continue;
+    if (got.a.cal || got.b.cal) return got;
+    if (countsTime(got.a.word) && countsTime(got.b.word)) return got;
+  }
+  return null;
 }
 
 /** "What: when" split at the last colon whose rest is a when (null when no colon is). */
@@ -122,7 +169,8 @@ function calDays(p: Extract<Point, { cal: true }>, year: number): [number, numbe
  * Every line's when on one axis. A date with no year takes it from the other end of its range,
  * else from the last year written above it (else the first year written anywhere, else 2000).
  * A range that would run backwards ("Nov – Feb") runs into the next year. Lines with no when,
- * or of the other kind from the first, get null.
+ * or of the other kind from the first, get null. The axis runs from the start of the first point's
+ * step, day, month or quarter to the end of the last one's, so each of them has its mark.
  */
 export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null)[]; axis: TimeAxis | null } {
   const read = whens.map((w) => (w ? readWhen(w) : null));
@@ -132,10 +180,13 @@ export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null
   const years = read.flatMap((r) => (r ? [r.a, r.b] : [])).flatMap((p) => (p?.cal && p.year !== undefined ? [p.year] : []));
   let lastYear = years[0] ?? 2000;
   let stepWord = '';
+  // what the points and ranges cover: a month's milestone sits at its middle, but covers all of it
+  const covers: number[] = [];
   const spans = read.map((r): TimeSpan | null => {
     if (!r || r.a.cal !== onCalendar) return null;
     if (!r.a.cal) {
       if (!stepWord && r.a.word) stepWord = r.a.word;
+      if (!r.b || r.b.cal) covers.push(r.a.n, r.a.n + 1);
       if (!r.b || r.b.cal) return { from: r.a.n + 0.5, to: r.a.n + 0.5, point: true };
       const from = r.a.n, to = r.b.n + 1;
       return to > from ? { from, to, point: false } : null;
@@ -150,6 +201,7 @@ export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null
       const [s, e] = calDays(a, ya);
       // a single day is a milestone at its start; a month or quarter, at its middle
       const at = a.day !== undefined ? s : (s + e) / 2;
+      covers.push(s, e);
       return { from: at, to: at, point: true };
     }
     let yb = b.year ?? ya;
@@ -162,8 +214,9 @@ export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null
   });
   const ends = spans.flatMap((s) => (s ? [s.from, s.to] : []));
   if (!ends.length) return { spans, axis: null };
-  let lo = minOf(ends), hi = maxOf(ends);
-  if (hi - lo < 1) { lo -= 1; hi += 1; }
+  let lo = minOf([...ends, ...covers]), hi = maxOf([...ends, ...covers]);
+  // (a single day has the days beside it, so its milestone isn't at the edge)
+  if (onCalendar && hi - lo <= 1 && maxOf(ends) - minOf(ends) < 1) { lo -= 1; hi += 1; }
   return { spans, axis: { unit: onCalendar ? 'day' : 'step', showYear: years.length > 0, stepWord, lo, hi } };
 }
 
