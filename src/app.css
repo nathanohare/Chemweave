@@ -3104,6 +3104,9 @@ dialog.cf-manage button:disabled:hover { filter: none; }
 .dash-tile { position: absolute; display: flex; flex-direction: column; box-sizing: border-box; background: #ffffff; border: 1px solid #dfe3e8; border-radius: var(--r-tab); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); overflow: hidden; cursor: grab; user-select: none; }
 .dash-tile.dragging { cursor: grabbing; opacity: 0.85; z-index: 2; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); }
 .dash-tile.picked { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* By touch: a tile is dragged by its title or corner, or anywhere once picked; elsewhere the page scrolls, and so do a picked tile's own rows. */
+.dash-head, .dash-size, .dash-tile.picked { touch-action: none; }
+.dash-tile:is(.dash-tile-table, .dash-tile-slicer, .dash-tile-gallery) .dash-body { touch-action: pan-x pan-y; }
 .dash-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 0; padding: 6px 10px 0; font-size: var(--fs-sm); font-weight: 600; color: #4a5263; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dash-head:empty { padding: 0; }
 .dash-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; }

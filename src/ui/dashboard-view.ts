@@ -70,6 +70,7 @@ export class DashboardView {
     });
     this.el.addEventListener('pointermove', (e) => this.onMove(e));
     this.el.addEventListener('pointerup', (e) => this.onUp(e));
+    this.el.addEventListener('pointercancel', (e) => this.onCancel(e));
     this.el.addEventListener('keydown', (e) => this.onKey(e));
     this.el.addEventListener('contextmenu', (e) => {
       if (e.target === this.el || e.target === this.page) { e.preventDefault(); this.pick(null); this.host.contextMenu(e.clientX, e.clientY); }
@@ -181,7 +182,37 @@ export class DashboardView {
       hint.textContent = 'Empty dashboard. Add charts, KPIs, tables, slicers and structure galleries from the Dashboard tab.';
       els.push(hint);
     }
+    const back = this.keepPlace();
     this.page.replaceChildren(...els);
+    back();
+  }
+
+  /** The sheet whose tiles are on the page. */
+  private onPage: Sheet | null = null;
+
+  /**
+   * Remember how far each tile's contents are scrolled, and the tile's button with the keyboard
+   * focus, before the tiles are made again; the function returned puts them back.
+   */
+  private keepPlace(): () => void {
+    const same = this.onPage === this.sheet;
+    this.onPage = this.sheet;
+    if (!same) return () => {};
+    const tileOf = (id: string | undefined) => [...this.page.querySelectorAll<HTMLElement>('.dash-tile')].find((t) => t.dataset.id === id);
+    const at = [...this.page.querySelectorAll<HTMLElement>('.dash-tile')].flatMap((t) => {
+      const b = t.querySelector('.dash-body')!;
+      return b.scrollTop || b.scrollLeft ? [{ id: t.dataset.id, top: b.scrollTop, left: b.scrollLeft }] : [];
+    });
+    const on = document.activeElement?.closest('button');
+    const focus = on && this.page.contains(on) ? { id: on.closest<HTMLElement>('.dash-tile')?.dataset.id, text: on.textContent } : null;
+    return () => {
+      for (const p of at) {
+        const b = tileOf(p.id)?.querySelector('.dash-body');
+        if (b) { b.scrollTop = p.top; b.scrollLeft = p.left; }
+      }
+      // (a button that has gone, a slicer's Clear once pressed: the dashboard keeps the keys)
+      if (focus) ([...(tileOf(focus.id)?.querySelectorAll('button') ?? [])].find((b) => b.textContent === focus.text) ?? this.el).focus({ preventScroll: true });
+    };
   }
 
   // ---------------------------------------------------------------- tiles
@@ -506,12 +537,22 @@ export class DashboardView {
     else this.render();
   }
 
+  /** The system took the pointer (a touch became a scroll): the drag is off, and the tile goes back. */
+  private onCancel(e: PointerEvent): void {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointer) return;
+    this.drag = null;
+    if (d.moved) this.render();
+  }
+
   private onKey(e: KeyboardEvent): void {
     const t = this.pickedTile;
     if (!t || e.ctrlKey || e.metaKey || e.altKey) { if (this.host.key(e)) e.preventDefault(); return; }
     const k = e.key;
     if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); this.remove(); return; }
     if (k === 'Escape') { e.preventDefault(); this.pick(null); return; }
+    // (on a slicer's button, Enter presses it, and the arrows don't move the tile around it)
+    if ((k === 'Enter' || k.startsWith('Arrow')) && (e.target as Element).closest('button')) return;
     if (k === 'Enter') { e.preventDefault(); this.host.open(t); return; }
     const arrows: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
     if (arrows[k]) {

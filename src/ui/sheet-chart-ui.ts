@@ -450,18 +450,18 @@ export class SheetCharts {
     this.view.select(range);
   }
 
-  /** Delete, and the right-click menu's chart items. */
-  menuItems(): MenuItem[] {
+  /** The right-click menu's chart items; those with choices of their own open them at the place given (the menu's). */
+  menuItems(x: number, y: number): MenuItem[] {
     const c = this.chart;
     if (!c) return [];
     return [
-      ['Change Chart Type ▸', () => this.typeMenu(lastX, lastY)],
-      ['Fit Line ▸', () => this.fitMenu(lastX, lastY), FITTED.has(c.kind)],
+      ['Change Chart Type ▸', () => this.typeMenu(x, y)],
+      ['Fit Line ▸', () => this.fitMenu(x, y), FITTED.has(c.kind)],
       ['Titles…', () => void this.titles()],
       ['Axes…', () => void this.axes(), c.kind !== 'pie'],
-      ['Legend ▸', () => this.legendMenu(lastX, lastY)],
-      ['Colors ▸', () => this.paletteMenu(lastX, lastY)],
-      ['Error Bars ▸', () => this.errorsMenu(lastX, lastY), FITTED.has(c.kind)],
+      ['Legend ▸', () => this.legendMenu(x, y)],
+      ['Colors ▸', () => this.paletteMenu(x, y)],
+      ['Error Bars ▸', () => this.errorsMenu(x, y), FITTED.has(c.kind)],
       ['Add Series…', () => void this.addSeries()],
       [`${c.series.every((s) => s.labels) ? '✓ ' : ''}Data Labels`, () => this.toggleLabels()],
       null,
@@ -489,8 +489,7 @@ export class SheetCharts {
   }
 
   contextMenu(x: number, y: number): void {
-    lastX = x; lastY = y;
-    popupMenu(x, y, this.menuItems());
+    popupMenu(x, y, this.menuItems(x, y));
   }
 
   private restack(dir: 1 | -1): void {
@@ -682,8 +681,6 @@ export class SheetCharts {
     return out;
   }
 }
-
-let lastX = 0, lastY = 0;
 
 /** What to select for each newer kind of chart, said when one is made. */
 const HINTS: Partial<Record<ChartKind, string>> = {
