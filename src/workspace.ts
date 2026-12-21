@@ -734,7 +734,7 @@ export class Workspace {
   }
 
   /** After a save (or a change): every window of the document shows what its file's tab shows. */
-  private syncWindows(main: Tab): void {
+  syncWindows(main: Tab): void {
     for (const w of this.tabs) {
       if (w.windowOf !== main) continue;
       w.dirty = main.dirty;
