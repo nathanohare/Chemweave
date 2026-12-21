@@ -135,7 +135,7 @@ describe('Style panel ▸ Cell color', () => {
   it('shows a styled cell\'s own fill, and calls it the table style\'s', () => {
     const { doc, id } = tableDoc({ style: 'pp-medium2-1' });
     const body = panel(doc, { shapes: [id] }, cellPicked(id));
-    expect(row(body, 'Cell color').querySelector('.colour-button')!.textContent).toBe('From the table style');
+    expect(row(body, 'Cell color').querySelector('.colour-button')!.textContent).toBe('Table style');
     expect(row(body, 'Cell color').querySelector<HTMLElement>('.colour-swatch')!.style.background).not.toBe('rgb(0, 0, 0)');
   });
 });
@@ -160,7 +160,7 @@ function linesDrawn(s: Shape): Set<string> {
 describe('Style panel ▸ Line color on a table with a table style', () => {
   it('colors the lines drawn, black too', () => {
     const { doc, id, at } = tableDoc({ style: 'pp-medium4-1' });
-    expect(pickColor(panel(doc, { shapes: [id] }, {}), 'Line color', '#000000')).toBe('From the table style');
+    expect(pickColor(panel(doc, { shapes: [id] }, {}), 'Line color', '#000000')).toBe('Table style');
     expect(linesDrawn(at())).toEqual(new Set(['#000000']));
     pickColor(panel(doc, { shapes: [id] }, {}), 'Line color', 'auto');
     expect(linesDrawn(at())).toEqual(new Set(['#4472c4']));

@@ -1359,14 +1359,14 @@ export class StylePanel {
       const own = t.rows[cell.r][cell.c]?.fill;
       const styleFill = slideCellLook(t, cell.r, cell.c)?.fill;
       this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
-        styleFill ? 'From the table style' : 'None', styleFill);
+        styleFill ? 'Table style' : 'None', styleFill);
     }
     const size = t.size ?? this.doc.style.captionSize;
     this.number('Text size (pt)', round(size, 10), 0.5, 1, 200, (v) => set('Table Text Size', resizeTableText(t, v)),
       'Changes all the table’s text; the footnotes are set a little smaller. Double-click a cell to change part of it.');
     const styleLine = styleLineColor(t);
     this.color('Line color', s.color, (v) => this.edit('Table Line Color', () => this.doc.updateShape(s.id, { color: v })),
-      slideTableStyle(t.style) ? 'From the table style' : undefined, styleLine);
+      slideTableStyle(t.style) ? 'Table style' : undefined, styleLine);
     buttons([
       [t.title ? 'Edit Title' : 'Add Title', 'The title above the table, such as “Table 1. Optimization of the Reaction Conditions”', () => hooks.edit(s.id, 'title')],
       [t.notes ? 'Edit Footnotes' : 'Add Footnotes', 'Notes under the table, such as “a Isolated yield.”', () => hooks.edit(s.id, 'notes')],
