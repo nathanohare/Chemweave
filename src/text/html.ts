@@ -338,7 +338,13 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
 
   const ensurePara = () => {
     if (!started) { paras[0] = nextStyle; started = true; }
-    else if (breakWanted) { runs.push({ text: '\n' }); paras.push(nextStyle); }
+    else if (breakWanted) {
+      // (text of a list item after a block in it, <li><p>One</p>more</li>: it carries on the item, as a later paragraph of it does)
+      const item = openItems[openItems.length - 1];
+      if (item && !nextStyle.list) nextStyle = { ...nextStyle, list: item.list, ...(item.level !== undefined ? { level: item.level } : {}), cont: true };
+      runs.push({ text: '\n' });
+      paras.push(nextStyle);
+    }
     breakWanted = false;
     nextStyle = {};
     pendingItem = null;

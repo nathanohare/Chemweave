@@ -411,12 +411,12 @@ describe('File ▸ Print of a sheet picture cut on one side and inset far on the
 describe('File ▸ Print says how far cutting many cropped pictures has got', () => {
   const W = 40, rgba = new Uint8Array(W * W * 4).fill(255);
   const SRC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
-  it('tells how many cropped pictures are cut, page by page, and the end, for slides and documents', async () => {
+  it('tells how many cropped pictures are cut, one by one within a page, and the end, for slides and documents', async () => {
     const pic = (x: number): Item => ({ kind: 'image', x, y: 0, w: 20, h: 40, src: SRC, crop: { l: 0.5, t: 0, r: 0, b: 0 } } as Item);
     const told: [number, number][] = [];
     // (counted in pictures, as the note says, not in pages: two on the first page)
     await cropPagesForSvg([{ items: [pic(0), pic(30)] }, { items: [] }, { items: [pic(5)] }], async () => ({ w: W, h: W, rgba }), (d, t) => told.push([d, t]));
-    expect(told).toEqual([[0, 3], [2, 3], [3, 3]]);
+    expect(told).toEqual([[0, 3], [1, 3], [2, 3], [3, 3]]);
   });
   it('tells each cropped picture of a sheet as it is cut, and the end', async () => {
     const pic = (id: number, crop?: SheetObject['crop']): SheetObject => ({ id, kind: 'picture', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 80, h: 40, src: SRC, crop });

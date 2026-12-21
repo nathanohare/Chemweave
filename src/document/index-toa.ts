@@ -55,7 +55,8 @@ function marksOf(t: MarkedText): ParaStyle[] {
     const o = objects[id];
     if (o?.kind !== 'table') return;
     for (const row of o.table.rows) for (const c of row) {
-      for (const ps of c.paras ?? []) { if (ps?.xe) into.xe.push(...ps.xe); if (ps?.ta) into.ta.push(...ps.ta); }
+      // (one at a time: a paragraph can hold more marks than a call takes arguments)
+      for (const ps of c.paras ?? []) { for (const x of ps?.xe ?? []) into.xe.push(x); for (const x of ps?.ta ?? []) into.ta.push(x); }
     }
     for (const inner of innerObjects(o)) cellMarks(inner, into);
   };
@@ -291,15 +292,43 @@ export function markAuthority(t: DocText, para: number, m: AuthorityMark, all = 
   return { t: { ...t, paras }, count };
 }
 
-/** A citation's long form and category changed (they live on its first mark). */
+/**
+ * A citation's long form and category changed (they live on its first mark, which can be in a table cell: the
+ * first in the order the table of authorities reads them, a paragraph's own marks before those of its tables' cells).
+ */
 export function setAuthority(t: DocText, short: string, patch: { long?: string; cat?: number }): DocText {
-  let done = false;
-  const paras = t.paras.map((p) => {
-    if (done || !p?.ta?.some((x) => key(x.short) === key(short))) return p;
-    done = true;
-    return { ...p, ta: p.ta.map((x) => (key(x.short) === key(short) ? { ...x, ...patch } : x)) };
-  });
-  return { ...t, paras };
+  const k = key(short);
+  const has = (ps: ParaStyle | undefined): boolean => !!ps?.ta?.some((x) => key(x.short) === k);
+  const fix = (ps: ParaStyle): ParaStyle => ({ ...ps, ta: (ps.ta ?? []).map((x) => (key(x.short) === k ? { ...x, ...patch } : x)) });
+  const body = (p: number): DocText | null => (has(t.paras[p]) ? { ...t, paras: t.paras.map((x, i) => (i === p ? fix(x) : x)) } : null);
+  const seen = new Set<number>();
+  // (each table once, however deep, as marksOf reads them)
+  const inCells = (id: number): DocText | null => {
+    if (seen.has(id)) return null;
+    seen.add(id);
+    const o = t.objects[id];
+    if (o?.kind !== 'table') return null;
+    for (let r = 0; r < o.table.rows.length; r++) {
+      for (let c = 0; c < o.table.rows[r].length; c++) {
+        const cell = o.table.rows[r][c];
+        const j = (cell.paras ?? []).findIndex((ps) => has(ps));
+        if (j < 0) continue;
+        const paras = (cell.paras ?? []).map((ps, i) => (i === j ? fix(ps) : ps));
+        const rows = o.table.rows.map((row, ri) => (ri === r ? row.map((x, ci) => (ci === c ? { ...x, paras } : x)) : row));
+        return { ...t, objects: { ...t.objects, [id]: { ...o, table: { ...o.table, rows } } } };
+      }
+    }
+    for (const inner of innerObjects(o)) { const got = inCells(inner); if (got) return got; }
+    return null;
+  };
+  let p = 0;
+  let got = body(0);
+  if (got) return got;
+  for (const r of t.runs) {
+    if (r.obj !== undefined) { got = inCells(r.obj); if (got) return got; }
+    else for (const ch of r.text) if (ch === '\n') { p++; got = body(p); if (got) return got; }
+  }
+  return t;
 }
 
 /** Take an index entry (by its text and subentry) or a citation (by its short form) off a paragraph, or off every paragraph when `para` is -1. */

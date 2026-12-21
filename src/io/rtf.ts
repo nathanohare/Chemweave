@@ -1827,7 +1827,15 @@ function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle)
   let runs = rt.normalizeRuns(c.runs);
   const text = rt.plainText(runs);
   if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-  const paras = [...c.paras.slice(0, paraCount(rt.plainText(runs)) - 1), last].map(({ style: _s, ...p }) => p);
+  const count = paraCount(rt.plainText(runs));
+  // (a cell ending in \par before \cell, as pandoc writes it: that \par's paragraph is the last one, its marks, index entries and citations kept)
+  const ended = text.endsWith('\n') ? c.paras[count - 1] : undefined;
+  const tail: ParaStyle = { ...last };
+  for (const k of ['marks', 'xe', 'ta'] as const) {
+    const got = [...(ended?.[k] ?? []), ...(last[k] ?? [])];
+    if (got.length) (tail as Record<string, unknown>)[k] = got;
+  }
+  const paras = [...c.paras.slice(0, count - 1), tail].map(({ style: _s, ...p }) => p);
   return { runs: runs.length ? runs : [{ text: '' }], ...(paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras } : {}) };
 }
 

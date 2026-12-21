@@ -157,6 +157,7 @@ const WARN = {
   damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
+  cellMarks: 'Index entries and marked citations inside tables drawn as figures were left out (those in tables in the text are kept).',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
   cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
@@ -168,6 +169,7 @@ const WARN = {
   upright: 'Rotated or flipped text boxes and shapes in this file were automatically aligned upright.',
   nestedTurn: 'A group inside a Word group has its own turn or flip, which was left out: what is in it came in where and as it was before that turn.',
   pathsCut: 'Some Word shapes have more detail than can be kept here, so part of their outline was left out.',
+  pathsThinned: 'Some Word shapes have more detail than can be kept here, so their outlines were kept with less detail.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
   chartCut: 'Some charts have more data than can be kept here, so some of their numbers were left out.',
   chartBook: 'Some charts have a data workbook over 32 MB, which is not kept, so saving writes a new one made from the chart\'s numbers.',
@@ -3118,6 +3120,8 @@ class DocxReader {
     const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null;
     if (xe || /^TA\b/i.test(ins)) {
       const ta = xe ? null : parseTa(ins);
+      // (a table drawn as a figure keeps no marks: its cells are written back without them, and no index lists them)
+      if (ctx.cell) { if (xe || ta) this.warn('cellMarks'); return; }
       const pc = this.piece(ctx);
       if (xe) (pc.xe ??= []).push(xe);
       if (ta) (pc.ta ??= []).push(ta);
@@ -3570,7 +3574,7 @@ class DocxReader {
         // (one turned on its own is read unturned, upright in its box, and said; as is one in a quarter-turned group)
         const own = !!Number(kid(spPr, 'xfrm')?.getAttribute('rot'));
         const paths = own ? null : wordShapePaths(spPr, shown.w, shown.h, emu, sideways ? { ...groupTurn, rot: 0 } : groupTurn);
-        if (paths?.cut) this.warn('pathsCut');
+        if (paths?.cut) this.warn(paths.thinnedOnly ? 'pathsThinned' : 'pathsCut');
         if (paths?.length === 1 && paths[0].closed) geo = freeformId(paths[0].pts, { x1: 0, y1: 0, x2: shown.w, y2: shown.h }, true);
         else if (!(paths?.cut && !paths.length)) this.warn('boxes');
       }
@@ -3642,7 +3646,7 @@ class DocxReader {
   private wordPaths(wsp: Element, spPr: Element | null, shown: { w: number; h: number }, emu: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx, groupTurn?: Turn): boolean {
     const paths = wordShapePaths(spPr, shown.w, shown.h, emu, groupTurn);
     if (!paths) return false;
-    if (paths.cut) this.warn('pathsCut');
+    if (paths.cut) this.warn(paths.thinnedOnly ? 'pathsThinned' : 'pathsCut');
     const ln = kid(spPr, 'ln');
     // the line: its own, or the shape style's (wps:style's a:lnRef) when it gives none; a style line of index 0 is no line (20.1.4.2.19 lnRef idx)
     const st = this.shapeStyle(wsp, spPr);
@@ -4662,10 +4666,9 @@ class DocxReader {
           const a = p.align ?? 'left';
           if (!paras.length) align = a;
           const ps = cleanPara({ align: a === align ? undefined : a, ...(this.ccBlock ? { cc: this.ccBlock } : {}) });
-          // (each line after a line break in it is a paragraph here, with the same look; the paragraph's index entries and marked citations on its first)
+          // (each line after a line break in it is a paragraph here, with the same look)
           const lines = ctx.pieces[0].runs.reduce((n, r) => n + (r.obj === undefined ? r.text.split('\n').length - 1 : 0), 1);
-          const { xe, ta } = ctx.pieces[0];
-          for (let i = 0; i < lines; i++) paras.push(i === 0 && (xe || ta) ? { ...ps, ...(xe ? { xe } : {}), ...(ta ? { ta } : {}) } : ps);
+          for (let i = 0; i < lines; i++) paras.push(ps);
         } else if (el.localName === 'tbl') {
           this.warn('nested');
           // (tables nested past MAX_TABLE_NESTING: their paragraphs, one after another)
@@ -4684,7 +4687,7 @@ class DocxReader {
     try { walk(kids(tc)); } finally { this.ccBlock = outer.block; this.ccRun = outer.run; }
     const norm = rt.normalizeRuns(ownFormulaPos(runs));
     const cell: TableCell = { runs: norm };
-    if (paras.some((p) => p.align || p.cc || p.xe || p.ta)) cell.paras = paras;
+    if (paras.some((p) => p.align || p.cc)) cell.paras = paras;
     if (align) cell.align = align;
     return cell;
   }

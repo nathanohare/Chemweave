@@ -1481,14 +1481,21 @@ function headingResets(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocTe
   };
 }
 
-/** The paragraph each object is in (an object in a table's cell: the table's paragraph). */
+/** The paragraph each object is in (an object in a table's cell, also in a table in a cell at any depth: the outer table's paragraph). */
 export function objectParas(t: Pick<DocText, 'runs' | 'objects'>): Map<number, number> {
   const out = new Map<number, number>();
   let p = 0;
   for (const r of t.runs) {
     if (r.obj !== undefined) {
       out.set(r.obj, p);
-      for (const inner of innerObjects(t.objects[r.obj])) if (!out.has(inner)) out.set(inner, p);
+      // (without calling itself, each object once: a damaged file's table that holds itself is met once)
+      const stack = [...innerObjects(t.objects[r.obj])];
+      while (stack.length) {
+        const inner = stack.pop()!;
+        if (out.has(inner)) continue;
+        out.set(inner, p);
+        for (const x of innerObjects(t.objects[inner])) stack.push(x);
+      }
     } else for (const ch of r.text) if (ch === '\n') p++;
   }
   return out;

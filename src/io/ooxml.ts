@@ -301,8 +301,14 @@ export function odfWithPassword(bytes: Uint8Array): boolean {
   const head = new TextDecoder('latin1').decode(bytes.subarray(30, 120));
   if (!head.startsWith('mimetypeapplication/vnd.oasis.opendocument.')) return false;
   try {
-    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked)
-    const files = unzipSync(bytes, { filter: (f) => f.name === 'META-INF/manifest.xml' && zipEntryBytes(f) < 4 * 1024 * 1024 });
+    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked; and only the first one listed,
+    // as a damaged zip can list the same name many times)
+    let seen = false;
+    const files = unzipSync(bytes, { filter: (f) => {
+      if (seen || f.name !== 'META-INF/manifest.xml') return false;
+      seen = true;
+      return zipEntryBytes(f) < 4 * 1024 * 1024;
+    } });
     const m = files['META-INF/manifest.xml'];
     return !!m && strFromU8(m).includes('encryption-data');
   } catch { return false; /* a damaged zip: its own reader says so */ }

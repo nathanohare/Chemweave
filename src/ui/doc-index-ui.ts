@@ -258,7 +258,10 @@ export class DocIndexUI {
     let t = ed.t as unknown as DocText;
     if (kind === 'xe') for (const x of ps?.xe ?? []) t = unmark(t, para, { xe: x });
     else for (const x of ps?.ta ?? []) t = unmark(t, para, { ta: x.short });
+    const before = ed.t;
     ed.update({ ...ed.t, paras: t.paras }, `Remove ${what}`);
+    // (a protected document can refuse the change: it says so itself, and nothing was removed)
+    if (ed.t === before) return true;
     this.host.flash(`${names.length} ${kind === 'xe' ? `index entr${names.length === 1 ? 'y' : 'ies'}` : `citation${names.length === 1 ? '' : 's'}`} removed from this paragraph.`);
     return true;
   }

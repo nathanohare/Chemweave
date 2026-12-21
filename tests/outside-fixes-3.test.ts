@@ -262,10 +262,11 @@ const shapeDrawing = (wsp: string) => `<w:p><w:r><w:drawing><wp:anchor distT="0"
 const textboxes = (d: DocText) => Object.values(d.objects).filter((o): o is Extract<DocObject, { kind: 'textbox' }> => o.kind === 'textbox');
 const SHAPES_NOTE = 'SmartArt and drawn shapes were left out.';
 const FILLS_NOTE = 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled.';
-const PATHS_NOTE = 'Some Word shapes have more detail than can be kept here, so part of their outline was left out.';
+// (thinned, its whole outline kept with less detail: nothing of it left out)
+const PATHS_NOTE = 'Some Word shapes have more detail than can be kept here, so their outlines were kept with less detail.';
 
 describe('DOCX reader ▸ a closed Word freeform past the point limit is cut but stays closed and filled', () => {
-  it('keeps a fill-only shape, saying part of it was cut', async () => {
+  it('keeps a fill-only shape, saying it was kept with less detail', async () => {
     const n = 120000;
     let pts = '';
     for (let i = 1; i <= n; i++) {

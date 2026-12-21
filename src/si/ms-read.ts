@@ -15,7 +15,7 @@
 //   text drawn under them.
 
 import { unzipSync } from 'fflate';
-import { PASSWORD_NOTE, passwordKind, zipEntryBytes } from '../io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { MAX_PART_NESTING, nestedDeeperThan, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
@@ -472,7 +472,8 @@ export const DOCX_MAX_UNPACKED = 512 * 1024 * 1024;
 /** A Word file's parts, none unpacked if together they would unpack to more than `max` bytes (zipEntryBytes: the most fflate makes of each entry). */
 export function unzipDocx(bytes: Uint8Array, max = DOCX_MAX_UNPACKED): Record<string, Uint8Array> {
   // (a Word file with a password to open is a compound file holding the encrypted zip, [MS-OFFCRYPTO]: said so, not called no zip)
-  if (passwordKind(bytes) !== null) { const e = new Error('protected with a password'); e.name = 'Password'; throw e; }
+  // (an OpenDocument file with a password, named .docx, likewise)
+  if (passwordKind(bytes) !== null || odfWithPassword(bytes)) { const e = new Error('protected with a password'); e.name = 'Password'; throw e; }
   let total = 0;
   let tooBig = false;
   try { unzipSync(bytes, { filter: (f) => { total += zipEntryBytes(f); if (total > max) tooBig = true; return false; } }); } catch { const e = new Error('not a zip file'); e.name = 'BadZipFile'; throw e; }

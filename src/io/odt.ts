@@ -83,7 +83,7 @@ const MAX_DEPTH = 64;
 /** How many times blocks past MAX_DEPTH can be read flat inside one another (a table in flat text holds more). */
 const MAX_FLAT = 4;
 /** Said when drawn shapes in the text (other than pictures and text boxes) are left out of an OpenDocument file. */
-export const ODT_SHAPES_NOTE = 'Drawn shapes were left out (their pictures and text boxes were read).';
+export const ODT_SHAPES_NOTE = 'Drawn shapes were left out (pictures and text boxes in shape groups were read).';
 /** What a draw: element can hold that is not a shape of its own (ODF 1.3 Part 3, 10.3 and 10.6): not said as a shape left out. */
 const DRAW_PARTS = new Set(['glue-point', 'enhanced-geometry', 'equation', 'handle', 'param', 'image-map', 'contour-polygon', 'contour-path']);
 /** Said when styles.xml could not be read. */

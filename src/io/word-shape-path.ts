@@ -10,8 +10,8 @@ import { kid, kids, MAX_COORD } from './ooxml';
 /** One path: its Bézier points (the start, then two handles and a point for each segment), whether it is closed, and whether it may be filled. */
 export interface WordPath { pts: Vec[]; closed: boolean; filled: boolean }
 
-/** A shape's paths; `cut`: it had more paths or points than are read, so a path was thinned (less detail) or the first ones are kept and the rest left out. */
-export type WordPaths = WordPath[] & { cut?: boolean };
+/** A shape's paths; `cut`: it had more paths or points than are read, so a path was thinned (less detail) or the first ones are kept and the rest left out; `thinnedOnly`: thinned, with nothing left out. */
+export type WordPaths = WordPath[] & { cut?: boolean; thinnedOnly?: boolean };
 
 /** The lines and connectors Word draws with no fill (ECMA-376 Part 1, 20.1.10.56 ST_ShapeType). */
 export const WORD_LINE_PRST = /^(?:line|lineInv|straightConnector1|bentConnector[2-5]|curvedConnector[2-5])$/;
@@ -150,7 +150,8 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
       const c: WordPath = cur;
       // (the end of a segment read and not kept goes in before the path is closed: a close joins the outline's true last point to its start)
       if (n === 'close') keepHeld();
-      const last = c.pts[c.pts.length - 1];
+      // (where the path is: a thinned path's last end read and not kept, if any, not the last end kept)
+      const last = held ?? c.pts[c.pts.length - 1];
       const before = c.pts.length;
       if (n === 'lnTo' && p[0]) lineTo(c.pts, p[0]);
       else if (n === 'cubicBezTo' && p.length === 3) c.pts.push(p[0], p[1], p[2]);
@@ -217,6 +218,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
     if (cutOff) break;
   }
   if (cutOff || thinned) out.cut = true;
+  if (thinned && !cutOff) out.thinnedOnly = true;
   // (nothing left after a cut is no shape to draw, and said so by the caller, rather than not read)
   return out.length || cutOff ? out : null;
 }
@@ -270,6 +272,7 @@ export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: 
   const all = group && (group.rot || group.flipH || group.flipV) ? (p: Vec) => inGroup(place(p)) : place;
   const out: WordPaths = paths.map((p) => ({ ...p, pts: p.pts.map(all) }));
   if (paths.cut) out.cut = true;
+  if (paths.thinnedOnly) out.thinnedOnly = true;
   // (points far off the shape, from a path whose own size is tiny or whose numbers are huge, leave it unread)
   const reach = MAX_REACH + Math.abs(w) + Math.abs(h);
   return out.every((p) => p.pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && Math.abs(q.x) <= reach && Math.abs(q.y) <= reach)) ? out : null;
