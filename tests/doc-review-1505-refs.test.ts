@@ -5,6 +5,9 @@ import { describe, it, expect } from 'vitest';
 import { compareDocuments, combineDocuments, type CompareOptions } from '../src/document/compare';
 import { newDocument, OBJECT_CHAR, type DocObject, type DocText } from '../src/document/document';
 import type { CommentThread } from '../src/document/comments';
+import { DocFile } from '../src/document/doc-file';
+import { docHolder } from '../src/ui/ref-holders';
+import { authorList, bibliography, blankRef, citationTexts, formatReference, fromCrossref, parseBibtex, piecesText, shortLabel, type Reference } from '../src/document/references';
 import { changesIn, decide } from '../src/document/revisions';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
@@ -150,5 +153,113 @@ describe('Compare and Combine bring the styles of the text they bring', () => {
     const a = { ...plain, styles: { ...plain.styles, LabHeading: { ...style('LabHeading'), size: 20 } } };
     expect(combineDocuments(a, b, opts).doc.styles.LabHeading.size).toBe(20);
     expect(plain.styles.LabHeading).toBeUndefined();
+  });
+});
+
+describe('references added by DOI and from BibTeX', () => {
+  it('keeps the article number Crossref gives in place of pages', () => {
+    // (a made-up record in the form of Crossref's REST API, api.crossref.org: "article-number" beside "page")
+    const record = { type: 'journal-article', title: ['Buffers in Water'], 'container-title': ['Example Journal'], volume: '7', DOI: '10.5555/12345678', issued: { 'date-parts': [[2020]] } };
+    expect(fromCrossref({ ...record, 'article-number': '1234' }).pages).toBe('1234');
+    expect(piecesText(formatReference(fromCrossref({ ...record, 'article-number': '1234' }), 'acs'))).toBe('Buffers in Water. Example Journal 2020, 7, 1234.');
+    expect(fromCrossref({ ...record, page: '10-12', 'article-number': '1234' }).pages).toBe('10–12');
+    expect(fromCrossref(record).pages).toBe('');
+  });
+
+  const one = (fields: string) => parseBibtex(`@article{k, ${fields}}`)[0];
+
+  it('reads LaTeX math and escaped characters in BibTeX titles', () => {
+    const title = (t: string) => one(`title = {${t}}`).title;
+    expect(title('Oxidation of $\\alpha$-Pinene')).toBe('Oxidation of α-Pinene');
+    expect(title('{\\textalpha}-Pinene and \\beta-pinene')).toBe('α-Pinene and β-pinene');
+    expect(title('$^{13}$C and $^1$H {NMR} of H$_2$O at 25 $^{\\circ}$C')).toBe('13C and 1H NMR of H2O at 25 °C');
+    expect(title('$\\Delta G^{\\ddagger}$ in 50\\% ethanol')).toBe('ΔG‡ in 50% ethanol');
+    expect(title('Costs in \\$ \\& \\#s of a\\_b, \\{x\\}')).toBe('Costs in $ & #s of a_b, {x}');
+    expect(title('A $5 flask')).toBe('A $5 flask');
+    expect(title('\\(\\pi\\) Bonds, 5\\,h')).toBe('π Bonds, 5 h');
+    expect(title('$\\unknown{x}$ and $$')).toBe('x and');
+    expect(one('title = {T}, volume = {{12}}, number = {{3}}, year = {{2010}}')).toMatchObject({ volume: '12', issue: '3', year: '2010' });
+  });
+
+  it('reads escaped characters in BibTeX DOIs and web addresses', () => {
+    expect(one('title = {T}, doi = {10.5555/978-1\\_2}').doi).toBe('10.5555/978-1_2');
+    expect(one('title = {T}, doi = {10.5555/a{\\_}b--c}').doi).toBe('10.5555/a_b--c');
+    expect(one('title = {T}, doi = {10.5555/(SICI)1(1998)37:7{\\textless}1::A$>$2}').doi).toBe('10.5555/(SICI)1(1998)37:7<1::A>2');
+    expect(one('title = {T}, url = {\\url{https://example.org/\\~{}jdoe/a\\_b?x=1\\&y=50\\%25}}').url).toBe('https://example.org/~jdoe/a_b?x=1&y=50%25');
+    expect(one('title = {T}, url = {https://example.org/a_b?x=%20}').url).toBe('https://example.org/a_b?x=%20');
+  });
+
+  it('keeps group authors in braces whole, and reads "and others" as et al.', () => {
+    const authors = (a: string) => one(`title = {T}, author = {${a}}`).authors;
+    expect(authors('{American Chemical Society}')).toEqual(['American Chemical Society']);
+    expect(authors('{Department of Physics and Chemistry} and Jane Doe')).toEqual(['Department of Physics and Chemistry', 'Doe, Jane']);
+    expect(authors('Doe, Jane and Roe, Richard and others')).toEqual(['Doe, Jane', 'Roe, Richard', 'et al.']);
+    expect(authors('{\\\'E}mile Doe and Jan {van der Doe} and {Doe}, {J.}')).toEqual(['Doe, Émile', 'van der Doe, Jan', 'Doe, J.']);
+    expect(authors('Jane Doe and')).toHaveLength(1);
+    expect(authors('')).toEqual([]);
+  });
+
+  it('prints "et al." after the authors in every style', () => {
+    const list = ['Doe, Jane', 'Roe, Richard', 'et al.'];
+    expect(authorList(list, 'acs')).toBe('Doe, J.; Roe, R.; et al.');
+    expect(authorList(list, 'angewandte')).toBe('J. Doe, R. Roe, et al.');
+    expect(authorList(list.slice(1), 'nature')).toBe('Roe, R. et al.');
+    expect(shortLabel({ ...blankRef(), authors: list.slice(1), year: '2020' })).toBe('Roe et al. 2020');
+  });
+});
+
+describe('a title that ends in a question or exclamation mark', () => {
+  const ref = (over: Partial<Reference>): Reference => ({ ...blankRef(), authors: ['Doe, Jane'], title: 'What Is Aromaticity?', journal: 'J. Chem. Educ.', year: '2020', volume: '97', pages: '1–2', ...over });
+  const shown = (over: Partial<Reference>, style = 'acs') => piecesText(formatReference(ref(over), style));
+
+  it('has no full stop after it', () => {
+    expect(shown({})).toBe('Doe, J. What Is Aromaticity? J. Chem. Educ. 2020, 97, 1–2.');
+    expect(shown({ title: 'Water!.' })).toBe('Doe, J. Water! J. Chem. Educ. 2020, 97, 1–2.');
+    expect(shown({ title: 'What Is “Aromatic?”' })).toContain('“Aromatic?” J. Chem.');
+    expect(shown({ type: 'chapter', publisher: 'Example Press' })).toBe('Doe, J. What Is Aromaticity? In J. Chem. Educ; Example Press, 2020; pp 1–2.');
+    expect(shown({ type: 'thesis', publisher: 'Example University' })).toBe('Doe, J. What Is Aromaticity? Ph.D. Thesis, Example University, 2020.');
+    expect(shown({ type: 'web', url: 'https://example.org' })).toBe('Doe, J. What Is Aromaticity? https://example.org');
+    // (a comma stays, and other titles are as they were)
+    expect(shown({}, 'elsevier')).toContain('What Is Aromaticity?, J. Chem. Educ.');
+    expect(shown({ title: 'Aromaticity.' })).toBe('Doe, J. Aromaticity. J. Chem. Educ. 2020, 97, 1–2.');
+  });
+});
+
+describe('changing the citation style', () => {
+  const refs = [{ ...blankRef('article', 'r-1'), title: 'Water', journal: 'Example Journal', year: '2020' }];
+  const kept = (): DocText => doc([{ text: 'Known' }, { text: OBJECT_CHAR, obj: 1, sup: true }, { text: OBJECT_CHAR, obj: 3 }, { text: '\n' }, { text: OBJECT_CHAR, obj: 2 }], {
+    references: refs, citeStyle: 'acs',
+    objects: {
+      1: { kind: 'cite', refs: ['r-1'], live: { app: 'zotero', code: 'ITEM CSL_CITATION {}', text: '{1}', for: 'r-1', all: 'r-1' } },
+      2: { kind: 'bib', live: { code: 'BIBL', entries: [{ label: '{1}', pieces: [{ text: 'Kept entry' }] }], for: 'r-1' } },
+      3: { kind: 'cite', refs: [], live: { app: 'zotero', code: 'TEMP', text: '{Citation}', for: '' } },
+    },
+  });
+  const holder = (t: DocText) => {
+    const file = new DocFile(t);
+    return { file, h: docHolder('k', 'A.docx', file, () => {}) };
+  };
+
+  it('shows every citation and the bibliography in it, in one undo step, with the fields\' codes kept', () => {
+    const { file, h } = holder(kept());
+    expect(citationTexts(file.t).get(1)).toBe('{1}');
+    h.setStyle('elsevier', {});
+    expect(citationTexts(file.t).get(1)).toBe('[1]');
+    expect(bibliography(file.t).map((e) => [e.label, piecesText(e.pieces)])).toEqual([['[1]', 'Water, Example Journal 2020.']]);
+    expect((file.t.objects[1] as { live: unknown }).live).toEqual({ app: 'zotero', code: 'ITEM CSL_CITATION {}', for: 'r-1' });
+    expect((file.t.objects[2] as { live: { code?: string } }).live.code).toBe('BIBL');
+    // (one Zotero is still putting in is left alone)
+    expect(citationTexts(file.t).get(3)).toBe('{Citation}');
+    file.ed.undo();
+    expect(citationTexts(file.t).get(1)).toBe('{1}');
+    expect(bibliography(file.t)[0].label).toBe('{1}');
+  });
+
+  it('keeps the text when Style Options changed nothing, and not when they did', () => {
+    const { file, h } = holder(kept());
+    h.setStyle('acs', {});
+    expect(citationTexts(file.t).get(1)).toBe('{1}');
+    h.setStyle('acs', { cite: 'square' });
+    expect(citationTexts(file.t).get(1)).toBe('[1]');
   });
 });

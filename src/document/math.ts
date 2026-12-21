@@ -51,6 +51,8 @@ const OPERATORS: Record<string, string> = {
   rightarrow: '→', to: '→', leftarrow: '←', leftrightarrow: '↔', rightleftharpoons: '⇌', leftrightharpoons: '⇋',
   Rightarrow: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔', longrightarrow: '⟶', uparrow: '↑', downarrow: '↓', mapsto: '↦',
 };
+/** The character a named symbol, operator or arrow stands for (alpha: α), for LaTeX outside an equation (a reference's title). */
+export const mathSymbol = (name: string): string | undefined => (Object.hasOwn(SYMBOLS, name) ? SYMBOLS[name] : Object.hasOwn(OPERATORS, name) ? OPERATORS[name] : undefined);
 const BIG: Record<string, string> = { sum: '∑', prod: '∏', int: '∫', iint: '∬', oint: '∮' };
 const FUNCTIONS = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'arcsin', 'arccos', 'arctan', 'ln', 'log', 'lg', 'exp', 'lim', 'max', 'min', 'det', 'deg', 'arg', 'dim', 'gcd', 'Pr']);
 const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde' };

@@ -12,6 +12,7 @@
 import type { TextRun } from '../model';
 import { DEFAULT_STYLE, citeFormat, type CiteFormat } from './cite-styles';
 import type { RefLink } from './live-cites';
+import { mathSymbol } from './math';
 import { after } from '../regex-behind';
 import { charOfNumber } from '../text/char-number';
 import { withoutBom } from '../text/bom';
@@ -122,6 +123,14 @@ export function splitDois(text: string): string[] {
   return out;
 }
 
+/** What stands for the authors a list leaves out, as its last author. */
+const ET_AL = 'et al.';
+/** The authors named, and whether the list ends with "et al." for the rest. */
+function namedAuthors(authors: string[]): { named: string[]; more: boolean } {
+  const more = authors.length > 1 && /^et al\.?$/i.test(authors[authors.length - 1].trim());
+  return { named: more ? authors.slice(0, -1) : authors, more };
+}
+
 /** A person's family name ("Fulmer" from "Fulmer, Gregory R."). */
 export function surname(author: string): string {
   const a = author.trim();
@@ -132,10 +141,11 @@ export function surname(author: string): string {
 
 /** "Fulmer 2010", "Fulmer & Miller 2010" or "Smith et al. 2020": how a reference is named in lists. */
 export function shortLabel(r: Reference): string {
-  const names = r.authors.map(surname).filter(Boolean);
+  const { named, more } = namedAuthors(r.authors);
+  const names = named.map(surname).filter(Boolean);
   const who = !names.length ? (r.title || 'Untitled').slice(0, 30)
-    : names.length === 1 ? names[0]
-      : names.length === 2 ? `${names[0]} & ${names[1]}`
+    : names.length === 1 && !more ? names[0]
+      : names.length === 2 && !more ? `${names[0]} & ${names[1]}`
         : `${names[0]} et al.`;
   return `${who} ${r.year}`.trim();
 }
@@ -225,7 +235,8 @@ function stripTags(text: string): string {
 
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is
- * its abbreviation (short-container-title) when Crossref has one, else its full name.
+ * its abbreviation (short-container-title) when Crossref has one, else its full name; an article
+ * with no pages has its article number in their place.
  */
 export function fromCrossref(m: Json): Reference {
   const ctype = str(m.type);
@@ -244,7 +255,7 @@ export function fromCrossref(m: Json): Reference {
     title: stripTags(str(arr(m.title)[0])),
     journal: stripTags(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
-    volume: str(m.volume), issue: str(m.issue), pages: str(m.page),
+    volume: str(m.volume), issue: str(m.issue), pages: str(m.page) || str(m['article-number']),
     doi: str(m.DOI),
     publisher: type === 'book' || type === 'chapter' ? str(m.publisher) : '',
   });
@@ -287,11 +298,30 @@ const LATEX_ACCENTS: Record<string, string> = {
   "'": '́', '`': '̀', '^': '̂', '"': '̈', '~': '̃', c: '̧', v: '̌', '=': '̄',
   '.': '̇', u: '̆', H: '̋', k: '̨', r: '̊',
 };
+/** Named characters that aren't math symbols (those are math.ts's). */
+const LATEX_NAMED: Record<string, string> = {
+  textdegree: '°', degree: '°', textless: '<', textgreater: '>', textasciitilde: '~', textunderscore: '_', textbackslash: '\\', textquoteright: '’', textquoteleft: '‘',
+  textquotedblright: '”', textquotedblleft: '“', textregistered: '®', texttrademark: '™', textellipsis: '…', dots: '…',
+};
+/** Letters as they are in print where the math ones are others. */
+const PRINTED: Record<string, string> = { ϵ: 'ε', ϕ: 'φ' };
+/** The character a LaTeX command stands for ("alpha", "textalpha", "upbeta", "times"), or undefined. */
+function latexChar(name: string): string | undefined {
+  if (Object.hasOwn(LATEX_NAMED, name)) return LATEX_NAMED[name];
+  const s = mathSymbol(name) ?? mathSymbol(name.replace(/^(?:text|up)/, ''));
+  return s && (PRINTED[s] ?? s);
+}
+/** Characters LaTeX has with a backslash before them, kept out of the way (as private-use characters) while the rest is read. */
+const LATEX_ESCAPED = '%_#$&{}';
 const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 'æ', AE: 'Æ', l: 'ł', L: 'Ł', aa: 'å', AA: 'Å', i: 'ı' };
 
-/** BibTeX's LaTeX as plain text: {\"o} → ö, {\ss} → ß, -- → –, $_2$ → 2, other commands and braces dropped. */
+/**
+ * BibTeX's LaTeX as plain text: {\"o} → ö, {\ss} → ß, -- → –, $\alpha$ → α, \% → %, and scripts
+ * on the line ($_2$ → 2, $^{13}$C → 13C), other commands, math signs and braces dropped.
+ */
 export function delatex(text: string): string {
   let t = text.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
+  t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
     const letter = (a ?? b ?? '') === '\\i' ? 'i' : (a ?? b ?? '');
     return (letter + (LATEX_ACCENTS[mark] ?? '')).normalize('NFC');
@@ -301,8 +331,20 @@ export function delatex(text: string): string {
   t = t.replace(/\\(['`^"~=.])\s*(?:\{\s*(\\i|[A-Za-z])\s*\}|(\\i|[A-Za-z]))/g, accent);
   t = t.replace(/\\([uvcHkr])(?:\s*\{\s*(\\i|[A-Za-z])\s*\}|\s+(\\i|[A-Za-z]))/g, accent);
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
-  t = t.replace(/\\&/g, '&').replace(/\$_\{?(\d+)\}?\$/g, '$1').replace(/\\[a-zA-Z]+\s*/g, '');
-  return t.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+  // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
+  const math = (_m: string, m: string) => m.replace(/\^\s*\{?\s*\\circ(?![A-Za-z])\s*\}?/g, '°').replace(/[\^_]/g, '')
+    .replace(/\\([A-Za-z]+)\s*/g, (all, k: string) => latexChar(k) ?? all);
+  t = t.replace(/\$\$?([^$]*)\$\$?/g, math);
+  t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
+  // small spaces, and marks that only say where a word may break
+  t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
+  return t.replace(/[{}]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\s+/g, ' ').trim();
+}
+
+/** A DOI or web address from BibTeX: as it is, but for the characters LaTeX has to escape ({\_}, \%, $<$, \url{…}). */
+function delatexAddress(text: string): string {
+  const t = text.replace(/\\url(?![A-Za-z])/g, '').replace(/\\~\{\}|\$\\sim\$/g, '~').replace(/\$([<>])\$/g, '$1');
+  return t.replace(/\\(text[a-z]+)(?:\{\})?/g, (m, k: string) => (Object.hasOwn(LATEX_NAMED, k) ? LATEX_NAMED[k] : m)).replace(/\\([%_#$&~{}])/g, '$1').replace(/[{}]/g, '').trim();
 }
 
 /** The fields of one BibTeX entry's body ("key, author = {…}, year = 2010"), names in lower case. */
@@ -343,6 +385,39 @@ function bibtexFields(body: string): Record<string, string> {
   return fields;
 }
 
+/**
+ * The names in a BibTeX author field: parted at each "and" outside braces ({Bell and Howell} is one
+ * name), as "Last, First". A name wholly in braces is a group's, kept as it is, and "others" at the
+ * end is et al.
+ */
+function bibtexNames(field: string): string[] {
+  const names: string[] = [];
+  const and = /\sand(?=\s)/y;
+  // (`shut`: where the brace group the name starts with ends)
+  let depth = 0, from = 0, shut = -1;
+  const end = (to: number, last = false) => {
+    const all = field.slice(from, to), n = all.trim();
+    if (!n) return;
+    const whole = n[0] === '{' && shut === from + all.trimEnd().length - 1;
+    // (a family name of several words is in braces: Johannes {van der Waals})
+    const family = /\s(\{[^\\{}][^{}]*\})$/.exec(n);
+    if (last && names.length && n === 'others') names.push(ET_AL);
+    else if (whole) names.push(delatex(n));
+    else if (family && !n.includes(',')) names.push(`${delatex(family[1])}, ${delatex(n.slice(0, family.index))}`);
+    else names.push(flipName(delatex(n)));
+  };
+  for (let i = 0; i < field.length; i++) {
+    if (field[i] === '{') depth++;
+    else if (field[i] === '}' && depth) { if (!--depth && shut < from) shut = i; }
+    else if (!depth) {
+      and.lastIndex = i;
+      if (and.test(field)) { end(i); from = i + 4; i += 3; }
+    }
+  }
+  end(field.length, true);
+  return names;
+}
+
 /** "Gregory R. Fulmer" → "Fulmer, Gregory R." (a name with a comma, or of one word, is kept). */
 function flipName(name: string): string {
   const n = name.trim();
@@ -366,12 +441,12 @@ export function parseBibtex(text: string): Reference[] {
     start.lastIndex = i;
     const e = bibtexFields(body);
     const type = ({ article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' } as Record<string, RefType>)[kind] ?? 'misc';
-    const authors = (e.author ?? '').split(/\s+and\s+/).filter((a) => a.trim()).map((a) => flipName(delatex(a)));
+    const authors = bibtexNames(e.author ?? '');
     refs.push(cleanRef({
       type, authors, title: delatex(e.title ?? ''),
       journal: delatex(e.journal || e.journaltitle || e.booktitle || ''),
-      year: e.year || (e.date ?? '').slice(0, 4),
-      volume: e.volume ?? '', issue: e.number ?? '', pages: delatex(e.pages ?? ''), doi: e.doi ?? '', url: e.url ?? '',
+      year: delatex(e.year || (e.date ?? '').slice(0, 4)),
+      volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages ?? ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
       publisher: delatex(e.publisher || e.school || e.institution || ''), note: delatex(e.note ?? ''),
     }));
   }
@@ -644,6 +719,24 @@ export function shownTextFor<O extends Citing['objects']>(objects: O, copied: Re
   return forgetShownText({ runs: [], objects, references: copied ?? [] }, here ?? []).objects as O;
 }
 
+/**
+ * The text with everything a reference manager last showed (every citation's text, the
+ * bibliography's entries) forgotten, for a change of citation style: that text is in the old
+ * one. The fields' codes are kept, and so is a citation still being put in.
+ */
+export function forgetAllShownText<T extends Citing>(t: T): T {
+  let objects: Citing['objects'] | undefined;
+  for (const [k, o] of Object.entries(t.objects)) {
+    const l = o.live;
+    if (!l || (o.kind === 'cite' ? l.text === undefined || managerPlaceholder(o) : o.kind !== 'bib' || !l.entries)) continue;
+    const { text: _t, entries: _e, all: _a, ...rest } = l;
+    void _t; void _e; void _a;
+    objects ??= { ...t.objects };
+    objects[Number(k)] = { ...o, live: rest };
+  }
+  return objects ? { ...t, objects } : t;
+}
+
 /** Citations (by field id) that cite a reference no longer in the list. */
 export function brokenCitations(t: Citing): number[] {
   const known = new Set((t.references ?? []).map((r) => r.id));
@@ -743,10 +836,12 @@ function nameAs(a: string, f: CiteFormat): string {
 /** The authors as the style lists them: separated by "; " or ", ", "and" or "&" before the last, or the first few and "et al.". */
 export function authorList(authors: string[], style?: CiteStyle | CiteFormat): string {
   const f = asFormat(style);
-  const names = authors.map((a) => nameAs(a, f));
+  const { named, more } = namedAuthors(authors);
+  const names = named.map((a) => nameAs(a, f));
   if (!names.length) return '';
-  if (f.etAlOver > 0 && names.length > f.etAlOver) {
-    const shown = names.slice(0, Math.max(1, Math.min(f.etAlShow, f.etAlOver)));
+  const over = f.etAlOver > 0 && names.length > f.etAlOver;
+  if (over || more) {
+    const shown = over ? names.slice(0, Math.max(1, Math.min(f.etAlShow, f.etAlOver))) : names;
     return shown.join(f.authorSep) + (f.authorSep === '; ' ? '; ' : shown.length > 1 ? ', ' : ' ') + 'et al.';
   }
   if (names.length === 1 || f.lastAuthor === 'none') return names.join(f.authorSep);
@@ -754,6 +849,8 @@ export function authorList(authors: string[], style?: CiteStyle | CiteFormat): s
 }
 
 const noStop = (s: string) => s.trim().replace(/[.\s]+$/, '');
+/** A title and what parts it from the next: no full stop after its own question or exclamation mark ("What Is Aromaticity? J. Chem. Educ."). */
+const titled = (title: string, sep: string) => title + (/[?!]["'”’]?$/.test(title) ? sep.replace('.', '') : sep);
 
 /** Pieces joined, the text made to end with one full stop. */
 function finish(ps: Piece[]): Piece[] {
@@ -802,21 +899,21 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
       put(pubText);
       break;
     case 'chapter':
-      if (f.title && title) put(title + sep);
+      if (f.title && title) put(titled(title, sep));
       if (r.journal) { put(dot ? 'In ' : 'in '); put(noStop(r.journal), { italic: true }); }
       put(pubText);
       if (r.pages) put(dot ? `; pp ${r.pages}` : `, pp. ${r.pages}`);
       break;
     case 'thesis':
-      if (f.title && title) put(title + sep);
+      if (f.title && title) put(titled(title, sep));
       put([f.thesisWord, r.publisher, f.thesisYearBrackets ? '' : r.year].filter(Boolean).join(', ') + (f.thesisYearBrackets && r.year ? ` (${r.year})` : ''));
       break;
     case 'web':
-      if (title) put(title);
-      if (r.url) put(`${title ? sep : ''}${r.url}`);
+      if (title) put(r.url ? titled(title, sep) : title);
+      if (r.url) put(r.url);
       break;
     default: {
-      if (f.title && title) put(f.titleQuotes ? `“${title}${f.afterTitle.trim()}” ` : title + f.afterTitle);
+      if (f.title && title) put(f.titleQuotes ? `“${titled(title, f.afterTitle.trim())}” ` : titled(title, f.afterTitle));
       if (r.journal) put(r.journal.trim(), f.journalItalic ? { italic: true } : {});
       else if (!f.title && title) put(title);
       const head = !!(r.journal || title);

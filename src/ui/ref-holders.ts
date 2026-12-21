@@ -5,7 +5,7 @@
 import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import type { Deck } from '../deck/deck';
-import { citeCounts, citationWarning, citeSuper, fieldOrder, forgetShownText, withCitesRaised, type Reference } from '../document/references';
+import { citeCounts, citationWarning, citeSuper, fieldOrder, forgetAllShownText, forgetShownText, withCitesRaised, type Reference } from '../document/references';
 import { citeFormat } from '../document/cite-styles';
 import type { RefHolder } from './references-dialog';
 
@@ -23,8 +23,11 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     // citations go up into superscript or down onto the line as the style has them
     setStyle: (style, options) => {
       // (in table cells, notes, text boxes, headers and footers too)
-      const t = withCitesRaised(file.t, citeSuper(citeFormat(style, options)));
-      file.ed.update({ ...t, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined } as DocText, 'Citation Style');
+      const own = Object.keys(options).length ? options : undefined;
+      // (text kept from a reference manager is in the style it had: gone with that style, but not when Style Options changed nothing)
+      const same = style === file.t.citeStyle && JSON.stringify(citeFormat(style, options)) === JSON.stringify(citeFormat(style, file.t.citeOptions));
+      const t = withCitesRaised(same ? file.t : forgetAllShownText(file.t), citeSuper(citeFormat(style, options)));
+      file.ed.update({ ...t, citeStyle: style, citeOptions: own } as DocText, 'Citation Style');
       changed();
     },
     uses: () => citeCounts(file.t),
