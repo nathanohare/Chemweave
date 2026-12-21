@@ -75,6 +75,8 @@ export class DocFile {
   private memo: { frame: TextFrame; view: ScreenView; lay: DocLayout } | null = null;
   /** Print Layout's pages while another view shows (for printing, PDFs and the contents' page numbers). */
   private printer: { layouter: DocLayouter; memo: { t: DocText; lay: DocLayout } | null } | null = null;
+  /** Lays the pages out in another markup view than the screen's, for File > Print. */
+  private markupPrinter: DocLayouter | null = null;
   /** How the document is shown (View > Views): Print Layout unless another view is chosen. */
   private shown: ScreenView = PRINT_VIEW;
   /**
@@ -391,6 +393,7 @@ export class DocFile {
     this.layouter.clear();
     this.printer?.layouter.clear();
     if (this.printer) this.printer.memo = null;
+    this.markupPrinter = null;
     this.memo = null;
     this.ed.relayout();
   }
@@ -407,8 +410,17 @@ export class DocFile {
     this.ed.relayout();
   }
 
-  /** The pages as they print, whatever view shows (printing, PDFs, the contents' page numbers in Word files). */
-  printLayout(): DocLayout {
+  /**
+   * The pages as they print, whatever view shows (printing, PDFs, the contents' page numbers in Word files).
+   * With `review`, as that markup view would show them (File > Print: All Markup, or No Markup with Print Markup off).
+   */
+  printLayout(review?: ReviewView): DocLayout {
+    if (review && JSON.stringify(review) !== JSON.stringify(this.layouter.review)) {
+      // (laid out apart, so the screen's own pages and the page numbers it keeps aren't changed)
+      this.markupPrinter ??= new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
+      this.markupPrinter.review = review;
+      return this.markupPrinter.layout(this.t);
+    }
     if (!continuous(this.shown.kind)) return this.layout();
     this.printer ??= { layouter: new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) }), memo: null };
     this.printer.layouter.review = this.layouter.review;
@@ -420,6 +432,13 @@ export class DocFile {
       pageTotals.set(t, lay.pages.length);
     }
     return this.printer.memo.lay;
+  }
+
+  /** Other text laid out on pages as this document's prints (File > Print > Print Selection), its own pages left as they are. */
+  layoutApart(t: DocText, review: ReviewView): DocLayout {
+    const l = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
+    l.review = review;
+    return l.layout(t);
   }
 
   private layoutOf(frame: TextFrame): DocLayout {
