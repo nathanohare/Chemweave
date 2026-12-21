@@ -11,7 +11,7 @@ Fixed: Slides: videos on a canvas slide keep playing when you go back a step, an
 Fixed: Slides: Morph no longer shows for a moment the objects and paragraphs that the next slide's own animations are still to bring in.
 Fixed: Slides: Morph starts from what triggers brought in or took away on the slide before.
 Fixed: Slides: a sound set to Hide During Show no longer shows its icon during a Morph.
-Fixed: Slides: the Color Change animation colors lines, arrows and brackets too.
+Fixed: Slides: the Color Change animation colors lines, brackets and symbols too.
 Fixed: Slides: the Color Change animation colors a shape filled with a picture.
 Fixed: Slides: the Color Change animation colors a structure turned in 3-D.
 Fixed: Shapes: the reflection of a shape with no fill is its outline's, not a solid block of color.
