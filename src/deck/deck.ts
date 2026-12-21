@@ -2586,7 +2586,7 @@ export class Deck {
     const beforeMaster = this.master;
     const beforeIndex = this.index;
     // the references the slide shows come with it (as when it is pasted), and its lines point at this deck's
-    const refs = this.adoptRefs(from, [made]);
+    const refs = this.wholeList(from, made, old, this.adoptRefs(from, [made]));
     const beforeRefs = this.settings.refs;
     const useRefs = (r: DeckRefs | undefined) => { if (refs) { if (r) this.settings.refs = r; else delete this.settings.refs; } };
     const useMaster = (m: Master) => { if (this.master !== m) { this.master = m; this.restyleAll(); } };
@@ -3373,5 +3373,21 @@ export class Deck {
       if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
     }
     return added.length || updated.length ? { ...(this.settings.refs ?? {}), list } : undefined;
+  }
+
+  /**
+   * Compare's Accept on a References slide that lists every reference: the deck's list as the other
+   * version has it, in its order, without those it took out, but for any another slide here still
+   * cites (kept, after them). `refs`: what adoptRefs gave. Any other slide: `refs` as it is.
+   */
+  private wholeList(from: SlideSource, made: Slide, old: Slide, refs: DeckRefs | undefined): DeckRefs | undefined {
+    if (!from.version || made.refList?.which !== 'all') return refs;
+    const list = refs?.list ?? this.settings.refs?.list ?? [];
+    const { ids } = mergeReferences(list, from.refs ?? []);
+    const theirs = [...new Set((from.refs ?? []).map((r) => ids.get(r.id) ?? r.id))];
+    const cited = new Set(this.slides.flatMap((s, i) => (s === old ? [] : [...(s.refs ?? []), ...[...this.docOf(i).captions.values()].flatMap((c) => c.runs.flatMap((r) => (r.cite ? [r.cite] : [])))])));
+    const next = [...theirs.flatMap((id) => list.filter((r) => r.id === id)), ...list.filter((r) => !theirs.includes(r.id) && cited.has(r.id))];
+    const same = next.length === list.length && next.every((r, k) => r === list[k]);
+    return same ? refs : { ...(this.settings.refs ?? {}), list: next };
   }
 }

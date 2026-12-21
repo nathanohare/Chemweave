@@ -56,13 +56,15 @@ const SIGN_BAR = 25, SIGN_GAP = 8;
  * arrows with no heads, as ChemDraw writes them). There is no object for the sign itself.
  */
 export function equivSigns(doc: Doc): Vec[] {
-  const mids: Vec[] = [];
+  const mids: (Vec & { turn: number })[] = [];
   const bar = (x1: number, y1: number, x2: number, y2: number) => {
     const L = Math.hypot(x2 - x1, y2 - y1);
-    if (L > 1e-6 && L <= SIGN_BAR) mids.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 });
+    if (L > 1e-6 && L <= SIGN_BAR) mids.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2, turn: Math.atan2(y2 - y1, x2 - x1) });
   };
   for (const r of doc.arrows.values()) if (r.headStyle === 'none' && r.tailStyle === 'none' && !r.sweep) bar(r.tail.x, r.tail.y, r.head.x, r.head.y);
   for (const sh of doc.shapes.values()) if (sh.kind === 'line') bar(sh.x1, sh.y1, sh.x2, sh.y2);
+  // (parallel to within 10 degrees, whichever way each was drawn: a plus sign drawn as two crossing lines is none)
+  const parallel = (a: { turn: number }, b: { turn: number }) => Math.abs(Math.sin(a.turn - b.turn)) <= Math.sin(Math.PI / 18);
   const out: Vec[] = [];
   const used = new Set<number>();
   mids.forEach((a, i) => {
@@ -70,7 +72,7 @@ export function equivSigns(doc: Doc): Vec[] {
     const grp = [a], here = [i];
     mids.forEach((b, j) => {
       if (j === i || used.has(j)) return;
-      if (Math.abs(a.x - b.x) < SIGN_GAP && Math.abs(a.y - b.y) < 2 * SIGN_GAP) { grp.push(b); here.push(j); }
+      if (Math.abs(a.x - b.x) < SIGN_GAP && Math.abs(a.y - b.y) < 2 * SIGN_GAP && parallel(a, b)) { grp.push(b); here.push(j); }
     });
     if (grp.length >= 2) { here.forEach((j) => used.add(j)); out.push({ x: grp.reduce((s, p) => s + p.x, 0) / grp.length, y: grp.reduce((s, p) => s + p.y, 0) / grp.length }); }
   });

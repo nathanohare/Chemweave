@@ -613,12 +613,18 @@ export function fillElectrons(spec: MoSpec, total: number): MoSpec {
   if (A && B && unmixedPair(A, B)) {
     // (each of the molecule's levels from one atom takes that atom's level's electrons, found by its name as written
     // (`from` keeps it plain); one added by hand, from neither, starts empty and is filled with the rest by energy)
-    const own = spec.levels.map((l) => {
-      if (l.column !== 'middle') return l;
-      if (l.fromSide !== 'left' && l.fromSide !== 'right') return { ...l, electrons: 0 };
-      const at = spec.levels.find((x) => x.column === l.fromSide && moPlain(x.label) === moPlain(l.from ?? ''));
-      return { ...l, electrons: at?.electrons ?? 0 };
-    });
+    // (each atom's level given once, to the nearest in energy of those that name it: two levels of one name, or one
+    // with no name, never take the same electrons twice)
+    const given = new Map<MoLevel, number>();
+    const pairs = spec.levels.flatMap((l) => (l.column === 'middle' && (l.fromSide === 'left' || l.fromSide === 'right') && moPlain(l.from ?? '')
+      ? spec.levels.filter((x) => x.column === l.fromSide && moPlain(x.label) === moPlain(l.from ?? '')).map((x) => ({ l, x, far: Math.abs(x.e - l.e) })) : []));
+    const used = new Set<MoLevel>();
+    for (const { l, x } of pairs.sort((p, q) => p.far - q.far)) {
+      if (given.has(l) || used.has(x)) continue;
+      given.set(l, x.electrons);
+      used.add(x);
+    }
+    const own = spec.levels.map((l) => (l.column !== 'middle' ? l : { ...l, electrons: given.get(l) ?? 0 }));
     return { ...spec, levels: ownFill(own, n) };
   }
   return { ...spec, levels: aufbau(spec.levels, n) };

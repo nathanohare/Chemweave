@@ -13,6 +13,7 @@ import { playableUrl, playWindow, volumeAt } from './media';
 import { layoutText, PPT_SINGLE } from '../text/layout';
 import { measureText } from '../render/renderer';
 import { linkAtPoint } from '../links';
+import { keptHash } from '../long-hash';
 import { turnAbout } from '../geom';
 import type { Deck } from './deck';
 import { paintSlide, drawDrawing, drawCanvasUnder, drawScreen, drawKeyTitle, pageBase, type SlidePage } from './slide-view';
@@ -84,7 +85,7 @@ export function captionParas(doc: Doc, id: number): string[] | null {
 }
 
 /** The band of the slide (points) each paragraph of a text box takes, top to bottom. */
-function paraBands(doc: Doc, id: number): Rect[] {
+export function paraBands(doc: Doc, id: number): Rect[] {
   const c = doc.captions.get(id);
   if (!c) return [];
   const base = c.ph ? doc.textStyles?.[c.ph] : captionBase(doc.style);
@@ -417,6 +418,14 @@ export class SlideFrames {
   triggerAt(px: number, py: number, fired: Map<string, { done: number }>, done = 0, idle?: Map<string, { done: number; t: number }>): string | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
+    // (the one drawn in front, of several there; none where a picture, table or filled shape is drawn over it)
+    const over = this.covering(p, done, idle);
+    let top: { key: string; rank: number } | null = null;
+    const hit = (key: string, part: Part) => {
+      const rank = this.partRank(part);
+      if (over && over.rank > rank && !part.sel.shapes.has(over.id)) return;
+      if (!top || rank > top.rank) top = { key, rank };
+    };
     for (const [key, t] of this.triggers) {
       if ((fired.get(key)?.done ?? 0) >= t.steps.length) continue;
       // (a trigger hidden in Layers/Selection Pane, not yet in, or gone out, can't be clicked)
@@ -429,13 +438,28 @@ export class SlideFrames {
       // (a text box played a paragraph at a time: each paragraph where its own animations put it)
       const cap = t.part.kind === 'text' && t.part.sel.captions.size === 1 && !t.part.sel.shapes.size ? this.doc.captions.get([...t.part.sel.captions][0]) : undefined;
       if (cap && this.layers.some((l) => l.part.para !== undefined && l.part.sel.captions.has(cap.id))) {
-        if (this.onParas(cap, this.layoutOf(cap), p, done, idle, (_q, at) => inside(at) || null)) return key;
+        if (this.onParas(cap, this.layoutOf(cap), p, done, idle, (_q, at) => inside(at) || null)) hit(key, t.part);
         continue;
       }
       const q = this.unmovedIn((part) => part === t.part || !!this.sharing.get(t.part)?.some((l) => l.part === part), p, done, idle);
-      if (inside(q)) return key;
+      if (inside(q)) hit(key, t.part);
     }
-    return null;
+    return (top as { key: string } | null)?.key ?? null;
+  }
+
+  /** The picture, table or filled shape in front at a point on the slide, and its place in the drawing order, if there is one. */
+  private covering(p: Vec, done: number, fired?: Map<string, { done: number; t: number }>): { id: number; rank: number } | null {
+    const over = this.shapesAt(p, done, fired).filter(({ s, q }) => covers(s, q));
+    if (!over.length) return null;
+    const rank = this.stackRank();
+    return over.map(({ s }) => ({ id: s.id, rank: rank.get(`shape:${s.id}`) ?? 0 })).reduce((a, b) => (b.rank > a.rank ? b : a));
+  }
+
+  /** A part's place in the drawing order: its frontmost object's. */
+  private partRank(part: Part): number {
+    const rank = this.stackRank(), { shapes, captions, atoms, arrows } = part.sel;
+    return Math.max(0, ...[...shapes].map((id) => rank.get(`shape:${id}`) ?? 0), ...[...captions].map((id) => rank.get(`caption:${id}`) ?? 0),
+      ...[...atoms].map((id) => rank.get(`atom:${id}`) ?? 0), ...[...arrows].map((id) => rank.get(`arrow:${id}`) ?? 0));
   }
 
   /**
@@ -490,6 +514,9 @@ export class SlideFrames {
     const rank = hits.length > 1 ? this.stackRank() : new Map<string, number>();
     const top = hits.sort((a, b) => (rank.get(`shape:${a.id}`) ?? 0) - (rank.get(`shape:${b.id}`) ?? 0)).pop();
     if (!top?.link) return null;
+    // (a link in text drawn in front of the shape is what a click there opens)
+    const text = this.textLinkAt(px, py, done, fired);
+    if (text && text.rank > (this.stackRank().get(`shape:${top.id}`) ?? 0)) return null;
     // (the box it shows in: a turned shape's turned one, moved, grown or turned by its animations, which a zoom grows from)
     const b = this.movedBox('shapes', top.id, shapeBox(top), done, fired);
     const r = { x1: x + b.x1 * k, y1: y + b.y1 * k, x2: x + b.x2 * k, y2: y + b.y2 * k };
@@ -576,21 +603,27 @@ export class SlideFrames {
     return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
   }
 
-  /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>` (worked out once for each version of the slide). */
+  /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>`, with each atom's and arrow's, `atom:<id>` and `arrow:<id>` (worked out once for each version of the slide). */
   private stackRank(): Map<string, number> {
-    if (this.ranks?.version === this.doc.version) return this.ranks.rank;
+    if (this.ranks?.version === this.doc.stamp) return this.ranks.rank;
     const out = new Map<string, number>();
-    stackItems(this.doc).forEach((it, i) => { if (it.kind === 'shape' || it.kind === 'caption') out.set(`${it.kind}:${it.ids[0]}`, i); });
-    this.ranks = { version: this.doc.version, rank: out };
+    stackItems(this.doc).forEach((it, i) => { for (const id of it.ids) out.set(`${it.kind === 'structure' ? 'atom' : it.kind}:${id}`, i); });
+    this.ranks = { version: this.doc.stamp, rank: out };
     return out;
   }
-  private ranks?: { version: number; rank: Map<string, number> };
+  private ranks?: { version: string; rank: Map<string, number> };
 
   /** The link in the slide's text at a point on the canvas (CSS pixels), if any. */
   linkAt(px: number, py: number, done = 0, fired?: Map<string, { done: number; t: number }>): string | null {
+    return this.textLinkAt(px, py, done, fired)?.link ?? null;
+  }
+
+  /** linkAt(), with its text box's place in the drawing order: the one in front, of several there. */
+  private textLinkAt(px: number, py: number, done: number, fired?: Map<string, { done: number; t: number }>): { link: string; rank: number } | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
     const doc = this.doc;
+    let top: { link: string; rank: number } | null = null;
     for (const c of doc.captions.values()) {
       if (c.hidden || !c.runs.some((r) => r.link) || !this.showing(done, 'captions', c.id, fired)) continue;
       const lay = this.layoutOf(c);
@@ -598,15 +631,12 @@ export class SlideFrames {
       // each paragraph by its own when it is played a paragraph at a time)
       const span = this.onParas(c, lay, p, done, fired, (q) => linkAtPoint(lay, c.runs, q.x - c.x, q.y - c.y));
       if (!span) continue;
+      const rank = this.stackRank().get(`caption:${c.id}`) ?? 0;
       // (not when a picture, table or filled shape is drawn over the text there)
-      const over = this.shapesAt(p, done, fired).filter(({ s, q }) => covers(s, q)).map(({ s }) => s);
-      if (over.length) {
-        const rank = this.stackRank(), mine = rank.get(`caption:${c.id}`) ?? 0;
-        if (over.some((s) => (rank.get(`shape:${s.id}`) ?? 0) > mine)) continue;
-      }
-      return span.link;
+      if ((this.covering(p, done, fired)?.rank ?? -1) > rank || (top && top.rank >= rank)) continue;
+      top = { link: span.link, rank };
     }
-    return null;
+    return top;
   }
 
   /** The text at a point on the canvas (CSS pixels from its corner) that `want`s, the last one if several. */
@@ -614,14 +644,20 @@ export class SlideFrames {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
     const doc = this.doc;
-    let top: Caption | null = null;
+    let top: Caption | null = null, best = -1;
     for (const c of doc.captions.values()) {
       if (c.hidden || !want(c) || !this.showing(done, 'captions', c.id, fired)) continue;
       const lay = this.layoutOf(c);
       // (where the point is on the text as drawn: moved, grown or turned by its animations so far,
       // each paragraph by its own when it is played a paragraph at a time)
       const b = lay.box, m = 2;
-      if (this.onParas(c, lay, p, done, fired, (q) => q.x - c.x >= b.x1 - m && q.x - c.x <= b.x2 + m && q.y - c.y >= b.y1 - m && q.y - c.y <= b.y2 + m || null)) top = c;
+      if (this.onParas(c, lay, p, done, fired, (q) => q.x - c.x >= b.x1 - m && q.x - c.x <= b.x2 + m && q.y - c.y >= b.y1 - m && q.y - c.y <= b.y2 + m || null)) {
+        // (the one in front, and not where a picture, table or filled shape is drawn over it)
+        const rank = this.stackRank().get(`caption:${c.id}`) ?? 0;
+        if (rank < best || (this.covering(p, done, fired)?.rank ?? -1) > rank) continue;
+        top = c;
+        best = rank;
+      }
     }
     return top;
   }
@@ -797,7 +833,7 @@ export function morphKey(doc: Doc, part: Part): { kind: string; key: string; rol
     }
     case 'picture': {
       const sh = doc.shapes.get(Math.min(...s.shapes));
-      return { kind: 'picture', key: (sh?.src ?? '').slice(-64), role: '' };
+      return { kind: 'picture', key: sh?.src ? keptHash(sh, 'src', sh.src) : '', role: '' };
     }
     case 'shape': {
       const sh = doc.shapes.get(Math.min(...s.shapes));
@@ -1097,7 +1133,7 @@ export class Player {
     const from = document.createElement('canvas');
     from.width = this.canvas.width;
     from.height = this.canvas.height;
-    from.getContext('2d')?.drawImage(this.canvas, 0, 0);
+    this.snapshot(from);
     this.wasDone = this.done;
     this.i = i;
     this.framesBy.clear();
@@ -1111,6 +1147,14 @@ export class Player {
     this.paint();
     this.loop();
     this.onChange();
+  }
+
+  /** The slide showing, copied onto `to` for a transition to go from: the slide itself while the screen is black or white (B or W) over it. */
+  private snapshot(to: HTMLCanvasElement): void {
+    const ctx = to.getContext('2d');
+    if (!ctx) return;
+    if (this.coverWith && this.framesBy.size) this.drawNow(ctx, -1, this.firedAt(performance.now()));
+    else ctx.drawImage(this.canvas, 0, 0);
   }
 
   constructor(private canvas: HTMLCanvasElement, private deck: Deck, private fill = '#000') {}
@@ -1934,7 +1978,7 @@ export class Player {
       from = document.createElement('canvas');
       from.width = this.canvas.width;
       from.height = this.canvas.height;
-      from.getContext('2d')?.drawImage(this.canvas, 0, 0);
+      this.snapshot(from);
     }
     const was = this.framesBy.size && this.i !== i ? this.i : undefined;
     // a morph pairs things by where they are on two slides: not into or out of a canvas, where places are on the canvas

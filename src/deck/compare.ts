@@ -8,10 +8,12 @@
 import type { Contents, Caption, Atom, Bond, Shape, Arrow } from '../model';
 import type { Anim, AnimTarget, Transition } from './animation';
 import type { Background } from './background';
-import type { SlideHF } from './deck';
+import type { NotesKept, SlideHF } from './deck';
 import type { CanvasData } from './canvas';
 import { notesCharLooks, type NotesLook } from './notes-look';
-import type { PinnedComment } from '../document/comments';
+import { commentPlace, type CommentNote, type PinnedComment } from '../document/comments';
+import { keyAsSaved } from './canvas';
+import { keptHash } from '../long-hash';
 
 /**
  * Metals whose four-coordinate complexes are square planar, as d8 ions: Ni(II), Pd(II), Pt(II),
@@ -29,7 +31,7 @@ export interface SlideView {
    * What else Accept brings over with the slide (not given: not compared): its comments, the
    * references it cites and how they look, its canvas keyframes and its speaker notes' formatting.
    */
-  extra?: { comments?: PinnedComment[]; /** Each reference the slide shows, as it is (not its id in its deck). */ refs?: unknown[]; refLook?: unknown; refList?: unknown; canvas?: CanvasData; notesLook?: NotesLook; ownItems?: boolean };
+  extra?: { comments?: PinnedComment[]; /** Each reference the slide shows, as it is (not its id in its deck). */ refs?: unknown[]; refLook?: unknown; refList?: unknown; canvas?: CanvasData; notesLook?: NotesLook; notesKept?: NotesKept; ownItems?: boolean };
 }
 
 export type SlideChange =
@@ -151,6 +153,8 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       // (a centre whose faces are told relative to its neighbours' (`related`, below) needs no wedge as drawn either)
       const related = new Set<number>();
       const plain = (b: Bond): boolean => stereo(b) && (!done || signs.has(b.a1) || flat.has(b.a1) || poly.has(b.a1) || related.has(b.a1));
+      /** An atom with no hand and no other telling of its faces. */
+      const handless = (x: Atom): boolean => !signs.has(x.id) && !flat.has(x.id) && !poly.has(x.id) && !related.has(x.id);
       const look = (b: Bond): string => (b.display === 'hollowWedge' ? 'wedge' : b.display);
       const edge = (b: Bond, from: number): string => {
         const other = from === b.a1 ? b.a2 : b.a1;
@@ -282,6 +286,8 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       // (while some are still alike, a wedge or hash from such a centre is kept as drawn, so where they sit still counts: the key used
       // when no more can be singled out)
       done = true;
+      // (so is a hydrogen drawn as a dot or a dash on one)
+      if (left && frag.some((x) => hOf(x) && handless(x))) sig = new Map(frag.map((x) => [x.id, hOf(x) && handless(x) ? hashOf(`${sig.get(x.id)}h${hOf(x)}`) : sig.get(x.id)!]));
       if (left) refine();
       // a centre with five or six bonds: which ligands are trans to which (opposite, in three dimensions, a wedge's far end out of the
       // page), and the turn of each three told apart (a mirror image turns each the other way; an arrangement that is its own mirror
@@ -320,6 +326,9 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
           const mark = b.a1 === id && stereo(b) ? (UP[b.display] > 0 ? 'w' : 'h') : '';
           return { turn: Math.atan2(n.y - x.y, n.x - x.x), tag: `${sig.get(n.id)}${mark ? `:${mark}` : ''}` };
         }).sort((p, q) => p.turn - q.turn).map((e) => e.tag);
+        // (a hydrogen drawn as a dot or a dash points straight out of or into the page: marked too, on each neighbour alike)
+        const h = hOf(x);
+        if (h) round.forEach((t, k) => { if (!/:[wh]$/.test(t)) round[k] = `${t}:${h > 0 ? 'w' : 'h'}`; });
         // (the same, flipped over with its wedges turned to hashes, goes round the other way with the marks turned)
         const over = [...round].reverse().map((t) => t.replace(/:([wh])$/, (_, m: string) => (m === 'w' ? ':h' : ':w')));
         return `${sig.get(id)}@${[round, over].flatMap((r) => r.map((_, k) => [...r.slice(k), ...r.slice(0, k)].join(','))).sort()[0]}`;
@@ -404,7 +413,8 @@ function sameWay(x: { angle: number }, y: { angle: number }): boolean {
 function shapeKey(s: Shape): string {
   if (s.chart) return `chart:${stable(s.chart.chart)}:${stable(s.chart.cells)}`;
   if (s.math) return `math:${s.math.tex}`;
-  if (s.kind === 'picture') return `picture:${s.src?.length}:${s.src?.slice(-64)}`;
+  // (by all of its data: an edited picture can be as long as the one before and end as it did)
+  if (s.kind === 'picture') return `picture:${s.src ? keptHash(s, 'src', s.src) : ''}`;
   if (s.kind === 'table') return `table:${stable(s.table)}`;
   const { id: _i, x1: _a, y1: _b, x2: _c, y2: _d, z: _z, ...look } = s;
   return `shape:${stable(look)}`;
@@ -512,9 +522,10 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   }
   if (a.extra && b.extra) {
     const x = a.extra, y = b.extra;
-    // (each comment by what it says and who said it, and where it is pinned: not by the number each deck gives it,
-    // nor by the order the two decks keep them in)
-    const notes = (l?: PinnedComment[]) => stable((l ?? []).map(({ id: _id, ...c }) => stable(c)).sort());
+    // (each comment by what it says and who said it, and where it is pinned, to the eighth of a point a PowerPoint
+    // file keeps: not by the numbers each deck gives it, its replies and its people, nor by the order the two decks keep them in)
+    const note = ({ pptAuthor: _p, ...n }: CommentNote) => ({ ...n, id: undefined });
+    const notes = (l?: PinnedComment[]) => stable((l ?? []).map((c) => stable({ ...note(c), x: commentPlace(c.x), y: commentPlace(c.y), replies: c.replies?.length ? c.replies.map(note) : undefined })).sort());
     if (notes(x.comments) !== notes(y.comments)) out.push('Comments changed');
     // (each reference by its details, not its link to the item in Zotero's or another manager's library, and a References
     // slide by what it lists, not the bibliography Zotero last wrote for it: those follow what is compared, see below)
@@ -527,21 +538,40 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     const canvas = (c?: CanvasData) => (c?.keys.length ? c : null);
     // (its keyframes, or else its background and how it is shown)
     const cx = canvas(x.canvas), cy = canvas(y.canvas);
-    if (stable(cx?.keys ?? null) !== stable(cy?.keys ?? null)) out.push('Canvas keyframes changed');
-    else if (stable(cx) !== stable(cy)) out.push('Canvas changed');
+    if (stable(cx?.keys.map(keyAsSaved) ?? null) !== stable(cy?.keys.map(keyAsSaved) ?? null)) out.push('Canvas keyframes changed');
+    else if (stable(cx && { ...cx, keys: null }) !== stable(cy && { ...cy, keys: null })) out.push('Canvas changed');
     // (the notes' bold, italic and underlined words, each character's look, when their words are the same: the same
     // look split into other runs, or plain runs and none, is no change; a look kept for other words is none)
     const look = (v: SlideView) => {
       const t = v.notes.trim(), from = v.notes.length - v.notes.trimStart().length;
       return stable(notesCharLooks(v.notes, v.extra?.notesLook).slice(from, from + t.length));
     };
-    if (a.notes.trim() === b.notes.trim() && look(a) !== look(b)) out.push('Speaker notes formatting changed');
+    // (and what else PowerPoint gave the same words, a color, a size, a bullet, a link, when both decks still hold its copy of them)
+    const kept = (v: SlideView) => (v.extra?.notesKept?.xml && v.extra.notesKept.text === v.notes ? v.extra.notesKept : null);
+    const ka = kept(a), kb = kept(b);
+    if (a.notes.trim() === b.notes.trim() && (look(a) !== look(b) || (ka && kb && keptNotesKey(ka) !== keptNotesKey(kb)))) out.push('Speaker notes formatting changed');
     if (!!x.ownItems !== !!y.ownItems) out.push(y.ownItems ? 'Layout items unlocked' : 'Layout items locked');
     // (not compared, as they follow what is: `zotero`, what Zotero last wrote for the references compared above (and so
-    // the list's `zotero` and each reference's `live` link above), and `notesKept`, PowerPoint's own copy of the notes
-    // compared above, saved back while they are unchanged)
+    // the list's `zotero` and each reference's `live` link above), and the pictures and shapes on a notes page in `notesKept`)
   }
   return out;
+}
+
+/**
+ * PowerPoint's copy of a slide's notes, to tell whether two look the same: what PowerPoint writes
+ * for itself (the proofing language, spelling marks, a paragraph's last mark) and how it splits
+ * alike words into runs left out, and each link by where it goes rather than its number.
+ */
+function keptNotesKey(k: NotesKept): string {
+  let x = k.xml.replace(/<[^<>]*>/g, (tag) => tag
+    .replace(/\s(?:xmlns(?::[\w-]+)?|lang|altLang|dirty|err|smtClean|noProof)="[^"]*"/g, '')
+    .replace(/="__REL_(\d+)__"/g, (_m, n: string) => { const r = k.rels[Number(n)]; return `="${hashOf(stable(r ? [r.type, r.target ?? '', r.data ?? ''] : null))}"`; })
+    .replace(/\s+(\/?>)$/, '$1'));
+  x = x.replace(/<a:endParaRPr\b(?:[^<>]*\/>|[\s\S]*?<\/a:endParaRPr>)/g, '').replace(/<a:(rPr|pPr|lstStyle|bodyPr)\s*(?:\/>|><\/a:\1>)/g, '');
+  // (two runs in a row with the same look are one)
+  const runs = /<a:r>((?:<a:rPr\b(?:[^<>]*\/>|(?:(?!<\/a:rPr>)[\s\S])*<\/a:rPr>))?)<a:t>([^<]*)<\/a:t><\/a:r><a:r>\1<a:t>/;
+  for (let m = runs.exec(x); m; m = runs.exec(x)) x = x.slice(0, m.index) + `<a:r>${m[1]}<a:t>${m[2]}` + x.slice(m.index + m[0].length);
+  return x;
 }
 
 /** A slide's own look for its reference lines, or null for none (an empty one is none). */

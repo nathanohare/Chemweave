@@ -7,7 +7,6 @@ import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
 import { compareDecks, matchSlides, stable, type SlideChange, type SlideView } from '../deck/compare';
-import { isFileVersion } from '../deck/other-version';
 import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
 
 export interface SlideCompareHost {
@@ -32,8 +31,9 @@ export function viewsOf(d: Deck): SlideView[] {
   };
   // (a reference by what it is, not by the id each deck gives it: the same paper cited in both versions is no change;
   // a References slide set to list them all shows the deck's whole list, which Accept brings over with it)
-  const refOf = (id: string): unknown => { const r = d.references.find((x) => x.id === id); if (!r) return id; const { id: _id, ...rest } = r; return rest; };
-  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.map(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, ownItems: s.ownItems } }));
+  // (one deleted from the deck's list since shows nothing on the slide, so it is none)
+  const refOf = (id: string): unknown[] => { const r = d.references.find((x) => x.id === id); if (!r) return []; const { id: _id, ...rest } = r; return [rest]; };
+  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.flatMap(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, notesKept: s.notesKept, ownItems: s.ownItems } }));
 }
 
 type State = 'open' | 'accepted' | 'rejected';
@@ -232,21 +232,17 @@ export class SlideComparePane {
   private accept(it: Item, ids?: Map<number, number>): boolean {
     const mine = this.mine!, theirs = this.theirs!;
     const c = it.change;
-    // (a version read from a file numbers its slides by their places there: a link to one of its slides goes to
-    // the slide here matched with it, where that is now. Another open version numbers them as this deck does,
-    // so its links already name the right slides here and stay as they are)
-    const file = isFileVersion(theirs);
+    // (each deck numbers its slides by their places when it is opened, so another version's numbers are this deck's
+    // only by chance: a link to one of its slides goes to the slide here matched with it, where that is now, and
+    // to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
     const links = new Map<number, number>();
-    if (file) {
-      for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
-      // (and to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
-      for (const o of this.items) {
-        if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
-        const t = theirs.slides[o.change.theirs];
-        if (t) links.set(t.id, o.made.id);
-      }
+    for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
+    for (const o of this.items) {
+      if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
+      const t = theirs.slides[o.change.theirs];
+      if (t) links.set(t.id, o.made.id);
     }
-    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), ...(file ? { links, theirs: theirs.slides.map((x) => x.id) } : {}) });
+    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), links, theirs: theirs.slides.map((x) => x.id) });
     if (c.kind === 'inserted') {
       const after = this.after(it);
       mine.pasteSlides(from(c.theirs), false, after);

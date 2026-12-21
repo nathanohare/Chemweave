@@ -21585,9 +21585,9 @@ if (!renderer.page && !deckNow()) renderer.page = drawingBackdrop;
 const drawingShown = () => !deckNow() && !editor.paused;
 
 /** What the edge arrows point to: each structure, and (when set) text, arrows and shapes. Worked out again when the drawing changes, not while dragging. */
-let targetsCache: { version: number; to: OrientPrefs['arrowsTo']; list: Target[] } | null = null;
+let targetsCache: { version: string; to: OrientPrefs['arrowsTo']; list: Target[] } | null = null;
 function arrowTargets(): Target[] {
-  if (targetsCache && (targetsCache.version === doc.version || editor.dragging) && targetsCache.to === orientPrefs.arrowsTo) return targetsCache.list;
+  if (targetsCache && (targetsCache.version === doc.stamp || editor.dragging) && targetsCache.to === orientPrefs.arrowsTo) return targetsCache.list;
   const list: Target[] = [];
   const box = (pts: { x: number; y: number }[]) => {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -21600,7 +21600,7 @@ function arrowTargets(): Target[] {
     for (const r of doc.arrows.values()) list.push({ what: 'arrow', box: box([r.tail, r.head]) });
     for (const sh of doc.shapes.values()) list.push({ what: 'shape', box: { x1: Math.min(sh.x1, sh.x2), y1: Math.min(sh.y1, sh.y2), x2: Math.max(sh.x1, sh.x2), y2: Math.max(sh.y1, sh.y2) } });
   }
-  targetsCache = { version: doc.version, to: orientPrefs.arrowsTo, list };
+  targetsCache = { version: doc.stamp, to: orientPrefs.arrowsTo, list };
   return list;
 }
 
@@ -21658,9 +21658,9 @@ function gridPage(): PageSetup | null {
 }
 
 /** The pages with something on them, worked out again when the drawing changes. */
-let usedCache: { doc: Doc; version: number; w: number; h: number; set: Set<string> } | null = null;
+let usedCache: { doc: Doc; version: string; w: number; h: number; set: Set<string> } | null = null;
 function pagesInUse(p: PageSetup): Set<string> {
-  if (usedCache && usedCache.doc === doc && usedCache.version === doc.version && usedCache.w === p.w && usedCache.h === p.h) return usedCache.set;
+  if (usedCache && usedCache.doc === doc && usedCache.version === doc.stamp && usedCache.w === p.w && usedCache.h === p.h) return usedCache.set;
   const r = doc.style.labelSize * 0.5;
   const boxes: Rect[] = [];
   for (const a of doc.atoms.values()) boxes.push({ x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r });
@@ -21672,7 +21672,7 @@ function pagesInUse(p: PageSetup): Set<string> {
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused
   if (!set.size) set.add(pageKey(0, 0));
-  usedCache = { doc, version: doc.version, w: p.w, h: p.h, set };
+  usedCache = { doc, version: doc.stamp, w: p.w, h: p.h, set };
   return usedCache.set;
 }
 

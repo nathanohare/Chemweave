@@ -11,16 +11,17 @@ import type { Doc } from '../model';
 import type { Deck } from '../deck/deck';
 import type { Selection } from '../editor/editor';
 import { selectionBox } from '../editor/arrange';
+import { paintedBox } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
 import {
-  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
+  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, splitParas, partOf, partName, targetOf, buildSteps,
   mainAnims, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
   type Anim, type CameraMove, type AnimTarget, type Effect, type Part, type PathKind, type Transition, type TransitionKind,
 } from '../deck/animation';
 import type { View } from '../render/renderer';
-import { Player } from '../deck/playback';
-import { isCamera, timedCamera } from '../deck/canvas';
+import { captionParas, paraBands, Player } from '../deck/playback';
+import { isCamera, timedCamera, unionRect } from '../deck/canvas';
 import { onImageReady } from '../render/images';
 
 export interface AnimationHooks {
@@ -129,7 +130,8 @@ export function markerBox(doc: Doc, p: Part): Rect | null {
   if (!memo || memo.version !== doc.version || memo.restores !== doc.restores) markerBoxes.set(doc, (memo = { version: doc.version, restores: doc.restores, boxes: new Map() }));
   const ids = (x: Set<number>) => [...x].join(',');
   const key = `${p.kind}|${p.para ?? ''}|${ids(p.sel.atoms)}|${ids(p.sel.bonds)}|${ids(p.sel.captions)}|${ids(p.sel.arrows)}|${ids(p.sel.shapes)}`;
-  if (!memo.boxes.has(key)) memo.boxes.set(key, selectionBox(doc, p.sel, plainMeasure(doc)));
+  // (one paragraph of a text box: its own band)
+  if (!memo.boxes.has(key)) memo.boxes.set(key, p.para !== undefined && p.sel.captions.size ? paraBands(doc, Math.min(...p.sel.captions))[p.para] ?? null : selectionBox(doc, p.sel, plainMeasure(doc)));
   return memo.boxes.get(key)!;
 }
 
@@ -907,13 +909,16 @@ export class AnimationUI {
     if (!anims.length) return;
     const doc = this.hooks.doc();
     const parts = slideParts(doc);
+    // (an animation of one paragraph is marked at that paragraph, as it plays there; a turned text box plays whole)
+    const paras = splitParas(parts, anims.filter((a) => captionParas(doc, a.target.id)), (id) => captionParas(doc, id)?.length ?? 1);
+    const partFor = (t: AnimTarget) => (t.para === undefined ? undefined : partOf(paras, t)) ?? partOf(parts, t);
     const steps = buildSteps(mainAnims(anims));
     const labels = new Map<Part, string[]>();
     let n = 0;
     for (const st of steps) {
       if (!st.auto) n++;
       for (const it of st.items) {
-        const p = partOf(parts, it.anim.target);
+        const p = partFor(it.anim.target);
         if (!p) continue;
         const l = labels.get(p) ?? [];
         const s = String(st.auto ? 0 : n);
@@ -922,7 +927,7 @@ export class AnimationUI {
       }
     }
     for (const a of anims) {
-      const p = a.trigger ? partOf(parts, a.target) : undefined;
+      const p = a.trigger ? partFor(a.target) : undefined;
       if (!p) continue;
       const l = labels.get(p) ?? [];
       if (!l.includes('⚡')) l.push('⚡');
@@ -940,7 +945,7 @@ export class AnimationUI {
     ctx.save();
     for (const [ai, a] of anims.entries()) {
       if (a.effect !== 'path') continue;
-      const p = partOf(parts, a.target);
+      const p = partFor(a.target);
       const b = p && box(p);
       if (!p || !b) continue;
       const o = held.get(p) ?? { x: 0, y: 0 };
@@ -967,8 +972,10 @@ export class AnimationUI {
     ctx.save();
     ctx.font = `${11 * k}px system-ui, sans-serif`;
     for (const [p, l] of labels) {
-      const b = box(p);
+      let b = box(p);
       if (!b) continue;
+      // (beside all the object paints: its glow, shadow and reflection too)
+      for (const id of p.sel.shapes) { const s = doc.shapes.get(id); if (s) b = unionRect(b, paintedBox(s)); }
       const text = l.join(', ');
       const w = ctx.measureText(text).width + 8 * k, h = 15 * k;
       const x = b.x1 - w - 3 * k, y = b.y1;
