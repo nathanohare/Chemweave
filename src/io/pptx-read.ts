@@ -42,7 +42,7 @@ import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
-import { readPictureFx } from './picture-xml';
+import { readAdjustGd, readPictureFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { templateName } from '../deck/templates';
@@ -1388,7 +1388,7 @@ class Reader {
       ...refs,
       layout: lay, contents: back ? followIds(doc.contents(), back) : doc.contents(), ...this.notes(path),
       ...(background ? { background } : {}), ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}), ...(hf ? { hf } : {}),
-      ...(transition && (transition.kind !== 'none' || transition.advanceAfter) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
+      ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
       ...(comments.length ? { comments } : {}), ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
     };
   }
@@ -1511,7 +1511,7 @@ class Reader {
     const body = kids(n.tree, 'sp').find((sp) => phOf(sp)?.type === 'body');
     const tx = kid(body, 'txBody');
     const { text, looks } = this.notesText(tx);
-    const notes = text.replace(/\s+$/, '');
+    const notes = text.trimEnd();
     // the notes page's other things: pictures, text boxes and shapes added in Notes Page view, kept
     // as they are (not its placeholders: the slide's picture, the notes, and the notes master's
     // header, footer, date and number, which it makes again) (coordinators #712)
@@ -2909,10 +2909,9 @@ class Reader {
       const look = this.look(sp, spPr);
       const sh: Omit<Shape, 'id'> = { kind: 'geo', geo, ...where, ...flips(box), color: look.line ?? look.fill ?? '#000000' };
       // its adjust values (corner size, head length...), kept to write back while it is the same preset
-      const gds = kids(kid(spPr, 'prstGeom', 'avLst'), 'gd').filter((g) => /^[A-Za-z0-9]+$/.test(g.getAttribute('name') ?? '') && /^val [+-]?\d+$/.test(g.getAttribute('fmla') ?? ''));
-      const named = new Map<string, string>();
-      for (const g of gds) if (!named.has(g.getAttribute('name')!)) named.set(g.getAttribute('name')!, g.getAttribute('fmla')!.replace('val +', 'val '));
-      if (named.size) sh.adjust = { prst, gd: [...named].map(([n, f]) => `<a:gd name="${n}" fmla="${f}"/>`).join('') };
+      // (as many and as long as the writer writes them back: the same reading as a picture's shape, readAdjustGd)
+      const gd = readAdjustGd(kid(spPr, 'prstGeom'));
+      if (gd) sh.adjust = { prst, gd };
       // an action button, or any shape with an action on a click
       const click = this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
       if (click) sh.link = click;
@@ -4139,7 +4138,7 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
     // its notes, as kept, with their formatting; or as PowerPoint has them, when their text or formatting
     // was changed there (a file's notes are read without the spaces they end in, and with \n line breaks)
     const last = out[out.length - 1];
-    const trimmed = keep.notes.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+    const trimmed = keep.notes.replace(/\r\n?/g, '\n').trimEnd();
     const keptLook = keep.notesLook ?? (s.notes === keep.notes ? s.notesLook : undefined);
     const looks = (t: string, l: NotesLook | undefined) => JSON.stringify(notesCharLooks(t, l).slice(0, s.notes.length));
     if (s.notes !== trimmed || looks(keep.notes, keep.notesLook) !== looks(s.notes, s.notesLook)) {

@@ -31,7 +31,7 @@ import { DEG, boundArcDegrees } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, MAX_PART_NESTING } from './xml';
+import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
@@ -53,7 +53,8 @@ import { stereoAnchor, stereoSense } from '../chem/stereo';
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
-import { minOf, maxOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
+import { cutTo } from '../text/space-runs';
 import { plainMeasure } from '../chem/reaction';
 
 export interface ReadStats {
@@ -239,6 +240,9 @@ function innerHasStereo(inner: Element): boolean {
   return false;
 }
 
+/** The error for a ChemDraw file nested more than `levels` deep, naming the limit. */
+const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read: it has objects nested too deeply (more than ${levels.toLocaleString('en-US')} levels).`);
+
 /**
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
  * names by those ids, such as a slide's own references kept beside its drawings, find them again).
@@ -253,8 +257,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
   const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
-  // (nested far deeper than is read, MAX_NESTING below: refused before it is parsed, which took the command line minutes)
-  if (nestedDeeperThan(text, MAX_PART_NESTING)) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
+  // (nested deeper than is read, MAX_NESTING below, or than the command line's --max-nesting: refused
+  // before it is parsed, which took the command line minutes. The root element is a level of the text
+  // but not of nestingDepth, hence the one more)
+  const most = Math.min(partNestingLimit(), MAX_NESTING + 1);
+  if (nestedDeeperThan(text, most)) throw tooDeep(most - (most > MAX_NESTING ? 1 : 0));
   let xml = parse(text);
   /** The text that was read: the source a save starts from (not the bytes after the drawing, nor a damaged file's unreadable end). */
   let readText = text;
@@ -279,7 +286,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const root = xml.documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('This does not look like a CDXML file.');
   // (the drawing is read by walks that call themselves once per level: a file nested thousands deep is refused, not read until the stack overflows)
-  if (nestingDepth(root) > MAX_NESTING) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
+  if (nestingDepth(root) > MAX_NESTING) throw tooDeep(MAX_NESTING);
   decodeTags(root);
   hoistOwnTags(root);
   const doc = new Doc();
@@ -445,7 +452,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
 
   const fonts = new Map<string, string>();
   const ft = all.find((e) => e.nodeName === 'fonttable');
-  if (ft) for (const f of kids(ft)) if (f.nodeName === 'font') fonts.set(f.getAttribute('id') ?? '', f.getAttribute('name') ?? 'Arial');
+  // (a font's name is cut to 80 characters, as the style's fonts are: a damaged file can make it any length)
+  if (ft) for (const f of kids(ft)) if (f.nodeName === 'font') fonts.set(f.getAttribute('id') ?? '', cutTo(f.getAttribute('name') ?? 'Arial', 80));
   // the drawing's label and caption fonts (a Symbol font is only for single characters)
   for (const [attr, key] of [['LabelFont', 'labelFont'], ['CaptionFont', 'captionFont']] as const) {
     const name = fonts.get(root.getAttribute(attr) ?? '');
@@ -1020,7 +1028,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const c = captionOf(t);
       if (!c) return;
       if (cell.runs.length) cell.runs.push({ text: '\n' });
-      cell.runs.push(...c.runs);
+      pushAll(cell.runs, c.runs);
       if (c.paras) cell.paras = c.paras;
       // text lined up on purpose keeps it; ChemDraw's own text sits where it was clicked, so
       // it takes its column's alignment here

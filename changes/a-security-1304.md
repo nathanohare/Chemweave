@@ -1,0 +1,6 @@
+Fixed: Files: a color read from a file for a spreadsheet cell, a table, a shape style or text from a web page is used only when it is written as CSS writes colors; other text in its place is left out, as an unreadable color already was.
+Fixed: Canvas: File ▸ Check Figure for Journal reads colors written with percentages, hsl() or a color name correctly when it judges whether a figure is in color.
+Fixed: Review: Check Accessibility checks text and fills whose color is written with hsl(), instead of leaving them out.
+Fixed: Document: a link whose address starts with a space of any kind, a control or format character, or another character that is drawn blank is judged by the address after it, so a link to another program's address is not kept or followed.
+Fixed: SI Project: on a disk that doesn't tell capital letters apart (as Windows and macOS usually don't), a build folder whose name is stored with capital letters is left out of snapshots and of the saved project file, and a snapshots folder so named is left out of snapshots, like the lowercase folders. Elsewhere, a folder named Build or Snapshots is your own and is kept.
+Fixed: SI Project: undoing a change that wrote a file in a linked folder no longer moves away the file the link leads to, and no longer fails when the change made a new file there.

@@ -16,6 +16,7 @@
 import type { Item, Seg } from './render/vector';
 import { turnedCorners, type Rect } from './geom';
 import { cropFraction } from './render/crop';
+import { colorChannels } from './render/css-color';
 
 const MM = 72 / 25.4;
 const CM = 72 / 2.54;
@@ -279,25 +280,8 @@ export function itemBox(it: Item): Rect | null {
   return it.angle ? around(r, { x: it.x, y: it.y }, -it.angle) : r;
 }
 
-/** "#rrggbb", "#rgb" or "rgb(…)/rgba(…)" as 0–255 channels and alpha; null for anything else. */
-function channels(c: string | undefined): [number, number, number, number] | null {
-  if (!c) return null;
-  const s = c.trim().toLowerCase();
-  let m = /^#([0-9a-f]{3,8})$/.exec(s);
-  if (m) {
-    const h = m[1].length <= 4 ? m[1].split('').map((x) => x + x).join('') : m[1];
-    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length >= 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1];
-  }
-  m = /^rgba?\(([^)]+)\)$/.exec(s);
-  if (m) {
-    const p = m[1].split(/[\s,/]+/).filter(Boolean).map((x) => parseFloat(x));
-    return [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, p[3] ?? 1];
-  }
-  if (s === 'black') return [0, 0, 0, 1];
-  if (s === 'white') return [255, 255, 255, 1];
-  if (s === 'transparent') return [0, 0, 0, 0];
-  return null;
-}
+/** A colour as 0–255 channels and alpha (css-color.ts colorChannels: hex, a name, rgb() or hsl()); null for anything else. */
+const channels = colorChannels;
 
 /** Is this colour something other than black, white or a grey? */
 export function isColour(c: string | undefined): boolean {

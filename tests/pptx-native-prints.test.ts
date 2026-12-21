@@ -153,6 +153,15 @@ describe('design shapes changed in PowerPoint', () => {
     expect(odd.adjust).toEqual({ prst: 'roundRect', gd: '<a:gd name="adj2" fmla="val 7"/>' });
   });
 
+  it('read adjust values only within the limits they are written back under: a dozen, short names, up to ten digits', async () => {
+    const p = await deckWith(geo);
+    const withGd = (gd: string) => read(edited(p, SLIDE2, (x) => x.replace(/<a:prstGeom prst="roundRect"><a:avLst(\/>|><\/a:avLst>)/, `<a:prstGeom prst="roundRect"><a:avLst>${gd}</a:avLst>`))).adjust;
+    const many = Array.from({ length: 13 }, (_, i) => `<a:gd name="adj${i}" fmla="val ${i}"/>`);
+    expect(withGd(many.join(''))).toEqual({ prst: 'roundRect', gd: many.slice(0, 12).join('') });
+    expect(withGd(`<a:gd name="${'a'.repeat(25)}" fmla="val 1"/><a:gd name="adj" fmla="val 12345678901"/>`)).toBeUndefined();
+    expect(withGd(`<a:gd name="${'a'.repeat(24)}" fmla="val +1234567890"/>`)).toEqual({ prst: 'roundRect', gd: `<a:gd name="${'a'.repeat(24)}" fmla="val 1234567890"/>` });
+  });
+
   it('see a PowerPoint save that leaves out settings at their defaults as unchanged', () => {
     const spPr = (bevel: string) => fragment(`<p:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472c4"/></a:solidFill><a:effectLst><a:reflection stA="50000" stPos="0" endA="0" endPos="55000" dist="0" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/></a:effectLst><a:sp3d>${bevel}</a:sp3d></p:spPr>`);
     const ppt = fragment('<p:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill><a:effectLst><a:reflection stA="50000" endPos="55000" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/></a:effectLst><a:sp3d><a:bevelT/></a:sp3d></p:spPr>');

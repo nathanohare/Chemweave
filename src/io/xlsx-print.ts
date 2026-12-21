@@ -10,6 +10,7 @@ import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
+import { trimEndNewlines } from '../text/space-runs';
 
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
 const num = (v: string | null | undefined, d: number) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
@@ -382,7 +383,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       const paras = kids(tx, 'p');
       const text = paras.map((p) => kids(p).filter((r) => r.localName === 'r' || r.localName === 'fld' || r.localName === 'br').map((r) => (r.localName === 'br' ? '\n' : kid(r, 't')?.textContent ?? '')).join('')).join('\n');
       if (text.trim()) {
-        o.text = text.replace(/\n+$/, '');
+        o.text = trimEndNewlines(text);
         const rPr = tx.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'rPr')[0];
         if (rPr) {
           const sz = rPr.getAttribute('sz');

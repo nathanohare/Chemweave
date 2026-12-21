@@ -71,6 +71,8 @@ export class RichField {
     el.spellcheck = false;
     el.setAttribute('role', 'textbox');
     el.setAttribute('aria-label', o.label);
+    // (it pastes text only: the window types a paste's text in where the clipboard has no plain text, in main.ts)
+    el.dataset.pasteTextOnly = '';
     el.dataset.placeholder = o.placeholder;
     this.load(parts);
     this.was = this.key();

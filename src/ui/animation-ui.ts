@@ -173,8 +173,10 @@ export class AnimationUI {
     const trDur = this.$<HTMLInputElement>('#tr-dur');
     trDur.addEventListener('change', () => { const v = Number(trDur.value); if (v > 0) this.setTransition({ dur: v }); else this.refresh(); });
     const afterOn = this.$<HTMLInputElement>('#tr-after-on'), after = this.$<HTMLInputElement>('#tr-after');
-    afterOn.addEventListener('change', () => this.setTransition({ advanceAfter: afterOn.checked ? Number(after.value) || 5 : undefined }));
-    after.addEventListener('change', () => { const v = Number(after.value); this.setTransition({ advanceAfter: v > 0 ? v : undefined }); });
+    // (0 seconds is a time, as in PowerPoint: the slide goes on as soon as its animations have played; an empty box is none)
+    const afterTime = (): number | undefined => { const text = after.value.trim(), v = Number(text); return text && Number.isFinite(v) && v >= 0 ? v : undefined; };
+    afterOn.addEventListener('change', () => this.setTransition({ advanceAfter: afterOn.checked ? afterTime() ?? 5 : undefined }));
+    after.addEventListener('change', () => this.setTransition({ advanceAfter: afterTime() }));
     ribbon.querySelector('[data-tr="apply-all"]')!.addEventListener('click', () => {
       const deck = hooks.deck();
       if (!deck) return;
@@ -563,7 +565,7 @@ export class AnimationUI {
     const dur = t?.dur ?? DEFAULT_TRANSITION_DUR;
     this.showSpeed('#tr-speed', '#tr-dur', dur, kind === 'none');
     const afterOn = this.$<HTMLInputElement>('#tr-after-on'), after = this.$<HTMLInputElement>('#tr-after');
-    afterOn.checked = !!t?.advanceAfter;
+    afterOn.checked = t?.advanceAfter !== undefined;
     if (document.activeElement !== after) after.value = String(t?.advanceAfter ?? 5);
   }
 
