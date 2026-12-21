@@ -330,3 +330,27 @@ describe('a placeholder\'s fill and outline', () => {
     expect(shapes(readPptx(deck(() => title(''), { layout: title(xf(40, 20, 400, 60)) })))).toHaveLength(0);
   });
 });
+
+describe('a filled PowerPoint box holding only an equation', () => {
+  // [MS-ODRAWXML] a14:m: Office Math in a text box
+  const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math', A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
+  const eq = `<a14:m xmlns:a14="${A14}"><m:oMathPara xmlns:m="${M}"><m:oMath><m:r><a:rPr lang="en-US" sz="2000"/><m:t>x+y</m:t></m:r></m:oMath></m:oMathPara></a14:m>`;
+  const box = (spPr: string, words = '') => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Rectangle 1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(50, 50, 200, 80)}${rect}${spPr}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>${eq}${words}</a:p></p:txBody></p:sp>`;
+
+  it('keeps the box, behind the equation', async () => {
+    const got = readPptx(deck(() => box(`${solid('FFE699')}<a:ln w="25400">${solid('7F6000')}</a:ln>`)));
+    expect(shapes(got).map((s) => s.kind)).toEqual(['rect', 'picture']);
+    expect(shapes(got)[0]).toMatchObject({ filled: true, fillColor: '#ffe699', color: '#7f6000', lineWidth: 2, x1: 50, y1: 50, x2: 250, y2: 130 });
+    expect(shapes(got)[1].math?.tex).toBeTruthy();
+    expect(got.slides[0].contents.captions).toHaveLength(0);
+    expect(got.warnings.filter((w) => /equation/i.test(w))).toEqual([]);
+    const again = readPptx(await saveAgain(got));
+    expect(shapes(again).map((s) => s.kind)).toEqual(['rect', 'picture']);
+  });
+
+  it('adds no box round one with neither fill nor outline, or with words beside it twice', () => {
+    expect(shapes(readPptx(deck(() => box('<a:noFill/>')))).map((s) => s.kind)).toEqual(['picture']);
+    const words = shapes(readPptx(deck(() => box(solid('FFE699'), r(' is the sum')))));
+    expect(words.filter((s: Shape) => s.kind !== 'picture')).toHaveLength(1);
+  });
+});

@@ -2112,9 +2112,12 @@ class Reader {
         boxes[i] = { x1: nx - hw, y1: ny - hh, x2: nx + hw, y2: ny + hh };
       });
     }
+    // (a box with a fill or an outline and no words: the box, behind the equation; with words shape() has made it)
+    if (!beside) this.boxBehind(s, layout, sp, t, doc);
     made.forEach((e, i) => {
       const box = boxes[i];
-      doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(e.math, arialMeasure), px: { w: Math.round(e.nat.w), h: Math.round(e.nat.h) }, math: e.math, ...(tilt !== undefined ? turn({ rot: tilt }) : turn(frame)) });
+      const pic = doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(e.math, arialMeasure), px: { w: Math.round(e.nat.w), h: Math.round(e.nat.h) }, math: e.math, ...(tilt !== undefined ? turn({ rot: tilt }) : turn(frame)) });
+      if (!beside && !i) this.animates(sp, { kind: 'shape', id: pic.id });
     });
     return true;
   }
