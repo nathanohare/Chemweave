@@ -55,14 +55,24 @@ function drawnSize(el: Element, page: Element): Drawn {
   return { w, h, fill: fit === 'contain' || fit === 'scale-down' ? 'meet' : fit === 'cover' || fit === 'none' ? 'slice' : 'stretch' };
 }
 
-/** An SVG picture's own markup in gray (pictures print gray in black and white too), still an SVG. */
-export function graySvgUrl(src: string): string {
+/** A picture inside an SVG: its attribute's name, the equals sign, the quote and the address. */
+const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])(data:image\/[\s\S]*?)\3/gi;
+const unescapeAttr = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** An SVG picture's own markup in gray (pictures print gray in black and white too), still an SVG; `raster` makes the pictures inside it gray. */
+export async function graySvgUrl(src: string, raster: (src: string) => Promise<string> = async (s) => s): Promise<string> {
   const m = /^data:image\/svg\+xml([^,]*),/i.exec(src);
   if (!m) return src;
   try {
     const body = src.slice(m[0].length);
     const text = /;base64$/i.test(m[1]) ? new TextDecoder().decode(Uint8Array.from(atob(body), (c) => c.charCodeAt(0))) : decodeURIComponent(body);
-    return `data:image/svg+xml,${encodeURIComponent(recolorMarkup(text, 'gray'))}`;
+    let gray = recolorMarkup(text, 'gray');
+    // (a photo or a bitmap inside it, as a Windows metafile's copy often is, has its colors in its pixels)
+    const inside = new Map<string, string>();
+    for (const [, , , , url] of gray.matchAll(PICTURE_INSIDE)) if (!inside.has(url)) inside.set(url, /^data:image\/svg/i.test(url) ? await graySvgUrl(unescapeAttr(url), raster) : await raster(unescapeAttr(url)));
+    if (inside.size) gray = gray.replace(PICTURE_INSIDE, (_all, name: string, eq: string, _quote: string, url: string) => `${name}${eq}"${escapeAttr(inside.get(url)!)}"`);
+    return `data:image/svg+xml,${encodeURIComponent(gray)}`;
   } catch { return src; }
 }
 
@@ -107,6 +117,9 @@ function remakeOnce(src: string, d: Drawn, dpi: number, gray: boolean): Promise<
   return p;
 }
 
+/** A picture inside an SVG one, in gray with the pixels it has, up to 4096 a side (more than a canvas may hold would leave it in color). */
+const grayWhole = (src: string) => remakeOnce(src, { w: 4096, h: 4096, fill: 'meet' }, 96, true);
+
 const hrefOf = (el: Element) => (el instanceof HTMLImageElement ? el.getAttribute('src') : el.getAttribute('href') ?? el.getAttribute('xlink:href'));
 
 /** Lets go of the pictures made (the Print screen closed): they can be large. */
@@ -147,7 +160,7 @@ export async function picturesForPrint(pages: readonly string[], w: number, h: n
         if (vector && !gray) continue;
         const d = drawnSize(el, page);
         if (!(d.w >= 0.5) || !(d.h >= 0.5)) continue;
-        jobs.push((vector ? Promise.resolve(graySvgUrl(src)) : remakeOnce(src, d, dpi, gray)).then((got) => {
+        jobs.push((vector ? graySvgUrl(src, grayWhole) : remakeOnce(src, d, dpi, gray)).then((got) => {
           if (got === src) return;
           changed = true;
           if (el instanceof HTMLImageElement) el.setAttribute('src', got);
@@ -159,8 +172,12 @@ export async function picturesForPrint(pages: readonly string[], w: number, h: n
       if (gray) {
         for (const el of page.querySelectorAll<HTMLElement>('[style*="url("]')) {
           const was = el.style.backgroundImage;
-          const now = was.replace(/url\("(data:image\/svg[^"]*)"\)/gi, (_a, u: string) => `url("${graySvgUrl(u)}")`);
-          if (now !== was) { el.style.backgroundImage = now; changed = true; }
+          const urls = [...was.matchAll(/url\("(data:image\/svg[^"]*)"\)/gi)].map((m) => m[1]);
+          if (urls.length) jobs.push(Promise.all(urls.map((u) => graySvgUrl(u, grayWhole))).then((got) => {
+            let i = 0;
+            const now = was.replace(/url\("(data:image\/svg[^"]*)"\)/gi, () => `url("${got[i++]}")`);
+            if (now !== was) { el.style.backgroundImage = now; changed = true; }
+          }));
         }
       }
       if (bw && fixInk(page)) changed = true;

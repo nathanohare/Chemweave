@@ -2579,13 +2579,14 @@ export class SheetMode {
 
   /** The cells printed as the grid shows them. */
   private printDeps(): SheetPrintDeps {
-    const v = this.view;
+    // (the sizes of the sheet showing now: its pages are made later, when another may be)
+    const at = this.view.sizesNow();
     return {
-      rowHeight: (r) => v.rowHeight(r),
+      rowHeight: at.row,
       cellHtml: (sh, r, c) => {
         const m = sh.mergeAt(r, c);
-        const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => v.colWidth(m.c1 + i)).reduce((a, b) => a + b, 0) : v.colWidth(c);
-        const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => v.rowHeight(m.r1 + i)).reduce((a, b) => a + b, 0) : v.rowHeight(r);
+        const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
+        const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
         return this.cellHtml(sh, r, c, true, { w, h });
       },
     };

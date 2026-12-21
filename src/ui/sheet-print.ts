@@ -31,8 +31,16 @@ export interface SheetPrintDeps {
 }
 
 export interface PrintedSheet {
-  /** Each page as HTML, `w` × `h` points. */
-  pages: string[];
+  /** How many pages there are. */
+  count: number;
+  /** One page as HTML, `w` × `h` points, made the first time it is asked for. */
+  page(i: number): string;
+  /** How many cells page `i` draws, known before it is made. */
+  cells(i: number): number;
+  /** Every page (all made). */
+  readonly pages: string[];
+  /** The page number after the last one, for the next sheet of a workbook printed whole. */
+  next: number;
   w: number;
   h: number;
   scale: number;
@@ -51,7 +59,7 @@ function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
   if (opts.selection) ps = { ...ps, printArea: [opts.selection] };
   else if (opts.ignoreArea && ps) ps = { ...ps, printArea: undefined };
   const used = printedRange(s, sizes);
-  const pag = paginate(ps, sizes, used, defaultPaper(navigator.language));
+  const pag = paginate(ps, sizes, used, defaultPaper(navigator.language), MAX_PAGES_LISTED);
   if (!pag.pages.length) return null;
   return { sizes, ps, pag, colPos: new Positions(sizes.colW), rowPos: new Positions(sizes.rowH) };
 }
@@ -70,8 +78,31 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: S
   // (a first page number set for the sheet is used as it is)
   const first = ps?.firstPage ?? opts.numbers?.from ?? 1;
   const last = ps?.firstPage === undefined && opts.numbers ? opts.numbers.total : first + pag.pages.length - 1;
-  const pages = pag.pages.map((p, i) => pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: last, sheet: s.name, file: opts.file, date }, i === 0));
-  return { pages, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
+  const made: string[] = [], count = pag.pages.length;
+  const page = (i: number) => (made[i] ??= pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, pag.pages[i], sizes, colPos, rowPos, deps, { page: first + i, pages: last, sheet: s.name, file: opts.file, date }, i === 0));
+  return { count, page, cells: cellCounter(pag, ps, sizes), get pages() { return pag.pages.map((_p, i) => page(i)); }, next: first + count, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
+}
+
+/** The most pages listed for printing (a few are picked from them; the Print screen makes far fewer at once). */
+const MAX_PAGES_LISTED = 200_000;
+
+/** How many cells each page draws, its repeated titles too; hidden rows and columns apart. */
+function cellCounter(pag: Pagination, ps: PageSetup | null, sizes: SheetSizes): (i: number) => number {
+  const known = new Map<string, number>();
+  const shown = (kind: 'r' | 'c', [from, to]: readonly [number, number]) => {
+    const key = `${kind}${from},${to}`, size = kind === 'r' ? sizes.rowH : sizes.colW;
+    let n = known.get(key);
+    if (n === undefined) {
+      n = 0;
+      for (let i = from; i <= to; i++) if (size(i) > 0) n++;
+      known.set(key, n);
+    }
+    return n;
+  };
+  return (i) => {
+    const p = pag.pages[i];
+    return (shown('r', p.rows) + (ps?.titleRows ? shown('r', ps.titleRows) : 0)) * (shown('c', p.cols) + (ps?.titleCols ? shown('c', ps.titleCols) : 0));
+  };
 }
 
 /** How many pages a sheet prints on. */

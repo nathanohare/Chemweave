@@ -465,10 +465,20 @@ export class SheetView {
     const wb = this.wb;
     if (!wb || !wb.sheets[i] || i === wb.active) return fn();
     const was = wb.active;
+    // (the measures of the sheet showing are kept as they are and put back: measured again after another
+    // sheet's, the grid's scrolled size would have changed in between and the browser moved the scroll)
+    const { rows, cols, extentRows, extentCols, pageGrid, OW, OH, HW, HH, rowOutline, colOutline, metricsKey, apart } = this;
     wb.active = i;
     this.metricsKey = '';
-    try { return fn(); } finally { wb.active = was; this.metricsKey = ''; }
+    this.apart = true;
+    try { return fn(); } finally {
+      wb.active = was;
+      Object.assign(this, { rows, cols, extentRows, extentCols, pageGrid, OW, OH, HW, HH, rowOutline, colOutline, metricsKey, apart });
+    }
   }
+
+  /** Another sheet than the one showing is being measured (asSheet): the grid on screen isn't touched. */
+  private apart = false;
 
   private saveScroll(): void {
     if (this.sheet) this.scrolls.set(this.sheet, { x: this.scroller.scrollLeft, y: this.scroller.scrollTop });
@@ -605,6 +615,7 @@ export class SheetView {
     this.rows = new Axis(nr, rowSize, DEFAULT_ROW_H * z, pg ? gaps(pg.rowStarts, rowSize, pg.paperH, pg.margins.top, pg.margins.bottom) : undefined);
     this.cols = new Axis(nc, colSize, DEFAULT_COL_W * z, pg ? gaps(pg.colStarts, colSize, pg.paperW, pg.margins.left, pg.margins.right) : undefined);
     this.cols.limit = MAX_COLS;
+    if (this.apart) return;
     // a split window's lower pane is shorter, so it scrolls that much further
     // (frozen from a row further down: the rows above it are out of sight, so the window scrolls that much less)
     const { x0, y0, FX, FY } = this.frozen();
@@ -681,6 +692,13 @@ export class SheetView {
   rowHeight(r: number): number {
     this.layout();
     return this.rows.size(r) / this.zoom;
+  }
+
+  /** Row heights and column widths in pixels at 100% as they are now, whichever sheet shows when they are asked. */
+  sizesNow(): { row: (r: number) => number; col: (c: number) => number } {
+    this.layout();
+    const { rows, cols, zoom } = this;
+    return { row: (r) => rows.size(r) / zoom, col: (c) => cols.size(c) / zoom };
   }
 
   colWidth(c: number): number {

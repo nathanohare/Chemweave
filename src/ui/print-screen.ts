@@ -37,7 +37,7 @@ export interface SheetControls {
   customScaling(): Promise<void>;
   /** Print Titles: the rows and columns repeated on every page. */
   titles(): Promise<void>;
-  hasArea: boolean;
+  readonly hasArea: boolean;
   /** How many sheets the workbook has. */
   sheets: number;
 }
@@ -99,6 +99,11 @@ function store(mode: PrintMode, o: PrintOptions): void {
   try { localStorage.setItem(STORE + mode, JSON.stringify(keep)); } catch { /* not kept */ }
 }
 
+/** The most pages of a workbook made at once: a print area can reach far past what is in use, to a million rows. */
+const MAX_SHEET_PAGES = 2000;
+/** And the most cells on them: at 10% scale, or with thousands of rows of titles repeated, a page can hold a great many. */
+const MAX_SHEET_CELLS = 1_000_000;
+
 /** Whether odd and even count slides (a slide's own number), not the pages printed (handouts, the outline). */
 const bySlide = (o: PrintOptions) => o.slideLayout === '1' || o.slideLayout === 'notes';
 
@@ -115,6 +120,11 @@ export function sheetsOf(job: PrintJob, o: PrintOptions, src: Pick<PrintSource, 
     pages = pages.filter((_p, i) => (i % 2 === 0) === (o.parity === 'odd'));
   }
   if (!pages.length) return { error: 'There are no pages to print with these choices.' };
+  if (src.sheet && pages.length > MAX_SHEET_PAGES) return { error: `That is ${pages.length.toLocaleString('en-US')} pages, more than can be printed at once: set a smaller print area, or choose Custom Print and up to ${MAX_SHEET_PAGES.toLocaleString('en-US')} pages.` };
+  if (src.sheet) {
+    let cells = 0;
+    for (const p of pages) if ((cells += p.cells ?? 0) > MAX_SHEET_CELLS) return { error: 'There are more cells on these pages than can be printed at once: set a smaller print area, repeat fewer rows and columns (Print Titles), or choose Custom Print and fewer pages.' };
+  }
   const layout = src.sheet ? { ...sheetLayout({ ...o, paper: 'setup', margins: 'none', scaling: 'fit', orientation: 'auto' }), paper: null } : { ...sheetLayout(o, job.setupPaper), ownMargins: job.ownMargins };
   const out = layOutSheets(pages, layout);
   return { ...out, pages: out.pages.map((p) => recolorMarkup(p, o.color)), layout: src.sheet ? null : layout };
@@ -446,7 +456,7 @@ export class PrintScreen {
     els.push(this.select('Picture Quality', String(o.pictureDpi), [['300', '300 dpi'], ['600', '600 dpi'], ['1200', '1200 dpi']], (v) => this.change({ pictureDpi: Number(v) as PrintOptions['pictureDpi'] }), 'The most dots per inch a picture prints at: one with more is made smaller to this before printing, which keeps the printout quick. Drawings, text and lines always print sharp.'));
 
     // the paper
-    els.push(this.head('Paper', src.sheet ? 'These change the active sheet’s page setup (each one undone in one step) and are saved with the workbook. With Print Entire Workbook, the other sheets keep their own.' : mode === 'document' ? 'The document’s own paper and margins are in Page Setup…; Paper here scales its pages to another paper.' : undefined));
+    els.push(this.head('Paper', src.sheet ? 'These change the active sheet’s page setup (each one undone in one step) and are saved with the workbook. With Print Entire Workbook, the other sheets keep their own, and one set up for another paper is scaled to fit the first sheet’s paper.' : mode === 'document' ? 'The document’s own paper and margins are in Page Setup…; Paper here scales its pages to another paper.' : undefined));
     if (src.sheet) {
       const sc = src.sheet, ps = sc.setup();
       els.push(this.select('Orientation', ps?.orientation ?? 'portrait', [['portrait', 'Portrait Orientation'], ['landscape', 'Landscape Orientation']], (v) => { sc.set('Orientation', { orientation: v === 'landscape' ? 'landscape' : undefined }); this.remake(true); }));
@@ -462,10 +472,9 @@ export class PrintScreen {
         else { sc.scaling(v as 'none' | 'page' | 'columns' | 'rows'); this.remake(true); }
       }));
     } else {
-      const setupName = mode === 'drawing' ? 'As Set Up' : mode === 'document' ? 'No Scaling (As Set Up)' : 'As Set Up';
-      els.push(this.select('Paper', o.paper, [['setup', setupName], ...Object.entries(PAPERS).map(([k, p]): [string, string] => [k, p.name])], (v) => this.change({ paper: v as PrintOptions['paper'] })));
+      els.push(this.select('Paper', o.paper, [['setup', 'As Set Up'], ...Object.entries(PAPERS).map(([k, p]): [string, string] => [k, p.name])], (v) => this.change({ paper: v as PrintOptions['paper'] })));
       els.push(this.select('Orientation', o.orientation, [['auto', 'Automatic'], ['portrait', 'Portrait Orientation'], ['landscape', 'Landscape Orientation']], (v) => this.change({ orientation: v as PrintOptions['orientation'] }), 'Automatic turns the paper when the pages fit it better on their side.'));
-      els.push(this.select('Margins', o.margins, [['none', 'No Margins'], ['narrow', 'Narrow Margins (0.25 in)'], ['normal', 'Normal Margins (0.5 in)'], ['wide', 'Wide Margins (1 in)'], ['custom', 'Custom Margins']], (v) => this.change({ margins: v as PrintOptions['margins'] }, true), mode === 'drawing' ? undefined : 'Space round the pages on the paper, besides the margins the pages have of their own.'));
+      els.push(this.select('Margins', o.margins, [['none', 'No Margins'], ['narrow', 'Narrow Margins (0.25 in)'], ['normal', 'Normal Margins (0.5 in)'], ['wide', 'Wide Margins (1 in)'], ['custom', 'Custom Margins']], (v) => this.change({ margins: v as PrintOptions['margins'] }, true), mode === 'drawing' ? undefined : 'Space around the pages, in addition to their own margins.'));
       if (o.margins === 'custom') {
         const grid = document.createElement('div');
         grid.className = 'ps-margins';
@@ -474,7 +483,7 @@ export class PrintScreen {
         }
         els.push(grid);
       }
-      els.push(this.select('Scaling', o.scaling, [['actual', 'Actual Size'], ['fit', 'Fit to Paper'], ['custom', 'Custom Scaling']], (v) => this.change({ scaling: v as PrintOptions['scaling'] }, true), 'Actual Size prints at 100%, made smaller only when the page would not fit the paper.'));
+      els.push(this.select('Scaling', o.scaling, [['actual', 'Actual Size'], ['fit', 'Fit to Paper'], ['custom', 'Custom Scaling']], (v) => this.change({ scaling: v as PrintOptions['scaling'] }, true), 'Actual Size prints at 100%, made smaller only when the page would not fit the paper. With several pages per sheet, Custom Scaling goes no larger than fits them side by side.'));
       if (o.scaling === 'custom') els.push(this.numberField('Scale', o.scalePct, { min: 10, max: 400, step: 5, unit: '%' }, (v) => this.change({ scalePct: Math.round(v) })));
     }
     els.push(this.select('Pages per Sheet', String(o.perSheet), [['1', '1 Page per Sheet'], ['2', '2 Pages per Sheet'], ['4', '4 Pages per Sheet'], ['6', '6 Pages per Sheet'], ['9', '9 Pages per Sheet'], ['16', '16 Pages per Sheet']], (v) => this.change({ perSheet: Number(v) as PrintOptions['perSheet'] })));
@@ -508,20 +517,20 @@ export class PrintScreen {
   }
 
   /** The slides the choices pick (0-based), or what is wrong with the range typed. */
-  private pickedSlides(): number[] | { error: string } {
+  private pickedSlides(o: PrintOptions): number[] | { error: string } {
     const s = this.src.slides!;
-    const odd = bySlide(this.o) ? this.o.parity : 'all';
-    if (this.o.which === 'selection') return (s.selected ?? []).filter((i) => odd === 'all' || (i % 2 === 0) === (odd === 'odd'));
-    const got = pickPages(s.count, { ...this.o, parity: odd }, s.current, 'slide');
+    const odd = bySlide(o) ? o.parity : 'all';
+    if (o.which === 'selection') return (s.selected ?? []).filter((i) => odd === 'all' || (i % 2 === 0) === (odd === 'odd'));
+    const got = pickPages(s.count, { ...o, parity: odd }, s.current, 'slide');
     if ('error' in got) return got;
     return got.pages;
   }
 
-  private async job(): Promise<PrintJob | { error: string }> {
-    const o = this.o;
+  /** The pages for the choices `o`: a copy (snapshot), as making them takes a while and the choices can change meanwhile. */
+  private async job(o: PrintOptions): Promise<PrintJob | { error: string }> {
     let slides: number[] | undefined;
     if (this.src.slides) {
-      const got = this.pickedSlides();
+      const got = this.pickedSlides(o);
       if (!Array.isArray(got)) return got;
       slides = got;
     }
@@ -533,13 +542,18 @@ export class PrintScreen {
     return job;
   }
 
+  /** The choices as they are now. */
+  private snapshot(): PrintOptions {
+    return { ...this.o, marginIn: { ...this.o.marginIn } };
+  }
+
   private async refresh(): Promise<void> {
-    const g = ++this.gen;
+    const g = ++this.gen, o = this.snapshot();
     this.status.textContent = 'Making the pages…';
     let job: PrintJob | { error: string };
-    try { job = await this.job(); } catch (e) { job = { error: `The pages could not be made: ${e instanceof Error ? e.message : String(e)}` }; }
+    try { job = await this.job(o); } catch (e) { job = { error: `The pages could not be made: ${e instanceof Error ? e.message : String(e)}` }; }
     if (g !== this.gen || !this.el.open) return;
-    const sheets = 'error' in job ? job : sheetsOf(job, this.o, this.src);
+    const sheets = 'error' in job ? job : sheetsOf(job, o, this.src);
     if ('error' in sheets) {
       this.error = sheets.error;
       this.sheets = null;
@@ -555,7 +569,8 @@ export class PrintScreen {
     if (first && 'current' in job && job.current !== undefined && !this.src.slides && this.o.which === 'all' && this.o.perSheet === 1) this.at = job.current;
     this.at = Math.max(0, Math.min(this.at, sheets.pages.length - 1));
     const pct = Math.round(sheets.scale * 100);
-    this.status.textContent = [pct !== 100 && !this.src.sheet ? `Printed at ${pct}%` : '', 'note' in job && job.note ? job.note : ''].filter(Boolean).join('; ');
+    const said = [pct !== 100 && !this.src.sheet ? `printed at ${pct}%` : '', 'note' in job && job.note ? job.note : ''].filter(Boolean).join('; ');
+    this.status.textContent = said.charAt(0).toUpperCase() + said.slice(1);
     await this.drawPage();
   }
 
@@ -686,11 +701,15 @@ export class PrintScreen {
     if (this.printBtn.disabled || this.busy) return;
     this.busy = true;
     this.printBtn.disabled = true;
+    // (a sheet's paper choices are its own page setup, changed as they are picked: none can be meanwhile)
+    this.side.inert = true;
     // (the choices as they are now: one changed while the pages are made is for the next printout)
-    const o = { ...this.o, marginIn: { ...this.o.marginIn } };
+    const o = this.snapshot();
+    // (and the printer: the list can arrive meanwhile, and Print… promised the system's window)
+    const printer = this.printers ? { printer: this.printer } : {};
     try {
       let job: PrintJob | { error: string };
-      try { job = await this.job(); } catch (e) { job = { error: `The pages could not be made: ${e instanceof Error ? e.message : String(e)}` }; }
+      try { job = await this.job(o); } catch (e) { job = { error: `The pages could not be made: ${e instanceof Error ? e.message : String(e)}` }; }
       // (closed meanwhile, with Escape or the back arrow: nothing prints)
       if (!this.el.open) return;
       const sheets = 'error' in job ? job : sheetsOf(job, o, this.src);
@@ -698,12 +717,13 @@ export class PrintScreen {
       this.status.textContent = 'Getting the pictures ready…';
       const pages = await picturesForPrint(sheets.pages, sheets.w, sheets.h, o.pictureDpi, o.color);
       if (!this.el.open) return;
-      const device: PrintDevice = { copies: Math.max(1, Math.min(999, Math.round(o.copies) || 1)), collate: o.collate, duplex: o.duplex, color: o.color === 'color' ? 'color' : 'gray', ...(this.printers ? { printer: this.printer } : {}) };
+      const device: PrintDevice = { copies: Math.max(1, Math.min(999, Math.round(o.copies) || 1)), collate: o.collate, duplex: o.duplex, color: o.color === 'color' ? 'color' : 'gray', ...printer };
       this.src.keep?.(o);
       this.close();
       await this.host.print({ pages, w: sheets.w, h: sheets.h }, device);
     } finally {
       this.busy = false;
+      this.side.inert = false;
       this.printBtn.disabled = !!this.error;
     }
   }

@@ -1429,6 +1429,10 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const lined = flatRuns({ runs: top, objects: t.objects }, true);
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
+    // (text the markup view leaves out is left out of a reference to it too)
+    const cuts: [number, number][] = [];
+    if (gone) { let p = 0; for (const r of lined) { const n = r.obj !== undefined ? 1 : r.text.length; if (gone(r)) cuts.push([p, p + n]); p += n; } }
+    const leftOut = cuts.length ? (i: number) => cuts.some(([a, b]) => i >= a && i < b) : undefined;
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
@@ -1438,7 +1442,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       if (target === undefined || !shown.has(o.target)) { shown.set(id, 'Error! Reference source not found.'); continue; }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
-      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).split(SEQ_HIDDEN_TEXT).join('').trim());
+      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown, leftOut).split(SEQ_HIDDEN_TEXT).join('').trim());
     }
   }
   // (citations in footnotes too, as note styles put them)
@@ -1532,10 +1536,11 @@ function objectAtChar(runs: TextRun[], offset: number): number | undefined {
 }
 
 /** A caption's label and number: its paragraph's text from the start through the number at `at`. */
-function labelText(text: string, at: number, objAt: (i: number) => number | undefined, shown: Map<number, string>): string {
+function labelText(text: string, at: number, objAt: (i: number) => number | undefined, shown: Map<number, string>, left?: (i: number) => boolean): string {
   const start = text.lastIndexOf('\n', at - 1) + 1;
   let out = '';
   for (let i = start; i <= at; i++) {
+    if (left?.(i)) continue;
     if (text[i] === OBJECT_CHAR) {
       const id = objAt(i);
       out += id !== undefined ? shown.get(id) ?? '' : '';

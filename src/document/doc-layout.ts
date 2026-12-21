@@ -484,6 +484,9 @@ export class DocLayouter {
     return lay;
   }
 
+  /** What the fields, references and note numbers show, in place of working it out from the text (a part of a document laid out by itself: File > Print > Print Selection). */
+  fieldsFrom: Map<number, string> | null = null;
+
   /** How many pages the last layout had (for the Number of Pages field). */
   private pageCount = 1;
 
@@ -494,7 +497,7 @@ export class DocLayouter {
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
     const markers = listMarkers(paras);
-    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, hasChangesAnywhere(t) ? (r) => goneInView(r, this.review) : undefined);
+    const fields = this.fieldsFrom ?? fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, hasChangesAnywhere(t) ? (r) => goneInView(r, this.review) : undefined);
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
