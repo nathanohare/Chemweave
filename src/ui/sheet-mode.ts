@@ -137,7 +137,7 @@ export interface SheetModeHost {
   /** `query`: the atom lists and query bonds the reading found, with their note (one of `notes`), for a column to add up. */
   toStructure(text: string, style: DocStyle, smilesOnly?: boolean): Promise<{ contents: Contents; notes: string[]; query?: { counts: QueryCounts; note: string } } | { error: string }>;
   /** Put cells on the clipboard: our own copy, tab-separated text and an HTML table. */
-  writeCells(own: string, text: string, html: string): Promise<void>;
+  writeCells(own: string, text: string, html: string): Promise<void | 'text'>;
   /** Put one structure on the clipboard as a drawing (for ChemDraw, Word and PowerPoint). */
   copyStructure(contents: Contents, style: DocStyle): Promise<string>;
   /** Read the clipboard for a paste (from the paste event in a browser). */
@@ -2456,8 +2456,15 @@ export class SheetMode {
     v.refresh();
     try {
       // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
-      await this.host.writeCells(own, text, this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `));
+      const took = await this.host.writeCells(own, text, this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `));
       const n = rowList.length * colList.length;
+      // only the text went on the clipboard, which can't be told from the same text copied elsewhere: a paste
+      // would never move the cells, so this is a copy
+      if (cut && took === 'text') {
+        if (this.clip?.id === id) this.clip = { ...this.clip, cut: false };
+        this.host.flash('The browser put only text on the clipboard, so the cells were copied, not cut: paste them, then delete the originals.', 8000);
+        return;
+      }
       this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(rowList[0], colList[0]) : `${rowList.length} × ${colList.length} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
     } catch (e) {
       this.host.flash('Could not use the clipboard: ' + String(e));

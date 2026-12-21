@@ -11352,9 +11352,10 @@ templateChem.toStructure = async (smiles, wb) => {
 
 /**
  * Cells to the clipboard: our own copy (formulas, structures and formats), an HTML table (Excel
- * and Word keep bold, colours and borders) and tab-separated text.
+ * and Word keep bold, colours and borders) and tab-separated text. 'text' when a browser took only
+ * the text, which can't say it is this copy (a pending Cut needs that to move the cells).
  */
-async function writeCells(own: string, text: string, html: string): Promise<void> {
+async function writeCells(own: string, text: string, html: string): Promise<void | 'text'> {
   forgetCopy();
   if (nativeClipboard) {
     const enc = new TextEncoder();
@@ -11365,6 +11366,7 @@ async function writeCells(own: string, text: string, html: string): Promise<void
     await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
   } catch {
     await navigator.clipboard.writeText(text);
+    return 'text';
   }
 }
 

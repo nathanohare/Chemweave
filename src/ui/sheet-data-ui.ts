@@ -6,12 +6,12 @@
 import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
-import { askChoice } from './ask';
+import { ask, askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
-  cellsToAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, showAllRows,
+  foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
+  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, extractCovers, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -83,7 +83,7 @@ function radios<T extends string>(name: string, legend: string, options: [T, str
 
 /** A window with a title, a form, a line for problems and OK and Cancel; `ok` returns a problem to show, or nothing to close. */
 function windowOf(title: string, cls: string, okLabel = 'Apply'): {
-  d: HTMLDialogElement; form: HTMLFormElement; problem: HTMLElement; buttons: HTMLElement; fail: (msg: string) => void; onOk: (fn: () => string | void) => void; close: () => void;
+  d: HTMLDialogElement; form: HTMLFormElement; problem: HTMLElement; buttons: HTMLElement; fail: (msg: string) => void; /** What the button does: a problem to show, false to keep the window open (a question is showing), or nothing to close it. */ onOk: (fn: () => string | false | void) => void; close: () => void;
 } {
   const d = el('dialog', `ask ${cls}`);
   const form = el('form');
@@ -99,10 +99,11 @@ function windowOf(title: string, cls: string, okLabel = 'Apply'): {
   const close = () => { if (d.open) d.close(); d.remove(); };
   cancel.addEventListener('click', close);
   d.addEventListener('close', () => d.remove());
-  let fn: () => string | void = () => {};
+  let fn: () => string | false | void = () => {};
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const msg = fn();
+    if (msg === false) return;
     if (msg) { problem.textContent = msg; problem.hidden = false; return; }
     close();
   });
@@ -327,7 +328,7 @@ export class SheetData {
       const mine = hits.filter((h) => h.s === v.sheet);
       if (!mine.length) { status.textContent = 'None of the matches are on this sheet.'; return; }
       // (the first match in the search's order is the active cell)
-      v.selectAreas(cellsToAreas(mine.map((h) => keyOf(h.r, h.c))), { r: mine[0].r, c: mine[0].c });
+      v.selectAreas(foundAreas(v.sheet!, mine.map((h) => keyOf(h.r, h.c))), { r: mine[0].r, c: mine[0].c });
       status.textContent = `Selected ${mine.length} cell${mine.length === 1 ? '' : 's'}.`;
     });
     list.append(table, pickAll);
@@ -887,7 +888,8 @@ export class SheetData {
     };
     for (const r of action.inputs.values()) r.addEventListener('change', sync);
     sync();
-    w.onOk(() => {
+    // (`agreed`: the block of cells in use the person said to write over)
+    const run = (agreed: string): string | false | void => {
       const L = readRange(list.value);
       if (!L || L.r2 <= L.r1) return 'Enter the list range: its header row and the rows under it (such as $A$1:$D$40).';
       const C = crit.value.trim() ? readRange(crit.value) : null;
@@ -903,6 +905,15 @@ export class SheetData {
           if (!fitsOnSheet({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 })) {
             return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
           }
+          const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
+          if (block !== agreed && extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length)) {
+            void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}). Replace it?` }).then((ok) => {
+              if (!ok || !w.d.isConnected || v.sheet !== s) return;
+              const msg = run(block);
+              if (msg) w.fail(msg); else if (msg !== false) w.close();
+            });
+            return false;
+          }
         }
         this.host.edit('Advanced Filter', (sh) => { got = applyAdvancedFilter(sh, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest }); },
           dest ? () => ({ r1: dest.row, c1: dest.col, r2: dest.row + got.shown, c2: dest.col + L.c2 - L.c1 }) : undefined);
@@ -912,7 +923,8 @@ export class SheetData {
       }
       this.host.flash(copy ? `Copied ${got.shown} of ${got.total} rows.` : `${got.shown} of ${got.total} rows show. Data ▸ Clear shows them all again.`, 6000);
       return undefined;
-    });
+    };
+    w.onOk(() => run(''));
     open(w, crit);
   }
 

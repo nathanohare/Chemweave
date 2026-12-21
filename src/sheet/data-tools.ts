@@ -14,6 +14,7 @@ import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
 import { wildcardFinder, wildcardSource } from './fn-criteria';
 import { newValidation } from './validation';
+import { cellHoldsContent, calculatedIn } from './cell-holds';
 
 // ---------------------------------------------------------------- areas
 
@@ -38,6 +39,26 @@ export function cellsToAreas(keys: number[]): Range[] {
     out.push(run);
   }
   return out;
+}
+
+/**
+ * The blocks to select for cells found on a sheet: a cell in a merged block is a block of its own, since a
+ * larger block touching a merged one grows to take all of it (Copy), and cells nobody found with it.
+ */
+export function foundAreas(s: Sheet, keys: number[]): Range[] {
+  if (!s.merges.length) return cellsToAreas(keys);
+  const merged = new Set<number>();
+  // (each cell looked up in the merged blocks, or the merged blocks in the cells, whichever is less)
+  const all = new Set(keys);
+  for (const m of s.merges) {
+    if ((m.r2 - m.r1 + 1) * (m.c2 - m.c1 + 1) <= all.size) {
+      for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (all.has(keyOf(r, c))) merged.add(keyOf(r, c));
+    } else for (const k of all) if (inRange(m, rowOf(k), colOf(k))) merged.add(k);
+  }
+  if (!merged.size) return cellsToAreas(keys);
+  const out = cellsToAreas([...all].filter((k) => !merged.has(k)));
+  for (const k of merged) out.push({ r1: rowOf(k), c1: colOf(k), r2: rowOf(k), c2: colOf(k) });
+  return out.sort((a, b) => a.r1 - b.r1 || a.c1 - b.c1);
 }
 
 /** Every cell of some blocks, in reading order, without repeats. */
@@ -415,7 +436,7 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
     }
   }
   if (!keys.length) return null;
-  return cellsToAreas(keys);
+  return foundAreas(s, keys);
 }
 
 // ---------------------------------------------------------------- the Series window
@@ -932,7 +953,7 @@ const FORMULA_MAX = 256;
 
 /** One piece of a chemical formula: element symbols, counts, (), [], isotope tags and an optional charge suffix. */
 function formulaPart(part: string, allowLeadCount: boolean): boolean {
-  let body = part.replace(/(?:\s+[1-9]\d*[+\-−]|\^?(?:[1-9]\d*)?[+\-−]|[\u00b9\u00b2\u00b3\u2074-\u2079][\u2070\u00b9\u00b2\u00b3\u2074-\u2079]*[⁺⁻]|[⁺⁻])$/, '');
+  let body = part.replace(/(?:\s+[1-9]\d*[+\-−]|\^?(?:[1-9]\d*)?[+\-−]|[\u00b9\u00b2\u00b3\u2074-\u2079][\u2070\u00b9\u00b2\u00b3\u2074-\u2079]*[⁺⁻+\-−]|[⁺⁻])$/, '');
   if (allowLeadCount) body = body.replace(/^\d+(?:\.\d+)?/, '');
   if (!/^[A-Z([]/.test(body)) return false;
   const stack: string[] = [];
@@ -1219,6 +1240,22 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
   return out;
 }
 
+/** Where Advanced Filter's copy of `count` records goes. */
+const extractBlock = (f: AdvancedFilter, to: { row: number; col: number }, count: number): Range =>
+  ({ r1: to.row, c1: to.col, r2: to.row + count, c2: to.col + f.list.c2 - f.list.c1 });
+
+/**
+ * Would copying `count` records to the filter's destination write over cells in use? What the last copy
+ * to the same place put there is not counted: it is replaced.
+ */
+export function extractCovers(s: Sheet, f: AdvancedFilter, count: number): boolean {
+  if (!f.copyTo) return false;
+  const block = extractBlock(f, f.copyTo, count);
+  const earlier = s.extracts.find((x) => x.r1 === block.r1 && x.c1 === block.c1);
+  for (const k of s.keysIn(block)) if (cellHoldsContent(s.cells.get(k)) && !(earlier && inRange(earlier, rowOf(k), colOf(k)))) return true;
+  return calculatedIn(s, block);
+}
+
 /** Advanced Filter: hide the rows that fail (in place) or copy the header and the rows that pass. Returns how many passed of how many. */
 export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: number; total: number } {
   const L = f.list;
@@ -1253,8 +1290,14 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
   const kept = (r: number, c: number) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
   if (earlier) for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++) for (let c = earlier.c1; c <= earlier.c2; c++) if (s.cell(r, c) && !kept(r, c)) s.setCell(r, c, undefined);
+  const block = extractBlock(f, to, pass.length);
+  // the rows of another copy that this one covers part of, left under this one, would read as more of
+  // its records, and nothing would remember them: they go too
+  for (const x of s.extracts) {
+    if (x === earlier || !rangesOverlap(x, block)) continue;
+    for (const k of s.keysIn({ ...x, r1: Math.max(x.r1, block.r2 + 1) })) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
+  }
   lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
-  const block: Range = { r1: to.row, c1: to.col, r2: to.row + lines.length - 1, c2: to.col + width - 1 };
   s.setExtracts([...s.extracts.filter((x) => x !== earlier && !rangesOverlap(x, block)), block]);
   return { shown: pass.length, total };
 }

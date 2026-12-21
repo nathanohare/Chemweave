@@ -2674,6 +2674,12 @@ const DYNAMIC_REF = /\b(?:INDIRECT|OFFSET)\s*\(/i;
 /** How many times formulas using INDIRECT or OFFSET are worked out again, to catch up with the cells they turned out to read. */
 const VOLATILE_PASSES = 4;
 /**
+ * How many formulas are worked out at most in the passes after those, which follow a longer chain of
+ * INDIRECT and OFFSET formulas (each reading the next, a pass can settle only one of them). Formulas
+ * that never settle (a ring of them, or ones reading NOW) use it once per graph, then stop at the passes above.
+ */
+const CHAIN_WORK = 10_000;
+/**
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
  * spilling only when the one before it does), so one more than there are arrays, at least 3, and
@@ -2787,6 +2793,8 @@ interface Graph {
   volatile: number[];
   /** Formulas using INDIRECT or OFFSET, whose references can change during a trial. */
   dynamic: number[];
+  /** Set when the formulas using INDIRECT or OFFSET did not settle (settleVolatile), so no more passes are spent on them. */
+  restless?: boolean;
   bounds: { lastRow: number; lastCol: number; lastData: number }[];
 }
 
@@ -2975,11 +2983,12 @@ export class Workbook {
 
   /**
    * Make a change that the person may still turn down (Goal Seek's answer, Solver's): a step like
-   * any other, with a way to take it back as if it had never been made, leaving nothing to undo or
-   * redo. `made` is false when the change altered nothing, so there is no step to take back.
+   * any other, with a way to take it back as if it had never been made: nothing more to undo, and
+   * what could be redone before it can be redone again. `made` is false when the change altered nothing, so there is no step to take back.
    */
   preview<T>(label: string, fn: () => T, before?: Place): { result: T; made: boolean; applied(): boolean; retract(): boolean } {
     const top = this.undoList[this.undoList.length - 1];
+    const undo = this.undoList.slice(), redo = this.redoList.slice();
     const result = this.edit(label, fn, before);
     const entry = this.undoList[this.undoList.length - 1];
     const made = entry !== undefined && entry !== top;
@@ -2993,10 +3002,17 @@ export class Workbook {
         // undone meanwhile (Ctrl+Z while its window stayed open): only the step to redo is left to drop,
         // with the steps made on top of it (they sit under it in the list, having been undone before it)
         const at = this.redoList.indexOf(entry);
-        if (at >= 0) { this.redoList.splice(0, at + 1); return true; }
+        if (at >= 0) {
+          const back = this.redoList.slice(at + 1);
+          this.redoList = [...redo, ...back];
+          this.undoList = undo.slice(0, undo.length - back.length);
+          return true;
+        }
         // something else was done since: the step stays, and the caller puts the cells back by hand
         if (this.undoList[this.undoList.length - 1] !== entry) return false;
-        this.undoList.pop();
+        // (the lists as they were: making the step emptied Redo and, at the limit, pushed the oldest step out)
+        this.undoList = undo;
+        this.redoList = redo;
         for (let i = entry.changes.length - 1; i >= 0; i--) this.applyChange(entry.changes[i], 'before');
         // (counted as a change, so a file saved while the preview showed is known to differ)
         this.edits++;
@@ -3614,19 +3630,34 @@ export class Workbook {
    */
   private settleVolatile(g: Graph, roots = g.volatile, held?: Set<string>): void {
     if (!roots.length) return;
-    const todo = new Set<number>();
-    const stack = [...roots];
-    while (stack.length) {
-      const i = stack.pop()!;
-      // (`held`: cells a trial puts values in, which keep them even when they hold formulas)
-      if (todo.has(i) || g.loop[i] || held?.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`)) continue;
-      todo.add(i);
-      for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
-    }
-    const list = [...todo].sort((a, b) => g.rank[a] - g.rank[b]);
-    for (let pass = 0; pass < VOLATILE_PASSES; pass++) {
+    // those formulas and the ones that read them, in order
+    const withReaders = (from: number[]): number[] => {
+      const todo = new Set<number>();
+      const stack = [...from];
+      while (stack.length) {
+        const i = stack.pop()!;
+        // (`held`: cells a trial puts values in, which keep them even when they hold formulas)
+        if (todo.has(i) || g.loop[i] || held?.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`)) continue;
+        todo.add(i);
+        for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
+      }
+      return [...todo].sort((a, b) => g.rank[a] - g.rank[b]);
+    };
+    const list = withReaders(roots);
+    let work = list, left = CHAIN_WORK;
+    // bounded: past VOLATILE_PASSES, at most one pass per INDIRECT or OFFSET formula, and CHAIN_WORK formulas in all
+    for (let pass = 0; pass <= VOLATILE_PASSES + CHAIN_WORK; pass++) {
+      if (pass >= VOLATILE_PASSES) {
+        // still changing: a chain of n INDIRECT or OFFSET formulas can need n passes (only they and
+        // their readers are worked out again now: a NOW elsewhere changes at every pass)
+        if (g.restless) break;
+        if (pass > g.dynamic.length) { g.restless = true; break; }
+        if (pass === VOLATILE_PASSES) work = withReaders(g.dynamic);
+        left -= work.length;
+        if (left < 0) { g.restless = true; break; }
+      }
       let changed = false;
-      for (const i of list) {
+      for (const i of work) {
         const n = g.nodes[i];
         const before = n.s.values.get(n.key);
         const beforeFailure = n.s.chemistryFailures.get(n.key);

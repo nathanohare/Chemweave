@@ -4,7 +4,7 @@
 // Columns added to the table by hand (a column of structures drawn from its SMILES) are kept, as
 // Excel keeps them: they stay beside the query column they followed.
 
-import type { Sheet, Workbook } from './workbook';
+import type { ColumnDef, Sheet, Workbook } from './workbook';
 import { valueInput } from './workbook';
 import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, sameRange, rowOf, colOf } from './refs';
 import { isError, type Value } from './values';
@@ -128,6 +128,44 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
   return false;
 }
 
+/**
+ * Would writing the results put a property column kept with the table (one added by hand) where another
+ * table's stands? A sheet column has one property column, however far down it starts, and the kept columns
+ * move when the results' columns do, so one below the table can be replaced without a cell of it covered.
+ */
+export function wouldReplaceProperty(s: Sheet, at: { row: number; col: number }, t: QTable, own: TableDef | null, q: Query): boolean {
+  if (!own || !s.colDefs.size) return false;
+  const O = own.range;
+  return keptMoves(at.col, t, addedColumns(s, own, t, q)).moves.some(({ from, to }) => {
+    if (from === to || !ownDef(s, O, from)) return false;
+    const there = s.colDefs.get(to);
+    // (one of the table's own there moves too, or goes with its column)
+    return !!there && (to < O.c1 || to > O.c2 || there.firstRow > O.r2);
+  });
+}
+
+/** The property column in one of the table's columns (`O`), unless it starts below the table: that one is another table's. */
+function ownDef(s: Sheet, O: Range, c: number): ColumnDef | undefined {
+  const d = s.colDefs.get(c);
+  return d && d.firstRow <= O.r2 ? d : undefined;
+}
+
+/** Where each column goes from a table's first column `c1`: the query's in order (`place`), each added one after the query column it followed. */
+function keptMoves(c1: number, t: QTable, added: { col: number; after: string }[]): { place: number[]; moves: { from: number; to: number }[] } {
+  const place: number[] = [];
+  const moves: { from: number; to: number }[] = [];
+  let next = c1;
+  const addAfter = (h: string) => { for (const a of added) if (a.after === h) moves.push({ from: a.col, to: next++ }); };
+  addAfter('');
+  const seen = new Set<string>();
+  for (const name of t.cols.length ? t.cols : ['Column1']) {
+    place.push(next++);
+    const h = headKey(name);
+    if (h && !seen.has(h)) { seen.add(h); addAfter(h); }
+  }
+  return { place, moves };
+}
+
 /** Is block `a` inside block `b`? */
 const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
 
@@ -184,18 +222,8 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   const dataEnd = own?.totals ? R.r2 - 1 : R.r2;
   let errors = 0;
   const cols = t.cols.length ? t.cols : ['Column1'];
-  // where each column goes: the query's in order, each added one after the query column it followed
-  const place: number[] = []; // the sheet column of query column j
-  const moves: { from: number; to: number }[] = [];
-  let next = R.c1;
-  const addAfter = (h: string) => { for (const a of added) if (a.after === h) moves.push({ from: a.col, to: next++ }); };
-  addAfter('');
-  const seen = new Set<string>();
-  cols.forEach((name) => {
-    place.push(next++);
-    const h = headKey(name);
-    if (h && !seen.has(h)) { seen.add(h); addAfter(h); }
-  });
+  // where each column goes (`place`: the sheet column of query column j)
+  const { place, moves } = keptMoves(R.c1, t, added);
   // the added columns' cells (as many rows as the new table has), and their widths
   // (a property column goes as a property column: its formula, which then reaches the new records too,
   // and only the cells typed over it as cells; copied as they show, it would be a column of fixed formulas)
@@ -215,7 +243,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   const kept = moves.map((m) => {
     const B: Range = { r1: own!.range.r1, c1: m.from, r2: Math.min(own!.totals ? own!.range.r2 - 1 : own!.range.r2, dataEnd), c2: m.from };
     const block = s.copy(B);
-    const def = s.colDefs.get(m.from);
+    const def = ownDef(s, own!.range, m.from);
     if (def) {
       for (let r = B.r1; r <= B.r2; r++) {
         if (!s.defAt(r, m.from)) continue;
@@ -272,9 +300,11 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   // dates and percentages show as such; a column the last load showed so and that no longer is one shows 42 as 42
   // (the format that load gave it goes, a format chosen by hand stays)
   const prior = new Map((q.formats ?? []).map((x) => [headKey(x.col), x.kind]));
-  const formats: { col: string; kind: 'date' | 'datetime' | 'percent' }[] = t.rows.length ? [] : (q.formats ?? []);
-  t.types.forEach((k, j) => {
-    if (!t.rows.length) return;
+  const formats: { col: string; kind: 'date' | 'datetime' | 'percent' }[] = [];
+  // (with no records, no column shows as one: a format left on the empty row would be nobody's at the next
+  // refresh when the columns have changed places, and show a number as a date)
+  cols.forEach((_, j) => {
+    const k = t.rows.length ? t.types[j] : null;
     if (k !== 'date' && k !== 'datetime' && k !== 'percent') {
       const was = prior.get(oldHeads.get(place[j]) ?? '') ?? prior.get(headKey(cols[j]));
       if (!was) return;

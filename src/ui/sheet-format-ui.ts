@@ -632,7 +632,8 @@ export class SheetFormatting {
       const row = R0.r2;
       // (a note counts here: deleting the row would take a note beside the table with it)
       if (!holdsAnything(s, { r1: row + 1, c1: R0.c1, r2: row + 1, c2: R0.c2 }, t.id, true)) mode = 'clear';
-      else if (!besideTable(s, row, R0.c1, R0.c2, true)) mode = 'delete';
+      // (nor formatting, rules and sparklines, which would shift up from their cells)
+      else if (!besideTable(s, row, R0.c1, R0.c2, true) && !looksBeside(s, row, R0.c1, R0.c2)) mode = 'delete';
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
@@ -701,6 +702,19 @@ function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = fal
     }
   }
   return false;
+}
+
+/**
+ * Whether cells beside the columns c1 to c2 from a row down have a format, a data validation or conditional
+ * formatting rule, or a sparkline of their own, which taking a row out would shift. (A block that reaches
+ * the sheet's last row covers whole columns: it stays over its cells.)
+ */
+function looksBeside(s: Sheet, from: number, c1: number, c2: number): boolean {
+  const out = (c: number) => c < c1 || c > c2;
+  const beside = (r: Range) => r.r2 >= from && r.r2 < MAX_ROWS - 1 && (out(r.c1) || out(r.c2));
+  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) return true;
+  return s.rangeStyles.some((x) => beside(x.range)) || s.validations.some((v) => v.ranges.some(beside)) || s.condFormats.some((cf) => cf.ranges.some(beside))
+    || s.sparklines.some((g) => g.items.some((it) => it.row >= from && out(it.col)));
 }
 
 /** The parts of range a outside range b. */
