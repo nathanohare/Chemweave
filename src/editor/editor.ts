@@ -8,7 +8,7 @@ import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
 import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
-import { doubleBondGap, scaleOwnWidths } from '../style';
+import { doubleBondGap, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
 import { followLink, linkTip } from '../ui/links-ui';
@@ -8140,10 +8140,10 @@ export class Editor {
         if (!a) continue;
         // (a 3-D place kept with it grows or shrinks with it too)
         const q = a.xyz && at({ x: a.xyz[0], y: a.xyz[1] });
-        doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * f] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * f } : {}) });
+        doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * f] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * f } : {}), ...scaleOwnLabels(a, f) });
       }
       for (const bd of doc.bonds.values()) {
-        if (s.atoms.has(bd.a1) && s.atoms.has(bd.a2)) doc.updateBond(bd.id, { s: (bd.s ?? 1) * f, ...scaleOwnWidths(bd, f) });
+        if (s.atoms.has(bd.a1) && s.atoms.has(bd.a2)) doc.updateBond(bd.id, { s: (bd.s ?? 1) * f, ...scaleOwnWidths(bd, f), ...scaleOwnLabels(bd, f) });
       }
       for (const id of s.captions) {
         const cap = doc.captions.get(id);

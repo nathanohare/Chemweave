@@ -136,7 +136,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   // A tetrahedral centre as the engine reads one: carbon (or silicon, germanium) with four single
   // bonds or three and a hydrogen; a quaternary N⁺; phosphorus or arsenic with three single bonds
   // (its lone pair the fourth group), four (P⁺), or four with one =O or =S; sulfur or selenium with
-  // three, one of them =O (a sulfoxide), or all single as S⁺ (a sulfonium).
+  // three, one of them =O or =N (a sulfoxide, a sulfilimine), or all single as S⁺ (a sulfonium), or with
+  // four, two of them =O or =N (a sulfoximine; a sulfone's two =O are alike, so it is none).
   const tetrahedral = (i: number): boolean => {
     const a = read[i];
     const n = nb[i].length, ch = a.charge;
@@ -148,7 +149,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
       case 6: case 14: case 32: return ch === 0 && new Set(a.hIso!).size === hs[i] && n + hs[i] === 4 && !doubles.length;
       case 7: return ch === 1 && hs[i] === 0 && n === 4 && !doubles.length;
       case 15: case 33: return hs[i] === 0 && ((ch === 0 && n === 3 && !doubles.length) || (ch === 1 && n === 4 && !doubles.length) || (ch === 0 && n === 4 && doubleTo([8, 16, 34])));
-      case 16: case 34: return hs[i] === 0 && n === 3 && ((ch === 0 && doubleTo([8])) || (ch === 1 && !doubles.length));
+      case 16: case 34: return hs[i] === 0 && ((n === 3 && ((ch === 0 && doubleTo([7, 8])) || (ch === 1 && !doubles.length)))
+        || (n === 4 && ch === 0 && doubles.length === 2 && doubles.every(([j, o]) => o === 2 && (read[j].z === 7 || read[j].z === 8))));
       default: return false;
     }
   };

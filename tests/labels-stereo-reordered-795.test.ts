@@ -235,7 +235,7 @@ describe('review fixes: Contract Label and Define Abbreviation refuse a label wh
   afterAll(() => { for (const n of Object.keys(nicks)) removeNickname(n); });
 
   // Cl–C–(label): the drawn C and the label selected, the group the two commands would fold into
-  // one label, whose SMILES (selectedGroup) has no stereo marks
+  // one label
   const group = (label: string) => {
     const doc = new Doc();
     let ids: number[] = [];
@@ -248,10 +248,12 @@ describe('review fixes: Contract Label and Define Abbreviation refuse a label wh
     return { doc, ids };
   };
   it('refuses a group holding CH2Xpa, OXpa or Xvb, and still contracts CH2Ph', () => {
-    for (const label of ['CH2Xpa', 'OXpa', 'Xvb']) {
+    // (#1375: these were refused, as the new group's SMILES dropped the label's R/S and E/Z; it has
+    // them now, so nothing is lost: each the abbreviation's own SMILES after the ClCH2 it hangs from)
+    for (const [label, whole] of [['CH2Xpa', 'ClCC[C@@H](C)c1ccccc1'], ['OXpa', 'ClCO[C@@H](C)c1ccccc1'], ['Xvb', 'ClC/C=C\\C']]) {
       const { doc, ids } = group(label);
-      expect('error' in selectedGroup(doc, ids)).toBe(false);
-      expect(groupStereoLoss(doc, ids)).toMatch(/stereochemistry/);
+      const got = selectedGroup(doc, ids);
+      expect([label, 'smiles' in got && canon('Cl' + got.smiles), groupStereoLoss(doc, ids)]).toEqual([label, canon(whole), null]);
     }
     // (a contracted label whose own group has stereo, from a file: the same)
     const doc = new Doc();
@@ -261,7 +263,8 @@ describe('review fixes: Contract Label and Define Abbreviation refuse a label wh
       doc.addBond(cl.id, c.id, 1, 'solid'); doc.addBond(c.id, l.id, 1, 'solid');
       ids = [c.id, l.id];
     });
-    expect(groupStereoLoss(doc, ids)).toMatch(/stereochemistry/);
+    const own = selectedGroup(doc, ids);
+    expect(['smiles' in own && canon('Cl' + own.smiles), groupStereoLoss(doc, ids)]).toEqual([canon('ClC[C@H](C)c1ccccc1'), null]);
     const plain = group('CH2Ph');
     expect(groupStereoLoss(plain.doc, plain.ids)).toBeNull();
   });
@@ -528,7 +531,9 @@ describe('third review fixes: copies of a group, a ring-closure mark, a line to 
       d2.addBond(cl.id, c.id, 1, 'solid'); d2.addBond(c.id, l.id, 1, 'solid');
       ids = [c.id, l.id];
     });
-    expect(groupStereoLoss(d2, ids)).toMatch(/stereochemistry/);
+    // (#1375: refused before, now kept in the new group's SMILES)
+    const got = selectedGroup(d2, ids);
+    expect(['smiles' in got && canon('Cl' + got.smiles), groupStereoLoss(d2, ids)]).toEqual([canon('ClCC1=C/CCCCCCCC/1'), null]);
   });
 
   /** A Pt with a label joined by one line at a character, the label's first atom on a Cl. */

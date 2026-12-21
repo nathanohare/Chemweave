@@ -7,6 +7,7 @@ import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
+import { metalEnds } from './later-joins';
 
 import { ligandByAbbr } from './ligands';
 
@@ -125,7 +126,10 @@ export function starAtoms(smiles: string): number[] {
 export function labelTipJoins(doc: Doc, a: Atom): number[] {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
+  const ends = metalEnds(doc, a.id);
   return bonds.map((b) => {
+    const end = ends.get(b.id);
+    if (end) return end.k;
     const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
     if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return 0;
     return labelJoinAt(a.label, all, at, joinValence(b), true).k ?? 0;
@@ -149,7 +153,8 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // (and a metal's line to a later atom joined as that atom's own bond, the O of CH2CH(Me)O with a Cl
   // on its CH2, is that atom's bond, whatever the label's first atom gives, as the writer saves it)
   const later = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return false; const j = labelJoinAt(a.label, all, at, joinValence(b), true); return !j.gives && !!j.k; };
-  const ext = bonds.map((b) => ((donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
+  const ends = metalEnds(doc, a.id);
+  const ext = bonds.map((b) => (ends.has(b.id) ? (ends.get(b.id)!.gives ? 0 : b.order) : (donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
   if (ext.length) return ext;
   // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)

@@ -11,7 +11,7 @@
 
 import type { Arrow, Caption, Doc, Entity, Frame, StepRoles, TextRun } from '../model';
 import { arcCenter, cross, dot, sub, type Rect, type Vec } from '../geom';
-import { scaleOwnWidths } from '../style';
+import { scaleOwnLabels, scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
 import { frameBox, frameMembers } from '../editor/frames';
@@ -1662,11 +1662,11 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const mem = frameMembers(doc, s.frame);
   for (const aid of mem.atoms) {
     const a = doc.atoms.get(aid);
-    if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
+    if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...scaleOwnLabels(a, k) });
   }
   for (const bid of mem.bonds) {
     const bd = doc.bonds.get(bid);
-    if (bd) doc.updateBond(bid, { s: (bd.s ?? 1) * k, ...scaleOwnWidths(bd, k) });
+    if (bd) doc.updateBond(bid, { s: (bd.s ?? 1) * k, ...scaleOwnWidths(bd, k), ...scaleOwnLabels(bd, k) });
   }
   for (const cid of mem.captions) {
     const c = doc.captions.get(cid);

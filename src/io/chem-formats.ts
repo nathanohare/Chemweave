@@ -42,6 +42,7 @@ import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { parseNoDoctype } from './xml';
 import { CARBONYL_AS_DRAWN, diatomicOrder, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
+import { hasLabelStereo, hasStereoMarks } from '../chem/label-stereo';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
@@ -1007,10 +1008,13 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
   if (elements(atoms) !== elements(label.atoms)) return false;
   const inGroup = new Set(ids);
   const bonds: MiniGraph['bonds'] = [];
+  // (a wedge or hash inside the group is one the label can't say, except where its own group has R/S
+  // (an abbreviation's SMILES with @), which must then be the same: sameStereo)
+  const marked = hasStereoMarks(g);
   for (const b of near) {
     if (!inGroup.has(b.a) || !inGroup.has(b.b)) continue;
     // (a coordination bond, where the label has them, is matched as one: order 9 on both sides)
-    if ((b.dative && !coord) || b.hbond || b.query || b.endpts?.length || (b.order === 1 && b.stereo)) return false;
+    if ((b.dative && !coord) || b.hbond || b.query || b.endpts?.length || (b.order === 1 && b.stereo && !marked)) return false;
     const a = indices.get(b.a), c = indices.get(b.b);
     if (a === undefined || c === undefined) continue;
     bonds.push({ a, b: c, order: b.dative ? 9 : b.order });
@@ -1030,7 +1034,27 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
     for (const [k, i] of at) if (rads[k]) label.atoms[i].rad = rads[k];
   }
   const forms = getForms().map((f) => [...strip(f), ...coordAt]);
-  return sameGroupGraph(label, { atoms, bonds }, head === undefined ? undefined : indices.get(head), forms);
+  return sameGroupGraph(label, { atoms, bonds }, head === undefined ? undefined : indices.get(head), forms)
+    && (!marked || sameStereo({ atoms: g.atoms.filter((_, k) => keep[k]), bonds: label.bonds }, bonds, mol, kept, near));
+}
+
+/**
+ * Whether a file's group has the R/S and E/Z of the label it matches: its atoms (`kept`) in the
+ * label's order, as the molfile writer writes them. In another order (another program's file) it is
+ * the label only with no wedges to compare.
+ */
+function sameStereo(g: MiniGraph, bonds: MiniGraph['bonds'], mol: FMol, kept: number[], near: readonly FBond[]): boolean {
+  const pair = (b: { a: number; b: number }) => `${Math.min(b.a, b.b)}-${Math.max(b.a, b.b)}`;
+  const theirs = new Set(bonds.map(pair));
+  const index = new Map(kept.map((k, i) => [k, i]));
+  const inOrder = g.bonds.every((b) => theirs.has(pair(b))) && g.atoms.every((a, i) => a.dummy || SYMBOLS[a.z] === mol.atoms[kept[i]].sym);
+  if (!inOrder) return !near.some((b) => b.order === 1 && b.stereo && index.has(b.a) && index.has(b.b));
+  // (then the atoms it is bonded to, for a mark that names the bond it joins by)
+  const places = kept.map((k) => mol.atoms[k]);
+  const at = (k: number) => { let i = index.get(k); if (i === undefined) { i = places.push(mol.atoms[k]) - 1; index.set(k, i); } return i; };
+  const plainH = (k: number) => mol.atoms[k]?.sym === 'H' && !mol.atoms[k]?.iso && !index.has(k);
+  return hasLabelStereo(g, places, near.filter((b) => (index.has(b.a) || index.has(b.b)) && mol.atoms[b.a] && mol.atoms[b.b] && !plainH(b.a) && !plainH(b.b))
+    .map((b) => ({ a: at(b.a), b: at(b.b), order: b.order, stereo: b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : b.stereo === 'wavy' ? (b.order === 2 ? 3 : 4) : 0 })));
 }
 
 /**
@@ -1384,15 +1408,21 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
       // coordination bond for each other atom; a damaged file's group with far more, many copies of
       // one bond, is not the label)
       if (child.bonds.length > rd.bonds.length + 2 * child.atoms.length) return null;
-      if (sameAsLabel(placeholder.sym, rd, child, childIds0, e, hd, child.bonds)) return {};
+      // (a label with R/S or E/Z of its own is compared with the atom it is bonded to beside the
+      // group, where it is in the drawing: its marks may name the bond the label joins by)
+      const out = crossing.length === 1 && head >= 0 && hasStereoMarks(rd) ? outside[0] : undefined;
+      const mol = out ? { ...child, atoms: [...child.atoms, { ...out, x: out.x - placeholder.x + first.x, y: out.y - placeholder.y + first.y }] } : child;
+      const near = out ? [...child.bonds, { ...crossing[0], ...(crossing[0].a === i ? { a: head, b: child.atoms.length } : { a: child.atoms.length, b: head }) }] : child.bonds;
+      if (sameAsLabel(placeholder.sym, rd, mol, childIds0, e, hd, near)) return {};
       const k = hd ?? 0, was = child.atoms[k];
       if (!ctx.ours || !was || !(was.iso || was.rad) || rd.atoms[0]?.iso) return null;
       const bare: FAtom = { ...was };
       delete bare.iso;
       delete bare.rad;
       child.atoms[k] = bare;
+      if (mol !== child) mol.atoms[k] = bare;
       let same = false;
-      try { same = sameAsLabel(placeholder.sym, rd, child, childIds0, e, hd, child.bonds); } finally { child.atoms[k] = was; }
+      try { same = sameAsLabel(placeholder.sym, rd, mol, childIds0, e, hd, near); } finally { child.atoms[k] = was; }
       return same ? { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) } : null;
     };
     let carried = fits && reading ? matched(reading, ext) : null;

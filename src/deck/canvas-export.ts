@@ -15,7 +15,7 @@ import type { Selection } from '../editor/editor';
 import { moveUnit, units, type Unit } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
-import { scaleOwnWidths } from '../style';
+import { scaleOwnLabels, scaleOwnWidths } from '../style';
 import { frameFields, layoutFrames, slideBackground, slideColours, textStyles, hasLayout, type LayoutId, type Master, type SlideSize } from './deck';
 import { backgroundColour, type Background } from './background';
 import {
@@ -165,9 +165,10 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
     d.updateAtom(a.id, {
       ...at(a.x, a.y), ...(scaled && a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}),
       ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(scaled && a.depth !== undefined ? { depth: a.depth * k } : {}),
+      ...(scaled ? scaleOwnLabels(a, k) : {}),
     });
   }
-  if (scaled) for (const b of [...d.bonds.values()]) { const own = scaleOwnWidths(b, k); if (Object.keys(own).length) d.updateBond(b.id, own); }
+  if (scaled) for (const b of [...d.bonds.values()]) { const own = { ...scaleOwnWidths(b, k), ...scaleOwnLabels(b, k) }; if (Object.keys(own).length) d.updateBond(b.id, own); }
   for (const c of [...d.captions.values()]) {
     const base = c.ph ? d.textStyles?.[c.ph]?.size : undefined;
     d.updateCaption(c.id, {

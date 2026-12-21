@@ -1122,7 +1122,7 @@ export interface MiniGraph { atoms: MiniAtom[]; bonds: MiniBond[] }
 
 /**
  * Whether a group's SMILES has stereo marks (@ at an atom, / or \\ on a bond). parseSmiles keeps
- * them on its atoms (MiniAtom.chiral and dbl), for miniSmiles; the molfile writer leaves them out.
+ * them on its atoms (MiniAtom.chiral and dbl), for miniSmiles, graphSmiles and the molfile writer (label-stereo.ts).
  */
 export function smilesHasStereo(smi: string): boolean {
   return /[@/\\]/.test(smi);
@@ -1131,12 +1131,15 @@ export function smilesHasStereo(smi: string): boolean {
 /** Numbers the atoms of each SMILES read with stereo marks (MiniAtom.sid), so no two readings share one. */
 let nextSid = 1;
 
+/** An atom's own number for stereo marks (MiniAtom.sid), given it if it has none. */
+export const sidOf = (a: MiniAtom): number => (a.sid ??= nextSid++);
+
 /**
  * Copies of a group's atoms with stereo sids of their own (MiniAtom.sid), the stereo's references
  * renamed to match: each copy of an abbreviation in a label (XvaXva, Xva2) is then told from the
  * others, and its E/Z and R/S name its own neighbours, never another copy's.
  */
-function freshSids(atoms: MiniAtom[]): MiniAtom[] {
+export function freshSids(atoms: MiniAtom[]): MiniAtom[] {
   if (!atoms.some((a) => a.sid !== undefined)) return atoms.map((a) => ({ ...a }));
   const map = new Map<number, number>();
   for (const a of atoms) if (a.sid !== undefined) map.set(a.sid, nextSid++);

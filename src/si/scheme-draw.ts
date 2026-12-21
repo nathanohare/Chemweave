@@ -18,7 +18,7 @@ import { Doc, type Contents, type Justify, type TextRun } from '../model';
 import type { Rect } from '../geom';
 import { atomsBox } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
-import { ACS_1996, type DocStyle } from '../style';
+import { ACS_1996, scaleOwnLabels, type DocStyle } from '../style';
 import type { Json } from './project';
 
 const MM = 72 / 25.4;
@@ -135,7 +135,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
           rest.multi = rest.multi.map((k) => ids.get(k)).filter((k): k is number => k !== undefined);
           if (rest.multi.length < 2) continue;
         }
-        if (f !== 1) { rest.s = (rest.s ?? 1) * f; rest.x = a.x * f; rest.y = a.y * f; }
+        if (f !== 1) { rest.s = (rest.s ?? 1) * f; rest.x = a.x * f; rest.y = a.y * f; Object.assign(rest, scaleOwnLabels(rest, f)); }
         const n = doc.addAtom(rest.x, rest.y, a.z, rest);
         ids.set(id, n.id);
         atoms.push(n.id);
@@ -144,7 +144,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         const a1 = ids.get(bd.a1), a2 = ids.get(bd.a2);
         if (a1 === undefined || a2 === undefined) continue;
         const { id: _id, ...rest } = structuredClone(bd);
-        if (f !== 1) rest.s = (rest.s ?? 1) * f;
+        if (f !== 1) { rest.s = (rest.s ?? 1) * f; Object.assign(rest, scaleOwnLabels(rest, f)); }
         doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 });
       }
       const captions = contents.captions.map((t) => { const { id: _id, attach: _at, ...rest } = structuredClone(t); return doc.addCaption(f !== 1 ? { ...rest, x: rest.x * f, y: rest.y * f } : rest).id; });
