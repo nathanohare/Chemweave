@@ -415,6 +415,17 @@ describe('a structure changed in ChemDraw whose cell was also edited in Excel', 
     expect(said).toMatch(/the cells' own pictures aren't saved under them/);
     expect(said).not.toMatch(/the cell's own picture/);
   });
+  it('is said in the plural for several that cannot be read here', async () => {
+    const wb = new Workbook();
+    wb.sheets[0].setCell(1, 1, { structure: makeStructure(mol('CCO')) });
+    wb.sheets[0].setCell(1, 2, { structure: makeStructure(mol('CC')) });
+    const out = unzipSync(await writeXlsx(wb, { ...pictures, chemdrawObjects: true, chemdraw: () => ({ cdx: cdxOf(1), emf: EMF, w: 30, h: 20 }) }));
+    for (const b of Object.keys(out).filter((n) => /^xl\/embeddings\/oleObject\d+\.bin$/.test(n))) out[b] = chemdrawObject(cdxOf(2));
+    const { warnings } = await readXlsx(zipSync(out), { readChemdraw: () => null });
+    const said = warnings.join(' ');
+    expect(said).toMatch(/2 structures were changed in ChemDraw from Excel in a way that can't be read here/);
+    expect(said).toMatch(/the cells' own pictures aren't saved under them/);
+  });
 });
 
 // ---------------------------------------------------------------- outside review of PR #1300
