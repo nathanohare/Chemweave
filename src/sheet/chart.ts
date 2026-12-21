@@ -192,6 +192,11 @@ export interface Chart {
   bins?: Bins;
   /** Box and whisker charts: what is shown and how the quartiles are worked out. */
   boxes?: BoxOptions;
+  /**
+   * Pie charts: a doughnut, with a hole of this many percent of its width, and a ring for each
+   * series, the first the innermost (c:holeSize, ECMA-376 Part 1, 21.2.2). Unset: a pie.
+   */
+  hole?: number;
   /** Radar charts: filled shapes in place of lines with markers. */
   filled?: boolean;
   /**
@@ -252,6 +257,12 @@ export const isChartEx = (k: ChartKind): boolean => k === 'histogram' || k === '
 
 /** Sankey charts, treemaps and decomposition trees: their series are levels of categories, and they have no axes. */
 export const hasLevels = (k: ChartKind): boolean => ['sankey', 'treemap', 'decomp'].includes(k);
+/** The hole Excel gives a new doughnut chart, in percent of its width. */
+export const DOUGHNUT_HOLE = 75;
+/** A hole size within what a doughnut chart takes: 1 to 90 percent (ST_HoleSize, ECMA-376 Part 1, 21.2.3). */
+export const holeSize = (n: number): number => (Number.isFinite(n) ? Math.max(1, Math.min(90, Math.round(n))) : DOUGHNUT_HOLE);
+/** The hole of a doughnut chart, in percent; undefined for a pie or any other chart. */
+export const doughnutHole = (c: Chart): number | undefined => (c.kind === 'pie' && c.hole !== undefined && c.hole !== null ? holeSize(Number(c.hole)) : undefined);
 /** Charts whose x values are numbers (an axis of values, not of categories). */
 export const isXY = (k: ChartKind): boolean => k === 'scatter' || k === 'bubble';
 /** Charts that show outer category levels: not x-y charts, nor histograms and box and whisker charts (Excel saves those with none). */

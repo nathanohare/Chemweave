@@ -14,6 +14,7 @@ import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box'
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
   boundedChartFromRange, INSERT_CHART_CELLS, chartData, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
+  doughnutHole, holeSize, DOUGHNUT_HOLE,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -527,6 +528,11 @@ export class SheetCharts {
       // (each category's stack as shares of its whole, as Excel's 100% stacked charts)
       out.push(row('100% Stacked', check(!!c.stacked && !!c.percent, (v) => this.patch((x) => withStacking(x, v || !!x.stacked, v), '100% Stacked'))));
     }
+    if (c.kind === 'pie') {
+      const hole = doughnutHole(c), setHole = (v: number | undefined) => this.patch((x) => clean({ ...x, hole: v }), 'Doughnut');
+      out.push(row('Doughnut', check(hole !== undefined, (v) => setHole(v ? DOUGHNUT_HOLE : undefined))));
+      if (hole !== undefined) out.push(row('Doughnut Hole Size', numberBox(hole, (v) => setHole(holeSize(v ?? DOUGHNUT_HOLE)), String(DOUGHNUT_HOLE), '%', 1)));
+    }
     if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));
     if (c.kind === 'histogram') {
       const b = c.bins ?? {};
@@ -637,7 +643,7 @@ export class SheetCharts {
       } else if (c.kind !== 'box') out.push(row('Values shown', check(!!s.labels, (v) => this.patchSeries(i, { labels: v || undefined }, 'Data Labels')),
         c.kind === 'scatter' ? check(!!s.labelX, (v) => this.patchSeries(i, { labelX: v || undefined, ...(v ? { labels: true } : {}) }, 'Data Labels'), 'Show x (m/z)') : null));
       if (s.labels && c.kind !== 'box' && c.kind !== 'histogram') out.push(row('Label Number Format', text(s.labelFmt ?? '', (v) => this.patchSeries(i, { labelFmt: v || undefined }, 'Data Labels'), 'Linked to Source')));
-      if (!FITTED.has(c.kind)) { if (c.series.length > 1 && c.kind !== 'pie') out.push(remove()); return; }
+      if (!FITTED.has(c.kind)) { if (c.series.length > 1 && (c.kind !== 'pie' || doughnutHole(c) !== undefined)) out.push(remove()); return; }
       // error bars
       const e = s.errors;
       if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? withDir({ kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1 }, e) : undefined }, 'Error Bars'))));
@@ -727,7 +733,9 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
  * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
  * the other axis (bars made columns, or columns bars).
  */
-export function withKind(c: Chart, k: ChartKind): Chart {
+export function withKind(was: Chart, k: ChartKind): Chart {
+  // (Pie is a pie, and a doughnut's hole is no setting of the others)
+  const { hole: _hole, ...c } = was;
   if (!canStack(k)) return { ...withStacking(c, false, false), kind: k };
   const pct = !!c.stacked && !!c.percent;
   if (!pct || (c.kind === 'bar') === (k === 'bar')) return { ...c, kind: k };

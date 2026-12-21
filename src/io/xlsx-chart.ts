@@ -8,7 +8,7 @@ import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
 import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
@@ -312,7 +312,9 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
       break;
     }
     case 'pie':
-      plot = `<c:pieChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}</c:pieChart>`;
+      plot = doughnutHole(c) === undefined
+        ? `<c:pieChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}</c:pieChart>`
+        : `<c:doughnutChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}${v('holeSize', doughnutHole(c)!)}</c:doughnutChart>`;
       break;
   }
   // Excel's automatic title, as the file had it
@@ -828,6 +830,11 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind === 'scatter' || kind === 'line') chart.y.grid = chart.y.grid ?? false;
   if (y2Ax) chart.y2 = readAxis(y2Ax);
   if (kind === 'radar' && val(main, 'radarStyle') === 'filled') chart.filled = true;
+  if (main.localName === 'doughnutChart') {
+    // (a size with no value, or one that is no number, is the schema's 10; with no size at all, the usual half)
+    const el = kid(main, 'holeSize'), n = parseFloat(el?.getAttribute('val') ?? '');
+    chart.hole = !el ? 50 : holeSize(Number.isFinite(n) ? n : 10);
+  }
   const chartTitle = readTitle(kid(ch, 'title'));
   putTitle(chart, chartTitle);
   const title = chart.title;

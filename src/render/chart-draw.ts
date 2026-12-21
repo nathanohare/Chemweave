@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, isXY, hasLevels, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, isXY, hasLevels, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
 import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
@@ -42,7 +42,7 @@ export type { CategoryPick };
  */
 export type ClickPart = { pick: CategoryPick; drill?: string[] } & (
   | { shape: 'rect'; x: number; y: number; w: number; h: number }
-  | { shape: 'wedge'; cx: number; cy: number; r: number; from: number; to: number }
+  | { shape: 'wedge'; cx: number; cy: number; r: number; /** The radius of a doughnut's hole, or of the ring inside this one. */ inner?: number; from: number; to: number }
   /** A Sankey band from x0 to x1, with its top and its bottom at each end (curving as level-charts.ts draws it). */
   | { shape: 'band'; x0: number; x1: number; top: [number, number]; bottom: [number, number] }
 );
@@ -52,7 +52,8 @@ function isOn(p: ClickPart, x: number, y: number): boolean {
   switch (p.shape) {
     case 'rect': return x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h;
     case 'wedge': {
-      if ((x - p.cx) ** 2 + (y - p.cy) ** 2 > p.r * p.r) return false;
+      const far = (x - p.cx) ** 2 + (y - p.cy) ** 2;
+      if (far > p.r * p.r || far < (p.inner ?? 0) ** 2) return false;
       const turn = 2 * Math.PI;
       const a = (((Math.atan2(y - p.cy, x - p.cx) - p.from) % turn) + turn) % turn;
       return a <= p.to - p.from;
@@ -523,7 +524,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (kind === 'pie') {
     const pal = chartPalette(chart);
     // (no more entries than could be seen: a pie of a few hundred thousand rows has as many categories)
-    (data[0]?.cats ?? []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
+    // (a doughnut's rings share their colors: the ring with the most slices names them all)
+    const named = doughnutHole(chart) === undefined ? data[0] : data.reduce<SeriesData | undefined>((m, d) => (m && m.cats.length >= d.cats.length ? m : d), undefined);
+    (named?.cats ?? []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
   } else if (!hasLevels(kind)) {
     data.forEach((d, i) => {
       const s = chart.series[i];
@@ -1290,32 +1293,39 @@ function pieLabel(s: Series, d: SeriesData, j: number, share: number): string {
 }
 
 function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: number, family: string, shown?: SeriesData[]): ChartHits {
-  const d = data[0];
   const plot = area;
-  if (!d) return { plot, fitLabels: [], fits: [] };
+  if (!data[0]) return { plot, fitLabels: [], fits: [] };
   const pal = chartPalette(chart);
-  const vals = d.ys.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
-  const total = vals.reduce((a, b) => a + b, 0);
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2, r = Math.max(4, Math.min(area.w, area.h) / 2 - 4);
-  // on a dashboard, the categories the pick leaves any of (the rest are faded)
-  const leftIn = shown && new Set(shown[0]?.cats.filter((_, j) => shown[0].ys[j] > 0));
+  // (a doughnut has a ring for each series, the first innermost; a pie shows its first series alone)
+  const hole = doughnutHole(chart), rings = hole === undefined ? data.slice(0, 1) : data;
+  const inner = hole === undefined ? 0 : (r * hole) / 100, thick = (r - inner) / rings.length;
   const wedges: ClickPart[] = [];
-  let a0 = -Math.PI / 2;
-  vals.forEach((v, j) => {
-    if (!total || !v) return;
-    const a1 = a0 + (v / total) * Math.PI * 2;
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a1); ctx.closePath();
-    const color = pal[j % pal.length], cat = d.cats[j];
-    ctx.fillStyle = !leftIn || leftIn.has(cat) ? color : withAlpha(color, 0.3);
-    (ctx as CanvasRenderingContext2D).fill();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.stroke();
-    if (cat) wedges.push({ shape: 'wedge', cx, cy, r, from: a0, to: a1, pick: [{ level: 0, value: cat }] });
-    if (chart.series[0]?.labels) {
-      const m = (a0 + a1) / 2;
-      const t = pieLabel(chart.series[0], d, j, v / total);
-      text(ctx, t, cx + Math.cos(m) * r * 0.65, cy + Math.sin(m) * r * 0.65 + fs * 0.35, { size: fs * 0.92, family, align: 'center', color: '#ffffff', bold: true });
-    }
-    a0 = a1;
+  rings.forEach((d, i) => {
+    const r0 = inner + thick * i, r1 = r0 + thick;
+    const vals = d.ys.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
+    const total = vals.reduce((a, b) => a + b, 0);
+    // on a dashboard, the categories the pick leaves any of (the rest are faded)
+    const left = shown?.[i], leftIn = shown && new Set(left?.cats.filter((_, j) => left.ys[j] > 0));
+    let a0 = -Math.PI / 2;
+    vals.forEach((v, j) => {
+      if (!total || !v) return;
+      const a1 = a0 + (v / total) * Math.PI * 2;
+      ctx.beginPath();
+      if (r0 > 0) { ctx.arc(cx, cy, r1, a0, a1); ctx.lineTo(cx + Math.cos(a1) * r0, cy + Math.sin(a1) * r0); ctx.arc(cx, cy, r0, a1, a0, true); } else { ctx.moveTo(cx, cy); ctx.arc(cx, cy, r1, a0, a1); }
+      ctx.closePath();
+      const color = pal[j % pal.length], cat = d.cats[j];
+      ctx.fillStyle = !leftIn || leftIn.has(cat) ? color : withAlpha(color, 0.3);
+      (ctx as CanvasRenderingContext2D).fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.stroke();
+      if (cat) wedges.push({ shape: 'wedge', cx, cy, r: r1, ...(r0 > 0 ? { inner: r0 } : {}), from: a0, to: a1, pick: [{ level: 0, value: cat }] });
+      if (chart.series[i]?.labels) {
+        const m = (a0 + a1) / 2, at = r0 > 0 ? (r0 + r1) / 2 : r1 * 0.65;
+        const t = pieLabel(chart.series[i], d, j, v / total);
+        text(ctx, t, cx + Math.cos(m) * at, cy + Math.sin(m) * at + fs * 0.35, { size: fs * 0.92, family, align: 'center', color: '#ffffff', bold: true });
+      }
+      a0 = a1;
+    });
   });
   return { plot, fitLabels: [], fits: [], parts: wedges };
 }

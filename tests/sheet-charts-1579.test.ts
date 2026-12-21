@@ -10,7 +10,9 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Package, PackageReader } from '../src/io/ooxml';
 import { addChart, readChart } from '../src/io/office-chart';
+import { soundChart } from '../src/io/clip-check';
 import { newChartBox } from '../src/sheet/chart-box';
+import { withKind } from '../src/ui/sheet-chart-ui';
 import { rig, settleFrames, stubBrowser } from './review-batch12-harness';
 
 /** A sheet of typed cells and a chart of all of them. */
@@ -298,5 +300,103 @@ describe('L5-09 ▸ data labels and the cells\' number format', () => {
     const file = editedZip(pkg.build(), /word\/charts\/chart1\.xml$/, (x) => x.replace(/(<c:val>.*?<c:formatCode>)General/g, '$10.000'));
     const got = readChart(new PackageReader(file), 'word/charts/chart1.xml', 300, 200)!;
     expect(got.box.chart.series[0].labelFmt).toBe('0.000');
+  });
+});
+
+describe('L6-03 ▸ doughnut charts', () => {
+  const YIELDS = [['Product', 'mmol'], ['Major', '7.2'], ['Minor', '1.8'], ['Recovered', '1']];
+  const ring = (hole: number | null = 60, rows = YIELDS) => charted(rows, 'pie', (c) => ({ ...labeled(c), ...(hole !== null ? { hole } : {}) }));
+  /** The two rings of a file with two series. */
+  const two = (): ReturnType<typeof charted> => {
+    const c = charted([['Product', 'Run 1', 'Run 2'], ['Major', '3', '1'], ['Minor', '1', '3']], 'column', labeled);
+    return { ...c, chart: { ...c.chart, kind: 'pie', hole: 50 } };
+  };
+  /** The slices drawn: the distance from the middle to the nearest and farthest places of each one's outline. */
+  const slices = (c: ReturnType<typeof charted>) => {
+    const d = drawn(c), parts = d.hits.parts!.flatMap((p) => (p.shape === 'wedge' ? [p] : []));
+    const { cx, cy } = parts[0];
+    const out = d.items.flatMap((it) => (it.kind === 'path' && it.fill && it.segs.some((s) => s.k === 'C') ? [it.segs.flatMap((s) => (s.k === 'Z' ? [] : [Math.hypot(s.x - cx, s.y - cy)]))] : []));
+    return { d, parts, cx, cy, r: out.map((a) => ({ in: Math.min(...a), out: Math.max(...a) })) };
+  };
+
+  it('are drawn with their hole, the labels in the middle of the ring, and a click in the hole picks nothing', () => {
+    const { d, parts, cx, cy, r } = slices(ring());
+    expect(r).toHaveLength(3);
+    for (const x of r) expect(x.in / x.out).toBeCloseTo(0.6, 2);
+    const l = d.texts.find((t) => t.t === '72%')!;
+    expect(Math.hypot(l.x + l.w / 2 - cx, l.y - l.size * 0.35 - cy) / r[0].out).toBeCloseTo(0.8, 1);
+    expect(hitPart(d.hits, cx + r[0].out * 0.3, cy)).toBeFalsy();
+    expect(hitPart(d.hits, cx + r[0].out * 0.8, cy)).toBeTruthy();
+    expect(parts).toHaveLength(3);
+    // (a pie still runs to its middle)
+    expect(slices(ring(null)).r[0].in).toBeCloseTo(0, 5);
+  });
+
+  it('with several rings show them all, the first series innermost', () => {
+    const { r, d } = slices(two());
+    expect(r).toHaveLength(4);
+    expect(r[0].in / r[2].out).toBeCloseTo(0.5, 2);
+    expect(r[0].out).toBeCloseTo(r[2].in, 5);
+    expect(d.texts.filter((t) => t.t === '75%')).toHaveLength(2);
+    const back = reread(two());
+    expect(back.partial).toBe(false);
+    expect(back.chart.series.map((s) => s.y)).toEqual(two().chart.series.map((s) => s.y));
+  });
+
+  it('are read and written as Excel, Word and PowerPoint keep them', () => {
+    const c = ring();
+    const text = chartXml(c.chart, chartData(c.wb, c.sheet, c.chart));
+    expect(text).toMatch(/<c:doughnutChart>.*<c:firstSliceAng val="0"\/><c:holeSize val="60"\/><\/c:doughnutChart>/);
+    expect(text).not.toContain('pieChart');
+    expect(reread(c).chart).toMatchObject({ kind: 'pie', hole: 60 });
+    expect(reread(ring(null)).chart.hole).toBeUndefined();
+  });
+
+  it('of damaged or missing hole sizes still open as doughnuts', () => {
+    const hole = (to: string) => reread(ring(), (x) => x.replace('<c:holeSize val="60"/>', to)).chart.hole;
+    expect(hole('')).toBe(50);
+    expect(hole('<c:holeSize/>')).toBe(10);
+    expect(hole('<c:holeSize val="x"/>')).toBe(10);
+    expect(hole('<c:holeSize val="35%"/>')).toBe(35);
+    expect(hole('<c:holeSize val="500"/>')).toBe(90);
+    expect(hole('<c:holeSize val="-5"/>')).toBe(1);
+    for (const bad of [NaN, Infinity, -4, 1e9, '60' as unknown as number]) expect(() => drawn(ring(bad))).not.toThrow();
+  });
+
+  it('come back from an Excel file, their hole changed there taken', async () => {
+    const c = ring();
+    c.sheet.setCharts([c.chart]);
+    const file = await writeXlsx(c.wb, NO_PICTURES);
+    expect((await readXlsx(file)).book.sheet.charts[0].hole).toBe(60);
+    const part = /charts\/chart\d+\.xml$/;
+    expect((await readXlsx(editedZip(file, part, (x) => x.replace('holeSize val="60"', 'holeSize val="30"')))).book.sheet.charts[0].hole).toBe(30);
+    expect((await readXlsx(editedZip(file, part, (x) => x.replace(/doughnutChart/g, 'pieChart').replace('<c:holeSize val="60"/>', '')))).book.sheet.charts[0].hole).toBeUndefined();
+  });
+
+  it('come back from a Word or PowerPoint chart part, and through the clipboard', async () => {
+    const box = newChartBox('pie');
+    const pkg = new Package();
+    await addChart(pkg, 'ppt/slides/slide1.xml', 'ppt', 1, { ...box, chart: { ...box.chart, hole: 65 } }, 300, 200);
+    expect(readChart(new PackageReader(pkg.build()), 'ppt/charts/chart1.xml', 300, 200)!.box.chart.hole).toBe(65);
+    expect(soundChart({ ...box, chart: { ...box.chart, hole: 65 } })).toBe(true);
+    expect(soundChart({ ...box, chart: { ...box.chart, hole: 'wide' } })).toBe(false);
+  });
+
+  it('are made in the panel with Doughnut and Doughnut Hole Size', () => {
+    const { chart, tick, type, words } = panelOf(ring(null).chart);
+    expect(words().some((w) => w.startsWith('Doughnut Hole Size'))).toBe(false);
+    tick('Doughnut', true);
+    expect(chart().hole).toBe(75);
+    type('Doughnut Hole Size', '40');
+    expect(chart().hole).toBe(40);
+    type('Doughnut Hole Size', '400');
+    expect(chart().hole).toBe(90);
+    tick('Doughnut', false);
+    expect(chart().hole).toBeUndefined();
+  });
+
+  it('turned into another kind of chart have no hole left', () => {
+    expect(withKind(ring().chart, 'column').hole).toBeUndefined();
+    expect(withKind(ring().chart, 'pie').hole).toBeUndefined();
   });
 });
