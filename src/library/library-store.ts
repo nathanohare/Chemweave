@@ -307,19 +307,34 @@ export class Library {
     const renamed = new Map<string, string>();
     const reserved = new Set([...names].map((n) => n.toLowerCase()));
     for (const n of taken) reserved.add(n);
-    for (const name of names) {
+    // (a PDF attached while the others are copied goes too: the names are looked up again after each, and
+    // once more before the library changes place)
+    const copied = new Set<string>();
+    const more = (): string | undefined => {
+      for (const r of this.data.references) {
+        if (!isAttachmentName(r.pdf) || names.has(r.pdf)) continue;
+        names.add(r.pdf);
+        reserved.add(r.pdf.toLowerCase());
+        newerHere.add(r.pdf);
+      }
+      return [...names].find((n) => !copied.has(n));
+    };
+    const copyAll = async (): Promise<void> => {
+      for (let name = more(); name !== undefined; name = more()) { copied.add(name); await copyOne(name); }
+    };
+    const copyOne = async (name: string): Promise<void> => {
       try {
         const bytes = await find(from, name);
         // (one not here already is not lost by the move)
-        if (!bytes) continue;
+        if (!bytes) return;
         const there = await find(place, name);
         if (!there || !there.length || isStartOf(there, bytes)) {
           // (nothing there, an empty file or a copy cut short: the same file again is not written)
           if (!there || there.length !== bytes.length) await place.writeFile(name, bytes);
-          continue;
+          return;
         }
         // a different PDF is there: never written over (another computer's copy for the same reference, or one replaced there)
-        if (!newerHere.has(name)) continue;
+        if (!newerHere.has(name)) return;
         // (the reference here is the newer one, so the moved reference shows this PDF, kept beside the one there under a name of its own)
         let next = '', held: Uint8Array | null = null;
         for (let n = 2; !next; n++) {
@@ -336,14 +351,20 @@ export class Library {
       } catch {
         failed.push(name);
       }
-    }
-    if (failed.length) {
+    };
+    const checkCopied = (): void => {
+      if (!failed.length) return;
       const list = failed.slice(0, 5).join(', ') + (failed.length > 5 ? ` and ${failed.length - 5} more` : '');
       throw new Error(`Your library was not moved, because ${failed.length === 1 ? 'a PDF' : `${failed.length} PDFs`} could not be copied to the new place (${list}): a PDF that can't be read here, a file of the same name there that can't be read, or a folder that can't be written stops the move. It is still kept where it was, with all its PDFs.`);
-    }
+    };
+    await copyAll();
+    checkCopied();
     // (the new place is read before the library goes there: a change made meanwhile is in this.data, merged below)
     let there = emptyLibrary();
     try { there = parseLibrary(await place.read()); } catch { /* a new place */ }
+    // (one attached during that read)
+    await copyAll();
+    checkCopied();
     this.place = place;
     const mine = renamed.size ? { ...this.data, references: this.data.references.map((r) => (r.pdf !== undefined && renamed.has(r.pdf) && newerHere.has(r.pdf) ? { ...r, pdf: renamed.get(r.pdf)! } : r)) } : this.data;
     this.data = mergeLibraries(there, mine);

@@ -76,7 +76,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -323,6 +323,8 @@ import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type Na
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
+import { WantedRuns } from './chem/wanted-runs';
+import { sampleButane } from './chem/torsion-sample';
 import type { Model3d } from './chem/model3d-build';
 import { withBondRotamers } from './chem/bond-rotamers';
 import { groupLabel, neighbours, newmanConformers, newmanView, norm360, poseMol, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
@@ -1576,6 +1578,8 @@ async function cut(): Promise<void> {
 function paste(): void {
   void pasteFrom(nativeClipboard ? readNativeClipboard : readWebClipboard);
 }
+
+stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindow(text); else flash(text); });
 
 // In a browser, Ctrl+V arrives as a paste event, which carries the clipboard's text.
 window.addEventListener('paste', (e) => {
@@ -3103,6 +3107,8 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     return m;
   };
   const models = new Map<string, Promise<Model3d>>();
+  // (the xtb runs still waited for: those of a method or scan left for another are not gone on with)
+  const conformerRuns = new WantedRuns(), scanRuns = new WantedRuns();
   const modelFor = (method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<Model3d> => {
     let p = models.get(method);
     if (!p) {
@@ -3113,8 +3119,8 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
         : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then((m) => {
           const t = conformerTools(ex.molblock);
           if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
-          return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), () => ended)
-            .then((r) => { if (ended) throw new Error('stopped'); return r; });
+          return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), conformerRuns.stopped('xtb'))
+            .then((r) => { if (conformerRuns.stopped('xtb')()) throw new Error('stopped'); return r; });
         });
       models.set(method, p);
       p.catch(() => models.delete(method));
@@ -3136,7 +3142,6 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     return raw === 'R' || raw === 'S' ? raw : undefined;
   };
   const scans = new Map<string, Promise<ChartScan>>();
-  let ended = false;
   return {
     ids, ex, fi, bi, atomRs,
     hasStereo(): boolean {
@@ -3145,7 +3150,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       return poss.has(frontId) || poss.has(backId);
     },
     /** The window was cancelled: the xtb runs still to start are not started (the one running is ended by stopXtb). */
-    end(): void { ended = true; },
+    end(): void { conformerRuns.end(); scanRuns.end(); },
     /** The pairs of groups (one on each atom) a torsion chart can be measured between, the biggest pair first. */
     async pairs(rev: boolean): Promise<{ label: string; a: number; d: number }[]> {
       const m = await modelFor('mmff', () => {});
@@ -3164,6 +3169,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       // (and the xTB settings that change the energies, the solvent among them, as they are now)
       const xtb = structuredClone(conformerPrefs.xtb);
       const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}${c.method === 'xtb' ? `|${JSON.stringify(xtb)}` : ''}`;
+      scanRuns.want(key);
       let p = scans.get(key);
       if (!p) {
         p = (async () => {
@@ -3178,7 +3184,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
             if (!run) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
             const shapes: Model3d = { ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) };
             // (once the window is cancelled no further xtb is started: the one running was ended by Stop)
-            const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, () => ended, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
+            const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, scanRuns.stopped(key), (done, total) => progress(`xTB energies: ${done} of ${total}…`));
             const e0 = Math.min(...es);
             points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
             method = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
@@ -3206,11 +3212,13 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       return [`${cap(end(fi, bi))} in front`, `${cap(end(bi, fi))} in front`];
     },
     async list(rev: boolean, method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<NewmanConformer[]> {
+      conformerRuns.want(method);
       const [m] = await Promise.all([modelFor(method, progress), stereoReady]);
       const [f, b] = ends(rev);
       return newmanConformers(m, m.conformers, f, b, { drawn });
     },
     async drawn(rev: boolean): Promise<NewmanConformer | string> {
+      conformerRuns.want('drawn');
       const [r] = await Promise.all([model3d.pose(ex.molblock, depthCues(srcDoc, ex), srcDoc.style.bondLength || 14.4), stereoReady]);
       if ('problem' in r) return r.message;
       const p = r.pose;
@@ -3683,26 +3691,7 @@ async function newmanSettingsPage(): Promise<void> {
       },
       chart: (prefs, cv) => {
         const xtb = prefs.method === 'xtb';
-        const profile: Profile = xtb
-          ? { a0: 2.15, a: [0.6833, 0.125, 1.6417], b: [0, 0, 0] }
-          : { a0: 2.3167, a: [0.7333, 0.1333, 1.7167], b: [0, 0, 0] };
-        const ext: Extremum[] = xtb
-          ? [
-              { phi: 0, energy: 4.6, kind: 'max' },
-              { phi: 60, energy: 0.7, kind: 'min' },
-              { phi: 120, energy: 3.4, kind: 'max' },
-              { phi: 180, energy: 0, kind: 'min' },
-              { phi: 240, energy: 3.4, kind: 'max' },
-              { phi: 300, energy: 0.7, kind: 'min' },
-            ]
-          : [
-              { phi: 0, energy: 4.9, kind: 'max' },
-              { phi: 60, energy: 0.9, kind: 'min' },
-              { phi: 120, energy: 3.6, kind: 'max' },
-              { phi: 180, energy: 0, kind: 'min' },
-              { phi: 240, energy: 3.6, kind: 'max' },
-              { phi: 300, energy: 0.9, kind: 'min' },
-            ];
+        const { profile, extrema: ext } = sampleButane(xtb);
         const td: TorsionData = {
           profile,
           extrema: ext,
@@ -13252,7 +13241,9 @@ function siSignature(p: SiProjectT): Promise<string> {
   let sig = siSignatures.get(p);
   if (!sig) {
     // (each structure's molfile too: a structure redrawn in Chem SI Assistant changes only its structure.mol; read once, when the project is read, so it is what that read saw)
-    sig = Promise.all(p.compounds.map((c) => p.readStructure(c).catch(() => ''))).then((mols) => {
+    // (and which files the folder holds, as they are now: a section's text, a table, a spectrum's PDF or a picture changes no JSON read here)
+    const files = import('./si/folder-marks').then((m) => m.folderMarks(p.folder)).catch(() => [String(Math.random())]);
+    sig = Promise.all([files, ...p.compounds.map((c) => p.readStructure(c).catch(() => ''))]).then((mols) => {
       // (each section's own data too, its ID table among them, and what is in it, in order: a renumbered section changes only its section.json)
       const sections = [...p.sections, ...[...p.anchored.values()].flat()].map((x) => [x.id, x.type, x.name, x.data, x.items.map((i) => [i.id, i.kind === 'scheme' ? i.data : null])]);
       try { return JSON.stringify([p.title, p.settings, p.references, p.compounds.map((c) => [c.id, c.data]), sections, mols]); } catch { return String(Math.random()); }

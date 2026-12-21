@@ -133,6 +133,29 @@ describe('A drop-down opened over a window', () => {
   });
 });
 
+describe('Paste in a window’s text box after a copy the browser refused', () => {
+  it('leaves the box as it is and says why, instead of pasting the older text still on the clipboard', async () => {
+    const at = '../src/ui/window-drop';
+    const { stopRefusedPaste } = await import(/* @vite-ignore */ at) as typeof import('../src/ui/window-drop');
+    document.body.innerHTML = '<dialog open><input></dialog><textarea></textarea>';
+    let refused = true;
+    const said: string[] = [], reached: Element[] = [];
+    const off = stopRefusedPaste(() => refused, (t) => said.push(t));
+    const box = document.querySelector('input')!, page = document.querySelector('textarea')!;
+    for (const b of [box, page]) b.addEventListener('paste', () => reached.push(b));
+    const paste = (b: Element) => { const e = new Event('paste', { bubbles: true, cancelable: true }); b.dispatchEvent(e); return e.defaultPrevented; };
+    expect(paste(box)).toBe(true);
+    expect(said).toEqual(['There is no text to paste: the drawing copied last has none.']);
+    expect(reached).toEqual([]);
+    // (a page's own box, as a Document's, pastes the drawing itself; and once the clipboard holds what was copied, text pastes)
+    expect(paste(page)).toBe(false);
+    refused = false;
+    expect(paste(box)).toBe(false);
+    expect(reached).toEqual([page, box]);
+    off();
+  });
+});
+
 describe('Insert ▸ Diagram ▸ an item indented', () => {
   it('loses the spaces at the ends of its name, as a typed name does', async () => {
     const d = newDiagram('org', 'Mix\nHeat');

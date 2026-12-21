@@ -225,6 +225,7 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   };
   for (const [place, t] of ws.tabs.entries()) await addMainTab(place, t);
   // (a tab changed while another was being copied: re-copy it, or copy a previously skipped tab that became dirty)
+  let settled = false;
   for (let pass = 0; pass < 3; pass++) {
     for (const t of ws.tabs) if (t.mode !== 'si') ws.noteChange(t);
     let changed = false;
@@ -240,7 +241,15 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
         await copyTab(t, tabs[idx], idx);
       }
     }
-    if (!changed) break;
+    if (!changed) { settled = true; break; }
+  }
+  // (still changing after those passes, as a program writing into it through the live link can: what it holds now isn't in its copy)
+  if (!settled) {
+    for (const t of ws.tabs) {
+      if (t.windowOf || t.mode === 'si') continue;
+      ws.noteChange(t);
+      if (t.dirty && (!at.has(t) || ws.token(t) !== seenToken.get(t)) && !lost.includes(t.name)) lost.push(t.name);
+    }
   }
   // other windows of a document or workbook (View ▸ New Window): opened again from their file's tab, then put back in their place
   for (const [place, t] of ws.tabs.entries()) {

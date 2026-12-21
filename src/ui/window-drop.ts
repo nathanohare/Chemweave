@@ -1,6 +1,7 @@
 // Files dropped and clipboards pasted on the window: what the window's own listeners do with them,
 // once the parts of the page that take drops and pastes themselves have had theirs.
 
+import { isTypingField } from '../editor/field-keys';
 import { isModal } from './popup-host';
 
 /** Drops whose files a part of the page took (the SI Project's report boxes, manuscript and attachments). */
@@ -169,6 +170,25 @@ export function sayInWindow(d: Element, text: string, ms = 5000): void {
   const n = note;
   noteTimers.set(n, setTimeout(() => n.remove(), ms));
 }
+/**
+ * A text box in a window of settings, or one that takes only text (data-paste-text-only), while the
+ * drawing copied last here could not be put on the browser's clipboard (`refused`, copyWasRefused):
+ * what the clipboard holds is older than that copy, so Ctrl+V leaves the box as it is and `say`
+ * says why, as Paste does in the other text boxes. Before the box's own listeners (a grid's or a
+ * list's paste of several lines).
+ */
+export function stopRefusedPaste(refused: () => boolean, say: (text: string) => void, win: Window = window): () => void {
+  const stop = (e: Event): void => {
+    const field = e.target as HTMLElement | null;
+    if (!isTypingField(field) || !field.closest('dialog, [data-paste-text-only]') || !refused()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    say('There is no text to paste: the drawing copied last has none.');
+  };
+  win.addEventListener('paste', stop, true);
+  return () => win.removeEventListener('paste', stop, true);
+}
+
 /**
  * Where a point of the window is in `el`, measured now (a file dropped before may have opened a tab
  * and moved it), or null when the point is outside it.

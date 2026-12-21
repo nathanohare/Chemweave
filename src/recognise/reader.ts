@@ -52,6 +52,10 @@ class NativeFailure extends Error {}
 export class LocalReader {
   private worker: Worker | null = null;
   private loading: Promise<void> | null = null;
+  /** Counts the loads begun and closed, so one closed while it was starting leaves nothing running. */
+  private loads = 0;
+  /** Ends the wait for a worker that is starting. */
+  private giveUp: (() => void) | null = null;
   private nextId = 1;
   private pending = new Map<number, { ok: (r: Extract<RecogniseResponse, { type: 'read' }>) => void; fail: (e: Error) => void }>();
   /** Whether to try the native reader (src-tauri/src/recognise_native.rs) before the WebAssembly one. */
@@ -68,11 +72,15 @@ export class LocalReader {
   /** Load the model (it must be downloaded already). */
   load(): Promise<void> {
     if (this.loading) return this.loading;
-    this.loading = (async () => {
+    // (dispose() while it loads: nothing it starts from then on is kept, and what waits for it is told)
+    const mine = ++this.loads;
+    const check = () => { if (mine !== this.loads) throw new Error('The structure reader was closed while it was starting.'); };
+    const loading = this.loading = (async () => {
       const native = this.tryNative && (await invoke('recognise_native_ready', { pack: PACK }).then(() => true, (e) => { this.nativeProblem = String(e); return false; }));
       const file = async (name: string) => invoke<ArrayBuffer>('pack_read', { pack: PACK, name });
       // the encoder and decoder are most of the pack (135 MB): not read into the worker when they run natively
       const [encoder, step, edges, wasm, vocabBytes] = await Promise.all([native ? null : 'encoder.onnx', native ? null : 'step.onnx', 'edges.onnx', 'ort-wasm-simd-threaded.wasm', 'vocab.json'].map((n) => (n ? file(n) : null)));
+      check();
       const vocab = JSON.parse(new TextDecoder().decode(vocabBytes!)) as Vocab;
       // Vite's development server can only serve workers that use `import` as modules
       const w = import.meta.env.DEV
@@ -80,6 +88,7 @@ export class LocalReader {
         : new Worker(new URL('../worker/recognise-worker.ts', import.meta.url));
       this.worker = w;
       await new Promise<void>((resolve, reject) => {
+        this.giveUp = () => reject(new Error('The structure reader was closed while it was starting.'));
         w.onmessage = (e: MessageEvent<RecogniseResponse>) => {
           const m = e.data;
           if (m.type === 'ready') {
@@ -94,10 +103,18 @@ export class LocalReader {
         const msg: RecogniseRequest = { type: 'init', encoder, step, edges: edges!, wasm: wasm!, vocab, loader: new URL('ort-wasm-simd-threaded.mjs', document.baseURI).href };
         w.postMessage(msg, [encoder, step, edges!, wasm!].filter((b): b is ArrayBuffer => !!b));
       });
+      check();
+      this.giveUp = null;
       this.engine = native ? 'native' : 'wasm';
     })();
-    this.loading.catch(() => { this.loading = null; this.worker?.terminate(); this.worker = null; });
-    return this.loading;
+    loading.catch(() => {
+      if (mine !== this.loads) return;
+      this.loading = null;
+      this.giveUp = null;
+      this.worker?.terminate();
+      this.worker = null;
+    });
+    return loading;
   }
 
   /** The worker failed after it was ready: fail what waits for it, and let the next read load it again. */
@@ -152,6 +169,9 @@ export class LocalReader {
 
   /** Stop the reader's worker (the self-test's readers, which aren't kept). */
   dispose(): void {
+    this.loads++;
+    this.giveUp?.();
+    this.giveUp = null;
     this.worker?.terminate();
     this.worker = null;
     this.loading = null;

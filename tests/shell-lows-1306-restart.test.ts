@@ -101,3 +101,19 @@ describe('restart copies the list doesn’t name', () => {
     }
   });
 });
+
+describe('an update while a tab goes on changing', () => {
+  it('names the tab as not kept when it still changes after the last copy', async () => {
+    const store = memoryStore();
+    const a = workspace();
+    const edit = () => a.host.edit('draw', () => { a.host.addAtom(0, 0); });
+    edit();
+    // (each time the tab is copied, something is written into it, as a program may through the live link)
+    const busy: KeepStore = { ...store, put: async (k, b) => { await store.put(k, b); if (k.endsWith('.cdxml')) edit(); } };
+    expect(await keepForRestart(a.ws, busy, hooks, 3000)).toEqual([a.ws.active.name]);
+    // (one change made while it is copied is copied again, as before)
+    let once = true;
+    const calm: KeepStore = { ...store, put: async (k, b) => { await store.put(k, b); if (once && k.endsWith('.cdxml')) { once = false; edit(); } } };
+    expect(await keepForRestart(a.ws, calm, hooks, 4000)).toEqual([]);
+  });
+});
