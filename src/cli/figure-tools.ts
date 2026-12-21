@@ -13,7 +13,7 @@ import { insertDrawing } from '../io/clipboard';
 import { OUT_FORMATS, IN_EXTENSIONS, writeDrawing, type OutFormat, type Drawing, type Written, type WriteOptions } from './ops';
 import { writeNew, FileExists, extensionNote } from './files';
 import { type PngOptions } from './png';
-import { addFigure, setStereo, isFigureType, figureKind, FIGURE_TYPES, type FigureType } from './figures';
+import { addFigure, setStereo, isFigureType, figureKind, FIGURE_TYPES, type Added, type FigureType } from './figures';
 import { installDom } from './engine';
 import { drawingObjects, compareDrawings, type CompareResult } from './compare';
 import { view, pngArgs, readInput, recordAt, recordNote, indexGiven, str, outFormat, formatNamed, wholeArg, type Content } from './tool-args';
@@ -48,6 +48,20 @@ async function startFrom(input: string, output: string, args: Args): Promise<{ d
   const doc = new Doc();
   const stem = output === '-' ? '' : (output.split(/[\\/]/).pop() ?? '').replace(/\.[^.]+$/, '');
   return { d: { name: stem || 'drawing', doc }, notes: [] };
+}
+
+/**
+ * Add a figure to a drawing read from a file. A Newman projection or torsion chart brings a structure
+ * of its own: a drawing that was one record of a structure file (one compound, with its data fields
+ * and atom numbers) then holds two, each written as its own.
+ */
+async function addTo(d: Drawing, type: FigureType, settings: Args): Promise<Added> {
+  const had = d.doc.atoms.size;
+  const added = await addFigure(d.doc, type, settings);
+  if (!had || (type !== 'newman' && type !== 'torsion')) return added;
+  if (d.fields) added.notes.push('the data fields of the record it was added to are left out, since the drawing now holds two structures');
+  for (const k of ['record', 'fields', 'numbered', 'numbering', 'each'] as const) delete d[k];
+  return added;
 }
 
 export type SaveOptions = WriteOptions & { png?: PngOptions };
@@ -276,7 +290,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
       const output = resolve(str(args, 'output'));
       const format = outFormat(args, output);
       const { d, notes: readNotes } = await startFrom(input, output, args);
-      const added = await addFigure(d.doc, type, settingsOf(args.settings));
+      const added = await addTo(d, type, settingsOf(args.settings));
       const notes = await saveTo(d, output, format, { overwrite: args.overwrite === true, inputs: [...(input ? [input] : []), ...added.read] });
       const n = objectNumber(d, added.id);
       const text = [`Added ${article(added.kind)} ${added.kind}${n ? ` (object #${n})` : ''} and wrote ${output} (${format}).`, ...NOTE([...readNotes, ...added.notes, ...notes])].join('\n');
@@ -477,6 +491,8 @@ function cliFormat(to: string | undefined, output: string): OutFormat {
 
 /** Formats that are not text, which a terminal can't show. */
 const BINARY = new Set<OutFormat>(['cdx', 'png', 'pdf', 'emf', 'pptx', 'docx']);
+/** Why a format is not written to standard output as it is (a terminal would be filled with a binary file's bytes), or null. */
+export const notForTerminal = (format: OutFormat): string | null => (BINARY.has(format) && process.stdout.isTTY ? `A ${format} file is not text: send it to a file with -o <file>, or pipe standard output into another program.` : null);
 
 /**
  * Write a command's drawing: to standard output for "-o -" (as draw does), else to the file
@@ -484,7 +500,8 @@ const BINARY = new Set<OutFormat>(['cdx', 'png', 'pdf', 'emf', 'pptx', 'docx']);
  */
 async function cliSave(d: Drawing, output: string, format: OutFormat, o: SaveOptions & { force: boolean; inputs: string[] }, head: string, notes: string[]): Promise<void> {
   if (output === '-') {
-    if (BINARY.has(format) && process.stdout.isTTY) throw new Usage(`A ${format} file is not text: send it to a file with -o <file>, or pipe standard output into another program.`);
+    const why = notForTerminal(format);
+    if (why) throw new Usage(why);
     const w = await writeAs(d, format, o);
     process.stdout.write(typeof w.data === 'string' ? w.data : Buffer.from(w.data));
     if (head) log(head);
@@ -529,7 +546,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         }
         const input = v.input ? resolve(v.input) : '';
         const { d, notes: readNotes } = await startFrom(input, output, ix(v.index, 'index'));
-        const added = await addFigure(d.doc, type.toLowerCase() as FigureType, s);
+        const added = await addTo(d, type.toLowerCase() as FigureType, s);
         await cliSave(d, output, format, { force: !!v.force, inputs: [...inputs, ...(input ? [input] : []), ...added.read], ...writeOpts }, `Added ${article(added.kind)} ${added.kind}`, [...readNotes, ...added.notes]);
         return 0;
       }

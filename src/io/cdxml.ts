@@ -311,7 +311,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const cellAt = new Map<string, Element>();
   /** Which entity each element became (kind + id), for the references in reaction steps (worked out when first needed, once the file is read). */
   let refMap: Map<Element, string> | null = null;
-  const refOf = () => (refMap ??= new Map([...ord].map(([key, o]) => [all[o], key])));
+  // (a structure in a table cell too, by its element in the file)
+  const refOf = () => (refMap ??= new Map([...[...cellAt].map(([key, el]): [Element, string] => [el, key]), ...[...ord].map(([key, o]): [Element, string] => [all[o], key])]));
   const morphTags: [number, string][] = [];
   /** Turn steps' pairings, from their atoms' tags (set once every atom is read). */
   const turnMorphTags: [number, string][] = [];
@@ -580,7 +581,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         const a = doc.addAtom(x, y, 0, { id, multi: [], ...(type === 'VariableAttachment' ? { variable: true } : {}) });
         if (kids(n).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === KEKULE_TAG)) a.kekule = true;
         pendingMulti.push({ id: a.id, key: n.getAttribute('id') ?? '', ids: (n.getAttribute('Attachments') ?? '').trim().split(/\s+/).filter(Boolean), x, y, el: n });
-        from('a', a.id, n);
         nodeIds.set(n.getAttribute('id') ?? '', id);
         continue;
       }
@@ -768,7 +768,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     for (const m of pendingMulti.splice(0)) {
       const atoms = m.ids.map((x) => nodeIds.get(x)).filter((x): x is number => x !== undefined);
-      if (atoms.length >= 2) { doc.updateAtom(m.id, { multi: atoms }); if (doc.atoms.get(m.id)!.variable) variables.push({ ...m, ring: ringFromTag(m.el, nodeIds) }); }
+      // (one that can't be shown is no atom of the drawing: it stays in the file as it is)
+      if (atoms.length >= 2) { from('a', m.id, m.el); doc.updateAtom(m.id, { multi: atoms }); if (doc.atoms.get(m.id)!.variable) variables.push({ ...m, ring: ringFromTag(m.el, nodeIds) }); }
       else { doc.removeAtom(m.id); nodeIds.delete(m.key); skip('multicenter attachment without its atoms'); }
     }
     const bondIds = new Map<string, number>();
@@ -1290,7 +1291,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     const lw = num(c, 'LineWidth', st.lineWidth);
     let look: Partial<Arrow> = {};
-    try { look = own ? JSON.parse(own) : {}; } catch { look = {}; }
+    try { const got: unknown = own ? JSON.parse(own) : null; if (got && typeof got === 'object' && !Array.isArray(got)) look = got; } catch { /* a damaged tag: the curve's own look */ }
     // heads, dashes or weight changed in ChemDraw since we wrote it: its own bits win, and only what
     // they can't say (head shape and size) comes from our tag
     // (the no-go mark and dipole stroke only the tag holds: kept whatever ChemDraw changed)
@@ -1654,6 +1655,37 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
   };
 
+  /**
+   * A design shape's colors, dashes and line weight, where ChemDraw's curves have others than were
+   * written (`seen`: the place of the fill and the outline among the group's curves, and their look).
+   */
+  const curvesRestyled = (s: Partial<Shape>, seen: { fill?: unknown; line?: unknown } | undefined, g: Element) => {
+    if (!seen?.fill && !seen?.line) return;
+    const curves = g.getElementsByTagName('curve');
+    const now = (was: unknown): { c: Element; hex: string; was: string; bits: number } | null => {
+      if (!Array.isArray(was) || !Number.isInteger(was[0]) || typeof was[1] !== 'string') return null;
+      const c = curves[was[0] as number];
+      return c ? { c, hex: (color(c) ?? '#000000').toLowerCase(), was: was[1].toLowerCase(), bits: Number(was[2]) || 0 } : null;
+    };
+    const fill = now(seen.fill), line = now(seen.line);
+    const base = s.fillColor ?? s.color;
+    if (line && line.hex !== line.was) {
+      // (a fill in the outline's color stays the color it is)
+      if (s.filled && s.fillColor === undefined) s.fillColor = base ?? '#000000';
+      s.color = line.hex;
+    }
+    if (fill && fill.hex !== fill.was) {
+      s.fillColor = fill.hex;
+      for (const k of ['fill', 'fill2', 'gradAngle', 'gradRadial', 'fadePercent'] as const) delete (s as Record<string, unknown>)[k];
+    }
+    if (line) {
+      const type = num(line.c, 'CurveType', 0);
+      if ((type & 2) !== (line.bits & 2)) { delete s.dotted; delete s.hashSpacing; if (type & 2) s.dashed = true; else delete s.dashed; }
+      const w = Number(line.c.getAttribute('LineWidth') ?? NaN), own = w > 0 && Number.isFinite(w) && Math.abs(w - st.lineWidth) > 1e-3 && Math.abs(w - st.boldWidth) > 1e-3;
+      if ((type & 4) !== (line.bits & 4) || own) { delete s.bold; delete s.lineWidth; if (own) s.lineWidth = w; else if (type & 4) s.bold = true; }
+    }
+  };
+
   const walk = (el: Element) => {
     for (const ch of kids(el)) {
       switch (ch.nodeName) {
@@ -1673,7 +1705,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             const bb = pts(ch.getAttribute('BoundingBox'));
             // what we wrote natively beside it: moved in ChemDraw (every point by the same offset) moves
             // the shape; reshaped there, ChemDraw's own curves are read instead
-            const seen = (saved as { seen?: { curve?: unknown; text?: unknown; texts?: unknown } } | null)?.seen;
+            const seen = (saved as { seen?: { curve?: unknown; text?: unknown; texts?: unknown; fill?: unknown; line?: unknown } } | null)?.seen;
             let shift: { dx: number; dy: number } | null = null;
             if (saved) delete (saved as { seen?: unknown }).seen;
             if (saved && typeof seen?.curve === 'string') {
@@ -1687,6 +1719,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
                 else saved = null;
               } else saved = null;
             }
+            // its fill or outline given another color, dashes or weight there: ChemDraw's
+            if (saved) curvesRestyled(saved, seen, ch);
             // the text inside it changed in ChemDraw: ChemDraw's text, with its formatting (G1-12)
             if (saved && saved.kind === 'geo' && typeof seen?.text === 'string') {
               const t = kids(ch).find((k) => k.nodeName === 't');
@@ -2241,6 +2275,8 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     if (el.nodeName === 'fragment') {
       const n = kids(el).find((k) => k.nodeName === 'n' && refOf.has(k));
       if (n && !out.includes(refOf.get(n)!)) out.push(refOf.get(n)!);
+      // (and the texts read from its lone labels, readFragment's asText)
+      for (const k of kids(el)) if (k.nodeName === 'n') for (const t of kids(k)) { const own = t.nodeName === 't' && refOf.get(t); if (own && !out.includes(own)) out.push(own); }
       return;
     }
     if (el.nodeName === 'group') for (const k of kids(el)) refsOf(k, out);

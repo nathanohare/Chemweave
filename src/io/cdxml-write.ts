@@ -2511,7 +2511,10 @@ class CdxmlWriter {
     // a turned shape (an orbital's lobe, a shape turned on a slide) is turned in ChemDraw too
     const turn = s.kind === 'geo' ? shapeTurn(s) : 0;
     const mid = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
-    const curves = (steps: GeoStep[], type: string, color: string | undefined) => {
+    // where the fill and the outline are among the curves, with their look as written (changed in ChemDraw, its look is read)
+    const looks: { fill?: [number, string]; line?: [number, string, number] } = {};
+    let count = 0;
+    const curves = (steps: GeoStep[], type: string, color: string | undefined, main = false) => {
       for (const c of chemDrawCurves(turnSteps(moveSteps(steps, b.x1, b.y1), mid, turn))) {
         const closed = c.closed && type !== 'open';
         // CurveType's bits (to be checked in ChemDraw): closed 1, dashed 2, bold 4, filled 128
@@ -2523,6 +2526,10 @@ class CdxmlWriter {
           // ChemDraw 25 fills a curve by its FillType; the CurveType bit alone leaves it empty
           FillType: type === 'fill' ? 'Solid' : null,
         }));
+        const seen = (color ?? '#000000').toLowerCase();
+        if (main && type === 'fill') looks.fill ??= [count, seen];
+        else if (main) looks.line ??= [count, seen, kinds];
+        count++;
       }
     };
     // fused rings cast one shadow round their outer edge, saved with the first of them
@@ -2541,11 +2548,11 @@ class CdxmlWriter {
       const fc = fillInk(s);
       const ink = s.fill === 'faded' ? tint(fc, FADE) : fc;
       // an icon's holes (each part is filled on its own in ChemDraw) are painted over in white
-      if (def.icon && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink);
-      else curves(out.body, 'fill', ink);
+      if (def.icon && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink, p.depth % 2 === 0);
+      else curves(out.body, 'fill', ink, true);
     }
     if (width > 0) {
-      curves(out.body, 'line', s.color ?? '#000000');
+      curves(out.body, 'line', s.color ?? '#000000', true);
       if (out.lines?.length) curves(out.lines, 'open', s.color ?? '#000000');
     }
     if (s.kind === 'geo' && s.text?.runs.some((r) => r.text)) {
@@ -2579,7 +2586,7 @@ class CdxmlWriter {
     const texts = s.frame && FRAME_DATA.some((k) => s[k]) ? frameTexts(this.doc, s) : null;
     // (a turned shape's group goes round its turned corners)
     const gb = turn ? boxOf(turnedCorners(b, mid, turn)) : b;
-    g.appendChild(this.el('objecttag', { TagType: 'String', Name: GEO_TAG, Value: JSON.stringify({ ...look, savedBox: box(gb), ...(s.torsion ? { [TORSION_NAMED]: true } : {}), ...(first || written || texts ? { seen: { ...(first ? { curve: first } : {}), ...(written ? { text: written } : {}), ...(texts ? { texts } : {}) } } : {}) }), Visible: 'no' }));
+    g.appendChild(this.el('objecttag', { TagType: 'String', Name: GEO_TAG, Value: JSON.stringify({ ...look, savedBox: box(gb), ...(s.torsion ? { [TORSION_NAMED]: true } : {}), ...(first || written || texts ? { seen: { ...(first ? { curve: first } : {}), ...looks, ...(written ? { text: written } : {}), ...(texts ? { texts } : {}) } } : {}) }), Visible: 'no' }));
     this.set(g, 'BoundingBox', box(gb));
     g.removeAttribute(GEO_BOX_ATTR);
     this.changed = true;

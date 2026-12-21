@@ -9,7 +9,7 @@ import { writeNew, FileExists, extensionNote, convertFile, inputsOf } from './fi
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
-import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, runFigureCommand } from './figure-tools';
+import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, notForTerminal, runFigureCommand } from './figure-tools';
 import { CLI_PART_NESTING, MAX_PART_NESTING, setPartNesting } from '../io/xml';
 
 /** --dpi and --background for PNG pictures. */
@@ -140,6 +140,8 @@ async function draw(inputs: string[], o: Opts): Promise<number> {
   if (!o.output) throw new UsageError('Give the file to write with -o.');
   const format = formatFrom(o.to, o.output);
   pngOnly(format, o);
+  const why = o.output === '-' ? notForTerminal(format) : null;
+  if (why) throw new UsageError(why);
   const d = await drawingOfMany(inputs.map((text) => ({ text, kind: kindOf(o) })), 'structures');
   for (const w of d.warnings) log(`Name reader: ${w}`);
   const w = await writeDrawing(d, format, o.png);

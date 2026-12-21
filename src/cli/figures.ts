@@ -44,6 +44,7 @@ import { figureKind, inFileOrder, structureSets } from './figure-kind';
 export { figureKind };
 import { ask, installDom } from './engine';
 import { svgPng, checkColor } from './png';
+import { colorChannels } from '../render/css-color';
 import { mathProblems } from '../document/math';
 import { modelInWorker, scanInWorker, deadline, MODEL3D_MAX_HEAVY } from './model3d-node';
 import type { Model3d } from '../chem/model3d-build';
@@ -283,6 +284,14 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
 
 // ------------------------------------------------------------------ energy diagrams
 
+/** A color given in any of CSS's ways, as the #rrggbb a drawing keeps (a ChemDraw file has no other), or why it is none. */
+function hexColor(v: unknown, key: string, d: string): string {
+  if (v === undefined || v === null || v === '') return d;
+  const c = typeof v === 'string' ? colorChannels(v) : null;
+  if (!c || c[3] < 1) throw new Error(`"${key}" is a color: give a name such as red, or #rrggbb, not ${JSON.stringify(v)}.`);
+  return '#' + c.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('');
+}
+
 function energyOf(p: Args, L: number): EnergyData {
   const pathOf = (x: unknown, i: number): EnergyPath => {
     const q = obj(x) ? x : {};
@@ -294,7 +303,7 @@ function energyOf(p: Args, L: number): EnergyData {
       return { label: text(s.label), g: g === null ? null : num(g, `paths[${i}].levels[${j}].energy`) };
     });
     if (!pts.length) throw new Error('A pathway needs at least one level.');
-    return { name: text(q.name), color: text(q.color, PATH_COLOURS[i % PATH_COLOURS.length]), points: pts, ...(q.dash ? { dash: choice(q.dash, 'dash', ['solid', 'dashed', 'dotted'] as const, 'dashed') } : {}) };
+    return { name: text(q.name), color: hexColor(q.color, `paths[${i}].color`, PATH_COLOURS[i % PATH_COLOURS.length]), points: pts, ...(q.dash ? { dash: choice(q.dash, 'dash', ['solid', 'dashed', 'dotted'] as const, 'dashed') } : {}) };
   };
   // (nothing given: the window's Blank starting point, three species to fill in)
   const blank = p.paths === undefined && p.levels === undefined && p.species === undefined;
@@ -686,7 +695,13 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
     case 'newman': {
       const got = await newmanOf(doc, params, at);
       notes = got.notes;
-      withHeadlessMeasure(doc, (m) => doc.edit('Newman Projection', () => { id = putNewman(doc, m, got.data, got.centre); }));
+      // (the projection is centered on its front atom, so it can reach above the structure it is drawn beside: both go down together, their top at `at`)
+      const top = framedAt(doc, at, (x, m, p) => putNewman(x, m, got.data, p)).y;
+      const dy = Math.max(0, top - got.centre.y);
+      withHeadlessMeasure(doc, (m) => doc.edit('Newman Projection', () => {
+        if (dy) doc.moveAtoms(got.data.link!.atoms, 0, dy);
+        id = putNewman(doc, m, got.data, { x: got.centre.x, y: got.centre.y + dy });
+      }));
       break;
     }
     case 'torsion': {

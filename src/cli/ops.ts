@@ -323,7 +323,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
   if (officeKindOf(ext)) {
     // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure; an empty slide keeps its place)
     const warnings: string[] = [];
-    const all = await readOffice(file, bytes, stem, warnings);
+    const all = await readOffice(file, bytes, stem, warnings, inPage);
     // (what the Office reader noted, such as macros or hidden text, as opening the file in the app says: notes,
     // not unread drawings, since most are about the file's own text; at most 10, with how many more)
     const seen = [...new Set(warnings)].map((w) => `${file}: ${w.replace(/\.$/, '')}`);
@@ -682,6 +682,18 @@ export interface WriteOptions {
 /** The formats that hold structures (and some arrows and text) only. */
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
+/** The formats that keep where things are on the page, and can't hold how Word shows a whole figure (a Word file can). */
+const SHOWS_LAYOUT = new Set<OutFormat>(['cdxml', 'cdx', 'svg', 'png', 'emf', 'pdf', 'pptx']);
+/** What a drawing read from a Word file loses of how Word shows it, as a note: the drawing is written as it was drawn. */
+export function figureTransformNote(d: Drawing): string[] {
+  const { scale = 1, rot = 0, flipH, flipV } = d.figureTransform ?? {};
+  const how = [
+    ...(Math.abs(scale - 1) > 0.005 ? [`scaled to ${Math.round(scale * 100)}%`] : []), ...(rot % 360 ? [`rotated by ${Math.round(rot * 10) / 10}°`] : []),
+    ...(flipH ? ['flipped horizontally'] : []), ...(flipV ? ['flipped vertically'] : []),
+  ];
+  return how.length ? [`Word shows this figure ${how.join(', ')}; it is written here as it was drawn, without that`] : [];
+}
+
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
@@ -690,7 +702,8 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   const w = await writeDrawingAs(out, format, png, o);
   // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
   // one the writer couldn't draw out is in its own notes)
-  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
+  const turned = SHOWS_LAYOUT.has(format) ? figureTransformNote(d) : [];
+  const notes = [...w.notes, ...turned, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
