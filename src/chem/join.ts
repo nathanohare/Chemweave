@@ -1,7 +1,9 @@
 // Join (Ctrl+J): two selected atoms, or two selected bonds, are put on top of each other and
 // become one. The smaller structure moves onto the larger, as in ChemDraw.
 
-import type { Doc, MorphStep, Pin, Shape } from '../model';
+import { outsideValence, radicalElectrons, type Doc, type MorphStep, type Pin, type Shape } from '../model';
+import { takesBonds } from './aromatic';
+import { lowestValence, valenceOfBonds } from './elements';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
 import { CHARGE_SIGNS, RADICAL_IONS, makePin, pinPoint, shapeAxis } from './pins';
 
@@ -58,7 +60,7 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
     doc.removeShape(sg.id);
     if (hasDot()) return;
     const p = sg.pin ? makePin(doc, 'atom', [keep], at) ?? undefined : undefined;
-    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: at.x, y1: at.y, x2: at.x, y2: at.y, ...(sg.color ? { color: sg.color } : {}), ...(sg.grp !== undefined ? { grp: sg.grp } : {}), ...(sg.grpName ? { grpName: sg.grpName } : {}), ...(sg.hidden ? { hidden: true } : {}), ...(p ? { pin: p } : {}) });
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: at.x, y1: at.y, x2: at.x, y2: at.y, ...(sg.color ? { color: sg.color } : {}), ...(sg.grp !== undefined ? { grp: sg.grp } : {}), ...(sg.grpPath ? { grpPath: [...sg.grpPath] } : {}), ...(sg.grpName ? { grpName: sg.grpName } : {}), ...(sg.hidden ? { hidden: true } : {}), ...(p ? { pin: p } : {}) });
   };
   if (d && k) {
     // (a + or − moved off a label shows the charge as a circled one does: #321 on #1145)
@@ -274,6 +276,84 @@ export function joinBonds(doc: Doc, b1: number, b2: number): boolean {
   }
   const { turn, pairs } = best!;
   moveRigid(doc, moveF, mMid, turn, sub(kMid, mMid));
+  // the moved ring with its double bonds the other way round, for where they would not fit
+  const shifted = shiftDoubles(doc, moveB.id);
+  const order = moveB.order;
   for (const [keep, drop] of pairs) mergeAtom(doc, keep, drop);
+  const kept = new Map(pairs.map(([keep, drop]) => [drop, keep]));
+  fitDoubles(doc, keepB.id, order, shifted?.map(([u, v, o]) => [kept.get(u) ?? u, kept.get(v) ?? v, o]));
   return true;
+}
+
+/** Bonds by their atoms, with an order for each. */
+type Orders = [a1: number, a2: number, order: number][];
+
+/**
+ * The other bonds of a ring of alternating single and double bonds that bond `at` is in, with the
+ * order each has when the double bonds are shifted round by one; undefined when it is in no such ring.
+ */
+function shiftDoubles(doc: Doc, at: number): Orders | undefined {
+  const b0 = doc.bonds.get(at)!;
+  if ((b0.order !== 1 && b0.order !== 2) || outsideValence(b0)) return undefined;
+  // the shortest way round from one end of the bond to the other, single and double by turns:
+  // breadth first, each atom reached at most once by a single and once by a double bond
+  const from = new Map<string, { atom: number; bond: number; back: string | null }>();
+  const start = `${b0.a1}/${b0.order}`;
+  from.set(start, { atom: b0.a1, bond: at, back: null });
+  const queue = [{ k: start, last: b0.order }];
+  for (let i = 0; i < queue.length; i++) {
+    const { k, last } = queue[i], { atom } = from.get(k)!, order = 3 - last;
+    for (const bid of doc.adj.get(atom) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (bid === at || b.order !== order || outsideValence(b)) continue;
+      const to = b.a1 === atom ? b.a2 : b.a1, kk = `${to}/${order}`;
+      if (from.has(kk)) continue;
+      from.set(kk, { atom: to, bond: bid, back: k });
+      if (to !== b0.a2) { queue.push({ k: kk, last: order }); continue; }
+      if (order === b0.order) continue;
+      const out: Orders = [], seen = new Set<number>();
+      // bounded: each step goes back to the one it was reached from, up to the start
+      for (let s = from.get(kk)!; s.back !== null; s = from.get(s.back)!) {
+        // (a way that goes through an atom twice is no ring)
+        if (seen.has(s.atom)) return undefined;
+        seen.add(s.atom);
+        const x = doc.bonds.get(s.bond)!;
+        out.push([x.a1, x.a2, 3 - x.order]);
+      }
+      return out;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * After two bonds became one (`bid`; the moved one had `order`), its double bonds put where both
+ * atoms have room: the moved bond's own is kept when the one it lies on is single (benzene on a
+ * cyclohexane bond gives tetralin), and where an atom would have too many bonds the moved ring takes
+ * its other pattern (`shifted`; two benzenes give naphthalene, whichever bonds are joined).
+ */
+function fitDoubles(doc: Doc, bid: number, order: number, shifted: Orders | undefined): void {
+  const bond = doc.bonds.get(bid);
+  if (!bond || outsideValence(bond)) return;
+  const now = bond.order;
+  const moved = new Map<number, number>();
+  for (const [u, v, o] of shifted ?? []) { const b = doc.bondBetween(u, v); if (b) moved.set(b.id, o); }
+  /** Do both atoms have room, with the shared bond of order `shared` and the moved ring as it is or shifted? */
+  const fits = (shared: number, turn: boolean) => [bond.a1, bond.a2].every((id) => {
+    const a = doc.atoms.get(id)!;
+    const orders = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((b) => !outsideValence(b))
+      .map((b) => (b.id === bid ? shared : (turn ? moved.get(b.id) : undefined) ?? b.order));
+    const sum = Math.ceil(valenceOfBonds(orders, a.z, a.charge) + radicalElectrons(a) - 1e-6);
+    // (a nitrogen's five bonds are for a nitro group written N(=O)=O, not for a ring)
+    return takesBonds(a, sum) && (a.z !== 7 || !!a.label || sum <= (lowestValence(7, a.charge) ?? sum));
+  });
+  for (const turn of moved.size ? [false, true] : [false]) {
+    const own = turn ? 3 - order : order;
+    for (const o of now === 1 && own > 1 ? [own, now] : [now]) {
+      if (!fits(o, turn)) continue;
+      if (o !== now) doc.updateBond(bid, { order: o, ...(bond.display !== 'solid' ? { display: 'solid' as const } : {}) });
+      if (turn) for (const [id, x] of moved) doc.updateBond(id, { order: x });
+      return;
+    }
+  }
 }
