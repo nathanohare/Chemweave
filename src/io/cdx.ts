@@ -841,7 +841,7 @@ let unwritten: Record<string, number> = {};
 function wholeProperties(d: Uint8Array): boolean {
   const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
   let at = 0;
-  while (at < d.length) {
+  while (at < d.length) { // bounded: each step is at least 4 bytes on
     if (at + 4 > d.length) return false;
     const tag = v.getUint16(at, true);
     let len = v.getUint16(at + 2, true);
