@@ -20,6 +20,7 @@ import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, Pack
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
+import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
@@ -3343,19 +3344,6 @@ function linkBlocks(s: Sheet): (Range & { link: string })[] {
     }
   }
   return out;
-}
-
-/**
- * A date cell's ISO 8601 text (t="d", ECMA-376 Part 1, 18.17.4) as a day number. Without a time
- * zone it is the date and time as written (a day number has none); with one (Z, +08:00) it is
- * taken as that moment in UTC. NaN when it isn't a date.
- */
-function isoSerial(v: string): number {
-  const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?$/.exec(v.trim());
-  const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0) + Number(m[6] ?? 0) * 1000 : Date.parse(v);
-  // (before 1 March 1900 Excel's count is one lower: it counts a 29 February 1900 that never was, as dateSerial does)
-  const n = ms / 86400000 + 25569;
-  return n < 61 ? n - 1 : n;
 }
 
 /**

@@ -10,6 +10,9 @@ import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readOds } from '../src/io/ods';
 import { isError } from '../src/sheet/values';
+import { newPivotId, type PivotTable } from '../src/sheet/pivot';
+import { writePivot } from '../src/sheet/pivot-sheet';
+import { readPivot, pivotCacheItems } from '../src/io/xlsx-pivot';
 import { newCondFormat, type CfRule } from '../src/sheet/conditional';
 
 const plain: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
@@ -185,6 +188,9 @@ describe('1494 ▸ rules on text that point at a cell', () => {
   });
 });
 
+/** The file as another program has it: without Chemweave's own part. */
+const foreign = (f: Files): Files => { edit(f, 'customXml/item1.xml', (t) => t.replace(/<chemIllustrator[^]*<\/chemIllustrator>/, '<other/>')); return f; };
+
 describe('1494 ▸ data bars with Automatic limits', () => {
   const sheet = 'xl/worksheets/sheet1.xml';
   const withBar = (rule: Partial<CfRule & { kind: 'bar' }>) => {
@@ -195,8 +201,6 @@ describe('1494 ▸ data bars with Automatic limits', () => {
   };
   /** How long the bars of A1:A3 are. */
   const bars = (wb: Workbook) => [0, 1, 2].map((r) => +wb.sheets[0].condLook(r, 0)!.bar!.to.toFixed(2));
-  /** The file as another program has it: without Chemweave's own part. */
-  const foreign = (f: Files) => { for (const k of Object.keys(f)) if (k.startsWith('customXml/')) delete f[k]; edit(f, 'xl/_rels/workbook.xml.rels', (t) => t.replace(/<Relationship [^>]*customXml[^>]*\/>/, '')); return f; };
 
   it('are given to Excel as Automatic, for a gradient bar too, and read back so without our own part', async () => {
     const f = await saved(withBar({}));
@@ -258,8 +262,7 @@ describe('1494 ▸ rules Excel stores only as Excel 2010 rules', () => {
     expect(text(f, 'xl/worksheets/sheet1.xml')).toContain('iconSet="3Stars"');
     expect(text(f, 'xl/worksheets/sheet1.xml')).not.toContain('3Symbols2');
     // as Excel's copy alone says it (another program's file has no part of ours)
-    edit(f, 'customXml/item1.xml', (t) => t.replace(/<chemIllustrator[^]*<\/chemIllustrator>/, '<other/>'));
-    expect((await reopen(f)).book.sheets[0].condFormats.map((x) => x.rule)).toMatchObject([stars, { kind: 'cells' }]);
+    expect((await reopen(foreign(f))).book.sheets[0].condFormats.map((x) => x.rule)).toMatchObject([stars, { kind: 'cells' }]);
   });
 
   it('others are counted, so opening says they are left out', async () => {
@@ -284,5 +287,60 @@ describe('1494 ▸ rules Excel stores only as Excel 2010 rules', () => {
     expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ set: 'marks' });
     edit(f, 'customXml/item1.xml', (t) => t.replace(/,(&quot;|")cfX14\1:true/, ''));
     expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ set: 'stars' });
+  });
+});
+
+// ---------------------------------------------------------------- V11-14
+
+describe('1494 ▸ PivotTable filters on date fields', () => {
+  // (5, 6 and 7 January 2024, the last at 10:20; day 45292 is 1 January 2024, so they are 45296 to 45298)
+  const ISO = ['2024-01-05T00:00:00', '2024-01-06T00:00:00', '2024-01-07T10:20:00'];
+  const pivotFile = async (over: Partial<PivotTable>, date1904 = false): Promise<Files> => {
+    const wb = new Workbook(['Runs']);
+    const s = wb.sheets[0];
+    put(s, [['Date', 'Yield'], ['2024-01-05', '10'], ['2024-01-06', '20'], ['2024-01-07 10:20', '40'], ['2024-01-05', '1']]);
+    if (date1904) wb.date1904 = true;
+    const pt: PivotTable = { id: newPivotId(), name: 'PivotTable1', source: '=Runs!$A$1:$B$5', at: { row: 0, col: 4 }, rows: [], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true, ...over };
+    wb.edit('pivot', () => { const got = writePivot(s, pt); if (typeof got === 'string') throw new Error(got); });
+    const f = foreign(await saved(wb));
+    // Excel saves the dates of a cache as d items
+    let k = 0;
+    edit(f, 'xl/pivotCache/pivotCacheDefinition1.xml', (t) => t.replace(/<n v="4529[678][^"]*"\/>/g, () => `<d v="${ISO[k++]}"/>`));
+    expect(k).toBe(3);
+    return f;
+  };
+  /** The report's grand total after Refresh. */
+  const total = (wb: Workbook) => {
+    const s = wb.sheets[0];
+    wb.edit('refresh', () => { writePivot(s, s.pivots[0]); });
+    const at = [...s.cells].find(([, c]) => c.input === 'Grand Total')![0];
+    return s.value(Math.floor(at / 16384), (at % 16384) + 1);
+  };
+
+  it.each([false, true])('unticked dates stay left out on Refresh, and hidden in the file saved next (counting from 1904: %s)', async (date1904) => {
+    const f = await pivotFile({ rows: ['Date'], hidden: {} }, date1904);
+    // (6 January and 7 January 10:20 unticked in Excel)
+    edit(f, 'xl/pivotTables/pivotTable1.xml', (t) => t.replace('<item x="1"/>', '<item h="1" x="1"/>').replace('<item x="2"/>', '<item h="1" x="2"/>'));
+    const { book } = await reopen(f);
+    expect(book.sheets[0].pivots[0].hidden.Date).toHaveLength(2);
+    expect(total(book)).toBe(11);
+    expect(text(await saved(book), 'xl/pivotTables/pivotTable1.xml').match(/<item h="1"/g)).toHaveLength(2);
+  });
+
+  it('a report filter on one date shows that date', async () => {
+    const f = await pivotFile({ rows: [], filters: ['Date'], hidden: {} });
+    edit(f, 'xl/pivotTables/pivotTable1.xml', (t) => t.replace(/<pageField fld="0"/, '<pageField fld="0" item="1"'));
+    const { book } = await reopen(f);
+    expect(book.sheets[0].pivots[0].hidden.Date.sort()).toEqual(['45296', String(book.sheets[0].value(3, 0))]);
+    const s = book.sheets[0];
+    book.edit('refresh', () => { writePivot(s, s.pivots[0]); });
+    expect([...s.values.values()].filter((v) => v === 20).length).toBeGreaterThan(1);
+    expect([...s.values.values()]).not.toContain(71);
+  });
+
+  it('a damaged date, a time alone and a day before March 1900 are read as they are', () => {
+    const doc = (items: string) => new DOMParser().parseFromString(`<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields><cacheField name="When"><sharedItems>${items}</sharedItems></cacheField></cacheFields></pivotCacheDefinition>`, 'application/xml');
+    expect(pivotCacheItems(doc('<d v="soon"/><d/><d v="1899-12-30T12:00:00"/><d v="1900-01-01T00:00:00"/><d v="1900-03-01T00:00:00"/>')).When).toEqual(['soon', '', '0.5', '1', '61']);
+    expect(readPivot(doc('<d/>'), null, 'Runs')).toBeNull();
   });
 });

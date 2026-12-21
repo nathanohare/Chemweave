@@ -4,3 +4,4 @@ Fixed: Spreadsheet: a color scale, data bar or icon set in an Excel file whose l
 Fixed: Spreadsheet: conditional formatting rules in an Excel file such as Text that Contains, Begins With and Ends With that point at a cell (=$D$1) test that cell's text, and are saved so.
 Fixed: Spreadsheet: data bars with Automatic limits look the same in Excel as here (bars from zero), with a gradient fill too, and Excel's Automatic is told from its Lowest Value and Highest Value on opening.
 Fixed: Spreadsheet: 3 Stars icon sets in an Excel file are read, and saved as Excel's own 3 Stars; other conditional formatting rules only newer versions of Excel have (3 Triangles, 5 Boxes, custom icon sets, rules reading another sheet) are said to be left out on opening, not dropped silently.
+Fixed: Spreadsheet: dates left out of a PivotTable in Excel, by unticking them or by a report filter on one date, stay left out after Refresh and in the file saved next.
