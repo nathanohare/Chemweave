@@ -15,7 +15,7 @@ import { FileScans } from '../src/library/file-scan';
 import { Renderer } from '../src/render/renderer';
 import { AssistantBar, type AssistantHost } from '../src/ui/assistant-bar';
 import { AnimationUI } from '../src/ui/animation-ui';
-import type { Anim } from '../src/deck/animations';
+import type { Anim } from '../src/deck/animation';
 import { askDiagram } from '../src/ui/diagram-dialog';
 import { newDiagram } from '../src/design/diagrams';
 import { MemoryFolder } from '../src/si/folder';
