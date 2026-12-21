@@ -118,6 +118,30 @@ it('says an SD file keeps structures and values, not values only', async () => {
   expect(flashes.at(-1)).toContain('structures and values only');
 });
 
+it('saves a CSV tab in place without asking after a percentage, a date and an amount are typed', async () => {
+  disk.clear();
+  const { ws, asked } = sheetWorkspace('cancel');
+  const tab = await openedSheet(ws, 'Data.csv', 'Value\n1\n');
+  const s = tab.book!.sheet;
+  tab.book!.edit('Typing', () => { s.setInput(2, 0, '12%', true); s.setInput(3, 0, '2024-01-05', true); s.setInput(4, 0, '5 mL', true); });
+  // (typing them gave the cells number formats, which the file keeps as the values show)
+  expect(s.styleAt(2, 0)?.numFmt).toBeTruthy();
+  expect(await ws.save(tab)).toBe(true);
+  expect(asked).toEqual([]);
+});
+
+it('counts formatting added by hand on a sheet other than the one showing', async () => {
+  disk.clear();
+  const { ws, asked } = sheetWorkspace('cancel');
+  const tab = await openedSheet(ws, 'Data.csv', 'Value\n1\n');
+  const book = tab.book!;
+  book.edit('Bold', () => book.sheet.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { bold: true }));
+  book.edit('Another sheet', () => book.addSheet());
+  book.active = 1;
+  expect(await ws.save(tab)).toBe(false);
+  expect(asked).toEqual([{ name: 'Data.csv', kind: 'csv', lost: 'the other sheet and formatting' }]);
+});
+
 function drawingBytes(): Uint8Array {
   const d = new Doc();
   d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(14, 8, 8); d.addBond(a.id, b.id, 1); });

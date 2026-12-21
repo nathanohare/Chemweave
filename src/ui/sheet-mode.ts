@@ -1934,7 +1934,9 @@ export class SheetMode {
       if (!got.length) { this.host.flash(`None of these could be read as names or SMILES: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`, 9000); return; }
       const col = R.c1 + 1;
       // (the names may have moved meanwhile, by a sort or a row put in above them, or been typed
-      // over: the structures are put beside them only while each row still holds its name)
+      // over: the structures are put beside them only while each row still holds its name. Typing
+      // still open in the sheet goes in first, as the edit below would put it in)
+      if (wb === this.book && s === v.sheet) v.commitEdit();
       const moved = texts.some((t) => {
         const value = s.values.get(keyOf(t.r, t.c));
         return !!s.cell(t.r, t.c)?.structure || typeof value !== 'string' || clipboardChemistryText(value) !== t.text;

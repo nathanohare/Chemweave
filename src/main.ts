@@ -6158,7 +6158,8 @@ const modeTool: Record<Tab['mode'], string> = { ...START_TOOL };
 // ---------------------------------------------------------------- sheets
 
 // Properties of the structures in sheets (formula, MW, HRMS…), worked out by the chemistry engine
-const sheetChem = new SheetChem(chem, (c, o) => structureMolfile(c, ws.active.book?.drawingStyle ?? ACS_1996, o));
+// (in the drawing style of the structure's own workbook: one read for a query, or a tab not showing, has its own)
+const sheetChem = new SheetChem(chem, (c, o, style) => structureMolfile(c, style ?? ws.active.book?.drawingStyle ?? ACS_1996, o));
 
 // Pictures of structures for Excel files, drawn in the workbook's drawing style
 const filePictures = new WeakMap<DocStyle, StructurePictures>();

@@ -279,12 +279,13 @@ export interface ChemHost {
   settled?(): Promise<void>;
   /** Whether questions are still waiting for their answers. */
   readonly busy?: boolean;
-  structure(s: Structure): MolProps | CellError;
+  /** `style`: the drawing style of the structure's workbook, which its molfile is built in (the app's active one when not given). */
+  structure(s: Structure, style?: DocStyle): MolProps | CellError;
   smiles(text: string): MolProps | CellError;
   /** Does the structure contain the query? Null while being worked out. */
   substructure?(s: Structure, query: Contents): boolean | null;
   /** The Hammett groups on a molecule's ring, counted from the reference (see src/chem/hammett-match.ts); #BUSY! while being worked out. */
-  hammett?(mol: Structure | string, ref: string): HammettResult | CellError;
+  hammett?(mol: Structure | string, ref: string, style?: DocStyle): HammettResult | CellError;
 }
 
 /** A block of cells taken by Copy, to paste elsewhere. */
@@ -2394,7 +2395,7 @@ export class Sheet {
       const [row, col] = across ? [at, line] : [line, at];
       const c = this.cell(row, col);
       if (c?.structure) {
-        const p = this.wb.chem?.structure(c.structure);
+        const p = this.wb.chem?.structure(c.structure, this.wb.drawingStyle);
         // (a structure with a wildcard atom has no weight: it sorts with the empty cells)
         return p && !isError(p) && !hasWildcard(p) ? p.mw : null;
       }
@@ -2442,13 +2443,17 @@ export class Sheet {
     const isHidden = (line: number) => (across ? this.hiddenCols.has(line) : this.hiddenRows.has(line));
     const hidden = keyed.map(({ line }) => isHidden(line));
     // (with only the lines holding something, each is emptied first: one whose place no other line takes stays empty)
+    // (a line that stays where it is is left alone: rewriting it would drop the row height Excel fitted it to)
+    const stays = (i: number) => blocks[i].line === dest[i];
     if (sparse) {
-      for (const { line } of blocks) {
+      for (const [i, { line }] of blocks.entries()) {
+        if (stays(i)) continue;
         if (isHidden(line)) { if (across) this.setColHidden(line, false); else this.setRowHidden(line, false); }
         for (let j = 0; j < width; j++) { const [row, col] = at(line, j); if (this.cell(row, col)) this.setCell(row, col, undefined); if (this.noteAt(row, col)) this.setNote(row, col, undefined); }
       }
     }
     blocks.forEach(({ line: from, cells, notes }, i) => {
+      if (stays(i)) return;
       const to = dest[i];
       if (hidden[i] !== isHidden(to)) { if (across) this.setColHidden(to, hidden[i]); else this.setRowHidden(to, hidden[i]); }
       cells.forEach((c, j) => {
@@ -2623,6 +2628,15 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
             walk(value);
             if (name.t === 'name') locals.set(name.v.toUpperCase(), ref(value));
           }
+          walk(x.args[x.args.length - 1]);
+          locals = parent;
+          break;
+        }
+        if (x.name === 'LAMBDA' && x.args.length) {
+          // a LAMBDA's parameters hide the LET names they share a name with: they stand for what the call gives
+          const parent = locals;
+          locals = new Map(parent);
+          for (const p of x.args.slice(0, -1)) if (p.t === 'name') locals.set(p.v.toUpperCase(), undefined);
           walk(x.args[x.args.length - 1]);
           locals = parent;
           break;
@@ -3278,7 +3292,7 @@ export class Workbook {
 
   /** The value of a structure cell when a formula reads it: its SMILES (none for a drawing with no atoms, as a diagram or arrow). */
   private structureValue(s: Structure): Value {
-    const p = this.chem?.structure(s);
+    const p = this.chem?.structure(s, this.drawingStyle);
     if (!p) return '';
     // (a drawing with no atoms that has no molecule in it: blank rather than #VALUE!)
     if (isError(p)) return s.contents.atoms?.length || p.code !== '#VALUE!' ? p : '';
@@ -4562,7 +4576,7 @@ export class Workbook {
         if ('smiles' in src) return this.observeChemistry(this.chem.hammett(src.smiles.trim(), ref));
         const s = sheetOf(src.sheet);
         const c = s?.cell(src.row, src.col);
-        if (c?.structure) return this.observeChemistry(this.chem.hammett(c.structure, ref));
+        if (c?.structure) return this.observeChemistry(this.chem.hammett(c.structure, ref, this.drawingStyle));
         const v = this.formulaValue(s, keyOf(src.row, src.col));
         return typeof v === 'string' ? this.observeChemistry(this.chem.hammett(v.trim(), ref)) : ERR.value('Expected a structure or SMILES');
       },
@@ -4573,7 +4587,7 @@ export class Workbook {
         const s = sheetOf(src.sheet);
         if (!s) return ERR.ref();
         const c = s.cell(src.row, src.col);
-        if (c?.structure) return this.observeChemistry(this.chem.structure(c.structure));
+        if (c?.structure) return this.observeChemistry(this.chem.structure(c.structure, this.drawingStyle));
         const v = this.formulaValue(s, keyOf(src.row, src.col));
         if (v === null || v === '') return null;
         if (isError(v)) return v;

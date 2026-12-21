@@ -52,6 +52,8 @@ export interface EvalHost {
   home?: { row: number; col: number };
   /** Names given by LET, and a LAMBDA's parameters, upper case. */
   vars?: Map<string, Arg>;
+  /** The cell a LET name was given as a reference to (LET(amt, B1, …)), by name; undefined for one given anything else. */
+  varRefs?: Map<string, RefToken | undefined>;
   /**
    * Is a cell left out of SUBTOTAL: one holding SUBTOTAL or AGGREGATE itself (so subtotals
    * aren't counted twice), a row a filter hides, or with `hidden` any hidden row (109 and so on)?
@@ -167,9 +169,11 @@ function nameValue(name: string, host: EvalHost): Arg {
 }
 
 /** A host that also knows some names (LET's, or a LAMBDA's parameters). */
-function withVars(host: EvalHost, add: Map<string, Arg>): EvalHost {
+function withVars(host: EvalHost, add: Map<string, Arg>, ref?: RefToken): EvalHost {
   const child = Object.create(host) as EvalHost;
   child.vars = new Map([...(host.vars ?? []), ...add]);
+  // (a name given again hides the cell an outer one stood for)
+  child.varRefs = new Map([...(host.varRefs ?? []), ...[...add.keys()].map((k) => [k, ref] as const)]);
   return child;
 }
 
@@ -679,7 +683,10 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     for (let i = 0; i + 1 < argNodes.length; i += 2) {
       const nm = argNodes[i];
       if (nm.t !== 'name') return ERR.value('LET\'s names are plain names such as x or total (not cell addresses or numbers)');
-      h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(argNodes[i + 1], h)]]));
+      const value = argNodes[i + 1];
+      // (a name for one cell remembers which, so SUMIF(A1:A3,1,amt) sizes its sum range from it as from B1)
+      const cell = value.t === 'ref' && value.v.kind === 'cell' && !value.v.broken && !value.v.spill ? value.v : undefined;
+      h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(value, h)]]), cell);
     }
     return evalNode(argNodes[argNodes.length - 1], h);
   },
@@ -928,7 +935,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    const ref = a.t === 'ref' ? a.v : a.t === 'name' && RANGE_FIRST.has(name) && !host.vars?.has(a.v.toUpperCase()) ? host.nameRef?.(a.v) : undefined;
+    const ref = a.t === 'ref' ? a.v : a.t === 'name' && RANGE_FIRST.has(name) ? (host.vars?.has(a.v.toUpperCase()) ? host.varRefs?.get(a.v.toUpperCase()) : host.nameRef?.(a.v)) : undefined;
     if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }

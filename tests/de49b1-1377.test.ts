@@ -11,6 +11,9 @@ import { histogram } from '../src/sheet/chart-stats';
 import { ARRAY_FUNCTIONS } from '../src/sheet/fn-array';
 import { breakLines, type Pagination } from '../src/sheet/page-setup';
 import { MAX_ROWS } from '../src/sheet/refs';
+import { wouldCover as queryWouldCover } from '../src/sheet/query-sheet';
+import { wouldCover as pivotWouldCover } from '../src/sheet/pivot-sheet';
+import type { PivotTable } from '../src/sheet/pivot';
 
 it('keeps handwritten SUBTOTAL formulas when replacing and removing generated rows', () => {
   const wb = new Workbook(), s = wb.sheet;
@@ -181,4 +184,71 @@ it('settles a short spill chain in a few whole recalculations, and a long one in
   };
   expect(chain(5).end).toBe(2);
   expect(chain(20).passes).toBeLessThanOrEqual(8);
+});
+
+// Outside review round: the cases the outside reviews found.
+
+it('sizes the sum range of SUMIF from a LET name given one cell', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    for (let i = 0; i < 3; i++) { s.setInput(i, 0, '1'); s.setInput(i, 1, String((i + 1) * 10)); }
+    s.setInput(0, 2, '=LET(amt,B1,SUMIF(A1:A3,1,amt))');
+    s.setInput(1, 2, '=LET(amt,B1,AVERAGEIF(A1:A3,1,amt))');
+  });
+  expect([s.value(0, 2), s.value(1, 2)]).toEqual([60, 20]);
+  // (and it updates: the sum range's dependency is the sized one)
+  wb.edit('Change', () => s.setInput(2, 1, '60'));
+  expect([s.value(0, 2), s.value(1, 2)]).toEqual([90, 30]);
+});
+
+it('lets a LAMBDA parameter hide a LET name of the same name in SUMIF\'s dependencies', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    s.setInput(0, 1, '10'); s.setInput(1, 1, '20');
+    s.setInput(0, 2, '1'); s.setInput(1, 2, '1');
+    // (vals inside the LAMBDA is C1:C2, so the sum range is B1:B2, not B1:B3 with this cell)
+    s.setInput(2, 1, '=LET(vals,A1:A3,LAMBDA(vals,SUMIF(vals,">0",B1))(C1:C2))');
+  });
+  expect(s.value(2, 1)).toBe(30);
+});
+
+it('drops a LINEST column of tiny values that differ by subtraction noise only', () => {
+  // 1.00000001 - 1 and 2.00000001 - 2 are 1E-8 but for rounding of about 1E-16
+  const fit = leastSquares([1, 2, 3, 4], [[1.00000001 - 1], [1e-8], [2.00000001 - 2], [1e-8]], true)!;
+  expect(fit.coef[0]).toBe(0);
+  expect(fit.intercept).toBeCloseTo(2.5, 12);
+});
+
+it('keeps the fitted height of a row a sparse sort leaves where it is', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    s.setInput(0, 0, '1'); s.setInput(5, 0, '3'); s.setInput(3, 0, '2');
+    s.setFittedRow(0, 40);
+  });
+  wb.edit('Sort', () => s.sort({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 1 }, [{ col: 0, descending: false }]));
+  expect([0, 1, 2].map((r) => s.value(r, 0))).toEqual([1, 2, 3]);
+  expect(s.fittedRows.get(0)).toBe(40);
+});
+
+it('says a query\'s results would cover the cells an array spills into', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => s.setInput(0, 3, '=SEQUENCE(5)'));
+  expect(s.value(4, 3)).toBe(5);
+  // the results D3:E4 hold no formula's own cell, only spilled values
+  expect(queryWouldCover(s, { r1: 2, c1: 3, r2: 3, c2: 4 }, null)).toBe(true);
+  expect(queryWouldCover(s, { r1: 2, c1: 5, r2: 3, c2: 6 }, null)).toBe(false);
+});
+
+it('says a PivotTable would cover spilled cells and a property column\'s values', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    s.setInput(0, 3, '=SEQUENCE(5)');
+    for (let r = 1; r <= 3; r++) s.setInput(r, 0, String(r));
+    s.setColDef(1, { firstRow: 1, formula: '=A2*2' });
+  });
+  expect(s.value(2, 1)).toBe(4);
+  const pt = { id: 'p1' } as unknown as PivotTable;
+  expect(pivotWouldCover(s, pt, { r1: 2, c1: 3, r2: 3, c2: 4 })).toBe(true);
+  expect(pivotWouldCover(s, pt, { r1: 2, c1: 1, r2: 3, c2: 1 })).toBe(true);
+  expect(pivotWouldCover(s, pt, { r1: 10, c1: 6, r2: 12, c2: 7 })).toBe(false);
 });

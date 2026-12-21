@@ -11,7 +11,7 @@ import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
-import { Workbook, type Sheet } from './sheet/workbook';
+import { Workbook, type Sheet, type CellStyle } from './sheet/workbook';
 import { colOf } from './sheet/refs';
 import { DocFile } from './document/doc-file';
 import { newDocument, usedObjects, type DocText } from './document/document';
@@ -291,19 +291,34 @@ const VALUES_FILES = new Set(['csv', 'sdf', 'sd']);
 /** The formatting a workbook read from a CSV or SD file came with, to tell formatting added by hand from it. */
 const formatsRead = new WeakMap<Workbook, string>();
 
-/** The formatting of a workbook's (first) sheet, as one string to compare. */
+/**
+ * The formatting of every sheet of a workbook, as one string to compare. Number formats are left
+ * out: the file keeps each value as it shows (12%, a date, 5 mL, 1.50), and typing gives a cell
+ * the format of what was typed.
+ */
 function formatsOf(book: Workbook): string {
-  const s = book.sheet;
-  const cells: string[] = [];
-  for (const [k, c] of s.cells) if (c.style) cells.push(`${k}:${JSON.stringify(c.style)}`);
-  const lines = (m: Map<number, unknown>) => [...m].sort((a, b) => a[0] - b[0]);
-  return JSON.stringify([cells.sort(), lines(s.rowStyles), lines(s.colStyles), s.rangeStyles]);
+  const look = (st: CellStyle | undefined): string | null => {
+    if (!st) return null;
+    const rest: CellStyle = { ...st };
+    delete rest.numFmt;
+    return Object.keys(rest).length ? JSON.stringify(rest) : null;
+  };
+  const lines = (m: Map<number, CellStyle>) => [...m].flatMap(([k, st]) => { const l = look(st); return l ? [`${k}:${l}`] : []; }).sort();
+  return JSON.stringify(book.sheets.map((s) => {
+    const cells: string[] = [];
+    for (const [k, c] of s.cells) { const l = look(c.style); if (l) cells.push(`${k}:${l}`); }
+    const ranges = s.rangeStyles.flatMap((x) => { const l = look(x.style); return l ? [`${JSON.stringify(x.range)}:${l}`] : []; });
+    const rows = lines(s.rowStyles), cols = lines(s.colStyles);
+    // (a sheet with none, as one added since, is the same as no sheet)
+    return cells.length || rows.length || cols.length || ranges.length ? [s.uid, cells.sort(), rows, cols, ranges] : null;
+  }).filter((x) => x));
 }
 
 /**
- * Whether the sheet of a workbook read from a CSV or SD file has formatting other than what
- * opening the file gave it (dates, percentages, an SD file's header row): bold, fills or number
- * formats added by hand, which the file would leave out. False for a workbook not read from one.
+ * Whether the sheets of a workbook read from a CSV or SD file have formatting other than what
+ * opening the file gave them (an SD file's header row): bold, fills or borders added by hand,
+ * which the file would leave out (not number formats: see formatsOf). False for a workbook not
+ * read from one.
  */
 export function formattedByHand(book: Workbook): boolean {
   const read = formatsRead.get(book);

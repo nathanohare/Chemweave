@@ -123,6 +123,65 @@ it('reads structures and calculated properties in a workbook query', async () =>
   expect(result.rows[0]).toEqual(['C', 16.04]);
 }, SLOW);
 
+it('draws no structures beside a name typed over while the names were read', async () => {
+  const { wb, priv, flashes } = rig();
+  const s = wb.sheet;
+  wb.edit('Names', () => { s.setInput(0, 0, 'ethanol'); s.setInput(1, 0, 'benzene'); });
+  priv.view.select({ r1: 0, c1: 0, r2: 1, c2: 0 });
+  const result = await changeWhileAwaiting(async (pause) => {
+    priv.host.toStructure = async () => { await pause(); return { contents: sampleDrawing('Example'), notes: [] }; };
+    await priv.structureFromName();
+  }, (n) => { if (n === 0) priv.view.editCell('benzene'); });
+  expect(result.error).toBeUndefined();
+  // (what was being typed in A1 went in: a structure read for ethanol must not go beside it)
+  expect(s.value(0, 0)).toBe('benzene');
+  expect(s.cell(0, 1)?.structure).toBeUndefined();
+  expect(flashes.at(-1)).toMatch(/changed while they were being read/);
+}, SLOW);
+
+it('works out only the sheets a workbook query reads, in the source\'s own drawing style', async () => {
+  // PubChem CID 297, methane: SMILES C, molecular weight 16.04 g/mol.
+  const props = { smiles: 'C', mw: 16.04 } as MolProps;
+  const source = new Workbook(['Data', 'Other']);
+  source.chem = { structure: () => props, smiles: () => props };
+  source.drawingStyle = { ...source.drawingStyle, name: 'Wide', bondLength: 30 };
+  source.build(() => {
+    source.sheets[0].setStructure(0, 0, sampleDrawing('Read'));
+    source.sheets[0].setInput(0, 1, '=Other!A1');
+    source.sheets[1].setInput(0, 0, 'from another sheet');
+    source.sheets[1].setStructure(1, 0, sampleDrawing('Also read'));
+    // (a third sheet nothing reads: its structure is not worked out)
+    source.addSheet('Unread').setStructure(0, 0, sampleDrawing('Not read'));
+  });
+  const bytes = await writeXlsx(source, pictures);
+  const wb = new Workbook();
+  const asked: { text: string; bond?: number }[] = [];
+  wb.chem = {
+    structure: (st: { contents: Contents }, style?: { bondLength: number }) => { asked.push({ text: st.contents.captions[0].runs[0].text, bond: style?.bondLength }); return props; },
+    smiles: () => props,
+  } as unknown as ChemHost;
+  rememberFile(wb, 1, 'Data.xlsx', bytes);
+  const result = await runQuery({ id: 1, name: 'Data', source: { kind: 'workbook', file: 'Data.xlsx', item: 'sheet:Data' }, steps: [], table: null }, wb);
+  expect(result.rows[0]).toEqual(['C', 'from another sheet']);
+  expect([...new Set(asked.map((a) => a.text))].sort()).toEqual(['Also read', 'Read']);
+  expect(asked.every((a) => a.bond === 30)).toBe(true);
+}, SLOW);
+
+it('lists a workbook\'s tables and sheets in the Navigator without working out its structures', async () => {
+  const { wb, priv } = rig();
+  const props = { smiles: 'C', mw: 16.04 } as MolProps;
+  const source = new Workbook(['Data', 'Other']);
+  source.chem = { structure: () => props, smiles: () => props };
+  source.build(() => { source.sheets[0].setStructure(0, 0, sampleDrawing('One')); source.sheets[1].setStructure(0, 0, sampleDrawing('Two')); });
+  let asked = 0;
+  wb.chem = { structure: () => { asked++; return props; }, smiles: () => props, settled: async () => {} };
+  files.next.push({ name: 'Data.xlsx', bytes: await writeXlsx(source, pictures) });
+  void (priv.queries as SheetQueries).fromWorkbook();
+  for (let i = 0; i < 50 && !ToolWindow.open; i++) await wait(20);
+  expect(ToolWindow.open).toBeTruthy();
+  expect(asked).toBe(0);
+}, SLOW);
+
 it('keeps the results of an earlier refresh from writing over a later one or a changed query', async () => {
   const { wb, priv } = rig();
   const q: Query = { id: 1, name: 'Data', source: { kind: 'text', file: 'Data.csv', delimiter: ',' }, steps: [], table: null };
