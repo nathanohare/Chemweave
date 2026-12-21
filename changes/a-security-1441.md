@@ -1,0 +1,4 @@
+Fixed: Desktop app: SI Project: a file in an SI project's folder that is a link to another file is no longer written over by a save (which replaced the link and could not be undone); the save stops with a message saying why.
+Fixed: Files: a color written in a damaged way (such as an rgb() color with its parts separated partly by commas and partly by spaces) is no longer read as a color in pasted text, in Word, PowerPoint and Excel files the app writes, or in SVG, EMF, EPS and PDF pictures, so every part of the app reads a color as CSS does.
+Changed: Copy and paste: pasted text keeps colors given by any CSS color name or by hsl(), and pictures saved as SVG, EMF, EPS or PDF draw such colors in their own color instead of black.
+Under the hood: links are trimmed of invisible characters at both ends in the same way, including characters beyond U+FFFF.

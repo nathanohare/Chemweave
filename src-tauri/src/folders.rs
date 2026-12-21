@@ -193,6 +193,21 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// An error when the file `path` is itself a link and sits below an SI project's folder (a folder
+/// with a project.json above it): a save puts its temporary file in the link's place, so the link
+/// would be lost and the file it leads to left as it was, and Undo could not put the link back.
+/// Such a file is read as absent (si_read_file), so it is not written over either. A link outside
+/// every project, and a file in a linked folder, are not looked at.
+pub(crate) fn not_over_project_link(path: &Path) -> Result<(), String> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Ok(());
+    }
+    if path.ancestors().skip(1).any(|d| d.join("project.json").is_file()) {
+        return Err(format!("{} is a link to another file, inside an SI project's folder, so the app doesn't write over it.", path.display()));
+    }
+    Ok(())
+}
+
 /// Another program (OneDrive, an antivirus, an indexer) may hold a file for a moment; on Windows
 /// that makes a rename fail (access denied, or a sharing or lock violation). Such a failure is
 /// tried again for about a second, as Chem SI Assistant does; any other failure is given at once.
@@ -631,6 +646,29 @@ mod tests {
         assert!(move_in_project(s(from.clone()), s(root.join("trash").join("AI-Keys.json")), Some(s(root.clone()))).is_err());
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_a_project_that_is_a_link_is_not_written_over() {
+        let base = std::env::temp_dir().join(format!("ci-si-leaf-link-{}", std::process::id()));
+        let root = base.join("project");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        std::fs::write(outside.join("notes.txt"), "elsewhere").unwrap();
+        std::os::unix::fs::symlink(outside.join("notes.txt"), root.join("notes").join("linked.txt")).unwrap();
+        std::os::unix::fs::symlink(outside.join("notes.txt"), outside.join("linked.txt")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        std::fs::write(root.join("notes").join("own.txt"), "x").unwrap();
+        assert!(not_over_project_link(&root.join("notes").join("linked.txt")).is_err());
+        // a plain file, a new one, a file in a linked folder, and a link outside every project are written
+        assert!(not_over_project_link(&root.join("notes").join("own.txt")).is_ok());
+        assert!(not_over_project_link(&root.join("notes").join("new.txt")).is_ok());
+        assert!(not_over_project_link(&root.join("linked").join("notes.txt")).is_ok());
+        assert!(not_over_project_link(&outside.join("linked.txt")).is_ok());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[cfg(unix)]
