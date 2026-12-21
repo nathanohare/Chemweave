@@ -91,7 +91,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable } from '../si/tables';
-import { pastedElementLists, type Pasted } from '../io/clipboard';
+import { nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
@@ -7586,6 +7586,8 @@ export class SiMode {
         if (!html && it.types.includes('text/html')) html = await (await it.getType('text/html')).text();
         if (!plain && it.types.includes('text/plain')) plain = await (await it.getType('text/plain')).text();
       }
+      // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES")
+      if (!plain && nativeClipboard) plain = await nativeText().catch(() => '');
       return { plain, html };
     } catch {
       const t = await this.clipboardText();
@@ -7597,7 +7599,8 @@ export class SiMode {
   private async clipboardText(): Promise<string | null> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return null; }
     try {
-      return await navigator.clipboard.readText();
+      // (the Windows app's clipboard read itself, with the "SMILES" of a drawing copied here as an object for Word)
+      return await readClipboardText();
     } catch {
       this.host.flash('Press Ctrl+V to paste: this window may not read the clipboard from a button.');
       return null;

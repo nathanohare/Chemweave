@@ -53,7 +53,7 @@ import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
-import { copyWasRefused, extractDrawing, insertDrawing } from '../io/clipboard';
+import { copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
@@ -8968,6 +8968,8 @@ export class Editor {
       if (copyWasRefused()) { this.onNotice('There is no text to paste: the drawing copied last has none.'); return; }
       const t = (e.clipboardData?.getData('text/plain') ?? '').replace(/\s+/g, ' ').trim();
       if (t) document.execCommand('insertText', false, t);
+      // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, while the label is still being typed)
+      else if (pasteLacksText(e.clipboardData)) void nativeText().catch(() => '').then((s) => { const w = s.replace(/\s+/g, ' ').trim(); if (w && document.activeElement === box) document.execCommand('insertText', false, w); });
     });
     box.addEventListener('compositionend', () => box.dispatchEvent(new Event('input')));
     box.addEventListener('input', (ev) => {
