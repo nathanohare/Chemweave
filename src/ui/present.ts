@@ -609,6 +609,8 @@ export class Presenter {
 
   private onKey(e: KeyboardEvent): void {
     if (!this.root || systemShortcut(e)) return;
+    // (but a question over the show, whether to open a link's file, has the keys until it is answered)
+    if (document.querySelector('dialog.ask[open]')) return;
     // every key belongs to the show while it runs
     e.preventDefault();
     e.stopPropagation();

@@ -16,6 +16,19 @@ import { SheetViews, type ViewsHost } from '../src/ui/sheet-views-ui';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { captureView } from '../src/sheet/views';
 
+// (a question drawn by the page: the last one open)
+const box = () => [...document.querySelectorAll<HTMLDialogElement>('dialog.ask[open]')].pop();
+const answer = (label: string) => { const b = [...box()!.querySelectorAll('button')].find((x) => x.textContent === label); if (!b) throw new Error(`no ${label}`); b.click(); };
+/** Follow a link and answer each question it asks; the questions' texts. */
+async function follow(link: string, label: string | null): Promise<string[]> {
+  const asked: string[] = [];
+  const done = followLink(link);
+  await tick();
+  if (label === null) { box()?.dispatchEvent(new Event('close')); await done; return asked; }
+  for (let i = 0; i < 4 && box(); i++) { asked.push(box()!.textContent ?? ''); answer(label); await tick(); }
+  await done;
+  return asked;
+}
 const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
 // (jsdom has no dialog methods)
 HTMLDialogElement.prototype.show ??= function (this: HTMLDialogElement) { this.open = true; };
@@ -38,33 +51,76 @@ describe('a link to a file, in the desktop app', () => {
 
   it('is not opened on Cancel', async () => {
     host();
-    await followLink('file:///C:/Example/notes.txt');
-    expect(sys.asked).toHaveLength(1);
+    const done = followLink('file:///C:/Example/notes.txt');
+    await tick();
+    expect(sys.opened).toEqual([]);
+    if (box()) answer('Cancel');
+    await done;
     expect(sys.opened).toEqual([]);
   });
 
   it('on another computer is neither read nor opened on Cancel', async () => {
     const openHere = host();
-    await followLink('file://server/share/notes.txt');
-    expect(sys.asked).toHaveLength(1);
+    const done = followLink('file://server/share/notes.txt');
+    await tick();
+    expect(openHere).not.toHaveBeenCalled();
+    if (box()) answer('Cancel');
+    await done;
     expect(openHere).not.toHaveBeenCalled();
     expect(sys.opened).toEqual([]);
   });
 
-  it('is not opened when the question can\'t be shown', async () => {
+  it('is not opened when the question is closed with Esc', async () => {
     host();
-    sys.answer = 'fails';
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    await followLink('file:///C:/Example/notes.txt');
+    await follow('file:///C:/Example/notes.txt', null);
     expect(sys.opened).toEqual([]);
   });
 
-  it('is opened once after Open', async () => {
+  it('is opened after one Open', async () => {
     host();
-    sys.answer = true;
-    await followLink('file:///C:/Example/notes.txt');
-    expect(sys.asked).toHaveLength(1);
+    expect(await follow('file:///C:/Example/notes.txt', 'Open')).toHaveLength(1);
     expect(sys.opened).toEqual(['C:/Example/notes.txt']);
+    sys.opened = [];
+    expect(await follow('file://server/share/notes.txt', 'Open')).toHaveLength(1);
+    expect(sys.opened).toEqual(['//server/share/notes.txt']);
+  });
+
+  it('has Cancel as the button Enter presses', async () => {
+    host();
+    const done = followLink('file:///C:/Example/notes.txt');
+    await tick();
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    answer('Cancel');
+    await done;
+  });
+
+  it('shows the characters that would turn its name around or start a new line', async () => {
+    host();
+    const asked = [...await follow('file:///C:/Example/report%E2%80%AEfdp.exe', 'Cancel'), ...await follow('file:///C:/Example/a.txt%0A%0Asafe.exe', 'Cancel')];
+    expect(asked[0]).toContain('report\uFFFDfdp.exe');
+    expect(asked[1]).toContain('a.txt\uFFFD\uFFFDsafe.exe');
+  });
+});
+
+describe('an embedded object\'s file, in the desktop app', () => {
+  // (loaded here: on a branch without it, only these tests fail)
+  const load = async () => (await import('../src/ui/confirm')).mayOpenObject;
+
+  it('that could be a program opens only on Open', async () => {
+    const mayOpenObject = await load();
+    for (const [label, want] of [['Cancel', false], ['Open', true]] as const) {
+      const got = mayOpenObject('invoice.bat');
+      await tick();
+      expect(box()!.textContent).toContain('invoice.bat');
+      answer(label);
+      expect(await got).toBe(want);
+    }
+  });
+
+  it('that is a document or picture opens without a question', async () => {
+    const mayOpenObject = await load();
+    expect(await mayOpenObject('Example.xlsx')).toBe(true);
+    expect(box()).toBeUndefined();
   });
 });
 
@@ -109,6 +165,30 @@ describe('Custom Views, in the desktop app', () => {
     press('Save View');
     await tick();
     expect(wb.customViews.map((v) => v.name)).toEqual(['summary']);
+    expect(edits).toEqual(['Add View']);
+  });
+
+  it('keeps the view when the question can\'t be shown', async () => {
+    const { wb, views } = setUp();
+    sys.answer = 'fails';
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    views.customViews();
+    press('Delete');
+    await tick();
+    expect(wb.customViews).toHaveLength(1);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it('Save View pressed twice replaces the view once', async () => {
+    const { views, edits } = setUp();
+    sys.answer = true;
+    views.customViews();
+    press('Add…');
+    [...document.querySelectorAll<HTMLInputElement>('input')].find((i) => i.type !== 'checkbox')!.value = 'Summary';
+    press('Save View');
+    press('Save View');
+    await tick();
     expect(edits).toEqual(['Add View']);
   });
 

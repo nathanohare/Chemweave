@@ -8,7 +8,7 @@ import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
-import { askConfirm } from '../io/confirm';
+import { askOpen, shownPath } from './confirm';
 import { BLANK_START, INVISIBLE_START } from '../text/invisible';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -97,11 +97,11 @@ export async function followLink(given: string): Promise<void> {
     // a path on another computer (\\server\share, //server/share) is read from that computer, which
     // asks this one to sign in to it: the person says yes first, before anything is read, here too
     const network = networkPath(path);
-    if (network && !await askConfirm(`Open ${path}?\n\nIt is on another computer on the network, and it may open in your computer's default app for this file type. Only open files you trust, from computers you trust.`, 'Open')) return;
+    if (network && !await askOpen('Open This File?', `Open ${shownPath(path)}?\n\nIt is on another computer on the network, and it may open in your computer's default app for this file type. Only open files you trust, from computers you trust.`)) return;
     if (host.openHere && await host.openHere(path).catch(() => false)) return;
     if (!isTauri()) { window.open(/^file:/i.test(link) ? link : `file:///${path.replace(/\\/g, '/')}`, '_blank', 'noopener'); return; }
     // a file could be a program: the person says yes first, as Word asks (once, for a network path)
-    if (!network && !await askConfirm(`Open ${path}?\n\nIt opens in your computer's default app for this file type. Only open files you trust.`, 'Open')) return;
+    if (!network && !await askOpen('Open This File?', `Open ${shownPath(path)}?\n\nIt opens in your computer's default app for this file type. Only open files you trust.`)) return;
     try {
       const { openPath } = await import('@tauri-apps/plugin-opener');
       await openPath(path);

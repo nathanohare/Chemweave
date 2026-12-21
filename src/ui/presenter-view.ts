@@ -336,6 +336,8 @@ export class PresenterView {
 
   private onKey(e: KeyboardEvent): void {
     if (!this.root || systemShortcut(e)) return;
+    // (but a question over the show, whether to open a link's file, has the keys until it is answered)
+    if (document.querySelector('dialog.ask[open]')) return;
     e.preventDefault();
     e.stopPropagation();
     if (this.ink?.key(e)) return;

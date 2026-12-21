@@ -3,7 +3,7 @@
 
 import type { SheetView } from './sheet-view';
 import { ToolWindow } from './tool-window';
-import { askConfirm } from '../io/confirm';
+import { askConfirm } from './confirm';
 import type { Sheet } from '../sheet/workbook';
 import { captureView, applyView, type SheetViewOpts } from '../sheet/views';
 
@@ -115,7 +115,7 @@ export class SheetViews {
       const was = wb.customViews.find((v) => v.name.toLowerCase() === n.toLowerCase());
       if (was && !await askConfirm(`A view named "${was.name}" exists. Replace it?`, 'Replace')) return false;
       // (another file may be showing by the time the answer comes)
-      if (this.view.wb !== wb) return undefined;
+      if (this.view.wb !== wb || (was && !wb.customViews.includes(was))) return undefined;
       const active = this.view.sheet!;
       const v = captureView(wb, n, {
         printSettings: print.checked, hiddenAndFilters: hidden.checked,
