@@ -33,7 +33,10 @@ const KEPT_ATTR = new RegExp(` ${CDX_KEEP}[0-9A-F]{4}="[0-9A-F]*"`, 'g');
 const KEPT_OBJECT = /<\/?ChemIllustratorCdxObject(?=[\s/>])[^<>]*>/g;
 
 /** CDXML text without the CDX properties and objects kept for CDX (see CDX_KEEP and CDX_OBJECT); what such an object held stays. */
-export function withoutCdxOnly(text: string): string {
+export function withoutCdxOnly(text: string, notes?: string[]): string {
+  // (those with nothing to show, a document's own settings, are not spoken of)
+  const n = notes && text.includes(CDX_OBJECT) ? [...text.matchAll(KEPT_OBJECT)].filter(([tag]) => !tag.startsWith('</') && !/ CdxTag="803[01]"/.test(tag)).length : 0;
+  if (n) notes!.push(`${n === 1 ? 'an object' : `${n} objects`} from the CDX file that Chemweave doesn't know ${n === 1 ? 'was' : 'were'} left out: a CDX file keeps ${n === 1 ? 'it' : 'them'}`);
   return text.includes(CDX_KEEP) ? text.replace(KEPT_ATTR, '').replace(KEPT_OBJECT, '') : text;
 }
 
@@ -834,9 +837,31 @@ const NOT_OBJECTS = new Set(['colortable', 'fonttable', 'color', 'font', 's', 'r
 /** The objects of the CDX being written that this program can't write, by their CDXML names (see cdxmlToCdx). */
 let unwritten: Record<string, number> = {};
 
+/** Whether these bytes are CDX properties, each whole: a tag, a length and that many bytes. */
+function wholeProperties(d: Uint8Array): boolean {
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  let at = 0;
+  while (at < d.length) {
+    if (at + 4 > d.length) return false;
+    const tag = v.getUint16(at, true);
+    let len = v.getUint16(at + 2, true);
+    at += 4;
+    if (len === 0xffff) {
+      if (at + 4 > d.length) return false;
+      len = v.getUint32(at, true);
+      at += 4;
+    }
+    if (tag === 0 || tag & 0x8000) return false;
+    at += len;
+  }
+  return at === d.length;
+}
+
 function writeObject(out: Bytes, e: Element, depth: number): void {
-  const kept = e.nodeName === CDX_OBJECT ? /^8[0-9A-F]{3}$/.exec(e.getAttribute('CdxTag') ?? '') : null;
-  const tag = kept ? parseInt(kept[0], 16) : OBJECTS[e.nodeName];
+  const own = e.nodeName === CDX_OBJECT && /^[89A-F][0-9A-F]{3}$/.test(e.getAttribute('CdxTag') ?? '') ? hexBytes(e.getAttribute('CdxData') ?? '') : null;
+  // (one whose properties don't add up, from a file changed by hand, would make the whole CDX unreadable)
+  const kept = own && wholeProperties(own) ? own : null;
+  const tag = kept ? parseInt(e.getAttribute('CdxTag')!, 16) : OBJECTS[e.nodeName];
   if (tag === undefined) { // not part of the drawing's objects (or unknown to CDX)
     if (!NOT_OBJECTS.has(e.nodeName)) addCount(unwritten, e.nodeName, 1);
     return;
@@ -846,7 +871,7 @@ function writeObject(out: Bytes, e: Element, depth: number): void {
   out.u16(tag);
   out.u32(Number(e.getAttribute('id')) || 0);
   if (kept) {
-    out.bytes(hexBytes(e.getAttribute('CdxData') ?? ''));
+    out.bytes(kept);
     for (const c of kids(e)) writeObject(out, c, depth + 1);
     out.u16(0);
     return;

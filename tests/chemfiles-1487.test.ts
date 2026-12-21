@@ -287,3 +287,89 @@ describe('read from a ChemDraw file', () => {
     expect([...d.arrows.values()].map((r) => [r.headStyle, r.noGo, !!r.dipole])).toEqual([['full', true, false], ['full', true, false], ['full', false, true]]);
   });
 });
+
+describe('from the reviews', () => {
+  const turnedDoc = (rot: number, justify: 'center' | 'right', wrap?: number) => {
+    const d = new Doc();
+    d.edit('Text', () => d.addCaption({ x: 100, y: 100, runs: [{ text: 'Reagents and conditions for the reaction shown', size: 10 }], justify, rot, wrap }));
+    return d;
+  };
+  const start = (xml: string) => { const c = [...read(xml).captions.values()][0]; return { x: c.x, y: c.y }; };
+
+  it('turned text saved here opens where it was, at any angle, wrapped or not', () => {
+    for (const justify of ['center', 'right'] as const) for (const wrap of [undefined, 100]) for (let rot = -175; rot <= 180; rot += 7) {
+      const at = start(writeCdxml(turnedDoc(rot, justify, wrap)));
+      expect(Math.hypot(at.x - 100, at.y - 100), `${justify} ${wrap} ${rot}`).toBeLessThan(0.5);
+    }
+  });
+
+  it('turned text saved by an older version, its p along the page, opens where it was at a small angle too', () => {
+    for (const rot of [3, 5, 15, 30, 90]) {
+      const x = xmlOf(writeCdxml(turnedDoc(rot, 'right', 200)));
+      const t = x.querySelector('t')!;
+      t.setAttribute('p', '300 100');
+      for (const tag of [...t.querySelectorAll('objecttag')]) if (/turned from p/.test(tag.getAttribute('Name')!)) tag.remove();
+      const at = start(new XMLSerializer().serializeToString(x));
+      expect(Math.hypot(at.x - 100, at.y - 100), String(rot)).toBeLessThan(0.5);
+    }
+  });
+
+  it('a restyled label that runs left is written the way it runs, so it reads back the same', () => {
+    const d = read(file('<fragment id="2"><n id="10" p="100 100" NodeType="Fragment"><t p="104 104" BoundingBox="80 95 104 104" LabelJustification="Right" Justification="Right"><s font="3" size="10" face="96">PCy3</s></t></n><n id="11" p="130 100"/><b id="12" B="10" E="11"/></fragment>'));
+    const before = d.atoms.get(10)!.label;
+    d.edit('Style', () => { d.style = { ...d.style, labelSize: 7 }; });
+    expect(again(d).atoms.get(10)!.label).toBe(before);
+  });
+
+  it('a carbon shown by its structure\'s setting stays shown on the half split off, and no other is', () => {
+    const d = read(file('<fragment id="2" ShowTerminalCarbonLabels="yes"><n id="10" p="100 100"/><n id="11" p="126 115"/><n id="12" p="152 100"/><n id="13" p="178 115"/><b id="20" B="10" E="11"/><b id="21" B="11" E="12"/><b id="22" B="12" E="13"/></fragment>'));
+    d.edit('Delete', () => d.removeBond(21));
+    const shown = (x: Doc) => atoms(x).map((a) => [Math.round(a.x), !!a.showCarbon]).sort((p, q) => Number(p[0]) - Number(q[0]));
+    expect(shown(d)).toEqual([[100, true], [126, false], [152, false], [178, true]]);
+    expect(shown(again(d))).toEqual(shown(d));
+  });
+
+  it.each(['FullHead', 'Hollow', 'RetroSynthetic', 'Equilibrium'])('an older %s arrow keeps its head size through a change of style', (kind) => {
+    const d = read(file(`<graphic id="20" BoundingBox="80 20 20 20" GraphicType="Line" ArrowType="${kind}"/>`));
+    d.edit('Style', () => applyStyle(d, ACS_1996));
+    const sizes = (x: Doc) => { const r = [...x.arrows.values()][0]; return [r.headLength, r.headWidth, r.headCenter ?? 0.875].map((v) => +v.toFixed(1)); };
+    expect(sizes(again(d))).toEqual(sizes(d));
+  });
+
+  it('a dashed line keeps its dashes through a change of style', () => {
+    const d = read(file('<graphic id="20" BoundingBox="80 20 20 20" GraphicType="Line" LineType="Dashed"/>', 'BondLength="30" LineWidth="1" HashSpacing="4" LabelSize="10" LabelFont="3" LabelFace="96"'));
+    const was = [...d.shapes.values()][0].hashSpacing;
+    expect(was).toBe(4);
+    d.edit('Style', () => applyStyle(d, ACS_1996));
+    expect([...again(d).shapes.values()][0].hashSpacing).toBe(was);
+  });
+
+  const PROP = [0xb4, 0x7b, 4, 0, 0xde, 0xad, 0xbe, 0xef];
+  it('an unknown CDX object with a high tag is kept, and a damaged one doesn\'t spoil the file', () => {
+    const { doc } = readCdxml(cdxToCdxml(withObject(file(ETHANE), 0x9001, PROP)));
+    doc.edit('Add', () => { doc.addAtom(200, 200); });
+    expect(hex(cdxmlToCdx(writeCdxml(doc, { cdx: true })))).toContain(hex(Uint8Array.from([0x01, 0x90, 0x63, 0, 0, 0, ...PROP, 0, 0])));
+    for (const data of ['b47bffff', 'b47b0400de', '0000', 'b4']) {
+      const cdx = cdxmlToCdx(file(`${ETHANE}<ChemIllustratorCdxObject CdxTag="8022" CdxData="${data}"/>`));
+      expect(read(cdxToCdxml(cdx)).atoms.size).toBe(2);
+    }
+  });
+
+  it('an unknown CDX object is spoken of once, wherever it is', () => {
+    const o = (tag: string, inner = '') => `<ChemIllustratorCdxObject CdxTag="${tag}" CdxData="">${inner}</ChemIllustratorCdxObject>`;
+    const said = (inner: string) => skippedText(readCdxml(file(inner)).stats.skipped);
+    expect(said(o('8022', o('8023', o('8024')) + o('8023')))).toBe('1 stoichiometry grid');
+    expect(said(`<fragment id="2"><n id="10" p="100 100">${o('8025')}</n></fragment>`)).toBe('1 biological shape');
+  });
+
+  it('saving a CDX file\'s unknown object as CDXML says it is left out', () => {
+    const { doc } = readCdxml(cdxToCdxml(withObject(file(ETHANE), 0x8022, PROP)));
+    const notes: string[] = [];
+    writeCdxml(doc, { notes });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('left out');
+    const none: string[] = [];
+    writeCdxml(read(file(ETHANE)), { notes: none });
+    expect(none).toEqual([]);
+  });
+});

@@ -3,7 +3,7 @@ Fixed: Files: a ChemDraw label with its charge in front (+H3N) no longer shows t
 Fixed: Files: centered and right-aligned text turned on its side in a ChemDraw file, such as an energy axis title, opens in its right place.
 Fixed: Files: a benzene drawn with a circle inside a table cell keeps its circle when a CDXML file is opened again.
 Fixed: Files: deleting a whole benzene drawn with a circle no longer leaves a stray circle in the saved ChemDraw file.
-Fixed: Files: opening or saving a CDX file no longer drops objects Chemweave doesn't know, such as a stoichiometry grid: it says they aren't shown and keeps them, and saving a CDXML file as CDX says what CDX could not be given.
+Fixed: Files: opening or saving a CDX file no longer drops objects Chemweave doesn't know, such as a stoichiometry grid: it says they aren't shown and keeps them in the CDX file, and saving as the other kind of ChemDraw file says what that file can't hold.
 Fixed: Files: a text box in a CDX file keeps its exact width, so its last word no longer moves to a new line.
 Fixed: Files: an atom number with a prime or a Greek letter stays as it is in a CDX file, and a character the file can't hold is said when saving.
 Fixed: Files: a new drawing style's label size, font and bold are saved into the atom labels a ChemDraw file already has.

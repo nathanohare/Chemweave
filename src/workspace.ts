@@ -1563,7 +1563,7 @@ export class Workspace {
   async copyOf(tab: Tab): Promise<{ name: string; data: Uint8Array }> {
     // (a workbook with macros as .xlsm, which keeps them)
     const name = withExtension(tab.name, tab.mode === 'sheet' && tab.book?.macros ? XLSM.extension : SAVE_TYPES[tab.mode][0].extension);
-    const { data } = await this.encode(tab, name);
+    const { data } = await this.encode(tab, name, false, true);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
 
@@ -1573,7 +1573,7 @@ export class Workspace {
     if (!tab.book && !tab.document && this.hooks.drawingLent?.(tab)) throw new LentNow();
   }
 
-  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
+  async encode(tab: Tab, name: string, saving = false, copy = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -1613,9 +1613,10 @@ export class Workspace {
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
     if (saving) this.notLent(tab);
-    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
-    if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
     const told: string[] = [];
+    // (a copy kept for recovery or a restart has what only a CDX file holds too: the drawing may go back to one)
+    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told }));
+    if (ext !== 'cdx') return { data: text, type: CDXML, note: told.length ? ` (${told.join('; ')})` : '' };
     const data = cdxmlToCdx(text, told);
     return { data, type: CDX, note: told.length ? ` (${told.join('; ')})` : '' };
   }

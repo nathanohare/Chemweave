@@ -699,7 +699,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const b of kids(frag)) {
       if (b.nodeName === 'graphic') readGraphic(b); // circled charges and lone pairs sit with their structure
       if (b.nodeName === 'curve') readCurve(b); // (a metal complex's perspective ring ellipse, a wave)
-      if (b.nodeName === CDX_OBJECT && cdxObjectName(b)) skip(cdxObjectName(b));
       if (b.nodeName !== 'b') continue;
       let a1 = nodeIds.get(b.getAttribute('B') ?? '');
       let a2 = nodeIds.get(b.getAttribute('E') ?? '');
@@ -873,21 +872,24 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     /**
      * Where the text starts, for a box `w` wide: p is its middle or right end, back along the text as it
      * is turned. (Older Chemweave files have p along the page from the start instead,
-     * and their BoundingBox where the text was drawn: read so when the box says it.)
+     * and their BoundingBox where the text was drawn: read so when the box says it, unless FROM_P_TAG says p is right.)
      */
     const startFrom = (w: number) => {
       const k = justify === 'center' ? w / 2 : justify === 'right' ? w : 0;
       const a = (turned * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
       x = px - k * cos; y = py - k * sin;
-      if (!turned || !k || bb.length !== 4 || !bb.every(Number.isFinite)) return;
+      if (!turned || !k || bb.length !== 4 || !bb.every(Number.isFinite) || kids(t).some((e) => e.nodeName === 'objecttag' && e.getAttribute('Name') === FROM_P_TAG)) return;
       // (how wide the lines are, from the box: a text box's can be narrower than it)
       const c = Math.abs(cos), s = Math.abs(sin), det = c * c - s * s;
       const bw = Math.abs(bb[2] - bb[0]), bh = Math.abs(bb[3] - bb[1]);
-      const ink = Math.min(w, Math.max(0, Math.abs(det) > 0.2 ? (c * bw - s * bh) / det : (bw + bh) / (c + s) - (runs[0].size ?? st.captionSize)));
+      const size = runs[0].size ?? st.captionSize, sure = Math.abs(det) > 0.2;
+      const ink = Math.min(w, Math.max(0, sure ? (c * bw - s * bh) / det : (bw + bh) / (c + s) - size));
       const mid = justify === 'center' ? w / 2 : w - ink / 2;
-      // how far along the text the box's middle is from p, and what it is for each way of writing p
-      const along = ((bb[0] + bb[2]) / 2 - px) * cos + ((bb[1] + bb[3]) / 2 - py) * sin;
-      if (Math.abs(along - (mid - k * cos)) < Math.abs(along - (mid - k)) - 0.5) { x = px - k; y = py; }
+      // how far the box's middle is from p along the text and down from its first line, and what that is for each way of
+      // writing p (down only where the box gives the text's height; a letter's top is 0.72 of its size over the line)
+      const vx = (bb[0] + bb[2]) / 2 - px, vy = (bb[1] + bb[3]) / 2 - py;
+      const along = vx * cos + vy * sin, down = sure ? vy * cos - vx * sin - ((c * bh - s * bw) / det / 2 - 0.72 * size) : 0;
+      if (Math.hypot(along - (mid - k * cos), sure ? down - k * sin : 0) < Math.hypot(along - (mid - k), down) - 0.5) { x = px - k; y = py; }
     };
     if (wrap !== undefined) {
       // a text box: its lines wrap to its width, and p is on the side the lines are lined up on
@@ -1015,7 +1017,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             [copy, ...descendants(copy)].forEach((e, i) => cellOrig.set(e, was[i]));
             figs.push(copy);
           }
-        } else if (ch.nodeName !== 'objecttag') skip(`${ch.nodeName === CDX_OBJECT ? cdxObjectName(ch) || CDX_OBJECT : ch.nodeName} in a table cell`);
+        } else if (ch.nodeName !== 'objecttag' && ch.nodeName !== CDX_OBJECT) skip(`${ch.nodeName} in a table cell`);
       }
       read.push({ x1, y1, x2, y2, cell, borders });
     }
@@ -1318,10 +1320,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       a.setAttribute('MajorAxisEnd3D', `${head.x} ${head.y} 0`);
       a.setAttribute('MinorAxisEnd3D', `${minor.x} ${minor.y} 0`);
     }
-    for (const [k, v] of Object.entries({ ArrowheadType: 'Solid', HeadSize: g.getAttribute('HeadSize') ?? '1000', ArrowheadCenterSize: '875', ArrowheadWidth: '250', ...heads[kind] })) a.setAttribute(k, v);
+    // (HeadSize is the graphic's own; the other sizes are its own only where they were kept through a change of line width)
+    for (const [k, v] of Object.entries({ ArrowheadType: 'Solid', ...OLD_ARROW_SIZES, ...heads[kind] })) a.setAttribute(k, Object.hasOwn(OLD_ARROW_SIZES, k) || k === 'ArrowShaftSpacing' ? g.getAttribute(k) ?? v : v);
     if (noGo) a.setAttribute('NoGo', 'Cross');
     if (dipole) a.setAttribute('Dipole', 'yes');
-    for (const k of ['id', 'Z', 'color', 'LineWidth', 'LineType']) { const v = g.getAttribute(k); if (v !== null) a.setAttribute(k, v); }
+    for (const k of ['id', 'Z', 'color', 'LineWidth', 'BoldWidth', 'HashSpacing', 'LineType']) { const v = g.getAttribute(k); if (v !== null) a.setAttribute(k, v); }
     a.setAttribute('Head3D', `${head.x} ${head.y} 0`);
     a.setAttribute('Tail3D', `${tail.x} ${tail.y} 0`);
     const before = doc.arrows.size;
@@ -1760,13 +1763,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         case 'chemicalproperty': keepLater.push(ch); break;
         // (an annotation is a note about the document, such as clip art's keywords: nothing is drawn)
         case 'scheme': case 'step': case 'colortable': case 'fonttable': case 'objecttag': case 'annotation': break;
-        case CDX_OBJECT: {
-          // (an object from a CDX file of a kind not known here: kept for saving as CDX, and what it holds is shown)
-          const name = cdxObjectName(ch);
-          if (name) skip(name);
-          walk(ch);
-          break;
-        }
+        // (an object from a CDX file of a kind not known here: kept for saving as CDX, and what it holds is shown)
+        case CDX_OBJECT: walk(ch); break;
         default: skip(ch.nodeName);
       }
     }
@@ -1889,6 +1887,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       }
     }
     if (movedVariable) (stats.notes ??= []).push(`${movedVariable === 1 ? 'A variable attachment is' : `${movedVariable} variable attachments are`} shown at the middle of ${movedVariable === 1 ? 'its atoms' : 'their atoms'}, which is where this program keeps ${movedVariable === 1 ? 'it' : 'them'}; the file has ${movedVariable === 1 ? 'it' : 'them'} somewhere else.`);
+    // (an object from a CDX file of a kind not known here, wherever it is: once, with what it holds of its own kind)
+    for (const e of Array.from(root.getElementsByTagName(CDX_OBJECT))) {
+      let p = e.parentElement;
+      while (p && p.nodeName !== 'table' && !(p.nodeName === CDX_OBJECT && cdxObjectName(p))) p = p.parentElement;
+      const name = cdxObjectName(e);
+      if (name && p?.nodeName !== CDX_OBJECT) skip(p ? `${name} in a table cell` : name);
+    }
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
     if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} Chemweave has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
     if (elementLists) (stats.notes ??= []).push(`${elementLists === 1 ? 'An element list' : `${elementLists} element lists`} in this file ${elementLists === 1 ? 'is' : 'are'} kept as ${elementLists === 1 ? 'a plain label' : 'plain labels'} (a drawing has no list of elements for an atom).`);
@@ -2590,6 +2595,8 @@ export const RING_TAG = 'Chem Illustrator ring';
 export const BOND_LOOK_TAG = 'Chem Illustrator bond look';
 /** The tag on turned text: degrees clockwise about the start of its first line (ChemDraw shows it level). */
 export const TURN_TAG = 'Chem Illustrator turn';
+/** On turned centered or right-aligned text: p is its middle or right end along the text, as ChemDraw has it (older files of ours have it along the page). */
+export const FROM_P_TAG = 'Chem Illustrator turned from p';
 /** The tag on the group that draws a design shape in ChemDraw: the shape as it is here. */
 export const GEO_TAG = 'Chem Illustrator shape';
 /**
@@ -2733,6 +2740,8 @@ function bondLookOf(json: string | null | undefined): { display?: 'hydrogen' | '
     };
   } catch { return {}; }
 }
+/** An older arrow's (a line or arc graphic's) head sizes where it has none, in hundredths of its line width. */
+export const OLD_ARROW_SIZES = { HeadSize: '1000', ArrowheadCenterSize: '875', ArrowheadWidth: '250' };
 /** The group's box when saved here (ChemDraw rewrites BoundingBox when the group is moved). */
 export const GEO_BOX_ATTR = 'ChemIllustratorBox';
 /** A tag of this program's own (ChemDraw's own tags, such as "stereo", are left as they are). */
