@@ -2340,6 +2340,20 @@ export class DocumentMode {
    * This window's own copy of what was copied (its figures, fields, citations and their references
    * with it), kept here and put on the clipboard beside the text, so a paste here brings them back.
    */
+  /**
+   * The text selected as a document of its own (File > Print > Print Selection): the same styles and
+   * page, its lists numbered and its fields (page references, citations, caption and compound
+   * numbers) reading as they do here. Null with nothing selected, or the cursor in a text box or header.
+   */
+  selectionAsDoc(): DocText | null {
+    const f = this.file;
+    if (!f || f.box || f.textEd !== f.ed || f.ed.collapsed) return null;
+    const ed = f.ed, sel = ed.selected(), shown = fieldTexts(f.t);
+    const runs = sel.runs.map((r) => (r.obj !== undefined && shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : r));
+    const paras = numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], sel.paras);
+    return { ...f.t, runs, paras, track: undefined };
+  }
+
   private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox): void {
     const objects: Record<number, DocObject> = {};
     // with the structures in any table's cells
