@@ -22,6 +22,7 @@ import type { View } from '../render/renderer';
 import { Player } from '../deck/playback';
 import { isCamera, timedCamera } from '../deck/canvas';
 import { onImageReady } from '../render/images';
+import { keyBehindWindow } from './window-drop';
 
 export interface AnimationHooks {
   /** The deck showing in Slides mode (null in other modes). */
@@ -341,7 +342,7 @@ export class AnimationUI {
   private triggerChoices = new Map<string, AnimTarget>();
   /** The Animation Painter's animations (copied from an object), and whether it keeps painting. */
   private painter: { anims: Anim[]; from: Part; sticky: boolean } | null = null;
-  private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
+  private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter && !keyBehindWindow(e)) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
 
   /** Pick up the selected object's animations, to give to the next object clicked. */
   private startPainter(sticky: boolean): void {

@@ -412,14 +412,15 @@ export function boxTitle(st: ToolboxState, id: string, given = ''): string {
 /** A new toolbox of your own, empty, shown floating. */
 export function withNewBox(st: ToolboxState, title: string, at = { x: 160, y: 120 }, id = `own-${Date.now().toString(36)}`): { state: ToolboxState; id: string } {
   while (st.own?.some((b) => b.id === id)) id += 'a';
-  const state: ToolboxState = {
+  const made: ToolboxState = {
     ...st,
     own: [...(st.own ?? []), { id, title: cutAt(title.trim(), 60) || 'Custom Toolbox' }],
     items: { ...st.items, [id]: [] },
     places: { ...st.places, [id]: { shown: true, dock: 'float', x: at.x, y: at.y, locked: false } },
     ...(st.order ? { order: [...st.order, id] } : {}),
   };
-  return { state, id };
+  // (`locked` says every toolbox showing is locked: worked out again with this one, as its padlock does)
+  return { state: withBoxLocked(made, id, false), id };
 }
 
 /** A toolbox renamed (one of the app's keeps the new name in `titles`). */
@@ -807,7 +808,8 @@ export class Toolboxes {
     f.addEventListener('contextmenu', (e) => {
       if ((e.target as Element).closest('.tb-body button, .tb-body input, .tb-body select')) return;
       e.preventDefault();
-      this.menu(def, e.clientX, e.clientY);
+      // (its name as it is now: it may have been renamed since this frame was made)
+      this.menu(this.defs().find((d) => d.id === def.id) ?? def, e.clientX, e.clientY);
     });
     return f;
   }

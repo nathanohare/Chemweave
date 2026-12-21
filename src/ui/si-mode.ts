@@ -124,6 +124,7 @@ import { formulaStyleRange } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
+import { keyBehindWindow } from './window-drop';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
@@ -990,7 +991,7 @@ export class SiMode {
     wirePen(this.penControls(), this.tableUI, () => this.activeTable?.refocus());
     // (Esc stops Border Painter wherever the typing is: the cells are drawn again after each edge painted)
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
+      if (e.key !== 'Escape' || keyBehindWindow(e) || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
       e.preventDefault();
       e.stopPropagation();
       this.tableUI.setPainting(false);

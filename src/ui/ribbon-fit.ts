@@ -10,6 +10,7 @@
 
 import { GROUP_ICONS } from './icon-picks';
 import { closeRibbonFlyout } from './ribbon-flyout';
+import { keyBehindWindow } from './window-drop';
 
 /** The rows of groups: a tabbed ribbon's panels, or a plain ribbon itself. */
 function rows(): HTMLElement[] {
@@ -370,7 +371,7 @@ export function watchRibbons(collapseChanged: (on: boolean) => void = () => {}):
       for (const r of document.querySelectorAll('.ribbon.rb-peek')) r.classList.remove('rb-peek');
     }
     // Ctrl+F1 collapses the ribbon or pins it open again, as in Office
-    if (e.key === 'F1' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) { e.preventDefault(); toggleCollapsed(); }
+    if (e.key === 'F1' && !keyBehindWindow(e) && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) { e.preventDefault(); toggleCollapsed(); }
   });
   document.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest?.('.rb-tabs [role="tab"]')) toggleCollapsed(); });
   window.addEventListener('resize', () => closePopped());

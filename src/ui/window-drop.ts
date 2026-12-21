@@ -140,6 +140,27 @@ export function dragBehindWindow(e: Event, root: ParentNode = document): boolean
   return !modalWindows(root).some((d) => d !== t && d.contains(t));
 }
 
+/**
+ * A key pressed (or a paste made) while a modal window is open that went to nothing in it: the
+ * button that had the focus was removed or disabled, or a blank part of the window was clicked, so
+ * the key goes to the page's body. It must do nothing to the page behind, which takes no clicks
+ * then either. A window that doesn't block the page (a floating box, a panel) changes nothing here.
+ */
+export function keyBehindWindow(e: Event, root: ParentNode = document): boolean {
+  const open = modalWindows(root);
+  const t = e.target;
+  return open.length > 0 && !(t instanceof Node && open.some((d) => d.contains(t)));
+}
+
+/**
+ * Whether a key is not for the page: it was pressed in a window, in one of `parts` (a selector: a
+ * menu, the File page), or behind a modal window.
+ */
+export function keyNotForPage(e: Event, parts = ''): boolean {
+  const t = e.target;
+  return (t instanceof Element && !!t.closest(parts ? `dialog, ${parts}` : 'dialog')) || keyBehindWindow(e);
+}
+
 const noteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 /**
  * Say something in the modal window on top, where it can be seen (the window's own message line is
