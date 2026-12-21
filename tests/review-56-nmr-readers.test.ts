@@ -138,9 +138,9 @@ describe('Knowledge Base: a comma in a vapor pressure', () => {
 
 describe('Crystal data: space groups with a threefold axis and no spaces', () => {
   it('have no screw axis in P31m, P31c and H32', () => {
+    // (no source needed: space groups' symbols, not SMILES; their numbers in International Tables are above)
     expect(spaceGroupMarked('P31m')).toBe('*P*31*m*');
     expect(spaceGroupMarked('P31c')).toBe('*P*31*c*');
-    // (no source needed: a space group's symbol, not a SMILES)
     expect(spaceGroupMarked('H32')).toBe('*H*32');
   });
   it('and keep the ones they have', () => {
