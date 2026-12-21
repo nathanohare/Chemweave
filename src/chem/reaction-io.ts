@@ -19,8 +19,26 @@ const splitArrows = (t: string): string[] => t.replace(/->/g, '-\u0001').split('
 function fieldName(item: string, before: string | null): string {
   if (item.startsWith('(')) return 'coordinates';
   if (item.startsWith('$')) return item.startsWith('$_AV:') ? 'atom values' : 'atom labels';
+  // (the relative stereo flag, a field of one letter)
+  if (item === 'r') return 'r';
   const at = item.indexOf(':');
   return at > 0 && /^[A-Za-z^&]/.test(item) ? item.slice(0, at) : before ?? item;
+}
+
+/** A CXSMILES's items, at its commas: a (…) or $…$ block is one item, commas and all, and one never closed runs to the next comma. */
+function cxItems(t: string): string[] {
+  const out: string[] = [];
+  // (where each kind of block last closes: one opened after it is not looked for to the end each time)
+  const last = { '(': t.lastIndexOf(')'), $: t.lastIndexOf('$') };
+  for (let i = 0; i < t.length;) {
+    const c = t[i];
+    let end = -1;
+    if ((c === '(' || c === '$') && last[c] > i) end = t.indexOf(c === '(' ? ')' : '$', i + 1) + 1;
+    if (end <= 0) { const at = t.indexOf(',', i); end = at < 0 ? t.length : at; }
+    if (end > i) out.push(t.slice(i, end));
+    i = end + (t[end] === ',' ? 1 : 0);
+  }
+  return out;
 }
 
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
@@ -162,8 +180,7 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
   };
   // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
   let field: string | null = null, other: string | null = null;
-  // (a (…) or $…$ block is one item, commas and all; one never closed runs to the next comma)
-  for (const raw of m[2].match(/\([^)]*\)|\$[^$]*\$|[^,]+/g) ?? []) {
+  for (const raw of cxItems(m[2])) {
     const tok = raw.trim();
     const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
     if (f) { field = f[1]; other = null; add(field, +f[2]); continue; }

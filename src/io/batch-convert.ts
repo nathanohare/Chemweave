@@ -299,6 +299,8 @@ export interface BatchTally {
   leftOut: number;
   /** What had to change for the format to hold a drawing, with how many structures it happened to. */
   changed: Map<string, number>;
+  /** What the files read have that can't be shown (BatchRead's notes), with how many files each is said of. */
+  unshown?: Map<string, number>;
   /** Each molfile written (format 'mol'). */
   mols: MolNoteSource[];
   query: QueryCounts;
@@ -309,7 +311,7 @@ export function batchSummary(t: BatchTally): { text: string; notes: boolean } {
   const { failed, empty, flatFailed, missedPictures, leftOut } = t;
   const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${t.format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '',
     leftOut ? `${leftOut} atom${leftOut === 1 ? '' : 's'} with no place in the file (no coordinates) ${leftOut === 1 ? 'was' : 'were'} left out` : '',
-    ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...queryNotes(t.query)].filter(Boolean).join('; ');
+    ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...[...t.unshown ?? []].map(([c, n]) => c.replace(/\.$/, '') + (n > 1 ? ` (in ${n} files)` : '')), ...queryNotes(t.query)].filter(Boolean).join('; ');
   // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
   if (!t.done) return { text: `Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, notes: true };
   // (what the molfiles hold differently from the drawings: sentences after it, counted in structures as the first one is)

@@ -16,13 +16,15 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Doc } from '../src/model';
+import { Doc, type TableData, type TextRun } from '../src/model';
 import { emptyTable } from '../src/table';
 import { ACS_1996 } from '../src/style';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
-import { readBatchFile } from '../src/io/batch-convert';
+import { batchSummary, readBatchFile } from '../src/io/batch-convert';
+import { foundInFile } from '../src/library/structures';
+import { fromDataUrl } from '../src/render/images';
 import { fromSymbolFont } from '../src/richtext';
 import { readCif } from '../src/chem/cif';
 import { grow, structureFromCif } from '../src/chem/crystal';
@@ -32,7 +34,7 @@ import { Workspace, type WorkspaceHooks } from '../src/workspace';
 import { defaultMaster, WIDE } from '../src/deck/deck';
 import { compareDrawings } from '../src/cli/compare';
 import { addFigure } from '../src/cli/figures';
-import { captionTexts, readDrawings, writeDrawing } from '../src/cli/ops';
+import { captionTexts, pngsForChemDraw, readDrawings, writeDrawing } from '../src/cli/ops';
 import * as mcp from '../src/cli/mcp';
 import { run } from '../src/cli/main';
 
@@ -79,6 +81,17 @@ describe('the command line and MCP server', () => {
       expect(JSON.stringify(r.rows)).not.toBe(JSON.stringify(same.rows));
     }
   });
+  it('compare how a table\'s cells are formatted too', async () => {
+    // (water's formula with and without its subscript, a cell's fill, the heading rows and the lines)
+    const water = (runs: TextRun[], more: (t: TableData) => void = () => {}) => { const d = tableDoc('78'); const t = [...d.shapes.values()][0].table!; t.rows[1][0].runs = runs; more(t); return d; };
+    const plain: TextRun[] = [{ text: 'H2O' }];
+    const status = async (b: Doc) => (await compareDrawings({ name: 'a', doc: water(plain) }, { name: 'b', doc: b })).rows.map((r) => r.status);
+    expect(await status(water(plain))).toEqual(['same']);
+    expect(await status(water([{ text: 'H' }, { text: '2', sub: true }, { text: 'O' }]))).toEqual(['changed']);
+    expect(await status(water(plain, (t) => { t.rows[0][0].fill = '#ffff00'; }))).toEqual(['changed']);
+    expect(await status(water(plain, (t) => { t.head = 0; }))).toEqual(['changed']);
+    expect(await status(water(plain, (t) => { t.lines = 'grid'; }))).toEqual(['changed']);
+  });
 
   it('write an SVG picture into a CDXML or CDX file as a PNG', async () => {
     const src = `data:image/svg+xml;base64,${btoa(SVG)}`;
@@ -89,9 +102,19 @@ describe('the command line and MCP server', () => {
       expect(w.notes).toEqual([]);
     }
   });
+  it('make that PNG as big as the biggest place the picture is shown at needs', async () => {
+    const src = `data:image/svg+xml;base64,${btoa(SVG)}`;
+    const d = pictureDoc(src);
+    const small = [...d.shapes.values()][0];
+    d.edit('Bigger', () => { const { id: _, ...s } = small; d.addShape({ ...s, x2: s.x1 + 10 * (s.x2 - s.x1), y2: s.y1 + 10 * (s.y2 - s.y1) }); });
+    const { raster } = await pngsForChemDraw(d);
+    // (a PNG's width in pixels, at byte 16; 300 dpi for the big one)
+    const png = fromDataUrl(raster(src)!).bytes;
+    expect(new DataView(png.buffer, png.byteOffset).getUint32(16)).toBe(Math.round(10 * (small.x2 - small.x1) * 300 / 72));
+  });
   it('write a picture that can\'t go in a ChemDraw file with a note', async () => {
     // (a WebP file's first bytes, and an SVG that is cut short)
-    for (const src of [`data:image/webp;base64,${btoa('RIFF\x0e\x00\x00\x00WEBPVP8L\x02\x00\x00\x00')}`, `data:image/svg+xml;base64,${btoa('<svg xmlns=')}`]) {
+    for (const src of [`data:image/webp;base64,${btoa('RIFF\x0e\x00\x00\x00WEBPVP8L\x02\x00\x00\x00')}`, `data:image/svg+xml;base64,${btoa('<svg xmlns=')}`, `data:application/octet-stream;base64,${btoa('x')}`]) {
       const w = await writeDrawing({ name: 'x', doc: pictureDoc(src) }, 'cdxml');
       expect(w.notes.join(' ')).toMatch(/1 picture was left out/);
     }
@@ -111,6 +134,7 @@ describe('the command line and MCP server', () => {
     for (const argv of [
       ['save', a, a, '-o', out], ['objects', a, a], ['objects', a, '--flag', 'abs'], ['save', a, '-o', out, '--groups', '[]'],
       ['compare', a, a, '--input', a], ['stereo', a, '-o', out, '--which', 'chemistry'], ['compare', a, a, a],
+      ['info', a, '--to', 'png'], ['info', a, '-o', out], ['convert', a, '-o', out, '--json'], ['draw', 'CCO', '-o', out, '--out-dir', dir], ['formats', '--json'],
     ]) expect((await said(argv)).code, argv.join(' ')).toBe(2);
     // and take what they have
     expect((await said(['save', a, '-o', out, '--index', '0'])).code).toBe(0);
@@ -131,6 +155,9 @@ describe('the command line and MCP server', () => {
     expect(wide.h / own.h).toBeCloseTo(2, 1);
     expect((await made({ width: 300, height: 30 })).h).toBeLessThan(31);
     expect((await made({ width: 5000 })).notes.join(' ')).toMatch(/4 to 200 points/);
+    // (one line of text, 18 points high, and a size that the width decides)
+    expect((await made({ height: 18 })).h).toBeCloseTo(18, 0);
+    expect((await made({ size: 40, width: 100 })).notes.join(' ')).toMatch(/"size" was not used/);
     expect((await made({ width: '' })).w).toBeCloseTo(own.w, 3);
   });
 
@@ -178,10 +205,14 @@ describe('Batch Convert', () => {
   it('says what a ChemDraw file has that isn\'t shown', async () => {
     expect((await readBatchFile('a.cdxml', enc(cdxml(`${ETHANE}<plasmidmap id="50"/>`)), deps)).notes?.join(' ')).toContain('1 plasmid map');
   });
+  it('counts those by the file in its message', () => {
+    const t = { done: 2, where: 'a.zip', format: 'mol' as const, failed: 0, empty: 0, flatFailed: 0, missedPictures: 0, leftOut: 0, changed: new Map(), unshown: new Map([['Not shown yet: 1 plasmid map.', 2]]), mols: [], query: {} };
+    expect(batchSummary(t).text).toBe('Converted 2 structures into a.zip (Not shown yet: 1 plasmid map (in 2 files)).');
+  });
 });
 
 it('Symbol font signs are read as the signs they are', () => {
-  const codes: [number, string][] = [[0xbf, '↵'], [0xc1, 'ℑ'], [0xc2, 'ℜ'], [0xc3, '℘'], [0xc9, '⊃'], [0xca, '⊇'], [0xcb, '⊄'], [0xcc, '⊂'], [0xcd, '⊆'], [0xd2, '®'], [0xd3, '©'], [0xd4, '™'], [0xd9, '∧'], [0xda, '∨'], [0xe1, '⟨'], [0xe2, '®'], [0xe3, '©'], [0xe4, '™'], [0xf1, '⟩']];
+  const codes: [number, string][] = [[0xbf, '↵'], [0xc1, 'ℑ'], [0xc2, 'ℜ'], [0xc3, '℘'], [0xc9, '⊃'], [0xca, '⊇'], [0xcb, '⊄'], [0xcc, '⊂'], [0xcd, '⊆'], [0xd2, '®'], [0xd3, '©'], [0xd4, '™'], [0xd9, '∧'], [0xda, '∨'], [0xe1, '⟨'], [0xe2, '®'], [0xe3, '©'], [0xe4, '™'], [0xf1, '⟩'], [0xa0, '€'], [0xe6, '⎛'], [0xf3, '⌠'], [0xfe, '⎭']];
   expect(fromSymbolFont(String.fromCharCode(...codes.map(([c]) => c)))).toBe(codes.map(([, s]) => s).join(''));
 });
 
@@ -245,6 +276,12 @@ ${[...ring, [0.35 + 1.39 + 1.51, 0]].map(([x, y], i) => `C${i + 1} C ${(x / 10).
   });
 });
 
+it('the structures of a ChemDraw file are found by what it holds, not its extension', async () => {
+  for (const [name, data] of [['a.cdx', enc(cdxml(ETHANE))], ['b.cdxml', cdxmlToCdx(cdxml(ETHANE))]] as const) {
+    expect(await foundInFile(data, name, {} as never), name).toHaveLength(1);
+  }
+});
+
 describe('reaction SMILES', () => {
   it('with a dative bond is a reaction, its bond\'s arrow not taken for the reaction\'s', () => {
     const text = 'CC>N->[Pd]>CO';
@@ -257,5 +294,15 @@ describe('reaction SMILES', () => {
     const left: string[] = [];
     splitReactionSmiles('CCO.[Na+]>>CC=O |f:0.1,2.3,(1.0,2.0,;3.0,4.0,),$a,b;;$,^1:0,1|', left);
     expect(left).toEqual(['f', 'coordinates', 'atom labels', '^1']);
+    // (a flag of one letter, relative stereo, is a field of its own)
+    const flags: string[] = [];
+    splitReactionSmiles('CCO>>CC=O |f:0.1,r|', flags);
+    expect(flags).toEqual(['f', 'r']);
+  });
+  it('with many brackets never closed is read in one pass', () => {
+    const t = performance.now();
+    splitReactionSmiles('CC>>CO |' + '(,'.repeat(80_000) + '|');
+    // (looking for each one's end took 17 seconds)
+    expect(performance.now() - t).toBeLessThan(2000);
   });
 });

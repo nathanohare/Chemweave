@@ -597,12 +597,14 @@ async function equationShape(p: Args, at: { x: number; y: number }, notes: strin
   if (bad.braces) throw new Error(`The LaTeX "${tex}" has a { without its } (or a } without its {).`);
   const math: ShapeMath = { tex, size: optNum(p.size, 'size', 18, 4, 200), color, font };
   // (a width or height asked for: its text made the size that fits it, as an equation is as big as its text)
-  const w0 = size(p.width, 'width', Infinity), h0 = size(p.height, 'height', Infinity);
+  // (as small as text of 4 points is: a line of it is about as high)
+  const w0 = optNum(p.width, 'width', Infinity, 1, 5000), h0 = optNum(p.height, 'height', Infinity, 1, 5000);
   if (Math.min(w0, h0) < Infinity) {
     const own = shapeMathSize(math, cliMeasure);
     const k = Math.min(w0 / own.w, h0 / own.h);
     const want = Math.round(math.size * k * 100) / 100;
     math.size = Math.min(200, Math.max(4, want));
+    if (![undefined, null, ''].includes(p.size as string)) notes.push('"size" was not used: the equation is as big as the "width" or "height" given');
     if (math.size !== want) notes.push(`an equation's text can be 4 to 200 points, so it is not as ${want > 200 ? 'big' : 'small'} as asked`);
   }
   const { w, h } = shapeMathSize(math, cliMeasure);
@@ -695,7 +697,7 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
     case 'newman': {
       const got = await newmanOf(doc, params, at);
       notes = got.notes;
-      if (params.width !== undefined || params.height !== undefined) notes.push('"width" and "height" were not used: a Newman or sawhorse projection is drawn at the size of the drawing\'s bonds');
+      if ([params.width, params.height].some((v) => v !== undefined && v !== null && v !== '')) notes.push('"width" and "height" were not used: a Newman or sawhorse projection is drawn at the size of the drawing\'s bonds');
       withHeadlessMeasure(doc, (m) => doc.edit('Newman Projection', () => { id = putNewman(doc, m, got.data, got.centre); }));
       break;
     }

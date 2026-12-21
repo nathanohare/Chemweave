@@ -54,10 +54,10 @@ const tabArg = (args: Record<string, unknown>): Record<string, unknown> => (type
 
 const TAB_PROP = { tab: { type: ['string', 'integer'], description: 'A tab\'s name, or its number from app_list_tabs; leave out for the tab in front.' } };
 
-/** A drawing as CDXML text, to send to the open window. */
-async function cdxmlOf(d: Drawing): Promise<string> {
+/** A drawing as CDXML text, to send to the open window, and what it could not hold. */
+async function cdxmlOf(d: Drawing): Promise<{ cdxml: string; notes: string[] }> {
   const w = await writeDrawing(d, 'cdxml');
-  return typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
+  return { cdxml: typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data), notes: w.notes };
 }
 
 const LIVE_NOTE = 'Needs the Chemweave desktop app open with Live Link on in Edit ▸ Settings ▸ AI and Online; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
@@ -241,7 +241,8 @@ const TOOLS: Tool[] = [
       const list = Array.isArray(args.structures) ? args.structures.filter((s): s is string => typeof s === 'string' && !!s.trim()) : [];
       if (!list.length) throw new Error('"structures" needs at least one SMILES or name.');
       const d = await drawingOfMany(list.map((text) => ({ text, kind: kindOf(args) })), 'structures');
-      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true });
+      const { cdxml } = await cdxmlOf(d);
+      const got = await app({ op: 'insert', cdxml, replace: args.replace === true });
       return [String(got.done ?? 'Done.'), ...d.warnings.map((w) => `Name reader: ${w}`)].join('\n');
     },
   },
@@ -262,8 +263,10 @@ const TOOLS: Tool[] = [
       // (what the reader left out, such as atoms with no coordinates, is said with the answer, and
       // in the open window with the change)
       const { d, notes, windowNotes } = await recordAt(resolve(str(args, 'path')), args);
-      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true, ...(windowNotes.length ? { notes: windowNotes } : {}) });
-      return [String(got.done ?? 'Done.'), ...notes.map((n) => `Note: ${n}`)].join('\n');
+      const { cdxml, notes: lost } = await cdxmlOf(d);
+      const said = [...lost, ...windowNotes];
+      const got = await app({ op: 'insert', cdxml, replace: args.replace === true, ...(said.length ? { notes: said } : {}) });
+      return [String(got.done ?? 'Done.'), ...[...notes, ...lost].map((n) => `Note: ${n}`)].join('\n');
     },
   },
   {

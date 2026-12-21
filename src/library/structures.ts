@@ -14,7 +14,7 @@ import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 export { numberedLeft } from '../chem/polymer';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
-import { cdxToCdxml, isCdx } from '../io/cdx';
+import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
 import { extensionOf, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
@@ -246,8 +246,7 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     if (query && r.stats.elementLists) addQueryCounts(query, { queryElementLists: r.stats.elementLists });
     return foundIn(r.doc, { kind: 'drawing' });
   };
-  if (ext === 'cdx' || isCdx(bytes)) return chemdraw(readCdxml(cdxToCdxml(bytes)));
-  if (ext === 'cdxml') return chemdraw(readCdxml(new TextDecoder().decode(bytes)));
+  if (ext === 'cdx' || ext === 'cdxml' || isCdx(bytes)) return chemdraw(readCdxml(chemDrawText(bytes, ext)));
   // an SD file opens as a sheet, a structure to a row; the other chemistry files as a drawing
   if (ext === 'sdf' || ext === 'sd') return foundInWorkbook(await read.sheet(bytes, name, query));
   if (FOREIGN_EXTENSIONS.includes(ext)) {

@@ -991,17 +991,22 @@ const CHEMDRAW_PICTURES = /^data:image\/(?:png|jpeg|gif|bmp|x-emf)[;,]/;
 /**
  * PNGs of a drawing's SVG pictures (an equation's too), which a ChemDraw file can't hold, made here as the
  * app's canvas makes them: on white, for writeCdxml's `raster`. `left`: how many pictures there was no PNG for
- * (WebP ones, which the rasterizer here doesn't read, and damaged ones).
+ * (WebP ones, which the rasterizer here doesn't read, damaged ones, and those of a kind not known or not in the drawing).
  */
 export async function pngsForChemDraw(doc: Doc): Promise<{ raster: (src: string) => string | null; left: number }> {
   const made = new Map<string, string | null>();
   let left = 0;
+  // (one PNG for each picture, as big as the biggest place it is shown at needs)
+  const biggest = new Map<string, Shape>();
+  const across = (s: Shape) => Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1));
+  for (const s of doc.shapes.values()) if (s.src && across(s) > across(biggest.get(s.src) ?? { ...s, x2: s.x1, y2: s.y1 })) biggest.set(s.src, s);
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'picture' || !s.src?.startsWith('data:image/') || s.plate?.crystal || CHEMDRAW_PICTURES.test(s.src)) continue;
+    if (s.kind !== 'picture' || !s.src || s.plate?.crystal || CHEMDRAW_PICTURES.test(s.src)) continue;
     if (!made.has(s.src)) {
-      const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
+      const at = biggest.get(s.src) ?? s;
+      const w = Math.abs(at.x2 - at.x1), h = Math.abs(at.y2 - at.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
       let png: string | null = null;
-      if (/^data:image\/svg\+xml[;,]/.test(s.src)) try {
+      if (/^data:image\/svg\+xml[;,]/i.test(s.src)) try {
         png = dataUrl(await svgPng(new TextDecoder().decode(fromDataUrl(s.src).bytes), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), '#ffffff'), 'image/png');
       } catch { /* left out, and said */ }
       made.set(s.src, png);

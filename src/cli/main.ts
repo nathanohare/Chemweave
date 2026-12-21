@@ -204,6 +204,14 @@ async function info(inputs: string[], o: Opts): Promise<number> {
 
 interface Opts { output?: string; to?: string; outDir?: string; force: boolean; json: boolean; smiles: boolean; name: boolean; png: PngOptions }
 
+/** The options each command of this file takes, beside --max-nesting (the figure commands check their own). */
+const OWN_OPTIONS: Record<string, string[] | undefined> = {
+  convert: ['output', 'to', 'out-dir', 'force', 'dpi', 'background'],
+  draw: ['output', 'to', 'force', 'dpi', 'background', 'smiles', 'name'],
+  info: ['json', 'smiles', 'name'],
+  formats: [],
+};
+
 /** Run the command line with these arguments; the exit code. */
 export async function run(argv: string[]): Promise<number> {
   let parsed;
@@ -236,9 +244,10 @@ export async function run(argv: string[]): Promise<number> {
     png = pngOptions(v.dpi, v.background);
     if (png.background) await checkColor(png.background);
   } catch (e) { log((e as Error).message); return 2; }
-  // (the figure commands' own options are a mistake for draw, convert and info, not ignored)
-  if (command === 'convert' || command === 'draw' || command === 'info') {
-    const stray = Object.keys(FIGURE_OPTIONS).find((k) => v[k as keyof typeof v] !== undefined);
+  // (another command's options are a mistake for these, not ignored)
+  const own = OWN_OPTIONS[command];
+  if (own) {
+    const stray = Object.keys(v).find((k) => k !== 'max-nesting' && !own.includes(k) && v[k as keyof typeof v] !== undefined);
     if (stray) { log(`--${stray} is not an option of chemweave ${command}.`); return 2; }
   }
   const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };

@@ -1,8 +1,8 @@
-Fixed: Command line: comparing two drawings says when a table's cells, title or notes differ, and the object list shows a table's text.
+Fixed: Command line: comparing two drawings says when a table's cells, their formatting, its title or its notes differ, and the object list shows a table's text.
 Fixed: Command line: equations and other SVG pictures are saved into CDXML and CDX files as PNG pictures instead of being dropped, and a picture that can't be saved there is named.
 Fixed: Command line: info, convert and the MCP tools say what a ChemDraw file has that Chemweave can't show or keep.
 Fixed: Command line: the object list says when the structures' formulas could not be calculated.
-Fixed: Command line: figure, stereo, save, objects, compare and sampler refuse an option meant for another command, and a file too many, instead of ignoring them.
+Fixed: Command line: every command refuses an option meant for another command, and a file too many, instead of ignoring them.
 Fixed: Command line: a TLC plate with Rf values written with a decimal comma (0,45) no longer gets a false note that a spot is past the solvent front.
 Fixed: Command line: an equation is made to fit the width and height asked for, and a Newman projection says that it takes none.
 Fixed: Command line: info says which slides of a PowerPoint file are empty.
@@ -17,3 +17,4 @@ Fixed: Design: a CIF file with values on the line that ends a text field is read
 Fixed: Design: a solvent molecule disordered about a special position in a CIF file is drawn once, not fused to its own symmetry copy.
 Fixed: Canvas: a reaction SMILES with a dative bond (N->[Pd]) can be pasted as a reaction.
 Fixed: Canvas: pasting a reaction CXSMILES names each field it leaves out once, not pieces of coordinates.
+Fixed: Library: Find in Files reads a ChemDraw file named .cdx that holds CDXML text.

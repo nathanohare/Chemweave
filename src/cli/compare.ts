@@ -57,7 +57,12 @@ const tableText = (t: TableData) => t.rows.map((r) => r.map((c) => runsText(c.ru
 function tableDetails(t: TableData): Record<string, unknown> {
   const merged = t.rows.flatMap((r, i) => r.flatMap((c, k) => ((c.span ?? 1) > 1 || (c.rowSpan ?? 1) > 1 ? [`row ${i + 1}, column ${k + 1}: ${c.rowSpan ?? 1} × ${c.span ?? 1}`] : [])));
   const title = runsText(t.title), note = runsText(t.notes);
-  return { rows: t.rows.length, columns: t.cols.length, ...(merged.length ? { merged } : {}), ...(title ? { title } : {}), ...(note ? { notes: note } : {}) };
+  // (each cell's look that is not plain: a formula's subscripts lost, a fill gone)
+  const looks = t.rows.flatMap((r, i) => r.flatMap((c, k) => {
+    const look = [...runLook(c.runs), ...(col(c.fill) ? [`fill ${col(c.fill)}`] : []), ...(c.align ? [`align ${c.align}`] : [])].join(', ');
+    return look ? [`row ${i + 1}, column ${k + 1}: ${look}`] : [];
+  }));
+  return { rows: t.rows.length, columns: t.cols.length, headings: t.head, lines: t.lines, ...(t.style ? { style: t.style } : {}), ...(looks.length ? { format: looks } : {}), ...(merged.length ? { merged } : {}), ...(title ? { title } : {}), ...(note ? { notes: note } : {}) };
 }
 const col = (c: string | undefined) => (c ? c.trim().toLowerCase() : undefined);
 const turned = (rot: number | undefined) => { const r = ((Math.round((rot ?? 0) * 10) / 10) % 360 + 360) % 360; return r ? { rot: r } : {}; };
@@ -182,9 +187,9 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
   // (each structure's formula and SMILES first: the measuring below is done all at once)
   let facts: StructureInfo[] | null = null;
   if (chemistry && doc.atoms.size) {
-    facts = await structures(doc).catch((e) => { notes.push(`the structures' formulas and SMILES could not be calculated (${(e as Error).message}); they are compared by their atoms, bonds and stereo only`); return null; });
+    facts = await structures(doc).catch((e) => { notes.push(`the structures' formulas and SMILES could not be calculated (${(e as Error).message})`); return null; });
     const failed = facts?.filter((f) => f.error).length ?? 0;
-    if (failed) notes.push(`${failed} structure${failed === 1 ? '\'s' : 's\''} formula and SMILES could not be calculated; ${failed === 1 ? 'it is' : 'they are'} compared by atoms, bonds and stereo only`);
+    if (failed) notes.push(`${failed} structure${failed === 1 ? '\'s' : 's\''} formula and SMILES could not be calculated`);
   }
   return withHeadlessMeasure(doc, (m) => {
     const capBox = (id: number) => m.captionBox(doc.captions.get(id)!);
