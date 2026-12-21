@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+// Follow-ups to batches #1425 and #1377: second-pass findings that still happened after both merged.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Doc } from '../src/model';
+import { countElectrons } from '../src/chem/electrons';
+import { freePlacement, placeTemplate, type Template } from '../src/chem/templates';
+import { moleculeSignature } from '../src/chem/template-choices';
+import { histogram } from '../src/sheet/chart-stats';
+import { newTable } from '../src/sheet/table-styles';
+import { ask } from '../src/ui/ask';
+import { NameDialog } from '../src/ui/name-dialog';
+import { rig, stubBrowser } from './review-batch12-harness';
+
+HTMLDialogElement.prototype.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
+beforeEach(() => { document.body.replaceChildren(); });
+
+/** (a spreadsheet window takes a while to build on a busy machine) */
+const SLOW = 60_000;
+
+describe('electron count of a metal label with a typed charge', () => {
+  const count = (label: string, charge = 0) => {
+    const d = new Doc();
+    const id = d.edit('Draw', () => d.addAtom(0, 0, 6, { label, charge }).id);
+    const c = countElectrons(d, id);
+    expect(c, label).toHaveLength(1);
+    return c[0];
+  };
+
+  it('reads the ligands and counts the charge', () => {
+    // Permanganate is Mn(VII), d0 (Greenwood & Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 24).
+    expect(count('MnO4−')).toMatchObject({ charge: -1, oxidation: 7, dn: 0, notes: [] });
+    // Dichloroaurate(1−) is linear Au(I), d10 with 14 electrons (ibid., ch. 28).
+    expect(count('AuCl2-')).toMatchObject({ charge: -1, oxidation: 1, dn: 10, x: 2, electrons: 14, notes: [] });
+    // Each phosphine is a neutral L ligand (Green, J. Organomet. Chem. 1995, 500, 127): Pd(II), d8, 14 electrons.
+    for (const label of ['(PPh3)2PdCl+', 'Pd(PPh3)2Cl+']) expect(count(label), label).toMatchObject({ charge: 1, oxidation: 2, dn: 8, l: 2, x: 1, electrons: 14, notes: [] });
+    // Iron(III) is d5 (Greenwood & Earnshaw, ch. 25).
+    expect(count('Fe3+')).toMatchObject({ charge: 3, oxidation: 3, dn: 5, notes: [] });
+  });
+
+  it('counts a charge once when the atom has one of its own, and leaves an uncharged label as it was', () => {
+    // (the same permanganate and dichloroaurate; PdCl2 is Pd(II), d8, ibid., ch. 27)
+    expect(count('MnO4−', -1)).toMatchObject({ charge: -1, oxidation: 7 });
+    expect(count('AuCl2', -1)).toMatchObject({ charge: -1, oxidation: 1 });
+    expect(count('PdCl2')).toMatchObject({ charge: 0, oxidation: 2, dn: 8 });
+  });
+});
+
+describe('a template double bond outside a ring', () => {
+  const end = (id: string, el: string, order: number): Template => ({ id, name: id, group: 'own', attach: 0, atoms: [[0, 0, 'C'], [1, 0, el]], bonds: [[0, 1, order]] });
+  const carbonyl = end('carbonyl', 'O', 2);
+  /** A carbon with bonds of these orders to O atoms, and the template put on it. */
+  const placedOn = (t: Template, orders: number[], more?: number) => {
+    const d = new Doc();
+    let c = 0, ids: number[] = [];
+    d.edit('Draw', () => {
+      c = d.addAtom(0, 0).id;
+      orders.forEach((o, i) => d.addBond(c, d.addAtom(-20, i * 20 - 10, o === 2 ? 8 : 6).id, o));
+      if (more !== undefined) d.updateAtom(c, { z: more });
+    });
+    const choice = { pl: freePlacement({ x: 0, y: 0 }, 20), existing: new Map([[0, c]]), noMerge: true };
+    const signature = moleculeSignature(d, t, choice);
+    d.edit('Place', () => { ids = placeTemplate(d, t, choice.pl, choice); });
+    return { order: d.bondBetween(ids[0], ids[1])?.order, signature };
+  };
+
+  it('stays double beside a drawn double bond that leaves room for it', () => {
+    // Carbon dioxide, O=C=O: PubChem CID 280.
+    expect(placedOn(carbonyl, [2]).order).toBe(2);
+    // A C=C put on a carbonyl's carbon gives a ketene, C=C=O: ethenone, PubChem CID 10038.
+    expect(placedOn(end('vinylidene', 'C', 2), [2]).order).toBe(2);
+    // Sulfur takes six bonds: dimethyl sulfone from dimethyl sulfoxide, PubChem CID 6213.
+    expect(placedOn(carbonyl, [1, 1, 2], 16).order).toBe(2);
+    // (the Tab choices know the molecule it makes: not the one a C-O single bond makes)
+    expect(placedOn(carbonyl, [2]).signature).not.toBe(placedOn(end('hydroxyl', 'O', 1), [2]).signature);
+  });
+
+  it('is still single on an atom with no room for it', () => {
+    // (no source needed: carbon has four bonds, and C=O beside three single bonds would make five)
+    expect(placedOn(carbonyl, [1, 1, 1]).order).toBe(1);
+    expect(placedOn(carbonyl, [2, 1]).order).toBe(1);
+  });
+
+  it('is not taken into the ring when the ring double bonds move', () => {
+    // Styrene (PubChem CID 7501) fused by its ring onto a drawn C=C: the vinyl keeps its double bond.
+    const r = [0, 1, 2, 3, 4, 5].map((k) => [Math.cos((k * Math.PI) / 3), Math.sin((k * Math.PI) / 3), 'C'] as [number, number, string]);
+    const styrene: Template = { id: 'styrene', name: 'styrene', group: 'own', attach: 0,
+      atoms: [...r, [-2, 0, 'C'], [-2.5, 0.87, 'C']],
+      bonds: [[0, 1, 1], [1, 2, 2], [2, 3, 1], [3, 4, 2], [4, 5, 1], [5, 0, 2], [3, 6, 1], [6, 7, 2]] };
+    const d = new Doc();
+    let ids: number[] = [];
+    d.edit('Draw', () => {
+      const a = d.addAtom(20, 0).id, b = d.addAtom(10, 17.32).id;
+      d.addBond(a, b, 2);
+      ids = placeTemplate(d, styrene, freePlacement({ x: 0, y: 0 }, 20), { existing: new Map([[0, a], [1, b]]), noMerge: true });
+    });
+    expect(d.bondBetween(ids[6], ids[7])?.order).toBe(2);
+    // (no source needed: each ring carbon of a benzene has one double bond, Kekulé)
+    for (const id of ids.slice(0, 6)) expect(d.adj.get(id)!.filter((b) => d.bonds.get(b)!.order === 2)).toHaveLength(1);
+  });
+});
+
+describe('Enter in the Name or SMILES boxes after a pasted blank line at the start', () => {
+  const enter = (el: HTMLElement) => {
+    const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    el.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  it('sends the one-line entry', async () => {
+    const convert = vi.fn(async (_text: string, _closed: () => boolean) => null);
+    new NameDialog(convert, () => false).open();
+    const input = document.querySelector<HTMLTextAreaElement>('dialog.name-dialog textarea')!;
+    input.value = '\r\ncaffeine\n';
+    expect(enter(input)).toBe(true);
+    await vi.waitFor(() => expect(convert).toHaveBeenCalledWith('caffeine', expect.any(Function)));
+    const got = ask('From Name or SMILES', [{ name: 'text', label: 'Name', value: '', type: 'textarea', enterSubmits: true }]);
+    const ta = document.querySelector<HTMLTextAreaElement>('dialog.ask textarea')!;
+    ta.value = '\ncaffeine';
+    expect(enter(ta)).toBe(true);
+    expect(await got).toEqual({ text: '\ncaffeine' });
+  });
+});
+
+describe('sorting a selection wider than the filtered columns', () => {
+  const ROWS = [['2023', '2024', '2025'], ['30', '1', '20'], ['10', '2', '40'], ['20', '3', '30']];
+  const sheet = (more?: (s: ReturnType<typeof rig>['wb']['sheet']) => void) => {
+    stubBrowser();
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('Data', () => {
+      ROWS.forEach((row, i) => row.forEach((v, c) => s.setInput(i, c, v)));
+      s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 1 }, conditions: {} });
+      more?.(s);
+    });
+    return { ...r, s, shown: () => ROWS.map((row, i) => row.map((_, c) => s.cell(i, c)?.input)) };
+  };
+  const SORTED = [ROWS[0], ROWS[2], ROWS[3], ROWS[1]];
+
+  it.each(['from the headers', 'from the first record', 'from outside the filter', 'with Custom Sort'])('keeps each row together, %s', async (how) => {
+    const { wb, mode, priv, shown } = sheet();
+    const all = { r1: how === 'from the first record' ? 1 : 0, c1: 0, r2: 3, c2: 2 };
+    if (how === 'from outside the filter') mode.view.select(all, { r: 3, c: 2 }); else mode.view.select(all);
+    if (how === 'with Custom Sort') {
+      priv.data.sortDialog();
+      document.querySelector('dialog.sd-sort form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    } else await priv.sort(false);
+    // (sorted by the active cell's column: A, or C from outside the filter)
+    expect(shown()).toEqual(how === 'from outside the filter' ? [ROWS[0], ROWS[1], ROWS[3], ROWS[2]] : SORTED);
+    wb.undo();
+    expect(shown()).toEqual(ROWS);
+  }, SLOW);
+
+  it('leaves the Total Row of a table beside the filter in place', async () => {
+    const { mode, priv, shown } = sheet((s) => s.setTables([{ ...newTable({ r1: 0, c1: 2, r2: 3, c2: 2 }, []), totals: true }]));
+    mode.view.select({ r1: 0, c1: 0, r2: 3, c2: 2 });
+    await priv.sort(false);
+    expect(shown()).toEqual([ROWS[0], ROWS[2], ROWS[1], ROWS[3]]);
+  }, SLOW);
+});
+
+describe('histogram with nothing between or past its underflow and overflow values', () => {
+  it('has no empty ordinary bin', () => {
+    const xs = [1, 5, 5, 8];
+    // (no source needed: counted by hand; three values are at most 5, one is above)
+    expect(histogram(xs, { underflow: 5, overflow: 5 })).toMatchObject({ labels: ['≤ 5', '> 5'], counts: [3, 1] });
+    expect(histogram(xs, { underflow: 9, width: 1 })).toMatchObject({ labels: ['≤ 9'], counts: [4] });
+    expect(histogram(xs, { overflow: 0 })).toMatchObject({ labels: ['> 0'], counts: [4] });
+  });
+  it('still has one for the values at the smallest', () => {
+    // (no source needed: counted by hand)
+    expect(histogram([5, 5], { width: 1 }).counts).toEqual([2]);
+    expect(histogram([5, 8], { overflow: 5 }).counts).toEqual([1, 1]);
+  });
+});

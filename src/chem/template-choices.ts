@@ -11,7 +11,7 @@
 // same ring count as one: an atom's double bonds are counted, not where they go.
 
 import type { Doc } from '../model';
-import { type Template, type Placement, templatePoints, rematch, placedHDot, templateEnhStereo } from './templates';
+import { type Template, type Placement, templatePoints, placedOrders, noRoomForDouble, placedHDot, templateEnhStereo } from './templates';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { elementNumber } from './elements';
 
@@ -162,14 +162,11 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
   // the template's bonds, double bonds moved as placeTemplate moves them next to drawn ones
   const hasDouble = (id: number) => (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
   const satisfied = (i: number) => land[i] !== null && hasDouble(land[i]!);
-  const doubles = t.atoms.some((_, i) => satisfied(i)) ? rematch(t, satisfied) : null;
+  const orders = placedOrders(t, satisfied, (i) => satisfied(i) && noRoomForDouble(doc, t, ids, i));
   let added = land.some((id) => id === null);
-  t.bonds.forEach(([i, j, order, display], k) => {
-    const a = ids[i], b = ids[j];
+  t.bonds.forEach(([i, j], k) => {
+    const a = ids[i], b = ids[j], o = orders[k];
     if (a === b || edges.has(key(a, b))) return;
-    let o = order;
-    if (doubles && (o === 1 || o === 2) && !display) o = doubles.has(k) ? 2 : 1;
-    else if (o === 2 && (satisfied(i) || satisfied(j))) o = 1;
     edges.set(key(a, b), [a, b, o]);
     added = true;
   });

@@ -40,7 +40,9 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   const MAX_BINS = 1000;
   const widened = (hi - lo) / width - 1e-9 > MAX_BINS;
   if (widened) width = (hi - lo) / MAX_BINS;
-  const n = Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
+  // (no bin between an underflow and an overflow value that leave nothing between them, or past an
+  // underflow or overflow value that takes in every number)
+  const n = hi < lo || (hi === lo && under !== undefined) ? 0 : Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
   const counts = new Array<number>(n).fill(0);
   let below = 0, above = 0;
   for (const v of xs) {

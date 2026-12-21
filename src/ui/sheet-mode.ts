@@ -1583,8 +1583,11 @@ export class SheetMode {
     // (the selection now, or one remembered from before)
     const { r, c } = (at ?? v.sel).active;
     const R = (at ?? v.sel).range;
-    if (s.filter && inRange({ ...s.filter.range, r2: s.filterRows()!.r2 }, r, c)) {
-      const rows = s.filterRows()!;
+    const rows = s.filterRows();
+    const inFilter = !!s.filter && !!rows && inRange({ ...s.filter.range, r2: rows.r2 }, r, c);
+    // (a selection wider than the filtered columns takes the columns beside them too, below, so each row keeps its cells)
+    const wide = inFilter && (R.c1 < s.filter!.range.c1 || R.c2 > s.filter!.range.c2);
+    if (s.filter && rows && inFilter && !wide) {
       // (as far as its last record with something in it, as for a table below)
       const data = { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 };
       const used = rows.r2 >= rows.r1 ? s.clipToValues(data) : null;
@@ -1606,7 +1609,9 @@ export class SheetMode {
     if (own && R.r1 === R.r2 && R.c1 === R.c2) return records(own, own.range);
     // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
     let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
-    if (!region || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
+    // (only the filter's own rows, from its headers down)
+    if (wide && region) region = { ...region, r1: Math.max(region.r1, s.filter!.range.r1), r2: Math.min(region.r2, rows!.r2) };
+    if (!region || region.r2 < region.r1 || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
     // the table the block reaches into, wherever the selection started (a drag from below it)
     const tables = s.tables.filter((t) => rangesOverlap(t.range, region!));
     if (tables.length > 1) return null;
@@ -1620,8 +1625,12 @@ export class SheetMode {
       region = { ...region, r2: t.range.r2 - 1 };
     }
     // (a block that starts at a table's top row has the table's header row, or none, as the table
-    // says, not as the cells look: a header of years, or not bold, is still a header)
-    const head = t && region.r1 === t.range.r1 ? !!t.header : this.hasHeader(s, region);
+    // says, not as the cells look: a header of years, or not bold, is still a header; so too the row
+    // of a filter's buttons, and no row under it)
+    const f = s.filter?.range;
+    const head = t && region.r1 === t.range.r1 ? !!t.header
+      : f && region.r1 === f.r1 && rangesOverlap(f, region) ? true
+        : wide ? false : this.hasHeader(s, region);
     return { data: { ...region, r1: head ? region.r1 + 1 : region.r1 }, header: head ? region.r1 : null };
   }
 
