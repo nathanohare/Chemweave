@@ -25,7 +25,8 @@ import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '..
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
-import type { Transition, Anim } from './animation';
+import { followParas, type Transition, type Anim } from './animation';
+import { plainText } from '../richtext';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -1364,8 +1365,18 @@ interface MasterView {
 }
 
 type HistoryEntry =
-  | { kind: 'slide'; slide: Slide }
+  /** (`anims`: the slide's animations before and after, where an edit of its text moved those of single paragraphs) */
+  | { kind: 'slide'; slide: Slide; anims?: { was: Anim[]; now: Anim[] } }
   | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
+
+/** A text box's paragraphs before and after an edit, for followParas; null when its text is the same, or it is new or gone. */
+function textChange(was: TextRun[] | undefined, now: TextRun[] | undefined): { was: string[]; now: string[] } | null {
+  if (!was || !now) return null;
+  const a = plainText(was), b = plainText(now);
+  return a === b ? null : { was: a.split('\n'), now: b.split('\n') };
+}
+
+const copyAnims = (anims: Anim[]): Anim[] => copyMotion({ anims }).anims ?? [];
 
 let deckUids = 0;
 
@@ -1450,11 +1461,14 @@ export class Deck {
     this.host.swap(this.current.doc);
     this.attached = true;
     this.host.onCommit = () => this.noteSlideEdit();
-    this.host.onAmend = () => { this.redoList.length = 0; this.edits++; if (this.view) this.syncView(); this.onChange(); };
+    this.host.onAmend = () => { this.redoList.length = 0; this.edits++; this.followText(); if (this.view) this.syncView(); this.onChange(); };
     // a step taken back as if never made goes from the deck's history too
     this.host.onDrop = () => {
       const last = this.undoList[this.undoList.length - 1];
-      if (last?.kind === 'slide' && last.slide === this.current) this.undoList.pop();
+      if (last?.kind === 'slide' && last.slide === this.current) {
+        this.undoList.pop();
+        if (last.anims) this.putAnims(last.slide, last.anims.was);
+      }
       this.edits++;
       if (this.view) this.syncView();
       this.onChange();
@@ -1603,8 +1617,31 @@ export class Deck {
     if (this.undoList.length > 2000) this.undoList.shift();
     this.redoList.length = 0;
     this.edits++;
+    this.followText();
     if (this.view) this.syncView();
     this.onChange();
+  }
+
+  /**
+   * After an edit of the current slide's text (its newest step, amended perhaps): the slide's animations of single
+   * paragraphs stay on their paragraphs, as part of that step.
+   */
+  private followText(): void {
+    const e = this.undoList[this.undoList.length - 1];
+    if (e?.kind !== 'slide' || e.slide !== this.current) return;
+    const was = e.anims?.was ?? e.slide.anims;
+    if (!was?.some((a) => a.target.para !== undefined)) return;
+    const texts = this.host.lastTexts();
+    const now = followParas(was, (id) => textChange(texts.get(id)?.was, texts.get(id)?.now));
+    if (now === was && !e.anims) return;
+    e.anims = { was: copyAnims(was), now: copyAnims(now) };
+    this.putAnims(e.slide, now);
+  }
+
+  /** Give a slide these animations (undo, redo and steps that carry their own). */
+  private putAnims(s: Slide, anims: Anim[]): void {
+    if (anims.length) s.anims = copyAnims(anims); else delete s.anims;
+    this.onMotion();
   }
 
   /** Record a change to the deck; `slide` is the one slide it changed, gone to on undo and redo so the change is seen. */
@@ -1747,6 +1784,7 @@ export class Deck {
         this.undoList.push(e);
         return false;
       }
+      if (e.anims) this.putAnims(e.slide, e.anims.was);
     } else {
       this.showSlide(e.slide);
       e.undo();
@@ -1766,6 +1804,7 @@ export class Deck {
       if (i < 0) return this.redoStep();
       this.go(i);
       if (!this.host.redo()) { this.redoList.push(e); return false; }
+      if (e.anims) this.putAnims(e.slide, e.anims.now);
     } else {
       this.showSlide(e.slide);
       e.redo();
@@ -2292,13 +2331,26 @@ export class Deck {
   private contentEdit(label: string, indices: number[], fn: () => void, undoDeck: () => void, redoDeck: () => void): void {
     const slides = indices.map((i) => this.slides[i]);
     const before = indices.map((i) => this.docOf(i).contents());
+    const animsBefore = slides.map((s) => s?.anims);
     fn();
     const after = indices.map((i) => this.docOf(i).contents());
+    // (animations of single paragraphs stay on their paragraphs, where `fn` changed the text and not the animations: Replace All)
+    const moved = slides.map((s, k) => {
+      const was = animsBefore[k];
+      if (!was || s.anims !== was || !was.some((a) => a.target.para !== undefined)) return null;
+      const runsOf = (c: Contents) => new Map(c.captions.map((x) => [x.id, x.runs]));
+      const a = runsOf(before[k]), b = runsOf(after[k]);
+      const now = followParas(was, (id) => textChange(a.get(id), b.get(id)));
+      return now === was ? null : { was: copyAnims(was), now: copyAnims(now) };
+    });
+    const putMoved = (which: 'was' | 'now') => slides.forEach((s, k) => { const m = moved[k]; if (m) this.putAnims(s, m[which]); });
+    putMoved('now');
     const put = (states: Contents[]) => {
       slides.forEach((s, k) => {
         const i = this.slides.indexOf(s);
         if (i >= 0) this.docOf(i).restoreContents(states[k]);
       });
+      putMoved(states === before ? 'was' : 'now');
       this.onSwitch();
     };
     this.onSwitch();

@@ -371,6 +371,61 @@ export function expandParas(anims: Anim[], paras: (captionId: number) => string[
   });
 }
 
+/** Which of `now`'s lines each of `was`'s lines is, after an edit; undefined for one that is gone. */
+function linesAfter(was: string[], now: string[]): (number | undefined)[] {
+  const out: (number | undefined)[] = new Array(was.length).fill(undefined);
+  let a = 0, b = was.length, c = now.length;
+  while (a < b && a < c && was[a] === now[a]) { out[a] = a; a++; }
+  while (b > a && c > a && was[b - 1] === now[c - 1]) out[--b] = --c;
+  // lines changed between two that weren't: the first of them with the first, and so on
+  const pair = (i: number, i2: number, j: number, j2: number) => { for (let k = 0; i + k < i2 && j + k < j2; k++) out[i + k] = j + k; };
+  const n = b - a, m = c - a;
+  if (!n || !m || n * m > 1_000_000) { pair(a, b, a, c); return out; }
+  // between them, the longest run of lines that are the same in both, in order
+  const w = m + 1, len = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) len[i * w + j] = was[a + i] === now[a + j] ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1]);
+  let i = 0, j = 0, i0 = 0, j0 = 0;
+  while (i < n && j < m) {
+    if (was[a + i] === now[a + j]) { pair(a + i0, a + i, a + j0, a + j); out[a + i] = a + j; i0 = ++i; j0 = ++j; }
+    else if (len[(i + 1) * w + j] >= len[i * w + j + 1]) i++;
+    else j++;
+  }
+  pair(a + i0, b, a + j0, c);
+  return out;
+}
+
+/**
+ * The animations of single paragraphs after an edit of their text boxes' text, each still on its own
+ * paragraph, as in PowerPoint; one whose paragraph is gone goes too (and the next, if it played With
+ * it, starts as it did). `textOf` gives a text box's paragraphs before and after, or null when its
+ * text wasn't edited. The same list when nothing moved.
+ */
+export function followParas(anims: Anim[], textOf: (captionId: number) => { was: string[]; now: string[] } | null): Anim[] {
+  const maps = new Map<number, (number | undefined)[] | null>();
+  const out: Anim[] = [];
+  let changed = false;
+  let gone: Anim | null = null;
+  for (const a of anims) {
+    const { kind, id, para } = a.target;
+    let next = a;
+    if (kind === 'caption' && para !== undefined && !a.byPara) {
+      if (!maps.has(id)) { const t = textOf(id); maps.set(id, t && linesAfter(t.was, t.now)); }
+      const map = maps.get(id);
+      const to = map ? map[para] : para;
+      if (to === undefined) {
+        changed = true;
+        if (!gone || a.start !== 'with') gone = a;
+        continue;
+      }
+      if (to !== para) { changed = true; next = { ...a, target: { ...a.target, para: to } }; }
+      if (gone && a.start === 'with' && gone.start !== 'with' && gone.target.id === id) next = { ...next, start: gone.start };
+    }
+    gone = null;
+    out.push(next);
+  }
+  return changed ? out : anims;
+}
+
 // ---------------------------------------------------------------- what moves
 
 /** One thing on a slide that moves as a whole (and is one shape or picture in PowerPoint). */
