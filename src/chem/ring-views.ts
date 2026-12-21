@@ -241,6 +241,17 @@ const ORDERS: number[][] = [];
 for (const dir of [1, -1]) for (let k = 0; k < 6; k++) ORDERS.push([0, 1, 2, 3, 4, 5].map((i) => (((k + dir * i) % 6) + 6) % 6));
 
 const score = (f: { misfit: number; turn: number }) => f.misfit + 0.05 * Math.abs(f.turn) / Math.PI;
+/**
+ * Whether fit f reads the drawing better than fit b: by score, and where the two score the same (a
+ * chair turned exactly a quarter turn, which its mirror image turned a quarter turn the other way
+ * fits as well) the one turned the positive way, so the reading doesn't hang on which ring atom
+ * the fits were tried from (the ring's atom numbering).
+ */
+const better = (f: { misfit: number; turn: number }, b: { misfit: number; turn: number } | null) => {
+  if (!b) return true;
+  const d = score(f) - score(b);
+  return d < -1e-9 || (d <= 1e-9 && f.turn > b.turn + 1e-6);
+};
 
 /** Which way the ring is drawn now, and how well. */
 export function fitView(doc: Doc, vr: ViewRing): ViewFit {
@@ -272,8 +283,8 @@ export function fitView(doc: Doc, vr: ViewRing): ViewFit {
       // the page alone. Shapes are drawn upright, so the reading that needs the least turning
       // wins, unless the atoms' depths say which it is. (A boat's mirror image is read only when
       // the depths ask for it: drawn without them, a boat is the boat.)
-      if (key !== 'boat-flip' && (!best || score(f) < score(best) - 1e-9)) best = fit;
-      if (agrees(key, pos) && (key !== 'boat-flip' || deep) && (!bestAgreeing || score(f) < score(bestAgreeing) - 1e-9)) bestAgreeing = fit;
+      if (key !== 'boat-flip' && better(f, best)) best = fit;
+      if (agrees(key, pos) && (key !== 'boat-flip' || deep) && better(f, bestAgreeing)) bestAgreeing = fit;
     }
   }
   if (best && best.view !== 'flat' && !agrees(keyOf(best), best.pos) && bestAgreeing && bestAgreeing.misfit < FITS) return bestAgreeing;
