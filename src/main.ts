@@ -7201,13 +7201,16 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
     });
     if (!got) return null;
     if (same.left()) return null;
+    let since: { step: object | undefined } | undefined;
     if (got.real) {
       // (another slide may have come up while the shape was made: neither the shape nor the views are set on it, and that is said)
-      const why = await editor.realShape(atom, undefined, () => !same.left());
+      // (asked just before the shape is put on the drawing: the newest step then, which the views join from)
+      const still = () => { if (same.left()) return false; since = { step: deckNow()?.topStep }; return true; };
+      const why = await editor.realShape(atom, undefined, still);
       if (same.left()) { flash('The key views were not set: another slide came up while the 3-D shape was being built.', 6000); return null; }
-      if (why) flash(`${why} It turns as a flat sheet.`, 6000);
+      if (why) { since = undefined; flash(`${why} It turns as a flat sheet.`, 6000); }
     }
-    return { views: got.views, dur: got.dur };
+    return { views: got.views, dur: got.dur, ...(since ? { since } : {}) };
   },
 });
 

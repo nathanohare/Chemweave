@@ -42,9 +42,10 @@ export interface AnimationHooks {
   keyframe?(id: number): void;
   /**
    * Turn in 3-D: the Key Views window for a structure on the slide (named by one of its atoms),
-   * starting from the views it turns to now. Null: cancelled.
+   * starting from the views it turns to now. Null: cancelled. `since`: the deck's newest step before
+   * the structure was given its real 3-D shape for it, when it was, which the views join as one step.
    */
-  keyViews?(atom: number, views: number[][], dur: number): Promise<{ views: number[][]; dur: number } | null>;
+  keyViews?(atom: number, views: number[][], dur: number): Promise<{ views: number[][]; dur: number; since?: { step: object | undefined } } | null>;
 }
 
 const svg = (body: string, size = 22) => `<svg viewBox="0 0 22 22" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -738,6 +739,8 @@ export class AnimationUI {
     const anims = [...rest.slice(0, where), ...fresh, ...rest.slice(where)];
     this.picked = fresh.length ? where : null;
     this.setAnims(anims, fresh.length ? '3-D Rotation' : 'Remove 3-D Rotation');
+    // (with the real shape made for it, one step: Undo puts the structure back as it was too)
+    if (got.since) this.hooks.deck()?.joinSlideSteps(got.since.step, '3-D Rotation');
   }
 
   /** Reverse Path Direction: each selected motion path turned round on its own (not the first one's copied to all). One undo step. */

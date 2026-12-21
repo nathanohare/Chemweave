@@ -1366,7 +1366,8 @@ interface MasterView {
 
 type HistoryEntry =
   | { kind: 'slide'; slide: Slide }
-  | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
+  /** `own`: how many steps of the slide's own drawing it holds (joinSlideSteps). */
+  | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide; own?: number };
 
 let deckUids = 0;
 
@@ -1659,6 +1660,27 @@ export class Deck {
   }
 
   /**
+   * The steps made since `token` (topStep then) become one, named `label`, when they are all on one
+   * slide: a change to its drawing and one to its animations that goes with it (3-D Rotation gives a
+   * structure its real shape, then turns it). The drawing's step stays in the drawing's own history.
+   */
+  joinSlideSteps(token: object | undefined, label: string): void {
+    const n = this.stepsSince(token);
+    if (n < 2) return;
+    const parts = this.undoList.slice(-n);
+    const slide = parts[0].slide;
+    if (!slide || parts.some((e) => e.slide !== slide)) return;
+    const own = parts.reduce((c, e) => c + (e.kind === 'slide' ? 1 : e.own ?? 0), 0);
+    const doc = () => this.docOf(this.slides.indexOf(slide));
+    this.undoList.length -= n;
+    this.undoList.push({
+      kind: 'deck', label, slide, own,
+      undo: () => { for (const e of [...parts].reverse()) if (e.kind === 'deck') e.undo(); else doc().undo(); },
+      redo: () => { for (const e of parts) if (e.kind === 'deck') e.redo(); else doc().redo(); },
+    });
+  }
+
+  /**
    * Take back `step`, the newest step and one of the deck's own, as if it had never been made, with
    * nothing to redo (Cancel in the Add Section window). False, with nothing changed, when it is not
    * the newest.
@@ -1694,7 +1716,8 @@ export class Deck {
     const out: string[] = [];
     for (let i = list.length - 1; i >= 0; i--) {
       const e = list[i];
-      if (e.kind === 'deck') { out.push(e.label); continue; }
+      // (one that joins steps of the slide's drawing takes as many of that history's: joinSlideSteps)
+      if (e.kind === 'deck') { out.push(e.label); if (e.own && e.slide) seen.set(e.slide, (seen.get(e.slide) ?? 0) + e.own); continue; }
       const n = seen.get(e.slide) ?? 0;
       seen.set(e.slide, n + 1);
       const d = e.slide === this.current && this.attached ? this.host : e.slide.doc;
@@ -1750,6 +1773,8 @@ export class Deck {
       }
     } else {
       this.showSlide(e.slide);
+      // (a step of the drawing in it waits while another is still being made, as the slide's own do)
+      if (e.own && this.host.inStep) { this.undoList.push(e); return false; }
       e.undo();
     }
     this.redoList.push(e);
@@ -1769,6 +1794,7 @@ export class Deck {
       if (!this.host.redo()) { this.redoList.push(e); return false; }
     } else {
       this.showSlide(e.slide);
+      if (e.own && this.host.inStep) { this.redoList.push(e); return false; }
       e.redo();
     }
     this.undoList.push(e);
