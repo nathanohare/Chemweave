@@ -462,12 +462,12 @@ describe('three people at random', () => {
     const text = (x: unknown): string => JSON.stringify(x).replace(/\\+[nrt]/g, ' ');
     const all = text([[...last.items.values()].map((x) => x.value), last.conflicts.filter((c) => c.state === 'open').map((c) => [c.other, c.also, c.changes])]);
     const out = last.entries.map((e) => ({ e, from: text([e.changes.map((c) => c.before), (e.decisions ?? []).map((d) => d.against)]), to: text(e.changes.map((c) => c.after)), decided: (e.decisions ?? []).some((d) => /\|(deleted|order)$|@/.test(d.conflict)) }));
-    const first = (v: string): Entry => last.entries.filter((e) => new RegExp(`\\b${v}\\b`).test(text(e.changes.map((c) => c.after)))).sort((x, z) => x.n - z.n)[0];
-    // (written twice, and each time taken out by someone else)
-    const times = (v: string, x: string): number => x.match(new RegExp(`\\b${v}\\b`, 'g'))?.length ?? 0;
+    // how often a word is in a text
+    const times = (v: string, x: string): number => x.split(/\W+/).filter((w) => w === v).length;
+    const first = (v: string): Entry => last.entries.filter((e) => times(v, text(e.changes.map((c) => c.after))) > 0).sort((x, z) => x.n - z.n)[0];
     // (put in the Trash by the one who typed it)
-    const dropped = (v: string, e: Entry): boolean => first(v).who === e.who && e.changes.every((c) => c.key.startsWith(':trash/') || !new RegExp(`\\b${v}\\b`).test(text(c.after)));
-    const lost = last.entries.flatMap((e) => [...new Set(text(e.changes.map((c) => c.after)).match(/\bv\d+\b/g) ?? [])].filter((v) => !new RegExp(`\\b${v}\\b`).test(all) && !dropped(v, e) && !out.some((x) => (x.e !== e || e.restored !== undefined) && ((hasSeen(x.e, first(v)) && (x.decided || x.e.restored !== undefined || x.e.changes.some((c) => c.after === null && e.changes.some((d) => d.key === c.key && d.after?.includes(v))))) || times(v, x.from) > times(v, x.to)))).map((v) => `${v} of ${e.id}: ${e.changes.filter((c) => c.after?.includes(v)).map((c) => c.key).join(' ')}`.slice(0, 200)));
+    const dropped = (v: string, e: Entry): boolean => first(v).who === e.who && e.changes.every((c) => c.key.startsWith(':trash/') || !times(v, text(c.after)));
+    const lost = last.entries.flatMap((e) => [...new Set(text(e.changes.map((c) => c.after)).match(/\bv\d+\b/g) ?? [])].filter((v) => !times(v, all) && !dropped(v, e) && !out.some((x) => (x.e !== e || e.restored !== undefined) && ((hasSeen(x.e, first(v)) && (x.decided || x.e.restored !== undefined || x.e.changes.some((c) => c.after === null && e.changes.some((d) => d.key === c.key && d.after?.includes(v))))) || /* written twice, and each time taken out by someone else */ times(v, x.from) > times(v, x.to)))).map((v) => `${v} of ${e.id}: ${e.changes.filter((c) => c.after?.includes(v)).map((c) => c.key).join(' ')}`.slice(0, 200)));
     expect(lost.join('\n')).toBe('');
     const t = read(files, 's-c1aa3466', 'tables/t-1ece4eb2.json');
     expect(t.rows.map((x: unknown[]) => x.length)).toEqual(t.rows.map(() => t.columns.length));
