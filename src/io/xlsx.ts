@@ -590,7 +590,7 @@ function movedParts(ranges: Range[], homeOf: (ranges: Range[]) => { row: number;
     if (!own) return null;
     const moved: string[] = [];
     for (const f of own) {
-      const got = moveFormula(f, sheet, from, at, m);
+      const got = moveFormula(f, sheet, from, at, m, true, 'own');
       if (got === null) return null;
       moved.push(got);
     }
