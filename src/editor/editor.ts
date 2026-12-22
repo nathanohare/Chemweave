@@ -6473,6 +6473,14 @@ export class Editor {
     return Math.min(b.x2 - b.x1, b.y2 - b.y1) < doc.style.bondLength * 0.3;
   }
 
+  /** Is one atom with no bonds all that is selected, with the Selection tool? */
+  private loneAtomSelected(): boolean {
+    const s = this.sel;
+    if (this.tool.kind !== 'select' || s.atoms.size !== 1 || s.arrows.size || s.shapes.size || s.captions.size) return false;
+    const [id] = s.atoms;
+    return this.doc.atoms.has(id) && this.doc.degree(id) === 0;
+  }
+
   /** The handle above the selection that turns it (none when turning would do nothing). */
   rotateHandle(): Vec | null {
     const s = this.sel;
@@ -10716,7 +10724,17 @@ export class Editor {
       ctx.restore();
     }
     // the selection's box and the handle that turns it
-    const rh = (this.drag && this.drag.mode !== 'rotate') || this.layoutPreview ? null : this.rotateHandle();
+    const still = !(this.drag && this.drag.mode !== 'rotate') && !this.layoutPreview;
+    const rh = still ? this.rotateHandle() : null;
+    // (a molecule of one atom, HCl or CH4, has no handle, and its atom's highlight hides behind the label)
+    if (still && !rh && this.loneAtomSelected()) {
+      const b = this.selBox()!;
+      ctx.lineWidth = px;
+      ctx.strokeStyle = mk.box;
+      ctx.setLineDash([3 * px, 3 * px]);
+      ctx.strokeRect(b.x1 - 2 * px, b.y1 - 2 * px, b.x2 - b.x1 + 4 * px, b.y2 - b.y1 + 4 * px);
+      ctx.setLineDash([]);
+    }
     if (rh) {
       const b = this.selBox()!;
       ctx.lineWidth = px;

@@ -428,3 +428,20 @@ describe('the hint while something new follows the pointer', () => {
     expect(showing()).toBe(true);
   });
 });
+
+describe('a selected molecule of one atom', () => {
+  it('has the dashed box round its label, and an atom of a larger molecule does not', () => {
+    const drawn: { op: string; args: number[] }[] = [];
+    const { doc, ed } = editor(drawn);
+    let lone = 0, ids: number[] = [];
+    doc.edit('Build', () => { lone = doc.addAtom(100, 100, 17).id; ids = chain(doc, 3, 200, 200); });
+    ed.setTool('select');
+    const boxes = (atoms: number[]) => { pick(ed, atoms); drawn.length = 0; ed.drawOverlay(); return drawn.filter((d) => d.op === 'strokeRect').map((d) => d.args); };
+    const got = boxes([lone]);
+    expect(got.length).toBe(1);
+    const [x, y, w, h] = got[0], b = ed.selBox();
+    expect([x <= b.x1, y <= b.y1, x + w >= b.x2, y + h >= b.y2]).toEqual([true, true, true, true]);
+    expect(ed.rotateHandle()).toBeNull();
+    expect(boxes([ids[1]]).length).toBe(0);
+  });
+});
