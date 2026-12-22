@@ -651,8 +651,10 @@ describe('RTF writer ▸ a caption bookmark kept for a link, of another caption\
     expect(held(out, name)).toBe('Figure 1');
     // (the bookmark the link goes to is still written)
     expect(out).toContain('{\\*\\bkmkstart _Ref100000001}');
+    // (and the reference opened again is a live one, to the caption's number)
     const back = (await readRtf(rtfBytes(out))).doc;
-    expect(rt.plainText(back.runs)).toContain('Figure 1');
+    const ref = Object.keys(back.objects).map(Number).find((id) => back.objects[id].kind === 'ref');
+    expect(ref !== undefined && fieldTexts(back).get(ref)).toBe('Figure 1');
   });
   it('a caption in the paragraph that also holds the kept bookmark gets both, the link\'s and its own', async () => {
     const d = newDocument();

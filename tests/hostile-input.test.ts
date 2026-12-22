@@ -158,7 +158,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/io/xlsx-relocate.ts#readGridName', 'src/io/xlsx-print.ts#readBlock', 'src/page-grid.ts#readPageTag', 'src/deck/canvas.ts#readCanvasTag',
     'src/text/chemdraw-text.ts#parseTextTag', 'src/io/cdxml-table.ts#parseTableTag', 'src/document/live-cites.ts#readCiteField', 'src/document/live-cites.ts#readMendeleyTag',
     'src/document/revisions.ts#parseRev', 'src/document/revisions.ts#parseFmt', 'src/document/fields.ts#parseFieldInstr', 'src/document/index-toa.ts#parseXe',
-    'src/document/index-toa.ts#parseTa', 'src/document/index-toa.ts#parseIndex', 'src/document/index-toa.ts#parseToa', 'src/render/vector.ts#parseFont',
+    'src/document/index-toa.ts#parseTa', 'src/document/index-toa.ts#parseIndex', 'src/document/index-toa.ts#parseToa', 'src/document/toc.ts#parseToc', 'src/render/vector.ts#parseFont',
     'src/render/vector.ts#readColor', 'src/render/vector.ts#parseColor', 'src/io/docx-table-styles.ts#readTableStyle', 'src/si/flag-threads.ts#parseAnchor',
     'src/recognise/to-drawing.ts#parseSymbol',
   ],
