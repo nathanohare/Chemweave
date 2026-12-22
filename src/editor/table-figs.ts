@@ -46,6 +46,12 @@ export function tableContents(doc: Doc, s: Shape, layoutOf: (t: TableData) => Ta
   return [...tableCells(doc, s, layoutOf).values()].flatMap((f) => [...f]);
 }
 
+/** The room a cell keeps for a structure whose atoms and labels fill `b`. */
+export function figureRoom(b: Rect, bondLength: number): { w: number; h: number } {
+  const pad = 0.15 * bondLength;
+  return { w: Math.round((b.x2 - b.x1 + 2 * pad) * 100) / 100, h: Math.round((b.y2 - b.y1 + 2 * pad) * 100) / 100 };
+}
+
 /** The structures in each of a table's cells now, as `r,c` → atoms. */
 export function tableCells(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): Map<string, Set<number>> {
   return s.kind === 'table' && s.table ? inCells(doc, s.table, layoutOf(s.table), { x: s.x1, y: s.y1 }, doc.fragments(), () => true) : new Map();
@@ -159,12 +165,11 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       else held.set(k, f);
     }
     // the room each cell needs now
-    const pad = 0.15 * L;
     let next: TableData = t;
     const rows = t.rows.map((row, r) => row.map((cell, c) => {
       const f = held.get(`${r},${c}`);
       const b = f && selectionBox(doc, atomsOnly(f), m);
-      const fig = b ? { w: Math.round((b.x2 - b.x1 + 2 * pad) * 100) / 100, h: Math.round((b.y2 - b.y1 + 2 * pad) * 100) / 100 } : undefined;
+      const fig = b ? figureRoom(b, L) : undefined;
       if (!fig && !cell.fig) return cell;
       if (fig && cell.fig && Math.abs(fig.w - cell.fig.w) < 0.5 && Math.abs(fig.h - cell.fig.h) < 0.5) return cell;
       const { fig: _, ...rest } = cell;

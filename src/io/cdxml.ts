@@ -12,6 +12,7 @@ import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
+import { soundEnergyZeros } from '../design/energy';
 import { soundShapeField } from './clip-check';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
@@ -48,6 +49,7 @@ import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
 import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
+import { wholeSize } from '../render/crop';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn } from '../chem/ring-views';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
@@ -1845,15 +1847,19 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             } catch { plate = undefined; }
             // (a crop cuts the picture written; one ChemDraw replaced is shown whole)
             if (!trusted) { chart = undefined; math = undefined; plate = undefined; delete extra.crop; }
-            if (plate?.crystal) delete extra.crop;
-            // a crystal structure is drawn again from its data (sharper than ChemDraw's copy of the picture)
-            if (plate?.crystal && pic) { pic.src = crystalSrc(plate.crystal, bb[2] - bb[0], bb[3] - bb[1]); pic.px = { w: Math.round(bb[2] - bb[0]), h: Math.round(bb[3] - bb[1]) }; pic.crop = null; }
+            // a crystal structure is drawn again from its data (sharper than ChemDraw's copy of the picture),
+            // the whole of it at its own size where the box shows a cropped part
+            if (plate?.crystal && pic) {
+              const { w, h } = wholeSize({ x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], crop: extra.crop ?? pic.crop ?? undefined });
+              plate = { ...plate, w, h };
+              pic.src = crystalSrc(plate.crystal!, w, h); pic.px = { w: Math.round(w), h: Math.round(h) };
+            }
             // where ChemDraw draws it among the other objects, and turned as ChemDraw turns it (BoundingBox is the unturned frame)
             const z = num(ch, 'Z', 0);
             const ang = (Number(ch.getAttribute('RotationAngle') ?? NaN) / 65536) % 360;
             const rot = Number.isFinite(ang) && Math.abs(ang) > 1e-3 ? +(ang > 180 ? ang - 360 : ang < -180 ? ang + 360 : ang).toFixed(3) : 0;
             const sh = pic
-              ? doc.addShape({ id: idFor(ch), kind: 'picture', z, ...(rot ? { rot } : {}), x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], src: pic.src, px: pic.px, ...(pic.crop ? { crop: pic.crop } : {}), ...(chart ? { chart } : {}), ...(math ? { math } : {}), ...(fx ? { fx } : {}), ...(alt ? { alt } : {}), ...(plate ? { plate: { ...plate, w: bb[2] - bb[0], h: bb[3] - bb[1] } } : {}), ...extra })
+              ? doc.addShape({ id: idFor(ch), kind: 'picture', z, ...(rot ? { rot } : {}), x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], src: pic.src, px: pic.px, ...(pic.crop ? { crop: pic.crop } : {}), ...(chart ? { chart } : {}), ...(math ? { math } : {}), ...(fx ? { fx } : {}), ...(alt ? { alt } : {}), ...(plate ? { plate } : {}), ...extra })
               // only pictures this program can't show: mark where they sit, and keep them as they are
               : doc.addShape({ id: idFor(ch), kind: 'rect', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: true, color: '#9aa4b2', picture: true });
             from('s', sh.id, ch);
@@ -2251,7 +2257,7 @@ function readGlueTags(tags: [number, string][], refOf: Map<Element, string>, doc
       const from = glue(v.from), to = glue(v.to);
       if (from) r.from = from;
       if (to) r.to = to;
-      if (v.elbow === true) { r.elbow = true; delete r.bez; }
+      if (v.elbow === true) { if (!r.equilibrium && !r.shaftSpacing) r.elbow = true; delete r.bez; }
     } catch { /* not a connector's */ }
   }
 }
@@ -2718,8 +2724,10 @@ const GEO_KINDS: Record<string, 'string' | 'number' | 'boolean'> = {
 function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<Shape> & Record<string, unknown>) | null {
   if (typeof saved !== 'object' || Array.isArray(saved)) return null;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(saved)) {
+  for (const [k, read] of Object.entries(saved)) {
     if (k === 'id') continue;
+    // (what an energy diagram's pathways are measured from is left out when it isn't sound, and the diagram kept)
+    const v = k === 'energy' ? soundEnergyZeros(read) : read;
     if (k === 'smart') {
       const smart = cleanSmart(v);
       if (smart) out.smart = smart;

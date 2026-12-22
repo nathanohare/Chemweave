@@ -26,6 +26,7 @@ import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { plainText } from '../richtext';
+import { fitParas, lineGroups } from '../text/paragraphs';
 import { Turner } from './turn-render';
 import { isSameView } from './turn3d';
 import {
@@ -86,6 +87,12 @@ export function captionParas(doc: Doc, id: number): string[] | null {
   return c && !c.rot ? plainText(c.runs).split('\n') : null;
 }
 
+/** A text box's paragraphs as the lines each has: more than one where it has line breaks, as a PowerPoint file has them. */
+export function captionGroups(doc: Doc, id: number): number[][] | null {
+  const c = doc.captions.get(id);
+  return c ? lineGroups(fitParas(c.paras, plainText(c.runs).split('\n').length)) : null;
+}
+
 /** The band of the slide (points) each paragraph of a text box takes, top to bottom. */
 function paraBands(doc: Doc, id: number): Rect[] {
   const c = doc.captions.get(id);
@@ -95,8 +102,9 @@ function paraBands(doc: Doc, id: number): Rect[] {
   const x1 = c.x + lay.box.x1, x2 = c.x + lay.box.x2;
   const n = plainText(c.runs).split('\n').length;
   const out: Rect[] = [];
-  for (let k = 0; k < n; k++) {
-    const lines = lay.lines.filter((l) => l.para === k);
+  const byPara: (typeof lay.lines)[] = Array.from({ length: n }, () => []);
+  for (const l of lay.lines) byPara[l.para]?.push(l);
+  for (const lines of byPara) {
     if (!lines.length) { out.push({ x1: 0, y1: 0, x2: 0, y2: 0 }); continue; }
     const y1 = c.y + Math.min(...lines.map((l) => l.y - l.ascent)), y2 = c.y + Math.max(...lines.map((l) => l.y + l.descent));
     out.push({ x1, y1, x2, y2 });
@@ -191,7 +199,7 @@ function withoutHiddenSounds(doc: Doc): { doc: Doc; hidden: Shape[] } {
  * before that, none worked out (nor any part) for a slide with no animations.
  */
 function playedParts(doc: Doc, anims: Anim[]): { whole?: Part[]; parts: Part[]; live: Anim[] } {
-  const all = expandParas(anims, (id) => captionParas(doc, id));
+  const all = expandParas(anims, (id) => captionParas(doc, id), undefined, (id) => captionGroups(doc, id));
   if (!all.length) return { parts: [], live: [] };
   // (the slide's parts are worked out once: telling them apart is slow on a slide with a lot on it)
   const whole = slideParts(doc);
@@ -241,12 +249,24 @@ export class SlideFrames {
     for (const p of this.parts) if (p.para !== undefined) lifted.add(p);
     // where a part is on the page (its pictures' and shapes' glow, shadow and reflection too; a paragraph, its own band)
     const boxMemo = new Map<Part, Rect>();
+    // (a text box is laid out once for all its paragraphs, and kept as one drawing to paint each of them from)
+    const bands = new Map<number, Rect[]>();
+    const bandsOf = (id: number): Rect[] => { let b = bands.get(id); if (!b) bands.set(id, (b = paraBands(doc, id))); return b; };
+    const boxes = new Map<number, Doc>();
+    const boxDrawing = (id: number): Doc => {
+      let b = boxes.get(id);
+      if (!b) boxes.set(id, (b = subDoc(doc, (kind, x) => kind === 'caption' && x === id)));
+      return b;
+    };
+    // the parts an effect takes away from their boxes, and the ones turned in 3-D
+    const roamers = new Set(live.filter((a) => !STAYS_PUT.has(a.effect)).map((a) => partOf(this.parts, a.target)));
+    const turned = new Set(live.filter((a) => a.effect === 'turn3d').map((a) => partOf(this.parts, a.target)));
     const boxOfPart = (part: Part): Rect => {
       let r = boxMemo.get(part);
       if (r) return r;
       if (part.para !== undefined) {
         const id = Math.min(...part.sel.captions);
-        const band = paraBands(doc, id)[part.para] ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
+        const band = bandsOf(id)[part.para] ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
         // (room for the paragraph's side bearings)
         r = { x1: band.x1 - 8, y1: band.y1 - 2, x2: band.x2 + 8, y2: band.y2 + 2 };
       } else {
@@ -270,7 +290,7 @@ export class SlideFrames {
     const reach: Rect[] = [];
     for (const p of inOrder) {
       if (lifted.has(p)) {
-        reach.push(moving.has(p) && live.some((a) => !STAYS_PUT.has(a.effect) && partOf(this.parts, a.target) === p) ? ANYWHERE : boxOfPart(p));
+        reach.push(moving.has(p) && roamers.has(p) ? ANYWHERE : boxOfPart(p));
       } else if (reach.length && p.kind !== 'highlight' && !blank(p)) {
         const b = boxOfPart(p);
         if (reach.some((r) => overlap(r, b))) { lifted.add(p); reach.push(b); }
@@ -286,12 +306,11 @@ export class SlideFrames {
       let box: Rect = boxOfPart(part), one: Doc, turner: Turner | undefined;
       if (part.para !== undefined) {
         // the text box painted in the band of its paragraph, so the paragraph can move on its own
-        const id = Math.min(...part.sel.captions);
-        one = subDoc(doc, (kind, x) => kind === 'caption' && x === id);
+        one = boxDrawing(Math.min(...part.sel.captions));
       } else {
         one = part.kind === 'highlight' ? highlightDoc(doc, part.sel) : subDoc(doc, (kind, id) => inPart(part, kind, id), strip);
         // turned in 3-D: room for it at any angle
-        if (part.kind === 'drawing' && live.some((a) => a.effect === 'turn3d' && partOf(this.parts, a.target) === part)) {
+        if (part.kind === 'drawing' && turned.has(part)) {
           turner = new Turner(one);
           const r = turner.reach + doc.style.bondLength;
           const c = turner.centre;
@@ -304,7 +323,7 @@ export class SlideFrames {
       const { x: ox, y: oy, k } = this.at;
       const W = this.base.width, H = this.base.height;
       const px = { x1: Math.floor((ox + box.x1 * k) * dpr), y1: Math.floor((oy + box.y1 * k) * dpr), x2: Math.ceil((ox + box.x2 * k) * dpr), y2: Math.ceil((oy + box.y2 * k) * dpr) };
-      const roams = live.some((a) => !STAYS_PUT.has(a.effect) && partOf(this.parts, a.target) === part);
+      const roams = roamers.has(part);
       const whole = roams && (px.x2 - px.x1) * (px.y2 - px.y1) <= MAX_LAYER_PIXELS;
       const lo = (n: number) => (whole ? -Infinity : roams ? -n : 0), hi = (n: number) => (whole ? Infinity : roams ? 2 * n : n);
       const x = Math.max(lo(W), Math.min(hi(W), px.x1)), y = Math.max(lo(H), Math.min(hi(H), px.y1));
@@ -312,7 +331,7 @@ export class SlideFrames {
       canvas.width = Math.max(1, Math.min(hi(W), px.x2) - x);
       canvas.height = Math.max(1, Math.min(hi(H), px.y2) - y);
       const L: Layer = { part, canvas, box, x, y, ...(turner && !turner.empty ? { turner } : {}), ...(roams ? { roams } : {}) };
-      this.paintLayer(L, one);
+      this.paintLayer(L, one, part.para !== undefined);
       this.layers.push(L);
     }
   }
@@ -329,8 +348,8 @@ export class SlideFrames {
     return canvas;
   }
 
-  /** Paint a part (`one`: a drawing of it alone) on its layer's canvas, in its place on the slide. */
-  private paintLayer(L: { canvas: HTMLCanvasElement; box: Rect; x: number; y: number; roams?: boolean }, one: Doc): void {
+  /** Paint a part (`one`: a drawing of it alone, or `inBand`, of the text box it is a paragraph of) on its layer's canvas, in its place on the slide. */
+  private paintLayer(L: { canvas: HTMLCanvasElement; box: Rect; x: number; y: number; roams?: boolean }, one: Doc, inBand = false): void {
     const ctx = L.canvas.getContext('2d');
     if (!ctx) return;
     const { x, y, k } = this.at, d = this.dpr, shown = L.roams ? ANYWHERE : shownRect(this.page);
@@ -340,7 +359,7 @@ export class SlideFrames {
     ctx.beginPath();
     ctx.rect(r.x1, r.y1, Math.max(0, r.x2 - r.x1), Math.max(0, r.y2 - r.y1));
     ctx.clip();
-    drawDrawing(ctx, one);
+    drawDrawing(ctx, one, inBand ? L.box : undefined);
   }
 
   /** How the parts stand with `done` steps played and nothing running (for the pointer, which asks on every move). */
@@ -736,6 +755,7 @@ export class SlideFrames {
   }
 
   private tints = new Map<string, HTMLCanvasElement>();
+  private tintedText = new Map<string, Doc>();
 
   /**
    * A part in another colour (Colour Change): a shape's fill, text's colour, and anything else
@@ -749,6 +769,15 @@ export class SlideFrames {
     c.width = L.canvas.width;
     c.height = L.canvas.height;
     const part = L.part;
+    if (part.para !== undefined) {
+      // (a text box's paragraphs all from one drawing of it in this color)
+      const of = `${Math.min(...part.sel.captions)}|${colour}`;
+      let one = this.tintedText.get(of);
+      if (!one) this.tintedText.set(of, (one = recoloured(this.doc, part, colour)));
+      this.paintLayer({ ...L, canvas: c }, one, true);
+      this.tints.set(key, c);
+      return c;
+    }
     const own = part.kind === 'shape' || part.kind === 'text' ? recoloured(this.doc, part, colour) : null;
     if (own) this.paintLayer({ ...L, canvas: c }, own);
     else stamp(c, L.canvas, colour);
@@ -891,9 +920,11 @@ export function morphLook(doc: Doc, anims: Anim[], done: number, fired?: Map<str
   const out: MorphLook = { parts: [], paras: new Map(), strip: { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() } };
   const states = partStates(parts, live, done, -1, fired);
   const shows = (p: Part) => states.get(p)?.visible ?? true;
+  // (a text box split into its paragraphs has the same `sel` object in each of them)
+  const bySel = new Map<Selection, Part[]>();
+  for (const q of parts) if (q.para !== undefined) { const l = bySel.get(q.sel); if (l) l.push(q); else bySel.set(q.sel, [q]); }
   for (const p of whole) {
-    // (a text box split into its paragraphs has the same `sel` object in each of them)
-    const split = parts.filter((q) => q.para !== undefined && q.sel === p.sel);
+    const split = bySel.get(p.sel) ?? [];
     if (split.length) {
       const shown = split.filter(shows).map((q) => q.para!);
       if (!shown.length) continue;

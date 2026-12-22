@@ -13,7 +13,7 @@ import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isS
 import { arrowTextRefs, isLockedItem, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { figureHeld } from '../editor/frames';
-import { arrowMid, sweepThrough } from '../objects';
+import { arrowMid, arrowPoints, sweepThrough } from '../objects';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
 import { structureMover } from './move-structure';
@@ -580,18 +580,24 @@ class Layout {
   // ---------------------------------------------------------------- catalytic cycle
 
   cycle(anticlockwise: boolean, reagentArrows: boolean, start?: string, startAngle = -Math.PI / 2): void {
+    this.settle(1, (least) => [this.oneCycle(anticlockwise, reagentArrows, start, startAngle, least[0])], () => [0]);
+  }
+
+  /** One loop round its circle, at least `least` in radius; its radius. */
+  private oneCycle(anticlockwise: boolean, reagentArrows: boolean, start: string | undefined, startAngle: number, least: number): number {
     const nodes = this.sh.nodes, g = this.g, bond = this.bond;
     let path = this.sh.path!;
     const N = path.length;
     // a cycle closes on itself: add the step back to the start when it isn't there yet
-    if (!this.sh.closed && N > 1) this.sh.links.push({ from: path[N - 1], to: path[0], above: [], below: [], plusses: [], inside: [] });
+    // (once, though the cycle is laid out again a little wider for as long as its names clash)
+    if (!this.sh.closed && N > 1) { this.sh.links.push({ from: path[N - 1], to: path[0], above: [], below: [], plusses: [], inside: [] }); this.sh.closed = true; }
     // round a loop, any node can come first
     const first = start === undefined ? -1 : path.findIndex((i) => nodes[i].items.some((it) => it.ref === start));
     if (first > 0) path = this.sh.path = [...path.slice(first), ...path.slice(0, first)];
     const link = (k: number) => this.linkBetween(path[k], path[(k + 1) % N]);
     const size = (i: number) => Math.hypot(width(nodes[i].box), height(nodes[i].box));
     // a circle big enough for the structures with room for arrows between them
-    let R = Math.max(3 * bond, path.reduce((s, i) => s + size(i) + 3 * bond, 0) / (2 * Math.PI));
+    let R = Math.max(3 * bond, path.reduce((s, i) => s + size(i) + 3 * bond, 0) / (2 * Math.PI), least);
     const sign = anticlockwise ? -1 : 1;
     const angle = (k: number) => startAngle + sign * (2 * Math.PI * k) / N;
     let reach = 0;
@@ -628,10 +634,56 @@ class Layout {
       cen.y = this.origin.y + R + reach;
     }
     path.forEach((i, k) => this.placeNode(i, add(cen, fromAngle(angle(k), R))));
-    if (N < 2) return;
+    if (N < 2) return R;
     for (let k = 0; k < N; k++) { const l = link(k); if (!l) continue; const { s, e } = ends(k); this.arcStep(l, cen, R, s, e, reagentArrows); }
     // a caption on its own (the catalyst's name) goes in the middle
     if (this.sh.loose.length === 1) { const it = this.sh.loose[0]; this.shift(it, sub(cen, centre(it.box))); }
+    return R;
+  }
+
+  /**
+   * Lay loops out with `draw` (given the least radius of each; it answers with their radii), and while
+   * a name is on another name, a species or an arrow, again with the loops it is in (`loopsOf`: a
+   * node's or a link's, by its index) a little bigger. When that never clears, the layout with the least of it.
+   */
+  private settle(loops: number, draw: (least: number[]) => (number | undefined)[], loopsOf: (what: 'node' | 'link', i: number) => number[]): void {
+    let least: number[] = new Array<number>(loops).fill(0), best = { clashes: Infinity, least };
+    const again = () => { this.plan = { shifts: new Map(), arrows: new Map(), added: [], removed: this.plan.removed }; this.at.clear(); return draw(least); };
+    for (let tries = 0; tries < 16; tries++) {
+      const R = again(), met = this.clashes(loopsOf);
+      if (!met.length) return;
+      if (met.length < best.clashes) best = { clashes: met.length, least };
+      const grow = new Set(met.flat());
+      least = least.map((x, i) => (grow.has(i) ? 1.08 * Math.max(x, R[i] ?? 0) : x));
+    }
+    least = best.least;
+    again();
+  }
+
+  /** The loops of each pair of things laid out that are on each other: a name and another name, a species or an arrow. */
+  private clashes(loopsOf: (what: 'node' | 'link', i: number) => number[]): number[][] {
+    const { nodes, links, loose } = this.sh, pad = 0.2 * this.bond, out: number[][] = [];
+    const placed = (it: Item): Rect => { const d = this.plan.shifts.get(it.ref) ?? { x: 0, y: 0 }; return { x1: it.box.x1 + d.x, y1: it.box.y1 + d.y, x2: it.box.x2 + d.x, y2: it.box.y2 + d.y }; };
+    const names: { b: Rect; loops: number[] }[] = [];
+    links.forEach((l, i) => { for (const it of [...l.inside, ...l.above, ...l.below]) names.push({ b: placed(it), loops: loopsOf('link', i) }); });
+    const middles = loose.filter((it) => this.plan.shifts.has(it.ref)).map((it) => ({ b: placed(it), loops: [] as number[] }));
+    const species = nodes.flatMap((_, i) => { const b = this.at.get(i); return b ? [{ b, loops: loopsOf('node', i) }] : []; });
+    const all = [...names, ...middles, ...species], written = names.length + middles.length;
+    // (a catalyst's name in the middle a word's space away, or it reads on into the step's name beside it)
+    const middle = new Set(middles.map((x) => x.b));
+    all.slice(0, written).forEach((p, i) => {
+      for (const q of all.slice(i + 1)) {
+        const by = middle.has(p.b) || middle.has(q.b) ? 0.8 * this.bond : pad;
+        if (p.b.x1 < q.b.x2 + by && q.b.x1 < p.b.x2 + by && p.b.y1 < q.b.y2 && q.b.y1 < p.b.y2) out.push([...p.loops, ...q.loops]);
+      }
+    });
+    const step = new Map(links.map((l, i) => [l.arrow?.id, i]));
+    const arrows = [...[...this.plan.arrows].map(([id, r]) => ({ r, loops: loopsOf('link', step.get(id) ?? -1) })), ...this.plan.added.map((r) => ({ r, loops: loopsOf('link', step.get(r.reagentOf?.arrow) ?? -1) }))];
+    for (const { r, loops } of arrows) {
+      const line = arrowPoints(r, 48);
+      for (const n of all.slice(0, written)) if (line.some((p) => p.x > n.b.x1 && p.x < n.b.x2 && p.y > n.b.y1 && p.y < n.b.y2)) out.push([...n.loops, ...loops]);
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- several loops
@@ -676,17 +728,20 @@ class Layout {
       const p = sub(centre(nodes[net.loops[0].nodes[0]].box), was[0]);
       start = Math.hypot(p.x, p.y) > bond ? Math.round(Math.atan2(p.y, p.x) / (Math.PI / 12)) * (Math.PI / 12) : -Math.PI / 2;
     }
-    const place = layoutNet(net, links, { boxes: nodes.map((n) => ({ w: width(n.box), h: height(n.box) })), need, inward, inwide, middle, straight }, { bond, gap: this.g, anticlockwise, startAngle: start });
     const o = was[0];
-    nodes.forEach((_, i) => this.placeNode(i, add(o, place.at[i])));
-    L.forEach((l, k) => {
-      const st = place.steps[k];
-      if (!st) return;
-      if (st.kind === 'line') { this.straight(l, add(o, st.tail), add(o, st.head)); return; }
-      const ring = place.rings[st.loop];
-      this.arcStep(l, add(o, ring.c), ring.R, st.s, st.e, reagentArrows, { tail: add(o, st.tail), head: add(o, st.head) }, st.crowded);
-    });
-    for (const [i, it] of middles) if (place.rings[i]) this.shift(it, sub(add(o, place.rings[i].c), centre(it.box)));
+    this.settle(net.loops.length, (least) => {
+      const place = layoutNet(net, links, { boxes: nodes.map((n) => ({ w: width(n.box), h: height(n.box) })), need, inward, inwide, middle, straight, least }, { bond, gap: this.g, anticlockwise, startAngle: start });
+      nodes.forEach((_, i) => this.placeNode(i, add(o, place.at[i])));
+      L.forEach((l, k) => {
+        const st = place.steps[k];
+        if (!st) return;
+        if (st.kind === 'line') { this.straight(l, add(o, st.tail), add(o, st.head)); return; }
+        const ring = place.rings[st.loop];
+        this.arcStep(l, add(o, ring.c), ring.R, st.s, st.e, reagentArrows, { tail: add(o, st.tail), head: add(o, st.head) }, st.crowded);
+      });
+      for (const [i, it] of middles) if (place.rings[i]) this.shift(it, sub(add(o, place.rings[i].c), centre(it.box)));
+      return place.rings.map((r) => r?.R);
+    }, (what, i) => net.loops.flatMap((lp, k) => ((what === 'node' ? lp.nodes : lp.links).includes(i) ? [k] : [])));
   }
 
   /**
@@ -712,7 +767,10 @@ class Layout {
       let dist0 = inward ? -from : from;
       for (const it of its) {
         const ext = radial(it, a);
-        const c = add(cen, mul(rad, R + dist0 + (inward ? -ext : ext)));
+        let c = add(cen, mul(rad, R + dist0 + (inward ? -ext : ext)));
+        // (a wide name beside a slanting stretch of the circle: further in, until its corners are clear of the arc too)
+        const far = () => Math.hypot(Math.abs(c.x - cen.x) + width(it.box) / 2, Math.abs(c.y - cen.y) + height(it.box) / 2);
+        if (inward) for (let t = 0; t < 40 && far() > R - from && dot(sub(c, cen), rad) > 0; t++) { c = sub(c, mul(rad, 0.1 * bond)); dist0 -= 0.1 * bond; }
         this.shift(it, sub(c, centre(it.box)));
         dist0 += (inward ? -1 : 1) * (2 * ext + spacing(bond).stack);
       }

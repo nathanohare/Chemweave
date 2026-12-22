@@ -16,7 +16,10 @@ import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { circledRingsThroughBond } from '../chem/aromatic';
 import type { Rect, Vec } from '../geom';
-import { carbonCharge, type Renderer } from '../render/renderer';
+import { piLooksOf, type PiLook } from '../chem/hapto';
+import { carbonCharge, FONT_STACK, measureText, type Renderer } from '../render/renderer';
+import { hDotOver } from '../render/atom-marks';
+import { colorChannels } from '../render/css-color';
 import { radicalDotSpots, RADICAL_DOT } from '../render/radical-dots';
 
 export type RGB = [number, number, number];
@@ -27,7 +30,10 @@ export interface Glyph extends GlyphRun {
   attach: boolean;
 }
 
-export interface MLabel {
+/** The font a label (or a charge) is set in, where it is not the drawing's label font set plain. */
+export interface Face { font?: string; bold?: boolean }
+
+export interface MLabel extends Face {
   /** The label as drawn, left to right (OH or HO), without its charge. */
   shown: string;
   /** The same label whichever way round it is drawn (HO and OH both "OH"). */
@@ -43,7 +49,9 @@ export interface MLabel {
   color: RGB;
 }
 
-export interface MCharge {
+export interface MCharge extends Face {
+  /** Beside a label: where a bond touches the sign, and where one that does stops, relative to the atom. */
+  sign?: { hit: Rect[]; cut: Rect[] };
   value: number;
   glyph: GlyphRun;
   color: RGB;
@@ -61,6 +69,8 @@ export interface MNode {
    * glyph's half width and baseline).
    */
   dots?: (GlyphRun & { spot?: { x: number; y: number } })[];
+  /** A ring-fusion H on a bare atom (H-Dot or H-Dash), its line width, and whether the dash goes over the atom. */
+  hDot?: { kind: 'dot' | 'dash'; lw: number; over: boolean };
   color: RGB;
   /** Which drawn structure (fragment) it belongs to: its smallest atom id. */
   frag: string;
@@ -75,6 +85,27 @@ export interface MNode {
   /** ChemDraw's own atom number on such a pose (AtomNumber), which survives a change of pose. */
   anum?: string;
 }
+
+/** The widths and distances one bond is drawn with (its own, where it has them), in points. */
+export interface BondLook {
+  line: number;
+  bold: number;
+  hash: number;
+  /** Between the lines of a multiple bond. */
+  gap: number;
+  /** Full width of a wedge's wide end. */
+  wedge: number;
+  /** The bond length its waves are sized by. */
+  len: number;
+}
+
+/**
+ * What a bond's main line is drawn as: a display, 'dashed' (the even dashes of a double bond's
+ * dashed line) or 'cross' (the crossed lines of an either double bond).
+ */
+export type MainLook = BondDisplay | 'dashed' | 'cross';
+/** What a double bond's second line is drawn as, where it isn't a plain line. */
+export type SecondLook = 'dashed' | 'bold' | 'hash';
 
 export interface MBond {
   key: string;
@@ -98,8 +129,20 @@ export interface MBond {
   w: number;
   /** Size relative to the drawing style. */
   s: number;
-  /** Rungs of a hashed bond, counted on the drawing at rest so a stretching bond keeps them. */
+  /** Hashes, dashes, dots or waves along it, counted on the drawing at rest so a stretching bond keeps them (0: counted as it is drawn). */
   rungs: number;
+  /** The rest is as the still drawing has it at rest; a bond without them is a plain one in the drawing's style. */
+  look?: BondLook;
+  main?: MainLook;
+  second?: SecondLook;
+  /** Which side its second line is on as drawn (as doubleSide), 0 for a centred pair. */
+  side?: number;
+  /** Which ends are at a bare atom with other bonds (the hashes stop short of those). */
+  bare?: [boolean, boolean];
+  /** Whether its second atom shows a label (a wavy wedge keeps clear of it). */
+  farLabel?: boolean;
+  /** A ligand bonded face on, drawn as a line to each of its atoms: those atoms, and the metal. */
+  spokes?: { from: string; to: string[] };
 }
 
 export interface MStyle {
@@ -122,6 +165,8 @@ export class MScene {
   bonds = new Map<string, MBond>();
   /** Rings drawn with a circle inside, as atom keys in order round the ring. */
   circles: string[][] = [];
+  /** Open ligands bonded to a metal as one (an allyl, a diene), drawn with an arc along them: atom keys in order. */
+  arcs: string[][] = [];
   private nbrMemo: Map<string, string[]> | null = null;
   ringMemo = new Map<string, string[] | null>();
   /**
@@ -189,6 +234,7 @@ export class MScene {
     for (const [k, n] of this.nodes) out.nodes.set(k, { ...n, p: { x: n.p.x + dx, y: n.p.y + dy } });
     out.bonds = this.bonds;
     out.circles = this.circles;
+    out.arcs = this.arcs;
     return out;
   }
 
@@ -225,9 +271,8 @@ export class MScene {
 
 export function hexRgb(hex: string | undefined): RGB {
   if (!hex) return [0, 0, 0];
-  const h = hex.replace('#', '');
-  if (h.length === 3) return [0, 1, 2].map((i) => parseInt(h[i] + h[i], 16) / 255) as RGB;
-  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as RGB;
+  const c = colorChannels(hex);
+  return c ? [c[0] / 255, c[1] / 255, c[2] / 255] : [0, 0, 0];
 }
 
 export function styleOf(doc: Doc, font: string): MStyle {
@@ -264,6 +309,17 @@ export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: M
   }
   // rings drawn with a circle
   const seen = new Set<string>();
+  // (a ring bonded to a metal as one, drawn delocalized, is drawn with a circle too, and an allyl with an arc)
+  for (const b of doc.bonds.values()) {
+    if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
+    for (const look of delocalIn(doc, b)) {
+      const list = look.kind === 'ring' ? look.ring : look.chain;
+      const key = [...list].sort((x, y) => x - y).join(',');
+      if (seen.has(key) || !list.every((id) => ids.has(id))) continue;
+      seen.add(key);
+      (look.kind === 'ring' ? sc.circles : sc.arcs).push(list.map(String));
+    }
+  }
   for (const b of doc.bonds.values()) {
     if (!b.circle || b.order !== 1.5 || !ids.has(b.a1) || !ids.has(b.a2)) continue;
     for (const ring of circledRingsThroughBond(doc, b.id)) {
@@ -317,6 +373,11 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
   /** The way out a charge beside a bare atom takes (its radical's dots keep clear of it). */
   let chargeWay: Vec | null = null;
   const lay = info.layout;
+  // (its own font, and bold, as the renderer sets them)
+  const stack = r.stackOf(a), bold = !!lay?.bold;
+  const face: Face = { ...(stack !== r.labelFontStack() ? { font: stack } : {}), ...(bold ? { bold } : {}) };
+  const width = (g: GlyphRun) => measureText(g.text, g.size, stack, [g.italic && 'italic', (bold || g.bold) && 'bold'].filter(Boolean).join(' '));
+  const rel = (q: Rect): Rect => ({ x1: q.x1 - a.x, y1: q.y1 - a.y, x2: q.x2 - a.x, y2: q.y2 - a.y });
   if (lay) {
     const m = atomMargin(doc.style, a);
     const runs = lay.runs.filter((_, i) => i !== lay.charge);
@@ -324,21 +385,23 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const ink = ownInk(lay, m);
     // the glyph the bonds meet sits on the atom: the run across x = 0 on the label's own line
     const main = runs.length ? runs[0].dy : 0;
-    let at = runs.findIndex((g) => Math.abs(g.dy - main) < 0.01 && g.dx <= 0.01 && g.dx + r.measure(g.text, g.size) >= -0.01);
+    let at = runs.findIndex((g) => Math.abs(g.dy - main) < 0.01 && g.dx <= 0.01 && g.dx + width(g) >= -0.01);
     if (at < 0) at = 0;
     const glyphs = runs.map((g, i) => ({ ...g, attach: i === at }));
     const shown = runs.map((g) => g.text).join('');
     const spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), false, !!a.showCarbon);
     const canon = spec ? spec.tokens.map((t) => t.text + (t.count > 1 ? t.count : '')).join('') + (spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '') : shown;
     const head = spec?.tokens[0]?.text ?? '';
-    label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, ink, margin: m, color };
-    if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color };
+    label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, ink, margin: m, color, ...face };
+    if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color, ...face, ...(info.charge ? { sign: { hit: info.charge.hit.map(rel), cut: info.charge.cut.map(rel) } } : {}) };
   } else if (a.charge) {
     // a charge beside a bare carbon, placed as the renderer places it
-    const { text, size, at } = carbonCharge(doc, a);
-    const out = { x: at.x - a.x, y: at.y - a.y }, l = Math.hypot(out.x, out.y) || 1;
-    chargeWay = { x: out.x / l, y: out.y / l };
-    charge = { value: a.charge, glyph: { text, dx: out.x - r.measure(text, size) / 2, dy: out.y + size * 0.35, size }, color };
+    const c = carbonCharge(doc, a), away = Math.hypot(c.at.x - a.x, c.at.y - a.y) || 1;
+    chargeWay = { x: (c.at.x - a.x) / away, y: (c.at.y - a.y) / away };
+    charge = {
+      value: a.charge, color, ...(FONT_STACK !== r.labelFontStack() ? { font: FONT_STACK } : {}),
+      glyph: { text: c.text, dx: c.at.x - a.x - measureText(c.text, c.size) / 2, dy: c.at.y - a.y + c.size * 0.35, size: c.size },
+    };
   }
   // a radical-ion sign (•+, •−) keeps its dot in front of the sign: a sign that starts where a label
   // ends (at or past the right edge of the label's letters) has the dot start there and follows it
@@ -346,7 +409,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
   // bare atom) the sign stays where it is and the dot goes before it
   if (charge && circled && a.radical === 'doublet') {
     const g = charge.glyph;
-    const labelEnd = label?.glyphs.length ? Math.max(...label.glyphs.map((x) => x.dx + r.measure(x.text, x.size))) : Infinity;
+    const labelEnd = label?.glyphs.length ? Math.max(...label.glyphs.map((x) => x.dx + width(x))) : Infinity;
     charge.glyph = { ...g, text: DOT + g.text, dx: g.dx >= labelEnd - 0.01 ? g.dx : g.dx - r.measure(DOT, g.size) };
   }
   const kind = kindIn(doc, a);
@@ -360,30 +423,91 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const dots = radicalDotSpots(doc, a, lay?.boxes ?? [], size, false, chargeWay ? [chargeWay] : []).map((p) => ({ text: DOT, dx: p.x - a.x - w / 2, dy: p.y - a.y + ds * DOT_MIDDLE, size: ds, spot: { x: p.x - a.x, y: p.y - a.y } }));
     if (dots.length) out.dots = dots;
   }
+  if (a.hDot && !lay) out.hDot = { kind: a.hDot === 'dot' ? 'dot' : 'dash', lw: doc.style.lineWidth * (a.s ?? 1), over: hDotOver(doc, a) };
   if (kind.attach) out.at = kind.attach;
   if (a.xyz) out.xyz = a.xyz;
   return out;
 }
 
-function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
-  const k = b.s ?? 1;
-  const st = doc.style;
-  let rungs = 0;
-  if (b.display === 'hashWedge' || b.display === 'hash') {
-    const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
-    const [s, e] = r.bondEnds(doc, p, q);
-    rungs = Math.min(MAX_HASHES, Math.max(2, Math.floor(Math.hypot(e.x - s.x, e.y - s.y) / bondWidths(st, b).hashSpacing)));
+/** The rings and open chains, each bonded to a metal as one, that a bond is drawn delocalized in (none for any other bond). */
+function delocalIn(doc: Doc, b: Bond): PiLook[] {
+  return b.display === 'solid' && (b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) ? piLooksOf(doc, b) : [];
+}
+
+/** What the renderer draws a bond's main line as (Renderer.bondPaths), by its order and side. */
+function mainLook(b: Bond, order: number, side: number): MainLook {
+  const d = b.display;
+  if (b.order === 1.5 && b.circle) return d === 'bold' ? d : 'solid';
+  if (d === 'dative') return d;
+  if (order === 4) return 'solid';
+  if (order === 3) return d === 'bold' ? d : 'solid';
+  if (order !== 2) return d;
+  if (d === 'dash') return 'dashed';
+  if (d === 'wavy') return b.order === 2 ? 'cross' : 'solid';
+  if (d === 'wedge' || d === 'hashWedge' || d === 'hash' || d === 'bold') return d;
+  return !side && (d === 'hollowWedge' || d === 'wavyWedge') ? d : 'solid';
+}
+
+/**
+ * How many hashes, dashes, dots or waves the renderer draws along a bond of length L (0 where it
+ * draws none). `bare`: which ends are at a bare atom with other bonds; `label`: its far end has one.
+ */
+export function marksAlong(main: MainLook, L: number, k: BondLook, bare: readonly [boolean, boolean], label: boolean): number {
+  const cap = (n: number, least: number) => Math.min(MAX_HASHES, Math.max(least, n || 0));
+  switch (main) {
+    case 'hash':
+    case 'hashWedge': return cap(Math.floor((L - (bare[0] ? Math.min(k.hash, L / 3) : 0) - (bare[1] ? Math.min(k.hash, L / 3) : 0) - k.line) / k.hash) + 1, 2);
+    case 'dash': return cap(Math.floor(L / (2.5 * k.hash)) + 1, 1);
+    case 'ionic': return cap(Math.floor(L / (2.5 * k.hash)) + 1, 2);
+    case 'hydrogen': return cap(Math.floor(L / (3 * k.line)) + 1, 2);
+    case 'wavy': return cap(Math.round(L / (k.len * 0.11)), 2);
+    case 'wavyWedge': return cap(Math.round((label ? L - Math.min(k.wedge / 2 + k.line, L * 0.3) : L) / (k.len * 0.075)), 3);
+    default: return 0;
   }
-  const order = b.order === 1.5 ? 2 : b.order;
+}
+
+function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
+  const st = doc.style, w = bondWidths(st, b);
+  const own = { ...st, boldWidth: w.boldWidth, bondLength: w.bondLength, bondSpacing: w.bondSpacing };
+  const look: BondLook = { line: w.lineWidth, bold: w.boldWidth, hash: w.hashSpacing, gap: doubleBondGap(own), wedge: wedgeWidth(own), len: w.bondLength };
+  const ringed = delocalIn(doc, b).length > 0;
+  // (a dative bond is one arrow whatever its order; an aromatic bond with a circle, or drawn as one line, is one line)
+  const one = b.display === 'dative' || ringed || (b.order === 1.5 && (!!b.circle || !!b.plain));
+  const order = one ? 1 : b.order === 1.5 ? 2 : b.order;
+  // (an either double bond is two crossed lines, whichever side its second line was on)
+  const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : 0;
+  const main = ringed ? 'solid' : mainLook(b, order, side);
+  const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+  const label = (a: Atom) => r.atomInfo(doc, a).boxes.length > 0;
+  const bare: [boolean, boolean] = [doc.degree(p.id) > 1 && !label(p), doc.degree(q.id) > 1 && !label(q)];
+  const farLabel = label(q);
+  let rungs = 0;
+  // (a centred pair's hashed line runs on to meet the bonds beside it, so its hashes are counted as it is drawn)
+  if (order !== 2 || side) {
+    const [s, e] = r.bondEnds(doc, p, q);
+    rungs = marksAlong(main, Math.hypot(e.x - s.x, e.y - s.y), look, bare, farLabel);
+  }
+  const aromatic = b.order === 1.5 && !one;
+  const second: SecondLook | undefined = order !== 2 || main === 'cross' ? undefined : aromatic || b.line2 === 'dash' ? 'dashed' : b.line2;
+  const multi = b.spokes ? (q.multi ? q : p.multi ? p : null) : null;
   return {
     key: String(b.id), id: b.id, b: String(b.a1), e: String(b.a2),
-    order: b.order === 1.5 && b.circle ? 1 : order,
-    aromatic: b.order === 1.5 && !b.circle,
-    ...(b.order === 1.5 ? { delocal: true } : {}),
-    display: b.display, dpos: b.dpos, z: bondLayer(b), color: hexRgb(b.color),
-    // (a bold triple bond is drawn at the bold width too: its lines share one width here)
-    w: b.display === 'bold' && (order === 1 || order === 3) ? bondWidths(st, b).boldWidth : st.lineWidth * k, s: k, rungs,
+    order, aromatic,
+    ...(b.order === 1.5 || ringed ? { delocal: true } : {}),
+    display: b.display, dpos: b.dpos,
+    // (lines to each atom of a ligand pass behind the other bonds, as the still drawing has them)
+    z: multi ? b.z ?? -b.id : bondLayer(b), color: hexRgb(b.color),
+    w: main === 'bold' ? look.bold : look.line, s: b.s ?? 1, rungs,
+    look, main, side, bare, farLabel, ...(second ? { second } : {}),
+    ...(multi ? { spokes: { from: String(multi === q ? p.id : q.id), to: multi.multi!.map(String) } } : {}),
   };
+}
+
+/** A bond's widths: its own, or the drawing's at its size. */
+export function lookOf(sc: MScene, b: MBond): BondLook {
+  if (b.look) return b.look;
+  const st = sc.style, k = b.s || 1;
+  return { line: st.lineWidth * k, bold: st.boldWidth * k, hash: st.hashSpacing * k, gap: st.gap * k, wedge: st.wedge * k, len: st.bondLength * k };
 }
 
 // ------------------------------------------------------------------ rings
@@ -465,6 +589,37 @@ export function doubleRing(sc: MScene, bid: string): string[] | null {
   return best;
 }
 
+/** How far, on balance, atoms lie to a bond's +1 side (as doubleSide has it: right of p0→p1 on screen), or below 0 to the other. */
+function lean(keys: string[], p0: Vec, p1: Vec, at: (k: string) => Vec | undefined): number {
+  const dx = p1.x - p0.x, dy = p1.y - p0.y, L = Math.hypot(dx, dy);
+  if (L < 1e-9) return 0;
+  let s = 0;
+  for (const k of keys) { const q = at(k); if (q) s += ((q.y - p0.y) * dx - (q.x - p0.x) * dy) / L; }
+  return Math.abs(s) > 1e-6 ? s : 0;
+}
+
+const sideRefMemo = new WeakMap<MScene, Map<string, string[] | null>>();
+
+/** The atoms a double bond's second line is drawn towards: the smallest ring on that side, or else the neighbours there. */
+function sideRef(sc: MScene, bid: string): string[] | null {
+  let memo = sideRefMemo.get(sc);
+  if (!memo) sideRefMemo.set(sc, (memo = new Map()));
+  const got = memo.get(bid);
+  if (got !== undefined) return got;
+  const b = sc.bonds.get(bid)!, p0 = sc.nodes.get(b.b)!.p, p1 = sc.nodes.get(b.e)!.p;
+  const at = (k: string) => sc.nodes.get(k)?.p;
+  const there = (ks: string[]) => lean(ks, p0, p1, at) * (b.side ?? 0) > 0;
+  const rings = ringsThrough(sc, bid).filter(there);
+  let ref: string[] | null = rings.length ? rings.reduce((x, y) => (y.length < x.length ? y : x)) : null;
+  if (!ref) {
+    const near = [...sc.nbr.get(b.b)!.filter((k) => k !== b.e), ...sc.nbr.get(b.e)!.filter((k) => k !== b.b)];
+    const on = near.filter((k) => there([k]));
+    ref = on.length ? on : near.length ? near : null;
+  }
+  memo.set(bid, ref);
+  return ref;
+}
+
 /**
  * Which side of a double bond its second line goes: +1 or −1 along the bond's left normal
  * (perp of begin→end), or 0 for a pair centred on the bond. A side chosen by hand is kept;
@@ -478,9 +633,17 @@ export function doubleSide(sc: MScene, bid: string, P: Map<string, Vec>): number
   const L = Math.hypot(dx, dy);
   if (L < 1e-9) return 0;
   const n = { x: -dy / L, y: dx / L };
+  // the side the drawing has it on, kept with the atoms it is towards as they move
+  if (b.side === 0) return 0;
   if (b.dpos === 'right') return 1;
   if (b.dpos === 'left') return -1;
   if (b.dpos === 'center') return 0;
+  if (b.side !== undefined) {
+    const ref = sideRef(sc, bid);
+    const rest = ref ? lean(ref, sc.nodes.get(b.b)!.p, sc.nodes.get(b.e)!.p, (k) => sc.nodes.get(k)?.p) : 0;
+    const now = rest ? lean(ref!, p0, p1, (k) => P.get(k)) : 0;
+    return now && now * rest < 0 ? -b.side : b.side;
+  }
   const ring = doubleRing(sc, bid);
   if (ring) {
     let cx = 0, cy = 0, k = 0;
