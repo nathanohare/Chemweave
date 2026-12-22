@@ -47,12 +47,16 @@ function headerSize(b: Uint8Array, mime: string): { w: number; h: number } | nul
   return null;
 }
 
+/** How much of a JPEG's start is looked at for its orientation (the tag is in its first segments), so every reader finds the same one. */
+export const TURN_WITHIN = 180000;
+
 /**
  * Where a JPEG's Exif Orientation value is (CIPA DC-008, Exif 2.32, 4.5.2 and 4.6.4: the first APP1
  * segment that starts "Exif", a TIFF header, and tag 0x0112 in its first directory), and in which
  * byte order; null where there is none. Damaged data has none: nothing outside the segment is read.
  */
-function orientationAt(b: Uint8Array): { at: number; little: boolean } | null {
+function orientationAt(file: Uint8Array): { at: number; little: boolean } | null {
+  const b = file.subarray(0, TURN_WITHIN);
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (b[0] !== 0xff || b[1] !== 0xd8) return null;
   let i = 2;

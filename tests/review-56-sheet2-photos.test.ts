@@ -10,6 +10,7 @@ import { svgPng } from '../src/cli/png';
 import { Deck } from '../src/deck/deck';
 import { newDocument, type DocText } from '../src/document/document';
 import { Doc } from '../src/model';
+import { documentPictureSvgToShare } from '../src/io/clipboard';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readDocx } from '../src/io/docx-read';
@@ -80,6 +81,14 @@ describe('a photo\'s size', () => {
     const whole = JPEG(exif(6));
     for (let n = 0; n < whole.length; n++) expect(() => imageSize(whole.slice(0, n), 'image/jpeg')).not.toThrow();
   });
+  it('is read alike by the size and the writers, however far into the file the tag is', () => {
+    for (const [segments, size] of [[2, { w: 8, h: 16 }], [4, { w: 16, h: 8 }]] as const) {
+      const far = Array.from({ length: segments }, () => segment(0xe2, Array(60000).fill(0))).flat();
+      const bytes = JPEG([...far, ...exif(6)]), uri = dataUrl(bytes, 'image/jpeg');
+      expect(imageSize(bytes, 'image/jpeg')).toEqual(size);
+      expect(itemsToSvg([{ kind: 'image', src: uri, x: 0, y: 0, w: 40, h: 40 } as Item], BOX).includes('matrix(')).toBe(size.w === 8);
+    }
+  });
   it('is not taken from a later Exif segment, or one after the picture starts', () => {
     expect(imageSize(JPEG([...exif(1), ...exif(6)]), 'image/jpeg')).toEqual({ w: 16, h: 8 });
     const late = JPEG(); const at = late.length - 2;
@@ -137,6 +146,11 @@ describe('a turned photo in an SVG file', () => {
     // (nor turned twice in one that does)
     if (turn > 1) expect(itemsToSvg([item(turn)], BOX)).not.toContain(src(turn));
   });
+  it.each(TURNS)('is the right way up in Copy as SVG of a Document\'s picture, orientation %i', async (turn) => {
+    const { svg } = (await documentPictureSvgToShare({ kind: 'picture', src: src(turn), w: 40, h: 40 }))!;
+    expect(whiteSide(drawn(svg))).toBe(WHITE[turn]);
+    if (turn > 1) expect(svg).not.toContain(src(turn));
+  });
   it('is cropped as it is shown', () => {
     // orientation 6: white above, black below; the top half cut away leaves black
     const p = drawn(itemsToSvg([item(6, { crop: { l: 0, t: 0.5, r: 0, b: 0 } })], BOX), 240);
@@ -170,6 +184,18 @@ describe('a turned photo in Office files', () => {
     for (const k of pics) expect(side(pptx[k]), k).toEqual(want);
     const rels = strFromU8(pptx['ppt/slides/_rels/slide1.xml.rels']);
     expect(rels.split('../media/').length - 1).toBeGreaterThanOrEqual(1);
+  });
+  it('is made upright once, not again at every save', async () => {
+    let made = 0;
+    const count = { async picture() { return null; }, svgToPng: (svg: string, w: number, h: number) => { made++; return svgToPng(svg, w, h); } } as never;
+    // (a photo of its own, by the bytes after its end: none of the others' copies fit it)
+    const once = (n: number) => { const d = doc(6); (d.objects[1] as { src: string }).src = dataUrl(new Uint8Array([...JPEG(exif(6)), n]), 'image/jpeg'); return d; };
+    const first = await writeDocx(once(1), count);
+    const again = await writeDocx(once(1), count);
+    expect(made).toBe(1);
+    expect(media(again, /^word\/media\//)).toEqual(media(first, /^word\/media\//));
+    await writeDocx(once(2), count);
+    expect(made).toBe(2);
   });
   it('is saved as it is when it is not turned', async () => {
     expect(media(await writeDocx(doc(1), PICTURES), /^word\/media\//)).toEqual(JPEG(exif(1)));

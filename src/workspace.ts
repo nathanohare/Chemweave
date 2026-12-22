@@ -1652,7 +1652,11 @@ export class Workspace {
     return '';
   }
 
+  /** Tabs whose Save has just asked about keeping the CSV or SD format, a workbook chosen: Save As does not ask again. */
+  private workbookChosen = new WeakSet<Tab>();
+
   async saveAs(tab: Tab = this.active): Promise<boolean> {
+    const asWorkbook = this.workbookChosen.delete(tab);
     if (tab.mode === 'si') return this.hooks.si ? this.hooks.si.saveAs(tab) : false;
     tab = this.mainOf(tab);
     const types = SAVE_TYPES[tab.mode];
@@ -1663,7 +1667,7 @@ export class Workspace {
     let workbook = lost !== '', asked = false;
     // (a browser with no Save window downloads the name offered: the question about keeping the
     // format comes first there, and is not asked again as the file is written)
-    if (workbook && this.hooks.valuesFile && savesAsDownload()) {
+    if (workbook && !asWorkbook && this.hooks.valuesFile && savesAsDownload()) {
       const answer = await this.hooks.valuesFile(tab.name, ext === 'csv' ? 'csv' : 'sd', lost);
       if (answer === 'cancel' || !this.tabs.includes(tab)) return false;
       workbook = answer === 'save-as';
@@ -1745,7 +1749,7 @@ export class Workspace {
         if (lost && !asked && this.hooks.valuesFile) {
           const answer = await this.hooks.valuesFile(name, ext === 'csv' ? 'csv' : 'sd', lost);
           if (answer === 'cancel') return false;
-          if (answer === 'save-as') return 'save-as';
+          if (answer === 'save-as') { this.workbookChosen.add(tab); return 'save-as'; }
         }
         if ((ext === 'xlsx' || ext === 'xlsm') && VALUES_FILES.has(extensionOf(tab.name)) && excelLimitNote(tab.book) && this.hooks.excelLimit && !(await this.hooks.excelLimit(name))) return false;
       }

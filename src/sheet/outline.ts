@@ -254,19 +254,22 @@ export interface SubtotalOptions {
 const SUBTOTAL_LABEL = /(?:^Grand | )(?:Total|Sum|Count Numbers|Count|Average|Max|Min|Product|StdDevp|StdDev|Varp|Var)$/;
 
 const SUBTOTAL_START = /^=\s*SUBTOTAL\s*\(/i;
-/** SUBTOTAL of one cell or of one block, and nothing else: its column and rows. */
-const SUBTOTAL_BLOCK = /^=\s*SUBTOTAL\s*\(\s*\d{1,3}\s*,\s*\$?([A-Z]{1,3})\$?(\d{1,7})(?:\s*:\s*\$?([A-Z]{1,3})\$?(\d{1,7}))?\s*\)\s*$/i;
+/** SUBTOTAL of one cell or of one block, and nothing else: the sheet when it names one, the column and rows. */
+const SUBTOTAL_BLOCK = /^=\s*SUBTOTAL\s*\(\s*\d{1,3}\s*,\s*(?:(?:'((?:[^']|'')+)'|([^\s!'(),:]+))!)?\$?([A-Z]{1,3})\$?(\d{1,7})(?:\s*:\s*\$?([A-Z]{1,3})\$?(\d{1,7}))?\s*\)\s*$/i;
+
+/** The rows a subtotal's row adds up, and whether something stands in its row outside the table. */
+interface LaidOut { top: number; bottom: number; beside: boolean }
 
 /**
  * Whether a row is laid out as Subtotal lays one out, for a file whose labels are in another language
  * ("Wasser Ergebnis"): one text label, SUBTOTAL formulas that each add up the rows right above or
  * right below in their own column (only other SUBTOTAL rows between: Excel's Grand Total leaves
- * out the last group's), nothing else in the whole row, and those rows grouped under it in the
+ * out the last group's), nothing else in the table's part of the row, and those rows grouped under it in the
  * outline, as Subtotal always leaves them: a total typed by hand looks the same but for that, and
- * these rows are deleted.
+ * these rows are deleted. Null for any other row.
  */
-const laidOutAsSubtotal = (s: Sheet, r: number, R: Range): boolean => {
-  let labels = 0, sums = 0;
+const laidOutAsSubtotal = (s: Sheet, r: number, R: Range): LaidOut | null => {
+  let labels = 0, sums = 0, first = Infinity, end = -1, beside = false;
   // whether only rows with a SUBTOTAL in this column lie between two rows (as many as an outline has levels)
   const onlySums = (c: number, from: number, to: number) => {
     if (to - from >= MAX_LEVEL) return false;
@@ -276,33 +279,59 @@ const laidOutAsSubtotal = (s: Sheet, r: number, R: Range): boolean => {
   const level = (i: number) => s.rowLevels.get(i) ?? 0;
   for (let c = 0, last = Math.max(R.c2, s.lastCol); c <= last; c++) {
     const cell = s.cell(r, c);
-    if (cell?.structure) return false;
     const text = cell?.input;
+    if (c < R.c1 || c > R.c2) { if (text || cell?.structure) beside = true; continue; }
+    if (cell?.structure) return null;
     if (!text) continue;
-    if (c < R.c1 || c > R.c2) return false;
     if (!text.startsWith('=')) {
-      if (++labels > 1 || typeof readTyped(text).value !== 'string') return false;
+      if (++labels > 1 || typeof readTyped(text).value !== 'string') return null;
       continue;
     }
     const m = SUBTOTAL_BLOCK.exec(text);
-    if (!m) return false;
-    const col = colName(c), a = Number(m[2]) - 1, b = m[4] ? Number(m[4]) - 1 : a;
-    if (m[1].toUpperCase() !== col || (m[3] ?? m[1]).toUpperCase() !== col) return false;
+    if (!m) return null;
+    const sheet = m[1]?.replace(/''/g, "'") ?? m[2];
+    if (sheet !== undefined && sheet.toUpperCase() !== s.name.toUpperCase()) return null;
+    const col = colName(c), a = Number(m[4]) - 1, b = m[6] ? Number(m[6]) - 1 : a;
+    if (m[3].toUpperCase() !== col || (m[5] ?? m[3]).toUpperCase() !== col) return null;
     const top = Math.min(a, b), bottom = Math.max(a, b);
-    if (top <= R.r1 || level(top) <= level(r) || level(bottom) <= level(r)) return false;
-    if (!(bottom < r && onlySums(c, bottom + 1, r - 1)) && !(top > r && onlySums(c, r + 1, top - 1))) return false;
+    if (top <= R.r1 || level(top) <= level(r) || level(bottom) <= level(r)) return null;
+    if (!(bottom < r && onlySums(c, bottom + 1, r - 1)) && !(top > r && onlySums(c, r + 1, top - 1))) return null;
+    first = Math.min(first, top);
+    end = Math.max(end, bottom);
     sums++;
   }
-  return labels === 1 && sums > 0;
+  return labels === 1 && sums > 0 ? { top: first, bottom: end, beside } : null;
 };
 
 /**
- * A row Subtotal put in: one with a SUBTOTAL formula it wrote (marked so), or, in a file from
+ * The rows Subtotal put in: each one with a SUBTOTAL formula it wrote (marked so), or, in a file from
  * elsewhere (Excel's subtotals, or saved before rows were marked), one with a SUBTOTAL formula and
  * a subtotal's label, or one that is laid out as a subtotal's row whatever language its label is in
- * (laidOutAsSubtotal). A SUBTOTAL formula typed into a row of data doesn't make it one.
+ * (laidOutAsSubtotal). A SUBTOTAL formula typed into a row of data doesn't make it one. Nor does the
+ * layout alone when something stands beside the table in the row, as it may by a total typed by
+ * hand: Subtotal makes a Grand Total over its groups, so that must be there too.
  */
-const isSubtotalRow = (s: Sheet, r: number, R: Range) => {
+const subtotalRows = (s: Sheet, R: Range): Set<number> => {
+  const out = new Set<number>(), laid = new Map<number, LaidOut>();
+  let grand = -1;
+  for (let r = R.r1 + 1; r <= R.r2; r++) {
+    const kind = subtotalKind(s, r, R);
+    if (kind === true) out.add(r);
+    const l = kind === false ? null : laidOutAsSubtotal(s, r, R);
+    if (!l) continue;
+    laid.set(r, l);
+    const g = laid.get(grand);
+    if (!g || l.bottom - l.top > g.bottom - g.top) grand = r;
+  }
+  const over = laid.get(grand);
+  const under = [...laid].filter(([r, l]) => r !== grand && l.top >= over!.top && l.bottom <= over!.bottom).map(([r]) => r);
+  const set = new Set(under.length ? [grand, ...under] : []);
+  for (const [r, l] of laid) if (!l.beside || set.has(r)) out.add(r);
+  return out;
+};
+
+/** Whether a row is known for a subtotal's by its mark or its label; 'maybe' for one with only a SUBTOTAL formula. */
+const subtotalKind = (s: Sheet, r: number, R: Range): boolean | 'maybe' => {
   let formula = false, label = false;
   for (let c = R.c1; c <= R.c2; c++) {
     const cell = s.cell(r, c);
@@ -317,7 +346,7 @@ const isSubtotalRow = (s: Sheet, r: number, R: Range) => {
     if (cell!.subtotal) return true;
     formula = true;
   }
-  return formula && (label || laidOutAsSubtotal(s, r, R));
+  return formula && (label || 'maybe');
 };
 
 /** Remove All: the subtotal rows go, and the outline with them. Returns the table's block afterwards. */
@@ -330,8 +359,10 @@ export function removeSubtotals(s: Sheet, R: Range): Range {
     for (let r = g.from; r <= g.to; r++) folded.add(r);
   }
   let r2 = R.r2;
+  // (found before any goes: each is known by the rows it adds up)
+  const rows = subtotalRows(s, R);
   for (let r = R.r2; r > R.r1; r--) {
-    if (!isSubtotalRow(s, r, R)) continue;
+    if (!rows.has(r)) continue;
     s.deleteRows(r, 1);
     r2--;
     // the rows below move up with it
@@ -361,8 +392,9 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
   // replace takes away), counted before anything moves: not when that pushes cells off the sheet,
   // as Excel refuses, with nothing changed
   let adding = 1, gone = 0, prev: string | null = null;
+  const old = subtotalRows(s, R);
   for (let r = R.r1 + 1; r <= R.r2; r++) {
-    if (isSubtotalRow(s, r, R)) { gone++; if (!o.replace) prev = null; continue; }
+    if (old.has(r)) { gone++; if (!o.replace) prev = null; continue; }
     const k = s.shownText(r, o.by);
     if (prev === null || k !== prev) adding++;
     prev = k;
@@ -372,7 +404,7 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
   // worked out again only after the whole edit, so once rows are deleted they no longer line up
   // with the cells (#371); the rows left are these, in this order
   const kept: string[] = [];
-  if (o.replace) for (let r = R.r1 + 1; r <= R.r2; r++) if (!isSubtotalRow(s, r, R)) kept.push(s.shownText(r, o.by));
+  if (o.replace) for (let r = R.r1 + 1; r <= R.r2; r++) if (!old.has(r)) kept.push(s.shownText(r, o.by));
   let T = o.replace ? removeSubtotals(s, R) : { ...R };
   const key = (r: number) => (o.replace ? kept[r - T.r1 - 1] ?? '' : s.shownText(r, o.by));
   const fnName = SUBTOTAL_FUNCTIONS.find(([, n]) => n === o.fn)?.[0] ?? 'Total';
@@ -382,10 +414,11 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
   // groups of rows with the same value, top to bottom (existing subtotal rows end a group)
   const groups: [number, number][] = [];
   let start = -1;
+  const still = subtotalRows(s, T);
   for (let r = T.r1 + 1; r <= T.r2 + 1; r++) {
-    const end = r > T.r2 || isSubtotalRow(s, r, T) || (start >= 0 && key(r) !== key(start));
+    const end = r > T.r2 || still.has(r) || (start >= 0 && key(r) !== key(start));
     if (start >= 0 && end) { groups.push([start, r - 1]); start = -1; }
-    if (r <= T.r2 && !isSubtotalRow(s, r, T) && start < 0) start = r;
+    if (r <= T.r2 && !still.has(r) && start < 0) start = r;
   }
   if (!groups.length) return 'There are no rows of data to add up.';
   const subtotalRow = (row: number, from: number, to: number, text: string) => {
@@ -425,8 +458,9 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
   if (o.above !== !!s.outline?.summaryAbove) s.setOutline({ ...s.outline, summaryAbove: o.above || undefined });
   if (o.pageBreaks) {
     const rowBreaks = new Set(s.pageSetup?.rowBreaks ?? []);
+    const totals = subtotalRows(s, T);
     for (let r = T.r1 + 1; r < T.r2; r++) {
-      if (r === grandRow || !isSubtotalRow(s, r, T)) continue;
+      if (r === grandRow || !totals.has(r)) continue;
       const next = o.above ? r : r + 1;
       if (next > T.r1 + 1 && next < (o.above ? T.r2 + 1 : grandRow)) rowBreaks.add(next);
     }

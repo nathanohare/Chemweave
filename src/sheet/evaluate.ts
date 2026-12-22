@@ -127,7 +127,8 @@ function evalNode(n: Node, host: EvalHost): Arg {
     case 'call': {
       const f = evalNode(n.f, host);
       if (!(f instanceof LambdaValue)) return isError(f) ? f : ERR.value('Only a LAMBDA can be called like this');
-      return applyLambda(f, n.args.map((a) => evalNode(a, host)));
+      // (a LAMBDA called where it is written: its cells are the ones sumRangesIn, workbook.ts, can follow too)
+      return applyLambda(f, n.args.map((a) => evalNode(a, host)), n.f.t === 'fn' && n.f.name === 'LAMBDA' ? n.args.map((a) => cellNamed(a, host)) : undefined);
     }
   }
 }
@@ -169,11 +170,11 @@ function nameValue(name: string, host: EvalHost): Arg {
 }
 
 /** A host that also knows some names (LET's, or a LAMBDA's parameters). */
-function withVars(host: EvalHost, add: Map<string, Arg>, ref?: RefToken): EvalHost {
+function withVars(host: EvalHost, add: Map<string, Arg>, refs?: (RefToken | undefined)[]): EvalHost {
   const child = Object.create(host) as EvalHost;
   child.vars = new Map([...(host.vars ?? []), ...add]);
   // (a name given again hides the cell an outer one stood for)
-  child.varRefs = new Map([...(host.varRefs ?? []), ...[...add.keys()].map((k) => [k, ref] as const)]);
+  child.varRefs = new Map([...(host.varRefs ?? []), ...[...add.keys()].map((k, i) => [k, refs?.[i]] as const)]);
   return child;
 }
 
@@ -185,15 +186,21 @@ function refNamed(n: Node, host: EvalHost): RefToken | undefined {
   return host.vars?.has(key) ? host.varRefs?.get(key) : host.nameRef?.(n.v);
 }
 
+/** The one cell an argument is or its name stands for, which a LET or LAMBDA name given it remembers. */
+function cellNamed(n: Node, host: EvalHost): RefToken | undefined {
+  const ref = refNamed(n, host);
+  return ref?.kind === 'cell' && !ref.broken && !ref.spill ? ref : undefined;
+}
+
 let lambdaDepth = 0;
 
-/** Call a LAMBDA with its values. */
-export function applyLambda(f: LambdaValue, args: Arg[]): Arg {
+/** Call a LAMBDA with its values (`refs`: the cells some of them come from). */
+export function applyLambda(f: LambdaValue, args: Arg[], refs?: (RefToken | undefined)[]): Arg {
   if (args.length !== f.params.length) return ERR.value(`This LAMBDA takes ${f.params.length} value${f.params.length === 1 ? '' : 's'}, not ${args.length}`);
   if (lambdaDepth > 300) return ERR.num('Too many LAMBDA calls inside each other (one that calls itself without stopping?)');
   lambdaDepth++;
   try {
-    return evalNode(f.body, withVars(f.host, new Map(f.params.map((p, i) => [p, args[i]]))));
+    return evalNode(f.body, withVars(f.host, new Map(f.params.map((p, i) => [p, args[i]])), refs));
   } finally {
     lambdaDepth--;
   }
@@ -694,9 +701,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       const value = argNodes[i + 1];
       // (a name for one cell remembers which, so SUMIF(A1:A3,1,amt) sizes its sum range from it as from B1)
       // (and so does one set to another name for a cell: a defined name, or an earlier LET name)
-      const ref = refNamed(value, h);
-      const cell = ref?.kind === 'cell' && !ref.broken && !ref.spill ? ref : undefined;
-      h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(value, h)]]), cell);
+      h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(value, h)]]), [cellNamed(value, h)]);
     }
     return evalNode(argNodes[argNodes.length - 1], h);
   },

@@ -38,6 +38,10 @@ const NAMES: [string, string][] = [
   ['notes.old#2.docx', 'notes.old%232.docx'],
   ['v1.2#3', 'v1.2%233'],
   ['set.a#1/run.pdf', 'set.a%231/run.pdf'],
+  ['spectra/1.0eq#2.spc', 'spectra/1.0eq%232.spc'],
+  ['SI v2.1a#3.chemsi', 'SI%20v2.1a%233.chemsi'],
+  ['Sample.C#1.fid', 'Sample.C%231.fid'],
+  ['Sample.C#1', 'Sample.C%231'],
 ];
 
 async function xlsx(link: string) {
@@ -105,9 +109,12 @@ describe('a # in a file\'s own name', () => {
     expect([await xlsxLink(x), docLink((await readDocx(d)).doc), docLink(readRtf(r).doc), pptxLink(p)]).toEqual([link, link, link, link]);
   });
   it('is written back as it was read, even where it looks like the start of a place', () => {
-    for (const target of ['Results.xlsx%23backup', 'Results.xlsx%23backup#Sheet1!A1', 'file:///C:/Results.xlsx%23backup', 'run%25234.pdf', 'a%23b.docx#Results']) {
+    for (const target of ['Results.xlsx%23backup#Sheet1!A1', 'file:///C:/Results.xlsx%23backup#Sheet1!A1', 'report.docx%232.spc', 'file:///C:/1.0eq%232.spc', 'file:///C:/1.0eq#2.spc', 'run%25234.pdf', 'a%23b.docx#Results']) {
       expect(officeTarget(linkFromTarget(target))).toBe(target);
     }
+  });
+  it('is the name\'s in a full path too', () => {
+    for (const [link, target] of [['C:\\Spectra\\1.0eq#2.spc', 'file:///C:/Spectra/1.0eq%232.spc'], ['\\\\srv\\share\\Sample.C#1.fid', 'file://srv/share/Sample.C%231.fid']]) expect(officeTarget(link)).toBe(target);
   });
   it('is harmless in great number, alone or in a damaged address', () => {
     const t = performance.now();
@@ -120,6 +127,27 @@ describe('a file saved by an earlier version, with the place as part of the name
   it('gets a workbook\'s cell back', async () => {
     const bytes = changed(await xlsx('Book2.xlsx'), 'xl/worksheets/_rels/sheet1.xml.rels', (t) => t.replace('Target="Book2.xlsx"', 'Target="Book2.xlsx%23Sheet1!A1"'));
     expect(await xlsxLink(bytes)).toBe('Book2.xlsx#Sheet1!A1');
+  });
+  // (what earlier versions wrote for a link typed as a path, and as a file: address read back)
+  it.each([
+    ['report.docx%23Results', 'report.docx#Results'],
+    ['C%23%20notes.docx%23Results', 'C# notes.docx#Results'],
+    ['Deck.pptx%23Slide%204', 'Deck.pptx#Slide 4'],
+    ['Book2.xlsx%23Total.all', 'Book2.xlsx%23Total.all'],
+    ["file:///C:/x/Book%202.xlsx%23'My%20Sheet'!A1", "file:///C:/x/Book%202.xlsx#'My Sheet'!A1"],
+    ['file:////srv/share/Book2.xlsx%23Sheet1!A1', 'file:////srv/share/Book2.xlsx#Sheet1!A1'],
+    ['file:///C:/x/C%23%20notes.docx%23Results', 'file:///C:/x/C%23%20notes.docx#Results'],
+  ])('%s is read as %s, and saved so', (old, now) => {
+    expect(linkFromTarget(old)).toBe(now);
+    expect(officeTarget(linkFromTarget(old))).toBe(old === 'Book2.xlsx%23Total.all' ? old : now.replace('C# ', 'C%23%20').replace('Slide 4', 'Slide%204').replace('My Sheet', 'My%20Sheet'));
+  });
+  it('gets a bookmark back in Word, RTF, old .doc and PowerPoint files', async () => {
+    const word = changed(await writeDocx(linked('report.docx'), PICTURES as never), 'word/_rels/document.xml.rels', (t) => t.replace('Target="report.docx"', 'Target="report.docx%23Results"'));
+    expect(docLink((await readDocx(word)).doc)).toBe('report.docx#Results');
+    expect(hyperlinkOf('HYPERLINK "report.docx%23Results"')).toBe('report.docx#Results');
+    expect(docHyperlinkOf('HYPERLINK "report.docx%23Results"')).toBe('report.docx#Results');
+    const slides = changed(await pptx('report.docx'), 'ppt/slides/_rels/slide1.xml.rels', (t) => t.replace('Target="report.docx"', 'Target="report.docx%23Results"'));
+    expect(pptxLink(slides)).toBe('report.docx#Results');
   });
   it('keeps the place of a link on a slide', async () => {
     const bytes = changed(await pptx('report.docx#Results'), 'ppt/slides/_rels/slide1.xml.rels', (t) => t.replace('report.docx#Results', 'report.docx%23Results'));
@@ -155,6 +183,8 @@ describe('following a link to a place in a file', () => {
     ['/data/run #4.pdf', '/data/run #4.pdf'],
     ['file:///data/run%20%234.pdf', '/data/run #4.pdf'],
     ['/data/run%234.pdf', '/data/run%234.pdf'],
+    ['/data/1.0eq#2.spc', '/data/1.0eq#2.spc'],
+    ['file:///data/1.0eq%232.spc', '/data/1.0eq#2.spc'],
   ])('%s opens the file', async (link, file) => {
     const opened: string[] = [];
     setLinkHost({ goTo: () => false, flash: () => {}, openHere: async (p) => { opened.push(p); return true; } });

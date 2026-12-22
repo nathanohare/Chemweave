@@ -78,6 +78,13 @@ describe('a browser with no Save window', () => {
     expect(asked).toEqual(['formulas']);
     expect(downloads).toEqual(['Data.xlsx']);
   });
+  it('does not ask again for Save As when it was chosen in Save, for a file with a place to save to', async () => {
+    const { ws, asked, tab } = await formula('save-as');
+    tab.ref = { kind: 'path', path: '/data/Data.csv' };
+    expect(await ws.save(tab)).toBe(true);
+    expect(asked).toEqual(['formulas']);
+    expect(downloads).toEqual(['Data.xlsx']);
+  });
   it('downloads nothing on Cancel', async () => {
     const { ws, tab } = await formula('cancel');
     expect(await ws.save(tab)).toBe(false);

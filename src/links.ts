@@ -392,7 +392,10 @@ export function wellFormed(text: string): string {
 /** Endings after a # that say it is part of a file's name (notes.old#2.docx), not the start of a place in the file. */
 const NAME_END = /\.(?:doc[xm]?|xls[xmb]?|ppt[xm]?|od[tsp]|rtf|pdf|csv|txt|md|html?|xml|json|zip|png|jpe?g|gif|tiff?|svg|cdxml?|mol|sdf|mnova|cif)$/i;
 
-/** Where the place starts in a plain path with one (Book2.xlsx#Sheet1!A1): the # after the file's name, or -1. */
+/** The kinds of file that have places to link to: documents, workbooks, slides, PDF and web pages. Any other file's # is part of its name (1.0eq#2.spc, v2.1a#3). */
+const HAS_PLACES = /\.(?:do[ct][xm]?|rtf|od[tspg]|ot[tsp]|xl[st][xmb]?|p[po][ts][xm]?|vsd[xm]?|pdf|x?html?|mhtml?|mht|md|epub|chemsi|cdxml)$/i;
+
+/** Where the place starts in a file link with one (Book2.xlsx#Sheet1!A1): the # after the file's name, or -1. */
 function placeAt(path: string): number {
   // (from the last #: a name may have one too. A name with a great many is no real one: the last few are enough)
   for (let at = path.lastIndexOf('#'), tries = 0; at > 0 && tries < 16; at = path.lastIndexOf('#', at - 1), tries++) {
@@ -401,8 +404,7 @@ function placeAt(path: string): number {
     // (Sheet1!A1 is a place whatever the file is called)
     if (cellOfLink(`#${after}`)?.sheet) return at;
     if (NAME_END.test(after)) continue;
-    const ext = /\.([a-z\d]+)$/i.exec(path.slice(Math.max(0, at - 12), at))?.[1];
-    if (ext && ext.length <= 10 && /[a-z]/i.test(ext)) return at;
+    if (HAS_PLACES.test(path.slice(Math.max(0, at - 12), at))) return at;
   }
   return -1;
 }
@@ -411,16 +413,16 @@ const HASH_ESCAPES = /%23/gi;
 
 /**
  * The file a file link goes to and the place in it: Book2.xlsx#Sheet1!A1, report.docx#Results. The
- * place starts at the # after the file's ending; any other # is part of the file's name (run #4.pdf,
- * a#b.docx). A name whose own # would be read as the start of a place has it as %23 (joinPlace).
+ * place starts at the # after the ending of a kind of file that has places (HAS_PLACES); any other #
+ * is part of the file's name (run #4.pdf, a#b.docx, 1.0eq#2.spc). A name whose own # would be read as the start of a place has it as %23 (joinPlace).
  * Any other link is all in `file`.
  */
 export function splitPlace(link: string): { file: string; place: string } {
   if (linkKind(link) !== 'file') return { file: link, place: '' };
   if (/^file:/i.test(link)) {
-    const at = link.indexOf('#');
     // (a # typed in the name itself, file:///C:/a#b.pdf, is the name's)
-    if (at < 0 || NAME_END.test(link) || /[\\/]/.test(link.slice(at + 1))) return { file: link, place: '' };
+    const at = placeAt(link);
+    if (at < 0) return { file: link, place: '' };
     const place = link.slice(at + 1);
     try { return { file: link.slice(0, at), place: decodeURIComponent(place) }; } catch { return { file: link.slice(0, at), place }; }
   }
@@ -482,13 +484,22 @@ export function linkFromTarget(target: string, place = ''): string {
   const inside = at < 0 ? '' : decodedHash(t.slice(at + 1));
   const file = at < 0 ? t : t.slice(0, at);
   const to = [inside, place].filter((x) => x).join('#');
-  if (url) return joinPlace(file, to);
-  const name = decodedHash(file);
-  // (a cell in another workbook as earlier versions saved it, its # taken for part of the name:
-  // Book2.xlsx%23Sheet1!A1. No file is called that)
+  // (a file: address is kept as it is written, with only its %23 read)
+  const name = url ? file.replace(HASH_ESCAPES, '#') : decodedHash(file);
+  // (a link as earlier versions saved it, its # taken for part of the name: Book2.xlsx%23Sheet1!A1,
+  // report.docx%23Results. A file really called that is far rarer)
   const lost = to ? -1 : placeAt(name);
-  if (lost >= 0 && /\.(?:xls[xmb]?|ods)$/i.test(name.slice(0, lost)) && cellOfLink(name.slice(lost))?.sheet) return name;
-  return joinPlace(name, to);
+  if (lost >= 0) {
+    const was = name.slice(lost + 1);
+    if (cellOfLink(`#${was}`)?.sheet || !endsAsFile(was)) return joinPlace(url ? name.slice(0, lost).replace(/#/g, '%23') : name.slice(0, lost), url ? decodedHash(was) : was);
+  }
+  return joinPlace(url ? file : name, to);
+}
+
+/** Whether text ends as a file's name does: a point, then up to eight letters and digits with a letter among them. */
+function endsAsFile(text: string): boolean {
+  const end = /\.([a-z\d]{1,8})$/i.exec(text)?.[1];
+  return !!end && /[a-z]/i.test(end);
 }
 
 /** Text of an address decoded, %23 too (which decodeURI leaves); as it is when it can't be. */

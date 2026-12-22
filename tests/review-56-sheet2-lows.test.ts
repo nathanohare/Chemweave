@@ -6,7 +6,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Doc, type Shape } from '../src/model';
-import { drawingSvg } from '../src/io/clipboard';
+import { documentPictureSvgToShare, drawingSvg } from '../src/io/clipboard';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { addSubtotals, removeSubtotals } from '../src/sheet/outline';
 import { parseRange } from '../src/sheet/refs';
@@ -41,13 +41,16 @@ describe('SUMIF with a LET name that stands for another name', () => {
     ['an earlier LET name', '=LET(x,B1,y,x,SUMIF(A1:A3,1,y))', 70],
     ['an outer LET name', '=LET(x,Amt,LET(y,x,SUMIF(A1:A3,1,y)))', 70],
     ['a LET name that hides a defined one', '=LET(Amt,B2,y,Amt,SUMIF(A1:A2,1,y))', 60],
+    ['a LAMBDA called with a cell', '=LAMBDA(x,SUMIF(A1:A3,1,x))(B1)', 70],
+    ['a LAMBDA called with a name', '=LAMBDA(n,x,SUMIF(A1:A3,n,x))(1,Amt)', 70],
+    ['a LAMBDA inside LET, called with its name', '=LET(y,B1,LAMBDA(x,SUMIF(A1:A3,1,x))(y))', 70],
     ['AVERAGEIF', '=LET(x,Amt,AVERAGEIF(A1:A3,1,x))', 70 / 3],
   ])('adds the whole range from %s', (_what, formula, sum) => {
     expect(book(formula).sheet.value(0, 2)).toBeCloseTo(sum, 10);
   });
 
-  it('is worked out again when a cell further down the range changes', () => {
-    const wb = book('=LET(x,Amt,SUMIF(A1:A3,1,x))');
+  it.each(['=LET(x,Amt,SUMIF(A1:A3,1,x))', '=LAMBDA(x,SUMIF(A1:A3,1,x))(B1)', '=LAMBDA(n,x,SUMIF(A1:A3,n,x))(1,Amt)', '=LET(y,B1,LAMBDA(x,SUMIF(A1:A3,1,x))(y))'])('is worked out again when a cell further down the range changes: %s', (formula) => {
+    const wb = book(formula);
     wb.edit('type', () => wb.sheet.setInput(2, 1, '50'));
     expect(wb.sheet.value(0, 2)).toBe(80);
   });
@@ -122,6 +125,35 @@ describe('subtotal rows labeled in another language', () => {
     outline(wb, levels);
     wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B4')));
     expect(inputs(wb, 4, 2)[3]).toEqual(['Sum so far', '=SUBTOTAL(9,B2:B3)']);
+  });
+
+  it('go though a note stands beside the table in their rows', () => {
+    const wb = new Workbook();
+    fill(wb, german);
+    wb.edit('notes', () => { wb.sheet.setInput(3, 4, 'checked'); wb.sheet.setInput(6, 4, 'checked too'); });
+    outline(wb, LEVELS);
+    wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B7')));
+    expect(inputs(wb, 5, 2)).toEqual([...plain, ['', '']]);
+  });
+
+  it('are not taken for two totals typed by hand with notes beside them and no Grand Total', () => {
+    const wb = new Workbook();
+    const rows = [['Solvent', 'Volume'], ['Water', '1'], ['Sum one', '=SUBTOTAL(9,B2:B2)'], ['Toluene', '4'], ['Sum two', '=SUBTOTAL(9,B4:B4)']];
+    fill(wb, rows);
+    wb.edit('notes', () => { wb.sheet.setInput(2, 4, 'keep'); wb.sheet.setInput(4, 4, 'keep'); });
+    outline(wb, [1, 0, 1, 0]);
+    wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B5')));
+    expect(inputs(wb, 5, 2)).toEqual(rows);
+  });
+
+  it.each([
+    ['its own sheet', 'Sheet1!', true], ['its own sheet in quotes', "'Sheet1'!", true], ['another sheet', 'Other!', false],
+  ])('are known when the formula names %s', (_what, sheet, goes) => {
+    const wb = new Workbook(['Sheet1', 'Other']);
+    fill(wb, german.map((row) => row.map((v) => v.replace('(9,', `(9,${sheet}`))));
+    outline(wb, LEVELS);
+    wb.edit('Remove All', () => removeSubtotals(wb.sheet, R('A1:B7')));
+    expect(inputs(wb, 7, 2)[3][0]).toBe(goes ? 'Toluene' : 'Water Ergebnis');
   });
 
   it('go with Remove All after the book is saved as .xlsx and opened again', async () => {
@@ -220,5 +252,22 @@ describe('Copy as SVG of one SVG picture', () => {
     const svg = svgOf();
     expect(svg).toContain('<circle');
     expect(svg).not.toContain('<image');
+  });
+  describe('in a Document', () => {
+    const o = { kind: 'picture' as const, src, w: 40, h: 20 };
+    it('has its frame and shadow, with room for them', async () => {
+      const { svg } = (await documentPictureSvgToShare({ ...o, look: { frame: 4, frameColor: '#ff0000', shadow: 'hard' } }))!;
+      expect(svg).toMatch(/stroke="#ff0000" stroke-width="4"/);
+      expect(svg).toMatch(/fill="#8c8c8c"/);
+      // (2 pt of the frame outside on the left and top, 3 pt of shadow on the right and bottom)
+      expect(svg).toContain('viewBox="-2 -2 45 25"');
+    });
+    it('has its frame with effects or flipped too', async () => {
+      expect((await documentPictureSvgToShare({ ...o, flipH: true, look: { frame: 3, frameColor: '#ff0000' } }))!.svg).toMatch(/#ff0000/i);
+      expect((await documentPictureSvgToShare({ ...o, flipH: true }))!.svg).toMatch(/scale\(-1|matrix\(-1/);
+    });
+    it('is still its own shapes with neither', async () => {
+      expect((await documentPictureSvgToShare({ ...o, look: {} }))!.svg).toContain('<circle');
+    });
   });
 });
