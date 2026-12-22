@@ -8,6 +8,7 @@ import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { fragSpans, fragAtomsIn } from './kept-refs';
+import { repeatBracketsOf } from '../chem/move-structure';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
@@ -123,7 +124,7 @@ export function holdsRef(d: Doc, ref: string): boolean {
 /**
  * The ids of what extractDrawing copies of `sel` (everything when it is null): with what its
  * frames hold, a selected bond's atoms, the bonds between selected atoms, a ring's middle with its
- * atoms and the ring fills of rings copied whole. Cut watches these for changes while it copies
+ * atoms, the ring fills of rings copied whole and the repeat brackets of groups copied whole. Cut watches these for changes while it copies
  * (editor/cut-guard.ts). The bonds left out (Selection.leftOut) stay named in it, so a copy made of
  * these ids leaves them out too.
  */
@@ -150,6 +151,9 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // ring fills come along with their rings, picked or not
   const shapes = new Set<number>(sel ? sel.shapes : doc.shapes.keys());
   if (sel) for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring?.length && s.ring.every((a) => atoms.has(a))) shapes.add(s.id);
+  // so do the repeat brackets of groups copied whole, locked ones too: without them the copy is another
+  // compound (CH3-[CH2]4-CH3 would be propane)
+  if (sel) for (const id of repeatBracketsOf(doc)(atoms)) shapes.add(id);
   return { atoms, bonds, captions: new Set(sel ? sel.captions : doc.captions.keys()), arrows: new Set(sel ? sel.arrows : doc.arrows.keys()), shapes, ...(leftOut?.size ? { leftOut } : {}) };
 }
 

@@ -226,9 +226,11 @@ export class SettingsWindow {
       if (e.key !== 'Enter') return;
       e.preventDefault();
       const found = findPages(this.pages, this.search.value);
-      if (this.search.value.trim() && found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id);
-      else this.pane.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
+      if (this.search.value.trim() && found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id).then((there) => { if (there) this.enterPage(); });
+      else this.enterPage();
     });
+    // (typing on, or going elsewhere, before the page is there: the keys stay where the person has them)
+    for (const type of ['input', 'blur']) this.search.addEventListener(type, () => { this.entering = false; });
     // a page's own Save (or the bar's Apply, which presses it) applies it: note how things stood first
     this.pane.addEventListener('submit', () => {
       if (!this.pending) this.pending = { mode: this.mode, before: this.snap() };
@@ -241,7 +243,7 @@ export class SettingsWindow {
     // a page saved or cancelled closes its window: show the page again, with its new values
     this.watcher = new MutationObserver((records) => {
       for (const r of records) {
-        for (const n of r.addedNodes) if (n instanceof HTMLDialogElement) { this.current = n; this.fitPage(n); }
+        for (const n of r.addedNodes) if (n instanceof HTMLDialogElement) { this.current = n; this.fitPage(n); if (this.entering) this.enterPage(); }
         for (const n of r.removedNodes) if (n === this.current) this.pageClosed();
       }
     });
@@ -249,6 +251,15 @@ export class SettingsWindow {
     this.pane.addEventListener('close', (e) => { if (e.target === this.current) this.pageClosed(); }, true);
     document.body.append(d);
     this.d = d;
+  }
+
+  /** Enter was pressed in Find a setting while the page was still opening. */
+  private entering = false;
+
+  /** Put the keys in the page showing, or in the one opening once it is there. */
+  private enterPage(): void {
+    this.entering = !this.current;
+    this.current?.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
   }
 
   private snap(): Record<string, unknown> {
@@ -446,8 +457,8 @@ export class SettingsWindow {
     return found;
   }
 
-  /** Move to a page, after asking about changes left on this one. */
-  private async go(id: string, section?: string): Promise<void> {
+  /** Move to a page, after asking about changes left on this one. False when they are kept, and the page with them. */
+  private async go(id: string, section?: string): Promise<boolean> {
     const resolved = this.resolveTarget(id);
     const targetId = resolved.page;
     const sec = section ?? resolved.section;
@@ -456,14 +467,15 @@ export class SettingsWindow {
       // (and the section asked for is not kept for the page's next rebuild, after Apply, to jump to)
       this.targetSection = undefined;
       if (sec) this.pane.querySelector<HTMLElement>(`[data-sec="${CSS.escape(sec)}"]`)?.scrollIntoView({ block: 'start' });
-      return;
+      return true;
     }
     if (this.page && this.page !== targetId && this.current && !(await this.settle())) {
       for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.page === this.page);
-      return;
+      return false;
     }
     this.targetSection = sec;
     this.show(targetId);
+    return true;
   }
 
   private show(id: string): void {
@@ -487,7 +499,9 @@ export class SettingsWindow {
     hostNextDialog(this.pane);
     setPreviewSlot(this.aside);
     this.refreshBar();
-    const opening = p.open();
+    // (a page that can't open is said nowhere else, whether it fails at once or later)
+    let opening: void | Promise<void>;
+    try { opening = p.open(); } catch (e) { opening = Promise.reject(e); }
     // the new page fades in, once it is built (before it is first drawn)
     const pane = this.pane;
     requestAnimationFrame(() => { if (this.page === p.id) fadeContent(pane); });

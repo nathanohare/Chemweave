@@ -5,6 +5,7 @@
 import type { Rect, Vec } from '../geom';
 import { insidePolygon } from '../chem/label-align';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
+import { alongStroke } from '../design/ink-snap';
 import { inkClipHtml, inkFromClip } from '../design/ink-clip';
 import { inkCursor } from '../editor/cursors';
 
@@ -17,6 +18,8 @@ export interface InkPens {
   /** The pen a stylus draws with whatever tool is picked (Pen Always Draws Ink), or null. */
   always(): InkPen | null;
   look(pen: InkPen): InkLook;
+  /** Snap to Text is on. */
+  snap(): boolean;
   /** Put the pen down (Esc). */
   stop(): void;
   /** The ink selected, or the look of it, changed: the Draw tab shows it. */
@@ -59,6 +62,8 @@ export interface PageInkHost {
   lines(): PageLine[];
   /** Adds lines in one step (a stroke drawn, or a paste) and gives their ids. */
   add(s: Stroke[], pasted?: boolean): number[];
+  /** Snap to Text: colors what the line was drawn over (its points evenly apart), in one step; false where it is over nothing to color. */
+  snap(stroke: Vec[], look: InkLook): boolean;
   remove(ids: number[]): void;
   move(ids: number[], dx: number, dy: number): void;
   recolor(ids: number[], patch: Partial<InkLook>): void;
@@ -252,7 +257,7 @@ export class PageInk {
     this.host.preview(null);
     if (d.kind === 'draw') {
       const look = this.pens.look(d.pen);
-      this.host.add([{ tool: d.pen, ...look, pts: thinLine(d.pts, 0.15 / this.host.scale()) }]);
+      if (!(d.pen === 'highlighter' && this.pens.snap() && this.host.snap(alongStroke(d.pts, 1 / this.host.scale()), look))) this.host.add([{ tool: d.pen, ...look, pts: thinLine(d.pts, 0.15 / this.host.scale()) }]);
     } else if (d.kind === 'erase') { if (d.ids.size) this.host.remove([...d.ids]); }
     else if (d.kind === 'move') { if (!cancelled && Math.hypot(d.dx, d.dy) * this.host.scale() >= 2) this.host.move([...this.selected], d.dx, d.dy); }
     else if (!cancelled) this.choose(d.pts);
