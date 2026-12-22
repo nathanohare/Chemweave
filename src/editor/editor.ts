@@ -58,7 +58,7 @@ import { boxKeepsKey } from './field-keys';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
-import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
+import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
 import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
@@ -7922,7 +7922,7 @@ export class Editor {
     if (locked && !picked) return false;
     if (!this.doc.arrows.size) return locked ? false : this.autoArrange();
     const steps = picked ? this.selectedSteps() : undefined;
-    const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && (q.reactants.length > 0 || q.products.length > 0); });
+    const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && !isHidden(r) && (q.reactants.length > 0 || q.products.length > 0); });
     if (picked ? steps?.length : anySteps) {
       const m = this.fullMeasure();
       const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: true } : undefined);
@@ -8150,7 +8150,7 @@ export class Editor {
   reactionRoles(arrowId: number): StepRoles | null {
     const r = this.doc.arrows.get(arrowId);
     // (an energy diagram's axis is an arrow, not a reaction step; nor is an MO diagram's or a torsion chart's)
-    if (!r || !isStepArrow(this.doc, r)) return null;
+    if (!r || !isShownStep(this.doc, r)) return null;
     const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength, this.doc);
     // (only a row's first arrow, with nothing before it, can go on from the row above: the rest
     // need no other step, so one selected arrow doesn't work out every step in the drawing)
@@ -8261,7 +8261,7 @@ export class Editor {
    * selected (an arrow, or a structure in its step), or anywhere in the drawing with nothing selected?
    */
   schemeInContext(): boolean {
-    const straight = (id: number) => { const r = this.doc.arrows.get(id); return !!r && !r.sweep && !r.bez?.length && (isReactionArrow(r) || isSequenceArrow(r)); };
+    const straight = (id: number) => { const r = this.doc.arrows.get(id); return !!r && !isHidden(r) && !r.sweep && !r.bez?.length && (isReactionArrow(r) || isSequenceArrow(r)); };
     const steps = this.hasSelection() ? this.selectedSteps() ?? [] : [...this.doc.arrows.keys()];
     return steps.some((id) => {
       if (!straight(id)) return false;
@@ -8878,7 +8878,7 @@ export class Editor {
       // the nearest reaction arrow, within four bond lengths of the things
       let best: { id: number; d: number } | null = null;
       for (const r of this.doc.arrows.values()) {
-        if (!isStepArrow(this.doc, r)) continue;
+        if (!isShownStep(this.doc, r)) continue;
         const d = away(r);
         if (d <= 4 * bond && (!best || d < best.d)) best = { id: r.id, d };
       }
@@ -10423,7 +10423,7 @@ export class Editor {
     if (!schemePrefs.helpers || this.captionEd || this.textFirst && this.tool.kind !== 'arrow') return null;
     const L = this.doc.style.bondLength;
     for (const r of this.doc.arrows.values()) {
-      if (!takesHelpers(r, this.doc)) continue;
+      if (isHidden(r) || !takesHelpers(r, this.doc)) continue;
       const fresh = this.freshArrow?.id === r.id;
       const shown = (s: ArrowSide) => fresh || this.helperHover?.id === r.id && this.helperHover.side === s;
       for (const side of ARROW_SIDES) {
@@ -10444,10 +10444,10 @@ export class Editor {
     const boxes: Rect[] = [];
     const f = this.freshArrow;
     const fr = f && performance.now() < f.until ? this.doc.arrows.get(f.id) : undefined;
-    if (fr && takesHelpers(fr, this.doc)) for (const side of ARROW_SIDES) if (this.sidesFree(fr)[side]) boxes.push(helperBox(this.doc, fr, side, this.measure(), this.schemeItems()));
+    if (fr && !isHidden(fr) && takesHelpers(fr, this.doc)) for (const side of ARROW_SIDES) if (this.sidesFree(fr)[side]) boxes.push(helperBox(this.doc, fr, side, this.measure(), this.schemeItems()));
     const h = this.helperHover;
     const hr = h ? this.doc.arrows.get(h.id) : undefined;
-    if (h && hr && hr !== fr && takesHelpers(hr, this.doc) && this.sidesFree(hr)[h.side]) boxes.push(helperBox(this.doc, hr, h.side, this.measure(), this.schemeItems()));
+    if (h && hr && hr !== fr && !isHidden(hr) && takesHelpers(hr, this.doc) && this.sidesFree(hr)[h.side]) boxes.push(helperBox(this.doc, hr, h.side, this.measure(), this.schemeItems()));
     if (!boxes.length) return;
     ctx.save();
     ctx.strokeStyle = colour;
