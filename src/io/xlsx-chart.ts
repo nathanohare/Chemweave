@@ -6,7 +6,7 @@
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
-import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
+import { xml, xmlAttr, hex6, kid, kids, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
@@ -715,9 +715,9 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
       if (s.marker === 'none') delete s.marker;
     } else if (t === 'cust') {
       // (a bar one way may hold only the side it runs to: a minus-only bar's amounts stand for both)
-      const plus = kid(eb, 'plus', 'numRef', 'f')?.textContent || (dir === 'minus' ? kid(eb, 'minus', 'numRef', 'f')?.textContent : null);
-      const minus = kid(eb, 'minus', 'numRef', 'f')?.textContent;
-      if (plus) s.errors = { kind: 'cells', plus: `=${plus}`, ...(minus && minus !== plus ? { minus: `=${minus}` } : {}) };
+      const minus = withEq(kid(eb, 'minus', 'numRef', 'f')?.textContent);
+      const plus = withEq(kid(eb, 'plus', 'numRef', 'f')?.textContent) ?? (dir === 'minus' ? minus : undefined);
+      if (plus) s.errors = { kind: 'cells', plus, ...(minus && minus !== plus ? { minus } : {}) };
     } else if (t === 'percentage' || t === 'stdDev' || t === 'fixedVal') {
       s.errors = { kind: t === 'percentage' ? 'percent' : t === 'stdDev' ? 'stdev' : 'fixed', value: numVal(eb, 'val') ?? 1 };
     } else if (t) lost.add('standard error bars on charts');
@@ -908,7 +908,7 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   };
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
-      const f = kid(el, 'f')?.textContent?.trim();
+      const f = bareFormula(kid(el, 'f')?.textContent).trim();
       const cache = kid(el, tag === 'numRef' ? 'numCache' : 'strCache');
       if (!f || !cache) continue;
       if (cellsRead >= 2 * MAX_LEVEL_LABELS) { leave(); continue; }
@@ -968,7 +968,7 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   // still leaves room for the others)
   const MAX_LEVEL_READ = 2 * MAX_LEVEL_LABELS;
   for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
-    const f = kid(el, 'f')?.textContent?.trim();
+    const f = bareFormula(kid(el, 'f')?.textContent).trim();
     const cache = kid(el, 'multiLvlStrCache');
     if (!f || !cache) continue;
     const lvls = kids(cache, 'lvl');

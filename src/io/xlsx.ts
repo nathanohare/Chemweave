@@ -16,14 +16,14 @@
 // xlsx-relocate.ts).
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
-import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey } from './ooxml';
+import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula } from './ooxml';
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
-import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
+import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
@@ -46,7 +46,7 @@ import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
-import { dashboardStandIn } from './xlsx-dashboard';
+import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
@@ -76,7 +76,7 @@ import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerO
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
-import { maxOf, minOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
@@ -499,11 +499,38 @@ function movedHomeFormula(f: string, sheet: string, from: Range, to: Range, m: M
   return out === null ? null : f.startsWith('=') ? out : out.replace(/^=/, '');
 }
 
-/** A formula's text in a file without a leading = (Excel writes none; some other programs do). */
-const bareFormula = (text: string | null): string => (text ?? '').replace(/^\s*=/, '');
-
 /** How many cells a formula points at that were taken out. */
 const brokenRefs = (f: string): number => f.split('#REF!').length - 1;
+
+/**
+ * What a formula written for the cell `at` says, whatever cell that is: its relative references as steps from there.
+ * (Formulas compared by being written for one common cell can't be where that would point off the sheet.)
+ */
+function relativeText(f: string, at: { row: number; col: number }): string {
+  const steps: number[] = [];
+  const words = mapRefs(f, (r) => {
+    if (r.broken) return r;
+    const zero = (c: CellRef): CellRef => {
+      steps.push(c.absRow || r.kind === 'cols' ? c.row : c.row - at.row, c.absCol ? c.col : c.col - at.col);
+      return { ...c, row: 0, col: 0 };
+    };
+    return { ...r, a: zero(r.a), ...(r.b ? { b: zero(r.b) } : {}) };
+  });
+  return `${words}|${steps.join()}`;
+}
+
+/** A file's rules with the ones left out of it put back, each at its place in the whole list; one that is several now takes their places too. */
+function putBack<T>(rules: T[], back: { at: number; rules: T[] }[]): T[] {
+  const out: T[] = [];
+  let next = 0, added = 0;
+  for (const b of [...back].sort((x, y) => x.at - y.at)) {
+    while (next < rules.length && out.length < b.at + added) out.push(rules[next++]);
+    pushAll(out, b.rules);
+    added += Math.max(0, b.rules.length - 1);
+  }
+  while (next < rules.length) out.push(rules[next++]);
+  return out;
+}
 
 /**
  * A rule's formulas moved with each of its ranges. They are written for one cell (`homeOf`), and Excel may have moved
@@ -519,12 +546,10 @@ function movedParts(ranges: Range[], homeOf: (ranges: Range[]) => { row: number;
   };
   const home = homeOf(ranges);
   const found: { ranges: Range[]; texts: string[]; at: { row: number; col: number } }[] = [];
-  /** The parts by what their formulas say at one cell (the home of all the ranges as they are now). */
+  /** The parts by what their formulas say, whatever cell they are written for (relativeText). */
   const alike = new Map<string, (typeof found)[number]>();
   const now = ranges.map((r) => movedRange(r, m));
-  const left = now.filter((r): r is Range => !!r);
-  if (!left.length) return [];
-  const together = homeOf(left);
+  if (!now.some(Boolean)) return [];
   for (let i = 0; i < ranges.length; i++) {
     const r = ranges[i], to = now[i];
     if (!to) continue;
@@ -540,13 +565,12 @@ function movedParts(ranges: Range[], homeOf: (ranges: Range[]) => { row: number;
       if (got === null) return null;
       moved.push(got);
     }
-    const said = as(moved, at, together);
-    const key = said ? said.join('\u0000') : null;
-    const have = key === null ? undefined : alike.get(key);
+    const key = moved.map((f) => relativeText(f, at)).join('\u0000');
+    const have = alike.get(key);
     if (have) { have.ranges.push(to); continue; }
     const part = { ranges: [to], texts: moved, at };
     found.push(part);
-    if (key !== null) alike.set(key, part);
+    alike.set(key, part);
   }
   // each part's formulas as its own home reads them (one that can't be: a part for each range)
   return found.flatMap((p) => {
@@ -689,6 +713,11 @@ export interface ModelSheet {
   validationsLeftOutAt?: number[];
   tables?: TableDef[];
   charts?: Chart[];
+  /**
+   * The box and whisker charts (by id) given to Excel with their labels' outer levels: one with none in the file now had
+   * them taken away there. Files saved before were given none, so there it says nothing.
+   */
+  boxLevels?: number[];
   /** A dashboard sheet: Excel was given a stand-in (charts and cells), this is the dashboard itself. */
   dashboard?: Dashboard;
   /** The stand-in's cells and the values they were saved with, to tell cells added or changed in Excel. */
@@ -1319,7 +1348,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         // a dynamic array formula's cell points at the metadata that says so
         // a picture placed in the cell (a rich value), while the cell is as it was read
         const vm0 = book.excel?.richValues ? pointerOf(cell) : undefined;
-        const vm = vm0 !== undefined && richPruned ? richPruned.map.get(vm0) : vm0;
+        // (one past the file's last, as a clipboard copy changed outside could give, points at nothing: left out)
+        const vm = vm0 === undefined || vm0 > book.excel!.richValues!.metadata.blocks.length ? undefined : richPruned ? richPruned.map.get(vm0) : vm0;
         if (vm !== undefined) anyRich = true;
         const sAttr = (arrayRef ? `${sAttr0} cm="1"` : sAttr0) + (vm !== undefined ? ` vm="${vm}"` : '');
         let body = '';
@@ -1583,7 +1613,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const tableParts = tableIds.length ? `<tableParts count="${tableIds.length}">${tableIds.map((id) => `<tablePart r:id="${id}"/>`).join('')}</tableParts>` : '';
     const merges = s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}"/>`).join('')}</mergeCells>` : '';
     // charts: Excel's own chart parts, anchored at their corner cell (a date's number as the cells have it: from 1904 in a workbook counting from there)
-    const fileDates = book.date1904 ? (v: Value, sh: Sheet, r: number, c: number): Value => (typeof v === 'number' && holdsDate(sh.styleAt(r, c)?.numFmt, v) ? v - DAYS_1900_TO_1904 : v) : undefined;
+    const fileDates = datesAsFiled(book);
     for (const ch of s.charts) {
       chartNo++;
       // histograms and box charts go in Excel 2016's newer chart part
@@ -1592,7 +1622,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       // the chart's part as the Excel file had it, while nothing about the chart changed here
       if (!ex && !standIn && ch.file && ch.file.print === keptChartPrint(ch)) writeKeptChart(pkg, ch.file, `xl/charts/${cname}`, chartNo, (f, text, work) => cacheValues(book, s, f, text, saved, work), () => { if (opts.notes && !opts.notes.includes(CHART_STALE_NOTE)) opts.notes.push(CHART_STALE_NOTE); });
       else {
-        pkg.add(`xl/charts/${cname}`, HEAD + chartXml(ch, standIn?.data.get(ch.id) ?? chartData(book, s, ch, undefined, fileDates)), ex ? CT_CHARTEX : CT_CHART);
+        const data = standIn?.data.get(ch.id) ?? chartData(book, s, ch, undefined, fileDates);
+        pkg.add(`xl/charts/${cname}`, HEAD + chartXml(ch, data), ex ? CT_CHARTEX : CT_CHART);
+        if (ch.kind === 'box' && ch.series.some((x) => x.xLevels) && ch.series.every((x, i) => !x.xLevels || data[i]?.levels?.length)) (ms.boxLevels ??= []).push(ch.id);
         if (ex) addChartExStyle(pkg, `xl/charts/${cname}`, chartNo);
       }
       const rid = pkg.relate(drawingPath, ex ? REL_CHARTEX : REL_CHART, `../charts/${cname}`);
@@ -2756,15 +2788,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (each) rules = rules.map((x, i) => (each[i] ? kept[i] : x));
         // the rules left out of Excel's copy for their chemistry, back in their places
         // (one whose ranges no longer read the same is several rules now, the added ones with new ids)
-        let added = 0;
         for (const x of ms.condFormats) seenCondFormatId(x.id);
-        ms.condFormats.forEach((x, i) => {
-          if (!cfOut.has(x.id)) return;
-          const back = movedCondFormats(renamedRule(x), s.name, full);
-          const at = Math.min(i + added, rules.length);
-          rules = [...rules.slice(0, at), ...back, ...rules.slice(at)];
-          added += Math.max(0, back.length - 1);
-        });
+        rules = putBack(rules, ms.condFormats.flatMap((x, i) => (cfOut.has(x.id) ? [{ at: i, rules: movedCondFormats(renamedRule(x), s.name, full) }] : [])));
         for (const x of rules) seenCondFormatId(x.id);
       }
       if (rules.length) s.setCondFormats(rules);
@@ -2782,7 +2807,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (got.table.query) {
           const R = got.table.range;
           const heads: string[] = [];
-          for (let c = R.c1; c <= R.c2; c++) heads.push(String(raw.get(keyOf(R.r1, c)) ?? ''));
+          for (let c = R.c1; c <= R.c2; c++) heads.push(String(raw.get(keyOf(R.r1, c)) ?? '')); // budget: a range on the sheet (parseRange), so at most its columns
           if (queryHolds(got.table, tableColumnNames(heads))) keptQueries.add(r.target);
           else delete got.table.query;
         }
@@ -2938,7 +2963,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           // (our copy's id, once in the workbook)
           const dupId = !!mine && ourChartIds.has(mine.id);
           if (mine) ourChartIds.add(mine.id);
-          if (mine && sameChartData(mine, got.chart, excelFitKind)) {
+          if (mine && sameChartData(mine, got.chart, excelFitKind, !ms?.boxLevels?.includes(mine.id))) {
             seenChartId(mine.id);
             const { alt: _was, placement: _had, ...kept } = mine;
             const chart = withFile({ ...withExcelEdits(kept, got.chart), at, w: got.chart.w, h: got.chart.h, ...placement, ...alt });
@@ -3068,15 +3093,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
       // (each in its place among the rules, as near as Excel's copy allows)
       // (one whose ranges no longer read the same is several rules now, the added ones with new ids)
-      let dvAdded = 0;
       for (const v of ms?.validationsLeftOut ?? []) seenValidationId(v.id);
-      (ms?.validationsLeftOut ?? []).forEach((v, i) => {
-        const back = movedValidations(renamedValidation(v), s.name, full);
+      dv = putBack(dv, (ms?.validationsLeftOut ?? []).map((v, i) => {
         const place = ms?.validationsLeftOutAt?.[i];
-        const at = typeof place === 'number' && place >= 0 ? Math.min(place + dvAdded, dv.length) : dv.length;
-        dv = [...dv.slice(0, at), ...back, ...dv.slice(at)];
-        dvAdded += Math.max(0, back.length - 1);
-      });
+        return { at: typeof place === 'number' && place >= 0 ? place : Number.MAX_SAFE_INTEGER, rules: movedValidations(renamedValidation(v), s.name, full) };
+      }));
       if (dv.length) s.setValidations(dv);
       const sparks = readSparklines(ws, s.name, colourOf);
       if (sparks.length) { for (const g of sparks) seenSparkId(g.id); s.setSparklines(sparks); }

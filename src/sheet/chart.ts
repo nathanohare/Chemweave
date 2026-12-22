@@ -252,7 +252,7 @@ export const isChartEx = (k: ChartKind): boolean => k === 'histogram' || k === '
 export const hasLevels = (k: ChartKind): boolean => ['sankey', 'treemap', 'decomp'].includes(k);
 /** Charts whose x values are numbers (an axis of values, not of categories). */
 export const isXY = (k: ChartKind): boolean => k === 'scatter' || k === 'bubble';
-/** Charts that show outer category levels: not x-y charts, nor histograms and box and whisker charts (Excel saves those with none). */
+/** Charts that show outer category levels on their axis, under the labels: not x-y charts, histograms (their axis is of numbers), or box and whisker charts (theirs are in front of the labels: hasOuterLevels). */
 export const showsLevels = (k: ChartKind): boolean => !isXY(k) && !isChartEx(k);
 /** Whether a chart of this kind has category levels at all: those that show them, and a box and whisker chart, which puts them in front of its labels (chart-draw.ts). */
 const hasOuterLevels = (k: ChartKind): boolean => showsLevels(k) || k === 'box';
@@ -286,9 +286,10 @@ export const newChartId = (): number => nextChartId++;
 /**
  * Do two charts chart the same cells the same way (so our own copy of a chart can stand in for Excel's)?
  * `fitOf` says which fits count as the same: by default only the same kind, but a chart read back from
- * Excel has Excel's trendline in place of a chemistry fit (xlsx-chart.ts excelFitKind).
+ * Excel has Excel's trendline in place of a chemistry fit (xlsx-chart.ts excelFitKind). `olderBox`: `b` is from a file
+ * whose box and whisker charts may have been saved without their outer category levels, so its having none says nothing.
  */
-export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => string = (f) => f?.kind ?? ''): boolean {
+export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => string = (f) => f?.kind ?? '', olderBox = false): boolean {
   // a chart of levels goes to Excel as bars of the same cells (xlsx-chart.ts): Excel draws no
   // Sankey chart or decomposition tree, and can't drill into a treemap; its stand-in bars turned into
   // columns there leave it ours. Bars turned into columns (or columns into bars) in Excel chart the
@@ -302,8 +303,7 @@ export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => s
   // (levels only where the kind has them: an x-y chart and a histogram have none)
   const levels = (c: Chart, s: Series) => (hasOuterLevels(c.kind) ? levelsInUse(s) : undefined);
   return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && fitOf(s.fit) === fitOf(b.series[i].fit)
-    // (a box and whisker chart's levels left out of the file: older files were saved without them, and ours has them)
-    && (norm(levels(a, s)) === norm(levels(b, b.series[i])) || (a.kind === 'box' && !levels(b, b.series[i]))));
+    && (norm(levels(a, s)) === norm(levels(b, b.series[i])) || (olderBox && a.kind === 'box' && !levels(b, b.series[i]))));
 }
 
 /**

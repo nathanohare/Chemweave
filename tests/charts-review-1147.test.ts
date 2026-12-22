@@ -179,12 +179,15 @@ describe('outer category levels (#1147 review)', () => {
     const series = [{ x: '=Sheet1!$B$1:$B$3', xLevels: '=Sheet1!$A$1:$B$3', y: '=Sheet1!$C$1:$C$3' }];
     const c = { id: 1, kind: 'box', at: AT, w: 400, h: 300, x: {}, y: {}, legend: 'none', series } as Chart;
     const plain = { ...c, series: [{ ...series[0], xLevels: undefined }] };
-    expect(sameChartData(c, plain)).toBe(true);
+    expect(sameChartData(c, plain, undefined, true)).toBe(true);
+    // (in a file saved with them, their being gone is an edit made in Office)
+    expect(sameChartData(c, plain)).toBe(false);
     const cells = [['Pd', 'THF', '1'], ['', 'Toluene', '2'], ['Ni', 'THF', '3']];
     const box: ChartBox = { chart: c, cells };
     // (changed on purpose: levels were left out of the chart's data while its files had none; they are saved and drawn now)
     expect(boxData(box)[0].levels).toEqual([['Pd', '', 'Ni']]);
-    expect(sameBoxData(box, { chart: plain, cells })).toBe(true);
+    expect(sameBoxData(box, { chart: plain, cells }, true)).toBe(true);
+    expect(sameBoxData(box, { chart: plain, cells })).toBe(false);
     // (levels the file has and ours lacks are an edit made in Office)
     expect(sameChartData(plain, c)).toBe(false);
     expect(sameBoxData({ chart: plain, cells }, box)).toBe(false);

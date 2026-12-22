@@ -5,7 +5,7 @@
 // sheets, where each sheet was scrolled to and what was selected, sort and calculation settings),
 // kept from the file read to write back. All follow ECMA-376 part 1 and Microsoft's published [MS-XLSX] extensions.
 
-import { xml, xmlAttr, hex6, kids, kid } from './ooxml';
+import { xml, xmlAttr, hex6, kids, kid, bareFormula } from './ooxml';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import type { SheetViewOpts, CustomView, CustomSheetView } from '../sheet/views';
 import { SparklineGroup, SparkKind, SparkAxisLimit, SPARK_DEFAULTS, newSparkId } from '../sheet/sparklines';
@@ -132,7 +132,7 @@ export function readSparklines(ws: Element, sheet: string, theme: (el: Element |
       return undefined;
     };
     const items = Array.from(el.getElementsByTagNameNS(X14_NS, 'sparkline')).flatMap((sp) => {
-      const f = sp.getElementsByTagNameNS(XM_NS, 'f')[0]?.textContent?.trim() ?? '';
+      const f = bareFormula(sp.getElementsByTagNameNS(XM_NS, 'f')[0]?.textContent).trim();
       const ref = sp.getElementsByTagNameNS(XM_NS, 'sqref')[0]?.textContent?.trim() ?? '';
       const m = /^([A-Z]+)(\d+)$/.exec(ref.replace(/\$/g, ''));
       if (!f || !m) return [];

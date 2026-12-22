@@ -360,7 +360,7 @@ export function readTable(doc: Document, id: number, query?: string | null, dxfs
   const columns = kids(kid(t, 'tableColumns'), 'tableColumn').map((c) => {
     const calc = kid(c, 'calculatedColumnFormula');
     const name = (c.getAttribute('name') ?? '').replace(/_x([0-9A-Fa-f]{4})_/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
-    return { name, ...(calc?.textContent ? { calc: mainXml(calc) } : {}) };
+    return { name, ...(calc?.textContent ? { calc: mainXml(calc).replace(/^(<[^>]*>)\s*=/, '$1') } : {}) };
   });
   if (columns.some((c) => c.calc) || !table.header) table.columns = columns;
   if (table.header && !kid(t, 'autoFilter')) table.noFilter = true;

@@ -3,7 +3,7 @@
 // Excel workbook embedded beside it, which their Edit Data opens. Reading takes the chart and
 // puts the numbers it cached back into cells.
 
-import { Package, PackageReader, kids, rAttr, NS, REL } from './ooxml';
+import { Package, PackageReader, kids, rAttr, NS, REL, bareFormula } from './ooxml';
 import { applyColorMods, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
@@ -186,7 +186,7 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
   };
   // a newer chart: each block of data's numbers and labels, with their references
   for (const dim of Array.from(doc.getElementsByTagNameNS(CX_NS, 'numDim')).concat(Array.from(doc.getElementsByTagNameNS(CX_NS, 'strDim')))) {
-    const f = kids(dim, 'f')[0]?.textContent?.trim();
+    const f = bareFormula(kids(dim, 'f')[0]?.textContent).trim();
     // (labels in several levels: each its own column or row of the reference, the innermost first)
     const block = dim.localName === 'strDim' ? exLevels(dim) : null;
     const text = dim.localName === 'strDim';
@@ -207,12 +207,12 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
   }
   // a name given by reference
   for (const td of Array.from(doc.getElementsByTagNameNS(CX_NS, 'txData'))) {
-    const f = kids(td, 'f')[0]?.textContent?.trim();
+    const f = bareFormula(kids(td, 'f')[0]?.textContent).trim();
     if (f) out.push({ ref: f, values: [textInput(kids(td, 'v')[0]?.textContent ?? '')] });
   }
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
-      const f = kids(el, 'f')[0]?.textContent?.trim();
+      const f = bareFormula(kids(el, 'f')[0]?.textContent).trim();
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');

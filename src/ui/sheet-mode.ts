@@ -3450,18 +3450,27 @@ function richPrint(wb: Workbook): string | undefined {
   const rich = wb.excel?.richValues;
   if (!rich) return undefined;
   let print = richPrints.get(rich);
-  if (!print) {
-    // (two 32-bit FNV-1a runs, as attached.ts's)
-    const all = JSON.stringify(rich);
-    let h1 = 0x811c9dc5, h2 = 0x01000193 ^ all.length;
-    for (let i = 0; i < all.length; i++) {
-      const c = all.charCodeAt(i);
-      h1 = Math.imul(h1 ^ c, 0x01000193);
-      h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13);
-    }
-    richPrints.set(rich, (print = `${all.length}.${(h1 >>> 0).toString(36)}.${(h2 >>> 0).toString(36)}`));
+  if (print === undefined) {
+    // (each part's text gone through on its own, not all of them put together: many big pictures would make a text too
+    // long to hold, and the copy would fail)
+    let h1 = 0x811c9dc5, h2 = 0x01000193, n = 0;
+    const take = (c: number) => { n++; h1 = Math.imul(h1 ^ c, 0x01000193); h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13); };
+    const add = (v: unknown): void => {
+      if (v && typeof v === 'object') {
+        // (names and values in turn, and where each object ends)
+        for (const [k, x] of Object.entries(v)) if (x !== undefined) { add(k); add(x); }
+        take(1);
+        return;
+      }
+      const text = String(v);
+      for (let i = 0; i < text.length; i++) take(text.charCodeAt(i));
+      take(0);
+    };
+    // (two 32-bit FNV-1a runs, as attached.ts's; none to be had, and the cells are copied without their pictures)
+    try { add(rich); print = `${n}.${(h1 >>> 0).toString(36)}.${(h2 >>> 0).toString(36)}`; } catch { print = ''; }
+    richPrints.set(rich, print);
   }
-  return print;
+  return print || undefined;
 }
 
 /** Our own clipboard copy of some cells, as text: the cells, the id of the workbook they came from, and (for cells with pictures placed in them) its print. */

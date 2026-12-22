@@ -5,11 +5,11 @@ Fixed: Spreadsheet: a box and whisker chart with labels in two or more levels ke
 Fixed: Slides and Document: a box and whisker chart with labels in two or more levels, read from the numbers kept in a PowerPoint or Word file, now has every level's labels.
 Fixed: Spreadsheet: a chart from an Excel file whose number labels were changed to words here now has the words in the saved file, instead of blank labels, until Excel redraws it.
 Fixed: Spreadsheet: an array formula in a table's totals row is now saved as one in the table as well as in its cell.
-Fixed: Spreadsheet: a chart of dates in a workbook that counts them from 1904 now has the right dates in the copy of its numbers saved in the Excel file (they were four years and a day late in programs that read the copy).
+Fixed: Spreadsheet: a chart of dates in a workbook that counts them from 1904, on a sheet or in a dashboard, now has the right dates in the copy of its numbers saved in the Excel file (they were four years and a day late in programs that read the copy).
 Fixed: Spreadsheet: a chemistry formula with a quoted reference across several sheets ('Jan:Feb'!A1) now follows its first or last sheet being renamed in Excel.
 Fixed: Spreadsheet: renaming a sheet here now also changes quoted references across several sheets that start or end at it.
 Fixed: Spreadsheet: a formula that reads a whole spilled array (A1#) Chemweave can't work out no longer keeps Excel's old value after a cell in the array's block is changed.
-Fixed: Spreadsheet: cell formulas and defined names that another program wrote into an Excel file with an equals sign in front now open with one equals sign, not two; chart references too.
+Fixed: Spreadsheet: cell formulas and defined names that another program wrote into an Excel file with an equals sign in front now open with one equals sign, not two; so do references in charts (their error bars too), sparklines, calculated table columns and print areas.
 Fixed: Spreadsheet: a workbook with a very long run of formulas Chemweave can't work out, each reading the one above, now opens and saves.
 Fixed: Spreadsheet: big formatted blocks of empty cells in an old Excel workbook (.xls) keep all their formatting, however many cells they have.
 Fixed: Spreadsheet: a conditional format that turns bold, italic or underline off is now shown and saved, and can be set by hand (As the cell, On or Off in the rule's window).

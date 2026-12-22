@@ -13,8 +13,15 @@ import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { keepFileValues, fileValues } from '../src/io/xlsx-cached';
 import { chartXml, readChartExXml, refreshChartCaches } from '../src/io/xlsx-chart';
 import { cachesOf } from '../src/io/office-chart';
-import { tableXml, dxfXml, readDxfs } from '../src/io/xlsx-format';
+import { tableXml, dxfXml, readDxfs, readTable } from '../src/io/xlsx-format';
 import { chartData, newChartId, type Chart } from '../src/sheet/chart';
+import type { ChartBox } from '../src/sheet/chart-box';
+import { SPARK_DEFAULTS } from '../src/sheet/sparklines';
+import { withSetup } from '../src/sheet/page-setup';
+import { Doc } from '../src/model';
+import { Deck } from '../src/deck/deck';
+import { writePptx } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
 import { newCondFormat } from '../src/sheet/conditional';
 import { newValidation } from '../src/sheet/validation';
 import { newTable } from '../src/sheet/table-styles';
@@ -107,6 +114,30 @@ describe('Excel lows 1444 ▸ a chemistry rule over several blocks of cells, col
     expect(rules.map((x) => [x.ranges.map(rangeName).join(' '), x.value1])).toEqual([['B1:B5', '=MW(A1)>100'], ['G1:G5', '=MW(E1)>100']]);
     expect(new Set(rules.map((x) => x.id)).size).toBe(2);
   });
+
+  // 230 single cells, in columns B and F by turns, each reading the cell to its left: after the column put in, the ones
+  // in B still read one column to the left and the ones now in G two. (Two columns left of B is off the sheet, so the
+  // second kind can't be said for the first cell of them all.)
+  const turns = Array.from({ length: 230 }, (_, r) => ({ r1: r, c1: r % 2 ? 5 : 1, r2: r, c2: r % 2 ? 5 : 1 }));
+
+  it('makes two conditional formats of 230 single cells that read two ways, not one for each cell', async () => {
+    const wb = smilesBook();
+    const fill = (value: number) => newCondFormat([{ r1: 0, c1: 3, r2: 4, c2: 3 }], { kind: 'cells', op: 'gt', value, look: { fill: '#00ff00' } });
+    wb.build(() => wb.sheet.setCondFormats([fill(1), newCondFormat(turns, { kind: 'formula', formula: '=MW(A1)>100', look: { fill: '#ffff00' } }), fill(2)]));
+    const f = await saved(wb);
+    excelPutsInColumn(f, 6);
+    const rules = (await reopen(f)).book.sheet.condFormats;
+    // (and in their place among the others)
+    expect(rules.map((x) => (x.rule.kind === 'formula' ? [x.ranges.length, x.rule.formula] : x.rule.kind === 'cells' ? x.rule.value : null))).toEqual([1, [115, '=MW(A1)>100'], [115, '=MW(E2)>100'], 2]);
+  });
+
+  it('makes two data validation rules of them', async () => {
+    const wb = smilesBook();
+    wb.build(() => wb.sheet.setValidations([newValidation(turns, { kind: 'custom', value1: '=MW(A1)>100' })]));
+    const f = await saved(wb);
+    excelPutsInColumn(f, 6);
+    expect((await reopen(f)).book.sheet.validations.map((x) => [x.ranges.length, x.value1])).toEqual([[115, '=MW(A1)>100'], [115, '=MW(E2)>100']]);
+  });
 });
 
 describe('Excel lows 1444 ▸ a box and whisker chart with labels in two levels', () => {
@@ -133,6 +164,44 @@ describe('Excel lows 1444 ▸ a box and whisker chart with labels in two levels'
     drawChart(g as never, ch, chartData(wb, wb.sheet, ch), 400, 300);
     const svg = JSON.stringify(g);
     for (const t of ['Pd dry', 'Pd wet', 'Ni dry', 'Ni wet']) expect(svg).toContain(t);
+    // (and four boxes, each a filled block: with the labels of one level, two)
+    const boxesOf = (c: Chart) => {
+      const seen = new VectorContext(), rects: number[] = [];
+      const fill = seen.fillRect.bind(seen);
+      seen.fillRect = (x: number, y: number, w: number, h: number) => { if (String(seen.fillStyle).startsWith('rgba(18, 52, 86')) rects.push(x); fill(x, y, w, h); };
+      drawChart(seen as never, { ...c, series: c.series.map((s) => ({ ...s, color: '#123456' })) }, chartData(wb, wb.sheet, { ...c, series: c.series.map((s) => ({ ...s, color: '#123456' })) }), 400, 300);
+      return new Set(rects).size;
+    };
+    expect(boxesOf(ch)).toBe(4);
+    expect(boxesOf(chartOf({ kind: 'box', series: [{ y: '=Data!$C$1:$C$4', x: '=Data!$B$1:$B$4' }] }))).toBe(2);
+  });
+
+  /** The outer level taken away in Office: the labels are the inner column alone. */
+  const oneLevel = (xml: string) => xml.replace(/(<cx:strDim type="cat"><cx:f>)[^<]*(<\/cx:f><cx:lvl .*?<\/cx:lvl>)<cx:lvl .*?<\/cx:lvl>/g, (_m, a: string, b: string) => `${a}${xml.includes('Data!') ? 'Data' : 'Sheet1'}!$B$1:$B$4${b}`);
+
+  it('loses the outer level when it was taken away in Excel, and keeps it in a file saved before levels were written', async () => {
+    const wb = book();
+    wb.build(() => wb.sheet.setCharts([box()]));
+    const f = await saved(wb);
+    const levels = async () => (await reopen(f)).book.sheet.charts[0].series[0].xLevels;
+    expect((await levels())?.replace(/\$/g, '')).toBe('=Data!A1:B4');
+    edit(f, 'xl/charts/chartEx1.xml', oneLevel);
+    expect(await levels()).toBeUndefined();
+    const part = Object.keys(f).find((k) => k.startsWith('customXml/') && text(f, k).includes('boxLevels'))!;
+    edit(f, part, (t) => t.replace(/,(&quot;|")boxLevels\1:\[\d+\]/, ''));
+    expect((await levels())?.replace(/\$/g, '')).toBe('=Data!A1:B4');
+  });
+
+  it('loses the outer level when it was taken away in PowerPoint', async () => {
+    const own: ChartBox = { chart: chartOf({ kind: 'box', series: [{ y: '=Sheet1!$C$1:$C$4', x: '=Sheet1!$B$1:$B$4', xLevels: '=Sheet1!$A$1:$B$4' }] }), cells: [['Pd', 'dry', '1'], ['', 'wet', '2'], ['Ni', 'dry', '3'], ['', 'wet', '5']] };
+    const d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
+    doc.edit('chart', () => doc.addShape({ kind: 'picture', x1: 100, y1: 80, x2: 460, y2: 296, src: 'data:image/png;base64,AAAA', chart: own }));
+    const f: Files = {};
+    for (const [k, v] of Object.entries(unzipSync(await writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc, notes: '' }] }, { picture: async () => null, svgToPng: async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47]) })))) f[k] = copyOf(v);
+    const back = () => readPptx(zipSync(f)).slides[0].contents.shapes.find((s) => s.chart)!.chart!.chart.series[0];
+    expect(back().xLevels?.replace(/\$/g, '')).toBe('=Sheet1!A1:B4');
+    edit(f, 'ppt/charts/chartEx1.xml', oneLevel);
+    expect(back().xLevels).toBeUndefined();
   });
 
   it('gives each level its own column when a Word or PowerPoint chart is read from its copy of the numbers', () => {
@@ -204,6 +273,28 @@ describe('Excel lows 1444 ▸ a chart of dates in a workbook counting from 1904'
     // (numbers that are not dates as they are)
     expect(chart).toContain('<c:v>5</c:v>');
   });
+
+  it('has them so in a dashboard\'s charts and the cells they read too', async () => {
+    const wb = new Workbook(['Data', 'Dash']);
+    wb.build(() => {
+      const s = wb.sheets[0];
+      wb.date1904 = true;
+      s.setInput(0, 0, 'Day'); s.setInput(0, 1, 'Yield');
+      for (let r = 1; r < 3; r++) { s.setCell(r, 0, { input: String(43830 + r), style: { numFmt: 'yyyy-mm-dd' } }); s.setInput(r, 1, String(5 + r)); }
+      s.setTables([{ ...newTable({ r1: 0, c1: 0, r2: 2, c2: 1 }, []), name: 'Runs' }]);
+    });
+    wb.build(() => {
+      const chart = (kind: 'scatter' | 'column', id: number) => chartOfColumns(resolveSource(wb, { table: 'Runs' })!, kind, 'Day', ['Yield'], id);
+      wb.sheets[1].dashboard = { ...newDashboard(), tiles: [{ id: 1, kind: 'chart', x: 0, y: 0, w: 6, h: 6, chart: chart('scatter', 11) }, { id: 2, kind: 'chart', x: 6, y: 0, w: 6, h: 6, chart: chart('column', 12) }] as ChartTile[] };
+    });
+    const f = await saved(wb);
+    for (const k of ['xl/charts/chart1.xml', 'xl/charts/chart2.xml']) {
+      expect(text(f, k)).toContain('<c:v>42369</c:v>');
+      expect(text(f, k)).not.toContain('43831');
+    }
+    expect(text(f, 'xl/worksheets/sheet2.xml')).toContain('<v>42369</v>');
+    expect(text(f, 'xl/worksheets/sheet2.xml')).not.toContain('43831');
+  });
 });
 
 describe('Excel lows 1444 ▸ a reference across sheets, one of them renamed', () => {
@@ -265,6 +356,37 @@ describe('Excel lows 1444 ▸ formulas another program wrote with an = in front'
     expect(book.names.find((n) => n.name === 'Total')?.formula.replace(/\$/g, '')).toBe('=SUM(Data!A1:A3)');
     expect(book.sheet.charts[0].series[0].y).toBe('=Data!$A$1:$A$3');
   });
+
+  it('open with none doubled in error bars, sparklines, calculated columns and print areas, and in a chart\'s copy of its numbers', async () => {
+    const wb = new Workbook(['Data']);
+    wb.build(() => {
+      const s = wb.sheet;
+      [['Run', 'Yield'], ['1', '40'], ['2', '60']].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, v)));
+      s.setTables([{ ...newTable({ r1: 0, c1: 0, r2: 2, c2: 1 }, []), name: 'Runs' }]);
+      s.setCharts([chartOf({ series: [{ y: '=Data!$B$2:$B$3', errors: { kind: 'cells', plus: '=Data!$A$2:$A$3', minus: '=Data!$B$2:$B$3' } }] })]);
+      s.setSparklines([{ id: 1, kind: 'line', items: [{ row: 5, col: 0, data: 'B2:B3' }], ...SPARK_DEFAULTS }]);
+      s.setPageSetup(withSetup(null, { printArea: [{ r1: 0, c1: 0, r2: 2, c2: 1 }] }));
+    });
+    const f = await saved(wb);
+    edit(f, 'xl/charts/chart1.xml', (t) => t.replace(/<c:f>/g, '<c:f>='));
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/<xm:f>/g, '<xm:f>='));
+    edit(f, 'xl/workbook.xml', (t) => t.replace(/(<definedName name="_xlnm.Print_Area"[^>]*>)/, '$1='));
+    const cachesOfFile = cachesOf(parse(text(f, 'xl/charts/chart1.xml')));
+    expect(cachesOfFile.map((x) => x.ref.replace(/\$/g, ''))).toContain('Data!B2:B3');
+    expect(cachesOfFile.some((x) => x.ref.startsWith('='))).toBe(false);
+    const asked: string[] = [];
+    refreshChartCaches(text(f, 'xl/charts/chart1.xml'), (ref) => { asked.push(ref); return null; });
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.some((x) => x.startsWith('='))).toBe(false);
+    for (const k of Object.keys(f)) if (k.startsWith('customXml/')) delete f[k];
+    edit(f, 'xl/_rels/workbook.xml.rels', (t) => t.replace(/<Relationship [^>]*customXml[^>]*\/>/g, '') + ' ');
+    const s = (await reopen(f)).book.sheet;
+    expect(s.charts[0].series[0].errors).toMatchObject({ plus: '=Data!$A$2:$A$3', minus: '=Data!$B$2:$B$3' });
+    expect(s.sparklines[0].items).toEqual([{ row: 5, col: 0, data: 'B2:B3' }]);
+    expect(s.pageSetup?.printArea?.map(rangeName)).toEqual(['A1:B3']);
+    const table = parse('<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="T" displayName="T" ref="A1:B3"><tableColumns count="2"><tableColumn id="1" name="Run"/><tableColumn id="2" name="Twice"><calculatedColumnFormula>=T[Run]*2</calculatedColumnFormula></tableColumn></tableColumns></table>');
+    expect(readTable(table, 1)?.table.columns?.[1].calc).toBe('<calculatedColumnFormula>T[Run]*2</calculatedColumnFormula>');
+  });
 });
 
 describe('Excel lows 1444 ▸ kept values in a long run of formulas', () => {
@@ -285,6 +407,51 @@ describe('Excel lows 1444 ▸ kept values in a long run of formulas', () => {
     s.values.set(keyOf(0, 0), 2);
     expect(fileValues(wb)(s, keyOf(N - 1, 0))).toBeUndefined();
   }, 60_000);
+
+  /** Formulas in column A from row 2 on with kept values, over a 1 in A1. */
+  const run = (N: number, formula: (row: number) => string) => {
+    const wb = new Workbook(['Data']), s = wb.sheet;
+    const values = new Map<number, { v: number }>();
+    wb.build(() => {
+      s.setInput(0, 0, '1');
+      for (let r = 1; r < N; r++) { s.cells.set(keyOf(r, 0), { input: formula(r + 1) } as Cell); values.set(keyOf(r, 0), { v: r }); }
+    });
+    for (const k of values.keys()) s.values.set(k, new CellError('#NAME?'));
+    keepFileValues(wb, new Map([[s, values]]));
+    const change = () => { s.cells.set(keyOf(0, 0), { input: '2' } as Cell); s.values.set(keyOf(0, 0), 2); };
+    return { wb, s, change };
+  };
+
+  it('are looked through without listing every cell of every range, each reading the whole range above', () => {
+    const N = 12_000, { wb, s, change } = run(N, (row) => `=LENB(A$1:A${row - 1})`);
+    // (a list of each range's cells for each formula would be 72 million entries: counted by the lists' pushes)
+    const push = Array.prototype.push;
+    let pushed = 0;
+    let last: unknown, all = 0;
+    Array.prototype.push = function (this: unknown[], ...items: unknown[]) { pushed += items.length; return push.apply(this, items); };
+    try {
+      last = fileValues(wb)(s, keyOf(N - 1, 0));
+      const of = fileValues(wb);
+      for (let r = 1; r < N; r++) if (of(s, keyOf(r, 0)) === r) all++;
+    } finally { Array.prototype.push = push; }
+    expect(last).toBe(N - 1);
+    expect(all).toBe(N - 1);
+    expect(pushed).toBeLessThan(50 * N);
+    change();
+    const of = fileValues(wb);
+    expect([1, 2, 500, N - 1].map((r) => of(s, keyOf(r, 0)))).toEqual([undefined, undefined, undefined, undefined]);
+  }, 60_000);
+
+  it('go for every formula of a loop when what one of them reads is changed, and stay when nothing is', () => {
+    // A2 and A3 read each other, A3 also reads A4, and A4 reads A1
+    const { wb, s, change } = run(4, (row) => ['=LENB(A3)', '=LENB(A2,A4)', '=LENB(A1)'][row - 2]);
+    const got = (order: number[]) => { const of = fileValues(wb); return order.map((r) => of(s, keyOf(r, 0))); };
+    expect(got([1, 2, 3])).toEqual([1, 2, 3]);
+    change();
+    expect(got([1, 2, 3])).toEqual([undefined, undefined, undefined]);
+    expect(got([2, 1, 3])).toEqual([undefined, undefined, undefined]);
+    expect(got([3, 2, 1])).toEqual([undefined, undefined, undefined]);
+  });
 });
 
 describe('Excel lows 1444 ▸ a big formatted block of empty cells in an old .xls workbook', () => {
@@ -387,5 +554,24 @@ describe('Excel lows 1444 ▸ a picture placed in a cell, copied before the prog
   it('is pasted into the same workbook opened again, and not into one with another picture', () => {
     expect(paste(open('data:image/png;base64,AAAA'), open('data:image/png;base64,AAAA'))).toBe(1);
     expect(paste(open('data:image/png;base64,AAAA'), open('data:image/png;base64,BBBB'))).toBeUndefined();
+  });
+
+  it('is left out, and the cells still copied, when the workbook\'s pictures can\'t be gone through', () => {
+    const wb = open('data:image/png;base64,AAAA');
+    Object.defineProperty(wb.excel!.richValues!.trees[0].parts[0], 'data', { enumerable: true, get() { throw new RangeError('Invalid string length'); } });
+    const o = JSON.parse(ownClipText(wb.sheet.copy(R), wb));
+    expect(o.rich).toBeUndefined();
+    expect(o.block.cells[0][0].input).toBe('#VALUE!');
+  });
+
+  it('is not written in a cell pointing past the file\'s pictures', async () => {
+    const wb = open('data:image/png;base64,AAAA');
+    const o = JSON.parse(ownClipText(wb.sheet.copy(R), wb));
+    o.block.cells[0][0].rich.vm = 99;
+    wb.edit('paste', () => wb.sheet.paste({ row: 4, col: 0 }, reviveBlock(o.block, o.book, wb, o.rich), 'all'));
+    const sheet = text(await saved(wb), 'xl/worksheets/sheet1.xml');
+    expect(sheet).toMatch(/<c r="A1"[^>]* vm="1"/);
+    expect(sheet).toMatch(/<c r="A5"/);
+    expect(sheet).not.toContain('vm="99"');
   });
 });
