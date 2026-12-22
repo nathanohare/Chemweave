@@ -318,9 +318,10 @@ function effectsOf(timing: Element, shapeIds: readonly string[]): string[] {
  * On Mouse Click and sound), its animations, and whether it is hidden or hides the master's
  * graphics. `picture` names a background picture or a sound by its bytes (its relationship id from the slide).
  * Written in a canvas keyframe slide's tag, so a change made to these in PowerPoint is seen on
- * reading, as one to what the slide holds is (coordinators #710).
+ * reading, as one to what the slide holds is (coordinators #710). `legacy` gives the print files
+ * were saved with before it told a background picture's crop (one with no "v2." in front).
  */
-export function slideSettingsPrint(sld: Element, transition: (sld: Element) => { kind: string; dir?: string; dur: number; advanceAfter?: number } | undefined, picture: (embed: string) => string, shapeIds: readonly string[] = shapeIdsOf(sld)): string {
+export function slideSettingsPrint(sld: Element, transition: (sld: Element) => { kind: string; dir?: string; dur: number; advanceAfter?: number } | undefined, picture: (embed: string) => string, shapeIds: readonly string[] = shapeIdsOf(sld), legacy = false): string {
   const yes = (v: string | null) => v !== null && /^(0|false)$/.test(v);
   const bits: string[] = [yes(sld.getAttribute('show')) ? 'hidden' : '', yes(sld.getAttribute('showMasterSp')) ? 'nomaster' : ''];
   const bg = kid(kid(sld, 'cSld'), 'bg');
@@ -333,7 +334,15 @@ export function slideSettingsPrint(sld: Element, transition: (sld: Element) => {
   if (pr) {
     const fill = readFill(pr, { w: 1, h: 1 }, {
       color: colorOf,
-      picture: (f) => ({ src: picture(rAttr(kid(f, 'blip'), 'embed') ?? ''), px: { w: 1, h: 1 }, crop: null }),
+      picture: (f) => {
+        const blip = kid(f, 'blip');
+        const src = picture(rAttr(blip, 'embed') ?? '');
+        if (legacy) return { src, px: { w: 1, h: 1 }, crop: null };
+        // (its crop beside the fill, not in it: readFill takes one and the offsets for Fill or Fit)
+        const c = sidesOf(kid(f, 'srcRect'));
+        if (!isZero(c)) bits.push(`crop:${[c.l, c.t, c.r, c.b].map((v) => v.toFixed(4)).join(' ')}`);
+        return { src, px: { w: 1, h: 1 }, crop: null };
+      },
       warn: () => undefined,
     });
     bits.push(fill ? JSON.stringify(fill) : 'bg');
@@ -365,5 +374,5 @@ export function slideSettingsPrint(sld: Element, transition: (sld: Element) => {
   let h = 0x811c9dc5;
   const s = bits.join('\u0001');
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h.toString(16);
+  return (legacy ? '' : 'v2.') + h.toString(16);
 }

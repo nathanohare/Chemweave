@@ -120,8 +120,8 @@ describe('commands that wait for the chemistry engine', () => {
     const id = doc.edit('a', () => doc.addAtom(0, 0, 6, { label: 'Ph' }).id);
     const said: string[] = [], editor = { sel: noSel(), expandableLabels: () => [{ id, template: false, smiles: 'c1ccccc1' }], expandLabels: vi.fn(() => 1), selectThese: () => {} };
     const expand = runnable<() => Promise<void>>(`${mainBody('const CHANGED_MEANWHILE', ';\n')}${mainBody('async function expandLabel(')}`, 'expandLabel', {
-      doc, editor, sameDrawing, selectedSpecies: () => [], flash: (m: string) => said.push(m), WHY: {}, expandSmiles: () => '',
-      chem: { smilesToMol: async () => { doc.edit('Type', () => doc.updateAtom(id, { label: 'Me' })); return 'mol'; } },
+      doc, editor, sameDrawing, selectedSpecies: () => [], flash: (m: string) => said.push(m), WHY: {}, expandSmiles: () => '', engineDownText: () => '', notExpanded: () => '',
+      chem: { ready: true, smilesToMol: async () => { doc.edit('Type', () => doc.updateAtom(id, { label: 'Me' })); return 'mol'; } },
     });
     await expand();
     expect(editor.expandLabels).not.toHaveBeenCalled();

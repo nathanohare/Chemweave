@@ -127,10 +127,14 @@ async function extra() {
     // one record PubChem won't serve is skipped (and tried again next run), not the whole build
     const view = await get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON`, `view-${cid}.json`).catch((e) => { console.warn(`\n! ${e.message}`); return null; });
     if (!view?.Record) continue;
-    const r = corrected(compoundRecordFrom({ name: p.Title, cid, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: canon(p.SMILES), view: view.Record }));
+    const raw = compoundRecordFrom({ name: p.Title, cid, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: p.SMILES, view: view.Record });
+    const r = corrected(raw);
+    // (exact structure search takes the big table's structures as canonical: a corrected one too)
+    if (r.smiles) r.smiles = canon(r.smiles);
     // the big table never shows pKa
     delete r.pka;
-    if (hasConstants(r)) out.push(r);
+    // (one whose only constants were another compound's keeps its row, with its mass)
+    if (hasConstants(raw)) out.push(r);
     if (n % 25 === 0) process.stdout.write(`\r${n}/${cids.length} kept ${out.length}   `);
   }
   process.stdout.write('\n');

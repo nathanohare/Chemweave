@@ -29,6 +29,12 @@ describe('comment cards', () => {
     expect(a.cancelNew).toHaveBeenCalled();
   });
 
+  it('says nothing about the time of a comment without one', () => {
+    const when = (date: string) => threadCard({ id: 1, author: 'Robin', date, text: 'Old text' }, { active: false, editing: false, actions: actions() }).querySelector<HTMLElement>('.cmt-when')!;
+    expect(when('').title).toBe('');
+    expect(when('2024-03-01T10:00:00Z').title).toContain('2024');
+  });
+
   it('takes back changes to an old comment on Escape', () => {
     const a = actions();
     typeAndEscape('Old text', 'New text', a);
