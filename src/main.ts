@@ -35,7 +35,7 @@ import './app.css';
 import { canMarkH, type MethylStyle } from './chem/hydrogens';
 import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
-import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
+import { closeChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './ui/chart-pane-hub';
 import { RETIRED_COMMANDS } from './retired';
 import { Toolboxes, withoutAuto, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
@@ -131,7 +131,7 @@ import { WORKSPACE, folderOf, isWorkspaceFile } from './io/workspace-file';
 import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
-import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
+import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, removeLink, retypedLink, setLink, slideOfLink } from './links';
 import { mayOpenObject } from './ui/confirm';
 import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
@@ -148,7 +148,7 @@ import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
+import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills } from './deck/deck';
 import { NOTE_BULLET, bulletEdits, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
@@ -249,7 +249,7 @@ import { defaultOptions } from './print-job';
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
 import { slideOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
-import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, pictureMime, showableSrc, webpToPng } from './render/images';
+import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
 import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
@@ -292,11 +292,11 @@ import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
-import { htmlToRich } from './text/html';
+import { htmlToRich, leftOutNote } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeyHandler, fileKeyAction, isTypingField, leaveTypedBox, type FieldKeyMode } from './editor/field-keys';
+import { fieldKeyHandler, fileKeyAction, historyKeyHandler, isTypingField, leaveTypedBox, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -410,7 +410,8 @@ import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templ
 import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
-import { rowsLeftOutNote, copyMarkIn, type PastedRows } from './io/table-clip';
+import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
+import { tableWithStructures } from './ui/pasted-cell-drawings';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
@@ -1820,7 +1821,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     // (the drawing is in: a picture's caller places no picture, also when another tab came to the front meanwhile)
     return 'handled';
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
-  else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
+  else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null, got.size);
   else if (got.kind === 'table') pasteTable(got.rows);
   else flash('There is nothing to paste.');
 }
@@ -1863,8 +1864,13 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
 function pasteTable(rows: PastedRows): void {
-  const t = tableFromCells(rows, textMeasure, doc.style.captionSize);
-  placeTable(t, 'Paste Table');
+  renderer.useStyle(doc);
+  // (the structures of cells copied from a spreadsheet here are drawn in their cells, at the slide master's bond length as a structure pasted alone is)
+  const deck = deckNow();
+  const { table: t, place } = tableWithStructures(rows, doc.style, {
+    text: textMeasure, measure: plainMeasure, layoutOf: (x) => renderer.tableLayout(x), area: slideContentArea(), ...(deck?.master.fitPasted ? { bond: deck.master.drawing.bondLength } : {}),
+  });
+  placeTable(t, 'Paste Table', undefined, place);
   // (rows left out to stay within the paste's limits are said; review of PR #1085)
   const cut = rowsLeftOutNote(rows);
   flash(`Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns.${cut ? ` ${cut}` : ''} Double-click a cell to type; the Style panel has its rows, columns and lines.`, cut ? 10000 : 7000);
@@ -1873,14 +1879,14 @@ function pasteTable(rows: PastedRows): void {
 const textMeasure = (t: string, size: number, family: string, style: string) => measureText(t, size, family, style);
 
 /** Put a table in the middle of the window (or slide), selected. */
-function placeTable(t: TableData, label: string, top?: Vec): number {
+function placeTable(t: TableData, label: string, top?: Vec, inside?: (doc: Doc, at: Vec) => void): number {
   finishTyping();
   renderer.useStyle(doc);
   const lay = renderer.tableLayout(t);
   const c = top ?? pasteCentre();
   const x1 = c.x - lay.width / 2, y1 = top ? top.y : c.y - lay.height / 2;
   let id = 0;
-  doc.edit(label, () => { id = doc.addShape({ kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table: t }).id; });
+  doc.edit(label, () => { id = doc.addShape({ kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table: t }).id; inside?.(doc, { x: x1, y: y1 }); });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) };
   editor.tablePart = { id, part: { r: 0, c: 0 } };
   editor.changed();
@@ -2062,7 +2068,12 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
 async function pasteText(text: string, html?: string, plain = false): Promise<void> {
   const here = sameDrawing('The pasted text');
   if (!plain && looksLikeChemistry(text)) {
-    if (chem.ready) { if (await pasteChemistry(text, true)) return; }
+    if (chem.ready) { if (await pasteChemistry(text, true)) {
+      // (text that reads as a structure, copied from a document together with a drawn one: that one is left out)
+      const left = leftOutNote(html);
+      if (left) flash(left, 8000);
+      return;
+    } }
     // (while the engine loads, a molfile or reaction waits to be pasted again; a word that might be
     // SMILES becomes a text box at once, and the user is told how to get the structure)
     else if (text.includes('M  END') || isRxn(text) || isReactionSmiles(text)) { flash(engineDownText(' paste again in a moment')); return; }
@@ -2072,7 +2083,9 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
   const rich = html ? htmlToRich(html) : null;
   // (the drawing's caption font and size, as typed text gets)
   const runs = (rich?.runs ?? [{ text } as TextRun]).map(({ size: _s, font: _f, obj: _o, ...r }: TextRun) => r).filter((r) => r.text);
-  if (!runs.length) { flash('There is nothing to paste.'); return; }
+  // (a structure or equation in text copied from a document isn't pasted with it: said, never dropped silently)
+  const left = plain ? '' : leftOutNote(html);
+  if (!runs.length) { flash(left || 'There is nothing to paste.', left ? 8000 : undefined); return; }
   const paras = rich && rich.paras.length > 1 ? rich.paras : undefined;
   finishTyping();
   renderer.useStyle(doc);
@@ -2091,6 +2104,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
     editor.placeClear(placingPage());
   });
   editor.changed();
+  if (left) flash(left, 8000);
 }
 
 /** How a cycle from the gallery starts out (its species list changes each of these afterwards). */
@@ -2785,7 +2799,7 @@ async function insertActionButton(): Promise<void> {
     if (got.geo === 'set') {
       const side = Math.round(al.size * 0.75), gap = Math.max(4, Math.round(side / 5));
       actionSet(regions.length > 0).reverse().forEach((g, k) => put(g, W - edge - k * (side + gap), side, ACTION_LINKS[g] ?? ''));
-    } else put(got.geo, W - edge, al.size, got.link.startsWith('#') || !got.link ? got.link : normalizeLink(got.link) ?? '');
+    } else put(got.geo, W - edge, al.size, got.link.startsWith('#') || !got.link ? got.link : retypedLink(got.link, '') ?? '');
   });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
   editor.changed();
@@ -2807,7 +2821,7 @@ async function actionSettings(): Promise<void> {
     { name: 'url', label: 'Web page or file', value: kind === 'url' ? cur : '', placeholder: 'https://… or a file path' },
   ], { ok: 'Apply', note: 'What happens when this is clicked in the slide show. Saved as PowerPoint\'s own action.' });
   if (!got || here.left()) return;
-  const link = got.kind === 'place' ? got.place : got.kind === 'url' ? normalizeLink(got.url) ?? '' : '';
+  const link = got.kind === 'place' ? got.place : got.kind === 'url' ? retypedLink(got.url, kind === 'url' ? cur : '') ?? '' : '';
   doc.edit('Action Settings', () => { for (const s of shapes) doc.updateShape(s.id, { link: link || undefined }); });
   editor.changed();
 }
@@ -5721,6 +5735,7 @@ const animateDialog = {
       name: () => focusTab().name,
       flash: (msg) => flash(msg, 6000),
       onSlide: () => ws.active.mode === 'slides',
+      slide: () => (ws.active.mode === 'slides' ? deckNow()?.current ?? null : null),
       putOnSlide: (v) => placeClip(v),
     }), (err: unknown) => {
       animateDialogLoading = null;
@@ -6833,6 +6848,8 @@ function enterTab(tab: Tab, opened: boolean): void {
     deck.onLeave = () => { if (deck.inHistory) editor.dropUnfinished(); else editor.finishUnfinished(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
+    // (the slide the list below marks: the last presentation's number would hide the first move to that number here)
+    indexSeen = deck.index;
     slideList.show(design ? null : deck);
     if (design) showDesignState();
     showNotes(deck.current);
@@ -7166,10 +7183,12 @@ function deckChanged(deck: Deck): void {
     slideList.switched();
     if (sorterOn) sorterList.switched();
     outlineView.mark(deck.index);
+    outlineView.sync();
     notesView.sync();
   } else {
     slideList.refresh();
     if (sorterOn) sorterList.refresh();
+    outlineView.sync();
     notesView.sync();
   }
   showSlideState();
@@ -8276,8 +8295,9 @@ function undo(): void {
   if (docActive()) { docMode.run('undo'); return; }
   // (a drawing box over a presentation, such as a structure being drawn for a cell: its own Undo, not the deck's)
   const d = drawingOnTop() ? null : deckNow();
-  if (!d) { editor.undo(); return; }
+  if (!d) { editor.undo(); reloadChartPaneNow(); return; }
   if (d.undo()) editor.afterUndo();
+  reloadChartPaneNow();
   refreshHistory();
 }
 
@@ -8291,8 +8311,9 @@ function redo(): void {
   if (!(d ?? doc).canRedo()) return;
   editor.finishTypingForUndo();
   flushNotes();
-  if (!d) { editor.redo(); return; }
+  if (!d) { editor.redo(); reloadChartPaneNow(); return; }
   if (d.redo()) { editor.afterUndo(); editor.reopenRedone(); }
+  reloadChartPaneNow();
   refreshHistory();
 }
 
@@ -9802,22 +9823,21 @@ function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: 
 
 /**
  * Put a picture on the drawing or slide, centred at `at` (the middle of the slide or window
- * when null), at its own size (96 pixels to the inch) or smaller to fit.
+ * when null), at its own size (`own`, else 96 pixels to the inch) or smaller to fit.
  */
-function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): void {
+function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null, /** The size in points it was copied at here. */ own?: { w: number; h: number }): void {
   // WebP goes in as PNG, so it can be saved in Word and PowerPoint files
   if (mime === 'image/webp') {
     // (read while another slide or tab can come up: the picture goes only where it was asked for)
     const here = sameDrawing('The picture', 'inserted');
-    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at); else flash('Could not read this WebP picture.'); });
+    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at, own); else flash('Could not read this WebP picture.'); });
     return;
   }
   finishTyping();
   const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
   const deck = deckNow();
   const room = deck ? { w: deck.size.w * 0.8, h: deck.size.h * 0.8 } : { w: (renderer.width * 0.8) / renderer.view.scale, h: (renderer.height * 0.8) / renderer.view.scale };
-  const k = Math.min(0.75, room.w / px.w, room.h / px.h);
-  const w = px.w * k, h = px.h * k;
+  const { w, h } = placedSize(px, room, own);
   const c = at ?? pasteCentre();
   let made: Shape | null = null;
   doc.edit('Insert Picture', () => {
@@ -11432,6 +11452,7 @@ function loadSheetMode(): Promise<SheetMode> {
       askName: () => askReviewName(() => storeSettings()),
       pickPicture: () => pickPicture(),
       print: () => void printNow(),
+      openPanel: () => { if (sideIsFolded() || sideHiddenEmpty()) command('fold-side'); sideSections.show('cell-section'); },
     }, sheetChem);
     modeLoaded('sheet');
     return sheetMode;
@@ -13848,7 +13869,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
     const html = h ? fromCfHtml(h[1]) : undefined;
     if (text || html) return { text, html };
     const p = await readNativeClipboard();
-    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime } } : {};
+    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {};
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
@@ -13859,8 +13880,10 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
-  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}) };
-  if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
+  // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
+  const cells = e ? null : copiedCellsHtml(text);
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
+  if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return {};
 }
 
@@ -14016,7 +14039,7 @@ function accessibilityIssues(): Issue[] {
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
       const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideTitle: true, ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : {}) }));
+      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : {}) }));
       const t = [...d.captions.values()].find((c) => c.ph === 'title');
       titles.push(t ? t.runs.map((r) => r.text).join('') : null);
     });
@@ -14215,12 +14238,12 @@ function offerTemplates(kind: 'document' | 'sheet' | 'slides', always = false): 
   };
   const note = 'Choose a template, or press Enter or click outside this window to keep the blank file. Type over the text in [brackets].';
   if (kind === 'document') {
-    showTemplateWindow({ mode: 'document', title: 'New Document', note, showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: documentCategories((t) => {
+    showTemplateWindow({ mode: 'document', title: 'New Document', note, showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: documentCategories((t) => {
       ws.newDocument(t.make(), blank);
       flash(`Started from the ${t.name} template: type over the text in [brackets].`);
     }) });
   } else if (kind === 'sheet') {
-    showTemplateWindow({ mode: 'sheet', title: 'New Spreadsheet', note, showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: sheetCategories((t) => {
+    showTemplateWindow({ mode: 'sheet', title: 'New Spreadsheet', note, showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: sheetCategories((t) => {
       ws.newSheet(t.make(unitPrefs.place), blank);
       flash(`Started from the ${t.name} template: type over the text in [brackets].`);
     }) });
@@ -14228,7 +14251,7 @@ function offerTemplates(kind: 'document' | 'sheet' | 'slides', always = false): 
     const d = blank.deck;
     if (!d) return;
     const fresh = () => ws.active === blank && d.edits === 0;
-    showTemplateWindow({ mode: 'slides', title: 'New Presentation', note: 'Choose a theme or a starter deck, or press Enter or click outside this window to keep the blank presentation. Design ▸ Templates changes the theme later.', showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: slideCategories({
+    showTemplateWindow({ mode: 'slides', title: 'New Presentation', note: 'Choose a theme or a starter deck, or press Enter or click outside this window to keep the blank presentation. Design ▸ Templates changes the theme later.', showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: slideCategories({
       master: d.master, size: d.size, mine: slideThemes,
       paint: (c, m, size, w, h, stacked) => { void import('./ui/slide-templates').then((x) => x.paintTemplate(c, m, size, w, h, stacked)); },
       useTheme: (t) => {
@@ -15724,16 +15747,10 @@ window.addEventListener('keydown', (e) => {
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
 }, true);
-// Undo and Redo in the SI Project tab, on the keys set for them (a text box keeps its own undo while typing)
-window.addEventListener('keydown', (e) => {
-  if (ws.active.mode !== 'si' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
-  const chord = chordOf(e);
-  const action = chord ? keymap.lookup('command', chord, e) : null;
-  const verb = action ? parseAction(action).arg : '';
-  if (verb !== 'undo' && verb !== 'redo') return;
-  e.preventDefault();
-  if (verb === 'undo') undo(); else redo();
-});
+// Undo and Redo in the SI Project tab, and in Slide Sorter and Notes Page view (which keep the slide's own keys off),
+// on the keys set for them (a text box keeps its own undo while typing)
+const slidesCovered = () => ws.active.mode === 'slides' && (sorterOn || notesView.shown) && !shows?.presenter.running && !shows?.presenterView.running;
+window.addEventListener('keydown', historyKeyHandler({ active: () => ws.active.mode === 'si' || slidesCovered(), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
 window.addEventListener('keyup', (e) => {
   if (e.key !== 'Alt') return;
   const alone = altAlone;
@@ -22701,6 +22718,7 @@ diagramPane = new DiagramPane({
 const buildHint = new BuildHint({
   onSlide: () => ws.active.mode === 'slides' && !!deckNow(),
   doc: () => editor.doc,
+  slide: () => deckNow()?.current ?? null,
   measure: () => editor.fullMeasure(),
   scope: () => {
     const s = editor.sel;

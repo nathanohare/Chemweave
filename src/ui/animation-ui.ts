@@ -16,19 +16,18 @@ import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
 import { fullStyle, highlightSizes } from '../render/highlight';
 import {
-  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
-  expandParas, splitParas, wholeOnParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
+  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps, expandParas, splitParas, wholeOnParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES, paraKey, wholeOfParas,
   type Anim, type CameraMove, type AnimTarget, type Effect, type Part, type PathKind, type Transition, type TransitionKind,
 } from '../deck/animation';
 import type { View } from '../render/renderer';
-import { captionParas, paraBands, Player } from '../deck/playback';
+import { captionGroups, captionParas, paraBands, Player } from '../deck/playback';
 import { isCamera, timedCamera, unionRect } from '../deck/canvas';
 import { onImageReady } from '../render/images';
 
 /** Click numbers by the original animation row, using the same paragraph expansion as playback. */
 function clickNumbers(doc: Doc, anims: Anim[], parts: Part[]): Map<number, number[]> {
   const paras = (id: number) => captionParas(doc, id);
-  const expanded = anims.flatMap((a, i) => expandParas([a], paras).map((anim) => ({ anim, i })));
+  const expanded = anims.flatMap((a, i) => expandParas([a], paras, undefined, (id) => captionGroups(doc, id)).map((anim) => ({ anim, i })));
   const split = splitParas(parts, expanded.map((x) => x.anim), (id) => paras(id)?.length ?? 1);
   // (an effect on the whole of a text box played by paragraph goes on each of its paragraphs, as the show has it)
   const played = expanded.flatMap(({ anim, i }) => wholeOnParas([anim], split).map((one) => ({ anim: one, i })));
@@ -313,7 +312,7 @@ export class AnimationUI {
     ribbon.querySelector('[data-an="reverse-path"]')!.addEventListener('click', () => this.reversePaths());
     // by paragraph, and triggers
     const seq = this.$<HTMLSelectElement>('#an-seq');
-    seq.addEventListener('change', () => this.changePicked({ byPara: seq.value === 'para' ? true : undefined }, seq.value === 'para' ? 'Animate by paragraph' : 'Animate as one object'));
+    seq.addEventListener('change', () => this.changePicked({ byPara: seq.value === 'para' ? true : undefined, lastFirst: undefined }, seq.value === 'para' ? 'Animate by paragraph' : 'Animate as one object'));
     const trig = this.$<HTMLSelectElement>('#an-trigger');
     trig.addEventListener('change', () => {
       const t = this.triggerChoices.get(trig.value);
@@ -389,8 +388,8 @@ export class AnimationUI {
   private highlights!: HTMLDivElement;
   /** The objects a trigger can be (the slide's parts), by key, as the Trigger list offers them. */
   private triggerChoices = new Map<string, AnimTarget>();
-  /** The Animation Painter's animations (copied from an object), and whether it keeps painting. */
-  private painter: { anims: Anim[]; from: Part; sticky: boolean } | null = null;
+  /** The Animation Painter's animations (copied from an object on a slide), and whether it keeps painting. */
+  private painter: { anims: Anim[]; from: Part; slide?: object | null; sticky: boolean } | null = null;
   private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
 
   /** Pick up the selected object's animations, to give to the next object clicked. */
@@ -401,7 +400,7 @@ export class AnimationUI {
     const from = chosen[0];
     const anims = from ? this.anims().filter((a) => partOf(parts, a.target) === from) : [];
     if (!from || !anims.length) { this.hooks.flash('Select an object that has animations first, then click Animation Painter.'); return; }
-    this.painter = { anims: anims.map((a) => structuredClone(a)), from, sticky };
+    this.painter = { anims: wholeOfParas(anims).map((a) => structuredClone(a)), from, slide: this.hooks.deck()?.current, sticky };
     this.ribbon.querySelector('[data-an="painter"]')?.setAttribute('aria-pressed', 'true');
     window.addEventListener('keydown', this.painterKeys, true);
     this.hooks.flash(sticky ? 'Animation Painter: click each object to give it these animations; Esc when done.' : 'Animation Painter: click an object to give it these animations.');
@@ -420,16 +419,19 @@ export class AnimationUI {
     const doc = this.hooks.doc();
     const parts = slideParts(doc);
     // not the object the animations came from: its Part is a new object on every call, so it is told by its target
-    const fromKey = targetKey(targetOf(pt.from));
+    // (only on the slide they came from: a duplicated slide's objects have the same ids as the original's)
+    const fromKey = pt.slide && this.hooks.deck()?.current !== pt.slide ? null : targetKey(targetOf(pt.from));
     const to = selectedParts(parts, this.hooks.selection()).filter((p) => targetKey(targetOf(p)) !== fromKey);
     if (!to.length) return false;
     const kept = this.anims().filter((a) => !to.includes(partOf(parts, a.target)!));
     const added = to.flatMap((p, k) => pt.anims.map((a, j) => {
       const t = targetOf(p);
       const copy: Anim = { ...structuredClone(a), target: t, ...(k && !j ? { start: 'with' as const } : {}) };
-      if (t.kind !== 'caption') delete copy.byPara;
+      if (t.kind !== 'caption') { delete copy.byPara; delete copy.lastFirst; }
       return copy;
     }));
+    // the ribbon and Remove go on with what was just painted, not the animation picked before
+    this.picked = kept.length;
     this.setAnims([...kept, ...added], 'Animation Painter');
     if (!pt.sticky) this.stopPainter();
     return true;
@@ -688,7 +690,7 @@ export class AnimationUI {
     (this.ribbon.querySelector('[data-an="reverse-path"]') as HTMLButtonElement).disabled = !cur.some((i) => anims[i]?.effect === 'path');
     const seq = this.$<HTMLSelectElement>('#an-seq');
     seq.disabled = !a || a.target.kind !== 'caption';
-    seq.value = a?.byPara ? 'para' : 'one';
+    seq.value = a?.byPara || a?.target.para !== undefined ? 'para' : 'one';
     const trig = this.$<HTMLSelectElement>('#an-trigger');
     const doc = this.hooks.doc();
     const parts = slideParts(doc).filter((p) => p.kind !== 'highlight');
@@ -743,7 +745,7 @@ export class AnimationUI {
       anims[this.picked!] = {
         ...fresh, start: picked.start, delay: picked.delay, dur: effect === 'appear' ? 0 : picked.dur || fresh.dur, ...(fresh.from ? { from: picked.from ?? fresh.from } : {}),
         // what sets it off and (for text) whether it comes in a paragraph at a time stay as they were
-        ...(picked.trigger ? { trigger: picked.trigger } : {}), ...(picked.byPara && picked.target.kind === 'caption' ? { byPara: true } : {}),
+        ...(picked.trigger ? { trigger: picked.trigger } : {}), ...(picked.byPara && picked.target.kind === 'caption' ? { byPara: true, ...(picked.lastFirst ? { lastFirst: true } : {}) } : {}),
       };
       this.setAnims(anims, `${animName(anims[this.picked!])} Animation`);
       return;
@@ -816,9 +818,26 @@ export class AnimationUI {
   }
 
   private changePicked(change: Partial<Anim>, label: string): void {
-    const cur = this.current();
+    let cur = this.current();
     if (!cur.length) return;
-    const anims = this.anims().map((a, i) => {
+    let all = this.anims();
+    // (By Paragraph and As One Object are of the whole text box: the animations of its single paragraphs become one)
+    if ('byPara' in change) {
+      const ofBox = new Set(cur.map((i) => all[i]).filter((a) => a.target.para !== undefined).map(paraKey));
+      const picked = cur.map((i) => all[i]);
+      const whole = wholeOfParas(all.filter((a) => a.target.para !== undefined && ofBox.has(paraKey(a))));
+      const seen = new Set<string>();
+      all = all.flatMap((a) => {
+        const key = paraKey(a);
+        if (a.target.para === undefined || !ofBox.has(key)) return [a];
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [whole[seen.size - 1]];
+      });
+      cur = all.flatMap((a, i) => (picked.includes(a) || whole.includes(a) ? [i] : []));
+      this.picked = this.picked === null ? null : cur[0] ?? null;
+    }
+    const anims = all.map((a, i) => {
       if (!cur.includes(i)) return a;
       const b: Anim = { ...a, ...change };
       // a keyframe move given its own time no longer takes its time from the distance
@@ -929,7 +948,7 @@ export class AnimationUI {
       icon.innerHTML = EFFECT_ICONS[a.effect].replace(/width="22" height="22"/, 'width="16" height="16"');
       const name = document.createElement('span');
       name.className = 'an-name';
-      name.textContent = cam ? this.moveName(a) : partName(doc, part) + (a.byPara ? ' (by paragraph)' : '');
+      name.textContent = cam ? this.moveName(a) : partName(doc, part, a.target.para) + (a.byPara ? (a.lastFirst ? ' (by paragraph, reverse order)' : ' (by paragraph)') : '');
       name.title = cam ? `${animName(a)} ${this.moveName(a).replace(/^(Back to keyframe|Keyframe) /, '').replace(/ \(.*/, '')}, ${this.timed(i).dur} s${a.byDistance ? ' (by distance)' : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}. It is tied to its keyframe` : `${animName(a)}${a.trigger ? `, when ${partName(doc, partOf(parts, a.trigger))} is clicked` : ''}${a.effect !== 'appear' ? `, ${a.dur} s` : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}${part ? '' : '. Its object has been deleted: this animation is omitted when saving'}`;
       const del = document.createElement('button');
       del.type = 'button';
