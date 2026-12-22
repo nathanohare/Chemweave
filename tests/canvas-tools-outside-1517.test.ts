@@ -62,6 +62,7 @@ function ring(doc: Doc, zs: number[], orders: number[]): { atoms: number[]; bond
 }
 
 describe('an attachment point on a label with a hydrogen', () => {
+  // (no source needed: label text with one H taken out of it, not SMILES)
   it.each([
     ['NHBoc', 7, 'NBoc'], ['BocHN', 6, 'NBoc'], ['AcNH', 6, 'NAc'], ['NHMe', 7, 'NMe'], ['OH', 8, null], ['HO', 8, null], ['NH2', 7, null], ['H2N', 7, null], ['SH', 16, null],
     ['NHtBu', 7, 'NtBu'], ['HNBoc', 7, 'NBoc'], ['N(H)Boc', 7, 'NBoc'], ['N(Boc)H', 7, 'N(Boc)'], ['PhCH2HN', 6, 'PhCH2N'], ['TMSHN', 6, 'TMSN'],
