@@ -38,7 +38,7 @@ export interface ImageItem {
 }
 
 export type Item =
-  | { kind: 'path'; segs: Seg[]; fill?: string; stroke?: StrokeStyle; clip?: ClipBox }
+  | { kind: 'path'; segs: Seg[]; fill?: string; stroke?: StrokeStyle; clip?: ClipBox; /** Drawn as a line of the drawing (a bond, an arrow, a charge's sign), whether stroked or filled: a wedge is a fill, but never a background. */ ink?: boolean }
   | { kind: 'text'; clip?: ClipBox; /** Drawn right to left (the canvas's direction): a PDF puts its letters in the order they are seen. */ rtl?: boolean; /** Outlined letters, not filled (strokeText): the outline's width; `color` its colour. */ stroke?: number; text: string; x: number; y: number; size: number; family: string; bold: boolean; italic: boolean; color: string; widths: number[]; /** Turned anticlockwise, in degrees (90: reads upwards). */ angle?: number }
   | ImageItem;
 
@@ -192,6 +192,8 @@ export class VectorContext {
    * knows the font, gives each letter's share of a whole text with kerning (null when it doesn't).
    */
   constructor(private charWidth: CharWidth | null = null, private advances: ((text: string, size: number, family: string, bold: boolean, italic: boolean) => number[] | null) | null = null) {}
+  /** What is drawn now is ink (see Item): set by the renderer round bonds, arrows and symbols. */
+  ink = false;
   private path = new VecPath();
   private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', font: '10px Arial', dash: [], alpha: 1, m: null };
   private stack: State[] = [];
@@ -280,6 +282,7 @@ export class VectorContext {
       if (it.kind === 'path') it = { ...it, ...(it.fill !== undefined ? { fill: see(it.fill) } : {}), ...(it.stroke ? { stroke: { ...it.stroke, color: see(it.stroke.color) } } : {}) };
       else if (it.kind === 'text') it = { ...it, color: see(it.color) };
     }
+    if (this.ink && it.kind === 'path') it = { ...it, ink: true };
     this.items.push(this.st.clip ? { ...it, clip: this.st.clip } : it);
   }
 
