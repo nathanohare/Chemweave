@@ -363,7 +363,9 @@ export class State {
     const at = flagOf(v.reg.item), was = g.with.find((x) => x.key === at), { owner } = regOf(at)!;
     if (!was?.over.some((o) => o.value !== null && !none.has(o))) return true;
     const knew = (e: Entry): boolean => hasSeen(e, g.entry) && [...touches].some((x) => hasSeen(e, x.entry!));
-    return this.versions(at).some((x) => x !== was && !!x.entry && !x.undo && !none.has(x) && !replaces(was, x) && !(x.value !== null && x.over.some((o) => o.value !== null)) && !knew(x.entry))
+    // (changed there by someone who had it before them, or put away knowing it was open)
+    const from = (x: Ver): boolean => (x.value !== null || knew(x.entry!)) && x.over.some((o) => was.over.includes(o) || (o !== was && !!o.entry && !none.has(o) && from(o)));
+    return this.versions(at).some((x) => x !== was && !!x.entry && !x.undo && !none.has(x) && !replaces(was, x) && !from(x))
       || this.#groups.some((h) => h.kind === 'folder' && h.d.ids.includes(owner) && !knew(h.entry));
   }
   #touching(g: Group): Iterable<Ver> {
@@ -548,6 +550,7 @@ export class View {
     }
     if (r.type === 'in' && !all.some(isLive)) return all.find((v) => v.value !== null) ?? all[0];
     if (r.type === 'value' && kindAt(key) === 'quiet') return all.reduce((a, b) => (num(b) > num(a) ? b : a));
+    if (r.type === 'resolved') { const own = this.#mine(all); if (own?.value === null) return own; }
     if (FIRST.has(r.type)) return all.find((v) => v.value !== null) ?? all[0];
     return this.#mine(all) ?? all[0];
   }
@@ -880,8 +883,8 @@ function conflictsOf(s: State): Conflict[] {
     for (const v of heads) {
       if (done.has(says(v))) continue;
       done.add(says(v));
-      // (a comment opened again; a row or column deleted by one: that is about the whole of it, below)
-      if ((r.type === 'resolved' || r.type === 'row' || r.type === 'col') && (v.value === null || shown.value === null)) continue;
+      // (a row or column deleted by one: that is about the whole of it, below)
+      if ((r.type === 'row' || r.type === 'col' || (r.type === 'resolved' && !says(shown))) && (v.value === null || shown.value === null)) continue;
       if (r.type === 'pos') {
         const list = shown.value?.slice(0, shown.value.indexOf('|'));
         if (v.value === null || v.value.slice(0, v.value.indexOf('|')) !== list || all.where(r.owner) !== 'live') continue;

@@ -44,7 +44,12 @@ class Writer {
   changes = new Map<string, Change>();
   deletions: Deletion[] = [];
   readonly all: View;
-  constructor(readonly s: State, readonly view: View) { this.all = s.view(null); }
+  /** What others changed in things they deleted, and that they don't have before them: that is not replaced by what they make there anew. */
+  readonly unseen: Set<Ver>;
+  constructor(readonly s: State, readonly view: View) {
+    this.all = s.view(null);
+    this.unseen = new Set(s.groups.flatMap((g) => (g.contested && g.kind === 'file' && g.entry.who === view.who && g.of.some((v) => view.shown(v.key) === v) ? g.touches : [])));
+  }
   /** Put a value in a register, in place of the versions of it that were before them. */
   write(key: string, after: string | null, more: Partial<Change> = {}): void {
     const r = regOf(key);
@@ -61,6 +66,7 @@ class Writer {
       over = this.view.heads(key).filter((v) => all || same(v) || !shown || v.value === shown.value || (now !== null && v.value === now));
       // (there again: also in place of what waited to take it out)
       if (r.type === 'value' && after !== null && !shown?.value) over = [...over, ...loose(this.s, key).filter((v) => v.value === null && !over.includes(v))];
+      if (!container) over = over.filter((v) => !this.unseen.has(v));
       if (r.type === 'pos' && !r.file) {
         // (a place in a list it was not in before them says nothing to them)
         const at = this.view.shown(`${r.owner}@in`)?.value, list = at ? placeOf(at).list : null;
