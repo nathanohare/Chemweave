@@ -48,7 +48,7 @@ import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
-import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev, revText } from '../document/revisions';
@@ -896,7 +896,10 @@ class DocxWriter {
           if (own === ps) {
             const brk = breakBefore(ps, p === 0);
             if (brk) out.push(brk);
-            own = { ...ps, pageBreak: undefined, colBreak: undefined };
+            // (and its bookmarks, just before the list's first line)
+            const marks = this.tableMarkXml(ps);
+            if (marks) out.push(marks);
+            own = { ...ps, marks: undefined, pageBreak: undefined, colBreak: undefined };
           }
           const o = t.objects[r.obj!];
           // (with the comments on it round it, as a table's: their character counted, so they close here)
@@ -1478,7 +1481,7 @@ class DocxWriter {
       const l = look?.[e.level - 1];
       const rPr = l ? `${l.font ? fontsXml(l.font) : ''}${l.bold !== undefined ? (l.bold ? '<w:b/><w:bCs/>' : '<w:b w:val="0"/><w:bCs w:val="0"/>') : ''}${l.italic !== undefined ? (l.italic ? '<w:i/><w:iCs/>' : '<w:i w:val="0"/><w:iCs w:val="0"/>') : ''}${l.size ? `<w:sz w:val="${Math.round(2 * l.size)}"/><w:szCs w:val="${Math.round(2 * l.size)}"/>` : ''}` : '';
       // (each line a link to its heading, as Word writes the contents with \h)
-      const shown = `${run(rPr, e.num ? `${e.num}\t${e.text}` : e.text)}${run(rPr, `\t${pages?.[e.para] ?? ''}`)}`;
+      const shown = `${entryXml(e, rPr)}${run(rPr, `\t${pages?.[e.para] ?? ''}`)}`;
       return `<w:p>${pPr}${i === 0 ? begin : ''}${links ? `<w:hyperlink w:anchor="${tocMark(e.para)}" w:history="1">${shown}</w:hyperlink>` : shown}${i === entries.length - 1 ? end : ''}</w:p>`;
     });
     // no headings yet: the field with nothing in it, for Word to fill in
@@ -1503,7 +1506,7 @@ class DocxWriter {
     const line = ps.line && ps.line !== 1 ? ` w:line="${Math.round(240 * ps.line)}" w:lineRule="auto"` : '';
     const paras = entries.map((e, i) => {
       const pPr = `<w:pPr><w:pStyle w:val="TableofFigures"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${twips(textW)}"/></w:tabs><w:spacing w:before="0" w:after="0"${line}/></w:pPr>`;
-      return `<w:p>${pPr}${i === 0 ? begin : ''}<w:hyperlink w:anchor="${tocMark(e.para)}" w:history="1">${run('', e.text)}${run('', `\t${pages?.[e.para] ?? ''}`)}</w:hyperlink>${i === entries.length - 1 ? end : ''}</w:p>`;
+      return `<w:p>${pPr}${i === 0 ? begin : ''}<w:hyperlink w:anchor="${tocMark(e.para)}" w:history="1">${entryXml(e, '')}${run('', `\t${pages?.[e.para] ?? ''}`)}</w:hyperlink>${i === entries.length - 1 ? end : ''}</w:p>`;
     });
     if (!paras.length) paras.push(`<w:p>${begin}${end}</w:p>`);
     return paras.join('');
@@ -3470,6 +3473,9 @@ const noAnnotationRef = (p: string) => p.replace(/<w:r\b(?:(?!<\/w:r>)[\s\S])*?<
 
 /** Characters Word writes as elements of their own in a run: a tab, a soft hyphen and a non-breaking hyphen (§17.3.3.18, :29, :23). */
 const RUN_MARKS = new Map([['\t', '<w:tab/>'], ['\u00ad', '<w:softHyphen/>'], ['\u2011', '<w:noBreakHyphen/>']]);
+
+/** A contents' or figure list's entry in runs of one look, its subscripts and superscripts kept (w:vertAlign comes after what the look has). */
+const entryXml = (e: TocEntry, rPr: string): string => entryRuns(e, {}).map((r) => run(rPr + (r.sub || r.sup ? `<w:vertAlign w:val="${r.sub ? 'subscript' : 'superscript'}"/>` : ''), r.text)).join('');
 
 function run(rPr: string, text: string): string {
   if (!text) return '';

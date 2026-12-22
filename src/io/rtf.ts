@@ -33,7 +33,7 @@ import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, listItems, listsAll, parseToc, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryRuns, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
@@ -707,8 +707,8 @@ class RtfReader {
     const index = parseIndex(ins), toa = index ? null : parseToa(ins);
     const o: ListLines['o'] | null = index ? { kind: 'index', ...index } : toa ? { kind: 'toa', ...toa } : parseToc(ins);
     // (one that lists something else than every heading, caption or entry: marked items (TOC \f), part of the text (\b), captions without
-    // their numbers (TOC \a), some entries only (INDEX \f and \p))
-    if (!o || (index ? /\\[bfp]\b/i : toa ? /\\b\b/i : /\\[abf]\b/i).test(ins)) return false;
+    // their numbers (TOC \a), some headings only (tocIsPart), some entries only (INDEX \f and \p))
+    if (!o || (index ? /\\[bfp]\b/i : toa ? /\\b\b/i : /\\f\b/i).test(ins) || (!index && !toa && tocIsPart(ins))) return false;
     // (a table before it is over: the list's paragraphs are counted from here)
     this.flushTable();
     if (!this.live.has(f.at)) {
@@ -896,8 +896,10 @@ class RtfReader {
   private entry: { text: string; see: string; bold?: boolean; italic?: boolean } = { text: '', see: '' };
   private endEntry(): void {
     const { text, see, bold, italic } = this.entry;
-    const m = this.note ? null : indexMark(text, { ...(see.trim() ? { see: see.trim() } : {}), ...(bold ? { bold } : {}), ...(italic ? { italic } : {}) });
-    if (m) this.xe.push(m);
+    const m = this.note?.hf ? null : indexMark(text, { ...(see.trim() ? { see: see.trim() } : {}), ...(bold ? { bold } : {}), ...(italic ? { italic } : {}) });
+    // (in a footnote, endnote or text box, on the paragraph of its own text, as an XE field there is)
+    if (m && this.note) (this.note.listed ??= []).push({ para: this.note.breaks ?? 0, xe: m });
+    else if (m) this.xe.push(m);
   }
 
   /** A character given by its number (\\u): as it is, but one below U+0080 or in Word's symbol range (U+F000 to U+F0FF), which the Symbol font puts its own sign in place of. */
@@ -927,6 +929,8 @@ class RtfReader {
         this.chars(fromCodePage(bytes.map((b) => (Number.isNaN(b) ? 0x3f : b)), this.codePage()));
       } else if (c === '\\' || c === '{' || c === '}') this.chars(c);
       else if (c === '\n' || c === '\r') this.par();
+      // (\: between an index entry and its subentry, RTF 1.9.1, Special Characters)
+      else if (c === ':' && this.st.dest === 'xe') this.chars(':');
       else if (SYMBOLS[c] !== undefined) this.chars(SYMBOLS[c]);
       else if (c === '*') { /* handled with the group */ }
       return;
@@ -1369,7 +1373,8 @@ class RtfReader {
 
   /** A drop-down form field at its end, put in the text as one, as docx-read reads Word's (its result text is empty in Word's files). */
   private dropDown(f: Field): void {
-    if (!this.isDropDown(f)) return;
+    // (one in hidden text shows nothing)
+    if (!this.isDropDown(f) || this.st.hidden) return;
     const { name, entries, res, def } = f.drop!;
     const value = entries[res ?? def ?? 0];
     this.place({ kind: 'form', type: 'drop', ...(name.trim() ? { name: name.trim() } : {}), items: entries, ...(value !== undefined ? { value } : {}) }, this.look());
@@ -3201,7 +3206,10 @@ class RtfWriter {
       const links = o.kind === 'tof' || !o.noLinks;
       const instr = o.kind === 'toc' ? ` TOC \\o "1-${o.levels}"${links ? ' \\h' : ''} \\z \\u ` : o.name ? ` TOC \\h \\z \\c "${captionSwitch(o.name)}" ` : ' TOC \\h \\z \\t "Caption,1" ';
       return fieldAt(instr, lines(entries.map((e) => {
-        const shown = this.run({ ...base, text: `${e.num ? `${e.num}\t` : ''}${e.text}\t` });
+        // (the tab in the last piece's own group, where that is on its line)
+        const runs: TextRun[] = entryRuns(e, base), end = runs[runs.length - 1];
+        if (end.sub || end.sup) runs.push({ ...base, text: '\t' }); else end.text += '\t';
+        const shown = runs.map((x) => this.run(x)).join('');
         return { indent: o.kind === 'toc' ? (e.level - 1) * TOC_INDENT : 0, right: true, body: links ? this.hyperlink(`#${tocMark(e.para)}`, shown) : shown };
       })));
     }

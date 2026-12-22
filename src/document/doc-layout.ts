@@ -718,7 +718,7 @@ export class DocLayouter {
     const tofs = new Map<string, TocEntry[]>();
     for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(t, o.name, fields));
     const pageOf = (p: number) => this.tocPages[p] ?? '';
-    const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.text, pageOf(e.para), e.para])]);
+    const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.runs ?? e.text, pageOf(e.para), e.para])]);
     // the indexes' and tables of authorities' lines, each kind asked for worked out once
     // (an entry in an endnote is on the endnote's page, as Word lists it; one in deleted text this view hides is not listed)
     const lists = new Map<string, ListItem[]>();

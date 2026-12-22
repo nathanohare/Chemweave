@@ -83,19 +83,26 @@ export class CaptionRefs {
     }
     const now = fieldTexts(doc);
     const plain = new Map<number, TextRun[]>();
+    // the spaces a live one's text had round it in the file, kept as text before and after it
+    const round = new Map<number, [string, string]>();
     for (const [id, ref] of mine) {
       const o = doc.objects[id];
       // (one with a tracked change in a part of it can't be one object)
       const whole = !ref.split && ref.runs.every((r) => r.rev === ref.runs[0].rev);
-      if (whole && o.kind === 'ref' && o.target >= 0 && refWords(now.get(id) ?? '') === refWords(ref.runs.map((r) => r.text).join(''))) continue;
+      if (whole && o.kind === 'ref' && o.target >= 0 && refWords(now.get(id) ?? '') === refWords(ref.runs.map((r) => r.text).join(''))) {
+        const text = ref.runs.map((r) => r.text).join(''), a = text.length - text.trimStart().length, b = text.trimEnd().length;
+        if (a || b < text.length) round.set(id, [text.slice(0, a), text.slice(b)]);
+        continue;
+      }
       plain.set(id, ref.runs);
       delete doc.objects[id];
     }
-    if (!plain.size) return;
-    const words = (runs: TextRun[]): TextRun[] => (runs.some((r) => r.obj !== undefined && plain.has(r.obj)) ? runs.flatMap((r) => {
-      if (r.obj === undefined || !plain.has(r.obj)) return [r];
+    if (!plain.size && !round.size) return;
+    const words = (runs: TextRun[]): TextRun[] => (runs.some((r) => r.obj !== undefined && (plain.has(r.obj) || round.has(r.obj))) ? runs.flatMap((r) => {
+      if (r.obj === undefined) return [r];
       // (the first piece in the object's own look, with its link)
       const { obj, ...look } = r;
+      if (!plain.has(r.obj)) return (round.get(r.obj) ?? ['', '']).flatMap((s, i): TextRun[] => [...(s ? [{ ...look, text: s }] : []), ...(i ? [] : [r])]);
       return plain.get(obj!)!.map((x, i) => (i ? x : { ...look, ...x }));
     }) : runs);
     doc.runs = words(doc.runs);

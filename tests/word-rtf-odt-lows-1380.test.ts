@@ -503,6 +503,10 @@ describe('Paste ▸ a lettered or Roman-numbered list from Word', () => {
     expect(shown(item('i.'), item('ii.'), item('iii.'), item('iv.'), item('v.'))).toEqual(['i.', 'ii.', 'iii.', 'iv.', 'v.']);
     expect(shown(item('1.'), item('a.', 2), item('i.', 3), item('ii.', 3), item('2.'))).toEqual(['1.', 'a.', 'i.', 'ii.', '2.']);
   });
+  it('keeps long Roman numbers (XXXVIII)', () => {
+    const items = ['XXXVII.', 'XXXVIII.', 'XXXIX.', 'XL.'];
+    expect(shown(...items.map((m) => item(m)))).toEqual(items);
+  });
   it('takes i. at the second level for a Roman one, so its items count i, ii, iii, iv', () => {
     const items = [item('1.'), ...['i.', 'ii.', 'iii.', 'iv.'].map((m) => item(m, 2)), item('2.')];
     expect(shown(...items)).toEqual(['1.', 'i.', 'ii.', 'iii.', 'iv.', '2.']);

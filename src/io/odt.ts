@@ -879,7 +879,7 @@ class OdtReader {
         case 'table-of-content': {
           const at = this.contentsMet++;
           const src = kid(el, 'table-of-content-source'), depth = Number(attr(src, 'text', 'outline-level') ?? '10');
-          if (!into && !this.asLines.has(at) && src && depth >= 1 && attr(src, 'text', 'use-outline-level') !== 'false' && attr(src, 'text', 'use-index-source-styles') !== 'true') {
+          if (!into && !this.asLines.has(at) && src && depth >= 1 && attr(src, 'text', 'use-outline-level') !== 'false' && attr(src, 'text', 'use-index-source-styles') !== 'true' && !partOrMore(el, src)) {
             const inside = kid(el, 'index-body'), heading = kid(inside, 'index-title');
             this.contents.push({ at, levels: Math.min(3, Math.floor(depth)), lines: kids(inside).filter((k) => k !== heading).flatMap((k) => (isPara(k) ? [k] : Array.from(k.getElementsByTagNameNS(NS.text, 'p')))).map((k) => bodyText(k).map(([t]) => t).join('')) });
             if (heading) this.blocks(kids(heading), ctx);
@@ -1017,6 +1017,7 @@ class OdtReader {
     if (!first) return {};
     const p = this.resolved(attr(first, 'text', 'style-name'), 'paragraph').para, marks: string[] = [];
     for (const n of Array.from(first.childNodes)) {
+      if ((n as Element).localName === 'alphabetical-index-mark') continue;
       const name = n.nodeType === 1 && (n as Element).localName === 'bookmark' ? attr(n as Element, 'text', 'name') : null;
       if (!name) break;
       marks.push(name);
@@ -1767,6 +1768,23 @@ function bordersOf(p: ParaProps): { border?: ParaBorders } {
 /** A paragraph or heading. */
 const isPara = (e: Element): boolean => e.localName === 'p' || e.localName === 'h';
 
+/**
+ * Whether a table of contents is one a live one here can't stand for: that of its chapter only (text:index-scope), one without page numbers, or one with more in it than its lines:
+ * a picture or other drawing, a note, a comment, or a bookmark other than those that begin its first line (contentsPara). It is read as the lines it has.
+ */
+function partOrMore(toc: Element, source: Element): boolean {
+  if (attr(source, 'text', 'index-scope') === 'chapter') return true;
+  // (lines with no page numbers: a live one's have them)
+  const lines = kids(source).filter((e) => e.localName === 'table-of-content-entry-template');
+  if (lines.length && !lines.some((e) => kid(e, 'index-entry-page-number'))) return true;
+  const body = kid(toc, 'index-body'), title = kid(body, 'index-title');
+  if (!body) return false;
+  const first = title ? undefined : kid(body, 'p'), leading = new Set<Element>();
+  for (const e of first ? kids(first) : []) { if (e.localName !== 'bookmark' && e.localName !== 'alphabetical-index-mark') break; leading.add(e); }
+  return Array.from(body.getElementsByTagName('*')).some((e) => (e.namespaceURI === NS.draw || (e.namespaceURI === NS.text && /^(?:bookmark|bookmark-start|note)$/.test(e.localName)) || e.localName === 'annotation')
+    && !leading.has(e) && !title?.contains(e));
+}
+
 /** A style's key: its family and name (styles of different families may share a name). */
 const styleKey = (family: string, name: string): string => `${family}\u0000${name}`;
 
@@ -2058,7 +2076,7 @@ class OdtWriter {
       const level = Math.min(levels, e.level), name = `Contents_20_${level}`;
       return !i && brk ? this.paraStyle({ pageBreak: ps.pageBreak, section: ps.section, indent: (level - 1) * TOC_INDENT }, name) : name;
     };
-    const lines = entries.map((e, i) => `<text:p text:style-name="${styleAt(e, i)}">${i ? '' : start}${odText(`${e.num ? `${e.num} ` : ''}${e.text}`)}<text:tab/>${odText(this.pageOf?.(e.para) ?? '')}</text:p>`);
+    const lines = entries.map((e, i) => `<text:p text:style-name="${styleAt(e, i)}">${i ? '' : start}${odText(e.num ? `${e.num} ` : '')}${(e.runs ?? [{ text: e.text }]).map((r) => this.span(r)).join('')}<text:tab/>${odText(this.pageOf?.(e.para) ?? '')}</text:p>`);
     return `<text:table-of-content text:name="Contents${++this.contents}">${source}</text:table-of-content-source><text:index-body>${lines.join('')}</text:index-body></text:table-of-content>`;
   }
   private contents = 0;

@@ -495,7 +495,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
-      p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,6}[.)]/.test(marker) ? 'number' : 'bullet';
+      p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,15}[.)]/.test(marker) ? 'number' : 'bullet';
       // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
@@ -682,7 +682,7 @@ const sameLook = (a: SchemeLevel, b: SchemeLevel): boolean => a.fmt === b.fmt &&
  * usual 1. a. i. has at that level; else a letter, but for those of two letters or more. `look` is null for a number with more after it (1.1.), which is counted by its first number only.
  */
 function wordNumber(marker: string, level: number, was: SchemeLevel | undefined): { n: number; look: SchemeLevel | null } | null {
-  const m = /^(\(?)(\d{1,5}|[a-z]{1,6}|[A-Z]{1,6})([.)])(.*)$/s.exec(marker);
+  const m = /^(\(?)(\d{1,5}|[a-z]{1,15}|[A-Z]{1,15})([.)])(.*)$/s.exec(marker);
   if (!m) return null;
   const [, open, s, close, rest] = m;
   const look = (fmt: NumFormat): SchemeLevel | null => (rest.trim() || (open && close !== ')') ? null : { fmt, text: `${open}%${level + 1}${close}` });

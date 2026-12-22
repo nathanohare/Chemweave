@@ -11,6 +11,7 @@ import { continuesLine, fitParas, lineGroups, listInfo, paraCount, splitParagrap
 import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { parseRev } from './revisions';
+import { pushAll } from '../io/min-max';
 
 export interface TocEntry {
   /** 1 for Heading 1, and so on. */
@@ -20,7 +21,44 @@ export interface TocEntry {
   para: number;
   /** Its number, when the heading is numbered (A., 2.1): shown before its text, as Word's contents do. */
   num?: string;
+  /** Its text with the subscripts and superscripts of the heading, as Word's contents keep them (10 to the 5, a formula); left out when it has none. */
+  runs?: EntryRun[];
 }
+/** A piece of an entry's text on its line, or below or above it. */
+export type EntryRun = { text: string; sub?: true; sup?: true };
+
+/** An entry's line as runs in a look: its number and a tab, then its text. */
+export const entryRuns = <L extends object>(e: Pick<TocEntry, 'text' | 'num' | 'runs'>, look: L): (L & EntryRun)[] =>
+  [...(e.num ? [{ ...look, text: `${e.num}\t` }] : []), ...(e.runs ?? [{ text: e.text }]).map((r) => ({ ...look, ...r }))];
+
+/** Pieces of text as one line's: a space for each stretch of white space, none at its ends, and pieces with the same place joined. `shown`: what a run shows. */
+function lineRuns(runs: TextRun[], shown: (r: TextRun) => string): { text: string; runs?: EntryRun[] } {
+  const out: EntryRun[] = [];
+  let space = true;
+  const add = (s: string, at: 'sub' | 'sup' | null) => {
+    let text = s.replace(/\s+/g, ' ');
+    if (space && text.startsWith(' ')) text = text.slice(1);
+    if (!text) return;
+    space = text.endsWith(' ');
+    const last = out[out.length - 1];
+    if (last && !!last.sub === (at === 'sub') && !!last.sup === (at === 'sup')) last.text += text;
+    else out.push({ text, ...(at ? { [at]: true } : {}) });
+  };
+  for (const r of runs) {
+    if (r.obj === undefined && r.formula && !r.sub && !r.sup) for (const p of rt.formulaPartsIn(runs, r)) add(p.text, p.pos === 'base' ? null : p.pos);
+    else add(shown(r), r.sub ? 'sub' : r.sup ? 'sup' : null);
+  }
+  const last = out[out.length - 1];
+  if (last?.text.endsWith(' ')) { last.text = last.text.slice(0, -1); if (!last.text) out.pop(); }
+  const text = out.map((r) => r.text).join('');
+  // (a space on its own up there is a space)
+  return { text, ...(out.some((r) => (r.sub || r.sup) && r.text.trim()) ? { runs: out } : {}) };
+}
+/** Two parts of one entry's text, a space between. */
+const joined = (a: TocEntry, b: { text: string; runs?: EntryRun[] }): void => {
+  if (a.runs || b.runs) a.runs = [...(a.runs ?? [{ text: a.text }]), { text: ' ' }, ...(b.runs ?? [{ text: b.text }])];
+  a.text = `${a.text} ${b.text}`;
+};
 
 /** What the contents show when there are no headings yet (on screen and in the PDF only). */
 export const EMPTY_TOC = 'Table of contents: no headings yet. Give paragraphs the Heading 1, 2 or 3 style and they appear here.';
@@ -48,14 +86,14 @@ export function tocEntries(t: DocText, levels = 3, shown?: Map<number, string>):
     // fields in a heading (a compound's number) show what they show in the text; figures, note
     // marks and raised citations are left out, and so is text marked deleted (the heading as it will read, as Word's
     // update has it); a line break is a space
-    const text = (runs[p] ?? []).filter((r) => parseRev(r.rev)?.kind !== 'del').map((r) => (r.obj === undefined ? r.text : fieldsShown(t, r, shown ??= fieldTexts(t)))).join('').replace(/\s+/g, ' ').trim();
-    if (!anythingShown(text)) return;
+    const line = lineRuns((runs[p] ?? []).filter((r) => parseRev(r.rev)?.kind !== 'del'), (r) => (r.obj === undefined ? r.text : fieldsShown(t, r, shown ??= fieldTexts(t))));
+    if (!anythingShown(line.text)) return;
     const last = out[out.length - 1];
-    if (head[p] !== p && last?.para === head[p]) { last.text = `${last.text} ${text}`; return; }
+    if (head[p] !== p && last?.para === head[p]) { joined(last, line); return; }
     // a numbered heading's number comes too (its first line's: an empty first line still has it)
     const first = head[p];
     const num = paras[first]?.list === 'number' ? (lists ??= listInfo(paras))[first]?.marker : null;
-    out.push({ level, text, para: first, ...(num ? { num } : {}) });
+    out.push({ level, ...line, para: first, ...(num ? { num } : {}) });
   });
   return out;
 }
@@ -100,7 +138,7 @@ export function tocLines(entries: TocEntry[], pageOf: (para: number) => string, 
   entries.forEach((e, i) => {
     const { own: _own, ...look } = looks[i];
     if (i) runs.push({ ...look, text: '\n' });
-    runs.push({ ...look, text: e.num ? `${e.num}\t${e.text}` : e.text });
+    pushAll(runs, entryRuns(e, look));
   });
   const paras: ParaStyle[] = entries.map((e, i) => {
     const own = looks[i].own;
@@ -171,16 +209,29 @@ export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?
   if (toc === undefined) return null;
   // (each pattern reads a very long run of spaces once: the code comes from a file)
   const fig = /\\c\s+(?:"([^"\\]*)|([^"\\]+))/i.exec(toc);
-  if (fig || /\\t\s+"?caption\b/i.test(toc)) return { kind: 'tof', name: (fig?.[1] ?? fig?.[2] ?? '').trim() };
+  // (the Caption style on its own, as this program and Word write it: "Caption Title,1" is another style's)
+  if (fig || /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(toc)) return { kind: 'tof', name: (fig?.[1] ?? fig?.[2] ?? '').trim() };
   const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(toc);
   return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(toc) ? {} : { noLinks: true }) };
+}
+
+/**
+ * Whether a contents' or figures' field code lists only some of what a live list here would, or lists it another way: headings from a level past
+ * the first (\o "2-3"), those of some styles only (\t with no \o or \u), one part of the text (\b), captions without their
+ * numbers (\a), lines without page numbers (\n). Its lines are kept as they are: live, the list would grow.
+ */
+export function tocIsPart(instr: string): boolean {
+  if (/\\[abn]\b/i.test(instr)) return true;
+  const from = /\\o[\s"]*(\d+)\s*-/i.exec(instr);
+  return from ? Number(from[1]) > 1 : /\\t\b/i.test(instr) && !/\\u\b/i.test(instr) && parseToc(instr)?.kind === 'toc';
 }
 
 /** A page number as a list's line ends with one (12, iv, S3, 4-2, passim). */
 const PAGE_LABEL = /^(?:(?:[a-z]{0,3}\d{1,6}|[ivxlcdm]{1,10})(?:[-\u2013][a-z]{0,3}\d{1,6})?|passim)$/i;
 /** A heading's number typed before it (2, 2.1). */
 const HEAD_NUMBER = /^\d[\d.]{0,20}[.)]?(?=\s|$)/;
-const lettersOf = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** A line's letters and digits, as lines are compared; a sign on its own in brackets, as (+)- and (−)-menthol have, tells two apart. */
+const lettersOf = (s: string): string => s.toLowerCase().replace(/\(([+\u00b1\u2212\u2013-])\)/g, (_m, c: string) => (c === '+' ? 'plus' : c === '\u00b1' ? 'plusminus' : 'minus')).replace(/[^\p{L}\p{N}]+/gu, '');
 
 /** What a list here would show, as listsAll compares it: made once for all the lists of a file that show the same. */
 export function listItems(items: string[]): ReadonlySet<string> {
@@ -231,10 +282,9 @@ export function tofEntries(t: DocText, name: string, shown: Map<number, string> 
     });
     if (!seq) return;
     // fields show what they show in the text; figures in the paragraph are left out
-    const raw = pr.map((r) => (r.obj === undefined ? r.text : (shown.get(r.obj!) ?? '').repeat(r.text.length))).join('').split(SEQ_HIDDEN_TEXT).join('');
-    const text = raw.replace(/\s+/g, ' ').trim();
+    const line = lineRuns(pr, (r) => (r.obj === undefined ? r.text : (shown.get(r.obj!) ?? '').repeat(r.text.length)).split(SEQ_HIDDEN_TEXT).join(''));
     // (a paragraph of nothing but zero width characters, as a hidden caption number leaves, is empty, spaces between them too)
-    if (anythingShown(raw)) out.push({ level: 1, text, para: p });
+    if (anythingShown(line.text)) out.push({ level: 1, ...line, para: p });
   });
   return out;
 }
