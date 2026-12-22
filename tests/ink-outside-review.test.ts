@@ -115,6 +115,15 @@ describe('ink erased and ended', () => {
     expect(ink()).toHaveLength(1);
     expect(inkLine(ink()[0])!.pts).toHaveLength(3);
   });
+  it('a palm the system takes back does not end a dot the pen is making', () => {
+    const { ed, fire, ink } = setup();
+    ed.setTool('ink-pen');
+    fire('pointerdown', 100, 100, { kind: 'pen', id: 1 });
+    fire('pointercancel', 300, 300, { kind: 'touch', id: 2 });
+    fire('pointerup', 100, 100, { kind: 'pen', id: 1 });
+    expect(ink()).toHaveLength(1);
+  });
+
   it('Esc calls off a press that has not moved', () => {
     const { ed, fire, add, ink } = setup();
     add(100);
