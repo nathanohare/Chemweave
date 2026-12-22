@@ -20,6 +20,9 @@ import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
 import { isInk } from './design/ink';
 import { stackItems } from './editor/stacking';
+import { shapeHit } from './objects';
+import { slideCellLook, styledRuns } from './deck/table-styles';
+import { isCovered, NOTE_SCALE } from './table';
 import { drawnAtomIds } from './editor/frames';
 import { colorChannels } from './render/css-color';
 import { formulaRunParts } from './richtext';
@@ -207,6 +210,8 @@ export interface DrawingCheck {
   captionBox?(c: Caption): Box;
   /** Look for slide titles (slides only). */
   slideTitle?: boolean;
+  /** The filled shapes the slide's template draws behind everything on it, back to front (deck.ts pageFills). */
+  behind?: Shape[];
 }
 
 /** Roughly where a caption's text is: its placeholder's box, or its lines at about half an em a character. */
@@ -224,8 +229,12 @@ export function roughCaptionBox(c: Caption, size: number): Box {
 export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   const out: Issue[] = [];
   const base = (c: Caption) => (c.ph ? doc.textStyles?.[c.ph] : undefined);
+  // (the sizes text with none of its own is drawn at: a placeholder's from the master, a shape's as the
+  // master's body text, renderer.ts geoTextSize, and a plain caption's the drawing style's)
+  const sizeOf = (c: Caption) => base(c)?.size ?? doc.style.captionSize;
+  const shapeSize = doc.textStyles?.body?.size ?? doc.style.captionSize;
   const textColor = (c: Caption) => base(c)?.color ?? '#000000';
-  const captionBox = (c: Caption) => opts.captionBox?.(c) ?? roughCaptionBox(c, base(c)?.size ?? c.runs[0]?.size ?? 12);
+  const captionBox = (c: Caption) => opts.captionBox?.(c) ?? roughCaptionBox(c, base(c)?.size ?? c.runs[0]?.size ?? sizeOf(c));
   const on = opts.slide !== undefined ? ` on slide ${opts.slide + 1}` : '';
   const at = (p: Omit<Extract<IssuePlace, { kind: 'drawing' }>, 'kind'>): IssuePlace => ({ kind: 'drawing', ...(opts.slide !== undefined ? { slide: opts.slide } : {}), ...p });
   // pictures and charts without alt text
@@ -270,6 +279,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     const mx = (b.x1 + b.x2) / 2, my = (b.y1 + b.y2) / 2;
     const top = above ? stack.get(above) ?? Infinity : Infinity;
     let bg = doc.background;
+    for (const s of opts.behind ?? []) if (shapeHit(s, { x: mx, y: my }, 0)) bg = fillOver(s, bg);
     for (const s of filled) if ((stack.get(s) ?? 0) < top && holds(boxOf(s), mx, my)) bg = fillOver(s, bg);
     return bg;
   };
@@ -284,7 +294,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
       if (!r.text.trim()) continue;
       const fg = hexOf(r.color ?? textColor(c));
       if (!fg) continue;
-      const ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? base(c)?.size ?? 12, !!(r.bold ?? base(c)?.bold), SCRIPTS.size, () => scriptLines(c.runs, k).size > 0);
+      const ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? sizeOf(c), !!(r.bold ?? base(c)?.bold), SCRIPTS.size, () => scriptLines(c.runs, k).size > 0);
       if (ratio < need && (!worst || ratio < worst.ratio)) worst = { ratio, need, fg };
     }
     if (!worst) continue;
@@ -299,9 +309,37 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     for (const [k, r] of runs.entries()) {
       const fg = hexOf(r.color ?? '#000000');
       if (!r.text.trim() || !fg) continue;
-      const ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? 12, !!r.bold, SCRIPTS.size, () => scriptLines(runs, k).size > 0);
+      const ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? shapeSize, !!r.bold, SCRIPTS.size, () => scriptLines(runs, k).size > 0);
       if (ratio < need) { add(issue('contrast', `Text in ${s.name?.trim() || 'a shape'}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`)); break; }
     }
+  }
+  // tables: no heading row (as in a document), and text hard to read on its cell's color
+  let tables = 0;
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'table' || !s.table || s.hidden) continue;
+    tables++;
+    const t = s.table, name = s.name?.trim() || `Table ${tables}`;
+    if (!t.head && t.rows.length > 1) out.push(issue('table-header', `${name}${on}`, at({ shapes: [s.id] })));
+    const under = bgAt(boxOf(s), s), size = t.size ?? doc.style.captionSize;
+    /** The first of these runs that is hard to read on `fill`, listed (one for each table: the rest is the same fix). */
+    const flag = (runs: TextRun[] | undefined, fill: string, sz: number): boolean => {
+      const bg = hexOf(fill);
+      for (const [k, r] of (bg ? runs ?? [] : []).entries()) {
+        const fg = hexOf(r.color ?? '#000000');
+        if (!r.text.trim() || !fg) continue;
+        const ratio = contrastRatio(fg, bg!), need = neededFor(r, ratio, r.size ?? sz, !!r.bold, SCRIPTS.size, () => scriptLines(runs!, k).size > 0);
+        if (ratio >= need) continue;
+        add(issue('contrast', `Text in ${name}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
+        return true;
+      }
+      return false;
+    };
+    if (flag(t.title, under, size) || flag(t.notes, under, size * NOTE_SCALE)) continue;
+    t.rows.some((row, r) => row.some((cell, c) => {
+      if (!cell.runs.some((x) => x.text.trim()) || isCovered(t, r, c)) return false;
+      const look = slideCellLook(t, r, c);
+      return flag(styledRuns(cell.runs, look), cell.fill ?? look?.fill ?? under, size);
+    }));
   }
   if (opts.slideTitle) {
     const title = [...doc.captions.values()].find((c) => c.ph === 'title');

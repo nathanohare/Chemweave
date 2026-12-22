@@ -156,9 +156,9 @@ describe('structures and pictures in a text box', () => {
     for (let n = 30; n < 60; n++) {
       const lines = Array.from({ length: n }, (_, i) => `line ${i}`).join('\n');
       const paras = Array.from({ length: n + 1 }, () => ({}) as ParaStyle);
-      paras[n] = { section: { kind: 'continuous', page: { ...page, left: 200, right: 200 } } } as ParaStyle;
-      const lay = layouter().layout(doc({ page, runs: [{ text: 'Text' }, objectRun(1), { text: `\n${lines.split('\n').slice(1).join('\n')}\nNarrow` }, objectRun(3), { text: ' and more' }], paras,
-        objects: { 1: { kind: 'note', runs: [objectRun(2)] }, 2: picture(2000, 100), 3: { kind: 'note', runs: [objectRun(4)] }, 4: picture(2000, 300) } }));
+      paras[n] = { section: { kind: 'continuous', page: page } } as ParaStyle;
+      const lay = layouter().layout(doc({ page: { ...page, left: 150, right: 150 }, runs: [{ text: 'Text' }, objectRun(1), { text: `\n${lines.split('\n').slice(1).join('\n')}\nWide` }, objectRun(3), { text: ' and more' }], paras,
+        objects: { 1: { kind: 'note', runs: [objectRun(2)] }, 2: picture(2000, 1000), 3: { kind: 'note', runs: [objectRun(4)] }, 4: picture(2000, 300) } }));
       for (const [note, pic] of [[1, 2], [3, 4]]) {
         const at = lay.notes.get(note)!, p = lay.objects.find((o) => o.id === pic)!;
         expect([n, pic, p.x + p.w <= at.x + at.w + 0.01, p.h <= at.h]).toEqual([n, pic, true, true]);
