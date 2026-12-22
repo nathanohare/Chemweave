@@ -42,10 +42,13 @@ fn working_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// Every place working copies may be: where new ones go, and, for a portable copy, the computer's
 /// own folder where an earlier version put them (crash copies left there can still be offered back
-/// and deleted).
+/// and deleted). A test copy keeps to its own: the ones in the computer's folder are the person's.
 fn working_roots(app: &tauri::AppHandle) -> Result<Vec<PathBuf>, String> {
     use tauri::Manager;
     let first = working_root(app)?;
+    if crate::test_copy::on() {
+        return Ok(vec![first]);
+    }
     let local = app.path().app_local_data_dir().ok();
     let mut roots = vec![first];
     for old in working_roots_in(None, local.as_deref()) {
@@ -1226,6 +1229,7 @@ fn pack_for_roots(root: &Path, file: &Path, skip: &[String], roots: &[PathBuf]) 
 /// `skip`: more top folders of the project to leave out. Gives the file's size in bytes.
 #[tauri::command]
 pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>, token: Option<String>) -> Result<u64, String> {
+    crate::test_copy::may_change(&file)?;
     crate::ai::guard_key_file(&app, &file)?;
     let skip = skip.unwrap_or_default();
     let shown = file.clone();

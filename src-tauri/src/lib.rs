@@ -20,6 +20,7 @@ mod recognise;
 mod recognise_model;
 mod recognise_native;
 mod si_file;
+mod test_copy;
 mod web;
 mod xtb;
 mod zotero;
@@ -59,6 +60,7 @@ fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String>
 /// failed save (full disk, lost network drive) never leaves a half-written drawing.
 #[tauri::command(async)]
 fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Result<(), String> {
+    test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
     folders::not_through_project_link(std::path::Path::new(&path))?;
     write_bytes(&path, contents.as_bytes())
@@ -270,6 +272,7 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
         .and_then(|v| v.to_str().ok())
         .ok_or("no file name given")?;
     let path = percent_decode(raw)?;
+    test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
     folders::not_through_project_link(std::path::Path::new(&path))?;
     write_bytes(&path, bytes)
@@ -407,6 +410,9 @@ struct UpdateFound {
 #[tauri::command]
 async fn update_check(webview: tauri::Webview, channel: String, target: Option<String>) -> Result<Option<UpdateFound>, String> {
     use tauri::Manager;
+    if test_copy::on() {
+        return Ok(None);
+    }
     let Some(update) = updater_for(webview.app_handle(), &channel, target.as_deref())?
         .check()
         .await
@@ -436,6 +442,7 @@ static PORTABLE_DOWNLOADED: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex
 /// when the size isn't known). Nothing is changed yet: if this fails, the app carries on as it is.
 #[tauri::command]
 async fn portable_download_update(app: tauri::AppHandle, channel: Option<String>, on_progress: tauri::ipc::Channel<f64>) -> Result<(), String> {
+    test_copy::refuse("updates")?;
     if !cfg!(windows) || portable::get().is_none() {
         return Err("Only portable copies on Windows update themselves in place.".into());
     }
@@ -475,6 +482,7 @@ fn portable_forget_download() {
 /// one and start it.
 #[tauri::command]
 async fn portable_install_update(app: tauri::AppHandle) -> Result<(), String> {
+    test_copy::refuse("updates")?;
     if !cfg!(windows) || portable::get().is_none() {
         return Err("Only portable copies on Windows update themselves in place.".into());
     }
@@ -922,6 +930,7 @@ fn linux_title_bar(window: tauri::WebviewWindow, own: bool) -> Result<(), String
 /// (the "devtools" feature in Cargo.toml). Apple doesn't allow it in App Store apps.
 #[tauri::command]
 fn open_inspector(window: tauri::WebviewWindow) -> Result<(), String> {
+    test_copy::refuse("the screen")?;
     #[cfg(any(debug_assertions, windows, target_os = "linux"))]
     {
         window.open_devtools();
@@ -936,21 +945,42 @@ fn open_inspector(window: tauri::WebviewWindow) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if test_copy::misplaced() {
+        eprintln!("{} needs a writable \"{}\" folder beside the app.", test_copy::VAR, portable::FOLDER);
+        std::process::exit(3);
+    }
+    let mut context = tauri::generate_context!();
+    if test_copy::on() {
+        test_copy::keep_behind(&mut context.config_mut().app.windows);
+    }
     let builder = tauri::Builder::default();
+    let builder = if test_copy::on() { builder.append_invoke_initialization_script(test_copy::PAGE_SCRIPT) } else { builder };
     // a file opened (double-clicked) while the app is running goes to this window, not a second app
+    // (a test copy stays out of this: it runs beside the person's copy and takes none of its files)
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-        file_types::open_files(app, file_types::files_in(args, Some(std::path::Path::new(&cwd))));
-    }));
+    let builder = if test_copy::on() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            file_types::open_files(app, file_types::files_in(args, Some(std::path::Path::new(&cwd))));
+        }))
+    };
     // Help > Check for Updates: fetches the newest release from GitHub, checks its signature
     // against the public key in tauri.conf.json, installs it and restarts the app (on an iPad
     // the App Store does this)
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init());
+    let builder = if test_copy::on() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init())
+    };
+    let builder = if test_copy::on() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
+    };
     builder
         .manage(file_types::Waiting::default())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             catch_panics(app.handle());
             // quitting asks about unsaved work, as closing the window does
@@ -961,7 +991,9 @@ pub fn run() {
             file_types::open_files(app.handle(), file_types::files_in(std::env::args(), None));
             file_types::refresh();
             // Word and PowerPoint reach the app here to edit drawings embedded in their documents
-            ole::start(app.handle());
+            if !test_copy::on() {
+                ole::start(app.handle());
+            }
             #[cfg(desktop)]
             if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
                 keep_on_screen(&w);
@@ -1079,7 +1111,7 @@ pub fn run() {
             xtb::xtb_run,
             xtb::xtb_stop
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running Chemweave")
         .run(|_app, _event| {
             if matches!(_event, tauri::RunEvent::Exit) {
