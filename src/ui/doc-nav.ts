@@ -3,8 +3,8 @@
 // bringing what is under it), and the places a search finds, each with the words round it.
 
 import type { DocText } from '../document/document';
-import { headingAt, headingsOf, levelsOf, moveHeading, searchDocument, shownHeadings, type NavHeading, type NavHit } from '../document/navigation';
-import { subtreeEnd } from '../document/doc-views';
+import { headingAt, headingsOf, moveHeading, searchDocument, shownHeadings, type NavHeading, type NavHit } from '../document/navigation';
+import { levelsOf, subtreeEnd } from '../document/doc-views';
 import { popupMenu } from './sheet-view';
 
 /** The most results listed at once (a common word has thousands; Enter still goes through all of them). */
