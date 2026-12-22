@@ -91,7 +91,7 @@ export async function picturePng(p: Picture, o: PngOptions = {}): Promise<{ png:
 }
 
 /** An SVG picture as a PNG, up to the requested width (and height, when given: it fits both) and within the bitmap limits. */
-export async function svgPng(svg: string, w: number, h?: number): Promise<Uint8Array> {
+export async function svgPng(svg: string, w: number, h?: number, background?: string): Promise<Uint8Array> {
   await start();
   const fitted = fitFonts(svg);
   const font = { fontBuffers: fitted.fonts, defaultFontFamily: fitted.defaultFamily, sansSerifFamily: fitted.defaultFamily };
@@ -118,7 +118,7 @@ export async function svgPng(svg: string, w: number, h?: number): Promise<Uint8A
   const maxHeight = Math.min(EXPORT_MAX_SIDE, Math.floor(CLI_MAX_PIXELS / Math.max(1, width)));
   const cappedWidth = Math.min(width, Math.floor(maxHeight / ratio));
   const fitTo = byHeight ? { mode: 'height' as const, value: Math.max(1, Math.min(maxHeight, Math.floor(limit!))) } : cappedWidth >= 1 ? { mode: 'width' as const, value: cappedWidth } : { mode: 'height' as const, value: maxHeight };
-  const r = new Resvg(fitted.svg, { fitTo, font });
+  const r = new Resvg(fitted.svg, { fitTo, font, ...(background ? { background } : {}) });
   try {
     const img = r.render();
     try { return img.asPng(); } finally { img.free(); }
