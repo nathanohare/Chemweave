@@ -85,7 +85,7 @@ import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT,
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
-import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
+import { compareMode, nmrQuality, nmrSpectrumMhz, pngBlob, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
 import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeNoteMs, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
@@ -3291,7 +3291,7 @@ async function show3dModel(): Promise<void> {
   if (root === null || !doc.atoms.has(root)) { flash(WHY.model3d); return; }
   const ids = [...doc.fragmentOf(root)];
   // (a numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, never the propane its drawn atoms are)
-  const ex = drawnOutMolfile(doc, ids);
+  const ex = drawnOutMolfile(doc, ids, { coordination: true });
   if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
   if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
   const oneUnit = hasNumbered(doc, ids);
@@ -3303,11 +3303,12 @@ async function show3dModel(): Promise<void> {
   const request = ++model3dRequest;
   if (!viewer3d) viewer3d = new (await import('./ui/viewer3d')).Viewer3d((m) => flash(m));
   if (request !== model3dRequest) return;
-  viewer3d.showBusy('3-D Model');
+  const building = viewer3d.showBusy('3-D Model');
   try {
     viewer3d.tools = conformerTools(ex.molblock);
     const m = await model3d.build(ex.molblock, 12, 1);
-    if (request !== model3dRequest) return;
+    // (closed meanwhile, with × or Esc: the person no longer wants it, so it stays closed)
+    if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
       if (oneUnit) { flash('This view can\'t be placed on the page: the model has every unit of the structure\'s numbered repeat group, and the drawing has one. Draw the units out to place it.', 8000); return; }
@@ -3341,7 +3342,7 @@ async function show3dModel(): Promise<void> {
       }
     }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
   } catch (e) {
-    if (request !== model3dRequest) return;
+    if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.close();
     flash((e as Error).message || 'Could not build a 3-D model of this structure.');
   }
@@ -4109,7 +4110,7 @@ const nmrPanel = new NmrPanel({
   redraw: () => editor.requestOverlay(),
   copy: (text) => navigator.clipboard.writeText(text),
   flash: (text, ms) => flash(text, ms),
-  copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })]),
+  copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(png) })]),
   placePicture: (png) => placePicture(png, 'image/png', null),
   importedTables: () => knowledgeBaseHost.readImported(),
   saveSpectra: (mol, entries) => saveSpectraToLibrary(mol, entries),
