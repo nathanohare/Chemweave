@@ -274,7 +274,7 @@ describe('ink on a sheet', () => {
   });
 
   it('takes another thickness without moving', () => {
-    const o = sheetInkOf(LINE, () => ({ row: 5, col: 2, dx: 30, dy: 12 }) as SheetInk['at'])!, w = recolorSheetInk(o, { width: 6 });
+    const o = sheetInkOf(LINE, () => ({ row: 5, col: 2, dx: 30, dy: 12 }) as SheetInk['at'])!, w = recolorSheetInk(o, { width: 6 }, (dx, dy) => ({ ...o.at, dx: o.at.dx + dx, dy: o.at.dy + dy }));
     const abs = (q: SheetInk) => sheetInkLine(q).pts.map((p) => ({ x: p.x + q.at.dx * 0.75, y: p.y + q.at.dy * 0.75 }));
     near(abs(w), abs(o));
   });

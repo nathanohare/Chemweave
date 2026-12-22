@@ -489,6 +489,20 @@ export class DocLayouter {
 
   /** Each paragraph's page number as last laid out, for the tables of contents. */
   private tocPages: string[] = [];
+  /** Each endnote's page number as last laid out (after the text, not where its number is), for the index and the table of authorities. */
+  private notePages = new Map<number, string>();
+
+  /** What this view leaves out of the text (deleted text in No Markup), or undefined when nothing was changed. */
+  private goneOf(t: DocText): ((r: TextRun) => boolean) | undefined {
+    return hasChangesAnywhere(t) ? (r) => goneInView(r, this.review) : undefined;
+  }
+
+  /** Each endnote's page number in a layout. */
+  endPages(t: DocText, lay: DocLayout): Map<number, string> {
+    const out = new Map<number, string>();
+    for (const n of lay.notes.values()) { const o = t.objects[n.id]; if (o?.kind === 'note' && o.end) out.set(n.id, lay.pages[n.page]?.number ?? ''); }
+    return out;
+  }
 
   /**
    * The document laid out on its pages. With a table of contents, its page numbers are those
@@ -498,16 +512,18 @@ export class DocLayouter {
   layout(t: DocText, only?: ShownParas): DocLayout {
     const hasToc = Object.values(t.objects).some((o) => o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa');
     // an index or table of authorities lists the pages of the paragraphs marked for it
-    const marked = Object.values(t.objects).some((o) => o.kind === 'index' || o.kind === 'toa') ? markedParas(t) : [];
+    const marked = Object.values(t.objects).some((o) => o.kind === 'index' || o.kind === 'toa') ? markedParas(t, this.goneOf(t)) : [];
     // fields that show page numbers (a bookmark's page, the page, the number of pages) settle the same way
     const paged = Object.values(t.objects).some((o) => o.kind === 'field' && needsPages(o));
     let lay = this.layoutOnce(t, only);
     for (let pass = 0; (hasToc || paged) && pass < 3; pass++) {
       const now = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
+      const ends = this.endPages(t, lay);
       const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocEntries(t, o.levels) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
-      const settled = heads.every((e) => this.tocPages[e.para] === now[e.para]) && marked.every((p) => this.tocPages[p] === now[p]) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length));
+      const settled = heads.every((e) => this.tocPages[e.para] === now[e.para]) && marked.every((p) => this.tocPages[p] === now[p]) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length));
       if (settled) break;
       this.tocPages = now;
+      this.notePages = ends;
       this.pageCount = lay.pages.length;
       lay = this.layoutOnce(t, only);
     }
@@ -524,7 +540,7 @@ export class DocLayouter {
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
     const markers = listMarkers(paras);
-    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, hasChangesAnywhere(t) ? (r) => goneInView(r, this.review) : undefined);
+    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, this.goneOf(t));
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
@@ -623,11 +639,14 @@ export class DocLayouter {
     const pageOf = (p: number) => this.tocPages[p] ?? '';
     const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.text, pageOf(e.para), e.para])]);
     // the indexes' and tables of authorities' lines, each kind asked for worked out once
+    // (an entry in an endnote is on the endnote's page, as Word lists it; one in deleted text this view hides is not listed)
     const lists = new Map<string, ListItem[]>();
+    const markPage = (p: number, end?: number) => (end !== undefined ? this.notePages.get(end) : undefined) ?? pageOf(p);
+    const gone = this.goneOf(t);
     const listOf = (o: Extract<DocObject, { kind: 'index' | 'toa' }>): ListItem[] => {
       const k = o.kind === 'index' ? `i${o.letters ? 1 : 0}` : `a${o.cat}${o.passim ? 'p' : ''}`;
       let got = lists.get(k);
-      if (!got) { got = o.kind === 'index' ? indexItems(t, pageOf, o.letters) : toaItems(t, o.cat, pageOf, o.passim); lists.set(k, got); }
+      if (!got) { got = o.kind === 'index' ? indexItems(t, markPage, o.letters, gone) : toaItems(t, o.cat, markPage, o.passim, gone); lists.set(k, got); }
       return got;
     };
     for (const o of Object.values(t.objects)) if (o.kind === 'index' || o.kind === 'toa') listOf(o);

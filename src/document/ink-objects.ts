@@ -104,7 +104,9 @@ function anchors(t: DocText, lay: DocLayout): (page: number, y: number) => Ancho
     const lines = lay.pages[page], line = lay.text.lines[lines.first];
     if (line && lines.first < lines.end && open(paraOf(line.start))) {
       const word = text.indexOf(' ', line.start) + 1;
-      return { at: word > line.start && word < line.end ? word : Math.min(line.start + 1, line.end), page };
+      // (never between the two halves of one character, as an emoji is kept)
+      const next = /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(line.start, line.start + 2)) ? 2 : 1;
+      return { at: word > line.start && word < line.end ? word : Math.min(line.start + next, line.end), page };
     }
     const near = before >= 0 ? before : after;
     return near >= 0 ? { at: starts[near], page: lay.paraTops[near].page } : { at: text.length, page: -1 };
@@ -141,9 +143,12 @@ function put(d: WithCaret, lay: DocLayout, items: { id: number; o: InkObject; bo
   }
   let runs = t.runs;
   for (const [place, ids] of [...at].sort((a, b) => b[0] - a[0])) {
-    // (in the size of the text there, so it changes no line's height, but not in its link, tracked change or hidden text)
+    // (in the size of the text there, so it changes no line's height, but not in its tracked change or hidden text,
+    // nor in its link, unless it is in the middle of one, which would be two links round it)
     const { font, size } = rt.typingStyle(runs, place, place, {});
-    runs = rt.replaceRange(runs, place, place, ids.map((id) => objectRun(id, { font, size })));
+    const [a, b] = place > 0 ? [rt.sliceRuns(runs, place - 1, place)[0]?.link, rt.sliceRuns(runs, place, place + 1)[0]?.link] : [];
+    const link = a !== undefined && a === b ? { link: a } : {};
+    runs = rt.replaceRange(runs, place, place, ids.map((id) => objectRun(id, { font, size, ...link })));
     if (anchor >= place) anchor += ids.length;
     if (focus >= place) focus += ids.length;
   }

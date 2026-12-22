@@ -370,9 +370,8 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       if (!Array.from(el.getElementsByTagName('*')).some((x) => x.localName === 'graphicFrame')) skipped++;
       continue;
     }
-    const cNvPr = el.getElementsByTagName('*');
-    let nv: Element | null = null;
-    for (const x of Array.from(cNvPr)) if (x.localName === 'cNvPr') { nv = x; break; }
+    // (in the object's first element, nvSpPr, nvPicPr or another: ECMA-376 Part 1, 20.5.2; not looked for through every point of a drawn line)
+    const nv = kid(el.firstElementChild, 'cNvPr');
     const name = nv?.getAttribute('name') ?? '';
     if (skip(name, el)) continue;
     if (el.localName === 'grpSp') { skipped++; continue; }

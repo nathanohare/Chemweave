@@ -5,6 +5,7 @@
 // Each reads a drawing from a file (or starts an empty one) and writes a new file, so a tester can
 // chain them: add a figure, save it as CDX, have ChemDraw save it again, compare.
 
+import { plainText } from './plain-text';
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { Doc } from '../model';
@@ -459,7 +460,7 @@ export interface FigureOpts {
   tolerance?: string; which?: string; split?: boolean; cdx?: boolean; v3000?: boolean; 'chemdraw-objects'?: boolean;
 }
 
-const log = (s: string) => process.stderr.write(s + '\n');
+const log = (s: string) => process.stderr.write(plainText(s) + '\n');
 
 /** A command given wrongly (exit code 2). */
 class Usage extends Error {}
@@ -568,7 +569,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         if (v.json) { process.stdout.write(JSON.stringify({ name: d.name, objects }, null, 2) + '\n'); return 0; }
         for (const o of objects) {
           const b = o.box;
-          process.stdout.write(`#${o.n} ${o.kind} at ${b.x1}, ${b.y1} to ${b.x2}, ${b.y2}${o.text ? `: ${o.text}` : ''}${o.details && Object.keys(o.details).length ? ` ${JSON.stringify(o.details)}` : ''}\n`);
+          process.stdout.write(`${plainText(`#${o.n} ${o.kind} at ${b.x1}, ${b.y1} to ${b.x2}, ${b.y2}${o.text ? `: ${o.text}` : ''}${o.details && Object.keys(o.details).length ? ` ${JSON.stringify(o.details)}` : ''}`)}\n`);
         }
         return 0;
       }
@@ -585,7 +586,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
           const db = await readOne(resolve(b), ix(v['copy-index'], 'copy_index'), 'copy_index');
           const r = await compareDrawings(da.d, db.d, tol);
           for (const n of [...da.notes, ...db.notes, ...r.notes]) log(`Note: ${n}`);
-          process.stdout.write((v.json ? JSON.stringify(r, null, 2) : compareText(r, a, b, !!v.all)) + '\n');
+          process.stdout.write((v.json ? JSON.stringify(r, null, 2) : plainText(compareText(r, a, b, !!v.all))) + '\n');
           return r.summary.changed + r.summary['changed kind'] + r.summary.lost + r.summary.added ? 1 : 0;
         } catch (e) {
           // (an error is not a difference: exit code 3, so a script can tell them apart)

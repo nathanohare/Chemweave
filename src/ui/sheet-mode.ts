@@ -61,7 +61,7 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
-import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
+import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
@@ -365,7 +365,8 @@ export class SheetMode {
       page: () => v.sheet,
       waiting: () => !!v.painter,
       begin: (x, y, tool) => { v.commitEdit(); v.pickObject(null); v.focus(); pane = tool === 'eraser' ? undefined : v.paneCell(x, y); },
-      on: (x, y) => v.onCells(x, y),
+      on: (x, y) => v.onCells(x, y) && v.objectPane(x, y) !== null,
+      pane: (x, y) => v.objectPane(x, y),
       toPage: (x, y) => { const p = v.sheetPoint(x, y, pane); return { x: p.x * PT, y: p.y * PT }; },
       toClient: (p) => v.windowPoint(p.x / PT, p.y / PT),
       scale: () => v.zoom / PT,
@@ -376,8 +377,8 @@ export class SheetMode {
         return got.map((o) => o.id);
       },
       remove: (ids) => inks(ids, 'Erase Ink', () => null),
-      move: (ids, dx, dy) => inks(ids, 'Move', (o) => { const p = v.placeOf(o); return { ...o, at: at(p.x + dx / PT, p.y + dy / PT) }; }),
-      recolor: (ids, patch) => inks(ids, patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (o) => recolorSheetInk(o, patch)),
+      move: (ids, dx, dy) => inks(ids, 'Move', (o) => ({ ...o, at: v.anchorMoved(o, dx / PT, dy / PT) })),
+      recolor: (ids, patch) => inks(ids, patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (o) => recolorSheetInk(o, patch, (dx, dy) => v.anchorMoved(o, dx, dy))),
       lookOf: (id) => { const o = v.sheet?.objects.find((x) => x.id === id); return isSheetInk(o) ? sheetInkLook(o) : null; },
       preview: (p) => { if (!p) pane = undefined; v.inkPreview = p; v.render(); },
       zoom: (k) => v.setZoom(v.zoom * k),
@@ -930,7 +931,7 @@ export class SheetMode {
       // a chart or picture isn't cut (a paste can't bring it back): cells under it aren't either
       case 'cut': if (this.pageInk?.copy(null, true)) break; if (this.charts.chart || v.selectedObject) this.host.flash('Cut works on cells. Use Copy for a picture of this, or Delete to remove it.'); else void this.copy(true); break;
       case 'paste': void this.paste(null); break;
-      case 'clear-contents': v.clearSelection(); break;
+      case 'clear-contents': if (!this.pageInk?.erase()) v.clearSelection(); break;
       // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
       // (as in Excel, an edit ends a pending Cut)
       // (every area of the selection, in one step, as the formatting commands go over them)
@@ -2651,9 +2652,11 @@ export class SheetMode {
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();
     const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
-    const pick = () => objectsPrinted(s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' });
-    const on = opts.selection && !sel ? [] : opts.sheet === undefined ? pick() : v.asSheet(opts.sheet, pick);
-    return cropSheetPictures(on, pixels, s, progress);
+    const what = { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' };
+    // (which objects are on the pages, and which pieces are, both worked out with that sheet the one measured)
+    const pick = () => ({ on: opts.selection && !sel ? [] : objectsPrinted(s, this.printDeps(), what), printed: onPrintedPage(s, this.printDeps(), what) });
+    const { on, printed } = opts.sheet === undefined ? pick() : v.asSheet(opts.sheet, pick);
+    return cropSheetPictures(on, pixels, s, progress, printed);
   }
 
   /** Split view's Insert: a drawing into the selected cell, as pasting one would. */

@@ -57,14 +57,14 @@ export function sheetInkOf(s: Stroke, anchor: (x: number, y: number) => SheetObj
   };
 }
 
-/** A line of ink in another color, thickness or transparency. */
-export function recolorSheetInk(o: SheetInk, patch: Partial<InkLook>): SheetInk {
+/** A line of ink in another color, thickness or transparency; `moved` gives the cell its corner is in once it has moved (pixels at 100%). */
+export function recolorSheetInk(o: SheetInk, patch: Partial<InkLook>, moved: (dx: number, dy: number) => SheetObject['at']): SheetInk {
   const next: SheetInk = { ...o };
   if (patch.color) next.line = patch.color;
   if (patch.transparency !== undefined) { if (patch.transparency) next.clear = patch.transparency; else delete next.clear; }
   if (patch.width) {
     const p = inkWidthPatch(shapeOf(o), patch.width);
-    if (p.geo) Object.assign(next, { geo: p.geo, w: rd((p.x2! - p.x1!) / PT), h: rd((p.y2! - p.y1!) / PT), at: { ...o.at, dx: Math.max(0, rd(o.at.dx + p.x1! / PT)), dy: Math.max(0, rd(o.at.dy + p.y1! / PT)) } });
+    if (p.geo) Object.assign(next, { geo: p.geo, w: rd((p.x2! - p.x1!) / PT), h: rd((p.y2! - p.y1!) / PT), at: moved(p.x1! / PT, p.y1! / PT) });
   }
   return next;
 }
