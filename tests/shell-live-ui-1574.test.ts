@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { SettingsWindow } from '../src/ui/settings-window';
 import { ask } from '../src/ui/ask';
 import { popupMenu } from '../src/ui/popup-menu';
-import { bringToFront, watchWindowOrder } from '../src/ui/window-order';
 import { windowOpened } from '../src/ui/window-open';
 import { addCloseX } from '../src/ui/window-x';
 import { KnowledgeBaseWindow } from '../src/ui/knowledge-base';
@@ -83,7 +82,6 @@ describe('windows open beside the work', () => {
   const z = (d: HTMLElement) => Number(d.style.zIndex);
 
   it('go in front as they open or are clicked, under the menus', () => {
-    watchWindowOrder();
     const a = win(), b = win();
     windowOpened(b);
     windowOpened(a); // (opened last, though earlier in the page)
@@ -91,13 +89,13 @@ describe('windows open beside the work', () => {
     b.firstElementChild!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     expect(z(b)).toBeGreaterThan(z(a));
     // (the lists of the ribbon are at 60)
-    for (let i = 0; i < 40; i++) bringToFront(i % 2 ? a : b);
+    for (let i = 0; i < 40; i++) windowOpened(i % 2 ? a : b);
     expect(Math.max(z(a), z(b))).toBeLessThan(60);
   });
 
   it('leaves a modal window and a page of Settings alone', () => {
     const m = win('is-modal'), p = win('embedded');
-    bringToFront(m); bringToFront(p);
+    windowOpened(m); windowOpened(p);
     expect([m.style.zIndex, p.style.zIndex]).toEqual(['', '']);
   });
 

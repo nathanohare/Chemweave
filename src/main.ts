@@ -4,7 +4,6 @@
 
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
 import './ui/modal-guard';
-import { watchWindowOrder } from './ui/window-order';
 import { onWindowOpen } from './ui/window-open';
 // the developer tools' first look at every pointer and key event: before any other module, so before
 // any pointer or key handler the app registers (modal-guard, above, registers none; src/ui/dev-capture.ts)
@@ -994,7 +993,6 @@ const canvasRibbon = new CanvasRibbon({
 }, $('#sheet-ribbon'));
 refreshDistributeTips();
 refreshAlignTips();
-watchWindowOrder();
 const analysisBox = new AnalysisBox($('#analysis-section'));
 const warningsBox = new WarningsBox($('#warnings-section'));
 canvasRibbon.bodyEnd.append(analysisBox.el);
