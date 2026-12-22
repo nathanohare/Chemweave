@@ -23,6 +23,7 @@ import type { View } from '../render/renderer';
 import { captionGroups, captionParas, paraBands, Player } from '../deck/playback';
 import { isCamera, timedCamera, unionRect } from '../deck/canvas';
 import { onImageReady } from '../render/images';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
 
 /** Click numbers by the original animation row, using the same paragraph expansion as playback. */
 function clickNumbers(doc: Doc, anims: Anim[], parts: Part[]): Map<number, number[]> {
@@ -1113,7 +1114,8 @@ export class AnimationUI {
       if (withTransition && i > 0) player.show(i - 1, { atEnd: true });
       player.show(i, { transition: withTransition });
     };
-    const unwatch = onImageReady(() => { if (!player.busy) player.refresh(); });
+    const pictures = onImageReady(() => { if (!player.busy) player.refresh(); }), labels = onStereoWorkedOut(() => player.labelsCame());
+    const unwatch = () => { pictures(); labels(); };
     again.addEventListener('click', play);
     close.addEventListener('click', () => d.close());
     d.addEventListener('close', () => { clearTimeout(wait); player.stop(); unwatch(); d.remove(); });

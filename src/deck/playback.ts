@@ -6,7 +6,7 @@
 // an animation on a layer of its own. A frame of the show is then those pictures put together
 // (faded, wiped or moved as the animations say), so even big slides play smoothly.
 
-import { Doc, applyBase, captionBase, flipsFreely, pictureRadius, type Caption, type Media, type Shape } from '../model';
+import { Doc, applyBase, captionBase, flipsFreely, frozenStereo, pictureRadius, type Caption, type Media, type Shape } from '../model';
 import { shapeDef } from '../render/picture-fx';
 import { flatten, insideOutline, isPenId, moveSteps } from '../design/geo';
 import { playableUrl, playWindow, volumeAt } from './media';
@@ -60,6 +60,7 @@ function subDoc(doc: Doc, keep: (kind: 'atom' | 'caption' | 'arrow' | 'shape', i
   d.style = doc.style;
   d.background = doc.background;
   d.textStyles = doc.textStyles;
+  d.stereo = frozenStereo(doc.stereo, doc.atoms.keys(), doc.bonds.keys(), true);
   const atoms = c.atoms.filter((a) => keep('atom', a.id)).map((a) => (strip?.atoms.has(a.id) ? { ...a, highlight: undefined, hl: undefined } : a));
   const ids = new Set(atoms.map((a) => a.id));
   d.restoreContents({
@@ -1355,7 +1356,7 @@ export class Player {
     else ctx.drawImage(this.canvas, 0, 0);
   }
 
-  constructor(private canvas: HTMLCanvasElement, private deck: Deck, private fill = '#000') {}
+  constructor(private canvas: HTMLCanvasElement, readonly deck: Deck, private fill = '#000') {}
 
   resize(w: number, h: number, dpr: number): void {
     // the same size again (a resize event as the show starts): the slide's pictures still do
@@ -1384,6 +1385,23 @@ export class Player {
   forget(): void {
     this.framesBy.clear();
     this.mini = null;
+    if (this.free) { this.free.frames = null; this.free.sharp = null; }
+  }
+
+  /** The labels of the slide showing (its drawing's stereo.version) when its pictures were made. */
+  private labels = 0;
+  /** R/S and E/Z labels are known that weren't: the slide showing is made again if they are its own, what is moving going on from where it is. */
+  labelsCame(): void {
+    if (!this.started || !this.framesBy.size || this.labels === (this.deck.docOf(this.i).stereo?.version ?? 0)) return;
+    this.forget();
+    const m = this.moving;
+    // (a transition's pictures are painted before it starts: painted over, not made anew, which would start it again)
+    if (m?.kind === 'transition') {
+      const to = m.to?.getContext('2d');
+      if (to) this.drawNow(to, -1, this.firedAt(performance.now()));
+      if (m.morph && m.was !== undefined) m.morph = this.morphFrom(m.was);
+    }
+    this.paint();
   }
 
   private mediaHidden = false;
@@ -1669,6 +1687,7 @@ export class Player {
   /** Frames made once and kept, a few at a time (each is the size of the screen, or bigger). */
   private keep(id: string, make: () => SlideFrames): SlideFrames {
     let f = this.framesBy.get(id);
+    if (!this.framesBy.size) this.labels = this.deck.docOf(this.i).stereo?.version ?? 0;
     if (f) this.framesBy.delete(id);
     else f = make();
     this.framesBy.set(id, f);

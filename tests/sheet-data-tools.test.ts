@@ -155,7 +155,7 @@ describe('Series', () => {
   it('AutoFill continues text with numbers', () => {
     const wb = book({ A1: 'S1' });
     wb.edit('Series', () => fillSeries(wb.sheet, R('A1:A3'), { by: 'cols', type: 'auto', step: 1 }));
-    expect(col(wb, 'A', 1, 3)).toEqual(['S1', null, null]);
+    expect(col(wb, 'A', 1, 3)).toEqual(['S1', 'S2', 'S3']);
     const w2 = book({ A1: '2', A2: '4' });
     w2.edit('Series', () => fillSeries(w2.sheet, R('A1:A4'), { by: 'cols', type: 'auto', step: 1 }));
     expect(col(w2, 'A', 1, 4)).toEqual([2, 4, 6, 8]);

@@ -6,6 +6,8 @@
 import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
+import type { Doc } from '../model';
 import { compareDecks, matchSlides, slideTitle, stable, type SlideChange, type SlideView } from '../deck/compare';
 import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
 import { shareHash } from '../long-hash';
@@ -79,7 +81,7 @@ interface Item {
 const W = 132;
 
 /** A picture in the list: the deck and place it shows (this deck's slide is followed by the slide itself, as slides go in and out around it). */
-interface Thumb { cv: HTMLCanvasElement; d: Deck; i: number; slide?: Slide; /** The slide's drawing as it was when this was drawn (an edit of the slide since draws it again). */ v?: number }
+interface Thumb { cv: HTMLCanvasElement; d: Deck; i: number; slide?: Slide; /** The slide's drawing as it was when this was drawn (an edit of the slide since draws it again). */ v?: number; /** Its R/S and E/Z labels then (the drawing's stereo.version). */ labels?: number }
 
 export class SlideComparePane {
   private box: FloatBox;
@@ -207,12 +209,18 @@ export class SlideComparePane {
     this.box.title = `Compare with ${name}`;
     // pictures still loading draw grey at first: the thumbnails again once they are in
     this.unwatch?.();
-    this.unwatch = onImageReady(() => {
+    const labels = onStereoWorkedOut(() => {
+      if (!this.open) return;
+      // (those painted already whose labels have come since: the rest wait their turn)
+      this.enqueue(this.thumbs.filter((t) => { const doc = t.v === undefined ? null : this.docOf(t); return !!doc && (doc.stereo?.version ?? 0) !== t.labels; }));
+    });
+    const pictures = onImageReady(() => {
       if (!this.open) return;
       // pictures load one after another: one repaint when they have stopped coming (F834)
       clearTimeout(this.repaintTimer);
       this.repaintTimer = window.setTimeout(() => { if (this.open) this.enqueue(this.thumbs); }, 150);
     });
+    this.unwatch = () => { pictures(); labels(); };
     this.render();
     this.box.show(near);
     return changes.length;
@@ -390,13 +398,20 @@ export class SlideComparePane {
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.drain(); });
   }
 
+  /** The drawing of a picture's slide, where it is now (null when it is gone). */
+  private docOf(t: Thumb): Doc | null {
+    const at = t.slide ? t.d.slides.indexOf(t.slide) : t.i;
+    return at >= 0 && at < t.d.slides.length ? t.d.docOf(at) : null;
+  }
+
   private drain(): void {
     const t0 = performance.now();
     while (this.queue.length) {
       const t = this.queue.shift()!;
-      const at = t.slide ? t.d.slides.indexOf(t.slide) : t.i;
+      const at = t.slide ? t.d.slides.indexOf(t.slide) : t.i, doc = this.docOf(t);
+      t.labels = doc?.stereo?.version ?? 0;
       this.paint(t.cv, t.d, at);
-      if (at >= 0 && at < t.d.slides.length) t.v = t.d.docOf(at).version;
+      if (doc) t.v = doc.version;
       if (performance.now() - t0 > 8) break;
     }
     if (this.queue.length) this.frame = requestAnimationFrame(() => { this.frame = 0; this.drain(); });
