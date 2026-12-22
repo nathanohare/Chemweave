@@ -1,0 +1,3 @@
+Fixed: 3-D Model: a ring drawn with a circle, and the ring of a label such as Ph, Bn, OPh or PPh3, is built flat and with its own hydrogens, not as a saturated ring: benzene no longer comes out as cyclohexane in the window, Copy MOL, the XYZ file and the Gaussian input. The conformer search, a torsion scan and turning a structure in 3-D do the same.
+Fixed: 3-D Model: a complex typed as one label, such as Ni(CO)4, Fe(CO)5 or PtCl2(NH3)2, is built with its ligands on the metal, not as separate molecules.
+Fixed: Pasting a SMILES with a dative bond, such as [Li+]<-O1CCCC1 or a THF adduct of lead(II) chloride, no longer puts a radical or an extra hydrogen on the metal.

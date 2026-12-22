@@ -70,7 +70,8 @@ function* places(before: Doc, after: Doc, g: RepeatGroup, nested: Vec[]): Genera
 /**
  * New layouts put in with the repeat brackets round the same atoms as before: the layouts to use (one whose
  * repeat group no place of its brackets would keep is left out, so that structure stays as drawn rather than
- * become another compound) and where the brackets go. The drawing itself isn't changed.
+ * become another compound) and where the brackets go. A layout that puts atoms inside the brackets of a structure
+ * that stays, or was left out, is left out too. The drawing itself isn't changed.
  */
 export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { layouts: T[]; brackets: Map<number, Ends>; left: number } {
   const none = { layouts, brackets: new Map<number, Ends>(), left: 0 };
@@ -79,13 +80,15 @@ export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { 
   const all = repeatGroups(doc).filter((g) => g.inner.length).sort((a, b) => a.inner.length - b.inner.length);
   const L = doc.style.bondLength;
   let use = layouts;
-  // bounded: every turn drops at least one layout, and with none left there are no groups to place
+  // bounded: every turn drops at least one layout, and it ends with none left
   for (;;) {
     const moving = new Set(use.flatMap((l) => l.atoms.map(([id]) => id)));
     // (with every atom of the structures it is in: one from further along can come to lie inside too)
-    const groups = all.map((g) => ({ g, atoms: structuresOf(doc, g.inner) }))
-      .filter(({ atoms }) => [...atoms].some((id) => moving.has(id)));
-    if (!groups.length) return { ...none, layouts: use, left: layouts.length - use.length };
+    const held = all.map((g) => ({ g, atoms: structuresOf(doc, g.inner) }));
+    const groups = held.filter(({ atoms }) => [...atoms].some((id) => moving.has(id)));
+    // (the brackets of a structure that stays aren't moved, but what moves may not come inside them)
+    const still = held.filter((h) => !groups.includes(h)).map(({ g }) => g);
+    if (!moving.size || !held.length) return { ...none, layouts: use, left: layouts.length - use.length };
     const after = new Doc();
     after.loadFrom(doc);
     after.bulk(() => {
@@ -115,6 +118,16 @@ export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { 
     });
     // (a bracket set down later can face one set earlier: each is read again with all in place)
     groups.forEach(({ g, atoms }, i) => { if (!holds(g, wants[i])) for (const id of atoms) failed.add(id); });
+    for (const g of still) {
+      if (holds(g, reading(doc, g))) continue;
+      const now = repeatGroupOf(after, after.shapes.get(g.label.id)!), was = new Set(g.inner);
+      const inside = structuresOf(doc, now?.inner.filter((id) => !was.has(id)) ?? []);
+      for (const id of inside) failed.add(id);
+      // (or it is another structure's bracket, set down facing this one)
+      if (now && now.other.id !== g.other.id) for (const o of groups) if (o.g.label.id === now.other.id || o.g.other.id === now.other.id) for (const id of o.atoms) failed.add(id);
+      // (with nothing to put it down to, no layout is used: below)
+      failed.add(-1);
+    }
     if (!failed.size) {
       const brackets = new Map<number, Ends>();
       for (const { g } of groups) for (const s of [g.label, g.other]) { const [p, q] = spineOf(after.shapes.get(s.id)!); brackets.set(s.id, endsOf([p, q])); }

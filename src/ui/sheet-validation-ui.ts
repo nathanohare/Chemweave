@@ -91,8 +91,19 @@ export class SheetValidation {
     const m = popupMenu(at.x, at.y, items.map((t, i) => [t, () => {
       // (two cells can show the same: 121.93 and 121.94 as 121.9)
       const src = cells[i]?.text === t ? cells[i] : cells.find((x) => x.text === t);
-      const input = src ? valueInput(src.sheet.value(src.row, src.col)) : asInput(t);
-      this.host.edit('Pick From Drop-down List', (sh) => sh.setTyped(r, c, input));
+      const value = src?.sheet.value(src.row, src.col);
+      const input = src ? valueInput(value!) : asInput(t);
+      // a date or a percentage is a number shown by its cell's format, which comes with it when this cell has none
+      const plain = (f: string | undefined) => !f || f === '@' || /^general$/i.test(f);
+      const format = src && typeof value === 'number' ? src.sheet.styleAt(src.row, src.col)?.numFmt : undefined;
+      this.host.edit('Pick From Drop-down List', (sh) => {
+        const own = sh.styleAt(r, c)?.numFmt;
+        sh.setTyped(r, c, input);
+        // (a format an earlier pick from this list brought isn't the cell's own: 12 after 5% is not 1200%)
+        const brought = plain(own) || cells.some((x) => x.sheet.styleAt(x.row, x.col)?.numFmt === own);
+        const next = plain(format) ? undefined : format;
+        if (typeof value === 'number' && own !== '@' && brought && next !== (plain(own) ? undefined : own)) sh.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: next });
+      });
       this.host.view.focus();
     }] as [string, () => void]), { asTyped: true });
     m.classList.add('sh-drop');
@@ -100,7 +111,7 @@ export class SheetValidation {
     // the cell's own value starts picked
     const own = [...m.querySelectorAll<HTMLButtonElement>('button')], v = s.value(r, c);
     const cur = own.find((b, i) => b.textContent === now && !!cells[i] && cells[i].sheet.value(cells[i].row, cells[i].col) === v) ?? own.find((b) => b.textContent === now);
-    if (cur) { cur.classList.add('picked'); cur.focus(); cur.scrollIntoView({ block: 'nearest' }); }
+    if (cur) { cur.classList.add('picked'); cur.focus(); cur.scrollIntoView?.({ block: 'nearest' }); }
   }
 
   /** The different text entries in a cell's column, in the block of filled cells around it (as Excel's Pick From Drop-down List). */
