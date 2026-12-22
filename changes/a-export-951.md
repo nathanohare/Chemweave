@@ -14,4 +14,4 @@ Fixed: Files: when a CDXML reaction step names two arrows, both arrows get its s
 Fixed: Canvas: a metal hydride drawn as PtH, PtHCl, RuH2 or ZnH with its ligands as labels (PPh3) keeps its hydrogens in the formula, mass and SMILES.
 Fixed: Canvas: an acyl on a metal has the right formula when its carbonyl is labeled OC, as it has with CO.
 Fixed: Assistant: structures that share one and/or stereo group are sent as one SMILES with the group over both, not as two separate mixtures. Where they can't be written as one, a note says that they share the group.
-Fixed: Canvas: Map Atoms numbers a product drawn again after an equivalency sign (A to P = P′), and Animate Reaction turns the product into it, as they do for a starting material.
+Fixed: Canvas: Map Atoms numbers a product drawn again after an equivalency sign (A to P = P′), as it does a starting material.
