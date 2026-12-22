@@ -8,9 +8,10 @@ import { describe, expect, it } from 'vitest';
 import { docMode } from './doc-mode-harness';
 import { DocFile } from '../src/document/doc-file';
 import { newDocument, type DocText, type HeaderFooter } from '../src/document/document';
-import { changeSection, sectionsOf } from '../src/document/sections';
+import { changeSection, newBreak, sectionsOf, type SectionPatch } from '../src/document/sections';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf, writeRtf } from '../src/io/rtf';
+import { writeOdt } from '../src/io/odt';
 import { DocPanel, type DocPanelHost } from '../src/ui/doc-panel';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -87,7 +88,7 @@ describe('Different odd and even pages', () => {
     const f = three();
     // (the third with a header of its own)
     f.ed.update(changeSection(f.t, 2, { hf: { ...f.t.hf, header: ['Own', '', ''] } }), 'change');
-    const { set, input } = panel(f);
+    const { set } = panel(f);
     set('Different odd and even pages', true);
     expect(sectionsOf(f.t).map((s) => !!s.hf.oddEven)).toEqual([true, true, true]);
     expect(linked(f)).toEqual([false, true, false]);
@@ -97,7 +98,6 @@ describe('Different odd and even pages', () => {
     f.ed.update(changeSection(f.t, 2, { hf: { ...sectionsOf(f.t)[2].hf, oddEven: true } }), 'change');
     const again = panel(f);
     expect(again.input('Different odd and even pages').checked).toBe(true);
-    expect(input).toBeDefined();
     again.set('Different odd and even pages', false);
     expect(sectionsOf(f.t).some((s) => s.hf.oddEven)).toBe(false);
 
@@ -127,4 +127,62 @@ describe('a linked section\'s own first page, saved and opened', () => {
       expect(shown(readRtf(await writeRtf(f.t)).doc)).toEqual(want);
     });
   }
+  // every first page a section can be linked to, with each setting of its own: looks the same, and still linked
+  const zones = (a: string, b = '') => ({ header: [a, '', ''] as [string, string, string], footer: [b, '', ''] as [string, string, string] });
+  const bold = { runs: [{ text: 'Running head', bold: true }] };
+  const owners: Record<string, Partial<HeaderFooter>> = {
+    plain: {}, 'number off': { onFirst: false }, 'own first page': { firstPage: true, first: zones('Title') }, 'own first page, no number': { firstPage: true, first: zones('Title'), onFirst: false },
+    'blank first page': { firstPage: true, first: zones(''), onFirst: false }, 'kept first page': { first: zones('Kept') }, 'no numbers': { numbers: 'none' },
+    'no numbers, own first page': { numbers: 'none', firstPage: true, first: zones('Title') },
+    formatted: { header: ['', '', ''], bodies: { header: bold } }, 'formatted, number off': { header: ['', '', ''], bodies: { header: bold }, onFirst: false },
+  };
+  const page = (t: DocText) => sectionsOf(t).map((s) => {
+    const { hf } = s, num = hf.numbers !== 'none';
+    return [s.linked, hf.header[0] || hf.bodies?.header?.runs[0].text, !!hf.firstPage, hf.firstPage ? (hf.first?.header[0] ?? '') : '', num && hf.onFirst];
+  });
+  for (const [name, hf] of Object.entries(owners)) {
+    it(`over ${name}`, async () => {
+      const bad: string[] = [];
+      for (const titlePg of [undefined, true, false]) for (const firstNumber of [undefined, true, false]) {
+        const t = changeSection(three(hf).t, 1, { titlePg, firstNumber } as SectionPatch), want = JSON.stringify(page(t));
+        for (const [kind, got] of [['docx', (await readDocx(await writeDocx(t, deps))).doc], ['rtf', readRtf(await writeRtf(t)).doc]] as const) {
+          if (JSON.stringify(page(got)) !== want) bad.push(`${kind} ${titlePg} ${firstNumber}: ${JSON.stringify(page(got))} for ${want}`);
+        }
+      }
+      expect(bad).toEqual([]);
+    }, 30000);
+  }
+  it('a first page header typed into a linked section is in the saved Rich Text file', async () => {
+    const f = three();
+    panel(f).set('Different first page', true);
+    // (typed there, it is the first section's, kept: as Word has one first page header for linked sections)
+    f.ed.update(changeSection(f.t, 0, { hf: { ...f.t.hf, first: zones('Appendix title') } }), 'Header');
+    const got = readRtf(await writeRtf(f.t)).doc;
+    expect(sectionsOf(got).map((s) => [s.linked, s.hf.firstPage ? s.hf.first!.header[0] : null])).toEqual([[false, null], [true, 'Appendix title'], [true, null]]);
+  });
+  it('OpenDocument says that a linked section\'s own first page is left out', async () => {
+    const said: string[] = [];
+    await writeOdt(three().t, { warn: (m) => said.push(m) });
+    expect(said).toEqual([]);
+    await writeOdt(changeSection(three().t, 1, { firstNumber: false }), { warn: (m) => said.push(m) });
+    expect(said).toHaveLength(1);
+  });
+});
+
+describe('a section after one whose first page goes without its number', () => {
+  it('Insert Break and Link to Previous keep the header\'s text there', async () => {
+    const t = changeSection(three().t, 1, { firstNumber: false });
+    const again = (at: number, d: DocText): DocText => ({ ...d, paras: d.paras.map((p, i) => (i === 2 ? { section: newBreak(sectionsOf(d)[at], 'nextPage') } : p)) });
+    for (const d of [again(1, t), again(0, three({ onFirst: false }).t)]) {
+      expect([sectionsOf(d)[2].linked, !!sectionsOf(d)[2].hf.firstPage, sectionsOf(d)[2].hf.onFirst]).toEqual([true, false, false]);
+    }
+    const { dm, f } = await docMode({ runs: t.runs, paras: t.paras, hf: t.hf });
+    const at = f.layout().pages.findIndex((p) => p.section === 1);
+    (dm as unknown as { startHf(page: number, kind: 'header'): void }).startHf(at, 'header');
+    for (const linkedNow of [false, true]) {
+      dm.run('hf-link');
+      const s = sectionsOf(f.t)[1];
+      expect([s.linked, !!s.hf.firstPage, s.hf.onFirst]).toEqual([linkedNow, false, false]);
+    }
+  }, 60000);
 });

@@ -46,6 +46,7 @@ import {
   type WordPane, withFloat,
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile } from '../document/sections';
+import { onlyWithoutNumber } from '../document/hf-bodies';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
@@ -1539,7 +1540,7 @@ class DocxReader {
     const { hf, linked: none, titlePg } = this.readHeaderFooter(next, prevHf);
     // (one with only a first page header and footer of its own, which a linked section's own Different First
     // Page or Number the First Page can say, is linked, so later changes to the section before still show in it)
-    const as = !none && prevHf && !['header', 'footer'].some((k) => kids(next, `${k}Reference`).some((e) => this.a(e, 'type') !== 'first')) ? asLinked(prevHf, hf, titlePg) : none && prevHf ? linkedInFile(prevHf, this.lastFirst ?? prevHf, !!titlePg) : null;
+    const as = !none && prevHf && !['header', 'footer'].some((k) => kids(next, `${k}Reference`).some((e) => this.a(e, 'type') !== 'first')) ? asLinked(prevHf, hf, titlePg, undefined, true) : none && prevHf ? linkedInFile(prevHf, this.lastFirst ?? prevHf, !!titlePg) : null;
     const linked = none || !!as;
     if (!linked) out.hf = hf;
     else Object.assign(out, as);
@@ -4788,6 +4789,7 @@ class DocxReader {
     const sameEven: (() => void)[] = [];
     /** A first page header or footer of the file's own, under Different First Page, with the other pages' text. */
     let sameText = false;
+    const unnumbered: ['firstHeader' | 'firstFooter', HfBody][] = [];
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
       let part: { page: { zone: number; prefix: string } | null };
@@ -4798,9 +4800,11 @@ class DocxReader {
         if (prev.bodies?.[kind]) bodies[kind] = prev.bodies[kind];
         // the first and even pages' from before, unless this section has its own
         if (!refEl(kind, 'first')) {
-          if (prev.bodies?.[`first${Kind}`]) bodies[`first${Kind}`] = prev.bodies[`first${Kind}`];
-          if (prev.first) first[kind] = prev.first[kind];
-          firstUsed ||= !!prev.firstPage;
+          // (the last ones written: a section between, linked but for its first page, may have its own)
+          const from = this.lastFirst ?? prev;
+          if (from.bodies?.[`first${Kind}`]) bodies[`first${Kind}`] = from.bodies[`first${Kind}`];
+          if (from.first) first[kind] = from.first[kind];
+          firstUsed ||= !!from.firstPage;
         }
         if (!refEl(kind, 'even')) {
           if (prev.bodies?.[`even${Kind}`]) bodies[`even${Kind}`] = prev.bodies[`even${Kind}`];
@@ -4825,7 +4829,10 @@ class DocxReader {
       if (fp || (titlePg && own(kind))) {
         const f = this.hfPart(fp);
         if (f.page) numberedFirst = true;
-        if (f.rich) { bodies[`first${Kind}`] = this.hfBody(fp!); firstUsed = true; }
+        // (a formatted one the same as the other pages' but for its number: known below whether they have one)
+        const alike = titlePg && fp && bodies[kind] && !f.page ? this.hfBody(fp) : null;
+        if (alike && onlyWithoutNumber(alike, bodies[kind]!, this.objects)) unnumbered.push([`first${Kind}`, alike]);
+        else if (f.rich) { bodies[`first${Kind}`] = this.hfBody(fp!); firstUsed = true; }
         // (the other pages' text without its number, as written here for a first page only without
         // its number: that, not a first page of its own)
         else if (f.zones.some((z) => z)) { first[kind] = f.zones; if (!titlePg || f.page || bodies[kind] || f.zones.join('\u0000') !== (hf[kind] ?? []).join('\u0000')) firstUsed = true; else sameText = true; }
@@ -4853,7 +4860,8 @@ class DocxReader {
     }
     // (the other pages' text is a first page only without its number only where those pages have a
     // number: with none, the file's own first page header is a first page of its own)
-    if (sameText && titlePg && hf.numbers === 'none') firstUsed = true;
+    if ((sameText || unnumbered.length) && titlePg && hf.numbers === 'none') firstUsed = true;
+    if (firstUsed) for (const [key, b] of unnumbered) bodies[key] = b;
     if (titlePg && hf.numbers !== 'none' && !numberedFirst) hf.onFirst = false;
     // a first page with a header or footer of its own (not just an empty one, which is a page without its number)
     if (titlePg && firstUsed) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }

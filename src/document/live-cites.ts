@@ -385,10 +385,12 @@ export function placeRef(refs: Reference[], got: Reference): string {
 
 /**
  * A citation changed to cite `refs`, with what it said of each reference it still cites kept (its page
- * numbers, and the words before and after it). Its manager's own code and text go with the change.
+ * numbers, and the words before and after it). Its manager's own code and text go with the change, and stay
+ * where it cites the same references as before.
  */
-export function citeRefs(was: { live?: CiteLive }, refs: string[]): { kind: 'cite'; refs: string[]; live?: CiteLive } {
+export function citeRefs(was: { refs?: string[]; live?: CiteLive }, refs: string[]): { kind: 'cite'; refs: string[]; live?: CiteLive } {
   if (!was.live) return { kind: 'cite', refs };
+  if (was.refs?.join('\n') === refs.join('\n')) return { kind: 'cite', refs, live: was.live };
   const { app, id, items } = was.live;
   const kept = Object.fromEntries(Object.entries(items ?? {}).filter(([k]) => refs.includes(k)));
   return { kind: 'cite', refs, live: { app, ...(id ? { id } : {}), ...(Object.keys(kept).length ? { items: kept } : {}) } };

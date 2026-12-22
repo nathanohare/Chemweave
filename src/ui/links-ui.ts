@@ -41,7 +41,7 @@ function placeLabel(link: string, places: LinkPlace[]): string {
 }
 
 /** A place's label with where the link goes now said after it (in the label's own parentheses, where it ends in some). */
-const hereLabel = (label: string): string => (label.endsWith(')') ? `${label.slice(0, -1)}, where it links now)` : `${label} (where it links now)`);
+const hereLabel = (label: string): string => (/ \([^()]*\)$/.test(label) ? `${label.slice(0, -1)}, where it links now)` : `${label} (where it links now)`);
 
 export function setLinkHost(h: LinkHost): void {
   host = h;

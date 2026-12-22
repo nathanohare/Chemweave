@@ -23,6 +23,7 @@ import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
+import { sameHf, sectionsOf } from '../document/sections';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
@@ -1939,7 +1940,8 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)
   const master = await w.masterParts();
-  if (t.paras.some((p, i) => i > 0 && p.section?.hf && hasHeaderFooter(p.section.hf))) deps.warn?.(ODT_HF_NOTE);
+  // (nor one linked to the first that shows its first page another way)
+  if (sectionsOf(t).some((s) => s.index > 0 && (!s.linked || !sameHf(s.hf, t.hf)) && hasHeaderFooter(s.hf))) deps.warn?.(ODT_HF_NOTE);
   const styles = w.stylesXml(master);
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${nsDecl()} office:version="1.3"><office:font-face-decls>${w.fontFaces()}</office:font-face-decls><office:automatic-styles>${w.autoStyles()}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
   const pics = w.files;

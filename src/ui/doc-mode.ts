@@ -129,7 +129,7 @@ import { GO_TO_KINDS, goToOffset, similarRanges, type GoToKind } from '../docume
 import { DocIndexUI } from './doc-index-ui';
 import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
-import { BREAK_NAMES, changeSection, differentFirstPage, hasOddEven, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
+import { BREAK_NAMES, changeSection, differentFirstPage, firstPageOf, hasOddEven, newBreak, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
 import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, savedFieldTexts, flatRuns, objectOffsets, usedObjects, inlineMove,
@@ -4903,7 +4903,7 @@ export class DocumentMode {
         const page = cmd === 'hf-first' && f.box?.hf ? f.layout().pages[f.box.hf.page] : undefined;
         const mine = page ? sectionsOf(f.t)[page.section] : undefined;
         if (mine?.linked) {
-          this.hfChange(() => f.ed.update(changeSection(f.t, mine.index, { titlePg: !sectionsOf(f.t)[mine.index].hf.firstPage }), 'Different First Page'));
+          this.hfChange(() => f.ed.update(changeSection(f.t, mine.index, differentFirstPage(mine, !mine.hf.firstPage)), 'Different First Page'));
           this.updateRibbon();
           return true;
         }
@@ -5073,7 +5073,7 @@ export class DocumentMode {
     if (own === 0) { this.host.flash('The first section has no section before it to link to.'); return; }
     this.hfChange(() => {
       const sec = sectionsOf(f.t)[own];
-      f.ed.update(changeSection(f.t, own, sec.linked ? { hf: sec.hf, linked: false } : { linked: true, titlePg: hasTitlePg(sec.hf) }), 'Link to Previous');
+      f.ed.update(changeSection(f.t, own, sec.linked ? { hf: sec.hf, linked: false } : { linked: true, firstNumber: undefined, ...firstPageOf(sec.hf) }), 'Link to Previous');
     });
   }
 
@@ -6175,7 +6175,7 @@ export class DocumentMode {
     this.focus();
     if (!refs || this.file !== f) return;
     if (cur && f.t.objects[cur.id]?.kind === 'cite') {
-      ed.update({ ...f.t, objects: { ...f.t.objects, [cur.id]: citeRefs(cur.o, refs) } } as DocText, 'Edit Citation');
+      ed.update({ ...f.t, objects: { ...f.t.objects, [cur.id]: citeRefs((f.t.objects[cur.id] as typeof cur.o), refs) } } as DocText, 'Edit Citation');
       f.textEd.setCaret(f.textEd.end);
       return;
     }

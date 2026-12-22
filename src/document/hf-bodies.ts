@@ -38,6 +38,30 @@ export function withoutPageFields(body: HfBody, objects: Record<number, DocObjec
   return { ...body, runs: noPageRuns(body.runs, objects) };
 }
 
+/**
+ * Whether a header or footer `first` read from a file is the other pages' one, `body`, without its page number:
+ * a first page only without its number (Number the First Page off), as such a page is written, not one of its own.
+ */
+export function onlyWithoutNumber(first: HfBody, body: HfBody, objects: Record<number, DocObject | undefined>): boolean {
+  // (each read by itself, so the same picture or field in both has its own number: what the objects are is compared)
+  const seen = new Set<number>();
+  const plain = (x: unknown): unknown => JSON.stringify(x, (_k, v: unknown) => {
+    if (!v || typeof v !== 'object' || !Array.isArray((v as { runs?: unknown }).runs)) return v;
+    const runs = rt.normalizeRuns(noPageRuns((v as { runs: TextRun[] }).runs, objects));
+    return { ...v, runs: runs.map((r) => {
+      if (r.obj === undefined) return r;
+      if (seen.has(r.obj)) return r;
+      seen.add(r.obj);
+      return { ...r, obj: plain(objects[r.obj] ?? null) };
+    }) };
+  });
+  const text = (b: HfBody): string => { const paras = b.paras ?? []; return JSON.stringify(rt.plainText(rt.normalizeRuns(noPageRuns(b.runs, objects))).split('\n').map((_l, i) => paras[i] ?? {})); };
+  const { paras: _a, ...x } = first, { paras: _b, ...y } = body;
+  if (text(first) !== text(body)) return false;
+  const one = plain(x); seen.clear();
+  return one === plain(y);
+}
+
 const noPageRuns = (runs: TextRun[], objects: Record<number, DocObject | undefined>): TextRun[] =>
   runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); });
 

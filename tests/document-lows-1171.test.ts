@@ -197,6 +197,7 @@ describe('Edit Link: a place the list does not have', () => {
     // (a document's or spreadsheet's list never has slides: not called deleted there)
     expect(first('#slide=7', [{ link: '#Sheet1', label: 'Sheet1' }])).toEqual(['A slide (where it links now)', '#slide=7']);
     expect(first('#slide=7', [])).toEqual(['A slide (where it links now)', '#slide=7']);
+    expect(first('#foo)')).toEqual(['foo) (where it links now)', '#foo)']);
     expect(first('#_Ref123')).toEqual(['_Ref123 (where it links now)', '#_Ref123']);
   });
 });

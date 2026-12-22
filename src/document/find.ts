@@ -74,8 +74,34 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
 
 type Place = 'base' | 'sub' | 'sup';
 
-/** Where a run is set by hand: subscript or superscript, or lowered or raised by a point or more (Word's Position); null for neither. */
-const placed = (r: TextRun): Place | null => (r.sub || (r.raise ?? 0) <= -1 ? 'sub' : r.sup || (r.raise ?? 0) >= 1 ? 'sup' : null);
+/**
+ * Where each run is set by hand: subscript or superscript, or lowered or raised (Word's Position) by a point
+ * or more from where most of its paragraph's text is (a whole line moved to line up with something is on its
+ * own line still); null for neither.
+ */
+function placesOf(runs: readonly TextRun[]): (Place | null)[] {
+  const line: number[] = [];
+  if (runs.some((r) => r.raise)) {
+    // how much of the paragraph's text is at each height, and the runs in it
+    let heights = new Map<number, number>(), from = 0;
+    const end = (to: number): void => {
+      let most = 0, base = 0;
+      for (const [h, n] of heights) if (n > most || (n === most && Math.abs(h) < Math.abs(base))) { most = n; base = h; }
+      while (from < to) line[from++] = base; // bounded: from goes up to `to`, one run at a time
+      heights = new Map();
+    };
+    runs.forEach((r, i) => {
+      const nl = r.text.lastIndexOf('\n');
+      const add = (n: number): void => { if (n) heights.set(r.raise ?? 0, (heights.get(r.raise ?? 0) ?? 0) + n); };
+      if (nl >= 0) { add(r.text.indexOf('\n')); end(i + (r.text.indexOf('\n') > 0 ? 1 : 0)); add(r.text.length - nl - 1); } else add(r.text.length);
+    });
+    end(runs.length);
+  }
+  return runs.map((r, i) => {
+    const up = (r.raise ?? 0) - (line[i] ?? 0);
+    return r.sub ? 'sub' : r.sup ? 'sup' : up <= -1 ? 'sub' : up >= 1 ? 'sup' : null;
+  });
+}
 
 /**
  * The places whose characters sit where the search's own subscript and superscript characters
@@ -88,7 +114,7 @@ export function matchingScripts(runs: readonly TextRun[], query: string, hits: [
   const want = qs.map((c): Place | null => (SUPS.includes(c) || c === '⁺' || c === '⁻' ? 'sup' : SUBS.includes(c) || c === '₊' || c === '₋' ? 'sub' : letterPlace(c)));
   if (!want.some(Boolean) || !hits.length) return hits;
   const full = runs.map((r) => r.text).join('');
-  const starts: number[] = [];
+  const starts: number[] = [], places = placesOf(runs);
   let at = 0;
   for (const r of runs) { starts.push(at); at += r.text.length; }
   // formula style reads a whole paragraph: worked out once for each, however many runs it has
@@ -110,8 +136,8 @@ export function matchingScripts(runs: readonly TextRun[], query: string, hits: [
   };
   // where a character is shown: its own sub or sup, else formula style's place, else on the line
   const placeOf = (i: number): Place => {
-    const r = runs[runAt(i)];
-    return placed(r) ?? (r.formula ? formulaPlace(i) : 'base');
+    const k = runAt(i);
+    return places[k] ?? (runs[k].formula ? formulaPlace(i) : 'base');
   };
   return hits.filter(([a]) => {
     let t = a, digitOnLine = false;
@@ -294,10 +320,11 @@ export function replaceable(runs: readonly TextRun[], text: string, query: strin
   const kept = hits.filter(([a, b]) => ![...text.slice(a, b)].some((c, i) => plain[i] && letterPlace(c) !== null));
   if (!plain[0] || !/^\p{L}$/u.test(query)) return kept;
   // (both in text order: the runs are passed once)
+  const places = placesOf(runs);
   let k = 0, end = runs[0]?.text.length ?? 0;
   return kept.filter(([a]) => {
     while (k < runs.length - 1 && end <= a) end += runs[++k].text.length; // bounded: k goes up to the last run
-    return !runs[k] || placed(runs[k]) === null;
+    return !runs[k] || places[k] === null;
   });
 }
 

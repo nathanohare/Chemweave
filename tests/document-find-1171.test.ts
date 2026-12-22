@@ -46,6 +46,13 @@ describe('Find: raised and lowered letters', () => {
     expect(find([{ text: 'n', raise: 4 }, { text: 'BuLi' }], 'ⁿBuLi')).toEqual([[0, 5]]);
     expect(find([{ text: 'O' }, { text: '2', raise: -3 }, { text: '-', raise: 4 }], 'O²⁻')).toEqual([]);
   });
+  it('a whole line raised or lowered is on its own line, and what is raised in it is raised', () => {
+    const line: TextRun[] = [{ text: 'above\n' }, { text: 'CO2 and x', raise: 3 }, { text: '2', raise: 7 }];
+    expect(find(line, 'CO₂')).toEqual([[6, 9]]);
+    expect(find(line, 'x²')).toEqual([[14, 16]]);
+    const text = rt.plainText(line);
+    expect(findToReplace(line, text, 'x').map(([a]) => a)).toEqual([14]);
+  });
   it('a raised k does not find the Kelvin sign', () => {
     expect(find([{ text: '5 \u212A' }], 'ᵏ')).toEqual([]);
   });
