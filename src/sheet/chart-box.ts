@@ -81,6 +81,7 @@ export function boxBook(b: ChartBox): { wb: Workbook; sheet: Sheet } {
   if (!got) {
     const wb = new Workbook([boxSheetName(b)]);
     if (b.autoChem === false) wb.autoChem = false;
+    wb.spillMost = MAX_BOX_SLOTS;
     const sheet = wb.sheet;
     wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sheet.setInput(r, c, t); })));
     got = { wb, sheet };

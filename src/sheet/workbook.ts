@@ -3255,6 +3255,10 @@ export class Workbook {
   date1904 = false;
   /** Names defined for cells, values and formulas (Formulas > Name Manager). */
   names: DefinedName[] = [];
+  /** The most cells its formulas may fill with arrays in all (a chart's own data has a limit; a workbook has none but its sheets' size). */
+  spillMost = Infinity;
+  /** The cells filled with arrays since every cell was last worked out. */
+  private spilled = 0;
   /**
    * A macro-enabled workbook's (.xlsm) VBA project, kept byte for byte and saved back into .xlsm
    * files. It is never run or changed here; null when the workbook has no macros.
@@ -3882,6 +3886,7 @@ export class Workbook {
     this.forgetRunningSums();
     this.blocks.clear();
     this.graph = null;
+    this.spilled = 0;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
     // where arrays spilled last time
     const lastSpills = new Map<Sheet, Map<number, Range>>();
@@ -4982,6 +4987,7 @@ export class Workbook {
       s.spillWanted.set(key, R);
       return ERR.spill('The array runs off the edge of the sheet');
     }
+    if (this.spilled + h * w > this.spillMost) return ERR.spill("The chart's data would be too large");
     const inTheWay = (k: number): boolean => {
       if (k === key) return false;
       const c = s.cells.get(k);
@@ -5011,6 +5017,7 @@ export class Workbook {
       s.values.set(k, cell(rows[i][j]));
       s.spillOwner.set(k, key);
     }
+    this.spilled += h * w;
     s.spills.set(key, R);
     this.blocks.forget(s, R);
     s.lastRow = Math.max(s.lastRow, R.r2);
