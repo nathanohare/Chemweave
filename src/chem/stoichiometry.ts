@@ -63,11 +63,15 @@ function locantComma(text: string, i: number): boolean {
   // (it starts the name or follows a hyphen, a bracket or another locant's comma: the 4 of NaBH4 and
   // the O of Et2O end a formula, and the comma after one parts two reagents)
   const head = text.slice(Math.max(0, j - 12), j);
-  const starts = !head || /[\s,;:/+([\u2010-\u2013−-]$/.test(head) || /(?:^|[\s,;])\(?(?:\d+|[ivx]+|[a-z])\)$/.test(head);
+  // (or follows an adduct's dot, BH3·N,N-diethylaniline, though not a number's decimal point; a
+  // rotation or racemate sign in brackets, (±)2,3-butanediol; or a comparison, >0,5 h)
+  const starts = !head || /[\s,;:/+([\u2010-\u2013−·•⋅<>≤≥~≈±-]$/.test(head) || /[A-Za-z)\]]\d*\.$/.test(head) || /\([±+\u2010-\u2013−-]\)$/.test(head) || /(?:^|[\s,;])\(?(?:\d+|[ivx]+|[a-z])\)$/.test(head);
   if (!starts) return false;
   const after = text.slice(i + 1, i + 40);
   if (digits) {
     if (!/^\d/.test(after)) return false;
+    // (a crown ether's name ends in its number of oxygens: 18-crown-6,2,6-lutidine is two reagents)
+    if (/crown[\u2010-\u2013-]$/i.test(head)) return false;
     // ("18-crown-6,0 °C": a name's last number, then a condition; "0,5 h" alone is one number)
     return !(/[A-Za-z)\]][\u2010-\u2013-]$/.test(head) && isCondition(after.split(/[,;\r\n]/)[0]));
   }
@@ -76,12 +80,12 @@ function locantComma(text: string, i: number): boolean {
 
 /**
  * Whether a piece starting "(g) ", "(l) " or "(s) " after a name is that name's phase (HCl (g) in
- * dioxane) and not a step's letter: it is a step only where the letter before it, (f), (k) or (r),
- * labels one too.
+ * dioxane) and not a step's letter: it is a step only right after the step before it, (f), (k) or
+ * (r) (`last`, the step label just before; "" for none).
  */
-function phaseLabel(piece: string, text: string): boolean {
+function phaseLabel(piece: string, last: string): boolean {
   const p = /^\(([gls])\)\s/.exec(piece)?.[1];
-  return !!p && !(p === 'g' ? /(?:^|[\s,;])\(?f\)\s/ : p === 'l' ? /(?:^|[\s,;])\(?k\)\s/ : /(?:^|[\s,;])\(?r\)\s/).test(text);
+  return !!p && last !== { g: 'f', l: 'k', s: 'r' }[p];
 }
 
 /**
@@ -108,12 +112,14 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
   const out: ReagentPiece[] = [];
   // ("then", and a numbered or lettered step after something: "1. NaH 2. MeI", "(i) LDA (ii) MeI";
   // letters in lowercase only, so "(S) " is not taken for a step)
+  let last = '';
   const steps = parts.flatMap((x) => x.split(/(?:^|\s+)[Tt]hen\s+/)).flatMap((x) => {
     const out: string[] = [];
     for (const s of x.split(/\s+(?=\d+\.\s|\(?(?:\d+|[ivx]+|[a-z])\)\s)/)) {
       // (a gas's, liquid's or solid's label stays with the name before it)
-      if (out.length && out[out.length - 1].trim() && phaseLabel(s, text)) out[out.length - 1] += ` ${s}`;
-      else out.push(s);
+      if (out.length && out[out.length - 1].trim() && phaseLabel(s, last)) { out[out.length - 1] += ` ${s}`; continue; }
+      out.push(s);
+      last = /^\s*\(?(\d+|[ivx]+|[a-z])\)\s/.exec(s)?.[1] ?? last;
     }
     return out;
   });
@@ -163,15 +169,16 @@ export function isCondition(text: string): boolean {
 
 /**
  * A piece of reagent text that says how the step went, not a species: a yield, conversion, ee, de,
- * er, dr or E/Z ratio ("85%", "96% ee", "dr 10:1"). "10% HCl" and "5% Pd/C" are species.
+ * er, dr or E/Z ratio ("85%", "96% ee", "dr 10:1", "NMR yield 85%", "68% over 2 steps"). "10% HCl"
+ * and "5% Pd/C" are species.
  */
 export function isStepResult(text: string): boolean {
   const whole = oneSpace(text).trim();
   const t = whole.replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
-  return /^[<>≥≤~]? ?\d+(?:\.\d+)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?$/i.test(t)
-    || /^(?:(?:isolated )?yield|ee|de|conv(?:ersion|\.)?) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?%$/i.test(t)
-    || /^[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)? ?(?:e\.?r\.?|d\.?r\.?|r\.?r\.?|E\/Z|Z\/E)$/i.test(t)
-    || /^(?:e\.?r\.?|d\.?r\.?|r\.?r\.?|E\/Z|Z\/E) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?$/i.test(t);
+  return /^[<>≥≤~]? ?\d+(?:\.\d+)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?(?:,? (?:over|for|in) (?:\d+|two|three|four|five|six) steps)?$/i.test(t)
+    || /^(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|conv(?:ersion|\.)?) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?%$/i.test(t)
+    || /^[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)? ?(?:e\.?r\.?|d\.?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)$/i.test(t)
+    || /^(?:e\.?r\.?|d\.?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?$/i.test(t);
 }
 
 /**

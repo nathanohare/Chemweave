@@ -203,7 +203,13 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
   const links: [number | string, number | string, string][] = [];
   const drawnPoint = (id: number) => { const p = doc.atoms.get(id)!; for (const x of p.multi ?? []) if (drawn.has(x)) links.push([id, x, p.variable ? 'v' : 'h']); };
   for (const id of drawn) if (doc.atoms.get(id)!.multi) drawnPoint(id);
+  // (a point laid over a drawn one, on the same atoms of the same atom, is that point, nothing new)
+  const alreadyDrawn = (from: number, members: number[]): boolean => {
+    const at = ids[from], on = new Set(members.map((i) => ids[i]));
+    return typeof at === 'number' && doc.neighbors(at).some(({ multi }) => !!multi && multi.length === on.size && multi.every((x) => on.has(x)));
+  };
   const point = (id: string, from: number, members: number[], order: number, kind: string) => {
+    if (alreadyDrawn(from, members)) return;
     if (!label.has(id)) {
       label.set(id, POINT);
       for (const i of members) links.push([id, ids[i], kind]);

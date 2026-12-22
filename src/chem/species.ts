@@ -635,6 +635,11 @@ export interface PlacedSpecies {
   drawn?: MiniGraph;
 }
 
+/** A reagent's name without its phase and what comes after: HCl (g), HCl (g) in dioxane, NH3 (l) at reflux. */
+export function withoutPhase(name: string): string {
+  return name.replace(/ ?\((?:g|l|s|aq)\)(?: (?:in|at) .*)?$/, '');
+}
+
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
  * (Copy Reaction as SMILES, Stoichiometry Table): such text stays text in the drawing's own formula
@@ -644,7 +649,7 @@ export interface PlacedSpecies {
 export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | null {
   const r = captionReading(doc, c, m);
   if (r.species || r.why !== 'arrow') return r.species;
-  return readSpecies(chemText(c.runs));
+  return readSpecies(withoutPhase(chemText(c.runs).trim()));
 }
 
 /**

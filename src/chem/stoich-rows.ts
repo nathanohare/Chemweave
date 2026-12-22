@@ -10,16 +10,13 @@
 
 import type { Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
-import { chemText, readSpecies, type StepMember } from './species';
+import { chemText, readSpecies, withoutPhase, type StepMember } from './species';
 import { isCondition, isStepResult, reagentPieces, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { hasWildcard } from './formula';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
 export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined)[] } | null>;
-
-/** A phase after a name, with any solvent after it: HCl (g), HCl (g) in dioxane. */
-const PHASE = / ?\((?:g|l|s|aq)\)(?: in .*)?$/;
 
 export async function stoichRows(doc: Doc, members: readonly StepMember[], analyze: StoichAnalyze): Promise<StoichRow[]> {
   const rows: StoichRow[] = [];
@@ -46,7 +43,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       for (const piece of reagentPieces(name)) {
         if (isCondition(piece.name) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
-        const sp = w.cap?.chem === false ? null : readSpecies(piece.name.replace(PHASE, ''));
+        const sp = w.cap?.chem === false ? null : readSpecies(withoutPhase(piece.name));
         if (!sp) { rows.push(row); continue; }
         read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
       }

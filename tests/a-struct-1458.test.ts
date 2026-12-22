@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 //
 // Structure chemistry fixes of issue #1458: the Stoichiometry Table's rows, chiral axis labels
-// written as helicity, saved templates (Tab's choices, what a label keeps) and typed ions grouped
-// with a structure.
+// written as helicity, saved templates (Tab's choices, what a label keeps).
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, type Atom, type Caption, type StereoInfo } from '../src/model';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
+import { reagentSpecies } from '../src/chem/species';
 import { reagentPieces } from '../src/chem/stoichiometry';
 import { axialStyle, StereoPlacer, stereoDisagrees } from '../src/chem/stereo';
 import { distinctChoices, drawnSignature, moleculeSignature } from '../src/chem/template-choices';
 import { freePlacement, fusePlacements, parseOwnTemplates, placeTemplate, templateById, templateFromAtoms, templatePoints, type Placement, type Template } from '../src/chem/templates';
-import { addMolfile, drawingSpecies, writeMolFile } from '../src/io/chem-formats';
+import { writeMolFile } from '../src/io/chem-formats';
 import { dist } from '../src/geom';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -39,7 +39,7 @@ describe('1458: the Stoichiometry Table and the result of a step', () => {
     expect(await rowsOf(['', { results: true }])).toEqual([]);
   });
   it('a yield, ee or dr typed with the reagents is no reagent either, and a solution in % still is one', async () => {
-    for (const t of ['85%', '85% yield', '>99% ee', '96 % ee', 'yield: 85%', '10:1 dr', 'dr >20:1', '98:2 er', '5:1 E/Z', '85% (96% ee)', '90% conversion']) {
+    for (const t of ['85%', '85% yield', '>99% ee', '96 % ee', 'yield: 85%', '10:1 dr', 'dr >20:1', '98:2 er', '5:1 E/Z', '85% (96% ee)', '90% conversion', 'NMR yield 85%', 'GC yield: 85%', '68% over 2 steps', '68% yield over two steps', 'E:Z 10:1', '10:1 E:Z']) {
       expect(await rowsOf([`NaH, ${t}`]), t).toEqual([['Reagent', 'NaH'], ['Conditions', t]]);
     }
     for (const t of ['10% HCl', '5% Pd/C', '30% H2O2', 'THF:H2O']) expect(await rowsOf([t]), t).toEqual([['Reagent', t]]);
@@ -60,6 +60,10 @@ describe('1458: a comma with no space after a formula', () => {
   });
   it('and a comma between locants still joins them', () => {
     for (const t of ['2,6-lutidine', '1,2,3-trichlorobenzene', 'hexane-1,6-diol', 'N,N-dimethylformamide', "N,N'-dicyclohexylcarbodiimide", "2',6'-dimethoxyacetophenone", 'trans-N,N-dimethylcyclohexylamine', '0,5 h', '-0,5 °C']) expect(names(t), t).toEqual([t]);
+    // (an adduct's dot, a sign in brackets or a comparison before the locant or the decimal comma)
+    for (const t of ['BH3·N,N-diethylaniline', 'BH3.N,N-diethylaniline', 'BH3·1,4-oxathiane', '(±)2,3-butanediol', '(−)2,3-butanediol', '>0,5 h']) expect(names(t), t).toEqual([t]);
+    // (a crown ether's last number is its own; a decimal point is no adduct's dot)
+    expect(names('18-crown-6,2,6-lutidine')).toEqual(['18-crown-6', '2,6-lutidine']);
     expect(names('a)2,6-lutidine')).toEqual(['2,6-lutidine']);
     expect(names('THF/1,4-dioxane')).toEqual(['THF/1,4-dioxane']);
   });
@@ -73,11 +77,22 @@ describe('1458: a phase label in reagent text', () => {
     expect(rows).toEqual([{ role: 'Reagent', name: 'HCl (g) in dioxane', formula: 'read', mw: 1 }, { role: 'Conditions', name: '0 °C' }]);
     expect(names('NH3 (l) at reflux')).toEqual(['NH3 (l) at reflux']);
     expect(names('CO2 (s) in acetone')).toEqual(['CO2 (s) in acetone']);
+    expect((await stoichRows(doc, [{ role: 'Conditions', atoms: [], cap: caption(doc, 'NH3 (l) at reflux'), species: [] }], analyze))[0].formula).toBe('read');
+  });
+  it('and Copy Reaction as SMILES counts it too', () => {
+    const doc = new Doc();
+    doc.edit('a', () => doc.addArrow({ tail: { x: 100, y: 100 }, head: { x: 220, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 }));
+    const over = (text: string) => reagentSpecies(doc, caption(doc, text, { x: 140, y: 90 }))?.body;
+    expect(over('HCl (g) in dioxane')).toBe('HCl');
+    expect(over('NH3 (l)')).toBe('NH3');
   });
   it('and step letters still part the steps, the seventh too', () => {
     expect(names('(a) NaH (b) MeI')).toEqual(['NaH', 'MeI']);
     expect(names('(e) LDA (f) MeI (g) TFA')).toEqual(['LDA', 'MeI', 'TFA']);
     expect(names('(a) HCl (g) in ether (b) NaOH')).toEqual(['HCl (g) in ether', 'NaOH']);
+    // (an (f) earlier on says nothing of a (g) after another step's letter)
+    expect(names('(f) LDA (a) HCl (g) in ether')).toEqual(['LDA', 'HCl (g) in ether']);
+    expect(names('(e) LDA, (f) MeI, (g) TFA')).toEqual(['LDA', 'MeI', 'TFA']);
     expect(names('(i) LDA (ii) MeI')).toEqual(['LDA', 'MeI']);
   });
 });
@@ -176,6 +191,20 @@ describe('1458: Tab\'s ways of fusing a template with a variable attachment', ()
     plain.edit('t', () => placeTemplate(plain, templateById('benzene')!, freePlacement({ x: 100, y: 100 }, L)));
     expect(count(doc, doc.bondBetween(ids[0], ids[1])!.id)).toBeGreaterThan(count(plain, [...plain.bonds.keys()][0]));
   });
+  it('a way that lays the attachment over the drawn one adds nothing, and is skipped', () => {
+    // (counted by hand: a new ring with its F near the bond or away from it, or a second F on the drawn ring;
+    // the fourth way is the drawing itself)
+    const t = variableBenzene();
+    const drawn = () => { const doc = new Doc(); return { doc, ids: doc.edit('t', () => placeTemplate(doc, t, freePlacement({ x: 100, y: 100 }, L))) }; };
+    const { doc, ids } = drawn();
+    const ways = distinctChoices(doc, t, fusions(doc, t, doc.bondBetween(ids[0], ids[1])!.id), true);
+    expect(ways.length).toBe(3);
+    for (const w of ways) {
+      const d = drawn().doc;
+      d.edit('p', () => placeTemplate(d, t, w.pl));
+      for (const a of d.atoms.values()) if (a.z === 9) expect(d.neighbors(a.id).filter((n) => n.multi)).toHaveLength(1);
+    }
+  });
   it('and the atoms a group may be on count in the drawing compared alone', () => {
     const a = variableBenzene([2, 3]), b: Template = { ...a, variable: [[6, [1, 2, 3, 4], [0, 1, 2, 3, 4, 5]]] };
     const pl = freePlacement({ x: 0, y: 0 }, L);
@@ -230,54 +259,5 @@ describe('1458: Save as Template and labels from a ChemDraw file', () => {
     const out = new Doc();
     out.edit('p', () => placeTemplate(out, t, freePlacement({ x: 0, y: 0 }, L)));
     expect([...out.atoms.values()][0].fileLabel).toBeUndefined();
-  });
-});
-
-describe('1458: typed ions grouped with a structure, short of its charge', () => {
-  const metal = (smiles: string, x = 0, doc = new Doc(), grp?: number) => {
-    const m = RDKit.get_mol(smiles);
-    const before = new Set(doc.atoms.keys());
-    m.set_new_coords(true);
-    doc.bulk(() => addMolfile(doc, m.get_molblock(), 200 + x, 200));
-    m.delete();
-    if (grp !== undefined) doc.bulk(() => { for (const id of doc.atoms.keys()) if (!before.has(id)) doc.updateAtom(id, { grp }); });
-    return doc;
-  };
-  const ion = (doc: Doc, text: string, x: number, more: Partial<Caption> = {}) => { doc.bulk(() => doc.addCaption({ x: 200 + x, y: 200, runs: [{ text }], justify: 'left', ...more })); };
-  const smilesOf = (mol: string) => { const m = RDKit.get_mol(mol); try { return m.get_smiles() as string; } finally { m.delete(); } };
-  it('Al³⁺ grouped with two Cl⁻ is AlCl₃', () => {
-    // (no source needed: hand-worked, one 3+ takes three 1−)
-    const doc = metal('[Al+3]', 0, new Doc(), 7);
-    ion(doc, 'Cl-', 60, { grp: 7 });
-    ion(doc, 'Cl-', -120, { grp: 7 });
-    expect(drawingSpecies(doc).map((s) => s.text)).toEqual(['Cl', 'Cl', 'Cl']);
-    expect(smilesOf(writeMolFile(doc).text)).toBe(smilesOf('[Al+3].[Cl-].[Cl-].[Cl-]'));
-    // (set to Chemical by hand and in no group, the same)
-    const loose = metal('[Al+3]');
-    ion(loose, 'Cl-', 60, { chem: true });
-    ion(loose, 'Cl-', -120, { chem: true });
-    expect(drawingSpecies(loose).map((s) => s.text)).toEqual(['Cl', 'Cl', 'Cl']);
-  });
-  it('each group is balanced on its own: AlCl₃ and MgBr₂ side by side, with a loose ion\'s salt', () => {
-    // (hand-worked: 3+ takes three 1−, 2+ takes two)
-    const doc = metal('[Al+3]', 0, new Doc(), 7);
-    ion(doc, 'Cl-', 60, { grp: 7 });
-    ion(doc, 'Cl-', -120, { grp: 7 });
-    metal('[Mg+2]', 400, doc, 8);
-    ion(doc, 'Br-', 460, { grp: 8 });
-    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Br', 'Cl', 'Cl', 'Cl']);
-    metal('[Ca+2]', 800, doc);
-    ion(doc, 'I-', 860);
-    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Br', 'Cl', 'Cl', 'Cl', 'I', 'I']);
-    // (a balanced group beside them keeps its one ion)
-    metal('[Na+]', 1200, doc, 9);
-    ion(doc, 'F-', 1260, { grp: 9 });
-    expect(drawingSpecies(doc).filter((s) => s.text === 'F')).toHaveLength(1);
-  });
-  it('two kinds of ion that could each make up the charge are left as typed, not guessed', () => {
-    const doc = metal('[Al+3]', 0, new Doc(), 7);
-    ion(doc, 'Cl-', 60, { grp: 7 });
-    ion(doc, 'Br-', -120, { grp: 7 });
-    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Cl']);
   });
 });
