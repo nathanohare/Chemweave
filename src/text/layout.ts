@@ -331,7 +331,7 @@ function capsParts(text: string, small: boolean): { text: string; small: boolean
  * subscript's baseline 0.08 em down, a superscript's a third of an em up), so text spaced for Word
  * (a subscript lowered more with Word's position) doesn't reach the next line.
  */
-const SCRIPTS = { size: 0.75, sub: 0.22, sup: 0.42 };
+export const SCRIPTS = { size: 0.75, sub: 0.22, sup: 0.42 };
 export const WORD_SCRIPTS = { size: 2 / 3, sub: 0.08, sup: 1 / 3 };
 
 function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS, font?: string): { segs: Seg[][]; sizes: number[]; fams: string[] } {
@@ -1186,7 +1186,8 @@ export function placeInLine(lay: TextLayout, li: number, x: number): Place {
   const pieces = textPieces(l);
   if (!pieces.length) return { offset: l.start, upstream: false };
   for (const g of pieces) {
-    for (let k = 0; k <= g.text.length; k++) consider(g.start + k, g.x + placeX(lay, g, k));
+    // (never between the two halves of one character, as an emoji or a math letter is kept)
+    for (let k = 0; k <= g.text.length; k++) if (!/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(g.text.slice(Math.max(0, k - 1), k + 1)) || !k) consider(g.start + k, g.x + placeX(lay, g, k));
   }
   return { offset: best, upstream: !l.last && best === l.end && best > l.start };
 }
@@ -1249,6 +1250,18 @@ export function selectionRects(lay: TextLayout, a: number, b: number, joined = f
     out.push(joined ? { x1, x2, ...joinedBand(lay.lines, i) } : { x1, y1: l.y - l.ascent, x2, y2: l.y + l.descent });
   });
   return out;
+}
+
+/**
+ * selectionRects for a short stretch of one text whose lines are in the text's order (a table
+ * cell's), looking only at the lines around it: for many finds in a long cell.
+ */
+export function selectionRectsNear(lay: TextLayout, a: number, b: number): Rect[] {
+  const { lines } = lay;
+  /** The first line `past` is true of (it stays true for those after it). */
+  const first = (past: (l: LaidLine) => boolean) => { let lo = 0, hi = lines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (past(lines[m])) hi = m; else lo = m + 1; } return lo; };
+  // (and one more each way, for a break at the end of a line)
+  return selectionRects({ ...lay, lines: lines.slice(Math.max(0, first((l) => l.end >= a) - 1), first((l) => l.start > b) + 1) }, a, b);
 }
 
 /** x of a place on a given line (the end of a wrapped line stays on that line). */

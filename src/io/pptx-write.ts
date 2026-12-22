@@ -24,8 +24,9 @@ import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
 import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
-import { inkLine, plainInk } from '../design/ink';
+import { inkLine, isPenInk, plainInk } from '../design/ink';
 import { inkGeomXml, inkLnXml } from './ink-xml';
+import { addInkPart, inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk } from './inkml';
 import { layoutTable, cellAlign, spanOf, rowSpanOf, coveringCell, tableText, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type Side } from '../deck/table-styles';
 import { savedBorders } from './cdxml-table';
@@ -466,11 +467,11 @@ function fieldId(): string {
 export type ColourXml = (color: string | undefined, inner?: string) => string;
 export const srgbXml: ColourXml = (color, inner = '') => `<a:srgbClr val="${hex6(color)}"${inner ? `>${inner}</a:srgbClr>` : '/>'}`;
 
-/** What text is written with where it doesn't say: its size and font, and black, or no color where a table style gives it one (`color`). */
-type Explicit = { size: number; font: string; color?: string };
+/** The size and font written on every run of text without its own (a table's, a text box's); black too, unless `color` is null: the color is then left to the table's style. */
+type ExplicitLook = { size: number; font: string; color?: null };
 
 /** One run as PowerPoint runs (formula style turns into subscripts and superscripts). */
-function runXml(r: TextRun, explicit: Explicit | null, hlink?: LinkXml, clr: ColourXml = srgbXml, para?: readonly TextRun[]): string {
+function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr: ColourXml = srgbXml, para?: readonly TextRun[]): string {
   const click = r.link && hlink ? hlink(r.link) : '';
   const parts = r.formula && !r.sub && !r.sup ? formulaPartsIn(para, r) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
   // what the file had that isn't read here, while the looks it goes with are unchanged (pptx-keep.ts)
@@ -497,7 +498,7 @@ function runXml(r: TextRun, explicit: Explicit | null, hlink?: LinkXml, clr: Col
     else if (p.pos === 'sub') attrs.push('baseline="-25000"');
     else if (p.pos === 'sup') attrs.push('baseline="30000"');
     attrs.push('dirty="0"');
-    const color = r.color ?? (r.transparency ? explicit?.color ?? '#000000' : explicit && !explicit.color ? '#000000' : undefined);
+    const color = r.color ?? ((explicit && explicit.color !== null) || r.transparency ? '#000000' : undefined);
     const alpha = r.transparency ? `<a:alpha val="${Math.round((1 - r.transparency) * 100000)}"/>` : '';
     const fill = click && now.plainLink ? '' : now.fill ?? (r.noFill ? '<a:noFill/>' : color ? `<a:solidFill>${clr(color, alpha)}</a:solidFill>` : '');
     // the Font box's text effects: an outline round the letters (a:ln comes first) and a shadow
@@ -573,7 +574,7 @@ export function paraLines(doc: Doc, id: number): ReturnType<LinesOf> {
 }
 
 /** A caption's paragraphs as PowerPoint paragraphs. */
-export function paragraphsXml(c: Caption, explicit: Explicit | null, defaultSize: number, measure: Measure, hlink?: LinkXml, clr: ColourXml = srgbXml): string {
+export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, defaultSize: number, measure: Measure, hlink?: LinkXml, clr: ColourXml = srgbXml): string {
   const paras = splitParagraphs(c.runs);
   // a blank line's size: that of the '\n' that starts it (the first line's: of the text's first character), as it is laid out
   const starts: (number | undefined)[] = [c.runs[0]?.size];
@@ -1327,8 +1328,8 @@ class Writer {
     // then connectors, diagrams, tables, structures and text on top.
     const rank = stackRanks(doc);
     // (each with the group what it writes is in, if any)
-    const jobs: { rank: number; run: () => Promise<void>; grp?: number }[] = [];
-    const job = (r: number, run: () => Promise<void>, grp?: number) => jobs.push({ rank: r, run, grp });
+    const jobs: { rank: number; run: () => Promise<void>; grp?: number; shape?: Shape }[] = [];
+    const job = (r: number, run: () => Promise<void>, grp?: number, shape?: Shape) => jobs.push({ rank: r, run, grp, shape });
     const videos: MediaTiming[] = [];
     // the PowerPoint id each shape went into, for the connectors stuck to them
     const spOf = new Map<number, number>();
@@ -1372,7 +1373,7 @@ class Writer {
       const key = `shape ${p.id}`;
       const left = (spids.get(key) ?? []).filter((x) => x !== sid);
       if (left.length) spids.set(key, left); else spids.delete(key);
-    }, p.grp));
+    }, p.grp, p));
     // (a connector goes after the shapes it is stuck to, which give it their ids)
     parts.connectors.forEach((r, k) => job(rank ? Math.max(rank.of('arrow', r.id), maxOf([r.from, r.to].map((g) => (g ? rank.of('shape', g.shape) + 0.5 : -Infinity)))) : 2e6 + k, async () => {
       mark({ arrows: new Set([r.id]) }, id);
@@ -1406,9 +1407,18 @@ class Writer {
     }, c.ph ? undefined : c.grp));
     jobs.sort((a, b) => a.rank - b.rank);
     const first = out.length, grpOf: (number | undefined)[] = [];
-    for (const j of jobs) {
-      const n = out.length;
-      await j.run();
+    // (an animation plays a line of ink here, and an ink object there as a whole)
+    const moves = new Set((s.anims ?? []).flatMap((a) => [a.target, a.trigger]).flatMap((x) => (x?.kind === 'shape' ? [x.id] : [])));
+    const inks = s.part ? null : keptInksInOrder(jobs.map(({ shape: p }) => (p && !moves.has(p.id) && inkOnly(p) ? { geo: p.geo!, x: p.x1, y: p.y1, w: p.x2 - p.x1, h: p.y2 - p.y1, color: p.fillColor ?? p.color ?? '#000000', transparency: p.transparency ?? 0 } : null)));
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i], n = out.length, ink = inks?.get(i);
+      if (ink && ink.lines.every((k) => jobs[k].grp === j.grp)) {
+        // an ink object of PowerPoint's, still as it was read
+        const lines = jobs.slice(i, i + ink.lines.length).map((x) => x.shape!), own = id++;
+        mark({ shapes: new Set(lines.map((p) => p.id)) }, own);
+        out.push(inkPartXml(own, addInkPart(this.pkg, 'ppt', path, ink.ink), ink, lines.map((p) => this.geo(path, p, id++, doc, doc.style.captionSize)).join('')));
+        i += ink.lines.length - 1;
+      } else await j.run();
       for (let k = n; k < out.length; k++) grpOf[k - first] = j.grp;
     }
     // groups as PowerPoint's: what is in one group and stacked together goes in a group (not
@@ -2309,9 +2319,12 @@ class Writer {
         // the style's text colour and bold: left to a style PowerPoint knows by its id, so the text
         // follows a style picked there as PowerPoint's own tables do (audit G2-04); written on the
         // runs only under "No Style, No Grid"
-        const runs = known ? cell.runs : styledRuns(cell.runs, look);
+        const runs = known ? cell.runs.map((x) => (x.transparency && look?.color && x.color === undefined ? { ...x, color: look.color } : x)) : styledRuns(cell.runs, look);
+        // (a heading's white is the style's too: black written for it would stay black on the style's dark fill;
+        // where the style has no color of its own, black is left out only when the theme's text is black)
+        const byStyle = known && (!!look?.color || (!this.deck.master.art?.theme && hex6(this.deck.master.textColor) === '000000'));
         const body = runs.some((x) => x.text)
-          ? this.paras({ id: 0, x: 0, y: 0, runs, paras: cell.paras, justify: align }, { size, font, ...(known && look?.color ? { color: look.color } : {}) }, size, this.measure, this.hlink)
+          ? this.paras({ id: 0, x: 0, y: 0, runs, paras: cell.paras, justify: align }, { size, font, ...(byStyle ? { color: null } : {}) }, size, this.measure, this.hlink)
           : empty(algnOf(align));
         tcs.push(`<a:tc${down > 1 ? ` rowSpan="${down}"` : ''}${span > 1 ? ` gridSpan="${span}"` : ''}><a:txBody><a:bodyPr/><a:lstStyle/>${body}</a:txBody>${tcPr}</a:tc>`);
       }
@@ -2575,6 +2588,15 @@ export function groupXml(id: number, name: string, box: Rect, kids: string, nvPr
   const off = `<a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/>`, ext = `<a:ext cx="${Math.max(0, emu(box.x2 - box.x1))}" cy="${Math.max(0, emu(box.y2 - box.y1))}"/>`;
   return `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvGrpSpPr/><p:nvPr>${nvPr}</p:nvPr></p:nvGrpSpPr>` +
     `<p:grpSpPr><a:xfrm>${off}${ext}<a:chOff x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:chExt cx="${Math.max(0, emu(box.x2 - box.x1))}" cy="${Math.max(0, emu(box.y2 - box.y1))}"/></a:xfrm></p:grpSpPr>${kids}</p:grpSp>`;
+}
+
+/** Whether a line of ink has nothing PowerPoint's own ink has no place for. */
+const inkOnly = (s: Shape): boolean => isPenInk(s) && plainInk(s) && s.x1 <= s.x2 && s.y1 <= s.y2 && !(['rot', 'flipH', 'flipV', 'link', 'alt', 'hidden', 'locked', 'text'] as const).some((k) => s[k]);
+
+/** An ink object as its file had it (p:contentPart, ECMA-376 Part 1, 19.3.1.14, with [MS-PPTX]'s p14 properties), with its `lines` as shapes for programs that don't know ink (LibreOffice takes a choice that asks only for p14, and shows nothing of it: aink, Office 2016's ink, it leaves alone). */
+function inkPartXml(id: number, rid: string, { ink, x, y }: KeptInk, lines: string): string {
+  return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:p14="${NS_P14}" xmlns:aink="http://schemas.microsoft.com/office/drawing/2016/ink" Requires="p14 aink"><p:contentPart p14:bwMode="auto" r:id="${rid}"><p14:nvContentPartPr><p14:cNvPr id="${id}" name="${xmlAttr(ink.box.name ?? `Ink ${id - 1}`)}"${inkAlt(ink.box)}/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr>` +
+    `${inkXfrmXml('p14:xfrm', ink.box, x, y)}</p:contentPart></mc:Choice><mc:Fallback>${lines}</mc:Fallback></mc:AlternateContent>`;
 }
 
 function decorXml(sh: DecorShape, id: number): string {

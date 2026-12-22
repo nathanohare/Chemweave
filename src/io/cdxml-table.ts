@@ -8,9 +8,10 @@
 // ChemDraw has no heading rows, column alignment or joined cells, so those go in a tag on the
 // table, and its title and footnotes are captions grouped with it, each tagged with its part.
 
-import type { Justify, TableCell, TableData } from '../model';
+import type { Justify, TableCell, TableData, TextRun } from '../model';
 import { lastStart } from '../text/paragraphs';
 import { coveringCell, rowSpanOf } from '../table';
+import { runMarks, textPrint, withMarks } from './cdxml-more';
 import { kids } from './xml';
 import { safeColor } from '../render/css-string';
 
@@ -45,6 +46,11 @@ export interface TableTag {
   lineW?: number;
   /** The table's own line color (Shape.color), over its style's. */
   color?: string;
+  /**
+   * The highlights and languages of its text (runMarks): each cell (row, column) or the title or
+   * notes, the print of its text, used only while the text is still the same, and its marks.
+   */
+  marks?: ['title' | 'notes' | [number, number], string, unknown[]][];
 }
 
 export interface Borders { left: number; top: number; bottom: number; right: number }
@@ -241,6 +247,30 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
   return out;
 }
 
+const seen = (runs: readonly TextRun[]) => textPrint(runs.map((r) => r.text).join('').replace(/\r\n?/g, '\n'));
+
+/** A table's highlights and languages, for its tag. */
+export function tableMarks(t: TableData): TableTag['marks'] {
+  const of = (key: NonNullable<TableTag['marks']>[number][0], runs: readonly TextRun[] | undefined): NonNullable<TableTag['marks']> => {
+    const m = runs ? runMarks(runs) : [];
+    return m.length ? [[key, seen(runs!), m]] : [];
+  };
+  const all = [...of('title', t.title), ...of('notes', t.notes), ...t.rows.flatMap((row, r) => row.flatMap((cell, c) => of([r, c], cell.runs)))];
+  return all.length ? all : undefined;
+}
+
+/** The table with its text's highlights and languages put back, on text that is still what they were on. */
+export function withTableMarks(t: TableData, marks: TableTag['marks']): TableData {
+  const out: TableData = { ...t, rows: t.rows.map((row) => [...row]) };
+  for (const [key, print, list] of marks ?? []) {
+    const put = (runs: TextRun[] | undefined) => (runs?.length && seen(runs) === print ? withMarks(runs, list) : runs);
+    if (key === 'title') out.title = put(out.title);
+    else if (key === 'notes') out.notes = put(out.notes);
+    else { const [r, c] = key, cell = out.rows[r]?.[c]; if (cell) out.rows[r][c] = { ...cell, runs: put(cell.runs) ?? [] }; }
+  }
+  return out;
+}
+
 /** The most rows, columns or cells joined a tag may name (far more than any table has). */
 const MAX_INDEX = 100_000;
 /** A whole number from `lo` to MAX_INDEX, as a tag's row, column or span must be. */
@@ -274,6 +304,8 @@ function soundTag(v: TableTag): TableTag {
   const noFills = list('noFills', at);
   if (noFills) out.noFills = noFills as [number, number][];
   if (Array.isArray(o.align) && o.align.every((a) => typeof a === 'string' && JUSTIFY.includes(a))) out.align = o.align as Justify[];
+  const marks = list('marks', (e) => (e[0] === 'title' || e[0] === 'notes' || (Array.isArray(e[0]) && at(e[0]))) && typeof e[1] === 'string' && Array.isArray(e[2]));
+  if (marks) out.marks = marks as NonNullable<TableTag['marks']>;
   if (size(o.size, 1000)) out.size = o.size;
   if (size(o.lineW, 20)) out.lineW = o.lineW;
   const color = typeof o.color === 'string' ? safeColor(o.color) : null;

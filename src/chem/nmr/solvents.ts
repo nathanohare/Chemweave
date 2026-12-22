@@ -107,3 +107,21 @@ export function preferredSolvent(text: string, afterIn = true): { name: string; 
   const after = !afterIn ? undefined : all.find((f) => /(?:^|[^A-Za-z])in\s*$/i.test(text.slice(Math.max(0, f.start - 8), f.start)));
   return after ?? all.find((f) => !PLAIN_SPELLINGS.has(plainSolvent(f.written))) ?? all[0] ?? null;
 }
+
+/** Every spelling that says a solvent is deuterated, compared as `plainSolvent` does. */
+const DEUTERATED = SOLVENTS.flatMap((r) => r.names).map(plainSolvent);
+/** Whether a text ends in a deuterated solvent's name, a word of its own ("sample in CDCl3", "(CD3)2CO", "DMSO-d6"); only
+ *  its last 40 characters are read. */
+export function endsInDeuterated(text: string): boolean {
+  const tail = text.slice(-40);
+  if (!/d/i.test(tail)) return false;
+  const low = plainSolvent(tail);
+  return DEUTERATED.some((n) => low.endsWith(n) && !/[\p{L}\p{N}]/u.test(charBeforeName(tail, n.length)));
+}
+/** The character before the name of `length` characters (no spaces counted) that a text ends in, '' at its start or a space. */
+function charBeforeName(text: string, length: number): string {
+  let i = text.length;
+  // bounded: `i` goes back one character each turn
+  for (let n = length; i > 0 && n > 0; i--) if (!/\s/.test(text[i - 1])) n--;
+  return text[i - 1] ?? '';
+}

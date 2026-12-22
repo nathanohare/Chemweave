@@ -26,7 +26,7 @@ function needIn(box: Rect, where: Rect[], sizes: number[], want: number): number
   return f;
 }
 
-/** Runs made bigger by `f` (runs with no size take `base` first). */
+/** Runs made bigger by `f` (runs with no size take `base`, the size they are drawn at, first). */
 const bigger = (runs: TextRun[], f: number, base: number): TextRun[] => runs.map((r) => ({ ...r, size: round2((r.size ?? base) * f) }));
 
 /** Enlarge the text a finding found too small. True when anything changed. */
@@ -42,7 +42,7 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
       const f = needIn(box, where, sizes, want);
       if (f <= 1.0001) continue;
       where.forEach((r, i) => { if (overlaps(r, box)) used.add(i); });
-      doc.updateCaption(c.id, { runs: bigger(c.runs, f, doc.style.captionSize) });
+      doc.updateCaption(c.id, { runs: bigger(c.runs, f, (c.ph ? doc.textStyles?.[c.ph]?.size : undefined) ?? doc.style.captionSize) });
       changed = true;
     }
     for (const s of [...doc.shapes.values()]) {
@@ -51,7 +51,7 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
       const f = needIn(box, where, sizes, want);
       if (f <= 1.0001) continue;
       where.forEach((r, i) => { if (overlaps(r, box)) used.add(i); });
-      doc.updateShape(s.id, { text: { ...s.text, runs: bigger(s.text.runs, f, doc.style.captionSize) } });
+      doc.updateShape(s.id, { text: { ...s.text, runs: bigger(s.text.runs, f, doc.textStyles?.body?.size ?? doc.style.captionSize) } });
       changed = true;
     }
     // what is left over the structures is their atom labels: the drawing's label size grows
@@ -128,9 +128,10 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
   const bad = (f: string | undefined) => !!f && off.has(f.trim().toLowerCase());
   let changed = false;
   doc.edit('Change Fonts to Arial', () => {
-    const fixRuns = (runs: TextRun[]) => runs.some((r) => bad(r.font)) ? runs.map((r) => (bad(r.font) ? { ...r, font: 'Arial' } : r)) : null;
+    // (`base`: the font a slide's title or text takes from the master where its runs have none)
+    const fixRuns = (runs: TextRun[], base?: string) => runs.some((r) => bad(r.font ?? base)) ? runs.map((r) => (bad(r.font ?? base) ? { ...r, font: 'Arial' } : r)) : null;
     for (const c of [...doc.captions.values()]) {
-      const runs = fixRuns(c.runs);
+      const runs = fixRuns(c.runs, c.ph ? doc.textStyles?.[c.ph]?.font : undefined);
       if (runs) { doc.updateCaption(c.id, { runs }); changed = true; }
     }
     for (const s of [...doc.shapes.values()]) {
@@ -144,6 +145,18 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
     }
   });
   return changed;
+}
+
+/**
+ * The finding of a new check that `was` is now: the same rule's, about at least one of the same
+ * places (another caption that is too small is another problem, shown by a new check). Undefined
+ * when there is none: put right already, or what it was about has moved. Null when the figure
+ * couldn't be checked (`r` null), which says nothing about the finding.
+ */
+export function findingNow(was: PreflightIssue, r: PreflightResult | null): PreflightIssue | undefined | null {
+  if (!r) return null;
+  const places = was.where ?? [];
+  return r.issues.find((i) => i.rule === was.rule && i.fix === was.fix && (!places.length || !!i.where?.some((b) => places.some((a) => overlaps(a, b)))));
 }
 
 /**
@@ -162,4 +175,16 @@ export function fixUntilDone(first: PreflightIssue, apply: (issue: PreflightIssu
     issue = check()?.issues.find((i) => i.fix === kind && (i.level === 'error' || i.level === 'warning'));
   }
   return any;
+}
+
+/**
+ * Put a finding right as the figure is now: `was` may be from before the last edit, with other sizes
+ * and places. 'gone' when the finding is no longer there (see findingNow), 'unchecked' when the
+ * figure can't be checked now (nothing is changed in either case), 'stuck' when it is there and
+ * nothing could be changed.
+ */
+export function fixAsItIsNow(was: PreflightIssue, apply: (issue: PreflightIssue) => boolean, check: () => PreflightResult | null): 'done' | 'gone' | 'unchecked' | 'stuck' {
+  const now = findingNow(was, check());
+  if (!now) return now === null ? 'unchecked' : 'gone';
+  return fixUntilDone(now, apply, check) ? 'done' : 'stuck';
 }

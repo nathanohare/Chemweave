@@ -738,3 +738,24 @@ export function mergeRight(t: TableData, r: number, c: number): TableData {
   return { ...joined, rows: joined.rows.map((row, rr) => row.map((x, cc) => (rr === r && cc === c ? { ...x, runs } : rr === r && cc === c + span ? { runs: [] } : x))) };
 }
 
+/** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
+export function scaleTableGeometry(t: TableData, k: number): TableData {
+  return {
+    ...t,
+    cols: t.cols.map((w) => w * k),
+    rows: t.rows.map((row) => row.map((c) => (c.fig ? { ...c, fig: { w: c.fig.w * k, h: c.fig.h * k } } : c))),
+    ...(t.rowH ? { rowH: t.rowH.map((r) => (r ? { ...r, h: r.h * k } : r)) } : {}),
+    ...(t.lineW !== undefined ? { lineW: t.lineW * k } : {}),
+    ...(t.edges ? { edges: t.edges.map((row) => row.map((e) => ({ left: e.left * k, top: e.top * k, bottom: e.bottom * k, right: e.right * k }))) } : {}),
+  };
+}
+
+/**
+ * The same for a table made bigger or smaller by hand, on its own or in a group: when it grows, its rows grow
+ * with it too (`lay`: as it was laid out), so it fills its place; when it shrinks, a row stays as tall as its text.
+ */
+export function scaleTableByHand(t: TableData, k: number, lay: TableLayout): TableData {
+  const out = scaleTableGeometry(t, k);
+  if (k <= 1) return out;
+  return { ...out, rowH: t.rows.map((_, r) => out.rowH?.[r] ?? { h: (lay.ys[r + 1] - lay.ys[r]) * k }) };
+}

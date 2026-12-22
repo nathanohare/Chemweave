@@ -215,7 +215,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
     for (const r of splitSmilesList(text())) {
       i++;
       const mb = await deps.smilesToMol(r.smiles).catch(() => null);
-      const d = mb ? molDoc(mb, deps.style) : null;
+      const d = mb ? molDoc(mb, deps.style, false, query) : null;
       if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
       // (a CXSMILES whose S-groups or link nodes a drawing has no place for: counted, and said after)
       if (d && cxLeftOutNote(r.smiles)) cxLeftOut++;

@@ -55,7 +55,8 @@ import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
-import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor } from './xlsx-print';
+import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor, sheetKeptInks, inkAnchorXml, cellFinder } from './xlsx-print';
+import { addInkPart, contentPartInk, inkChoice } from './inkml';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
@@ -81,7 +82,7 @@ import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEA
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
 import type { ObjectNotes } from './chemdraw-object';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
-import { maxOf } from './min-max';
+import { minOf, maxOf } from './min-max';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
@@ -96,7 +97,7 @@ export interface XlsxPictures {
    */
   picture(s: Structure, style: DocStyle, cell: { w: number; h: number; fill?: string; align?: CellStyle['align']; valign?: CellStyle['valign'] }): Promise<Uint8Array | null>;
   /** Heights of rows that grow to fit wrapped text, in pixels (the grid measures the text). */
-  rowHeights?(s: Sheet): Map<number, number>;
+  rowHeights?(s: Sheet, book: Workbook): Map<number, number>;
   /** Structures saved as ChemDraw objects (Settings ▸ General), not pictures. */
   chemdrawObjects?: boolean;
   /** A structure as ChemDraw's data (CDX) and its picture as an EMF, with its size in points, for a ChemDraw object. */
@@ -1114,7 +1115,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
 
     // sizes: set by hand, else grown to fit structures (and wrapped text, measured by the grid)
     const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
-    const auto = new Map<number, number>(deps.rowHeights?.(s) ?? []);
+    const auto = new Map<number, number>(deps.rowHeights?.(s, book) ?? []);
     // rows Excel fitted itself, unchanged since, go back at the height Excel showed them, marked as
     // set (customHeight): Excel fits rows without it again when it opens our save, and a row it
     // showed at 40 pt came back at the default height (laptop check 51)
@@ -1577,7 +1578,32 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       anchors.push(chartAnchorXml({ ...ch, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, rid));
     }
     // pictures, shapes and text boxes, above the charts
-    for (const o of standIn ? [] : s.objects) {
+    const objectAt = (o: SheetObject) => ({ x: cols.place(o.at.col, o.at.dx, o.w).pos, y: rows.place(o.at.row, o.at.dy, o.h).pos });
+    /** Where an object is written: the anchor its place gives (one turned about 90 or 270 degrees: by its box turned a quarter about its center, as Excel anchors it). */
+    const anchorOf = (o: SheetObject, n: number, pic?: string) => {
+      const turned = quarterTurned(o.rot);
+      const left = turned ? cols.start(o.at.col) + o.at.dx + (o.w - o.h) / 2 : 0, top = turned ? rows.start(o.at.row) + o.at.dy + (o.h - o.w) / 2 : 0;
+      const pc = turned ? cols.place(0, left, o.h) : cols.place(o.at.col, o.at.dx, o.w);
+      const pr = turned ? rows.place(0, top, o.w) : rows.place(o.at.row, o.at.dy, o.h);
+      const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
+      return objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, n, { x: pc.pos, y: pr.pos, left: Math.min(0, left), top: Math.min(0, top) }, pic);
+    };
+    // (the ids of the lines inside ink objects, past every anchor's own)
+    let inner = anchors.length + s.objects.length + 2; // (and of the group each ink object's are in)
+    // (as it was read, before rows grew here to fit what is in them)
+    const asRead = cellFinder(colW, (r) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? s.fittedRows.get(r) ?? DEFAULT_ROW_H));
+    const inks = standIn ? null : sheetKeptInks(s.objects, objectAt, (o) => asRead.place({ col: o.at.col, colOff: o.at.dx, row: o.at.row, rowOff: o.at.dy }));
+    for (let i = 0; i < (standIn ? 0 : s.objects.length); i++) {
+      const o = s.objects[i];
+      const ink = inks?.get(i);
+      if (ink) {
+        // an ink object of Excel's, still as it was read
+        const from = cols.place(0, ink.x / 0.75, ink.ink.box.w / 0.75), down = rows.place(0, ink.y / 0.75, ink.ink.box.h / 0.75);
+        const lines = s.objects.slice(i, i + ink.lines.length).map((l) => anchorOf(l, inner++));
+        anchors.push(inkAnchorXml(ink, lines, { col: from.from.i, colOff: from.from.off, row: down.from.i, rowOff: down.from.off }, { col: from.to.i, colOff: from.to.off, row: down.to.i, rowOff: down.to.off }, anchors.length + 2, inner++, addInkPart(pkg, 'xl', drawingPath, ink.ink), o.placement));
+        i += ink.lines.length - 1;
+        continue;
+      }
       let pic: string | undefined;
       if (o.kind === 'picture') {
         const img = o.src ? dataUrlBytes(o.src) : null;
@@ -1589,13 +1615,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media, ...(img.byDefault ? {} : { type: img.mime }) });
         pic = pkg.relate(drawingPath, REL.image, `../media/image${imageNo}.${img.ext}`);
       }
-      // (one turned about 90 or 270 degrees: by its box turned a quarter about its center, as Excel anchors it)
-      const turned = quarterTurned(o.rot);
-      const left = turned ? cols.start(o.at.col) + o.at.dx + (o.w - o.h) / 2 : 0, top = turned ? rows.start(o.at.row) + o.at.dy + (o.h - o.w) / 2 : 0;
-      const pc = turned ? cols.place(0, left, o.h) : cols.place(o.at.col, o.at.dx, o.w);
-      const pr = turned ? rows.place(0, top, o.w) : rows.place(o.at.row, o.at.dy, o.h);
-      const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
-      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos, left: Math.min(0, left), top: Math.min(0, top) }, pic));
+      anchors.push(anchorOf(o, anchors.length + 2, pic));
     }
     // notes and comments (a dashboard's stand-in has none), and objects embedded in the sheet kept
     // from the file read, which share the notes' VML drawing (their shapes numbered after the notes')
@@ -2888,6 +2908,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (dr) {
         const colPx = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
         const rowPx = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? s.fittedRows.get(r) ?? DEFAULT_ROW_H);
+        const cells = cellFinder(colPx, rowPx);
         // pictures, shapes and text boxes (not our structures' pictures, which are their cells)
         const drawRels = pkg.rels(drawingPath!);
         // the cells our structures' pictures were saved over, by name (found once, not per picture)
@@ -2896,11 +2917,22 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const t = drawRels.get(rid)?.target;
           const bytes = t ? pkg.bytes(t) : null;
           return bytes ? bytesDataUrl(bytes, t!, pkg.contentType(t!)) : null;
-        }, (a, turned) => { const p = anchorPlace(a, colPx, rowPx); return p && turned ? turnedPlace(p, colPx, rowPx, turned) : p; }, theme, (name, el) => {
+        }, (a, turned) => { const p = anchorPlace(a, colPx, rowPx, cells); return p && turned ? turnedPlace(p, colPx, rowPx, turned) : p; }, theme, (name, el) => {
           // (only a structure's own picture, named for its cell as saved here: another object called
           // "Structure ..." is read like any other)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
           return !!m && ownPictures.has(m[1]);
+        }, (el, place) => {
+          const part = el.localName === 'contentPart' ? el : inkChoice(el), xfrm = part && kid(part, 'xfrm');
+          // (hidden ink stays hidden: nothing on a sheet here can be there and not shown)
+          const at = part && !/^(1|true)$/.test(kid(part, 'nvContentPartPr', 'cNvPr')?.getAttribute('hidden') ?? '') ? place() : null;
+          if (!part || !at) return null;
+          const rot = Number(xfrm?.getAttribute('rot') ?? 0) / 60000, on = (name: string) => /^(1|true)$/.test(xfrm?.getAttribute(name) ?? '');
+          const ink = contentPartInk(pkg, drawingPath!, part, { w: at.w * 0.75, h: at.h * 0.75, ...(rot ? { rot } : {}), ...(on('flipH') ? { flipH: true } : {}), ...(on('flipV') ? { flipV: true } : {}) });
+          if (!ink) return null;
+          // (a line's box, with room for its width, can begin before the sheet does: all of them go in by as much)
+          const o = cells.place(at.from), x = Math.max(o.x, -minOf(ink.pieces.map((p) => p.x)) / 0.75), y = Math.max(o.y, -minOf(ink.pieces.map((p) => p.y)) / 0.75);
+          return { ink, placement: at.placement, at: ink.pieces.map((p) => cells.cell(x + p.x / 0.75, y + p.y / 0.75)) };
         });
         foreignPictures += got.skipped;
         reshapedPictures += got.reshaped;
@@ -2917,7 +2949,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const cdoc = target ? pkg.xml(target) : null;
           const from = kid(anchor, 'from'), to = kid(anchor, 'to');
           // (an absoluteAnchor has a place on the sheet and a size instead of cells)
-          const abs = anchor?.localName === 'absoluteAnchor' ? anchorPlace(anchor, colPx, rowPx) : null;
+          const abs = anchor?.localName === 'absoluteAnchor' ? anchorPlace(anchor, colPx, rowPx, cells) : null;
           if (!cdoc || (!from && !abs)) { foreignPictures++; continue; }
           const a = abs ? abs.from : anchorPos(from);
           let w = 480, h = 290;
@@ -3399,7 +3431,7 @@ function anchorPos(el: Element | null): { col: number; colOff: number; row: numb
 }
 
 /** Where a drawing's anchor puts its object: the top-left corner in cells and the size in pixels. */
-function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: number) => number): ReadAnchor | null {
+function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: number) => number, cells = cellFinder(colPx, rowPx)): ReadAnchor | null {
   const ext = kid(anchor, 'ext');
   const extSize = ext ? { w: Number(ext.getAttribute('cx') ?? 0) / PX, h: Number(ext.getAttribute('cy') ?? 0) / PX } : null;
   if (anchor.localName === 'absoluteAnchor') {
@@ -3421,8 +3453,10 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
   const to = kid(anchor, 'to');
   if (anchor.localName === 'twoCellAnchor' && to) {
     const b = anchorPos(to);
-    w = b.colOff - a.colOff; for (let c = a.col; c < b.col; c++) w += colPx(c);
-    h = b.rowOff - a.rowOff; for (let r = a.row; r < b.row; r++) h += rowPx(r);
+    const p = cells.place(a), q = cells.place(b);
+    // (one that ends before it begins is as big as its offsets say)
+    w = b.col < a.col ? b.colOff - a.colOff : q.x - p.x;
+    h = b.row < a.row ? b.rowOff - a.rowOff : q.y - p.y;
   } else if (extSize) ({ w, h } = extSize);
   else return null;
   const editAs = anchor.getAttribute('editAs');

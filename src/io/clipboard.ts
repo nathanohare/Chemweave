@@ -48,7 +48,7 @@ import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 export { extractDrawing };
-import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
+import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -761,6 +761,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const part = extractDrawing(doc, sel);
   // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
   // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
+  // (what the picture may hold is taken before the wait, as `part` was: a change made meanwhile is not in it)
+  const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;
   if (nativeClipboard) await fxDrawingReady(part);
   const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic) { taken(false, true); return NOTHING_TO_COPY; }
@@ -773,7 +775,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // A drawing with a cropped picture keeps the picture whole, so the metafile goes without one: the cropped-away part would
   // reach whatever the picture is pasted into (as takeForExport, picture-embed.ts; asked of what is shown, so a hidden picture
   // does not count).
-  const shownPart = holdsHidden(doc) ? embedDrawingOf(doc, sel) : part;
+  const shownPart = hiddenOut ?? part;
   const shownOwn = holdsCroppedPicture(shownPart) ? null : shownPart === part ? own : writeCdxml(shownPart, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
   lastCopy = own;
@@ -1074,7 +1076,8 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
       resolve(c);
     };
     img.onerror = () => reject(new Error('this picture can\'t be shown'));
-    img.src = src;
+    // (a Windows metafile, which no browser shows, as the SVG the page shows it as)
+    img.src = showableSrc(src) ?? src;
   });
   if (nativeClipboard) {
     const c = await canvas;
@@ -1489,9 +1492,11 @@ export function mayHoldOwnDrawing(text: string): boolean {
 
 /**
  * For the Paste menu item in a browser, which gets no paste event. `cells`: a sheet or document
- * is pasting, which takes a table copied here as its cells rather than as a drawing.
+ * is pasting, which takes a table copied here as its cells rather than as a drawing. `seen` is
+ * given the clipboard's HTML whatever is pasted ('' where there is none, left unset where the
+ * browser doesn't say), to know this window's own copy by the mark in it.
  */
-export async function readWebClipboard(cells = false): Promise<Pasted> {
+export async function readWebClipboard(cells = false, seen?: { html?: string }): Promise<Pasted> {
   const refused = refusedCopy();
   if (refused) return refused;
   const text = await navigator.clipboard.readText().catch(() => '');
@@ -1499,7 +1504,7 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   // structure's text that can't be a copy of ours: the SMILES of the drawing last copied here, or,
   // where the browser keeps formats of the page's own (Chrome, Edge), a copy in another window.
   // Safari and Firefox ask the person each time the rest of the clipboard is read.
-  const mayBeOurs = (!!lastCopy && !!lastText && text.trim() === lastText) || webFormatOk();
+  const mayBeOurs = (!!lastCopy && !!lastText && text.trim() === lastText) || webFormatOk() || !!seen;
   const items = (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
   // (where the browser won't show the page what else is there, the text is taken as ours as before;
   // a drawing in our own formats is read first: another window's copy of another drawing can have the same SMILES)
@@ -1523,6 +1528,7 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   if (svgDrawing) return svgDrawing;
   const htmlItem = items.find((it) => it.types.includes('text/html'));
   const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
+  if (seen && items.length) seen.html = html ?? '';
   const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);

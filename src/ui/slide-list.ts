@@ -842,10 +842,13 @@ export class SlideList {
     const to = d.at - from!.filter((i) => i < d.at).length;
     const slides = from!.map((i) => deck.slides[i]);
     deck.move(from!, to, d.section ?? d.into);
-    // the moved slides stay picked, in their new places
+    // the moved slides are the ones picked, in their new places, and the slide showing is one of them,
+    // as in PowerPoint (another slide left picked would be the one Delete takes)
     const moved = new Set(slides.map((s) => deck.slides.indexOf(s)));
     // (a Shift-click next ranges from where they are now, not from where they were)
     this.anchor = Math.min(...moved);
-    if (moved.has(deck.index)) { this.picked = moved; this.mark(); }
+    this.picked = moved;
+    if (!moved.has(deck.index)) this.hooks.go(this.anchor);
+    this.mark();
   }
 }

@@ -22,8 +22,8 @@ export interface ShowActionHooks {
   end(): void;
   /** Open something outside the show (a web page, a file, an e-mail). */
   open(link: string): void;
-  /** A zoom in or out was played here (presenter view tells the audience's window). */
-  zoomed?(i: number, rect: Rect, out: boolean): void;
+  /** A zoom in or out was played here (presenter view tells the audience's window); `at`: where the slide it was played from was (Player.slidePlace), which its box is on. */
+  zoomed?(i: number, rect: Rect, out: boolean, at: { x: number; y: number; k: number }): void;
   /** A canvas slide's view flew to a keyframe: to look at it, or (`go`) to go on from there (presenter view tells the audience's window). */
   flew?(key: number, go: boolean): void;
   /** A video or sound was clicked (presenter view tells the audience's window), as fractions of the canvas. */
@@ -103,8 +103,9 @@ export class ShowActions {
           const until = to !== null ? d.slides.findIndex((s) => s.id === to) : i;
           this.returns.push({ slide: cur, rect: zoom.rect, from: i, until: until >= i ? until : i });
         } else this.leaveReturns(i);
+        const at = this.player.slidePlace;
         this.player.zoom(i, zoom.rect);
-        this.hooks.zoomed?.(i, zoom.rect, false);
+        this.hooks.zoomed?.(i, zoom.rect, false, at);
       } else this.goTo(i);
       return;
     }
@@ -169,8 +170,9 @@ export class ShowActions {
     const r = this.returns[this.returns.length - 1];
     if (!r || !this.atZoomEnd(r)) return false;
     this.returns.pop();
+    const at = this.player.slidePlace;
     this.player.zoom(r.slide, r.rect, true);
-    this.hooks.zoomed?.(r.slide, r.rect, true);
+    this.hooks.zoomed?.(r.slide, r.rect, true, at);
     return true;
   }
 

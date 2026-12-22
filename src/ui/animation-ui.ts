@@ -339,8 +339,8 @@ export class AnimationUI {
   private highlights!: HTMLDivElement;
   /** The objects a trigger can be (the slide's parts), by key, as the Trigger list offers them. */
   private triggerChoices = new Map<string, AnimTarget>();
-  /** The Animation Painter's animations (copied from an object), and whether it keeps painting. */
-  private painter: { anims: Anim[]; from: Part; sticky: boolean } | null = null;
+  /** The Animation Painter's animations (copied from an object on a slide), and whether it keeps painting. */
+  private painter: { anims: Anim[]; from: Part; slide?: object | null; sticky: boolean } | null = null;
   private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
 
   /** Pick up the selected object's animations, to give to the next object clicked. */
@@ -351,7 +351,7 @@ export class AnimationUI {
     const from = chosen[0];
     const anims = from ? this.anims().filter((a) => partOf(parts, a.target) === from) : [];
     if (!from || !anims.length) { this.hooks.flash('Select an object that has animations first, then click Animation Painter.'); return; }
-    this.painter = { anims: wholeOfParas(anims).map((a) => structuredClone(a)), from, sticky };
+    this.painter = { anims: wholeOfParas(anims).map((a) => structuredClone(a)), from, slide: this.hooks.deck()?.current, sticky };
     this.ribbon.querySelector('[data-an="painter"]')?.setAttribute('aria-pressed', 'true');
     window.addEventListener('keydown', this.painterKeys, true);
     this.hooks.flash(sticky ? 'Animation Painter: click each object to give it these animations; Esc when done.' : 'Animation Painter: click an object to give it these animations.');
@@ -370,7 +370,8 @@ export class AnimationUI {
     const doc = this.hooks.doc();
     const parts = slideParts(doc);
     // not the object the animations came from: its Part is a new object on every call, so it is told by its target
-    const fromKey = targetKey(targetOf(pt.from));
+    // (only on the slide they came from: a duplicated slide's objects have the same ids as the original's)
+    const fromKey = pt.slide && this.hooks.deck()?.current !== pt.slide ? null : targetKey(targetOf(pt.from));
     const to = selectedParts(parts, this.hooks.selection()).filter((p) => targetKey(targetOf(p)) !== fromKey);
     if (!to.length) return false;
     const kept = this.anims().filter((a) => !to.includes(partOf(parts, a.target)!));
@@ -380,6 +381,8 @@ export class AnimationUI {
       if (t.kind !== 'caption') { delete copy.byPara; delete copy.lastFirst; }
       return copy;
     }));
+    // the ribbon and Remove go on with what was just painted, not the animation picked before
+    this.picked = kept.length;
     this.setAnims([...kept, ...added], 'Animation Painter');
     if (!pt.sticky) this.stopPainter();
     return true;
@@ -452,7 +455,7 @@ export class AnimationUI {
     const added = chosen.map((p, k) => ({ ...newAnim(targetOf(p), effect), ...extra, ...(k ? { start: 'with' as const } : {}) }));
     anims = [...anims, ...added];
     this.picked = anims.length - added.length;
-    this.setAnims(anims, `${animName(added[0])} animation`);
+    this.setAnims(anims, `${animName(added[0])} Animation`);
   }
 
   /** The slide's highlights as buttons: one selects that highlight, ready for an effect. */
@@ -695,7 +698,7 @@ export class AnimationUI {
         // what sets it off and (for text) whether it comes in a paragraph at a time stay as they were
         ...(picked.trigger ? { trigger: picked.trigger } : {}), ...(picked.byPara && picked.target.kind === 'caption' ? { byPara: true, ...(picked.lastFirst ? { lastFirst: true } : {}) } : {}),
       };
-      this.setAnims(anims, `${animName(anims[this.picked!])} animation`);
+      this.setAnims(anims, `${animName(anims[this.picked!])} Animation`);
       return;
     }
     if (!chosen.length) {
@@ -706,7 +709,7 @@ export class AnimationUI {
     const added = chosen.map((p, k) => ({ ...newAnim(targetOf(p), effect, exit), ...(k ? { start: 'with' as const } : {}) }));
     anims = [...anims, ...added];
     this.picked = anims.length - added.length;
-    this.setAnims(anims, `${animName(added[0])} animation`);
+    this.setAnims(anims, `${animName(added[0])} Animation`);
   }
 
   /**
@@ -745,7 +748,7 @@ export class AnimationUI {
     const cur = this.current();
     if (!cur.some((i) => this.anims()[i]?.effect === 'path')) return;
     const anims = this.anims().map((a, i) => (cur.includes(i) && a.effect === 'path' ? { ...a, path: reversePath(a.path ?? 'M 0 0 E') } : a));
-    this.setAnims(anims, 'Reverse path direction');
+    this.setAnims(anims, 'Reverse Path Direction');
   }
 
   private changePicked(change: Partial<Anim>, label: string): void {
@@ -803,7 +806,7 @@ export class AnimationUI {
     const [a] = anims.splice(from, 1);
     anims.splice(to, 0, a);
     this.picked = to;
-    this.setAnims(anims, 'Reorder animations');
+    this.setAnims(anims, 'Reorder Animations');
   }
 
   private pick(i: number): void {

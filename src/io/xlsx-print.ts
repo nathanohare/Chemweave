@@ -10,9 +10,12 @@ import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { inkGeomXml, inkLnXml, readInkXml } from './ink-xml';
+import { inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk, type OfficeInk } from './inkml';
+import { inkTag } from '../design/ink';
 import { isSheetInk, sheetInkLine } from '../sheet/sheet-ink';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
 import { presetColorHex } from '../css-colors';
+import { lastStart } from '../text/paragraphs';
 import { trimEndNewlines } from '../text/space-runs';
 
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
@@ -206,6 +209,9 @@ type Corner = { col: number; colOff: number; row: number; rowOff: number };
 
 const solid = (c: string) => `<a:solidFill><a:srgbClr val="${hex6(c)}"/></a:solidFill>`;
 
+/** An anchor's corner: its cell, and how far into it. */
+const corner = (tag: string, c: Corner) => `<xdr:${tag}><xdr:col>${c.col}</xdr:col><xdr:colOff>${Math.round(c.colOff * PX)}</xdr:colOff><xdr:row>${c.row}</xdr:row><xdr:rowOff>${Math.round(c.rowOff * PX)}</xdr:rowOff></xdr:${tag}>`;
+
 /**
  * Is an object turned nearer to upright than to its own way round (from 45 up to 135 degrees, and from
  * 225 up to 315)? Excel then anchors it by its box turned a quarter: as wide as the object is high, about
@@ -230,7 +236,6 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
   const look = objectLook(o);
   const placement = o.placement ?? (o.kind === 'picture' ? 'oneCell' : 'twoCell');
   const from: Corner = { col: o.at.col, colOff: o.at.dx, row: o.at.row, rowOff: o.at.dy };
-  const corner = (tag: string, c: Corner) => `<xdr:${tag}><xdr:col>${c.col}</xdr:col><xdr:colOff>${Math.round(c.colOff * PX)}</xdr:colOff><xdr:row>${c.row}</xdr:row><xdr:rowOff>${Math.round(c.rowOff * PX)}</xdr:rowOff></xdr:${tag}>`;
   const flips = `${o.flipH ? ' flipH="1"' : ''}${o.flipV ? ' flipV="1"' : ''}`;
   const xfrm = `<a:xfrm${o.rot ? ` rot="${Math.round(o.rot * 60000)}"` : ''}${flips}><a:off x="${Math.round(own.x * PX)}" y="${Math.round(own.y * PX)}"/><a:ext cx="${Math.round(o.w * PX)}" cy="${Math.round(o.h * PX)}"/></a:xfrm>`;
   const name = xmlAttr(o.name ?? defaultName(o, n));
@@ -266,6 +271,66 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
     return `<xdr:absoluteAnchor><xdr:pos x="${Math.round(at.x * PX)}" y="${Math.round(at.y * PX)}"/><xdr:ext cx="${Math.round(box.w * PX)}" cy="${Math.round(box.h * PX)}"/>${body}<xdr:clientData/></xdr:absoluteAnchor>`;
   }
   return `<xdr:twoCellAnchor editAs="${placement}">${corner('from', from)}${corner('to', to)}${body}<xdr:clientData/></xdr:twoCellAnchor>`;
+}
+
+const hundredth = (v: number) => Math.round(v * 100) / 100;
+/** Excel 2010's drawing elements ([MS-ODRAWXML] 2.20). */
+const XDR14 = 'http://schemas.microsoft.com/office/excel/2010/spreadsheetDrawing';
+
+/**
+ * The Excel ink objects still whole among a sheet's objects, each by the place of its first line; `pos`
+ * gives where an object is on the sheet, in pixels, and `asRead` where the row heights it was read with
+ * put it (rows that grew since between its lines moved them apart, though nobody moved any).
+ */
+export function sheetKeptInks(objects: SheetObject[], pos: (o: SheetObject) => { x: number; y: number }, asRead = pos): Map<number, KeptInk> {
+  const out = new Map<number, KeptInk>();
+  if (!objects.some((o) => isSheetInk(o) && inkTag(o.geo))) return out;
+  for (const place of new Set([asRead, pos])) {
+    const got = keptInksInOrder(objects.map((o) => {
+      if (!isSheetInk(o) || o.rot || o.flipH || o.flipV || o.name || o.descr) return null;
+      const at = place(o);
+      return { geo: o.geo, x: at.x * 0.75, y: at.y * 0.75, w: o.w * 0.75, h: o.h * 0.75, color: o.line ?? '#000000', transparency: o.clear ?? 0 };
+    }));
+    for (const [i, k] of got) {
+      if (k.lines.some((n) => objects[n].placement !== objects[i].placement)) continue;
+      const at = pos(objects[i]), first = k.ink.pieces[0];
+      out.set(i, { ...k, x: at.x * 0.75 - first.x, y: at.y * 0.75 - first.y });
+    }
+  }
+  return out;
+}
+
+/** The cells of a sheet by their place on it: measured from its first row and column as far as is asked, once. */
+export function cellFinder(colPx: (c: number) => number, rowPx: (r: number) => number): { place(c: Corner): { x: number; y: number }; cell(x: number, y: number): SheetObject['at'] } {
+  const axis = (size: (i: number) => number, most: number) => {
+    const from = [0]; // (where each begins, and at the end where the next would)
+    return {
+      start(i: number) { while (from.length <= Math.min(i, most)) from.push(from[from.length - 1] + size(from.length - 1)); return from[Math.min(i, most)]; }, // bounded: by the sheet's cells
+      find(at: number) {
+        while (from.length < most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
+        const i = lastStart(from, Math.max(0, at));
+        return { i, off: hundredth(Math.max(0, at - from[i])) };
+      },
+    };
+  };
+  const cols = axis(colPx, MAX_COLS - 1), rows = axis(rowPx, MAX_ROWS - 1);
+  return {
+    place: (c) => ({ x: cols.start(c.col) + c.colOff, y: rows.start(c.row) + c.rowOff }),
+    cell: (x, y) => { const c = cols.find(x), r = rows.find(y); return { row: r.i, col: c.i, dx: c.off, dy: r.off }; },
+  };
+}
+
+/** An Excel ink object as its file had it, given its lines as anchors of their own (objectAnchorXml), which programs that don't know ink show instead (several as the group with id `group`). */
+export function inkAnchorXml(kept: KeptInk, lines: string[], from: Corner, to: Corner, n: number, group: number, rid: string, placement: SheetObject['placement']): string {
+  const { box } = kept.ink;
+  const shapes = lines.map((l) => l.slice(l.indexOf('<xdr:sp '), l.indexOf('<xdr:clientData/>'))).join('');
+  const e = (pt: number) => Math.round(pt * 12700);
+  const off = (tag: string) => `<a:${tag} x="${e(kept.x)}" y="${e(kept.y)}"/>`, ext = (tag: string) => `<a:${tag} cx="${e(box.w)}" cy="${e(box.h)}"/>`;
+  const plain = lines.length === 1 ? shapes : `<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="${group}" name="Ink ${n}"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm>${off('off')}${ext('ext')}${off('chOff')}${ext('chExt')}</a:xfrm></xdr:grpSpPr>${shapes}</xdr:grpSp>`;
+  const body = `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:xdr14="${XDR14}" Requires="xdr14"><xdr:contentPart bwMode="auto" r:id="${rid}">` +
+    `<xdr14:nvContentPartPr><xdr14:cNvPr id="${n}" name="${xmlAttr(box.name ?? `Ink ${n}`)}"${inkAlt(box)}/><xdr14:cNvContentPartPr/></xdr14:nvContentPartPr><xdr14:nvPr macro=""/>${inkXfrmXml('xdr14:xfrm', box, kept.x, kept.y)}</xdr:contentPart></mc:Choice><mc:Fallback>${plain}</mc:Fallback></mc:AlternateContent>`;
+  if (placement === 'absolute') return `<xdr:absoluteAnchor><xdr:pos x="${e(kept.x)}" y="${e(kept.y)}"/><xdr:ext cx="${e(box.w)}" cy="${e(box.h)}"/>${body}<xdr:clientData/></xdr:absoluteAnchor>`;
+  return `<xdr:twoCellAnchor editAs="${placement ?? 'twoCell'}">${corner('from', from)}${corner('to', to)}${body}<xdr:clientData/></xdr:twoCellAnchor>`;
 }
 
 function defaultName(o: SheetObject, n: number): string {
@@ -322,15 +387,26 @@ export interface ReadAnchor {
  * `place` turns an anchor element into a corner and size (`turned`: those of its box turned a quarter
  * about its center, `left` and `top` how far that box starts before the sheet's edges, 0 or less). Counts what can't be shown.
  */
-export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element, turned?: { left: number; top: number }) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean): { objects: SheetObject[]; skipped: number; reshaped: number } {
+export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element, turned?: { left: number; top: number }) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean, ink?: (el: Element, at: () => ReadAnchor | null) => { ink: OfficeInk; at: SheetObject['at'][]; placement: ReadAnchor['placement'] } | null): { objects: SheetObject[]; skipped: number; reshaped: number } {
   const objects: SheetObject[] = [];
   let skipped = 0, reshaped = 0;
   for (const anchor of kids(dr.documentElement)) {
     if (!/Anchor$/.test(anchor.localName)) continue;
-    const el = kids(anchor).find((k) => ['pic', 'sp', 'cxnSp', 'grpSp', 'graphicFrame', 'AlternateContent'].includes(k.localName));
+    const el = kids(anchor).find((k) => ['pic', 'sp', 'cxnSp', 'grpSp', 'graphicFrame', 'AlternateContent', 'contentPart'].includes(k.localName));
     // charts are read with the charts (a newer chart's frame is in an AlternateContent)
     if (!el || el.localName === 'graphicFrame') continue;
-    if (el.localName === 'AlternateContent') {
+    if (el.localName === 'AlternateContent' || el.localName === 'contentPart') {
+      // ink drawn in Excel: each of its lines, over the cell it is over
+      const got = ink?.(el, () => place(anchor));
+      if (got) {
+        got.ink.pieces.forEach((p, k) => {
+          objects.push({
+            id: newObjectId(), kind: 'shape', geo: p.geo, at: got.at[k], w: hundredth(p.w / 0.75), h: hundredth(p.h / 0.75),
+            line: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...(got.placement !== 'twoCell' ? { placement: got.placement } : {}),
+          });
+        });
+        continue;
+      }
       if (!Array.from(el.getElementsByTagName('*')).some((x) => x.localName === 'graphicFrame')) skipped++;
       continue;
     }
@@ -400,11 +476,10 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       continue;
     }
     // ink drawn here, as Excel has it now
-    const ink = readInkXml(name, spPr, at.w * 0.75, at.h * 0.75, (f) => drawingColour(f.firstElementChild, theme));
-    if (ink) {
-      const off = (v: number) => Math.round(v * 100) / 100;
+    const drawnInk = readInkXml(name, spPr, at.w * 0.75, at.h * 0.75, (f) => drawingColour(f.firstElementChild, theme));
+    if (drawnInk) {
       delete o.name;
-      objects.push({ ...o, geo: ink.geo, at: { ...o.at, dx: off(at.from.colOff), dy: off(at.from.rowOff) }, w: off(at.w), h: off(at.h), line: ink.look.color, ...(ink.look.transparency ? { clear: ink.look.transparency } : {}) });
+      objects.push({ ...o, geo: drawnInk.geo, at: { ...o.at, dx: hundredth(at.from.colOff), dy: hundredth(at.from.rowOff) }, w: hundredth(at.w), h: hundredth(at.h), line: drawnInk.look.color, ...(drawnInk.look.transparency ? { clear: drawnInk.look.transparency } : {}) });
       continue;
     }
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? null : 'rect');

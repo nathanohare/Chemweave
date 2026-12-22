@@ -71,7 +71,7 @@ mod win {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            Err("The clipboard is being used by another program. Try again.".into())
+            Err("the clipboard is being used by another program. Try again.".into())
         }
     }
     impl Drop for Open {
@@ -99,12 +99,12 @@ mod win {
         unsafe {
             let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
             if h.is_null() {
-                return Err("Not enough memory to copy".into());
+                return Err("there is not enough memory".into());
             }
             let p = GlobalLock(h) as *mut u8;
             if p.is_null() {
                 GlobalFree(h);
-                return Err("Not enough memory to copy".into());
+                return Err("there is not enough memory".into());
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
             GlobalUnlock(h);
@@ -125,9 +125,11 @@ mod win {
         });
         let made = object.as_ref().map(Option::is_some);
         let open = Open::new(owner);
+        let mut emptied = false;
         let result = (|| {
             open.as_ref().map_err(Clone::clone)?;
             if unsafe { EmptyClipboard() } == 0 { return Err("the clipboard couldn't be emptied (another program may be using it)".to_string()); }
+            emptied = true;
             for (name, data) in items {
                 if !crate::ole_pres::goes_beside_object(name, made) {
                     continue;
@@ -147,7 +149,7 @@ mod win {
                     } else if id == CF_ENHMETAFILE {
                         let emf = SetEnhMetaFileBits(data.len() as u32, data.as_ptr());
                         if emf.is_null() {
-                            return Err("The picture could not be copied".into());
+                            return Err("the picture couldn't be made".into());
                         }
                         if SetClipboardData(id, emf).is_null() {
                             DeleteEnhMetaFile(emf);
@@ -174,6 +176,11 @@ mod win {
             }
             Ok(())
         })();
+        // (a copy that failed part way leaves nothing: the formats already there, the text without the
+        // structure say, would be pasted as if they were the whole copy)
+        if result.is_err() && emptied {
+            unsafe { EmptyClipboard() };
+        }
         // (an object made but not handed to the clipboard is let go of here)
         if let Some(Some(h)) = object {
             unsafe { GlobalFree(h.0) };

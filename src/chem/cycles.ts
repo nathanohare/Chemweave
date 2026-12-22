@@ -13,6 +13,7 @@ import { selectionBox, type Measure } from '../editor/arrange';
 import { applyArrange, planArrange, type Scope } from './scheme-arrange';
 import { schemeItems } from './reaction';
 import { arrowTextRefs, labelsOf } from './scheme-layout';
+import { structureMover } from './move-structure';
 import { partsRuns, type TextPart } from './smart-scheme';
 
 /** One step, from a species to the next: its name, short and in full, and what comes in and goes out. */
@@ -379,7 +380,7 @@ const scopeSel = (s: Scope) => {
 
 function moveScope(doc: Doc, s: Scope, d: Vec): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
-  doc.moveAtoms(s.atoms, d.x, d.y);
+  structureMover(doc)(s.atoms, d);
   for (const id of s.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y }); }
   for (const id of s.arrows) {
     const r = doc.arrows.get(id);

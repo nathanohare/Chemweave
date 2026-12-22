@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Ink in documents and on sheets: what the reviews of its first version found.
 import { docMode } from './doc-mode-harness';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
 import { newDocument, type DocText } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
 import { addInk, inkOnPages, isInkObject, type InkObject } from '../src/document/ink-objects';
@@ -131,6 +131,8 @@ describe('ink anchored inside a paragraph', () => {
 });
 
 describe('Delete, and drawing, in a document', () => {
+  // (Document mode loaded first: on a busy machine that alone can take longer than one test may)
+  beforeAll(async () => { await import('../src/ui/doc-mode'); }, 60_000);
   const start = async () => {
     const pens = { tool: () => 'lasso', always: () => null, look: (p: 'pen' | 'highlighter') => defaultInkLooks()[p], stop: () => {}, changed: () => {}, write: async () => {}, read: async () => '' };
     const got = await docMode(marked('Some *words'), { ink: pens });

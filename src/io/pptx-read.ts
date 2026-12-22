@@ -55,6 +55,7 @@ import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
 import { inkWidthPatch, isInk } from '../design/ink';
+import { contentPartInk, inkChoice, type OfficeInk } from './inkml';
 import { cleanDiagram, textFromShapes } from '../design/diagrams';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
@@ -594,6 +595,8 @@ class Reader {
   private tableParts = new Map<string, { title?: Omit<Caption, 'id'>; notes?: Omit<Caption, 'id'> }>();
   /** For a slide with animations: the object made from each PowerPoint shape (by its id). */
   private spidTargets: Map<number, AnimTarget> | null = null;
+  /** The ids an animation on the slide being read plays. */
+  private played = new Set<number>();
   /** …and the PowerPoint shape each of the slide's tables came from (by the table's place in `tables`). */
   private tableSpids = new Map<number, number>();
   /** The slide's structures (their box tags, where they went and the ids they got)… */
@@ -1702,6 +1705,7 @@ class Reader {
     for (const m of Object.values(this.savedIds)) m.clear();
     const root = s.doc.documentElement;
     this.spidTargets = kids(root, 'timing').length ? new Map() : null;
+    this.played = new Set(kids(root, 'timing').flatMap((x) => Array.from(x.getElementsByTagNameNS(NS.p, 'spTgt'), (g) => Number(g.getAttribute('spid') ?? NaN))));
     this.tableSpids.clear();
     this.drawn = [];
     this.highlightPics = [];
@@ -1993,7 +1997,8 @@ class Reader {
     this.nameNew(el, doc, mark);
     if (doc.idMark > mark || this.tables.length > tables) this.noteActions(el, doc, mark);
     if (!this.spidTargets) return;
-    const spid = Number(el.getElementsByTagNameNS(NS.p, 'cNvPr')[0]?.getAttribute('id'));
+    // (an ink object's is PowerPoint 2010's own: p14:cNvPr)
+    const spid = Number(el.getElementsByTagNameNS(el.localName === 'contentPart' ? '*' : NS.p, 'cNvPr')[0]?.getAttribute('id'));
     if (!Number.isFinite(spid)) return;
     if (this.tables.length > tables) { this.tableSpids.set(tables, spid); return; }
     // (the first thing the element made: the ids from `mark` on, looked up one by one, as nameNew
@@ -2143,9 +2148,20 @@ class Reader {
         break;
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
+      case 'contentPart': {
+        const ink = this.inkIn(s, el, t), box = boxOf(kid(el, 'xfrm'), t), mark = doc.idMark;
+        for (const p of ink?.pieces ?? []) {
+          const x1 = box!.x1 + p.x, y1 = box!.y1 + p.y;
+          doc.addShape({ kind: 'geo', geo: p.geo, x1, y1, x2: x1 + p.w, y2: y1 + p.h, filled: true, fillColor: p.color, color: p.color, lineWidth: 0, ...(p.transparency ? { transparency: p.transparency } : {}), name: p.highlighter ? 'Highlighter ink' : 'Ink' });
+        }
+        // (ink an animation plays is saved as its lines, so what it says is on the first of them)
+        if (ink?.box.descr && this.isPlayed(el)) doc.updateShape(mark, { alt: ink.box.descr });
+        break;
+      }
       case 'AlternateContent': {
         // the version for programs that don't know the newer form, else the newer one (shapeBranch)
-        const branch = shapeBranch(el);
+        // (ink drawn in PowerPoint: its lines, not the picture of them)
+        const ink = inkChoice(el), branch = ink?.parentElement?.localName === 'Choice' && this.inkIn(s, ink, t) ? ink.parentElement : shapeBranch(el);
         this.altFlags(el);
         // (one nested past MAX_GROUP_NESTING in groups and choices: the shapes it chooses, as a group's too deep)
         this.groupDepth++;
@@ -2159,6 +2175,18 @@ class Reader {
       }
       default: break;
     }
+  }
+
+  /** The ink a contentPart shows on a slide; null for one that isn't ink, and for several lines an animation plays as one (a picture then: only one thing here is played). */
+  private inkIn(s: Part, part: Element, t: Xf): OfficeInk | null {
+    const box = boxOf(kid(part, 'xfrm'), t);
+    // (its picture is there only where the file has one)
+    const pictured = part.parentElement?.localName === 'Choice' && !!kid(part.parentElement.parentElement, 'Fallback')?.childElementCount;
+    return box && contentPartInk(this.r, s.path, part, { w: box.x2 - box.x1, h: box.y2 - box.y1, ...(box.rot ? { rot: box.rot } : {}), ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) }, pictured && this.isPlayed(part) ? 1 : undefined);
+  }
+  /** Whether an animation of the slide's plays a contentPart. */
+  private isPlayed(part: Element): boolean {
+    return !!this.spidTargets && this.played.has(Number(kid(part, 'nvContentPartPr', 'cNvPr')?.getAttribute('id') ?? -1));
   }
 
   /**
@@ -2236,7 +2264,8 @@ class Reader {
     const caps = made(doc.captions);
     const arrows = made(doc.arrows);
     if (hidden) this.hideNew(doc, mark);
-    if (!name || el.localName === 'grpSp' || PPT_NAME.test(name)) return;
+    // (ink is known here by its own name)
+    if (!name || el.localName === 'grpSp' || el.localName === 'contentPart' || PPT_NAME.test(name)) return;
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
     else if (!shapes.length && caps.length === 1) doc.updateCaption(caps[0].id, { name });
     // (a line or connector: an arrow here; not a drawing's arrow, whose picture or object the name is of)

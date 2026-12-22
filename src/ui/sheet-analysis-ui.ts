@@ -681,7 +681,7 @@ export class SheetAnalysis {
         if (kept) return;
         // (when something else was done since, the cell is put back as a step of its own)
         // (and only while the cell still holds the answer: a value typed since is the person's)
-        if (!preview.retract() && sh.cell(b.range.r1, b.range.c1)?.input === String(+res.x.toPrecision(15))) this.wb.edit('Goal Seek (canceled)', () => sh.setCell(b.range.r1, b.range.c1, { ...was }), { sheet: sh, sel: b.range });
+        if (!preview.retract() && sh.cell(b.range.r1, b.range.c1)?.input === String(+res.x.toPrecision(15))) this.wb.edit('Goal Seek (Canceled)', () => sh.setCell(b.range.r1, b.range.c1, { ...was }), { sheet: sh, sel: b.range });
         this.view.refresh();
       };
       st.actions('Keep Solution', () => { kept = true; });

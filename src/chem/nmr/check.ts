@@ -8,7 +8,7 @@ import { bracketStop, multParts, plainDigits, plainMinus, plainSpaces, peakCount
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences } from './frequency';
+import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -319,6 +319,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     // MHz, CDCl3) 170, 128, 21", "C=O 170, CH 128.4", "δ 171 C, 60 CH2, 21 CH3", as the SI Project reads it (listStartsAt;
     // after a δ: outside review of PR #1282); elsewhere bare whole numbers are no shifts: years, counts)
     let run = (delta >= 0 || (!!head && !head.late)) && listStartsAt(body, 0), runEnd = 0;
+    // (a count written before its shift, "2CH 130.1": the next shift's)
+    let pending: number | undefined;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       if (tooLong(body, m)) { re.lastIndex = digitsEnd(body, m.index); continue; }
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
@@ -329,25 +331,47 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (!m[2] && NAMES_COMPOUND.test(body.slice(Math.max(0, m.index - 12), m.index)) && (/^\s{0,3}:/.test(body.slice(m.index + m[1].length, m.index + m[1].length + 4))
         || (delta < 0 && !out.peaks.length && /^\s{0,3}(?:\.(?!\d)|\))[^\d]*\d/.test(body.slice(m.index + m[1].length))))) continue;
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
+      // (a count of carbons, "2C" or "2xC" (carbonCountAt), is no shift, as in the SI Project: it is the count of the shift
+      // just before it, "130.1 2C", "130.1, 2C", "130.1 CH, 2C", or, with a shift straight after it and a comma or nothing
+      // before it, of that one, "C=O 171.2, 2CH 130.1"; the run goes on past it)
+      const gap = body.slice(runEnd, m.index);
+      const count = m[2] === undefined && !m[1].includes('.') ? carbonCountAt(body, m.index, out.peaks.length > 0 && /^\s{1,3}$/.test(gap)) : null;
+      if (count) {
+        const last = out.peaks[out.peaks.length - 1];
+        if (/^\s{1,3}[-−]?\d/.test(body.slice(count.end, count.end + 5)) && (!last || /[,;\n]/.test(gap))) pending = count.n;
+        else if (last && COUNT_GAP.test(gap)) last.n ??= count.n;
+        runEnd = re.lastIndex = count.end;
+        continue;
+      }
       // (a number with a unit after it, or a year, is a condition and no shift, and ends the list's first run: "170.5,
       // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCondition, as the SI Project reads
       // them; outside review of PR #1282)
       if (!m[3] && isCondition(body, m.index, m.index + m[0].length)) { run = false; continue; }
+      // (any other word that starts with a whole number, "3F", is no shift either, and the run goes on past it; but one with a
+      // multiplicity's letter, its unit or, above 100, a bare C is, "171, 162d, 115", "14ppm", "171C")
+      if (!m[3] && m[2] === undefined && !m[1].includes('.')) {
+        const rest = body.slice(re.lastIndex, re.lastIndex + 14), word = /^[A-Za-z][\w=]{0,12}/.exec(rest);
+        if (word && !MULTIPLET_LETTER.test(rest) && word[0] !== 'ppm' && !(word[0] === 'C' && Number(m[1]) > 100)) { runEnd = re.lastIndex += word[0].length; continue; }
+      }
       if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
       const whole = m[3] ? peakBracket(body, m.index + m[0].length) : null;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;
+      else if (MULTIPLET_LETTER.test(body.slice(re.lastIndex, re.lastIndex + 5))) re.lastIndex++;
+      if (pending !== undefined) { p.n ??= pending; pending = undefined; }
       out.peaks.push(p);
       runEnd = re.lastIndex;
     }
   }
   return out;
 }
+/** What may stand between a count of carbons with no bracket, "2C" (carbonCountAt), and the shift before it: a carbon's label and a comma. */
+const COUNT_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;
 /** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
  *  outside review of PR #1282), a comma, semicolon or line break, and a short label ("CH"). */
-const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
+const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=≡(‐‑‒–—−-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
 
 /**
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label
@@ -501,13 +525,13 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // totals
   const structureTotal = rows.reduce((t, r) => t + r.n, 0);
   const extraUnits = extras.reduce((t, e) => t + e.n, 0);
-  // (a 1H peak without an integral adds the H matched to it; left over, it is an extra of its own)
+  // (a 1H peak without an integral counts as 0 H, as the SI Project's check counts it, and is said below: maintainer, 2026-12-21)
   const listTotal = nuc === '1H'
-    ? (hasN ? peaks.reduce((t, p, pi) => t + (counted(p) ? p.n! : used[pi]), 0) - extras.reduce((t, e) => t + (counted(peaks[e.peak]) ? e.n : 0), 0) : null)
+    ? (hasN ? peaks.reduce((t, p) => t + (counted(p) ? p.n! : 0), 0) - extras.reduce((t, e) => t + (counted(peaks[e.peak]) ? e.n : 0), 0) : null)
     : peaks.reduce((t, p) => t + (p.n ?? 1), 0) - extraUnits;
   const visible = rows.map((_, k) => k).filter((k) => !rows[k].exchangeable);
   const found = visible.filter((k) => out[k].peak !== null).length;
-  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal, used), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used };
+  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used };
 }
 
 // (with the minus sign, ui-style S27, and none on a value that rounds to zero: 0.00, not −0.00;
@@ -520,7 +544,14 @@ function peakName(p: MeasuredPeak, nuc: CheckNucleus): string {
   return bits.length ? `${where} (${bits.join(', ')})` : where;
 }
 
-function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extras: ExtraPeak[], found: number, expected: number, listTotal: number | null, structureTotal: number, matched: number[] = []): Finding[] {
+/** "7.26 has no integral, so it counts as 0 H in the total.": said by Check NMR Data and the SI Project's check alike. */
+export function noIntegralText(names: readonly string[]): string {
+  const more = names.length - 5;
+  const shown = more > 1 ? `${names.slice(0, 5).join(', ')} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  return names.length === 1 ? `The peak at ${shown} has no integral, so it counts as 0 H in the total.` : `The peaks at ${shown} have no integral, so they count as 0 H in the total.`;
+}
+
+function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extras: ExtraPeak[], found: number, expected: number, listTotal: number | null, structureTotal: number): Finding[] {
   const nuc = list.nuc, unit = nuc === '1H' ? 'H' : 'C';
   const out: Finding[] = [];
   const sig = nuc === '1H' ? 'signals' : 'carbons';
@@ -542,10 +573,11 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     else if (x.status === 'missing' && r.exchangeable) out.push({ severity: 'info', row: k, text: `${r.label} not listed: it exchanges, so it is often broad or not seen.` });
   });
   m.forEach((x, k) => { if (x.pattern) out.push({ severity: 'info', row: k, peak: x.peak ?? undefined, text: `${peakName(list.peaks[x.peak!], nuc)}: ${x.pattern}.` }); });
-  // (peaks without an integral in a list with integrals: their H are counted as what was matched to them, so say so)
-  // (named by shift; one matched to nothing is an extra peak, said above)
-  const bare = nuc === '1H' && listTotal !== null ? list.peaks.filter((p, pi) => p.n === undefined && (matched[pi] ?? 0) > 0) : [];
-  if (bare.length) out.push({ severity: 'info', text: `${bare.map((p) => peakName(p, nuc)).join(', ')} ${bare.length === 1 ? 'has' : 'have'} no integral: the total counts the H matched to ${bare.length === 1 ? 'it' : 'them'}.` });
+  // (peaks without an integral in a list with integrals: they count as 0 H, so say so)
+  // (one that is a solvent's or impurity's is named as that above)
+  const named = new Set(extras.filter((e) => e.maybe).map((e) => e.peak));
+  const bare = nuc === '1H' && listTotal !== null ? list.peaks.filter((p, pi) => p.n === undefined && !named.has(pi)) : [];
+  if (bare.length) out.push({ severity: 'info', text: noIntegralText(bare.map((p) => peakName(p, nuc))) });
   if (listTotal !== null && Math.abs(listTotal - structureTotal) >= 1 && nuc === '1H') {
     const exch = rows.filter((r, k) => r.exchangeable && m[k].peak === null).reduce((t, r) => t + r.n, 0);
     if (Math.abs(listTotal + exch - structureTotal) >= 1) out.push({ severity: 'warn', text: `The integrals add up to ${+listTotal.toFixed(1)}H; the structure has ${structureTotal}H.` });

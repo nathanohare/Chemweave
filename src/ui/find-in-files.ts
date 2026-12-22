@@ -279,7 +279,8 @@ export class FindInFilesWindow {
         + (r.failed.length ? ` ${r.failed.length} couldn't be read: ${failedList(r.failed, fileOf)}.` : '')
         + partialNote(listed)
         + narrowed;
-      if (r.hits.length) this.picked = 0;
+      // (a hit clicked while the search ran stays the one Open opens)
+      if (r.hits.length && this.picked < 0) this.picked = 0;
     } catch (e) {
       this.status.textContent = e instanceof Error ? e.message : String(e);
     }

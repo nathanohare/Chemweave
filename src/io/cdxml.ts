@@ -2,6 +2,7 @@
 // their formatting, arrows, and the common graphics (lines, boxes, circles, brackets,
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
+import { lineStartsIn } from './line-starts';
 import { inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
@@ -24,7 +25,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -38,7 +39,7 @@ import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -698,6 +699,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const bare = withoutCharge(txt, atom.charge);
         if (atom.charge && bare === txt) atom.hideCharge = true;
         txt = bare;
+        // a group's node gives no element: its mass number is that of the atom the label joins by
+        if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') atom.z = fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
         if (innerEl && type && typeof XMLSerializer !== 'undefined') {
@@ -1129,6 +1132,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const notes = partRuns(parts.notes, (table.size ?? st.captionSize) * NOTE_SCALE);
     if (title?.length) table.title = title;
     if (notes?.length) table.notes = notes;
+    if (tag?.marks) table = withTableMarks(table, tag.marks);
     // each cell's borders as read (a rule set wider in ChemDraw), kept while the table's rows,
     // columns, joins and lines stay as they are, so editing a cell's text doesn't reset them; only
     // where they aren't the table's lines at its width (a line two cells share counted once, at the
@@ -2382,24 +2386,14 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
  * counted in characters (older ChemDraw) from bytes.
  */
 export function applyLineEnds(runs: TextRun[], ends: number[]): void {
-  const want = new Set(ends);
   const chars: { ch: string; run: number }[] = [];
   runs.forEach((r, k) => { for (const ch of r.text) chars.push({ ch, run: k }); });
-  const breaks: number[] = [];
-  const size = (ch: string) => { const cp = ch.codePointAt(0)!; return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; };
-  // ChemDraw counts LineStarts in bytes of UTF-8; some older files (ChemDraw 21) count characters
-  const byteLen = chars.reduce((n, c) => n + size(c.ch), 0), last = maxOf(ends);
-  const inChars = last === chars.length && last !== byteLen;
-  // (a line that would start past the text's end: offsets that don't fit this text)
-  if (!inChars && maxOf(ends.filter((e) => e < last)) > byteLen) return;
+  const starts = lineStartsIn(chars.map((c) => c.ch), ends);
+  if (!starts) return;
   const hasNewlines = chars.some((c) => c.ch === '\n');
   const word = /[\p{L}\p{N}]/u;
-  let at = 0;
-  chars.forEach((c, i) => {
-    // (never split a word or number where the text already breaks its own lines)
-    if (i > 0 && want.has(at) && !(hasNewlines && word.test(chars[i - 1].ch) && word.test(c.ch))) breaks.push(i);
-    at += inChars ? 1 : size(c.ch);
-  });
+  // (never split a word or number where the text already breaks its own lines)
+  const breaks = starts.filter((i) => !(hasNewlines && word.test(chars[i - 1].ch) && word.test(chars[i].ch)));
   for (let k = breaks.length - 1; k >= 0; k--) {
     const i = breaks[k];
     const prev = chars[i - 1];

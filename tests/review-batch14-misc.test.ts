@@ -26,7 +26,7 @@ describe('F675: the Animate Steps offer follows the atoms, captions and animatio
     let anims: { target: { kind: string; id: number } }[] = [];
     const measure = vi.fn(() => ({}));
     const hooks = {
-      onSlide: () => true, doc: () => ({ version: 1 }) as unknown as Doc, measure: measure as unknown as BuildHintHooks['measure'],
+      onSlide: () => true, slide: () => null, doc: () => ({ version: 1 }) as unknown as Doc, measure: measure as unknown as BuildHintHooks['measure'],
       scope: () => ({ scope, smart: false }), anims: () => anims as never,
       screenRect: (r: never) => r, area: () => ({ x1: 0, y1: 0, x2: 100, y2: 100 }), run: vi.fn(),
     } satisfies BuildHintHooks;

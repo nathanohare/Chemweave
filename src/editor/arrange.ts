@@ -13,6 +13,7 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 // cycle is harmless)
 import { diagramContents } from '../design/diagrams';
 import { addStructureParts } from './compound-parts';
+import { joinedByBrackets, repeatBracketsOf } from '../chem/move-structure';
 
 export interface Selection {
   atoms: Set<number>;
@@ -114,7 +115,7 @@ function ownFocus(a: Pick<Unit, 'focus' | 'own'>, b: Pick<Unit, 'focus' | 'own'>
 export type Align = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
 
 /** The selection as separate objects: one per structure, caption, arrow and shape. */
-export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
+export function pieces(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const out: Unit[] = [];
   const seen = new Set<number>();
   // a frame that follows its contents is one object with them (as when dragged)
@@ -180,6 +181,40 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
 }
 
 /**
+ * The things to line up, space out, wrap or keep clear of each other: as pieces, with each structure's
+ * repeat brackets one object with it, picked or not. Moved on their own, or left where they were, they
+ * would enclose other atoms, and the structure would be another compound (chem/move-structure.ts). Structures
+ * in one pair of brackets (a salt's two ions) are one thing with it.
+ */
+export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
+  let us = pieces(doc, sel, m);
+  const to = joinedByBrackets(doc, us.map((u) => u.atoms));
+  if (to.some((k, i) => k !== i)) {
+    us.forEach((u, i) => { if (to[i] !== i) joinUnit(us[to[i]], u); });
+    us = us.filter((_, i) => to[i] === i);
+  }
+  const bracketsOf = repeatBracketsOf(doc);
+  const own = new Set<number>();
+  for (const u of us) for (const id of u.atoms.length ? bracketsOf(new Set(u.atoms)) : []) {
+    if (u.shapes.includes(id) || own.has(id)) continue;
+    own.add(id);
+    u.shapes.push(id);
+    // (a frame round its contents keeps its own box)
+    if (!doc.shapes.get(u.shapes[0])?.frame) u.box = unionRect(u.box, shapeBox(doc.shapes.get(id)!));
+  }
+  return own.size ? us.filter((u) => u.atoms.length || u.captions.length || u.arrows.length || u.shapes.length !== 1 || !own.has(u.shapes[0])) : us;
+}
+
+/** Join unit `other` to `into`. */
+function joinUnit(into: Unit, other: Unit): void {
+  into.atoms.push(...other.atoms); into.captions.push(...other.captions); into.arrows.push(...other.arrows); into.shapes.push(...other.shapes);
+  into.box = unionRect(into.box, other.box)!;
+  const f = ownFocus(into, other);
+  if (f.focus) into.focus = f.focus; else delete into.focus;
+  if (f.own) into.own = true;
+}
+
+/**
  * The units with grouped things (Format > Group) joined into one, so a group lines up and spaces
  * out as a single object, as in PowerPoint (issue #405).
  */
@@ -206,11 +241,7 @@ export function joinGroups(doc: Doc, us: Unit[]): Unit[] {
     }
     const into = hits[0];
     for (const other of [u, ...hits.slice(1)]) {
-      into.atoms.push(...other.atoms); into.captions.push(...other.captions); into.arrows.push(...other.arrows); into.shapes.push(...other.shapes);
-      into.box = unionRect(into.box, other.box)!;
-      const f = ownFocus(into, other);
-      if (f.focus) into.focus = f.focus; else delete into.focus;
-      if (f.own) into.own = true;
+      joinUnit(into, other);
       if (other !== u) { out.splice(out.indexOf(other), 1); for (const [g, v] of byGrp) if (v === other) byGrp.set(g, into); }
     }
     for (const g of gs) byGrp.set(g, into);
@@ -232,7 +263,7 @@ export function atomsBox(doc: Doc, atoms: Iterable<number>, m: Measure): Rect {
 /** Box round everything selected. */
 export function selectionBox(doc: Doc, sel: Selection, m: Measure): Rect | null {
   let r: Rect | null = null;
-  for (const u of units(doc, sel, m)) r = unionRect(r, u.box);
+  for (const u of pieces(doc, sel, m)) r = unionRect(r, u.box);
   return r;
 }
 
@@ -411,6 +442,9 @@ export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<n
 
 export function snapshot(doc: Doc, sel: Selection, m: Measure): Snapshot {
   sel = withFrameContents(doc, sel);
+  // (a structure turned, turned over or resized takes its repeat brackets with it, picked or not)
+  const brackets = repeatBracketsOf(doc)(sel.atoms);
+  if (brackets.length) sel = { ...sel, shapes: new Set([...sel.shapes, ...brackets]) };
   const pick = <T>(ids: Set<number>, map: Map<number, T>) => [...ids].map((id) => map.get(id)).filter((x): x is T => !!x);
   // bonds turned over with a flip: those inside the selection
   const bonds = [...doc.bonds.values()].filter((b) => sel.atoms.has(b.a1) && sel.atoms.has(b.a2));
@@ -577,6 +611,24 @@ export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?
   tries.sort((p, q) => Math.hypot(p.x, p.y) - Math.hypot(q.x, q.y) || q.x - p.x || q.y - p.y);
   for (const t of tries) if (onPage(t) && !near.some((o) => hits(t, o)) && !others.some((o) => hits(t, o))) return t;
   return zero;
+}
+
+/**
+ * How far to move a box so that it doesn't lie exactly over another of its size (a copy of the same
+ * thing pasted before, with no clear spot left): `step` down and to the right for each copy in the
+ * way, turning back up and to the left where the page ends. (0, 0) when none is under it.
+ */
+export function clearOfCopies(b: Rect, others: readonly Rect[], step: number, page?: { w: number; h: number }): Vec {
+  const w = b.x2 - b.x1, h = b.y2 - b.y1, near = step / 2;
+  const over = (d: number) => others.some((o) => Math.abs(o.x1 - b.x1 - d) < near && Math.abs(o.y1 - b.y1 - d) < near && Math.abs(o.x2 - o.x1 - w) < 1 && Math.abs(o.y2 - o.y1 - h) < 1);
+  const onPage = (d: number) => !page || (b.x1 + d >= 0 && b.y1 + d >= 0 && b.x2 + d <= page.w && b.y2 + d <= page.h);
+  if (!over(0)) return { x: 0, y: 0 };
+  for (const way of [1, -1]) for (let k = 1; k <= 200; k++) {
+    const d = way * k * step;
+    if (!onPage(d)) break;
+    if (!over(d)) return { x: d, y: d };
+  }
+  return { x: step, y: step };
 }
 
 /**

@@ -19,15 +19,15 @@ import { isTauri } from '@tauri-apps/api/core';
 import type { Deck } from '../deck/deck';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 import { Player } from '../deck/playback';
-import { onImageReady, paintFewAtATime, repaintWhenPictures } from '../render/images';
+import { onImageReady } from '../render/images';
 import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
+import { ShowGrid } from './show-grid';
 import { ShowInk, type Stroke } from './show-ink';
 import { ask } from './ask';
 import { modalWindowOpen } from './window-drop';
 import { clockText } from '../deck/show-link';
 import { Recorder } from '../deck/narration';
-import { paintSlide } from '../deck/slide-view';
 
 const NOTES_KEY = 'chem-illustrator.rehearse-notes';
 /** How long the end of a rehearsal waits for the recordings to finish (ms). */
@@ -95,13 +95,24 @@ export class Presenter {
   private asked: Promise<void> = Promise.resolve();
   private resizeHandler = () => { this.size(); this.paint(); };
   private wasFullscreen = false;
+  /**
+   * In a browser, the Esc that leaves full screen doesn't reach the page, so it is acted on here as Esc is: the show ends (or
+   * its menu, its slides or a look round is put away, and the next Esc, no longer in full screen, comes as a key).
+   */
+  private fullscreenHandler = () => {
+    if (!this.root || document.fullscreenElement === this.root) return;
+    document.removeEventListener('fullscreenchange', this.fullscreenHandler);
+    // (full screen that ended because a link opened in another tab or window: the show is still there to come back to)
+    if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+    this.onKey(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+  };
   private hideCursorTimer = 0;
 
   private actions: ShowActions | null = null;
   private ink: ShowInk | null = null;
   /** The controls in the bottom right corner (zoom, back, map, slides), and the grid of slides. */
   private corner: { el: HTMLDivElement; zoom: HTMLElement[]; back: HTMLButtonElement; map: HTMLButtonElement } | null = null;
-  private grid: HTMLDivElement | null = null;
+  private grid: ShowGrid | null = null;
   /** A drag looking round a canvas slide: where the pointer was, and whether it has moved yet. */
   private drag: { x: number; y: number; moved: boolean } | null = null;
   /** The click that ends a drag is not a click on the slide. */
@@ -139,6 +150,7 @@ export class Presenter {
     if (this.root) return;
     this.deck = deck;
     this.blank = null;
+    this.typed = '';
     this.opts = opts;
     const root = document.createElement('div');
     root.className = 'present';
@@ -222,6 +234,7 @@ export class Presenter {
     if (!opts.windowed) await this.fullscreen(true);
     // the show may have been ended while the window went full screen
     if (this.root !== root) { void this.fullscreen(false); return; }
+    if (!isTauri() && document.fullscreenElement === root) document.addEventListener('fullscreenchange', this.fullscreenHandler);
     this.size();
     // the first slide comes in with its transition too, as in PowerPoint
     const start = player.order ? (player.order.includes(from) ? from : player.first) : from;
@@ -504,8 +517,7 @@ export class Presenter {
     this.rehearse = null;
     this.bar = null;
     this.corner = null;
-    this.gridRepaint?.();
-    this.gridRepaint = null;
+    this.grid?.remove();
     this.grid = null;
     this.drag = null;
     // (taken off first: a stroke still being drawn as the show ends is kept with the rest)
@@ -515,6 +527,7 @@ export class Presenter {
     this.actions = null;
     window.removeEventListener('keydown', this.keyHandler, true);
     window.removeEventListener('resize', this.resizeHandler);
+    document.removeEventListener('fullscreenchange', this.fullscreenHandler);
     clearTimeout(this.hideCursorTimer);
     const i = this.player?.i ?? 0;
     this.player?.stop();
@@ -616,7 +629,7 @@ export class Presenter {
     // every key belongs to the show while it runs
     e.preventDefault();
     e.stopPropagation();
-    if (this.grid) { this.gridKey(e); return; }
+    if (this.grid) { this.grid.key(e); return; }
     if (this.menu) { this.menuKey(e); return; }
     if (this.ink?.key(e)) return;
     const k = e.key;
@@ -690,47 +703,12 @@ export class Presenter {
   private openGrid(): void {
     const root = this.root, d = this.deck, p = this.player;
     if (!root || !d || !p || this.grid) return;
-    const grid = document.createElement('div');
-    grid.className = 'show-grid';
-    grid.setAttribute('role', 'dialog');
-    grid.setAttribute('aria-label', 'Slides');
-    grid.addEventListener('click', (e) => { e.stopPropagation(); if (e.target === grid) this.closeGrid(); });
-    const order = p.order ?? d.slides.map((_, i) => i).filter((i) => !d.slides[i].hidden);
-    const W = 220, H = Math.round((W * d.size.h) / d.size.w);
-    const todo: [HTMLCanvasElement, number][] = [];
-    for (const [n, i] of order.entries()) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'show-grid-slide';
-      // (a slide a custom show plays twice is the one showing only at the place it is showing)
-      if (p.order ? n === p.position : i === p.i) b.classList.add('now');
-      b.setAttribute('aria-label', `Slide ${n + 1}`);
-      const c = document.createElement('canvas');
-      c.style.width = `${W}px`;
-      c.style.height = `${H}px`;
-      const num = document.createElement('span');
-      num.textContent = String(n + 1);
-      b.append(c, num);
+    this.grid = new ShowGrid(root, d, p, (i, pos) => {
+      this.go(i, true, pos);
       // a Canvas slide picked opens to look round it freely (Esc goes back to where its show starts)
-      // (at its own place in the show: a slide played twice goes on from the one picked)
-      b.addEventListener('click', (e) => { e.stopPropagation(); this.closeGrid(); this.go(i, true, p.order ? n : undefined); this.lookRound(true); });
-      grid.append(b);
-      todo.push([c, i]);
-    }
-    root.append(grid);
-    this.grid = grid;
-    grid.querySelector<HTMLButtonElement>('.now')?.focus();
-    grid.querySelector('.now')?.scrollIntoView?.({ block: 'center' });
-    // the pictures a few at a time, so the grid comes up at once
-    const open = () => this.grid === grid;
-    const paints = todo.map(([c, i]) => () => { if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); });
-    // (pictures still loading draw grey at first: the slides again once they are in, a few at a time too, until the grid is closed)
-    this.gridRepaint = repaintWhenPictures(open, () => paintFewAtATime(paints, open));
-    paintFewAtATime(paints, open);
+      this.lookRound(true);
+    }, () => { this.grid = null; this.root?.focus(); });
   }
-
-  /** Stops painting the grid's slides again as pictures load. */
-  private gridRepaint: (() => void) | null = null;
 
   /** Look round the Canvas slide showing freely (L, the show's menu, an action button). */
   private lookRound(quiet = false): void {
@@ -811,33 +789,6 @@ export class Presenter {
     else if (e.key === 'ArrowDown') items[(i + 1) % items.length]?.focus();
     else if (e.key === 'ArrowUp') items[(i - 1 + items.length) % items.length]?.focus();
     else if (e.key === 'Enter' || e.key === ' ') items[i]?.click();
-  }
-
-  private closeGrid(): void {
-    this.gridRepaint?.();
-    this.gridRepaint = null;
-    this.grid?.remove();
-    this.grid = null;
-    this.root?.focus();
-  }
-
-  /** Keys while the grid of slides is up: arrows move between slides, Enter picks, Esc or G goes back. */
-  private gridKey(e: KeyboardEvent): void {
-    const grid = this.grid!;
-    const items = [...grid.querySelectorAll<HTMLButtonElement>('.show-grid-slide')];
-    const at = Math.max(0, items.indexOf(document.activeElement as HTMLButtonElement));
-    const cols = Math.max(1, items.filter((b) => b.offsetTop === items[0].offsetTop).length);
-    const k = e.key;
-    const to = (i: number) => items[Math.max(0, Math.min(items.length - 1, i))]?.focus();
-    if (k === 'Escape' || k === 'g' || k === 'G') this.closeGrid();
-    else if (k === 'Enter' || k === ' ') items[at]?.click();
-    else if (k === 'ArrowRight') to(at + 1);
-    else if (k === 'ArrowLeft') to(at - 1);
-    // (up or down a row, to the slide below or above, the last of a shorter row; nothing past the first or last row, as in the Slide Sorter)
-    else if (k === 'ArrowDown') { if (Math.floor(at / cols) < Math.floor((items.length - 1) / cols)) to(at + cols); }
-    else if (k === 'ArrowUp') { if (at >= cols) to(at - cols); }
-    else if (k === 'Home') to(0);
-    else if (k === 'End') to(items.length - 1);
   }
 
   private size(): void {
