@@ -220,6 +220,22 @@ describe('a marked paragraph cut and pasted with Track Changes on', () => {
     await paste();
     expect(shown(f.t)).toEqual([`Alpha one${on('A')}`, `Beta two${on('B')}`, 'End[||]']);
   }, 60000);
+  it('copied and pasted into or after another leaves that one its own marks when the copy is rejected', async () => {
+    const paras = [marked('A'), marked('G'), bare];
+    for (const at of [9, 11, 15]) {
+      const { f, take, paste } = await open(['Alpha', 'Gamma', 'End'], paras, { track: true } as never);
+      const was = shown(f.t);
+      take('copy', 0, 6);
+      await paste(at);
+      expect(f.ed.text.match(/Alpha/g), `at ${at}`).toHaveLength(2);
+      expect(shown(decideEverywhere(f.t, false)), `at ${at}`).toEqual(was);
+    }
+    // (in a paragraph of its own the copy has an entry and a citation, as without Track Changes)
+    const { f, take, paste } = await open(['Alpha', 'Beta', 'Gamma', 'End'], [marked('A'), marked('B'), marked('G'), bare], { track: true } as never);
+    take('copy', 0, 11);
+    await paste(14);
+    expect(shown(decideEverywhere(f.t, true))).toEqual([`Alpha${on('A')}`, `Beta${on('B')}`, `GamAlpha${on('G')}`, 'Beta[|B|B]', 'ma[||]', 'End[||]']);
+  }, 60000);
   it('takes its marks along when everything is accepted', async () => {
     expect(shown(decideEverywhere((await moved(17)).t, true))).toEqual(['Plain[||]', `Beta${on('B')}`, `Alpha${on('A')}`, 'End[||]']);
   }, 60000);

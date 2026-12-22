@@ -183,14 +183,15 @@ function innerParas(objects: DocText['objects'], f: (p: ParaStyle) => ParaStyle,
   return out;
 }
 
+const bareMarks = (p: ParaStyle): ParaStyle => (p && (p.marks || p.xe || p.ta) ? cleanPara({ ...p, marks: undefined, xe: undefined, ta: undefined }) : p);
+
 /**
  * The paragraph styles of a selection as they are kept for pasting: a bookmark, index entry or marked citation is at its paragraph's start,
  * so a paragraph taken from partway on leaves its own behind, and so does the one after a last line break, which is not taken.
  */
 export function takenParas(paras: ParaStyle[], text: string, start: number, end: number): ParaStyle[] {
-  const bare = (p: ParaStyle): ParaStyle => (p && (p.marks || p.xe || p.ta) ? cleanPara({ ...p, marks: undefined, xe: undefined, ta: undefined }) : p);
   const inside = start > 0 && text[start - 1] !== '\n', after = paras.length > 1 && text[end - 1] === '\n';
-  return inside || after ? paras.map((p, i) => ((inside && !i) || (after && i === paras.length - 1) ? bare(p) : p)) : paras;
+  return inside || after ? paras.map((p, i) => ((inside && !i) || (after && i === paras.length - 1) ? bareMarks(p) : p)) : paras;
 }
 
 /** A paragraph's style with index entries and marked citations of its own in place of those in `shared`. */
@@ -213,6 +214,8 @@ export function withoutTaken(t: DocText, taken: ParaStyle[]): DocText {
  * cell's or text box's): without the bookmarks the document `t` has already, as a name is on one place only and stays
  * with the text it was on, as in Word, and with index entries and marked citations of their own. A bookmark on text deleted
  * with Track Changes doesn't count, nor does one on a paragraph this paste replaces whole.
+ * With Track Changes on, a copy that starts partway into a paragraph brings none for its first one: that paragraph would
+ * keep them when the copy is rejected.
  */
 export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRun[]; paras?: ParaStyle[] }, start: number, end: number): ParaStyle[] {
   if (!paras.some((p) => p?.marks || p?.xe || p?.ta)) return paras;
@@ -227,7 +230,8 @@ export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRu
     if (live.has(i) && !(start < at && end > at + line.length)) for (const m of into.paras?.[i]?.marks ?? []) have.add(m.toLowerCase());
     at += line.length + 1;
   });
-  return paras.map((p) => copiedPara(p, have));
+  const partway = !!t.track && start > 0 && rt.plainText(into.runs)[start - 1] !== '\n';
+  return paras.map((p, i) => (partway && !i ? bareMarks(p) : copiedPara(p, have)));
 }
 
 /** The objects a copy brought (`ids`), their paragraphs as pastedMarks has the text's. A bookmark in an object that the paste replaces (in `over`, the text it goes over) doesn't count. */
