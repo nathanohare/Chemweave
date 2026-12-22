@@ -325,7 +325,7 @@ function unclosedOpens(text: string, square: boolean): ReadonlySet<number> {
  *  name or formula broken over two lines, "DMSO-" then "d6", "dimethyl" then "sulfoxide-d6", "CDCl3/" then "CD3OD", or a
  *  word that goes on, "CDCl3" then "capillary", is one part (rule-6 review of batch 1446). */
 const breakEndsPart = (text: string, at: number): boolean =>
-  text[at] === '\n' && /\d\s{0,3}(?:[kMG]?[Hh][Zz]|[°º˚℃]\s{0,2}C?|K)[ \t]*$/.test(text.slice(Math.max(0, at - 24), at));
+  (text[at] === '\n' || (text[at] === '\r' && text[at + 1] !== '\n') || text[at] === '\u2028' || text[at] === '\u2029') && /\d\s{0,3}(?:[kMG]?[Hh][Zz]|[°º˚℃]\s{0,2}C?|K)[ \t\r]*$/.test(text.slice(Math.max(0, at - 24), at));
 /** The parts of a header, split at its commas and semicolons outside round or square brackets, and at a line break after a
  *  frequency or temperature (breakEndsPart): "acetone, external
  *  reference (TMS, CDCl3)" is two parts, not three, so a reference's bracket stays with its reference word. A bracket that
@@ -492,9 +492,18 @@ function bareCelsius(text: string, start: number, end: number): boolean {
   if (decimal || /[.,]/.test(next[1])) return UNIT_AFTER.test(tail) || MHZ_AFTER.test(tail);
   return !CARBON_LABEL.test(tail);
 }
+/** Whether the number from `start` to `end` is a temperature with the same one in its bracket, "25 (298 K)", "298 (25 °C)": never a
+ *  shift with the temperature it was measured at, "8.12 (298 K)". */
+export function temperatureTwice(text: string, start: number, end: number): boolean {
+  const m = /^\s{0,3}\(\s{0,3}([-−]?\d{1,3}(?:\.\d{1,2})?)\s{0,3}(K|[°º˚]\s{0,2}C|℃)\s{0,3}\)/.exec(text.slice(end, end + 24));
+  if (!m) return false;
+  const own = Number(text.slice(start, end).replace('−', '-')), other = Number(m[1].replace('−', '-'));
+  return Math.abs((m[2] === 'K' ? other - own : own - other) - 273.15) <= 1;
+}
 /** Whether the number that ends at `end` (and starts at `start`) is a condition, not a shift: a unit after it (UNIT_AFTER),
  *  a year ("2019"), or a number with a bare C that is a temperature (bareCelsius). */
 export const isCondition = (text: string, start: number, end: number): boolean => {
+  if (temperatureTwice(text, start, end)) return true;
   if (UNIT_AFTER.test(text.slice(end, end + 40))) return true;
   const n = text.slice(start, end).replace(/[.,]+$/, '');
   // (a year with the stop or comma after it read, "2019.", is a year too)
@@ -525,11 +534,13 @@ const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
 // (the same, to find every one in one pass: written out as a literal, never built from text)
 const NOT_HEADER_ALL = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/gi;
 /** Words just before a bracket that make it a literature comparison: "cf. lit. (300 MHz, acetone)". */
-const QUALIFIED = /(?:^|[^A-Za-z])(?:cf|lit|see|compare|literature)\.?\s{0,3}$/i;
+const QUALIFIED = /(?:^|[^A-Za-z])(?:(?:cf|lit|see|compare|literature)\.?|(?:lit\.|literature)\s?\[?\d{1,3}(?:[,–-]\s?\d{1,3}){0,3}\]?)\s{0,3}$/i;
 /** Words just before a bracket that make it a literature comparison for withoutLiteratureBrackets: "cf. (…)", "compare (…)",
- *  "literature (…)", "lit. (…)", "cf. lit (…)"; never a pointer, "see (400 MHz, CDCl3)", nor a bare "lit" in a sentence, "spectrum matched
+ *  "literature (…)", "lit. (…)", "cf. lit (…)", with the reference's number after it or not, "cf. lit.12 (…)", "lit.[12] (…)", never a pointer, "see (400 MHz, CDCl3)", nor a bare "lit" in a sentence, "spectrum matched
  *  lit (CDCl3)", whose brackets may be the report's own (rule-6 review of batch 1446). */
-const LITERATURE_BEFORE = /(?:^|[^A-Za-z])(?:(?:cf\.?|compare)(?:\s{0,3}lit\.?)?|literature|lit\.)\s{0,3}$/i;
+const LITERATURE_BEFORE = /(?:^|[^A-Za-z])(?:(?:cf\.?|compare)(?:\s{0,3}lit\.?)?|(?:literature|lit\.)(?:\s?\[?\d{1,3}(?:[,–-]\s?\d{1,3}){0,3}\]?)?)\s{0,3}$/i;
+/** "reported" just before a bracket: a literature comparison's only where the text gives another frequency, the report's own. */
+const REPORTED_BEFORE = /(?:^|[^A-Za-z])reported\s{0,3}$/i;
 /** The same words at a bracket's start: "(cf. lit. 300 MHz, acetone)", "(lit. 300 MHz)"; never "(see below, 400 MHz)",
  *  nor a header that starts with a note in brackets of its own, "((cf. Fig. 2), 400 MHz, CDCl3)". */
 const LITERATURE_START = /^\s{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
@@ -538,7 +549,7 @@ const LITERATURE_START = /^\s{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
  *  preamble's readers of the solvent and frequency, as reportHeaders leaves such a bracket out of the header. A bracket
  *  that is never closed is no bracket. In one pass. */
 export function withoutLiteratureBrackets(text: string): string {
-  if (!/cf|lit|compare/i.test(text)) return text;
+  if (!/cf|lit|compare|reported/i.test(text)) return text;
   const unclosed = unclosedOpens(text, true);
   const open: number[] = [];
   // (where each blanked bracket starts and ends; an inner one is inside its outer one, so the last outer one found is kept)
@@ -548,7 +559,8 @@ export function withoutLiteratureBrackets(text: string): string {
     if (OPENS(ch) && !unclosed.has(i)) open.push(i);
     else if (CLOSES(ch) && open.length) {
       const at = open.pop()!;
-      if (LITERATURE_BEFORE.test(text.slice(Math.max(0, at - 24), at)) || LITERATURE_START.test(text.slice(at + 1, Math.min(i, at + 40)))) {
+      const before = text.slice(Math.max(0, at - 32), at);
+      if (LITERATURE_BEFORE.test(before) || (REPORTED_BEFORE.test(before) && /\d\s{0,3}MHz/i.test(text.slice(0, at) + text.slice(i))) || LITERATURE_START.test(text.slice(at + 1, Math.min(i, at + 40)))) {
         while (cuts.length && cuts[cuts.length - 1][0] > at) cuts.pop();
         cuts.push([at, i + 1]);
       }
@@ -651,7 +663,8 @@ function scanOnce(text: string): Scanned {
       if (out.delta < 0) out.delta = i;
       continue;
     }
-    if (ch === ':' && label >= 0 && out.end < 0) { out.end = i; continue; }
+    // (a ratio's colon, "CDCl3/CD3OD 9:1", ends nothing)
+    if (ch === ':' && label >= 0 && out.end < 0 && !(/(?:^|[^\w.:])\d{1,2}$/.test(text.slice(Math.max(0, i - 3), i)) && /^\d{1,2}(?![\w]|[.,]\d)/.test(text.slice(i + 1, i + 5)))) { out.end = i; continue; }
     if (/[\d\-−]/.test(ch)) {
       // (a token starts after no letter, digit or point; or glued to a δH or δC heading, "δH7.26")
       const prev = text[i - 1] ?? '';
@@ -731,7 +744,7 @@ let lastHeaders: { text: string; out: ReportHeader[] } | null = null;
  *  2 (CH3) (400 MHz, CDCl3)"). In one pass, and remembered for the last text (a report's readers each ask). */
 export function reportHeaders(text: string): ReportHeader[] {
   if (lastHeaders?.text === text) return lastHeaders.out;
-  const out: ReportHeader[] = [];
+  let out: ReportHeader[] = [];
   const s = scan(text);
   let around: Map<number, number> | null = null;
   // (where each literature word or coupling stands, found once: whether one stands in a bracket before a header is a search)
@@ -775,6 +788,9 @@ export function reportHeaders(text: string): ReportHeader[] {
     }
     HEADER_ALL.lastIndex = no ? index + 1 : index + m[0].length;
   }
+  // (one after "reported" is a literature comparison's where the report has a header of its own)
+  const own = out.length > 1 ? out.filter((h) => !REPORTED_BEFORE.test(text.slice(Math.max(0, h.index - 24), h.index))) : out;
+  if (own.length) out = own;
   lastHeaders = { text, out };
   return out;
 }

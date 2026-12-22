@@ -883,6 +883,8 @@ Hover a line to see its atoms. The **⤢** window then shows the measured list a
 
 Pick the mass fragmentation tool (the dashed line through a bond) and drag a line across one or more bonds, or click a single bond. A dashed line is drawn and each piece gets a caption with its formula and exact mass, placed clear of the structure. They are ordinary captions, so you can move or retype them.
 
+A group on a variable attachment (a bond that ends in the middle of a ring) is weighed on one of that ring's atoms, in place of one of its hydrogens, so it goes with the ring's piece. No line is drawn, and a message says why, when the line breaks that ring itself, as which piece the group is in then depends on where it is, or when the ring has no hydrogen left for it.
+
 ## Structures from pictures and hand drawings
 
 <!-- index: Structures from a PDF, Structure recognition -->
