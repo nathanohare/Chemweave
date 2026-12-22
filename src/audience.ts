@@ -76,7 +76,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     const p = player;
     // the presenter's show went on by itself: to where it now is, whatever this window was in the middle of
     if (m.done !== undefined) p.follow(m.i, m.done, m.transition);
-    else p.show(m.i, { atEnd: m.atEnd, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
+    else p.show(m.i, { atEnd: m.atEnd, transition: m.transition, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
   }
   else if (m.kind === 'blank') { blank = m.how; paint(); }
   else if (m.kind === 'zoom' && player) {

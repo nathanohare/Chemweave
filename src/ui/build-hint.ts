@@ -15,6 +15,8 @@ export interface BuildHintHooks {
   /** A slide is being edited (the hint shows only then). */
   onSlide(): boolean;
   doc(): Doc;
+  /** The slide being edited (`doc` is the one document every slide is shown in). */
+  slide(): object | null;
   measure(): Measure;
   /** What the build would take in: the selected Smart Scheme's members, else the selection (null: nothing selected). */
   scope(): { scope: Scope; smart: boolean } | null;
@@ -43,12 +45,16 @@ export function buildOffer(doc: Doc, m: Measure, scope: Scope, smart: boolean, a
   }
   const box = pieces.reduce<Rect>((b, p) => ({ x1: Math.min(b.x1, p.box.x1), y1: Math.min(b.y1, p.box.y1), x2: Math.max(b.x2, p.box.x2), y2: Math.max(b.y2, p.box.y2) }),
     { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity });
-  return { steps, box, key: arrows.sort((a, b) => a - b).join(',') };
+  // the scheme's name on its slide: its arrows, or without any the first of its shapes, captions and atoms
+  const first = (ids: Set<number>) => { let least = Infinity; for (const id of ids) if (id < least) least = id; return least; };
+  const key = arrows.length ? arrows.sort((a, b) => a - b).join(',') : `${first(scope.shapes)}/${first(scope.captions)}/${first(scope.atoms)}`;
+  return { steps, box, key };
 }
 
 export class BuildHint {
   private el: HTMLDivElement;
-  private dismissed = new Set<string>();
+  /** The schemes × was clicked for, by slide: a duplicated slide's have the same ids as the original's. */
+  private dismissed = new WeakMap<object, Set<string>>();
   private last = '';
   private offer: ReturnType<typeof buildOffer> = null;
 
@@ -68,10 +74,18 @@ export class BuildHint {
     x.textContent = '×';
     x.title = 'Not for this scheme';
     x.setAttribute('aria-label', 'Hide the suggestion for this scheme');
-    x.addEventListener('click', () => { if (this.offer) this.dismissed.add(this.offer.key); el.hidden = true; });
+    x.addEventListener('click', () => { this.dismiss(); el.hidden = true; });
     el.append(go, x);
     el.addEventListener('pointerdown', (e) => e.stopPropagation());
     document.body.append(el);
+  }
+
+  private dismiss(): void {
+    const slide = this.hooks.slide();
+    if (!this.offer || !slide) return;
+    const keys = this.dismissed.get(slide) ?? new Set<string>();
+    keys.add(this.offer.key);
+    this.dismissed.set(slide, keys);
   }
 
   /** The selection or the slide changed: offer the build, or not. */
@@ -87,8 +101,8 @@ export class BuildHint {
       this.last = key;
       this.offer = buildOffer(doc, h.measure(), s.scope, s.smart, h.anims());
     }
-    const o = this.offer;
-    if (!o || this.dismissed.has(o.key)) { this.hide(); return; }
+    const o = this.offer, slide = h.slide();
+    if (!o || (slide && this.dismissed.get(slide)?.has(o.key))) { this.hide(); return; }
     const go = this.el.querySelector<HTMLButtonElement>('.bh-go')!;
     go.textContent = `▶ Animate ${o.steps} step${o.steps > 1 ? 's' : ''}, one per click`;
     go.title = 'Auto-Animate Steps: each click brings the next arrow with its conditions, then what it makes';

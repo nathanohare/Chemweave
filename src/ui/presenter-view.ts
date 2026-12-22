@@ -156,7 +156,7 @@ export class PresenterView {
     player.noNarration = !!opts.noNarration;
     player.useTimings = !opts.manual;
     player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true });
-    player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first }); } else this.setBlank('end'); };
+    player.onPastEnd = () => { if (opts.loop || opts.kiosk) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first, transition: true }); } else this.setBlank('end'); };
     // (a zoom's box goes to the audience in points on the slide it was played from, as taps do: its window may be another shape)
     const inSlide = (r: { x1: number; y1: number; x2: number; y2: number }, at: { x: number; y: number; k: number }) => {
       const k = at.k || 1;

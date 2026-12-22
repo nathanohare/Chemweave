@@ -444,6 +444,8 @@ class ChartPane {
     this.charts = charts;
     // (what the page has, as the pane keeps it: opening and closing with no change changes nothing)
     this.committed = boxPrint(this.box()!);
+    // (nor is there a picture of the pane's own to make again: making one after an Undo here would clear Redo)
+    this.rough = false;
     this.paint(true);
   }
 

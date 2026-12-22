@@ -5684,6 +5684,7 @@ const animateDialog = {
       name: () => ws.active.name,
       flash: (msg) => flash(msg, 6000),
       onSlide: () => ws.active.mode === 'slides',
+      slide: () => (ws.active.mode === 'slides' ? deckNow()?.current ?? null : null),
       putOnSlide: (v) => placeClip(v),
     }), (err: unknown) => {
       animateDialogLoading = null;
@@ -7127,10 +7128,12 @@ function deckChanged(deck: Deck): void {
     slideList.switched();
     if (sorterOn) sorterList.switched();
     outlineView.mark(deck.index);
+    outlineView.sync();
     notesView.sync();
   } else {
     slideList.refresh();
     if (sorterOn) sorterList.refresh();
+    outlineView.sync();
     notesView.sync();
   }
   showSlideState();
@@ -22557,6 +22560,7 @@ diagramPane = new DiagramPane({
 const buildHint = new BuildHint({
   onSlide: () => ws.active.mode === 'slides' && !!deckNow(),
   doc: () => editor.doc,
+  slide: () => deckNow()?.current ?? null,
   measure: () => editor.fullMeasure(),
   scope: () => {
     const s = editor.sel;

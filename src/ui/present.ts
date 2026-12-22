@@ -95,6 +95,15 @@ export class Presenter {
   private asked: Promise<void> = Promise.resolve();
   private resizeHandler = () => { this.size(); this.paint(); };
   private wasFullscreen = false;
+  /**
+   * In a browser, the Esc that leaves full screen doesn't reach the page, so it is acted on here as Esc is: the show ends (or
+   * its menu, its slides or a look round is put away, and the next Esc, no longer in full screen, comes as a key).
+   */
+  private fullscreenHandler = () => {
+    if (!this.root || document.fullscreenElement === this.root) return;
+    document.removeEventListener('fullscreenchange', this.fullscreenHandler);
+    this.onKey(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+  };
   private hideCursorTimer = 0;
 
   private actions: ShowActions | null = null;
@@ -139,6 +148,7 @@ export class Presenter {
     if (this.root) return;
     this.deck = deck;
     this.blank = null;
+    this.typed = '';
     this.opts = opts;
     const root = document.createElement('div');
     root.className = 'present';
@@ -222,6 +232,7 @@ export class Presenter {
     if (!opts.windowed) await this.fullscreen(true);
     // the show may have been ended while the window went full screen
     if (this.root !== root) { void this.fullscreen(false); return; }
+    if (!isTauri() && document.fullscreenElement === root) document.addEventListener('fullscreenchange', this.fullscreenHandler);
     this.size();
     // the first slide comes in with its transition too, as in PowerPoint
     const start = player.order ? (player.order.includes(from) ? from : player.first) : from;
@@ -515,6 +526,7 @@ export class Presenter {
     this.actions = null;
     window.removeEventListener('keydown', this.keyHandler, true);
     window.removeEventListener('resize', this.resizeHandler);
+    document.removeEventListener('fullscreenchange', this.fullscreenHandler);
     clearTimeout(this.hideCursorTimer);
     const i = this.player?.i ?? 0;
     this.player?.stop();

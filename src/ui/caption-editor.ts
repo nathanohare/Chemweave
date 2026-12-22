@@ -418,7 +418,8 @@ export class CaptionEditor {
     }
     if (this.caretOn && (this.ed.collapsed || this.ed.composing !== null)) {
       const c = this.ed.caret();
-      ctx.fillStyle = '#000';
+      // (in the color of the text typed there: a black one can't be seen on a dark slide)
+      ctx.fillStyle = this.ed.typingStyle().color ?? this.ed.defaults.color ?? '#000';
       ctx.fillRect(x + c.x - 0.6 * px, y + c.y1, 1.2 * px, c.y2 - c.y1);
     }
     ctx.restore();
