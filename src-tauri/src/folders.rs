@@ -190,7 +190,7 @@ fn makes_device_folder(path: &Path) -> bool {
 }
 
 /// Make a folder (and those it sits in) if it isn't there.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn make_folder(path: String) -> Result<(), String> {
     crate::test_copy::may_change(&path)?;
     if cfg!(windows) && makes_device_folder(Path::new(&path)) {
@@ -262,6 +262,145 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     Ok(())
+}
+
+/// Whether the folder `dir` is an SI project's: it has a project.json, and that isn't another
+/// program's file of the same name (which would switch links off in every folder below it, the home
+/// folder say). Another program's is an object with none of the keys an SI project's has, in a folder
+/// with nothing else of a project's, read past a byte order mark and comments, which other programs
+/// write and an SI project's never has. One that still can't be read counts as an SI project's (the
+/// safer way: a damaged project's links are then replaced, never followed out of it).
+fn is_si_project(dir: &Path) -> bool {
+    let file = dir.join("project.json");
+    if !file.is_file() {
+        return false;
+    }
+    if dir.join("sections").is_dir() || dir.join("references.json").is_file() {
+        return true;
+    }
+    // (an SI project's is small: its settings and the list of its sections)
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > 20_000_000) {
+        return true;
+    }
+    let Ok(bytes) = std::fs::read(&file) else { return true };
+    match serde_json::from_slice::<serde_json::Value>(&without_comments(&bytes)) {
+        Ok(serde_json::Value::Object(o)) => o.is_empty() || ["section_tree", "format_version", "saved_by_version"].iter().any(|k| o.contains_key(*k)),
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+/// JSON text without a byte order mark at its start and without // and /* */ comments (each a space
+/// instead). A comment never closed is left in, so the text stays unreadable.
+fn without_comments(text: &[u8]) -> Vec<u8> {
+    let b = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    let mut out = Vec::with_capacity(b.len());
+    let (mut i, mut quoted) = (0, false);
+    while i < b.len() {
+        let rest = &b[i..];
+        if quoted && b[i] == b'\\' {
+            let n = rest.len().min(2);
+            out.extend_from_slice(&rest[..n]);
+            i += n;
+            continue;
+        }
+        if b[i] == b'"' {
+            quoted = !quoted;
+        }
+        let comment = if quoted {
+            None
+        } else if rest.starts_with(b"//") {
+            Some(rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len()))
+        } else if rest.starts_with(b"/*") {
+            rest[2..].windows(2).position(|w| w == b"*/").map(|n| n + 4)
+        } else {
+            None
+        };
+        match comment {
+            Some(n) => {
+                out.push(b' ');
+                i += n;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Where the link at `path` leads, read link by link: for one whose file isn't there, and for a
+/// drive on which the whole path can't be asked for (some memory and network drives).
+fn read_links(path: &Path) -> std::io::Result<PathBuf> {
+    let mut at = path.to_path_buf();
+    for _ in 0..40 {
+        if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Ok(at);
+        }
+        let to = std::fs::read_link(&at)?;
+        at = at.parent().unwrap_or(Path::new("")).join(to);
+    }
+    Err(std::io::Error::other("it leads round in circles"))
+}
+
+/// Where a save of `path` writes. A save puts a new file in the old one's place, so for a symbolic
+/// link it goes to the file the link leads to: put in the link's place, the link would become a file
+/// of its own and the one it led to would keep the old drawing. Others:
+/// - one inside an SI project's folder is replaced by the file, never followed: what a link there
+///   leads to is not the project's own (`through_link`), and may lie outside it;
+/// - one to a file that isn't there is an error: the folder of a share that is away is often still
+///   there, empty, and a file made in it would be on this computer, not on the share. The link stays
+///   as it is, and so does the unsaved work;
+/// - one to a file with another extension is an error: a drawing in an unpacked archive may be a link
+///   to a file that has nothing to do with it, such as a start-up script;
+/// - one to anything but an ordinary file, or to a file the app keeps from the page (the AI keys),
+///   is an error.
+pub(crate) fn save_target(path: &Path) -> Result<PathBuf, String> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Ok(path.to_path_buf());
+    }
+    // (looked for from where the link really is too: its folder may itself be reached through a link)
+    let in_project = |p: &Path| p.ancestors().skip(1).any(is_si_project);
+    let folder = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    // (a drive that can't say where a folder really is: the folder as it was given)
+    let really = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    if in_project(path) || in_project(&really.join("link")) {
+        return Ok(path.to_path_buf());
+    }
+    let refused = |why: String| Err(format!("Could not save {}: {why}", path.display()));
+    let to = match std::fs::canonicalize(path) {
+        Ok(to) => to,
+        Err(_) => match read_links(path) {
+            Ok(to) => to,
+            Err(e) => return refused(format!("it is a link that can't be followed ({e}).")),
+        },
+    };
+    let text = to.to_string_lossy();
+    if cfg!(windows) && crate::windows_device_path(&text) {
+        return refused(format!("it is a link to {}, which is not an ordinary file.", to.display()));
+    }
+    let mut there = true;
+    match std::fs::metadata(&to) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return refused(format!("it is a link to {}, which is not an ordinary file.", to.display())),
+        Err(_) => there = false,
+    }
+    if crate::ai::is_key_file_name(&text) {
+        return Err("That file holds the AI keys and is kept by the app itself.".into());
+    }
+    let same_kind = match (path.extension(), to.extension()) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    if !same_kind {
+        return refused(format!("it is a link to {}, a different kind of file. Use Save As to save somewhere else.", to.display()));
+    }
+    if !there {
+        return refused(format!("it is a link to {}, which isn't there or can't be reached now. If it is on a drive or share, connect it and save again, or use Save As to save somewhere else.", to.display()));
+    }
+    not_through_project_link(&to)?;
+    Ok(to)
 }
 
 /// Another program (OneDrive, an antivirus, an indexer) may hold a file for a moment; on Windows
@@ -740,6 +879,82 @@ mod tests {
         assert!(move_in_project(s(from.clone()), s(root.join("trash").join("AI-Keys.json")), Some(s(root.clone()))).is_err());
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_follows_a_link_to_its_file_but_not_out_of_a_project() {
+        use std::os::unix::fs::symlink;
+        // (canonical, as the answers are: the temporary folder is a link on a Mac)
+        let base = std::env::temp_dir().join(format!("ci-save-target-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real")).unwrap();
+        let base = std::fs::canonicalize(&base).unwrap();
+        let file = base.join("real").join("a.cdxml");
+        std::fs::write(&file, "old").unwrap();
+        // a plain file, and one not there yet: themselves
+        assert_eq!(save_target(&file).unwrap(), file);
+        assert_eq!(save_target(&base.join("new.cdxml")).unwrap(), base.join("new.cdxml"));
+        // a link, a relative one, and a link to a link: the file at the end
+        symlink(&file, base.join("abs.cdxml")).unwrap();
+        symlink("real/a.cdxml", base.join("rel.cdxml")).unwrap();
+        symlink("rel.cdxml", base.join("twice.cdxml")).unwrap();
+        for l in ["abs.cdxml", "rel.cdxml", "twice.cdxml"] {
+            assert_eq!(save_target(&base.join(l)).unwrap(), file, "{l}");
+        }
+        // one to a file that isn't there is refused, whether its folder is (a share's empty mount point) or not
+        symlink("real/gone.cdxml", base.join("dangling.cdxml")).unwrap();
+        let gone = save_target(&base.join("dangling.cdxml")).unwrap_err();
+        assert!(gone.contains("isn't there") && gone.contains("gone.cdxml"), "{gone}");
+        symlink(base.join("away").join("b.cdxml"), base.join("share.cdxml")).unwrap();
+        let away = save_target(&base.join("share.cdxml")).unwrap_err();
+        assert!(away.contains(&*base.join("away").join("b.cdxml").to_string_lossy()), "{away}");
+        // one to another kind of file (an archive's drawing that is a link to a start-up script), there or not
+        std::fs::write(base.join("real").join(".profile"), "PATH=/bin").unwrap();
+        std::fs::write(base.join("real").join("start.sh"), "true").unwrap();
+        for (n, t) in [("a1.cdxml", "real/.profile"), ("a2.cdxml", "real/start.sh"), ("a3.cdxml", "real/none.sh"), ("noext", "real/.profile")] {
+            symlink(t, base.join(n)).unwrap();
+            assert!(save_target(&base.join(n)).unwrap_err().contains("a different kind of file"), "{n}");
+        }
+        // (capitals make no other kind)
+        symlink("real/a.cdxml", base.join("CAPS.CDXML")).unwrap();
+        assert_eq!(save_target(&base.join("CAPS.CDXML")).unwrap(), file);
+        // one that goes round in circles, or to a folder, a device or the AI keys, is refused
+        symlink("loop.cdxml", base.join("loop.cdxml")).unwrap();
+        assert!(save_target(&base.join("loop.cdxml")).is_err());
+        symlink("real", base.join("folder.cdxml")).unwrap();
+        assert!(save_target(&base.join("folder.cdxml")).is_err());
+        symlink("/dev/null", base.join("null.cdxml")).unwrap();
+        assert!(save_target(&base.join("null.cdxml")).is_err());
+        std::fs::write(base.join("real").join("ai-keys.json"), "{}").unwrap();
+        symlink("real/ai-keys.json", base.join("keys.cdxml")).unwrap();
+        assert!(save_target(&base.join("keys.cdxml")).is_err());
+        // inside an SI project no link is followed, by its own path or by a linked folder's
+        let editor = base.join("project").join("editor");
+        std::fs::create_dir_all(&editor).unwrap();
+        std::fs::write(base.join("project").join("project.json"), "{}").unwrap();
+        symlink(&file, editor.join("leaf.cdxml")).unwrap();
+        assert_eq!(save_target(&editor.join("leaf.cdxml")).unwrap(), editor.join("leaf.cdxml"));
+        symlink(&editor, base.join("way-in")).unwrap();
+        assert_eq!(save_target(&base.join("way-in").join("leaf.cdxml")).unwrap(), base.join("way-in").join("leaf.cdxml"));
+        // another program's project.json in a folder above is no SI project
+        std::fs::write(base.join("project.json"), r#"{"name":"example","version":"1.0"}"#).unwrap();
+        assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), file);
+        // (nor with a byte order mark or comments)
+        for text in ["\u{feff}{\"name\":\"example\"}", "// section_tree\n{ \"site\": \"https://example.org/*\", /* \"format_version\" */ \"name\": \"a \\\" // b\" } //"] {
+            std::fs::write(base.join("project.json"), text).unwrap();
+            assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), file, "{text}");
+        }
+        // an SI project's own is, with those too, and so is a damaged one
+        for text in [r#"{"format_version":1,"section_tree":[]}"#, "\u{feff}{\"section_tree\":[]}", "{ // x\n\"section_tree\":[]}", "{\"title\":", "{\"name\":\"example\"} /* no end", "/", ""] {
+            std::fs::write(base.join("project.json"), text).unwrap();
+            assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), base.join("rel.cdxml"), "{text}");
+        }
+        // and one with a project's folders beside it, whatever it says
+        std::fs::write(base.join("project.json"), r#"{"name":"example"}"#).unwrap();
+        std::fs::create_dir(base.join("sections")).unwrap();
+        assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), base.join("rel.cdxml"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[cfg(unix)]

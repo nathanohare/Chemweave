@@ -8,7 +8,7 @@ import { Doc } from '../src/model';
 import { paintObjects, pickObjectLook } from '../src/format-painter';
 import { parseSettings } from '../src/settings';
 import { cellFavoriteLook, favoriteCellLook } from '../src/favorites';
-import { FAVORITES_MAX, favoriteSummary, favoriteThumb, freshFavoriteName, parseFavorites, ribbonFavorites, withFavorite, type FormatFavorite } from '../src/ui/format-favorites';
+import { FAVORITES_MAX, favoritesFull, favoriteSummary, favoriteThumb, freshFavoriteName, parseFavorites, ribbonFavorites, withFavorite, type FormatFavorite } from '../src/ui/format-favorites';
 
 const none = () => ({ atoms: [] as number[], bonds: [] as number[], captions: [] as number[], arrows: [] as number[], shapes: [] as number[] });
 
@@ -75,6 +75,18 @@ describe('the list of favorites', () => {
     expect(withFavorite(list, { name: 'C', look }).map((f) => f.name)).toEqual(['A', 'B', 'C']);
     expect(freshFavoriteName(list)).toBe('Favorite 3');
     expect(freshFavoriteName([{ name: 'Favorite 2', look }])).toBe('Favorite 3');
+  });
+
+  it('a full list keeps every favorite: a new one is refused, one of the same name is replaced', () => {
+    const list = Array.from({ length: FAVORITES_MAX }, (_, i) => ({ name: `F${i}`, look }));
+    expect(favoritesFull(list.slice(1), 'New')).toBeNull();
+    expect(favoritesFull(list, 'New')).toMatch(/^There are already 60 favorites/);
+    expect(withFavorite(list, { name: 'New', look })).toEqual(list);
+    expect(favoritesFull(list, ' F0 ')).toBeNull();
+    const other = { shape: { filled: false } } as FormatFavorite['look'];
+    const after = withFavorite(list, { name: 'F0', look: other });
+    expect(after).toHaveLength(FAVORITES_MAX);
+    expect(after[0].look).toBe(other);
   });
 
   it('is kept in the settings, so it is there in every mode', () => {

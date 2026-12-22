@@ -14,7 +14,7 @@
 //
 // New sections go before the Spectra section, so they print before the spectra.
 
-import { ALL_FIELDS, partText, type FieldDef, type FieldEntry } from './fields';
+import { ALL_FIELDS, typedPart, type FieldDef, type FieldEntry } from './fields';
 import { journalOf } from './journal';
 import { clean as cleanLayout } from './spectra';
 import { compoundName, compoundsOf, fieldKeys, idTableOf, offPage, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
@@ -625,12 +625,13 @@ async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCom
  * Whether any box of a field with several (a yield's percent, say) has something typed in. A box
  * still holding the choice the program fills in on a new page (ESI, [M+H]+, ATR, HPLC) is not
  * typed in: the imported result would be skipped for it. (One typed to be the same as that
- * choice can't be told apart; the other boxes then decide, and what is typed there is kept.)
+ * choice can't be told apart, but for an HRMS adduct marked typed; the other boxes then decide,
+ * and what is typed there is kept.)
  */
 const partlyTyped = (def: FieldDef, value: unknown): boolean => {
   if (def.kind !== 'parts' || !isObj(value)) return false;
-  const factory = new Map((def.parts ?? []).map((p) => [p.key, partText(p.default).trim()]));
-  return Object.entries(value).some(([k, x]) => { const t = partText(x).trim(); return t !== '' && t !== (factory.get(k) ?? ''); });
+  const parts = new Map((def.parts ?? []).map((p) => [p.key, p]));
+  return Object.keys(value).some((k) => typedPart(def, parts.get(k), value, k) !== '');
 };
 
 /** Fill the existing compound's empty fields; the labels of those left as they were. */

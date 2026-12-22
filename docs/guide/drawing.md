@@ -859,7 +859,7 @@ Above the list is the predicted spectrum. Hover a row to see its peaks, or a pea
 - **Peak height (intensity)**: the mouse wheel over the spectrum, or a pinch on a trackpad or touch screen, makes the peaks taller or shorter; the baseline stays where it is and the ppm range doesn't change. Without a wheel: **+** and **−** in the bar (or the + and − keys), the Up and Down arrows once the spectrum has been clicked, or drag up or down along the spectrum's left edge.
 - **Move along** while zoomed in: Shift+drag, drag the ppm scale under the spectrum, scroll sideways on a trackpad, or the Left and Right arrows once the spectrum has been clicked. It stops at the ends of the spectrum, and the peak heights are fitted again to the range now showing (keeping any intensity you set). A range with no peaks says so.
 
-Each nucleus keeps its own view while the window is open, and resizing the window keeps the ppm range shown; a new prediction or another structure starts from the full spectrum again. The trace is maroon, or dark blue if you prefer (**Spectrum color** in **Settings ▸ NMR Prediction**), drawn just above the ppm axis. Pick the spectrometer frequency (300–800 MHz) and the quality (**Settings ▸ NMR Prediction** sets it too):
+Each nucleus keeps its own view while the window is open, and resizing the window keeps the ppm range shown; a new prediction or another structure starts from the full spectrum again. The trace is maroon, or dark blue if you prefer (**Spectrum color** in **Settings ▸ NMR Prediction**), drawn just above the ppm axis. Pick the spectrometer frequency (300–800 MHz; the panel's small spectrum follows it) and the quality (**Settings ▸ NMR Prediction** sets it too):
 
 - **Fast**: first-order multiplets;
 - **Balanced** (default): coupled protons simulated exactly in groups of up to 8, so roofing and second-order patterns such as AA′XX′ look as they would measured;
@@ -873,7 +873,7 @@ Peaks on the predicted spectrum carry labels. In **Settings ▸ NMR Prediction**
 
 **Check Data** compares your measured peak list with the prediction. Paste the list as an SI writes it, for example `1H NMR (400 MHz, CDCl3) δ 7.30 (d, J = 8.7 Hz, 2H), …` (a ¹H and a ¹³C list in one paragraph both count) and click **Check**. Each measured peak is matched to the atoms it most likely belongs to, and the panel lists what needs a look:
 
-- how many predicted signals were found, and whether the integrals add up to the structure's hydrogens;
+- how many predicted signals were found, and whether the integrals add up to the structure's hydrogens (a peak with no integral counts as 0 H, and is named);
 - peaks with no match in the structure, named when they sit on the solvent's residual or water peak, or a shift in a table you imported into the Knowledge Base (such as your copy of a published impurity table);
 - peaks further from their prediction than the expected error allows;
 - predicted signals with no peak (OH and NH are only noted, since they exchange);

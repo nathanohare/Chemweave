@@ -645,6 +645,8 @@ export interface SettingsStore {
   read(): Promise<string | null>;
   readBackup(): Promise<string | null>;
   writeBackup(text: string): Promise<void>;
+  /** Write the settings themselves (the backup, put back in a damaged file's place). */
+  write(text: string): Promise<void>;
   /** Move a damaged file aside (never written over); says where it went. */
   setAside(): Promise<string>;
 }
@@ -653,6 +655,7 @@ const desktopSettings: SettingsStore = {
   read: () => invoke<string | null>('settings_read'),
   readBackup: () => invoke<string | null>('settings_backup_read'),
   writeBackup: (text) => invoke('settings_backup_write', { contents: text }),
+  write: (text) => invoke('settings_write', { contents: wellFormed(text) }),
   setAside: () => invoke<string>('settings_set_aside'),
 };
 
@@ -660,6 +663,7 @@ const browserSettings: SettingsStore = {
   read: async () => localStorage.getItem(STORAGE_KEY),
   readBackup: async () => localStorage.getItem(STORAGE_KEY + '.bak'),
   writeBackup: async (text) => localStorage.setItem(STORAGE_KEY + '.bak', text),
+  write: async (text) => localStorage.setItem(STORAGE_KEY, text),
   async setAside() {
     const bad = localStorage.getItem(STORAGE_KEY);
     if (bad !== null) localStorage.setItem(STORAGE_KEY + '.damaged', bad);
@@ -715,6 +719,9 @@ async function readSettings(notice: (msg: string) => void, store: SettingsStore)
   try { backup = await store.readBackup(); } catch { /* none */ }
   const kept = where ? ` The damaged file was kept as ${where}.` : ' The damaged file couldn\u2019t be moved aside, so settings changes won\u2019t be saved, to protect it. To save them again, move or delete the damaged settings file (or make its folder one that can be written to), then restart.';
   if (backup && settingsReadable(backup)) {
+    // (put back at once: closed before a setting changes, the next start would find no file, take the
+    // defaults, and write them over the backup. Not over a damaged file that couldn't be moved aside)
+    if (where) { try { await store.write(backup); } catch { /* used from here on all the same, and written with the next change */ } }
     notice(`Your settings file was damaged, so the last good copy was restored.${kept}`);
     return parseSettings(backup);
   }
@@ -732,7 +739,7 @@ export function saveSettings(s: Settings, onError: (msg: string) => void = () =>
     const text = settingsText(s);
     try {
       // (in a browser this happens at once, before anything is awaited, so a page being left still gets it)
-      if (isTauri()) await invoke('settings_write', { contents: wellFormed(text) });
+      if (isTauri()) await desktopSettings.write(text);
       else localStorage.setItem(STORAGE_KEY, text);
     } catch (e) {
       onError(`Settings were not saved: ${e}`);

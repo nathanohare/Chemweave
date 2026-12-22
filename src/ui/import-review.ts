@@ -169,11 +169,9 @@ export function openReview(o: ReviewOptions): void {
       }
     }, (e) => {
       if (!closed && row.gen === gen) {
-        row.out.textContent = 'Not read';
-        row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e));
-        // (the reading before it is no longer what the box says: it isn't placed)
+        // (the reading before it is no longer what the box says: it isn't kept, so it can't be ticked again and placed)
+        failed(row, e);
         row.failed = true;
-        row.tick.checked = false;
         count();
       }
     });
