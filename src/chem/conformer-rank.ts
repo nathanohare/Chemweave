@@ -289,12 +289,24 @@ function moved(mol: Graph, xyz: number[], op: SymmetryOp): number[] {
   return next;
 }
 
+/** The heavy atoms of each molecule, by the bonds: a salt's ions, or a solvent drawn beside a compound, are apart. */
+export function heavyByMolecule(mol: Graph): number[][] {
+  const at = mol.atoms.map((_, i) => i), root = (i: number): number => { while (at[i] !== i) i = at[i]; return i; };
+  for (const b of mol.bonds ?? []) at[root(b.a)] = root(b.b);
+  const out = new Map<number, number[]>();
+  mol.atoms.forEach((x, i) => { if (x.z !== 1) { const k = mol.bonds ? root(i) : 0; out.set(k, [...(out.get(k) ?? []), i]); } });
+  return [...out.values()];
+}
+
+/** fittedRmsd of the molecule that fits worst, each fitted by itself: how a second one happens to lie beside the first makes no other form of it. */
+export const worstRmsd = (p: number[], q: number[], molecules: number[][]): number => molecules.reduce((worst, m) => Math.max(worst, fittedRmsd(p, q, m)), 0);
+
 /** Every different equivalent form of conformer `xyz` under `ops` (symmetryOps), its own first: a form an op leaves as it was (gauche butane turned end for end) counts once. */
 export function allForms(mol: Graph, xyz: number[], ops: SymmetryOp[]): number[][] {
-  const heavy = mol.atoms.map((x, i) => (x.z === 1 ? -1 : i)).filter((i) => i >= 0);
+  const each = heavyByMolecule(mol);
   const plain = (op: SymmetryOp) => !op.mirror && op.perm.every((j, i) => j < 0 || j === i);
   const key = (perm: number[], mirror: boolean) => `${mirror ? '-' : '+'}${perm.join(',')}`;
-  const keeps = ops.filter((op) => plain(op) || fittedRmsd(moved(mol, xyz, op), xyz, heavy) < SAME);
+  const keeps = ops.filter((op) => plain(op) || worstRmsd(moved(mol, xyz, op), xyz, each) < SAME);
   const out = [xyz], had = new Set<string>();
   const add = (g: SymmetryOp) => { for (const h of keeps) had.add(key(g.perm.map((j) => (j < 0 ? -1 : h.perm[j])), h.mirror !== g.mirror)); };
   const own = ops.find(plain);
