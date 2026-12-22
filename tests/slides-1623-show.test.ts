@@ -24,7 +24,7 @@ vi.mock('../src/deck/slide-view', async (orig) => ({
 
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
-import { MorphFrames, morphLook, Player } from '../src/deck/playback';
+import { MorphFrames, morphLook, Player, SlideFrames } from '../src/deck/playback';
 import { newAnim, type Anim } from '../src/deck/animation';
 import { ShowActions } from '../src/ui/show-actions';
 
@@ -145,6 +145,22 @@ describe('Morph from a slide whose animations moved things', () => {
     expect(drawn(m, 1)[0].alpha).toBeCloseTo(1, 6);
   });
 
+  it('shows a shape whose fill is set all the way see-through, with its outline and text, all the way', () => {
+    // both slides
+    const m = slides(() => [], undefined, { transparency: 1 }, { transparency: 1 });
+    for (const p of [0, 0.5, 1]) expect(drawn(m, p).map((q) => q.alpha), String(p)).toEqual([1]);
+    // to and from a filled one: they cross-fade, and nothing is gone at either end
+    for (const [a, b] of [[{ transparency: 1 }, {}], [{}, { transparency: 1 }]]) {
+      const f = slides(() => [], undefined, b, a);
+      expect(drawn(f, 0)[0].alpha).toBeCloseTo(1, 6);
+      const mid = drawn(f, 0.5);
+      expect(mid[0].alpha + mid[1].alpha).toBeCloseTo(1, 6);
+      expect(drawn(f, 1).at(-1)!.alpha).toBeCloseTo(1, 6);
+    }
+    // (and as see-through as an animation left it)
+    expect(drawn(slides(on('transparency', { opacity: 0.75 }), undefined, { transparency: 1 }, { transparency: 1 }), 0)[0].alpha).toBeCloseTo(0.25, 6);
+  });
+
   it('paints paragraphs flown far apart on a canvas a browser can make', () => {
     const m = slides((id) => [{ ...newAnim({ kind: 'caption', id, para: 1 } as never, 'path'), path: 'M 0 0 L 20 20 E' }], (d) =>
       d.addCaption({ x: 100, y: 100, runs: [{ text: 'First\nSecond' }], justify: 'left' } as never).id);
@@ -209,5 +225,40 @@ describe('Coming back from a zoom to a canvas slide', () => {
     expect([box()!.x1, box()!.x2]).toEqual([500, 600]);
     // (the audience's window is told which zoom, to find its box itself)
     expect(zoomed.mock.calls[1][4]).toBe([...doc.shapes.keys()][1]);
+  });
+});
+
+describe('Color Change on something see-through', () => {
+  it('ends in the new color alone, as see-through as Transparency made it', () => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Add', () => { id = doc.addShape({ ...RECT, x1: 100, y1: 100, x2: 200, y2: 200 } as never).id; });
+    const to = { kind: 'shape' as const, id };
+    const frames = new SlideFrames(page, doc, [{ ...newAnim(to, 'transparency'), opacity: 0.5 }, { ...newAnim(to, 'colour'), color: '#ff0000', duration: 1 }], 960, 540, 1, null);
+    const alphas = (done: number, t = -1) => {
+      const out: number[] = [], own: Record<string, unknown> = { globalAlpha: 1, drawImage: () => { out.push(own.globalAlpha as number); } };
+      frames.draw(new Proxy(own, { get: (o, k) => (k in o ? o[k as string] : noop), set: (o, k, v) => { o[k as string] = v; return true; } }) as never, done, t);
+      return out.slice(-2);
+    };
+    // (the last picture drawn is the new color's; before it, the slide behind)
+    expect(alphas(2)).toEqual([1, 0.5]);
+    // half way, the two together are as see-through as either alone
+    const [was, now] = alphas(1, 0.5);
+    expect(1 - (1 - was) * (1 - now)).toBeCloseTo(0.5, 6);
+  });
+});
+
+describe('A zoom picture that is turned and spun', () => {
+  it('shrinks into the upright box around its own corners', () => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Add', () => { id = doc.addShape({ ...RECT, x1: 100, y1: 100, x2: 260, y2: 190, rot: 45 } as never).id; });
+    const at = { x: 0, y: 0, k: 1 };
+    const frames = new SlideFrames(page, doc, [{ ...newAnim({ kind: 'shape', id }, 'spin'), turn: 45 }], 960, 540, 1, null);
+    Object.assign(frames, { at });
+    const b = frames.boxShown(doc.shapes.get(id)!, 1);
+    // (turned 90 degrees in all: 90 wide and 160 high, about its middle)
+    expect([b.x2 - b.x1, b.y2 - b.y1]).toEqual([expect.closeTo(90, 4), expect.closeTo(160, 4)]);
+    expect((b.x1 + b.x2) / 2).toBeCloseTo(180, 4);
   });
 });

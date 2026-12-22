@@ -41,6 +41,8 @@ export interface EditorHost {
   keys?(e: KeyboardEvent): boolean;
   /** The text has changed (a table's row grows with the text typed into a cell). */
   typed?(t: RichText): void;
+  /** Where the text starts in a box it is put in the middle or at the bottom of, or in a shape: as it grows it moves up, as it shows once done. */
+  startOf?(t: RichText): Vec;
   /** What the keys do, shown at the end of the bar (Tab moves between table cells). */
   hint?: string;
   /** An area the bar keeps clear of, besides the text (the whole table, for a cell). */
@@ -121,6 +123,8 @@ export class CaptionEditor {
   private padPressed = '';
   /** Touch mode: the latest hover move over the field, sent on to the drawing at the next frame. */
   private padMove: PointerEvent | null = null;
+  /** Where the text started, and where startOf put it then: the text moves by as much as startOf's answer does. */
+  private readonly start: { at: Vec; was: Vec | undefined };
   private readonly closeMenuOutside = (e: Event) => { if (this.menu && !this.menu.contains(e.target as Node)) this.closeMenu(); };
 
   constructor(
@@ -134,6 +138,7 @@ export class CaptionEditor {
     private turn = 0,
   ) {
     this.ed = new TextEditing(initial, defaults, h.measure, h.defaultSize);
+    this.start = { at, was: h.startOf?.(this.ed.t) };
     this.ed.onChange = (kind) => this.changed(kind);
     this.ed.onTyped = (typed) => afterTyping(this.ed, typed);
     const d = h.host.ownerDocument;
@@ -653,7 +658,9 @@ export class CaptionEditor {
     }
     // (turned text runs along a line turned about where it starts)
     const t = (this.turn * Math.PI) / 180;
-    this.done({ ...r, x: this.at.x + along * Math.cos(t), y: this.at.y + along * Math.sin(t) });
+    // (from where it started: what was typed is put in its box, where that is kept, by the change itself)
+    const { at } = this.start;
+    this.done({ ...r, x: at.x + along * Math.cos(t), y: at.y + along * Math.sin(t) });
     this.h.redraw();
   }
 
@@ -664,6 +671,8 @@ export class CaptionEditor {
     this.caretOn = true;
     if (kind === 'text' || !this.ed.composing) this.syncInput();
     if (kind === 'text') this.h.typed?.(this.ed.t);
+    const { at, was } = this.start, now = kind === 'text' && was ? this.h.startOf?.(this.ed.t) : undefined;
+    if (now && was) this.at = { x: at.x + now.x - was.x, y: at.y + now.y - was.y };
     this.textBar.refresh();
     this.place();
     this.h.redraw();

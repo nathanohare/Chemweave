@@ -586,7 +586,9 @@ export class SlideFrames {
 
   /** The box a shape shows in, in CSS pixels: a turned shape's turned one, moved, grown or turned by its animations, which a zoom grows from and shrinks into. */
   boxShown(s: Shape, done: number, fired?: Map<string, { done: number; t: number }>): Rect {
-    const { x, y, k } = this.at, b = this.movedBox('shapes', s.id, shapeBox(s), done, fired);
+    // (its own corners turned, then moved and turned: not the upright box around the turned shape)
+    const { x, y, k } = this.at, mv = this.motionIn((part) => part.sel.shapes.has(s.id), done, fired);
+    const b = mv ? boundsBy(mv, { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }, shapeTurn(s)) : shapeBox(s);
     return { x1: x + b.x1 * k, y1: y + b.y1 * k, x2: x + b.x2 * k, y2: y + b.y2 * k };
   }
 
@@ -666,12 +668,6 @@ export class SlideFrames {
       const id = Math.min(...L.part.sel.captions);
       return this.layers.filter((o) => o.part.para !== undefined && o.part.sel.captions.has(id)).reduce((b, o) => unionRect(b, o.box), L.box);
     });
-  }
-
-  /** A box on the slide (points) as the animations played so far show the shape's part: the box around its corners moved, grown and turned as draw() does. */
-  private movedBox(kind: 'shapes' | 'captions', id: number, b: Rect, done: number, fired?: Map<string, { done: number; t: number }>): Rect {
-    const mv = this.motionIn((part) => part.sel[kind].has(id), done, fired);
-    return mv ? boundsBy(mv, b) : b;
   }
 
   /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>`, with each atom's and arrow's, `atom:<id>` and `arrow:<id>` (worked out once for each version of the slide). */
@@ -774,13 +770,17 @@ export class SlideFrames {
         if (!e?.color || (e.mix <= 0 && !e.was)) { ctx.drawImage(own, L.x, L.y); return; }
         // changing colour: the colour it had (or its own), the new one over it
         const tint = (colour: string) => (view ? this.turnedTint(L, colour) : this.tinted(L, colour));
-        const a0 = ctx.globalAlpha;
-        ctx.drawImage(e.was && e.mix < 1 ? tint(e.was) : own, L.x, L.y);
-        if (e.mix > 0) {
-          ctx.globalAlpha = a0 * Math.min(1, e.mix);
-          ctx.drawImage(tint(e.color), L.x, L.y);
-          ctx.globalAlpha = a0;
+        // (as see-through together as it is meant to be: the old color fades as the new one comes over it, and is gone at the end)
+        const a0 = ctx.globalAlpha, over = a0 * Math.min(1, e.mix);
+        if (e.mix < 1) {
+          ctx.globalAlpha = over < 1 ? (a0 - over) / (1 - over) : 1;
+          ctx.drawImage(e.was ? tint(e.was) : own, L.x, L.y);
         }
+        if (e.mix > 0) {
+          ctx.globalAlpha = over;
+          ctx.drawImage(tint(e.color), L.x, L.y);
+        }
+        ctx.globalAlpha = a0;
       };
       if (!run) { paint(); ctx.restore(); continue; }
       const a = run.anim, p = a.exit ? 1 - run.p : run.p;
@@ -937,9 +937,9 @@ const putBy = (at: Placed, q: Vec): Vec => {
   return { x: t.x + at.m.x, y: t.y + at.m.y };
 };
 
-/** The upright box around a box where a placement puts it. */
-function boundsBy(at: Placed, b: Rect): Rect {
-  const pts = [{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }].map((q) => putBy(at, q));
+/** The upright box around a box (turned `rot` degrees about its middle) where a placement puts it. */
+function boundsBy(at: Placed, b: Rect, rot = 0): Rect {
+  const pts = [{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }].map((q) => putBy(at, rot ? turnAbout(q, middleOf(b), rot) : q));
   const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
   return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
 }
@@ -1213,8 +1213,9 @@ export class MorphFrames {
     ctx.rect((x + sr.x1 * k) * d, (y + sr.y1 * k) * d, (sr.x2 - sr.x1) * k * d, (sr.y2 - sr.y1) * k * d);
     ctx.clip();
     /** A piece with its middle at `c`, `size` big before it is turned, turned `rot` and see-through `alpha` in all: what its picture has of these already is left out. */
-    const put = (pc: Piece, c: Vec, size: Piece['size'], rot: number, alpha: number, share: number) => {
-      const a = share * Math.min(1, alpha / Math.max(1e-6, pc.drawn.alpha));
+    const put = (pc: Piece, c: Vec, size: Piece['size'], rot: number, alpha: number, share: number, whole = pc.alpha) => {
+      // (a fill set all the way see-through says nothing of the outline and text, which show: only what animations did counts)
+      const a = share * (hollow(pc) ? whole : Math.min(1, alpha / pc.drawn.alpha));
       if (a <= 0) return;
       ctx.globalAlpha = Math.min(1, a);
       const X = (x + c.x * k) * d, Y = (y + c.y * k) * d;
@@ -1236,6 +1237,7 @@ export class MorphFrames {
       }
       ctx.restore();
     };
+    const hollow = (pc: Piece) => pc.drawn.alpha < 1e-3;
     const turnOf = (pc: Piece) => pc.drawn.rot + pc.rot, solid = (pc: Piece) => pc.drawn.alpha * pc.alpha;
     const alone = (pc: Piece, share: number) => put(pc, middleOf(pc.box), pc.size, turnOf(pc), solid(pc), share);
     const mix = (a: number, b: number) => a + (b - a) * e;
@@ -1247,7 +1249,9 @@ export class MorphFrames {
       // (turned the shorter way round)
       const by = turnOf(B) - turnOf(A), rot = turnOf(A) + (by - 360 * Math.round(by / 360)) * e, alpha = mix(solid(A), solid(B));
       // (one see-through on its slide, the other by its animation: only the fill is on the slide, so they cross-fade)
-      if (A.key === B.key && A.role === B.role && A.look === B.look && A.drawn.alpha === B.drawn.alpha) put(e < 0.5 ? A : B, c, size, rot, alpha, 1);
+      if (A.key === B.key && A.role === B.role && A.look === B.look && A.drawn.alpha === B.drawn.alpha) put(e < 0.5 ? A : B, c, size, rot, alpha, 1, mix(A.alpha, B.alpha));
+      // (to or from one with no fill to see: each as its animations have it, or the outline would go as the fill does)
+      else if (hollow(A) || hollow(B)) { const seen = mix(A.alpha, B.alpha); put(A, c, size, rot, A.drawn.alpha * seen, 1 - e, seen); put(B, c, size, rot, B.drawn.alpha * seen, e, seen); }
       else { put(A, c, size, rot, alpha, 1 - e); put(B, c, size, rot, alpha, e); }
     }
     this.to.forEach((pc, j) => { if (!pairedB.has(j)) alone(pc, e); });

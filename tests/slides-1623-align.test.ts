@@ -112,6 +112,52 @@ describe('Align Text', () => {
     expect(doc.captions.get(id)!.x).toBeGreaterThan(one.x + 15);
   });
 
+  it('shows the text at the bottom or in the middle while it is typed, where it is once done', () => {
+    for (const at of ['bottom', 'middle'] as const) {
+      const doc = new Doc(), ed = editorOf(doc), id = fixedBox(doc).id;
+      pick(ed, { captions: [id] });
+      ed.setTextBox({ kind: 'align', at });
+      const low = doc.captions.get(id)!;
+      ed.typeInto(id);
+      const typing = ed['captionEd']!, was = typing.box();
+      expect((typing as unknown as { at: { y: number } }).at.y).toBe(low.y);
+      typing.ed.move('textEnd', false);
+      typing.ed.type('\nCool\nFilter');
+      const now = typing.box(), grown = now.y2 - now.y1 - (was.y2 - was.y1);
+      expect(grown).toBeGreaterThan(20);
+      // (to within the room between lines, which this page without slide styles counts its own way)
+      expect(Math.abs(now.y2 - was.y2 - (at === 'middle' ? grown / 2 : 0))).toBeLessThan(3);
+      const y = (typing as unknown as { at: { y: number } }).at.y;
+      ed.closeCaption();
+      // (no jump when typing stops, and the box is where it was)
+      const done = doc.captions.get(id)!;
+      expect(done.y).toBeCloseTo(y, 6);
+      expect(done.y - done.inBox!.dy).toBeCloseTo(low.y - low.inBox!.dy, 6);
+    }
+  });
+
+  it('keeps the text in the middle of a shape while it is typed', () => {
+    const doc = new Doc(), ed = editorOf(doc);
+    const id = setUp(doc, () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 100, y1: 100, x2: 400, y2: 300, text: { runs: [{ text: 'Reflux', size: 20 }] } } as never)).id;
+    ed.editGeoText(id);
+    const t = ed['captionEd']!, middle = () => (t.box().y1 + t.box().y2) / 2, was = middle();
+    t.ed.type('Cool\nFilter\n');
+    expect(middle()).toBeCloseTo(was, 6);
+  });
+
+  it('types in a shape flipped top to bottom where its text is drawn, upside down', () => {
+    const doc = new Doc(), ed = editorOf(doc);
+    const id = setUp(doc, () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 100, y1: 100, x2: 400, y2: 300, flipV: true, textValign: 'bottom', text: { runs: [{ text: 'Reflux', size: 20 }] } } as never)).id;
+    ed.editGeoText(id);
+    const t = ed['captionEd'] as unknown as { at: { x: number; y: number }; turn: number; ed: { type(s: string): void } };
+    expect(t.turn).toBe(180);
+    // (its bottom is the top of the shape as it is flipped)
+    expect(t.at.y).toBeLessThan(200);
+    const from = t.at.y;
+    t.ed.type('Cool\n');
+    expect(t.at.y).toBeGreaterThan(from);
+  });
+
   it('works on titles and shapes with the text boxes picked together, and leaves a box that grows with its text alone', () => {
     const d = deck(), doc = d.host, ed = editorOf(doc);
     const title = [...doc.captions.values()].find((c) => c.ph === 'title')!;

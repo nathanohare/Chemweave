@@ -7,7 +7,8 @@ import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type Guide
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity, putInBox, type ParaStyle } from '../model';
+import type { RichText } from '../text/editing';
 import { doubleBondGap, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -45,14 +46,32 @@ import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } f
 
 /** Does this text have a box of a height of its own (a placeholder, or a text box that doesn't grow with its text)? */
 const hasBoxHeight = (c: Caption): boolean => c.boxH !== undefined && (!!c.ph || !!c.fit);
-/** A reaction step's animation settings for the step run backward: each atom pair, shift and slide the other way, in the atoms of what is the starting material now. */
-function reverseMorph(m: MorphStep): MorphStep {
-  const to = new Map(m.pairs), has = (ids: number[]) => ids.every((id) => to.has(id)), of = (id: number) => to.get(id)!;
-  // (a shift or slide of atoms with no pair chosen has nothing to say where it goes: left out)
-  const shifts = m.shifts?.filter(has).map(([u, v, w]): [number, number, number] => [of(u), of(w), of(v)]);
-  const slides = m.slides?.filter((s) => has(s.flat())).map(([s, t]): [[number, number], [number, number]] => [[of(t[0]), of(t[1])], [of(s[0]), of(s[1])]]);
-  const { pairs, shifts: _shifts, slides: _slides, ...rest } = m;
-  return { ...rest, ...(pairs ? { pairs: pairs.map(([a, b]): [number, number] => [b, a]) } : {}), ...(shifts?.length ? { shifts } : {}), ...(slides?.length ? { slides } : {}) };
+/** The atoms a step's shifts and slides name that it has no saved pair for (Animate Reaction pairs them by itself). */
+export function unpairedMoves(m: MorphStep | undefined): number[] {
+  if (!m?.shifts?.length && !m?.slides?.length) return [];
+  const paired = new Set((m.pairs ?? []).map(([a]) => a));
+  return [...new Set([...(m.shifts ?? []).flat(), ...(m.slides ?? []).flat(2)])].filter((id) => !paired.has(id));
+}
+/**
+ * A reaction step's animation settings for the step run backward: each atom pair, shift and slide the other way, in the
+ * atoms of what is the starting material now. `auto`: the pairs Animate Reaction makes by itself, for atoms a shift or
+ * slide names that have none saved (those are saved with it, so it means the same step). `lost`: how many had no pair.
+ */
+function reverseMorph(doc: Doc, m: MorphStep, auto?: ReadonlyMap<number, number>): { morph: MorphStep; lost: number } {
+  const to = new Map(m.pairs), added = new Map<number, number>();
+  for (const id of unpairedMoves(m)) { const b = auto?.get(id); if (b !== undefined) { to.set(id, b); added.set(id, b); } }
+  const has = (ids: number[]) => ids.every((id) => to.has(id)), of = (id: number) => to.get(id)!;
+  // (either end of a shift's bond can be the one that walks: the one bonded to where it goes)
+  const shifts = (m.shifts ?? []).filter(has).map(([u, v, w]): [number, number, number] => (doc.bondBetween(u, w) && !doc.bondBetween(v, w) ? [of(v), of(w), of(u)] : [of(u), of(w), of(v)]));
+  const slides = (m.slides ?? []).filter((s) => has(s.flat())).map(([s, t]): [[number, number], [number, number]] => [[of(t[0]), of(t[1])], [of(s[0]), of(s[1])]]);
+  const used = new Set([...shifts.flat(), ...slides.flat(2)]);
+  const pairs = [...(m.pairs ?? []), ...[...added].filter(([, b]) => used.has(b))].map(([a, b]): [number, number] => [b, a]);
+  const { pairs: was, shifts: _shifts, slides: _slides, exact, ...rest } = m;
+  return {
+    // ("only these pairs" was said of pairs chosen: not of those added here to a step with none)
+    morph: { ...rest, ...(was || pairs.length ? { pairs } : {}), ...(exact && was?.length ? { exact } : {}), ...(shifts.length ? { shifts } : {}), ...(slides.length ? { slides } : {}) },
+    lost: (m.shifts?.length ?? 0) + (m.slides?.length ?? 0) - shifts.length - slides.length,
+  };
 }
 /** Can text be typed in this shape? */
 const takesText = (s: Shape): boolean => s.kind === 'geo' && !isInk(s);
@@ -4480,10 +4499,14 @@ export class Editor {
     return arrows.length;
   }
 
-  /** Turn each picked curved arrow round: the same line, pointing back the way it came. Gives how many. */
-  reverseArrows(): number {
+  /**
+   * Turn each picked curved arrow round: the same line, pointing back the way it came. Gives how many.
+   * `auto`: the atom pairs Animate Reaction makes by itself for an arrow's step (needed when `reverseNeedsPairs`).
+   */
+  reverseArrows(auto?: (arrow: number) => ReadonlyMap<number, number>): number {
     const arrows = this.pickedPaths();
     if (!arrows.length) return 0;
+    let lost = 0;
     this.doc.edit('Reverse Arrow', () => {
       for (const r of arrows) {
         const tail = r.head, head = r.tail;
@@ -4495,7 +4518,11 @@ export class Editor {
         if (pin) patch.pin = pin;
         // the starting materials and products kept with it (chosen by hand, or from a file) change ends too
         if (r.step) patch.step = { ...r.step, reactants: r.step.products, products: r.step.reactants };
-        if (r.morph) patch.morph = reverseMorph(r.morph);
+        if (r.morph) {
+          const back = reverseMorph(this.doc, r.morph, unpairedMoves(r.morph).length ? auto?.(r.id) : undefined);
+          patch.morph = back.morph;
+          lost += back.lost;
+        }
         // the shapes its ends are stuck to change ends with them
         if (r.from || r.to) Object.assign(patch, { from: r.to, to: r.from });
         // (one stuck to atoms keeps the line it was given, as one bent by hand does: rerouting leaves it be)
@@ -4506,7 +4533,13 @@ export class Editor {
       }
     });
     this.changed();
+    if (lost) this.onNotice(`Animate Reaction: ${lost === 1 ? 'a shift or double bond move typed for this step was' : `${lost} shifts or double bond moves typed for the step were`} left out, as the atoms couldn\'t be paired with the other side.`);
     return arrows.length;
+  }
+
+  /** Does Reverse Direction need the pairs Animate Reaction makes (a shift or slide was typed for a picked arrow's step with no pairs saved)? */
+  get reverseNeedsPairs(): boolean {
+    return this.pickedPaths().some((r) => unpairedMoves(r.morph).length > 0);
   }
 
   /** Smooth every corner of the picked curved arrows (Smooth Path), or redraw them with as few curves as keep their shape (Simplify Path). Gives how many changed. */
@@ -10809,6 +10842,10 @@ export class Editor {
       refused: (message: string) => this.onNotice(message),
       // a text box on a slide or design page shows its own frame and handles
       framed: this.textFirst && !!c,
+      ...(c?.inBox ? { startOf: (t: RichText) => {
+        const now = putInBox({ ...c, runs: t.runs, paras: t.paras, wrap: t.wrap, lineHeight: t.lineHeight, lineSpacing: t.lineSpacing }, base, st.captionSize);
+        return { x: now.x, y: now.y };
+      } } : {}),
     };
     // (on a slide, lines spaced as PowerPoint spaces them, as they are drawn)
     const lines = this.r.slideLines();
@@ -11141,7 +11178,12 @@ export class Editor {
     const s = doc.shapes.get(id);
     if (!s || s.kind !== 'geo' || isInk(s)) return;
     // where the first line starts: from the text there, or from a space while it's empty
-    const g = this.r.geoText(s, s.text?.runs.length ? s.text : { runs: [{ text: ' ' }] })!;
+    // (text in a shape flipped top to bottom is upside down, as it is drawn: laid out as for the half-turned shape)
+    const as = s.flipV ? { ...s, flipH: !s.flipH, flipV: false } : s;
+    const textAt = (t: { runs: TextRun[]; paras?: ParaStyle[] }, justify = s.textAlign) => this.r.geoText({ ...as, textAlign: justify }, t.runs.some((q) => q.text) ? { runs: t.runs, paras: t.paras } : { runs: [{ text: ' ' }] })!;
+    const g = textAt(s.text ?? { runs: [] });
+    // a turned shape's text is typed turned with it
+    const rot = shapeTurn(s) + (s.flipV ? 180 : 0), mid = shapeMid(s);
     const size = this.r.geoTextSize();
     this.sel = emptySel();
     this.sel.shapes.add(id);
@@ -11162,10 +11204,9 @@ export class Editor {
       refused: (message: string) => this.onNotice(message),
       hint: 'Enter: new line · Esc: done',
       around: () => shapeBox(doc.shapes.get(id) ?? s),
+      startOf: (t: RichText) => { const q = textAt(t, t.justify); return turnAbout({ x: q.x, y: q.y }, mid, rot); },
     };
     const wrap = Math.max(4, g.area.x2 - g.area.x1);
-    // a turned shape's text is typed turned with it
-    const rot = shapeTurn(s), mid = shapeMid(s);
     const ed = new CaptionEditor(host, turnAbout({ x: g.x, y: g.y }, mid, rot), { runs: s.text?.runs ?? [], paras: s.text?.paras, justify: s.textAlign ?? 'center', wrap, ...this.r.slideLines() }, {}, (res) => {
       if (this.captionEd === ed) { this.captionEd = null; this.captionEdId = null; }
       this.r.geoEdit = null;
