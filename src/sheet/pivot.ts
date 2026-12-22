@@ -68,7 +68,55 @@ export interface PivotTable {
   emptyText?: string;
   /** The cells the report filled last time (cleared before it is written again). */
   last?: Range;
+  /** Its parts in the Excel file it came from, when it can't be laid out here (see KeptPivot). */
+  file?: KeptPivot;
 }
+
+/** A pivot cache as Excel's file had it. PivotTables that share a cache in the file share this object. */
+export interface KeptPivotCache {
+  xml: string;
+  records?: string;
+  /** Its links outside the file (the workbook its records are in), by the ids its XML has them by. */
+  links: { id: string; type: string; target: string }[];
+}
+
+/**
+ * An Excel PivotTable this program can't lay out (dates grouped into months, a calculated field,
+ * records in another workbook): its parts as the file had them, written back while nothing about its fields
+ * is changed here. Moved or renamed cells, sheets and tables are followed when it is written.
+ */
+export interface KeptPivot {
+  /** What the PivotTable said when it was read (pivotPrint). */
+  print: string;
+  /** The fields of its cache that Excel made (groups of another field's items, calculated fields) or put items of its own in, by name. */
+  made?: string[];
+  /** The report shows some of those: laying it out from its source would lose them. */
+  grouped?: boolean;
+  table: string;
+  cache: KeptPivotCache;
+  /** Its source and place as read. */
+  source: string;
+  at: { row: number; col: number };
+  /** How big its report was when it was read. */
+  size?: { rows: number; cols: number };
+  /** The file's number formats and differential formats its XML points at by number. */
+  numFmts: Record<string, string>;
+  dxfs: Record<string, string>;
+  /** Compared as what it says, not by the text of its parts, whose records can be many megabytes (Workbook.edit compares PivotTables by value). */
+  toJSON?(): unknown;
+}
+
+/** What a PivotTable's fields and options say, other than its name, source and place, which are followed. */
+export function pivotPrint(pt: PivotTable): string {
+  return JSON.stringify([
+    pt.rows, pt.cols, pt.filters, pt.values.map((v) => [v.field, v.fn, v.name ?? '', v.showAs ?? 'normal', v.numFmt ?? '']),
+    Object.keys(pt.hidden).sort().map((f) => [f, [...pt.hidden[f]].sort()]).filter(([, l]) => l.length),
+    pt.layout, pt.subtotals, pt.grandRows, pt.grandCols, !!pt.valuesOnRows, [...(pt.descending ?? [])].sort(), pt.emptyText ?? null,
+  ]);
+}
+
+/** Are a PivotTable's parts from Excel's file still what it says? */
+export const filePivot = (pt: PivotTable): KeptPivot | undefined => (pt.file && pt.file.print === pivotPrint(pt) ? pt.file : undefined);
 
 /** The items hidden in a field (a field named like an object method, toString, has none unless it was set). */
 export const hiddenItems = (pt: Pick<PivotTable, 'hidden'>, field: string): string[] =>

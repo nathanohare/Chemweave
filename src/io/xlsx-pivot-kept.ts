@@ -1,0 +1,207 @@
+// PivotTables this program can't lay out, kept as Excel's file had them: ones with dates or
+// numbers put in groups, calculated fields or items, or records that aren't where they can be read
+// (another workbook). Their pivot table and cache parts (ECMA-376 Part 1, 18.10) are written back
+// with what they point at outside themselves brought up to date: the cache's number, the cells
+// the report and its records are in now, and the workbook's number and differential formats.
+
+import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
+import { pivotLostText } from './picture-note';
+import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
+import type { Sheet, Workbook } from '../sheet/workbook';
+import { parseRange, rangeName } from '../sheet/refs';
+import { nameTarget } from '../sheet/names';
+import { sourceRange, blockValues } from '../sheet/pivot-sheet';
+import { pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
+
+const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+
+/** The workbook's formats that pivot parts point at by number: number formats by id, and the dxf elements in order. */
+export interface PivotFormats { numFmts: ReadonlyMap<number, string>; dxfs: string[] }
+
+const every = (root: Element, name: string) => [...root.getElementsByTagNameNS('*', name)];
+const bare = (d: Document) => new XMLSerializer().serializeToString(d.documentElement);
+
+/**
+ * The numbers of a cache's fields that hold what Excel made rather than read from a column: groups of
+ * a field's items, a calculated field, or a field with calculated items. (A date column whose
+ * groups are fields of their own has a fieldGroup with only `par`: its own items are the column's.)
+ */
+function madeInExcel(cache: Element): Set<number> {
+  const made = new Set<number>();
+  const fields = kids(kid(cache, 'cacheFields'), 'cacheField');
+  fields.forEach((f, i) => {
+    if (!onOff(f.getAttribute('databaseField'), true) || f.getAttribute('formula') !== null || kid(f, 'fieldGroup', 'groupItems') || kid(f, 'fieldGroup', 'rangePr')) made.add(i);
+  });
+  for (const it of kids(kid(cache, 'calculatedItems'), 'calculatedItem')) {
+    const of = [it.getAttribute('field'), ...every(it, 'reference').map((r) => r.getAttribute('field'))].filter((x): x is string => x !== null && /^\d+$/.test(x)).map(Number);
+    // (one that doesn't say whose it is may be any field's)
+    for (const i of of.length ? of : fields.keys()) made.add(i);
+  }
+  return made;
+}
+
+/** The numbers of the fields a PivotTable shows: on its rows, columns and filters, and its values. */
+function shownFields(t: Element): Set<number> {
+  const shown = new Set<number>();
+  kids(kid(t, 'pivotFields'), 'pivotField').forEach((f, i) => { if (f.getAttribute('axis')) shown.add(i); });
+  for (const d of kids(kid(t, 'dataFields'), 'dataField')) shown.add(Number(d.getAttribute('fld')));
+  return shown;
+}
+
+/** What a kept PivotTable is when compared or copied as JSON: what it said, without its parts. */
+function asPrint(this: KeptPivot): string { return this.print; }
+
+/** A PivotTable's parts as the file has them (`caches`: the ones read so far, by part, shared by its PivotTables). */
+export function keepPivot(pkg: PackageReader, table: Document, cache: Document, cachePath: string, pt: PivotTable, formats: PivotFormats, caches: Map<string, KeptPivotCache>): KeptPivot {
+  let kept = caches.get(cachePath);
+  if (!kept) {
+    kept = {
+      xml: pkg.text(cachePath) ?? bare(cache),
+      links: [...pkg.rels(cachePath)].filter(([, r]) => r.external).map(([id, r]) => ({ id, type: r.type, target: r.target })),
+    };
+    caches.set(cachePath, kept);
+  }
+  const t = table.documentElement;
+  const numFmts: Record<string, string> = {}, dxfs: Record<string, string> = {};
+  for (const el of [...every(t, 'pivotField'), ...every(t, 'dataField'), ...every(cache.documentElement, 'cacheField')]) {
+    const id = el.getAttribute('numFmtId');
+    const code = id && Number(id) >= 164 ? formats.numFmts.get(Number(id)) : undefined;
+    if (id && code !== undefined) numFmts[id] = code;
+  }
+  for (const el of every(t, 'format')) {
+    const id = el.getAttribute('dxfId');
+    if (id && formats.dxfs[Number(id)] !== undefined) dxfs[id] = formats.dxfs[Number(id)];
+  }
+  const made = madeInExcel(cache.documentElement), shown = shownFields(t);
+  const names = kids(kid(cache.documentElement, 'cacheFields'), 'cacheField').map((f) => f.getAttribute('name') ?? '');
+  return {
+    print: '', ...(made.size ? { made: [...made].map((i) => names[i]).filter(Boolean) } : {}), ...([...made].some((i) => shown.has(i)) ? { grouped: true } : {}),
+    table: bare(table), cache: kept, source: pt.source, at: pt.at, numFmts, dxfs,
+  };
+}
+
+/** Keep a PivotTable's parts with it, now that it is known to need them (with its records, which can be large, only now). */
+export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, caches: ReadonlyMap<string, KeptPivotCache>): void {
+  const part = [...caches].find(([, c]) => c === file.cache)?.[0];
+  if (part && file.cache.records === undefined) {
+    const records = [...pkg.rels(part).values()].find((r) => r.type === PIVOT_REL.records && !r.external)?.target;
+    const text = records ? pkg.text(records) : null;
+    if (text) file.cache.records = text;
+  }
+  const L = pt.last;
+  pt.file = { ...file, print: pivotPrint(pt), ...(L ? { size: { rows: L.r2 - L.r1 + 1, cols: L.c2 - L.c1 + 1 } } : {}), toJSON: asPrint };
+}
+
+/** Were rows or columns deleted from inside a kept PivotTable's report? Its parts still lay out the ones that are gone. */
+function reportCut(pt: PivotTable, file: KeptPivot): boolean {
+  const L = pt.last, was = file.size;
+  return !!L && !!was && (L.r2 - L.r1 + 1 < was.rows || L.c2 - L.c1 + 1 < was.cols);
+}
+
+/** Must a PivotTable just read keep its parts: does it have fields Excel made, or can't it be laid out here from its source as it is? */
+export function needsFile(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot): boolean {
+  if (file.made) return true;
+  const at = sourceRange(wb, pt.source, s);
+  if (typeof at === 'string') return true;
+  // (its heading and first record are enough to know its fields)
+  const src = sourceOf(blockValues(at.sheet, { ...at.range, r2: Math.min(at.range.r2, at.range.r1 + 1) }));
+  if (typeof src === 'string') return true;
+  const has = new Set(src.fields);
+  return [...pt.rows, ...pt.cols, ...pt.filters, ...pt.values.map((v) => v.field)].some((f) => !has.has(f));
+}
+
+/** Point an element's number format at the workbook being written (none when the file's isn't known). */
+function renumber(el: Element, attr: string, known: Record<string, string>, number: (what: string) => number): boolean {
+  const id = el.getAttribute(attr);
+  if (id === null) return true;
+  if (Object.prototype.hasOwnProperty.call(known, id)) { el.setAttribute(attr, String(number(known[id]))); return true; }
+  el.removeAttribute(attr);
+  return false;
+}
+
+/** Write a kept PivotTable's parts: the workbook's entry for its cache when that is new, or null when the parts can't be written. */
+export function writeKeptPivot(
+  pkg: Package, wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, sheetPath: string, no: number,
+  written: Map<KeptPivotCache, number>, formats: { numFmt: (code: string) => number; dxf: (el: string) => number },
+): { cache?: string } | null {
+  const parse = (text: string) => new DOMParser().parseFromString(text, 'application/xml');
+  const table = parse(file.table), t = table.documentElement;
+  const loc = kid(t, 'location');
+  const R = loc ? parseRange(loc.getAttribute('ref') ?? '') : null;
+  if (!loc || !R || reportCut(pt, file)) return null;
+
+  const numbers = (el: Element) => {
+    const id = Number(el.getAttribute('numFmtId'));
+    // (a built-in format has the same number in every workbook, 18.8.30)
+    if (id >= 164) renumber(el, 'numFmtId', file.numFmts, formats.numFmt);
+  };
+
+  let cacheNo = written.get(file.cache);
+  let entry: string | undefined;
+  if (cacheNo === undefined) {
+    const cache = parse(file.cache.xml), c = cache.documentElement;
+    if (c.localName !== 'pivotCacheDefinition') return null;
+    cacheNo = no;
+    written.set(file.cache, cacheNo);
+    every(c, 'cacheField').forEach(numbers);
+    followSource(wb, s, pt, file, kid(c, 'cacheSource', 'worksheetSource'));
+    const path = `xl/pivotCache/pivotCacheDefinition${cacheNo}.xml`;
+    for (const l of file.cache.links) pkg.relate(path, l.type, l.target, true, l.id);
+    c.removeAttributeNS(RNS, 'id');
+    if (file.cache.records) {
+      c.setAttributeNS(RNS, 'r:id', pkg.relate(path, PIVOT_REL.records, `pivotCacheRecords${cacheNo}.xml`));
+      pkg.add(`xl/pivotCache/pivotCacheRecords${cacheNo}.xml`, file.cache.records, PIVOT_CT.records);
+    }
+    pkg.add(path, HEAD + bare(cache), PIVOT_CT.cache);
+    entry = `<pivotCache cacheId="${cacheNo}" r:id="${pkg.relate('xl/workbook.xml', PIVOT_REL.cache, `pivotCache/pivotCacheDefinition${cacheNo}.xml`)}"/>`;
+  }
+
+  t.setAttribute('cacheId', String(cacheNo));
+  t.setAttribute('name', pt.name);
+  // the report's cells, moved with the PivotTable
+  const down = pt.at.row - file.at.row, right = pt.at.col - file.at.col;
+  loc.setAttribute('ref', rangeName({ r1: R.r1 + down, c1: R.c1 + right, r2: R.r2 + down, c2: R.c2 + right }));
+  [...every(t, 'pivotField'), ...every(t, 'dataField')].forEach(numbers);
+  for (const f of every(t, 'format')) {
+    // (a format's look is what it is for: one whose look isn't known goes)
+    if (f.hasAttribute('dxfId') && !renumber(f, 'dxfId', file.dxfs, formats.dxf)) f.remove();
+  }
+  const list = kid(t, 'formats');
+  if (list) { const n = kids(list, 'format').length; if (n) list.setAttribute('count', String(n)); else list.remove(); }
+  // what points at parts of the workbook not written as they were: the sheet's highlight rules by
+  // priority (18.10.1.18) and PivotCharts' formats (18.10.1.12)
+  for (const name of ['conditionalFormats', 'chartFormats']) for (const el of every(t, name)) {
+    const ext = el.parentElement;
+    if (ext?.localName === 'ext') { const all = ext.parentElement; ext.remove(); if (all && !all.children.length) all.remove(); } else el.remove();
+  }
+  // (a PivotTable style of the workbook's own isn't written)
+  const look = kid(t, 'pivotTableStyleInfo');
+  if (look && !/^PivotStyle(Light|Medium|Dark)\d+$/.test(look.getAttribute('name') ?? 'PivotStyleLight16')) look.setAttribute('name', 'PivotStyleLight16');
+
+  const path = `xl/pivotTables/pivotTable${no}.xml`;
+  pkg.add(path, HEAD + bare(table), PIVOT_CT.table);
+  pkg.relate(path, PIVOT_REL.cache, `../pivotCache/pivotCacheDefinition${cacheNo}.xml`);
+  pkg.relate(sheetPath, PIVOT_REL.table, `../pivotTables/pivotTable${no}.xml`);
+  return entry ? { cache: entry } : {};
+}
+
+/** Say where the records are now, when cells, a sheet or a table were moved or renamed here since. */
+function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, ws: Element | null): void {
+  if (!ws || pt.source === file.source || ws.getAttributeNS(RNS, 'id')) return;
+  const text = pt.source.trim().replace(/^=/, '');
+  const at = sourceRange(wb, pt.source, s);
+  if (typeof at === 'string') return;
+  if (nameTarget(text)) {
+    ws.removeAttribute('name');
+    ws.setAttribute('ref', rangeName(at.range));
+    ws.setAttribute('sheet', at.sheet.name);
+  } else {
+    ws.removeAttribute('ref');
+    ws.setAttribute('name', text);
+  }
+}
+
+/** Said when a PivotTable can't be saved as one. */
+export const pivotLostNote = (pt: PivotTable): string =>
+  pivotLostText(pt.name, pt.file && reportCut(pt, pt.file) ? 'has had rows or columns deleted from its report' : "couldn't be laid out from its source");

@@ -1,0 +1,2 @@
+Fixed: Spreadsheet: an Excel PivotTable with grouped dates or numbers, a calculated field, or records in another workbook stays a PivotTable when the workbook is saved here. Before, saving left only its cells, without a word. Refresh it in Excel; changing its fields here lays it out again without the groups and calculated fields, and says so.
+Fixed: Spreadsheet: saving an .xlsx file says so when a PivotTable can't be laid out from its source, or had rows or columns deleted from its report, and only its cells are saved. AutoSave says so once.

@@ -5,7 +5,7 @@
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
 import { startsAsCdxml } from './io/cdxml-sniff';
-import { isPictureNote } from './io/picture-note';
+import { isPictureNote, isPivotLostNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
@@ -432,9 +432,9 @@ export function saveNoteWith(base: string, notes: string[]): string {
   return `${/[.!?]$/.test(base) ? base : `${base}.`} ${said.join(' ')}`;
 }
 
-/** The picture notes among a save's notes (each once, the left-out one beside a gray-box one), as a field of the save's result. */
+/** The notes of what a save could not keep, pictures and PivotTables, among its notes (each once, the left-out one beside a gray-box one), as a field of the save's result. */
 export function pictureNoteOf(notes: string[]): { pictureNote?: string } {
-  const n = [...new Set(notes.filter(isPictureNote))].join(' ');
+  const n = [...new Set(notes.filter((x) => isPictureNote(x) || isPivotLostNote(x)))].join(' ');
   return n ? { pictureNote: n } : {};
 }
 
@@ -1747,7 +1747,7 @@ export class Workspace {
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, formatsOf(tab.book));
       if (!auto) { enc.note = saveNoteWith(enc.note, [this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
-      // (AutoSave shows no save note: a picture it could not make is still said, once until a save has none to say, as Save says it)
+      // (AutoSave shows no save note: a picture it could not make, or a PivotTable saved as plain cells, is still said, once until a save has none to say, as Save says it)
       else if (!enc.pictureNote) this.autoTold.delete(tab);
       else if (this.autoTold.get(tab) !== enc.pictureNote) { this.autoTold.set(tab, enc.pictureNote); this.hooks.flash(`${name} was saved. ${enc.pictureNote}`, 8000); }
       // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
