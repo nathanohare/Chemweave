@@ -628,6 +628,8 @@ export class DocView {
       const x = ox + pos.x * k, y = oy + pos.y * k;
       return x < this.w && x + lay.pageW * k > 0 && y < this.h && y + lay.pageH * k > 0 && this.pageShown(p.index);
     });
+    // (the canvas keeps its settings between paints: text is drawn from its baseline)
+    ctx.textBaseline = 'alphabetic';
     ctx.fontKerning = 'none';
     const hiding = this.hiding;
     // hidden white space: only the page's text area shows
@@ -1021,6 +1023,7 @@ export class DocView {
       ctx.stroke();
       ctx.setLineDash([]);
       const linked = secs[p.section]?.linked;
+      ctx.save();
       ctx.font = `600 ${10.5 / k}px system-ui, sans-serif`;
       ctx.textBaseline = 'middle';
       const tag = (text: string, x: number, y: number, below: boolean, right = false) => {
@@ -1035,6 +1038,7 @@ export class DocView {
       tag(hfTag(p, 'header', secs.length), left, yh, true);
       tag(hfTag(p, 'footer', secs.length), left, yf, false);
       if (linked) { tag('Same as Previous', right, yh, true, true); tag('Same as Previous', right, yf, false, true); }
+      ctx.restore();
       if (p.index === hf.page && hf.selection.length) {
         ctx.fillStyle = SELECTION;
         for (const r of hf.selection) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
@@ -1256,6 +1260,7 @@ function drawMarksOn(ctx: CanvasRenderingContext2D, lay: DocLayout, p: PageBox, 
     if (b.label && rectsOn(lay, p, b.start, b.start + 1).length) {
       const f = rs[0];
       const size = 7 * Math.max(1, px * 1.3);
+      ctx.save();
       ctx.font = `600 ${size}px system-ui, sans-serif`;
       const w = ctx.measureText(b.label).width + 4, h = size + 2.5;
       ctx.fillStyle = b.color;
@@ -1263,6 +1268,7 @@ function drawMarksOn(ctx: CanvasRenderingContext2D, lay: DocLayout, p: PageBox, 
       ctx.fillStyle = '#fff';
       ctx.textBaseline = 'middle';
       ctx.fillText(b.label, f.x1 + 1, f.y1 - h / 2 + 0.3);
+      ctx.restore();
     }
   }
   for (const f of m.flagged ?? []) {

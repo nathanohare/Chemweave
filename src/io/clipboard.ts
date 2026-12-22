@@ -1225,7 +1225,8 @@ export type Pasted =
   | { kind: 'text'; text: string; html?: string }
   | { kind: 'picture'; mime: string; bytes: Uint8Array }
   | { kind: 'table'; rows: PastedRows }
-  | { kind: 'nothing' };
+  /** `html`: HTML with no text in it (a mark of this program's own copy, say). */
+  | { kind: 'nothing'; html?: string };
 
 /**
  * One word made only of what a SMILES string is made of (OpenSMILES: the organic-subset atoms B C
@@ -1538,7 +1539,7 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }):
   if (text.trim()) return fromText(text, html);
   // (our own CDXML that can't be read, with nothing else beside it: pasted as the text it is, as fromText pastes damaged CDXML)
   if (damaged.text.trim()) return fromText(damaged.text);
-  return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
+  return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
 }
 
 /**

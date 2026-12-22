@@ -13875,9 +13875,11 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
     if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
     const h = await nativeFirst(['HTML Format']);
     const html = h ? fromCfHtml(h[1]) : undefined;
-    if (text || html) return { text, html };
+    if (text) return { text, html };
+    // (HTML with no text, as a web page's Copy Image puts beside its picture: both, and the document takes the picture when the HTML gives nothing)
     const p = await readNativeClipboard();
-    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime } } : {};
+    if (p.kind === 'drawing') return drawn(p.doc);
+    return { ...(html ? { html } : {}), ...(p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime } } : {}) };
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
@@ -13890,7 +13892,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
-  return {};
+  return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
 
 /** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile and CDXML). */

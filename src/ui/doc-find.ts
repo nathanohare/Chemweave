@@ -30,6 +30,8 @@ export interface DocFindHost {
   inCell?(): Required<TextPlace> | null;
   /** Stop typing into a cell or a box, before a change to the whole document. */
   settle?(): void;
+  /** Words were just replaced in the document's text (one step of Undo). */
+  changed?(): void;
 }
 
 const LOOKS: { key: keyof ReplaceLook; label: string; title: string }[] = [
@@ -296,6 +298,7 @@ export class DocFind {
       after = got.after;
       f.ed.update(got.t, 'Replace', after, after);
     }
+    this.host.changed?.();
     // the text changed (not in a protected document), so the places were found again; go to the next one from here
     this.refresh();
     if (f.t === was) return;
@@ -378,6 +381,7 @@ export class DocFind {
     if (body.length) next = this.replacedIn(next, body, with_).t;
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace All', at, at);
+    this.host.changed?.();
     this.refresh();
     // (turned away in a protected document, which says so)
     if (f.t === was) return;

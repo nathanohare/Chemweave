@@ -191,7 +191,7 @@ export class DocPanel {
     if (!file) return;
     const run = () => file.ed.update(f(file.t), kind);
     if (file.box && / Style$/.test(kind) && this.host.styleChange) this.host.styleChange(run);
-    else if (file.box?.hf && this.host.hfChange) this.host.hfChange(run);
+    else if (file.box && this.host.hfChange) this.host.hfChange(run);
     else run();
   }
 
