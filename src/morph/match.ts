@@ -310,15 +310,21 @@ export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = n
       // (an oxygen that ends up on phosphorus or sulfur is the alcohol's, its C–O bond broken, as in the Mitsunobu
       // reaction: the acid's oxygen has no reason to go there)
       if (y2 !== undefined && onPorS(B, y2) && !onPorS(A, x2)) return null;
+      // (nor does an acid's OH take the ester's oxygen from a phenol or an alcohol, which would then go as the water)
+      else if (acid(x)?.single === x && !acid(x2)) return null;
       const next: NodeMap = new Map(m);
       if (more) next.set(...more);
       next.set(x, y);
-      if (y2 === undefined) {
-        // (the fit may have the acid's two oxygens the other way round: it is the OH that goes)
-        const { double, single } = acid(x2)!, at = next.get(single);
+      // (the fit may have the acid's two oxygens the other way round: it is the OH that goes)
+      const group = acid(x2);
+      let out = x2;
+      if (group && x2 === group.double && !forced.has(group.single) && same(group.single, y)) {
+        out = group.single;
+        const at = next.get(out);
         next.delete(x2);
-        if (x2 === double) { next.delete(single); if (at !== undefined) next.set(double, at); }
-      } else next.set(x2, y2);
+        if (at !== undefined && at !== y2) next.set(x2, at);
+      }
+      if (y2 === undefined) next.delete(out); else next.set(out, y2);
       // the rest of the small molecule follows along its bonds
       const had = new Set(next.values()), queue = [x, ...(more ? [more[0]] : [])];
       for (const p of queue) for (const q of A.nbr.get(p)!) {
@@ -328,7 +334,8 @@ export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = n
       }
       if (!members.get(frag(x))!.every((k) => next.has(k))) return null;
       const k = matchBonds(A, B, next).size;
-      if (k < n || (k === n && next.size < m.size + (y2 === undefined ? 0 : 1))) return null;
+      // (as good a pairing is enough for one that takes an acid's own oxygen off the ester)
+      if (k < n || (k === n && next.size < m.size + (group && !acid(x) ? 0 : 1))) return null;
       n = k;
       return next;
     };
@@ -345,6 +352,14 @@ export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = n
         const next = exchange(a, y);
         if (next) return next;
       }
+    }
+    // every atom paired, but the phenol's oxygen with the water and the acid's OH with the ester's: as good a fit, the other way round
+    for (const a of A.nodes.keys()) if (m.has(a) && !acid(a)) for (const x of A.nbr.get(a)!) for (const y of m.has(x) ? B.nbr.get(m.get(x)!)! : []) {
+      const x2 = inv.get(y);
+      if (x2 === undefined || x2 === a || y === m.get(a) || !acid(x2) || B.nbr.get(m.get(x)!)!.includes(m.get(a)!)) continue;
+      if (++tries > SWAPS) return null;
+      const next = exchange(a, y);
+      if (next) return next;
     }
     return null;
   };

@@ -363,7 +363,7 @@ describe('pairing the atoms of a condensation', () => {
       const ids: number[] = [];
       for (let i = 0; i < na; i++) {
         const l = lines[4 + i], el = l.slice(31, 34).trim();
-        ids.push(doc.addAtom(x + parseFloat(l.slice(0, 10)) * L, -parseFloat(l.slice(10, 20)) * L, el === 'O' ? 8 : el === 'N' ? 7 : el === 'P' ? 15 : 6).id);
+        ids.push(doc.addAtom(x + parseFloat(l.slice(0, 10)) * L, -parseFloat(l.slice(10, 20)) * L, el === 'O' ? 8 : el === 'N' ? 7 : el === 'P' ? 15 : el === 'Cl' ? 17 : 6).id);
       }
       for (let i = 0; i < nb; i++) { const l = lines[4 + na + i]; doc.addBond(ids[parseInt(l.slice(0, 3)) - 1], ids[parseInt(l.slice(3, 6)) - 1], parseInt(l.slice(6, 9)) as 1 | 2 | 3); }
       x += 150;
@@ -376,7 +376,7 @@ describe('pairing the atoms of a condensation', () => {
     doc.edit('build', () => { a = draw(doc, from, 0); b = draw(doc, to, 1000); });
     const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
     const got = resolve(pairs ? { pairs: pairs(a, b) } : {}, sceneOf(doc, a.flat(), r), sceneOf(doc, b.flat(), r));
-    return { a, b, to: (id: number) => Number(got.nmap.get(String(id))), size: got.nmap.size };
+    return { doc, a, b, to: (id: number) => Number(got.nmap.get(String(id))), size: got.nmap.size };
   });
 
   // The alcohol's oxygen, not the acid's, ends up in the ester: Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391.
@@ -399,6 +399,42 @@ describe('pairing the atoms of a condensation', () => {
     // (a phenol keeps its oxygen: anisole from phenol and methanol)
     const phenol = pair(['Oc1ccccc1', 'CO'], ['COc1ccccc1']);
     expect(phenol.to(phenol.a[0][0])).toBe(phenol.b[0][1]);
+  });
+
+  // An acid or its chloride gives up its own C–O or C–Cl bond, and the phenol, alcohol or amine keeps its oxygen or
+  // nitrogen (acyl substitution: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 10), whatever is drawn beside the product.
+  // (no source needed: the products are drawn as input)
+  const ACYL: [name: string, acyl: string, other: string, product: string, byproduct: string][] = [
+    ['acetic acid and phenol', 'OC(=O)C', 'Oc1ccccc1', 'CC(=O)Oc1ccccc1', 'O'],
+    ['benzoic acid and 4-nitrophenol', 'OC(=O)c1ccccc1', 'Oc1ccc(N(=O)=O)cc1', 'O=C(Oc1ccc(N(=O)=O)cc1)c1ccccc1', 'O'],
+    ['acetic acid and 4-methylphenol', 'CC(=O)O', 'Cc1ccc(O)cc1', 'CC(=O)Oc1ccc(C)cc1', 'O'],
+    ['benzoic acid and methanol', 'OC(=O)c1ccccc1', 'CO', 'COC(=O)c1ccccc1', 'O'],
+    ['acetic acid and ethanol', 'CC(=O)O', 'CCO', 'CCOC(C)=O', 'O'],
+    ['acetic acid and benzyl alcohol', 'CC(=O)O', 'OCc1ccccc1', 'CC(=O)OCc1ccccc1', 'O'],
+    ['acetic acid and 2-propanol', 'CC(=O)O', 'CC(C)O', 'CC(C)OC(C)=O', 'O'],
+    ['acetyl chloride and phenol', 'CC(=O)Cl', 'Oc1ccccc1', 'CC(=O)Oc1ccccc1', 'Cl'],
+    ['acetyl chloride and ethanol', 'CC(=O)Cl', 'CCO', 'CCOC(C)=O', 'Cl'],
+    ['acetic acid and aniline', 'CC(=O)O', 'Nc1ccccc1', 'CC(=O)Nc1ccccc1', 'O'],
+    ['benzoic acid and methylamine', 'OC(=O)c1ccccc1', 'CN', 'CNC(=O)c1ccccc1', 'O'],
+    ['acetyl chloride and aniline', 'CC(=O)Cl', 'Nc1ccccc1', 'CC(=O)Nc1ccccc1', 'Cl'],
+  ];
+  for (const [name, acyl, other, product, byproduct] of ACYL) {
+    it.each([['with', true], ['without', false]] as const)(`${name}: the acyl group's bond breaks, %s the byproduct drawn`, (_w, drawn) => {
+      for (const first of [0, 1]) {
+        const { doc, a, b, to } = pair(first ? [other, acyl] : [acyl, other], drawn ? [product, byproduct] : [product]);
+        const mine = a[1 - first];
+        // the phenol, alcohol or amine is whole in the product, every bond of it
+        for (const id of mine) expect(b[0], `${first} ${doc.atoms.get(id)!.z}`).toContain(to(id));
+        for (const bond of doc.bonds.values()) if (mine.includes(bond.a1)) expect(doc.bondBetween(to(bond.a1), to(bond.a2))).toBeTruthy();
+      }
+    });
+  }
+
+  it('keeps the phenol\'s oxygen, not the alcohol\'s, in a Mitsunobu ether', () => {
+    // Mitsunobu, Synthesis 1981, 1: the alcohol's oxygen leaves on phosphorus
+    const { a, b, to } = pair(['Oc1ccccc1', 'CO', 'CP(C)C'], ['COc1ccccc1', 'CP(C)(C)=O']);
+    expect(to(a[0][0])).toBe(b[0][1]);
+    expect(b[0]).not.toContain(to(a[1][1]));
   });
 
   it('gives the phosphine oxide the alcohol\'s oxygen in a Mitsunobu reaction', () => {
