@@ -47,7 +47,8 @@ import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
-import { findIn } from '../document/find';
+import { searchDocument } from '../document/navigation';
+import { flatText, type CellPlace, type TextPlace } from '../document/flat-text';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
@@ -272,7 +273,7 @@ const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$|spelling-grammar$)/;
 
 /** A new table's look: Word's grid, the ACS rules in the text, or the ACS table drawn as a figure. */
 export const TABLE_KINDS: [string, string][] = [
@@ -449,19 +450,22 @@ export class DocumentMode {
   private finder: DocFind;
   /** The words the Navigation Pane is searching for, shown found on the pages (as Word does) while Find and Replace isn't: in the document it searched. */
   private navFound: { f: DocFile; q: string } | null = null;
-  private navHits: { t: unknown; q: string; hits: [number, number][] } | null = null;
+  private navHits: { t: unknown; q: string; hits: [number, number][]; cells: NonNullable<Overlay['foundCells']> } | null = null;
 
-  /** What the pages show found: Find and Replace's finds, or else the Navigation Pane's (worked out again only when the text changes). */
-  private foundNow(f: DocFile): [number, number][] {
-    if (this.finder.open) return this.finder.hits;
-    if (this.navFound?.f !== f) return [];
+  /** What the pages show found: Find and Replace's finds, or else the Navigation Pane's, in table cells too (worked out again only when the text changes). */
+  private foundNow(f: DocFile): Pick<Overlay, 'found' | 'foundCells'> {
+    if (this.finder.open) return { found: this.finder.hits, foundCells: this.finder.cellHits };
+    if (this.navFound?.f !== f) return { found: [] };
     const q = this.navFound.q;
-    const k = this.navHits;
-    if (k && k.t === f.t && k.q === q) return k.hits;
-    const hits = findIn(f.t.runs, f.ed.text, q);
-    this.navHits = { t: f.t, q, hits };
-    return hits;
+    let k = this.navHits;
+    if (!k || k.t !== f.t || k.q !== q) {
+      k = { t: f.t, q, hits: [], cells: [] };
+      for (const { cell, start, end } of searchDocument(f.t, q)) if (cell) k.cells.push({ ...cell, start, end }); else k.hits.push([start, end]);
+      this.navHits = k;
+    }
+    return { found: k.hits, foundCells: k.cells };
   }
+
   /** The last copy made here: pasting the same text back brings its figures and fields too (and the references its citations cite). */
   private clip: (OwnCopy & { text: string; /** Copied in a box: the mark its HTML carries (OWN_STAMP). */ stamp?: string }) | null = null;
   /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
@@ -504,6 +508,9 @@ export class DocumentMode {
       focus: () => this.focus(),
       flash: (msg, ms) => this.host.flash(msg, ms),
       redraw: () => this.redraw(),
+      select: (place) => this.pickPlace(place),
+      inCell: () => { const b = this.file?.box; return b?.cell ? { cell: { id: b.id, ...b.cell }, start: b.ed.start, end: b.ed.end } : null; },
+      settle: () => this.stopBox(),
     });
     this.panel = new DocPanel($('#doc-body'), {
       file: () => this.file,
@@ -663,13 +670,12 @@ export class DocumentMode {
       ignoreWord: (w) => { ignored.add(w.toLowerCase()); this.speller?.ignore(w); this.checkCache.clear(); this.checked = null; this.redraw(); },
       show: (a, b) => {
         const f = this.file;
-        if (!f) return;
-        this.stopBox();
-        f.ed.select(a, b);
-        const c = f.ed.caret();
+        if (!f || !this.pickPlace(flatText(f.t).placeOf(a, b))) return;
+        const c = this.ed.caret();
         this.view.revealTop({ x1: c.x, y1: c.y1, x2: c.x, y2: c.y2 });
         this.changed('selection');
       },
+      settle: () => this.stopBox(),
       flash: (msg, ms) => this.host.flash(msg, ms),
       focus: () => this.focus(),
     });
@@ -1128,17 +1134,26 @@ export class DocumentMode {
     return true;
   }
 
+  /** Select a stretch of the text, or of a table cell's (typing then goes there). False when the cell isn't there. */
+  private pickPlace({ cell, start, end }: TextPlace): boolean {
+    const f = this.file;
+    if (!f) return false;
+    if (cell) {
+      this.cellRange = null;
+      if (!this.startCell(cell.id, cell.r, cell.c, 'start')) return false;
+      f.box?.ed.select(start, end);
+    } else {
+      this.stopBox();
+      f.ed.select(start, end);
+    }
+    return true;
+  }
+
   /** Go to a place the Navigation pane's search found (in the text, or in a table cell). */
   private goToHit(hit: { cell?: { id: number; r: number; c: number }; start: number; end: number }): void {
     const f = this.file;
     if (!f) return;
-    if (hit.cell) {
-      if (!this.startCell(hit.cell.id, hit.cell.r, hit.cell.c, 'start')) return;
-      f.box?.ed.select(hit.start, hit.end);
-    } else {
-      this.stopBox();
-      f.ed.select(hit.start, hit.end);
-    }
+    if (!this.pickPlace(hit)) return;
     this.focus();
     this.changed('selection');
   }
@@ -1514,7 +1529,7 @@ export class DocumentMode {
     const ov = this.overlayNow(f);
     // the caret shows in the pane being worked in, and not in Read Mode
     if (pane !== this.view || f.view.kind === 'read') ov.caret = null;
-    if (f.view.kind === 'read') ov.squiggles = [];
+    if (f.view.kind === 'read') { ov.squiggles = []; delete ov.cellSquiggles; }
     return ov;
   }
 
@@ -1536,8 +1551,9 @@ export class DocumentMode {
       const lay = ed.layout();
       const picked = this.pickedObject();
       return {
-        selection: null, caret: showCaret ? ed.caret() : null, squiggles: [], picked, framed: null,
-        found: this.foundNow(f),
+        selection: null, caret: showCaret ? ed.caret() : null, picked, framed: null,
+        ...(ed.composing === null ? this.squiggles(f) : { squiggles: [] }),
+        ...this.foundNow(f),
         editing: { id: f.box.id, cell: !!f.box.cell, selection: ed.collapsed || ed.composing || picked !== null || this.rangeNow() ? [] : selectionRects(lay, ed.start, ed.end) },
         cells: this.rangeNow() ? this.cellRange : null,
       };
@@ -1547,18 +1563,12 @@ export class DocumentMode {
     const framed = this.pickedField('bib')?.id ?? this.pickedField('toc')?.id ?? this.pickedField('tof')?.id ?? this.pickedField('index')?.id ?? this.pickedField('toa')?.id ?? this.pickedTable();
     const showCaret = this.caretOn && (ed.collapsed || ed.composing !== null) && document.activeElement === this.ta;
     const c = showCaret ? ed.caret() : null;
-    const squiggles: Overlay['squiggles'] = [];
-    if (ed.composing === null && (typingPrefs.spelling || typingPrefs.chemCheck !== false)) {
-      const ch = this.checks();
-      if (typingPrefs.spelling) for (const [a, b] of ch.spell) squiggles.push({ start: a, end: b, color: SELECTION_SQUIGGLE });
-      if (typingPrefs.chemCheck !== false) for (const i of ch.issues) squiggles.push({ start: i.start, end: i.end, color: FORMATTING });
-    }
     return {
       selection: !ed.collapsed && picked === null && framed === null && !ed.composing ? [ed.start, ed.end] : null,
       caret: c,
-      squiggles,
+      ...(ed.composing === null ? this.squiggles(f) : { squiggles: [] }),
       picked,
-      found: this.foundNow(f),
+      ...this.foundNow(f),
       framed,
       comments: this.comments.shading(),
       ...(this.similar ? { also: this.similar.ranges } : {}),
@@ -1865,53 +1875,102 @@ export class DocumentMode {
       this.checkCache.clear();
       this.checked = null;
     }
-    if (!this.checked || this.checked.t !== f.t) {
-      const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
-      const spell: [number, number][] = [];
-      const issues: Issue[] = [];
-      let at = 0;
-      const used = new Set<string>();
-      for (const runs of splitParagraphs(f.t.runs)) {
-        const text = runs.map((r) => r.text).join('');
-        // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
-        const read = proofedRuns(runs);
-        const key = (wantSpell && sp ? 's' : '') + (wantChem ? 'c' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
-        let got = this.checkCache.get(key);
-        if (!got) {
-          const kept = read.runs.map((r) => r.text).join('');
-          const looks = runLooks(read.runs);
-          got = {
-            spell: wantSpell && sp ? sp.misspelled(kept) : [],
-            issues: wantChem ? findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
-          };
-          this.checkCache.set(key, got);
-        }
-        used.add(key);
-        // (back to places in the paragraph with its deleted text)
-        const place = (a: number, b: number): [number, number] => { const [x, y] = proofedPlace(read.at, a, b); return [x + at, y + at]; };
-        for (const [a, b] of got.spell) spell.push(place(a, b));
-        for (const i of got.issues) {
-          const [start, end] = place(i.start, i.end);
-          issues.push({ ...i, start, end, edits: i.edits.map((e) => { const [s0, e0] = place(e.start, e.end); return { ...e, start: s0, end: e0 }; }) });
-        }
-        at += text.length + 1;
-      }
-      if (this.checkCache.size > used.size * 2 + 500) for (const k of [...this.checkCache.keys()]) if (!used.has(k)) this.checkCache.delete(k);
-      this.checked = { t: f.t, spell, issues };
-    }
-    return this.typedOut(this.checked);
+    // (checked again from the start: a word added or ignored, or a setting changed)
+    if (!this.checked) { this.cellsSeen = new WeakMap(); this.wholeChecked = null; }
+    if (!this.checked || this.checked.t !== f.t) this.checked = { t: f.t, ...this.checkText(f.t.runs, true) };
+    // (while a cell or text box is typed into, no word of the text is being typed)
+    return f.box ? this.checked : this.typedOut(this.checked, f.ed);
   }
 
-  /** Every misspelled word and chemistry slip, the word being typed too (for the Spelling and Grammar pane). */
+  /** The misspelled words and chemistry slips in a text, paragraph by paragraph (`all`: the document's own, whose paragraphs are the ones to keep). */
+  private checkText(all: TextRun[], keep = false): { spell: [number, number][]; issues: Issue[] } {
+    const sp = this.speller;
+    const wantSpell = typingPrefs.spelling, wantChem = typingPrefs.chemCheck !== false;
+    const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
+    const spell: [number, number][] = [];
+    const issues: Issue[] = [];
+    let at = 0;
+    const used = new Set<string>();
+    for (const runs of splitParagraphs(all)) {
+      const text = runs.map((r) => r.text).join('');
+      // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
+      const read = proofedRuns(runs);
+      const key = (wantSpell && sp ? 's' : '') + (wantChem ? 'c' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
+      let got = this.checkCache.get(key);
+      if (!got) {
+        const kept = read.runs.map((r) => r.text).join('');
+        const looks = runLooks(read.runs);
+        got = {
+          spell: wantSpell && sp ? sp.misspelled(kept) : [],
+          issues: wantChem ? findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
+        };
+        this.checkCache.set(key, got);
+      }
+      used.add(key);
+      // (back to places in the paragraph with its deleted text)
+      const place = (a: number, b: number): [number, number] => { const [x, y] = proofedPlace(read.at, a, b); return [x + at, y + at]; };
+      for (const [a, b] of got.spell) spell.push(place(a, b));
+      for (const i of got.issues) {
+        const [start, end] = place(i.start, i.end);
+        issues.push({ ...i, start, end, edits: i.edits.map((e) => { const [s0, e0] = place(e.start, e.end); return { ...e, start: s0, end: e0 }; }) });
+      }
+      at += text.length + 1;
+    }
+    if (keep && this.checkCache.size > used.size * 2 + 500) for (const k of [...this.checkCache.keys()]) if (!used.has(k)) this.checkCache.delete(k);
+    return { spell, issues };
+  }
+
+  /** The checks of each cell's text, kept with the text (a cell's runs are new ones only when it changes). */
+  private cellsSeen = new WeakMap<TextRun[], { spell: [number, number][]; issues: Issue[] }>();
+
+  /** The misspelled words and chemistry slips in a cell of a table, the word being typed in it left out (`all`: with it). */
+  private cellChecks({ id, r, c }: CellPlace, all = false): { spell: [number, number][]; issues: Issue[] } {
+    const f = this.file!;
+    const o = f.t.objects[id];
+    const cell = o?.kind === 'table' ? o.table.rows[r]?.[c] : undefined;
+    if (!cell) return { spell: [], issues: [] };
+    let got = this.cellsSeen.get(cell.runs);
+    if (!got) this.cellsSeen.set(cell.runs, (got = this.checkText(cell.runs)));
+    const b = f.box;
+    return !all && b?.cell && b.id === id && b.cell.r === r && b.cell.c === c ? this.typedOut(got, b.ed) : got;
+  }
+
+  /** The wavy underlines of the text and of the tables' cells. */
+  private squiggles(f: DocFile): Pick<Overlay, 'squiggles' | 'cellSquiggles'> {
+    const squiggles: Overlay['squiggles'] = [], cellSquiggles: NonNullable<Overlay['cellSquiggles']> = [];
+    if (!typingPrefs.spelling && typingPrefs.chemCheck === false) return { squiggles };
+    const marks = (ch: { spell: [number, number][]; issues: Issue[] }) => [
+      ...(typingPrefs.spelling ? ch.spell.map(([start, end]) => ({ start, end, color: SELECTION_SQUIGGLE })) : []),
+      ...(typingPrefs.chemCheck !== false ? ch.issues.map(({ start, end }) => ({ start, end, color: FORMATTING })) : []),
+    ];
+    squiggles.push(...marks(this.checks()));
+    for (const id of f.layout().tables.keys()) {
+      const o = f.t.objects[id];
+      if (o?.kind !== 'table') continue;
+      o.table.rows.forEach((row, r) => row.forEach((cell, c) => {
+        // (what another cell covers isn't shown)
+        if (!cell.runs.length || isCovered(o.table, r, c)) return;
+        for (const m of marks(this.cellChecks({ id, r, c }))) cellSquiggles.push({ id, r, c, ...m });
+      }));
+    }
+    return { squiggles, cellSquiggles };
+  }
+
+  /** The checks of the document's words with those in its tables' cells (flat-text's places), kept while the text is the same. */
+  private wholeChecked: { t: DocText; spell: [number, number][]; issues: Issue[] } | null = null;
+
+  /** Every misspelled word and chemistry slip, the word being typed too, in table cells as well (for the Spelling and Grammar pane). */
   private checksAll(): { spell: [number, number][]; issues: Issue[] } {
+    const f = this.file!;
     this.checks();
-    return this.checked ? { spell: this.checked.spell, issues: this.checked.issues } : { spell: [], issues: [] };
+    const flat = flatText(f.t);
+    if (!flat.cells) return this.checked ? { spell: this.checked.spell, issues: this.checked.issues } : { spell: [], issues: [] };
+    if (this.wholeChecked?.t !== f.t) this.wholeChecked = { t: f.t, ...this.checkText(flat.runs) };
+    return this.wholeChecked;
   }
 
   /** The checks without the word the caret is at the end of (it is still being typed). */
-  private typedOut(checked: { spell: [number, number][]; issues: Issue[] }): { spell: [number, number][]; issues: Issue[] } {
-    const f = this.file!;
-    const ed = f.ed;
+  private typedOut(checked: { spell: [number, number][]; issues: Issue[] }, ed: TextEditing): { spell: [number, number][]; issues: Issue[] } {
     const at = ed.collapsed ? ed.focus : -1;
     const typing = ([a, b]: [number, number]) => at > a && at <= b;
     return { spell: checked.spell.filter((s) => !typing(s)), issues: checked.issues.filter((i) => !typing([i.start, i.end])) };
@@ -1919,9 +1978,12 @@ export class DocumentMode {
 
   private contextMenu(offset: number, clientX: number, clientY: number): boolean {
     this.closeMenu();
-    // (the spelling and chemistry checks, and tracked changes, are about the body's text: not offered in a box's)
+    // (the spelling and chemistry checks are about the document's text or a table cell's, and tracked changes about the document's: not offered in another box's)
     const inBox = !!this.file?.box;
-    const c = inBox ? { spell: [] as [number, number][], issues: [] as Issue[] } : this.checks();
+    const b0 = this.file?.box;
+    // (the checks first: a word just added to the dictionary, or a setting changed, is seen there)
+    const inText = this.checks();
+    const c = b0?.cell ? this.cellChecks({ id: b0.id, ...b0.cell }, true) : b0 ? { spell: [] as [number, number][], issues: [] as Issue[] } : inText;
     const near = (a: number, b: number) => offset >= a && offset <= b;
     const word = c.spell.find(([a, b]) => near(a, b));
     const issue = c.issues.find((i) => near(i.start, i.end));

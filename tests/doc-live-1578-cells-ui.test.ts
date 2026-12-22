@@ -13,6 +13,12 @@ const answers: { ask: Record<string, string> | null; math: { tex: string; displa
 vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<object>()), ask: async (_t: string, fields: { name: string; value: string }[]) => (answers.ask ? { ...Object.fromEntries(fields.map((f) => [f.name, f.value])), ...answers.ask } : null) }));
 vi.mock('../src/ui/equation-dialog', async (orig) => ({ ...(await orig<object>()), askEquation: async () => answers.math }));
 
+// a dictionary of the words these tests spell right
+vi.mock('../src/text/spelling', async (orig) => {
+  const real = await orig<typeof import('../src/text/spelling')>();
+  return { ...real, loadSpeller: async () => new real.Speller({ english: 'the\nword\nyield\nfirst\ntable\na\nof', chemistry: '', lab: '' }) };
+});
+
 afterEach(() => { answers.ask = null; answers.math = null; vi.restoreAllMocks(); });
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -243,5 +249,164 @@ describe('Undo of a change to a table', () => {
     expect(tab()).not.toBe('table');
     undo(s);
     expect(table(s.f).rows).toHaveLength(2);
+  }, 60000);
+});
+
+describe('Find and Replace in the cells of a table', () => {
+  const $ = <T extends HTMLElement>(q: string) => document.querySelector<T>(q)!;
+  const find = (s: Shown, what: string, with_?: string) => {
+    s.dm.find(with_ !== undefined);
+    const b = $<HTMLInputElement>('.df-find');
+    b.value = what;
+    b.dispatchEvent(new Event('input', { bubbles: true }));
+    if (with_ !== undefined) $<HTMLInputElement>('.df-with').value = with_;
+  };
+  const count = () => $('.df-count').textContent;
+  const next = (back = false) => $(back ? '[data-act="prev"]' : '[data-act="next"]').click();
+  const at = (s: Shown) => [s.f.box?.cell ? `${s.f.box.id}:${s.f.box.cell.r},${s.f.box.cell.c}` : 'text', s.f.textEd.start, s.f.textEd.end];
+  const start = () => open(doc(grid([['Entry', 'in toluene'], ['1', 'THF']]), 'toluene first', 'then toluene'));
+
+  it('counts them with the text\'s, goes through them in reading order, and marks them on the page', async () => {
+    const s = await start();
+    s.f.ed.setCaret(0);
+    find(s, 'toluene');
+    expect([count(), at(s)]).toEqual(['1 of 3', ['text', 0, 7]]);
+    next();
+    expect([count(), at(s)]).toEqual(['2 of 3', ['1:0,1', 3, 10]]);
+    next();
+    expect([count(), at(s)]).toEqual(['3 of 3', ['text', 21, 28]]);
+    next();
+    expect(count()).toBe('1 of 3');
+    next(true); next(true);
+    expect([count(), at(s)]).toEqual(['2 of 3', ['1:0,1', 3, 10]]);
+    const ov = s.v.overlay();
+    expect([ov.found, ov.foundCells]).toEqual([[[0, 7], [21, 28]], [{ id: 1, r: 0, c: 1, start: 3, end: 10 }]]);
+  }, 60000);
+
+  it('finds a word that is only in a table in a cell of another, not across cells, and starts from the cell typed in', async () => {
+    const outer = grid([[cellOf('', { runs: [{ text: 'x' }, { text: CH, obj: 2 }, { text: 'THF' }] }), 'THF']]);
+    const s = await open(doc(outer, 'b', 'a', { objects: { 1: { kind: 'table', table: outer }, 2: { kind: 'table', table: grid([['DMF', 'TH', 'F']], [20, 20, 20]) } } } as Partial<DocText>));
+    s.f.ed.setCaret(0);
+    find(s, 'DMF');
+    expect([count(), at(s)]).toEqual(['1 of 1', ['2:0,0', 0, 3]]);
+    // (TH and F in two cells are not THF)
+    find(s, 'THF');
+    expect(count()).toBe('1 of 2');
+    find(s, 'nowhere');
+    expect(count()).toBe('Not found');
+    $('[data-act="close"]').click();
+    into(s, 0, 1);
+    s.f.box!.ed.setCaret(0);
+    find(s, 'THF');
+    expect([count(), at(s)]).toEqual(['2 of 2', ['1:0,1', 0, 3]]);
+  }, 60000);
+
+  it('replaces the one selected in a cell, then goes to the next', async () => {
+    const s = await start();
+    s.f.ed.setCaret(0);
+    find(s, 'toluene', 'benzene');
+    next();
+    $('[data-act="one"]').click();
+    expect([body(s.f), words(s.f)]).toEqual([`toluene first\n${CH}\nthen toluene`, [['Entry', 'in benzene'], ['1', 'THF']]]);
+    expect([count(), at(s)]).toEqual(['2 of 2', ['text', 21, 28]]);
+    s.dm.run('undo');
+    expect(words(s.f)[0][1]).toBe('in toluene');
+  }, 60000);
+
+  it('replaces all of them, the text\'s and the cells\', in one step of Undo', async () => {
+    const s = await start();
+    into(s, 1, 1);
+    find(s, 'toluene', 'a');
+    $('[data-act="all"]').click();
+    expect([body(s.f), words(s.f)]).toEqual([`a first\n${CH}\nthen a`, [['Entry', 'in a'], ['1', 'THF']]]);
+    expect(s.said.at(-1)).toMatch(/^Replaced 3 matches\./);
+    s.dm.run('undo');
+    expect([body(s.f), words(s.f)]).toEqual([`toluene first\n${CH}\nthen toluene`, [['Entry', 'in toluene'], ['1', 'THF']]]);
+  }, 60000);
+
+  it('tracks what it replaces in a cell, as in the text', async () => {
+    const s = await open(doc(grid([['in toluene', 'b']]), 'toluene', 'x', { track: true }));
+    find(s, 'toluene', 'THF');
+    $('[data-act="all"]').click();
+    const marks = (runs: TextRun[]) => runs.filter((r) => r.rev).map((r) => [r.text, JSON.parse(JSON.stringify(r.rev))]).map(([t, rev]) => [t, /del/.test(String(rev)) ? 'del' : 'ins']);
+    expect(marks(s.f.t.runs)).toEqual([['toluene', 'del'], ['THF', 'ins']]);
+    expect(marks(table(s.f).rows[0][0].runs)).toEqual([['toluene', 'del'], ['THF', 'ins']]);
+    expect(count()).toBe('Not found');
+  }, 60000);
+
+  it('changes nothing in a protected document, and doesn\'t say it did', async () => {
+    const s = await open(doc(grid([['in toluene', 'b']]), 'toluene', 'x', { protect: { edit: 'readOnly' } } as Partial<DocText>));
+    const was = s.f.t;
+    find(s, 'toluene', 'THF');
+    $('[data-act="all"]').click();
+    $('[data-act="one"]').click();
+    expect(s.f.t).toBe(was);
+    expect(s.said.join()).not.toMatch(/Replaced/);
+    expect(count()).toMatch(/of 2$|^2 found/);
+  }, 60000);
+});
+
+describe('spelling in the cells of a table', () => {
+  const start = async () => {
+    const s = await open(doc(grid([['the wrod', 'yield'], ['teh', 'a']]), 'the frist table', 'teh yield'));
+    s.v.overlay();
+    await settle();
+    return s;
+  };
+  const cells = (s: Shown) => (s.v.overlay().cellSquiggles as { r: number; c: number; start: number; end: number }[] | undefined)?.map((x) => [x.r, x.c, x.start, x.end]);
+  const pane = () => ({
+    kind: document.querySelector('.proof-pane .pp-kind')?.textContent,
+    word: document.querySelector('.proof-pane mark')?.textContent,
+    press: (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.proof-pane button')].find((b) => b.textContent === label)!.click(),
+  });
+
+  it('underlines misspelled words, but not the one being typed', async () => {
+    const s = await start();
+    expect(cells(s)).toEqual([[0, 0, 4, 8], [1, 0, 0, 3]]);
+    into(s, 1, 0);
+    expect(cells(s)).toEqual([[0, 0, 4, 8]]);
+    // (the text's own are still underlined while a cell is typed in)
+    expect(s.v.overlay().squiggles).toHaveLength(2);
+    type(s.ta, ' ');
+    expect(cells(s)).toEqual([[0, 0, 4, 8], [1, 0, 0, 3]]);
+  }, 60000);
+
+  it('goes through them with Spelling & Grammar, and changes one in its cell in one step of Undo', async () => {
+    const s = await start();
+    s.f.ed.setCaret(0);
+    s.dm.run('spelling-grammar');
+    expect(pane().word).toBe('frist');
+    pane().press('Ignore Once');
+    expect([pane().word, s.f.box?.cell, s.f.box?.ed.start, s.f.box?.ed.end]).toEqual(['wrod', { r: 0, c: 0 }, 4, 8]);
+    pane().press('Change');
+    expect(words(s.f)[0][0]).toBe('the word');
+    expect([pane().word, s.f.box?.cell]).toEqual(['teh', { r: 1, c: 0 }]);
+    pane().press('Change All');
+    expect([body(s.f), words(s.f)]).toEqual([`the frist table\n${CH}\nthe yield`, [['the word', 'yield'], ['the', 'a']]]);
+    expect(s.said.at(-1)).toBe('2 changed.');
+    s.dm.run('undo');
+    expect([body(s.f), words(s.f)]).toEqual([`the frist table\n${CH}\nteh yield`, [['the word', 'yield'], ['teh', 'a']]]);
+    s.dm.run('undo');
+    expect(words(s.f)[0][0]).toBe('the wrod');
+  }, 60000);
+
+  it('offers the right words on a right-click in a cell', async () => {
+    const s = await start();
+    into(s, 0, 0);
+    const x = s.f.box!.ed.layout().lines[0];
+    mouse(s.v, 'contextmenu', x.x + x.width - 4, x.y - 2);
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const word = items.find((i) => i.textContent?.trim() === 'word');
+    expect(items.some((i) => i.textContent?.includes('Add to Dictionary'))).toBe(true);
+    word!.click();
+    expect(words(s.f)[0][0]).toBe('the word');
+  }, 60000);
+
+  it('starts at the cell typed in', async () => {
+    const s = await start();
+    into(s, 1, 0);
+    s.f.box!.ed.setCaret(0);
+    s.dm.run('spelling-grammar');
+    expect([pane().word, s.f.box?.cell]).toEqual(['teh', { r: 1, c: 0 }]);
   }, 60000);
 });

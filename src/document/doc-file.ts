@@ -255,6 +255,18 @@ export class DocFile {
     return ed;
   }
 
+  /**
+   * A cell's text to change on its own, by a command that changes several at once (the misspelled
+   * words of a table, the cells dragged across): edited as the cell typed into is, and tracked as it
+   * is, but put back in the document by the command.
+   */
+  apart(text: { runs: TextRun[]; paras: ParaStyle[] }): TextEditing {
+    const N = styleOf(this.t, {});
+    const ed = new TextEditing({ runs: text.runs, paras: text.paras, justify: 'left', wrap: 100 }, runStyleOf(N), docMeasure, N.size);
+    ed.track = this.ed.track;
+    return ed;
+  }
+
   /** Make a change the protection would turn away (stopping it, once its password is given). */
   unprotected(f: () => void): void {
     const g = this.ed.guard;

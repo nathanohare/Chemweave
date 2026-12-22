@@ -4,12 +4,12 @@
 // italic). Every replacement is one step to undo.
 
 import type { DocFile } from '../document/doc-file';
-import type { DocText } from '../document/document';
 import { OBJECT_CHAR } from '../document/document';
 import { trackFormattingIn, trackingFormatting } from '../document/revisions';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { findIn, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
+import { byText, changeCells, flatText, type CellPlace, type OwnText, type TextPlace } from '../document/flat-text';
 import { addInfo } from './info-tip';
 
 export interface DocFindHost {
@@ -21,6 +21,15 @@ export interface DocFindHost {
   redraw(): void;
   /** A found place was just selected (Enter, ↑ or ↓, or typing what to find): bring it into view, if the host doesn't by itself. */
   found?(): void;
+  /**
+   * Finding in the cells of tables too, for a host that can type into them: select a found place,
+   * in the text or in a cell. (Without it, only the document's own text is searched.)
+   */
+  select?(place: TextPlace): void;
+  /** The cell typed into, when it is one, and what is selected in it. */
+  inCell?(): Required<TextPlace> | null;
+  /** Stop typing into a cell or a box, before a change to the whole document. */
+  settle?(): void;
 }
 
 const LOOKS: { key: keyof ReplaceLook; label: string; title: string }[] = [
@@ -37,8 +46,12 @@ const POSITION: (keyof ReplaceLook)[] = ['formula', 'sub', 'sup'];
 
 export class DocFind {
   readonly el: HTMLDivElement;
-  /** The places found, in order. */
+  /** The places found in the document's own text, in order. */
   hits: [number, number][] = [];
+  /** The places found in the cells of its tables. */
+  cellHits: (CellPlace & { start: number; end: number })[] = [];
+  /** All of them, in the order they are read (places in the document's words, its cells' with them: see flat-text). */
+  private places: [number, number][] = [];
   private look: ReplaceLook = {};
   /** Where the caret was when the box opened: typing finds the first place from there. */
   private origin = 0;
@@ -127,10 +140,11 @@ export class DocFind {
   show(replace: boolean): void {
     const f = this.host.file();
     if (!f) return;
-    const ed = f.ed;
+    // (what is selected in the table cell typed into, when it is one that is searched)
+    const ed = this.host.inCell?.() ? f.textEd : f.ed;
     const sel = ed.text.slice(ed.start, ed.end);
     if (sel && sel.length <= 80 && !sel.includes('\n') && !sel.includes(OBJECT_CHAR)) this.findBox.value = sel;
-    this.origin = ed.start;
+    this.origin = this.spot(f)[0];
     this.el.hidden = false;
     if (replace) this.showReplace(true);
     this.refresh();
@@ -143,6 +157,8 @@ export class DocFind {
     if (this.el.hidden) return;
     this.el.hidden = true;
     this.hits = [];
+    this.cellHits = [];
+    this.places = [];
     this.host.redraw();
     if (focus) this.host.focus();
   }
@@ -165,35 +181,67 @@ export class DocFind {
   /** Look again (the words or the text changed). */
   refresh(): void {
     const f = this.host.file();
-    this.hits = f && this.open ? findIn(f.t.runs, f.ed.text, this.findBox.value, this.options()) : [];
+    this.hits = [];
+    this.cellHits = [];
+    this.places = [];
+    if (f && this.open) {
+      if (this.host.select) {
+        const flat = flatText(f.t);
+        this.places = findIn(flat.runs, flat.text, this.findBox.value, this.options());
+        for (const [a, b] of this.places) {
+          const { cell, start, end } = flat.placeOf(a, b);
+          if (cell) this.cellHits.push({ ...cell, start, end }); else this.hits.push([start, end]);
+        }
+      } else this.places = this.hits = findIn(f.t.runs, f.ed.text, this.findBox.value, this.options());
+    }
     this.showCount();
     this.host.redraw();
   }
 
+  /** What is selected now (in the text, or in the cell typed into), as places in the words searched. */
+  private spot(f: DocFile): [number, number] {
+    const c = this.host.inCell?.();
+    if (!this.host.select) return [f.ed.start, f.ed.end];
+    const flat = flatText(f.t);
+    if (c) return [flat.at(c.cell, c.start), flat.at(c.cell, c.end)];
+    return [flat.at(null, f.ed.start), flat.at(null, f.ed.end)];
+  }
+
   /** The found place that is selected now, if any. */
   private current(): number {
-    const ed = this.host.file()?.ed;
-    return ed ? this.hits.findIndex(([a, b]) => a === ed.start && b === ed.end) : -1;
+    const f = this.host.file();
+    if (!f) return -1;
+    const [start, end] = this.spot(f);
+    return this.places.findIndex(([a, b]) => a === start && b === end);
+  }
+
+  /** Select a found place. */
+  private pick(i: number): void {
+    const f = this.host.file();
+    if (!f) return;
+    const [a, b] = this.places[i];
+    if (this.host.select) this.host.select(flatText(f.t).placeOf(a, b)); else f.ed.select(a, b);
   }
 
   showCount(): void {
     if (!this.findBox.value) { this.countEl.textContent = ''; return; }
-    const n = this.hits.length, i = this.current();
+    const n = this.places.length, i = this.current();
     this.countEl.textContent = !n ? 'Not found' : i >= 0 ? `${i + 1} of ${n}` : `${n} found`;
   }
 
   /** Select the next (1) or previous (-1) place, or (0) the first from where the box opened. */
   go(dir: -1 | 0 | 1): void {
-    const ed = this.host.file()?.ed;
-    const h = this.hits, n = h.length;
-    if (!ed || !n) { this.showCount(); return; }
+    const f = this.host.file();
+    const h = this.places, n = h.length;
+    if (!f || !n) { this.showCount(); return; }
+    const [start, end] = this.spot(f);
     const cur = this.current();
     let i: number;
     if (dir === 0) i = cur >= 0 ? cur : Math.max(0, h.findIndex(([a]) => a >= this.origin));
     else if (cur >= 0) i = (cur + dir + n) % n;
-    else if (dir > 0) i = Math.max(0, h.findIndex(([a]) => a >= ed.end));
-    else { const j = h.map(([, b]) => b <= ed.start).lastIndexOf(true); i = j >= 0 ? j : n - 1; }
-    ed.select(h[i][0], h[i][1]);
+    else if (dir > 0) i = Math.max(0, h.findIndex(([a]) => a >= end));
+    else { const j = h.map(([, b]) => b <= start).lastIndexOf(true); i = j >= 0 ? j : n - 1; }
+    this.pick(i);
     this.showCount();
     this.host.found?.();
   }
@@ -211,6 +259,21 @@ export class DocFind {
     return who ? trackFormattingIn(before, after, hits, who) : after;
   }
 
+  /** A text (the document's own, or a cell's) with places in it replaced, and where the text after the last of them now starts. */
+  private replacedIn<T extends OwnText>(t: T, hits: [number, number][], with_: string): { t: T; after: number } {
+    const f = this.host.file()!;
+    const keep = !with_ && lookPatch(this.look) !== null;
+    const who = keep ? null : f.ed.track?.();
+    if (who) {
+      // tracked: the old words stay, struck through, with the new ones after them
+      const got = trackedReplaceRanges(t, hits, with_, this.look, f.ed.defaults, who);
+      return { t: got.t, after: got.caret };
+    }
+    const runs = this.formatTracked(t.runs, replaceRanges(t.runs, hits, with_, this.look, f.ed.defaults), hits, keep);
+    const [a, b] = hits[0];
+    return { t: { ...t, runs }, after: keep ? b : a + with_.length };
+  }
+
   /** Replace the selected place, then go to the next. */
   private replaceOne(): void {
     if (this.findOnly) return;
@@ -219,27 +282,27 @@ export class DocFind {
     if (this.replacer) { void this.hostReplace(false); return; }
     const i = this.current();
     if (i < 0) { this.go(1); return; }
-    const [a, b] = this.hits[i];
-    const with_ = this.withBox.value;
-    const keep = !with_ && lookPatch(this.look) !== null;
-    const who = keep ? null : f.ed.track?.();
-    let after: number;
-    if (who) {
-      // tracked: the old words stay, struck through, with the new ones after them
-      const got = trackedReplaceRanges(f.t, [[a, b]], with_, this.look, f.ed.defaults, who);
-      after = got.caret;
-      f.ed.update(got.t, 'Replace', after, after);
+    // (finishing the word last typed in a cell can change the text: the places are then found again)
+    this.host.settle?.();
+    if (!this.places[i]) return;
+    const at: TextPlace = this.host.select ? flatText(f.t).placeOf(...this.places[i]) : { start: this.places[i][0], end: this.places[i][1] };
+    const was = f.t, with_ = this.withBox.value;
+    let after = 0;
+    if (at.cell) {
+      const next = changeCells(f.t, [at.cell], (x) => { const got = this.replacedIn(x, [[at.start, at.end]], with_); after = got.after; return got.t; });
+      f.ed.update(next, 'Replace');
     } else {
-      const runs = this.formatTracked(f.t.runs, replaceRanges(f.t.runs, [[a, b]], with_, this.look, f.ed.defaults), [[a, b]], keep);
-      after = keep ? b : a + with_.length;
-      f.ed.update({ ...f.t, runs } as DocText, 'Replace', after, after);
+      const got = this.replacedIn(f.t, [[at.start, at.end]], with_);
+      after = got.after;
+      f.ed.update(got.t, 'Replace', after, after);
     }
-    // the text changed, so the places were found again; go to the next one from here
+    // the text changed (not in a protected document), so the places were found again; go to the next one from here
     this.refresh();
-    const h = this.hits;
+    if (f.t === was) return;
+    if (this.host.select) after = flatText(f.t).at(at.cell, after);
+    const h = this.places;
     if (!h.length) return;
-    const j = Math.max(0, h.findIndex(([x]) => x >= after));
-    f.ed.select(h[j][0], h[j][1]);
+    this.pick(Math.max(0, h.findIndex(([x]) => x >= after)));
     this.showCount();
   }
 
@@ -285,16 +348,24 @@ export class DocFind {
   private replaceAll(): void {
     if (this.findOnly) return;
     const f = this.host.file();
-    if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
-    const n = this.hits.length;
-    const with_ = this.withBox.value;
+    if (!f || !this.places.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
     if (this.replacer) { void this.hostReplace(true); return; }
+    this.host.settle?.();
+    const n = this.places.length;
+    if (!n) return;
+    const with_ = this.withBox.value;
     const keep = !with_ && lookPatch(this.look) !== null;
-    const who = keep ? null : f.ed.track?.();
-    const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults), this.hits, keep) } as DocText);
+    // the places in the text and in the tables' cells, all in one step
+    const was = f.t;
+    const { body, cells } = this.host.select ? byText(flatText(was), this.places, (x) => x, (_x, a, b): [number, number] => [a, b]) : { body: this.places, cells: [] };
+    const inCells = new Map(cells.map((x) => [x.cell, x.list]));
+    let next = changeCells(was, inCells.keys(), (x, cell) => this.replacedIn(x, inCells.get(cell)!, with_).t);
+    if (body.length) next = this.replacedIn(next, body, with_).t;
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace All', at, at);
     this.refresh();
+    // (turned away in a protected document, which says so)
+    if (f.t === was) return;
     const what = n === 1 ? 'one match' : `${n} matches`, them = n === 1 ? 'it' : 'them';
     this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores ${them}.` : with_ ? `Replaced ${what}. Ctrl+Z restores ${them}.` : `Deleted ${what}. Ctrl+Z restores ${them}.`);
   }
