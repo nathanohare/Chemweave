@@ -15,6 +15,11 @@ import { plainText } from '../src/richtext';
 import { rowNumbers, rowsForLabels } from '../src/chem/rgroup';
 import { combinations, splitChoices, validPick } from '../src/chem/markush';
 import { lookCaption } from '../src/editor/tied-look';
+import { analysisHtml, type PanelExtras } from '../src/ui/analysis-panel';
+import type { FragmentResult } from '../src/worker/chem-worker';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { NEWMAN_LOOK, structureKey, type NewmanData } from '../src/design/newman';
 import * as attached from '../src/editor/attached';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -94,12 +99,22 @@ describe('the Analysis panel\'s buttons for a text box read as chemistry', () =>
       expect(q.box.y1).toBeGreaterThan(p.box.y2);
       expect(p.c.attach).toBeUndefined();
       expect(got.flash.mock.calls.at(-1)![0]).toMatch(/under the text/);
+      if (kind === 'formula') expect(got.flash.mock.calls.at(-1)![0]).toMatch(/doesn't follow the text or update/);
       expect(got.attachDescriptors).not.toHaveBeenCalled();
       // one step each
       got.doc.undo(); got.doc.undo();
       expect(got.doc.captions.size).toBe(1);
     });
   }
+  it('its descriptors button says what it does: added once, not attached', () => {
+    const button = (textBox: boolean) => {
+      const extras: PanelExtras & { textBox?: boolean } = { textBox };
+      document.body.innerHTML = analysisHtml({ formula: 'C7H10N2', mw: 122.17, exact: 122.0844, atoms: 9, smiles: 'CN(C)c1ccncc1' } as unknown as FragmentResult, 0, '[M+H]+', extras);
+      return document.querySelector<HTMLButtonElement>('button[data-insert="formula:0"]')!;
+    };
+    expect([button(true).textContent, button(true).title]).toEqual(['Add Descriptors', expect.stringMatching(/doesn't follow the text or update/)]);
+    expect([button(false).textContent, button(false).title]).toEqual(['Attach Descriptors', expect.stringMatching(/they follow it and update/)]);
+  });
   it('still ties what is added to a drawn structure', () => {
     const got = press('cas:0', true);
     expect(got.made.every((x) => !!x.c.attach)).toBe(true);
@@ -211,7 +226,7 @@ describe('descriptors worked out again after an Undo', () => {
 
 describe('Structure to Name with structures it can\'t name beside one it can', () => {
   /** `kinds`: for each selected structure, what stops it (or 'ok'). */
-  async function name(kinds: ('ok' | 'generic' | 'repeat' | 'bad')[]) {
+  async function name(kinds: ('ok' | 'generic' | 'repeat' | 'bad')[], state: unknown = { kind: 'found', name: 'ethanol' }) {
     const doc = new Doc();
     const frags = kinds.map((_, i) => new Set(chain(doc, i * 60)));
     const flash = vi.fn();
@@ -220,7 +235,7 @@ describe('Structure to Name with structures it can\'t name beside one it can', (
       doc, editor: editorOf(doc), chosenStructures: () => frags, WHY: { name: 'pick', structure: 'pick' }, flash, sameDrawing: here, nameSig: () => 'x', repeatGroups: () => [], engineDownText: () => '',
       oneBySalt: (x: unknown) => x, saltFragment: () => new Set(), weighInputs: (_d: Doc, atoms: Set<number>) => ({ atoms, ions: [] }), placeSpecies: () => [], REPEAT_LEFT_NAME: 'Too large to draw out.',
       drawnOutMolfile: (_d: Doc, atoms: Set<number>) => ({ generic: kindOf(atoms) === 'generic' ? ['R1'] : [], repeatLeft: kindOf(atoms) === 'repeat', molblock: kindOf(atoms) }),
-      chem: { ready: true, molToSmiles: async (mb: string) => (mb === 'bad' ? '' : 'CCO') }, namer: { ready: true }, nameOf: async () => ({ kind: 'found', name: 'ethanol' }),
+      chem: { ready: true, molToSmiles: async (mb: string) => (mb === 'bad' ? '' : 'CCO') }, namer: { ready: true }, nameOf: async () => state,
       scheduleAnalysis: () => {}, lookCaption, nameRuns: (t: string) => [{ text: t }], placeAttached: attached.placeAttached,
     });
     await f();
@@ -230,6 +245,15 @@ describe('Structure to Name with structures it can\'t name beside one it can', (
     expect(await name(['ok', 'generic'])).toEqual({ said: expect.stringMatching(/^Added the name.* 1 other structure was skipped: A structure with R groups/), made: 1 });
     expect((await name(['repeat', 'ok', 'repeat'])).said).toMatch(/2 other structures were skipped: Too large to draw out/);
     expect((await name(['ok', 'bad'])).said).toMatch(/1 other structure was skipped: That structure can't be read/);
+  });
+  it('says it too when none gets a name, and gives each reason its own number', async () => {
+    // (the one it could read has no name)
+    expect(await name(['ok', 'generic'], { kind: 'none', message: 'No name for this one.' })).toEqual({ said: expect.stringMatching(/^No name for this one\. 1 other structure was skipped: A structure with R groups/), made: 0 });
+    // (every one skipped)
+    expect((await name(['repeat', 'repeat'])).said).toBe('None of the 2 structures can be named: Too large to draw out.');
+    expect((await name(['repeat'])).said).toBe('Too large to draw out.');
+    const mixed = (await name(['ok', 'repeat', 'generic', 'repeat', 'bad'])).said;
+    expect(mixed).toMatch(/4 other structures were skipped: \(2\) Too large to draw out\. \(1\) A structure with R groups.* \(1\) That structure can't be read/);
   });
   it('says nothing more when every one was named', async () => {
     expect((await name(['ok', 'ok'])).said).not.toMatch(/skipped/);
@@ -266,5 +290,43 @@ describe('Stereo Group\'s number when the kind of group is changed', () => {
     expect(f.value).toBe('4');
     expect(f.follow?.({ type: 'or', group: '4' }, 'type')).toBe('2');
     expect(f.follow?.({ type: 'and', group: '2' }, 'type')).toBe('4');
+  });
+});
+
+describe('a linked Newman projection worked out again after an Undo', () => {
+  /** Butane with its projection, its last carbon then made N; `after` edits, the last of them undone; then the recalculation. */
+  function redone(after: (doc: Doc, frame: number) => void) {
+    const ctx = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 5 }) : k === 'canvas' ? document.createElement('canvas') : () => ctx), set: () => true });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const doc = new Doc();
+    const editor = new Editor(doc, new Renderer(scene, overlay), host);
+    const ids = chain(doc, 0, 6);
+    doc.edit('d', () => { const n = doc.addAtom(42, 0); doc.addBond(ids[2], n.id, 1); ids.push(n.id); });
+    const g = (atom: number, angle: number, label: string) => ({ atom, angle, label, size: 1 });
+    const data = (end: string): NewmanData => ({ kind: 'newman', turn: 0, conformer: 0, source: 'stable', look: structuredClone(NEWMAN_LOOK), front: [g(1, 0, 'CH3'), g(2, 120, 'H'), g(3, 240, 'H')], back: [g(4, 60, end), g(5, 180, 'H'), g(6, 300, 'H')],
+      link: { atoms: ids, front: ids[1], back: ids[2], key: structureKey(doc, ids) } });
+    const frame = editor.putNewmanProjection(data('CH3'), { at: { x: 200, y: 200 } })!;
+    doc.edit('N', () => doc.updateAtom(ids[3], { z: 7 }));
+    const step = doc.topStep;
+    after(doc, frame);
+    doc.undo();
+    editor.putNewmanProjection(data('NH2'), { id: frame, amend: step });
+    return { doc, frame, ids };
+  }
+  const label = (doc: Doc, frame: number) => doc.shapes.get(frame)!.newman!.back[0].label;
+  it('keeps an undone edit elsewhere for Redo, and joins the step that changed the structure', () => {
+    const { doc, frame, ids } = redone((d) => d.edit('Text', () => { d.addCaption({ x: 0, y: 90, runs: [{ text: 'a' }], justify: 'left' }); }));
+    expect([label(doc, frame), doc.redoLabels()]).toEqual(['NH2', ['Text']]);
+    doc.undo();
+    expect([label(doc, frame), doc.atoms.get(ids[3])!.z]).toEqual(['CH3', 6]);
+    doc.redo(); doc.redo();
+    expect([label(doc, frame), doc.atoms.get(ids[3])!.z, doc.captions.size > 0, doc.canRedo()]).toEqual(['NH2', 7, true, false]);
+  });
+  it('an undone edit of the projection itself can\'t be redone over its new parts', () => {
+    const { doc } = redone((d, frame) => d.edit('Move', () => { const s = d.shapes.get(frame)!; d.updateShape(frame, { x1: s.x1 + 5, x2: s.x2 + 5 }); }));
+    expect(doc.canRedo()).toBe(false);
   });
 });

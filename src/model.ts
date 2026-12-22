@@ -2347,6 +2347,10 @@ export class Doc {
   get inStep(): boolean { return !!this.tx; }
   canUndo(): boolean { return this.undoStack.length > 0; }
   canRedo(): boolean { return this.redoStack.length > 0; }
+  /** Does a step that can be redone change any of these things (keys such as "a12")? */
+  redoHolds(keys: readonly string[]): boolean {
+    return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
+  }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }

@@ -3988,7 +3988,9 @@ async function structureToName(): Promise<void> {
   if (!frags.length) { flash(WHY.name); return; }
   if (!chem.ready) { flash(engineDownText()); return; }
   const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
-  let unreadable = '', skipped = 0;
+  // (why each structure that can't be named was skipped, and how many for each reason)
+  const why = new Map<string, number>();
+  const skip = (reason: string) => { why.set(reason, (why.get(reason) ?? 0) + 1); };
   const here = sameDrawing('The name');
   // a structure as it is named (nameSig: its atoms, bonds and stereochemistry with its grouped
   // counterions, their text, its stereo groups and chiral flag; not where it is), so one edited while
@@ -4010,20 +4012,26 @@ async function structureToName(): Promise<void> {
     const sig = sigOf(f);
     // (numbered repeat groups drawn out: CH3–[CH2]4–CH3 is named hexane, not the propane drawn)
     const ex = drawnOutMolfile(doc, salt.atoms, { species: placeSpecies(doc, salt.ions, m0), enhanced: true });
-    if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; skipped++; continue; }
-    if (ex.repeatLeft) { unreadable = REPEAT_LEFT_NAME; skipped++; continue; }
-    const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });
+    if (ex.generic.length) { skip('A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'); continue; }
+    if (ex.repeatLeft) { skip(REPEAT_LEFT_NAME); continue; }
+    let failed = '';
+    const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { failed = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
-    if (!smiles) { unreadable ||= 'That structure can\'t be read (check valences).'; skipped++; continue; }
+    if (!smiles) { skip(failed || 'That structure can\'t be read (check valences).'); continue; }
     todo.push({ frag: f, smiles, molblock: ex.molblock, sig });
   }
-  if (!todo.length) { flash(unreadable || WHY.name); return; }
+  const skipped = [...why.values()].reduce((t, n) => t + n, 0);
+  // (each reason with its number when they differ, the first three)
+  const reasons = why.size === 1 ? [...why.keys()][0] : [...why].slice(0, 3).map(([r, n]) => `(${n}) ${r}`).join(' ') + (why.size > 3 ? ' And other reasons.' : '');
+  if (!todo.length) { flash(!skipped ? WHY.name : skipped === 1 ? reasons : `None of the ${skipped} structures can be named: ${reasons}`, ...(skipped > 1 ? [9000] : [])); return; }
+  // (the chosen structures that were never sent to the namer are said with every answer, with why)
+  const left = skipped ? ` ${skipped} other structure${skipped === 1 ? ' was' : 's were'} skipped: ${reasons}` : '';
   if (!namer.ready) flash('Loading the namer (first time only)…', 15000);
   let states: NameState[];
   try {
     states = await Promise.all(todo.map((t) => nameOf(t.smiles, t.molblock)));
   } catch (e) {
-    flash((e as Error).message);
+    flash((e as Error).message + left);
     return;
   }
   if (here.left()) return;
@@ -4033,9 +4041,7 @@ async function structureToName(): Promise<void> {
   const found = todo.flatMap((t, i) => { const s = states[i]; return s.kind === 'found' && unchanged(t) ? [{ ...t, name: s.name }] : []; });
   const edited = todo.filter((t, i) => states[i].kind === 'found' && !unchanged(t)).length;
   const none = states.find((s): s is Extract<NameState, { kind: 'none' }> => s.kind === 'none');
-  if (!found.length) { flash(edited ? 'The structure was changed while it was being named, so no name was added. Try again.' : none?.message ?? 'No name found.', 6000); return; }
-  // (the chosen structures that were never sent to the namer are said too, with why)
-  const left = skipped ? ` ${skipped} other structure${skipped === 1 ? ' was' : 's were'} skipped: ${unreadable}` : '';
+  if (!found.length) { flash((edited ? 'The structure was changed while it was being named, so no name was added. Try again.' : none?.message ?? 'No name found.') + left, left ? 9000 : 6000); return; }
   const m = editor.measure();
   doc.edit(found.length > 1 ? 'Name Captions' : 'Name Caption', () => {
     for (const t of found) {
@@ -18406,7 +18412,7 @@ $('#analysis-body').addEventListener('click', (e) => {
     const m = editor.measure();
     doc.edit(label, () => placeUnderText(doc, doc.addCaption({ x: 0, y: 0, runs, justify: 'left', ...(wrap ? { wrap } : {}) }), texts, m));
     editor.changed();
-    flash('Added under the text. Double-click to edit.');
+    flash(kind === 'formula' ? 'Added under the text. It doesn\'t follow the text or update when the text changes. Double-click to edit.' : 'Added under the text. Double-click to edit.');
   };
   if (!frag || (!frag.size && !texts.length)) return;
   if (kind === 'formula' && frag.size) { void attachDescriptors([frag]); return; }
@@ -18792,6 +18798,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     if (p) return polymerHtml(p, ex.names);
     const lookup = !r.error && !!r.smiles && !r.partial;
     return analysisHtml(r, i, adductSel.value, {
+      textBox: !ids.size,
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids)) : '',
