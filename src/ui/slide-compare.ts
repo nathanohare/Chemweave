@@ -18,6 +18,8 @@ export interface SlideCompareHost {
   flash(msg: string, ms?: number): void;
   /** Called after a change is accepted (the slide list and editor redraw). */
   changed(): void;
+  /** Close Slide Master view, putting the deck's slides back. */
+  closeMaster(): void;
 }
 
 /** A deck's slides as compared. */
@@ -42,7 +44,7 @@ export function viewsOf(d: Deck): SlideView[] {
     for (const s of c.shapes) if (s.kind === 'picture' && s.src) shareHash(doc.shapes.get(s.id), s, 'src', s.src);
     return c;
   };
-  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: contentsOf(i), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.flatMap(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, notesKept: s.notesKept, ownItems: s.ownItems } }));
+  return d.slides.map((s, i) => ({ id: s.id, layout: layout(s.layout), contents: contentsOf(i), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.flatMap(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, notesKept: s.notesKept, ownItems: s.ownItems } }));
 }
 
 /**
@@ -171,7 +173,8 @@ export class SlideComparePane {
    * and one redone accepted again.
    */
   deckChanged(d: Deck): void {
-    if (!this.open || d !== this.mine) return;
+    // (Slide Master view's pages are no part of the comparison: looked at again when it closes)
+    if (!this.open || d !== this.mine || d.inMasterView) return;
     const key = `${d.slides.map((s) => s.id).join(',')}|${this.items.map((it) => this.stateOf(it)).join('')}`;
     if (key !== this.seen) this.render();
     // a slide of this deck edited while the pane is open: its picture is drawn again (F184)
@@ -185,7 +188,9 @@ export class SlideComparePane {
   /** Where a change stands now: an accepted one whose slide Undo took back (or put back) is open again. */
   private stateOf(it: Item): State {
     if (it.state !== 'accepted' || !it.made || !this.mine) return it.state;
-    const there = this.mine.slides.includes(it.made);
+    // (the deck's own slides, also while Slide Master view shows its pages in their place)
+    const d = this.mine, made = it.made;
+    const there = d.outOfView(() => d.slides.includes(made));
     return (it.change.kind === 'deleted' ? !there : there) ? 'accepted' : 'open';
   }
 
@@ -268,6 +273,8 @@ export class SlideComparePane {
       this.host.flash('Switch back to the presentation being compared to accept changes.');
       return false;
     }
+    // a slide accepted into Slide Master view's pages would go with them when it closes
+    if (this.mine.inMasterView) this.host.closeMaster();
     return true;
   }
 
@@ -387,6 +394,7 @@ export class SlideComparePane {
   /** Go to the slide a change is about (or the one it would go in after). */
   private goTo(it: Item): void {
     if (!this.mine || this.host.deck() !== this.mine) return;
+    if (this.mine.inMasterView) this.host.closeMaster();
     const c = it.change;
     // a slide to go in at the start has none before it: its place is the first slide (F835)
     if (c.kind === 'inserted') { this.mine.go(Math.max(0, this.after(it))); return; }

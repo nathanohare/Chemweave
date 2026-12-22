@@ -782,16 +782,22 @@ export class ReferencesDialog {
   /**
    * The rows picked, or the file picked, changed and nothing else: mark the rows in place instead of making
    * every row of every file again (and counting the uses again). This is also what keeps a row being dragged
-   * in the list when the drag starts on a row that was not picked.
+   * in the list when the drag starts on a row that was not picked. `reached`: the row the arrow keys went to,
+   * scrolled into view (a click is on a row already in view, and never moves the list).
    */
-  private showPicked(): void {
+  private showPicked(reached?: string): void {
     if (!this.d) return;
+    let row: HTMLElement | null = null;
     for (const tr of this.body.querySelectorAll<HTMLTableRowElement>('tr')) {
       if (tr.dataset.group !== undefined) tr.classList.toggle('current', tr.dataset.group === this.group);
-      else if (tr.dataset.holder && tr.dataset.id) tr.classList.toggle('picked', this.selected.has(rowKey(tr.dataset.holder, tr.dataset.id)));
+      else if (tr.dataset.holder && tr.dataset.id) {
+        const k = rowKey(tr.dataset.holder, tr.dataset.id);
+        tr.classList.toggle('picked', this.selected.has(k));
+        if (k === reached) row = tr;
+      }
     }
     this.chrome(this.host.holders());
-    this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
+    (row as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
   }
 
   /** A group's own controls, made the first time it is picked. */
@@ -817,8 +823,8 @@ export class ReferencesDialog {
     this.fill();
   }
 
-  /** Pick a row: alone, added to the rows picked (Ctrl), or every row from the last one picked (Shift). */
-  private pick(k: string, add: boolean, range: boolean): void {
+  /** Pick a row: alone, added to the rows picked (Ctrl), or every row from the last one picked (Shift). `keys`: with the arrow keys. */
+  private pick(k: string, add: boolean, range: boolean, keys = false): void {
     const rows = [...this.body.querySelectorAll<HTMLTableRowElement>('tr[data-id]')].map((r) => rowKey(r.dataset.holder!, r.dataset.id!));
     if (range && this.anchor && rows.includes(this.anchor)) {
       const [a, b] = [rows.indexOf(this.anchor), rows.indexOf(k)].sort((x, y) => x - y);
@@ -832,7 +838,7 @@ export class ReferencesDialog {
       this.anchor = k;
     }
     this.group = splitKey(k).holder;
-    this.showPicked();
+    this.showPicked(keys ? k : undefined);
   }
 
   private pickAll(): void {
@@ -846,7 +852,7 @@ export class ReferencesDialog {
     if (!rows.length) return;
     const last = this.anchor && rows.includes(this.anchor) ? rows.indexOf(this.anchor) : -1;
     const next = rows[Math.max(0, Math.min(rows.length - 1, last < 0 ? 0 : last + dir))];
-    if (extend) { this.selected.add(next); this.anchor = next; this.group = splitKey(next).holder; this.showPicked(); } else this.pick(next, false, false);
+    if (extend) { this.selected.add(next); this.anchor = next; this.group = splitKey(next).holder; this.showPicked(next); } else this.pick(next, false, false, true);
   }
 
   /** The files the rows picked are in. */

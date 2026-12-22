@@ -170,6 +170,18 @@ export function isFormula(word: string): boolean {
 }
 
 /**
+ * Whether one part of a core@shell word (Fe3O4@SiO2, Au@CeO2) is a formula, or ends in one
+ * (γ-Fe2O3), closing brackets and punctuation after it apart; `elements`: or element symbols with
+ * no number (Au, CdS).
+ */
+export function formulaPart(part: string, elements = false): boolean {
+  const rest = (end: number): boolean => /^[.,;:!?)\]}"'”’»]*$/.test(part.slice(end));
+  if (formulaMatches(part).some((m) => rest(m.end))) return true;
+  const m = elements ? /^[([{]*((?:[A-Z][a-z]?)+)/.exec(part) : null;
+  return !!m && rest(m[0].length) && m[1].match(/[A-Z][a-z]?/g)!.every((el) => ELEMENTS.includes(el));
+}
+
+/**
  * Where an ion's charge is when a formula match is followed by a sign: the places of its digit
  * and of the sign (text/charge-digits.ts reads it, by the IUPAC rule: a sign no letter or digit
  * follows). Empty when there is none (C6H12-based, C6H12-1,2-diol, Fe2(SO4)3 with no sign).
@@ -383,6 +395,8 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     const digits = formulaDigits(upto, end, leave);
     const before = new Set(formulaMatches(upto.slice(0, wordStart), leave).map((m) => m.start));
     for (const m of formulaMatches(upto, leave)) {
+      // (a core and its shell are one word, Fe3O4@SiO2: the core goes with it, but not the name in an e-mail address)
+      if (m.start >= wordStart && upto[m.end] === '@' && !/^\S*\.\p{L}/u.test(text.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
       if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
     }
     for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
