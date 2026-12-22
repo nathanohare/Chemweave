@@ -809,7 +809,7 @@ export function fitStacked<T extends { stacked?: 'up' | 'down' }>(spec: T, bondD
 }
 
 /** The elements hydrogen comes before in a formula: oxygen, sulfur, selenium, tellurium and the halogens. */
-const AFTER_H = new Set(['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I', 'At']);
+const AFTER_H = new Set(['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I', 'At']); // duplicate-ok: an order in formulas, not the NMR panel's atoms whose H exchanges (which has N)
 
 /**
  * Is this the automatic label of an atom with no bonds that is written hydrogen first: HCl, H2O, H2S,
