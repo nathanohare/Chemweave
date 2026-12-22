@@ -270,6 +270,11 @@ export interface SectionBreak {
    * section before has it.
    */
   titlePg?: boolean;
+  /**
+   * The page number shown on its first page or not (Number the First Page), for a section whose
+   * header and footer are the section before's; left out, as `titlePg` and the section before have it.
+   */
+  firstNumber?: boolean;
   /** Its own page border (Word's pgBorders, which each section has for itself), or null for none; left out, the document's. */
   pageBorder?: PageBorder | null;
   /** Page numbers start again here, from this; left out, they carry on from the section before. */

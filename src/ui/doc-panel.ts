@@ -9,9 +9,9 @@ import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
   A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, modifyStyle, setParaStyle, styleOf,
-  type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type HfZones, type NamedStyle, type NumberPlace, type PageSetup,
+  type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
-import { changeAllSections, changeSection, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
+import { changeAllSections, changeSection, differentFirstPage, hasOddEven, numberFirstPage, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
 import { spanOf } from '../table';
 import { paraAt } from '../text/paragraphs';
 import { ALIGNS, PanelFields, buildParaRows, fieldLength, indentsFit, parseLength, showLength } from './para-rows';
@@ -525,13 +525,12 @@ export class DocPanel {
       if (v.trim() !== '' && Number.isFinite(n) && n >= 0) this.changeSec('Page Numbers', () => ({ restart: n }));
       else this.update();
     }));
-    this.check(s, 'hf-first', 'Number the first page', (v) => hf((h) => ({ ...h, onFirst: v })), 'Leave off for a title page');
+    this.check(s, 'hf-first', 'Number the first page', (v) => this.changeSec('Header and Footer', (x) => numberFirstPage(x, v)), 'Leave off for a title page');
     // a first page and even pages of their own (Word's Different First Page and Different Odd & Even Pages)
-    const blank = (): HfZones => ({ header: ['', '', ''], footer: ['', '', ''] });
-    this.check(s, 'hf-diffFirst', 'Different first page', (v) => hf((h) => ({ ...h, firstPage: v || undefined, first: h.first ?? blank() })),
+    this.check(s, 'hf-diffFirst', 'Different first page', (v) => this.changeSec('Header and Footer', (x) => differentFirstPage(x, v)),
       'The first page of the section has its own header and footer (a title page\'s); "Number the first page" puts the number on it');
-    this.check(s, 'hf-oddEven', 'Different odd and even pages', (v) => hf((h) => ({ ...h, oddEven: v || undefined, even: h.even ?? blank() })),
-      'Even pages have their own header and footer, and the page number on the other side (the outside edge of a bound thesis)');
+    this.check(s, 'hf-oddEven', 'Different odd and even pages', (v) => this.change('Header and Footer', (t) => setOddEven(t, v)),
+      'For the whole document, as in Word: even pages have their own header and footer, and the page number on the other side (the outside edge of a bound thesis)');
     const note = document.createElement('p');
     note.className = 'dp-note';
     note.dataset.key = 'hf-rich';
@@ -658,7 +657,7 @@ export class DocPanel {
     put('hf-start', String(sec.restart ?? 1));
     put('hf-first', hf.onFirst);
     put('hf-diffFirst', !!hf.firstPage);
-    put('hf-oddEven', !!hf.oddEven);
+    put('hf-oddEven', hasOddEven(t));
     const rich = Object.keys(hf.bodies ?? {});
     const note = this.sections.hf.querySelector<HTMLElement>('[data-key="hf-rich"]');
     if (note) {

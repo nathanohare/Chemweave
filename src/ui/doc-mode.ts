@@ -127,14 +127,14 @@ import { GO_TO_KINDS, goToOffset, similarRanges, type GoToKind } from '../docume
 import { DocIndexUI } from './doc-index-ui';
 import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
-import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
+import { BREAK_NAMES, changeSection, differentFirstPage, hasOddEven, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
 import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, savedFieldTexts, flatRuns, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
   WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, pageRefusal, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
-  type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
+  type BreakKind, type DocObject, type DocText, type HeaderFooter, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
 import { trimEndNewlines } from '../text/space-runs';
 
@@ -4899,8 +4899,9 @@ export class DocumentMode {
           this.updateRibbon();
           return true;
         }
-        const blank = (): HfZones => ({ header: ['', '', ''], footer: ['', '', ''] });
-        this.setSection(({ hf }) => ({ hf: cmd === 'hf-first' ? { ...hf, firstPage: !hf.firstPage || undefined, first: hf.first ?? blank() } : { ...hf, oddEven: !hf.oddEven || undefined, even: hf.even ?? blank() } }), cmd === 'hf-first' ? 'Different First Page' : 'Different Odd & Even Pages');
+        // (Different Odd & Even Pages is the whole document's, as in Word)
+        if (cmd === 'hf-odd-even') this.hfChange(() => f.ed.update(setOddEven(f.t, !hasOddEven(f.t)), 'Different Odd & Even Pages'));
+        else this.setSection((s) => differentFirstPage(s, !s.hf.firstPage), 'Different First Page');
         this.updateRibbon();
         return true;
       }
@@ -7189,7 +7190,7 @@ export class DocumentMode {
         const box = (id: string, v: boolean) => { const el = this.ribbon.querySelector<HTMLInputElement>(id); if (el) el.checked = v; };
         // (a linked section's own Different First Page: its page's header and footer)
         box('#doc-hf-first', !!(f.layout().pages[f.box!.hf!.page]?.hf ?? hs).firstPage);
-        box('#doc-hf-oddeven', !!hs.oddEven);
+        box('#doc-hf-oddeven', hasOddEven(f.t));
         box('#doc-hf-showtext', this.hfShowText);
         const own = f.layout().pages[f.box!.hf!.page]?.section ?? 0;
         press('hf-link', own > 0 && !!sectionsOf(f.t)[own]?.linked);

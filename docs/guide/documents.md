@@ -299,7 +299,7 @@ On the **Layout** tab:
 In the Header and Footer settings (the small arrow in the corner of the group, or **Header…**):
 
 - **Different first page** gives the first page of the section its own header and footer (or none), as a title page has.
-- **Different odd and even pages** gives even pages their own header and footer, and puts the page number on the outside edge, as a bound thesis has.
+- **Different odd and even pages** gives even pages their own header and footer, and puts the page number on the outside edge, as a bound thesis has. It is one setting for the whole document, as in Word; each section can still have its own even-page header and footer.
 - **Picture…** puts a picture (a logo or a crest) at the left, center or right of the header or footer, on every page, the first page or even pages, at the height you give.
 - Headers and footers from Word with pictures, tables or formatting are shown and saved as they are. The settings say which ones; **Plain Text** turns them back into plain text you can type in the boxes.
 

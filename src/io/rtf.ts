@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
-import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
+import { asLinked, hasTitlePg, linkedInFile, ownFirstPage, sectionsOf, type Section } from '../document/sections';
 import { COMPOUND, emptyContents, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
@@ -478,11 +478,16 @@ class RtfReader {
    * with only some takes the others from the section before, as docx-read reads Word's.
    */
   private sections(doc: DocText, page: PageSetup, firstPage: PageSetup): void {
-    let hfs = this.first.hfs, was = firstPage;
+    let hfs = this.first.hfs, was = firstPage, owner = doc.hf, last = doc.hf;
     for (const s of this.later) {
       if (s.at <= 0 || s.at >= doc.paras.length) continue;
       const own = s.hfs.size > 0;
-      if (own) hfs = new Map([...hfs, ...s.hfs]);
+      // (one with only a first page header and footer of its own, which a linked section's own Different First
+      // Page or Number the First Page can say, is linked, as docx-read reads Word's)
+      const hf = own ? this.headerFooter({ ...s, hfs: new Map([...hfs, ...s.hfs]) }) : owner;
+      const as = own && [...s.hfs.keys()].every((k) => k.startsWith('first')) ? asLinked(owner, hf, s.titlePg) : own ? null : linkedInFile(owner, last, s.titlePg);
+      if (own) last = hf;
+      if (!as) { hfs = new Map([...hfs, ...s.hfs]); owner = hf; }
       // (its paper and margins: the document's with its own on them; kept on the section only where
       // they differ from the section before's, which a section without its own takes)
       const pg: PageSetup = { ...page, ...s.page };
@@ -492,7 +497,7 @@ class RtfReader {
       const brk: SectionBreak = {
         kind: s.kind,
         ...(differs ? { page: pg } : {}),
-        ...(own ? { hf: this.headerFooter({ ...s, hfs }) } : { titlePg: s.titlePg }),
+        ...(as ?? { hf }),
         ...(s.restart ? { restart: s.pgnStart !== undefined && s.pgnStart >= 0 && s.pgnStart < 1e6 ? Math.round(s.pgnStart) : 1 } : {}),
         ...(format && format !== 'decimal' ? { format } : {}),
       };
@@ -2752,7 +2757,11 @@ class RtfWriter {
       const got = await this.hfGroups(s.hf, page, true);
       groups = got.groups;
       if (got.titlepg) out.push('\\titlepg');
-    } else if (hasTitlePg(sec.hf)) out.push('\\titlepg');
+    } else {
+      if (hasTitlePg(sec.hf)) out.push('\\titlepg');
+      // (a first page of its own, where the one it is linked to shows something else: that alone, the rest still linked)
+      if (ownFirstPage(sectionsOf(this.t), sec)) groups = (await this.hfGroups(sec.hf, page, true)).groups.filter((g) => /^\{\\(?:header|footer)f /.test(g));
+    }
     return `${out.join('')}${groups.length ? '\n' : ' '}${groups.map((g) => `${g}\n`).join('')}`;
   }
 

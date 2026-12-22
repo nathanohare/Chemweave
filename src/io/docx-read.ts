@@ -45,7 +45,7 @@ import {
   samePageBorder, MIN_PAPER,
   type WordPane, withFloat,
 } from '../document/document';
-import { linkedHf } from '../document/sections';
+import { asLinked, linkedHf, linkedInFile } from '../document/sections';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
@@ -521,6 +521,8 @@ class DocxReader {
   private sects: Element[] = [];
   /** The header and footer of the section read last (a section without its own links to it). */
   private lastHf: HeaderFooter = defaultHeaderFooter();
+  /** The last linked section with only a first page header and footer of its own, as it looks (none since the last section with its own header and footer). */
+  private lastFirst?: HeaderFooter;
   /** The first section's header and footer (the document's own). */
   private firstHf: HeaderFooter | null = null;
   /** The bibliography bookmark open, and the one met in the paragraph being read. */
@@ -1529,14 +1531,19 @@ class DocxReader {
     this.page = page;
     this.textW = columnsOf(page, Math.max(36, page.w - page.left - page.right)).w;
     const prevHf = this.lastHf;
-    const { hf, linked, titlePg } = this.readHeaderFooter(next, prevHf);
+    const { hf, linked: none, titlePg } = this.readHeaderFooter(next, prevHf);
+    // (one with only a first page header and footer of its own, which a linked section's own Different First
+    // Page or Number the First Page can say, is linked, so later changes to the section before still show in it)
+    const as = !none && prevHf && !['header', 'footer'].some((k) => kids(next, `${k}Reference`).some((e) => this.a(e, 'type') !== 'first')) ? asLinked(prevHf, hf, titlePg) : none && prevHf ? linkedInFile(prevHf, this.lastFirst ?? prevHf, !!titlePg) : null;
+    const linked = none || !!as;
     if (!linked) out.hf = hf;
-    else if (titlePg !== undefined) out.titlePg = titlePg;
+    else Object.assign(out, as);
     // each section has its own page border: kept where it isn't the document's (the first section's)
     const border = this.pageBorderOf(next);
     if (!samePageBorder(border, this.docBorder)) out.pageBorder = border;
     // (a linked section's header and footer are those of the last section with its own)
-    if (!linked) this.lastHf = hf;
+    if (!linked) { this.lastHf = hf; this.lastFirst = undefined; }
+    else if (!none) this.lastFirst = hf;
     const start = Number(this.a(kid(next, 'pgNumType'), 'start'));
     if (this.a(kid(next, 'pgNumType'), 'start') !== null && Number.isFinite(start)) out.restart = Math.round(start);
     const fmt = this.numFormatOf(next);

@@ -39,7 +39,7 @@ import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from '.
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { BOX_PAD, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
-import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
+import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
@@ -2369,9 +2369,8 @@ class DocxWriter {
     const refs: string[] = [];
     // (a linked section with a first page of its own, whose owner's first page part holds the other pages' text, only
     // without its number: Word would show that text on this section's first page, so it gets first page parts of its own,
-    // blank or the owner's kept first page header and footer, as shown here (linkedHf))
-    const owner = sec.linked ? secs.slice(0, sec.index).reverse().find((s) => !s.linked)?.hf : undefined;
-    const ownFirst = !!owner && sec.titlePg === true && !owner.firstPage && hasTitlePg(owner);
+    // blank or the owner's kept first page header and footer, as shown here (linkedHf); so does one with its own Number the First Page)
+    const ownFirst = ownFirstPage(secs, sec);
     const add = async (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', numbered: boolean, asDefault = false) => {
       if (sec.linked && !(ownFirst && type === 'first')) return;
       const key: HfKey = type === 'default' || asDefault ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
