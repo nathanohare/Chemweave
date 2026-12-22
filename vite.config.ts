@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import colorMixFallback from './scripts/color-mix-fallback.mjs';
+import pdfjsFiles from './scripts/pdfjs-files.mjs';
 import { defineConfig, type Plugin } from 'vite';
 
 // The web version (GitHub Pages) has no server to send a Content-Security-Policy header, so its
@@ -76,7 +77,7 @@ function webVersion(): Plugin {
 
 export default defineConfig({
   base: './',
-  plugins: [webCsp(), webVersion()],
+  plugins: [webCsp(), webVersion(), pdfjsFiles()],
   // The desktop app's development mode expects this exact port (src-tauri/tauri.conf.json).
   // docs/ holds the README pictures; the picture scripts write there while the page is open, so don't reload it
   server: { port: 5173, strictPort: true, watch: { ignored: ['**/docs/**'] } },

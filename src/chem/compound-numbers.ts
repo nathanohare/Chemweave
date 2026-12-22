@@ -84,6 +84,26 @@ export function idText(style: IdStyle, start: number, k: number, prefix = '', su
   return prefix + core + suffix;
 }
 
+const isRoman = (style: IdStyle): boolean => style === 'roman' || style === 'ROMAN';
+
+/** What Number Compounds offers to start at: the next number in the style, or i again when roman numerals can't write it. */
+export const startText = (style: IdStyle, next: number): string => (style === 'letters' ? String(next) : idText(style, isRoman(style) && next > ROMAN_MOST ? 1 : next, 0));
+
+/**
+ * `count` new IDs counting on from `start` in a style, skipping any `inUse`; null when roman
+ * numerals run out (past MMMCMXCIX, where Number Compounds stops too).
+ */
+export function newIds(style: IdStyle, start: number, count: number, inUse: ReadonlySet<string>, prefix = '', suffix = ''): string[] | null {
+  const out: string[] = [];
+  // (each number in use is skipped once, so this many are always enough)
+  for (let k = 0, most = count + inUse.size; k < most && out.length < count; k++) {
+    if (isRoman(style) && start + k > ROMAN_MOST) return null;
+    const t = idText(style, start, k, prefix, suffix);
+    if (!inUse.has(t)) out.push(t);
+  }
+  return out;
+}
+
 /** Where to start, read from what was typed: 3, c or iii (as fits the style). */
 export function parseIdStart(text: string, style: IdStyle): number | null {
   const n = idStart(text.trim(), style);
@@ -92,7 +112,7 @@ export function parseIdStart(text: string, style: IdStyle): number | null {
   if (n === null || !Number.isSafeInteger(n) || n > ID_START_MOST) return null;
   // (nor is 0 for a, b, c or i, ii, iii, which start at a and i: 0 would give a twice, then b; 1a, 1b may be 0a, 0b)
   if (n < 1 && style !== 'numbers' && style !== 'letters') return null;
-  return (style === 'roman' || style === 'ROMAN') && n > ROMAN_MOST ? null : n;
+  return isRoman(style) && n > ROMAN_MOST ? null : n;
 }
 /** The largest place Number Compounds starts counting from: start + count stays exact far beyond it. */
 export const ID_START_MOST = 1e9;

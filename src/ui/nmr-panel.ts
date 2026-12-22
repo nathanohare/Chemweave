@@ -21,6 +21,7 @@ import { knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
+import type { LibraryForms } from '../library/structures';
 import { fixedText, plainFixed } from './minus-text';
 import { upgradeInfoIcons } from './info-tip';
 
@@ -377,7 +378,10 @@ export function siText(rows: NmrRow[], solvent: string, mhz = nmrSpectrumMhz()):
   return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${plainFixed(h.v, 2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => plainFixed(v, 1)).join(', ')}${x}.`;
 }
 
-interface Item { molblock: string; map: number[]; notes?: string[] }
+/** (`library`: the structure as the Compound Library keeps and finds it) */
+interface Item { molblock: string; map: number[]; library?: LibraryForms }
+
+const formsOf = (x: Item): LibraryForms => x.library ?? { molfile: x.molblock, engine: x.molblock, notes: [] };
 
 /** Check Data for one structure: the pasted text, and the result per nucleus. */
 /**
@@ -463,9 +467,9 @@ export interface NmrHost {
   /** Puts a PNG picture on the drawing; optional. */
   placePicture?(png: Uint8Array): void;
   /** Keeps peak reports with the structure in the Compound Library; optional. */
-  saveSpectra?(molblock: string, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[], notes?: string[]): Promise<void>;
+  saveSpectra?(mol: LibraryForms, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[]): Promise<void>;
   /** The measured peak reports kept with the structure in the Compound Library, newest first; optional. */
-  savedReports?(molblock: string): Promise<string[]>;
+  savedReports?(mol: LibraryForms): Promise<string[]>;
   /** Opens Settings ▸ NMR Prediction (the Spectrum window's gear); optional. */
   openSettings?(): void;
   /** Shows the Analysis panel (Check Data… in the Spectrum window); optional. */
@@ -823,14 +827,14 @@ export class NmrPanel {
     ];
     const st = this.checkState(i, false);
     if (st?.text.trim()) entries.push({ kind: 'measured', text: st.text.trim(), solvent: parsePeakLists(st.text).find((l) => l.solvent)?.solvent ?? '' });
-    await this.host.saveSpectra(item.molblock, entries, item.notes);
+    await this.host.saveSpectra(formsOf(item), entries);
   }
 
   /** Fills the paste box with the newest measured report saved with this compound. */
   private async fromLibrary(i: number, d: HTMLElement): Promise<void> {
     const item = this.items[i];
     if (!item || !this.host.savedReports) return;
-    const [text] = await this.host.savedReports(item.molblock);
+    const [text] = await this.host.savedReports(formsOf(item));
     if (!text) { this.host.flash('No measured peak report is saved with this compound. Paste one, then use Save to Library.'); return; }
     const st = this.checkState(i, true)!;
     st.text = text;

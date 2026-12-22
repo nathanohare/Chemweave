@@ -130,6 +130,25 @@ export function customShown(item: Pick<CustomText, 'text' | 'math'>): string {
 
 export const newCustomId = (): string => `k-${Date.now().toString(16).slice(-6)}${Math.random().toString(16).slice(2, 6)}`;
 
+/**
+ * The pieces with none of them following one taken out (`gone`, by id, each with the place it had):
+ * a piece typed after another one follows what that one followed, with all that was between kept,
+ * so it stays where it is when the other goes.
+ */
+export function followGone(items: readonly CustomText[], gone: ReadonlyMap<string, Omit<CustomText, 'text'>>): CustomText[] {
+  const here = new Set(items.map((x) => customSrc(x.id)));
+  const lost = new Map([...gone].map(([id, x]) => [customSrc(id), x] as const).filter(([src]) => !here.has(src)));
+  return items.map((x) => {
+    let out = x;
+    // bounded: each piece taken out is passed over once
+    for (let n = 0, was = lost.get(out.after); was && was.node === out.node && n < lost.size; n++, was = lost.get(out.after)) {
+      const { afterLen: _l, afterTail: _t, ...rest } = out;
+      out = { ...rest, after: was.after, gap: was.gap + out.gap, ...(was.afterLen !== undefined ? { afterLen: was.afterLen } : {}), ...(was.afterTail ? { afterTail: was.afterTail } : {}) };
+    }
+    return out;
+  });
+}
+
 const TAIL = 16;
 
 /** A place for new text typed at `at`: the page it is on, the field text before it there, and what is between. */
@@ -249,7 +268,7 @@ export function insertText(t: DocText, at: number, text: string, plain = rt.plai
   const para = plain.slice(0, at).split('\n').length - 1;
   const paras = [...t.paras];
   const like = paras[para] ?? {};
-  paras.splice(para + 1, 0, ...Array.from({ length: breaks }, () => ({ ...like, pageBreak: undefined, marks: undefined })));
+  paras.splice(para + 1, 0, ...Array.from({ length: breaks }, () => ({ ...like, pageBreak: undefined, section: undefined, marks: undefined })));
   return { ...t, runs, paras };
 }
 

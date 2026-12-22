@@ -78,10 +78,10 @@ describe('SI folder listing and opening with unreadable device-named files', () 
     await expect(p.writeCompoundText(p.compounds[0], 'procedure', 'Typed over.')).rejects.toThrow(/not overwritten/);
   });
 
-  it('desktop directory listers and packer skip Windows device names on Windows', () => {
-    const foldersRs = readSrc('src-tauri/src/folders.rs');
-    expect(foldersRs).toMatch(/fn si_list_dir_entries[\s\S]*?windows_device_path\(&name\)/);
-    expect(foldersRs).toMatch(/self\.skip_devices\s*&&\s*crate::windows_device_path\(&name\)/);
+  // (what the folder listings leave out, and how unpack tells renamed names apart, is tested in Rust:
+  // folders.rs skips_windows_device_names_when_listing, si_file.rs
+  // unpacks_renamed_folder_without_merging_or_failing_on_file_collision)
+  it('desktop packer skips Windows device names on Windows', () => {
     const siFileRs = readSrc('src-tauri/src/si_file.rs');
     expect(siFileRs).toMatch(/fn files_of[\s\S]*?windows_device_path\(&name\)/);
   });
@@ -219,8 +219,12 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
   it('refuses a project file rather than leave out a file whose "_" spellings are used up', () => {
     const long = 'x'.repeat(250) + '.txt';
     const entries: Record<string, Uint8Array> = { 'project.json': strToU8('{"format_version":1,"title":"Example SI","section_tree":[]}') };
-    // ("a/x…", "a//x…", "a///x…": one file, spelled 400 ways; past 251 "_" the name cut to 255 units stops changing)
+    // ("a/x…", "a//x…", "a///x…": one file, spelled many ways; past 251 "_" the name cut to 255 units
+    // stops changing, and is counted instead; 1,000 names are tried)
     for (let k = 1; k <= 400; k++) entries['a' + '/'.repeat(k) + long] = strToU8(String(k));
+    const opened = unpackToMemory(zipSync(entries), 'Example SI.chemsi');
+    expect(new Set([...opened.files].filter(([path]) => path.startsWith('a/')).map(([, b]) => strFromU8(b))).size).toBe(400);
+    for (let k = 401; k <= 1100; k++) entries['a' + '/'.repeat(k) + long] = strToU8(String(k));
     expect(() => unpackToMemory(zipSync(entries), 'Example SI.chemsi')).toThrow(/no name was left for its file/);
   });
 
@@ -276,16 +280,6 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     const mixed = renamedNote(['sections/aux.cdxml → sections/_aux.cdxml', 'sections/a.txt → sections/_a.txt']);
     expect(mixed).toContain("Windows can't use");
     expect(mixed).toContain('shared with another file or folder');
-  });
-
-  it('desktop unpack resolves mapped-path collisions per level and checks filesystem case sensitivity', () => {
-    const siFileRs = readSrc('src-tauri/src/si_file.rs');
-    expect(siFileRs).toContain('dir_is_case_insensitive');
-    expect(siFileRs).toContain('dir_map');
-    expect(siFileRs).toContain('mapped_dirs');
-    expect(siFileRs).toContain('reserved');
-    expect(siFileRs).toContain('NUL/AUX/1.txt');
-    expect(siFileRs).toContain('NUL/_AUX/2.txt');
   });
 });
 
