@@ -6,7 +6,7 @@ import type { Doc } from '../model';
 import { elementNumber, GROUP_LIKE, hasImplicitH, statedH } from '../chem/elements';
 import { ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { parseSmiles } from '../chem/labels';
-import { possibleStereocentres } from '../chem/stereo';
+import { labelReadAsGroup, possibleStereocentres } from '../chem/stereo';
 import { groupGraph } from '../chem/group-smiles';
 import { groupFormula } from '../chem/group-formula';
 import type { ReadGraph } from './molscribe';
@@ -261,6 +261,9 @@ function statedHydrogens(a: ReadAtom, bondOrderSum: number): { radical?: 'double
   return label ? { label } : {};
 }
 
+/** Each atom of a SMILES as written ([C@H], Cl, c), in the order parseSmiles reads them (a bracket never closed runs to the end). */
+const smilesAtomText = (smi: string): string[] => smi.match(/\[[^\]]*(?:\]|$)|Cl|Br|[BCNOPSFIbcnops*]/g) ?? [];
+
 /** What was read as it is placed: its atoms, bonds (aromatic rings given double bonds), each atom's stated hydrogens, and the problems found. */
 export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; bonds: ReadBond[]; stated: { radical?: 'doublet' | 'triplet'; label?: string }[]; problems: string[]; flat: number } {
   const atoms = g.symbols.map(parseSymbol);
@@ -295,40 +298,57 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
   const allene = (i: number) => atoms[i].z === 6 && doubles[i] === 2 && degree[i] === 2;
   const flat = atoms.filter((a, i) => a.centre && !wedged.has(i) && !missed.has(i) && !allene(i)).length;
   if (flat) problems.push('A stereocenter was read without a wedge or hash bond, so it is drawn without its stereochemistry; check it.');
-  if (atoms.some((a) => a.centre)) {
+  // (a saved reading, Make Editable done again, keeps no SMILES: there is nothing to check a wedge
+  // against, and the first reading already did)
+  if (g.smiles && atoms.some((a) => a.centre)) {
     const parsed = parseSmiles(g.smiles);
-    const index = new Map(parsed.atoms.map((a, i) => [a.sid, i]));
-    const matches = parsed.atoms.length === atoms.length && parsed.atoms.every((a, i) => atoms[i].z === undefined || atoms[i].z === a.z);
+    // (each symbol's atom in the SMILES, as the decoder wrote them: an atom it gave no place is in
+    // the SMILES only, so the two orders can differ; without that list, the same order. A list that
+    // points outside the SMILES, or at one atom twice, matches nothing)
+    const listed = g.smilesAtoms && g.smilesAtoms.length === atoms.length ? g.smilesAtoms : null;
+    const ofSymbol = listed ?? atoms.map((_, i) => i);
+    const sound = ofSymbol.every((p) => Number.isInteger(p) && p >= 0 && p < parsed.atoms.length) && new Set(ofSymbol).size === ofSymbol.length;
+    const symbolOf = new Map(ofSymbol.map((p, i) => [p, i]));
+    const index = new Map(parsed.atoms.map((a, i) => [a.sid, symbolOf.get(i)]));
+    const matches = sound && (listed || parsed.atoms.length === atoms.length) && ofSymbol.every((p, i) => atoms[i].z === undefined || atoms[i].z === parsed.atoms[p].z);
     // (a wedge read the wrong way round gives the other enantiomer without a word: its sense is
-    // checked against the @ or @@ the SMILES has; a centre whose neighbours can't be matched up, or
-    // with no wedge (reported above), is not checked)
-    let reversed = false;
+    // checked against the @ or @@ the SMILES has. A wedged centre that can't be checked is reported:
+    // the SMILES not matched to the symbols, two wedges or hashes on it (it is judged with the other
+    // neighbours taken as flat, which a second one is not), a neighbour with no place, bonds that
+    // don't join the neighbours the SMILES gives (a centre with three neighbours and no H, a
+    // sulfoxide's S, among them), or neighbours on one line. A centre with no wedge is reported
+    // above; one whose atom the matched SMILES writes with no @ or @@ has no configuration to check,
+    // but one written with a mark the SMILES reader could not keep, by a ring number never closed or
+    // too few or too many neighbours, can't be checked)
+    const written = smilesAtomText(g.smiles);
+    let reversed = false, unchecked = false;
     atoms.forEach((a, i) => {
       if (!a.centre) return;
       const wedges = bonds.filter((b) => b.a === i && b.display !== 'solid');
-      // (one wedge or hash only: it is judged with the other neighbours taken as flat, which a second
-      // wedge or hash from the same centre is not, so a centre with two is left unchecked)
-      if (wedges.length !== 1) return;
-      const chiral = matches && parsed.atoms[i].chiral;
-      if (!chiral) return;
+      if (!wedges.length) return;
+      if (!matches) { unchecked = true; return; }
+      const chiral = parsed.atoms[ofSymbol[i]].chiral;
+      if (!chiral) { if (written.length !== parsed.atoms.length || written[ofSymbol[i]].includes('@')) unchecked = true; return; }
+      if (wedges.length !== 1) { unchecked = true; return; }
       // OpenSMILES 3.9.1: the incoming neighbor comes first, then H and the neighbors
       // in SMILES order (including ring closures). A whole molecule has no external atom.
       const refs = chiral.ref.filter((r) => r !== 'ext').map((r) => r === 'H' ? i : index.get(r));
       const neighbors = bonds.filter((b) => b.a === i || b.b === i).map((b) => b.a === i ? b.b : b.a);
       if (refs.length !== 4 || new Set(refs).size !== 4 || refs.some((r) => r === undefined || !pts[r])
-        || neighbors.length !== 4 - Number(refs.includes(i)) || neighbors.some((n) => !refs.includes(n))) return;
+        || neighbors.length !== 4 - Number(refs.includes(i)) || neighbors.some((n) => !refs.includes(n))) { unchecked = true; return; }
       for (const b of wedges) {
         // Look from the wedged neighbor. Moving it to the front reverses parity
         // for each swap. H projects at the center, and page y increases downwards.
         const k = refs.indexOf(b.b);
         const [p, q, r] = refs.filter((_, j) => j !== k).map((j) => pts[j!]);
         const area = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-        if (!Number.isFinite(area) || Math.abs(area) < 1e-10) continue;
+        if (!Number.isFinite(area) || Math.abs(area) < 1e-10) { unchecked = true; continue; }
         const sense = Math.sign(area) * (k % 2 ? -1 : 1) * (b.display === 'wedge' ? 1 : -1);
         if ((sense < 0) !== (chiral.at === '@')) reversed = true;
       }
     });
     if (reversed) problems.push('A wedge points the opposite way from the stereochemistry in the reading. Check its direction.');
+    if (unchecked) problems.push('A wedge could not be checked against the stereochemistry in the reading. Check its direction.');
   }
   return { atoms, bonds, stated, problems, flat };
 }
@@ -347,20 +367,22 @@ export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Plac
   const marked = new Set(bonds.filter((b) => b.display !== 'solid').map((b) => b.a));
   if (atoms.some((a, i) => a.z === 6 && !a.centre && !marked.has(i))) {
     const possible = possibleStereocentres(doc, ids);
-    if (ids.some((id, i) => possible.has(id) && atoms[i].z === 6 && !atoms[i].centre && !marked.has(i) && !abbreviationAlike(doc, id)))
+    const made = new Set(ids);
+    if (ids.some((id, i) => possible.has(id) && atoms[i].z === 6 && !atoms[i].centre && !marked.has(i) && !abbreviationAlike(doc, id, (n) => made.has(n))))
       problems.push('A possible stereocenter has no wedge. Check whether the picture specifies its configuration.');
   }
   return { ids, problems, flat };
 }
 
 /**
- * Has the atom an abbreviation on it (Et, Ph) that is the same group as another of its branches
- * drawn out (CH2CH3)? possibleStereocentres tells an abbreviation from a drawn group by its text, so
- * a carbon with Et and a drawn ethyl would be taken for a possible stereocenter. Told here by the
- * groups' formulas (a branch in a ring, which reaches the atom again, is no group): two groups of one
- * formula, n-propyl and isopropyl, are taken as alike too, so no warning is given for them.
+ * Has the atom an abbreviation on it that possibleStereocentres tells by its text (one with an R
+ * group in it, stereo marks of its own, very many atoms, or joined at a later atom: labelReadAsGroup), the same group as another of its
+ * branches drawn out? Told here by the groups' formulas (a branch in a ring, which reaches the atom
+ * again, is no group), so two groups of one formula are taken as alike too. An abbreviation it reads
+ * as its atoms (Et, Ph, iPr) is left to it: Et and a drawn ethyl are alike there, iPr and a drawn
+ * n-propyl are not.
  */
-function abbreviationAlike(doc: Doc, id: number): boolean {
+function abbreviationAlike(doc: Doc, id: number, inside: (atom: number) => boolean): boolean {
   const branch = (n: number): Set<number> | null => {
     const seen = new Set([n]);
     for (const todo = [n]; todo.length;) {
@@ -376,7 +398,7 @@ function abbreviationAlike(doc: Doc, id: number): boolean {
   const formulas = doc.neighbors(id).map((n) => {
     const part = branch(n.id);
     const g = part && groupGraph(doc, part, n.id);
-    return { label: !!n.label && !!g && g.atoms.length > 1, formula: g ? groupFormula(g, 1) : null };
+    return { label: !!n.label && !!g && g.atoms.length > 1 && !labelReadAsGroup(doc, n.id, inside), formula: g ? groupFormula(g, 1) : null };
   });
   return formulas.some((f, i) => f.label && f.formula !== null && formulas.some((o, j) => j !== i && o.formula === f.formula));
 }
