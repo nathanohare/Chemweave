@@ -310,7 +310,7 @@ Zotero's preferences are saved in the PowerPoint file with the presentation's re
 
 Open the **Design & Transitions** tab.
 
-1. Pick **Fade**, **Push**, **Wipe**, **Cover** or **Morph**.
+1. Pick **Fade**, **Push**, **Wipe**, **Cover** or **Morph** (which starts from where the last slide's animations left things).
 2. **Effect** sets the direction.
 3. **Speed** sets how fast, or type any **Duration** in seconds.
 4. **After … s** moves on to the next slide automatically after that time (once the slide's animations have played).

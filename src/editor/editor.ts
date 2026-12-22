@@ -4234,6 +4234,10 @@ export class Editor {
           ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)) }
           : { tail, head, sweep: -r.sweep };
         if (pin) patch.pin = pin;
+        // the starting materials and products kept with it (chosen by hand, or from a file) change ends too
+        if (r.step) patch.step = { ...r.step, reactants: r.step.products, products: r.step.reactants };
+        // (atom pairs chosen for its animation run from starting material to product)
+        if (r.morph?.pairs) patch.morph = { ...r.morph, pairs: r.morph.pairs.map(([a, b]) => [b, a]) };
         // the shapes its ends are stuck to change ends with them
         if (r.from || r.to) Object.assign(patch, { from: r.to, to: r.from });
         // (one stuck to atoms keeps the line it was given, as one bent by hand does: rerouting leaves it be)
