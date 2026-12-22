@@ -537,3 +537,153 @@ describe('what waits in something is not gone with it', () => {
     }
   });
 });
+
+describe('unusual tables', () => {
+  const long = (n: number, w = 'R') => Array.from({ length: n }, (_, i) => ({ text: `${w}${i}` }));
+  const reopened = (p: Person, files = p.files, who = ''): Files => { const o = openHistory(new Map([...files, ...historyFiles(p.h, p.blobs)]), who); return new Map([...filesOf(o.history.state.view(who || null).items, o.blobs, files).files, ...historyFiles(o.history, o.blobs)]); };
+  it('a table with one very long row opens, saves and merges, also one changed outside the program', () => {
+    for (const columns of [true, false]) {
+      const base = columns ? fixture() : table(new Person('x', fixture()), (o) => { delete o.columns; o.rows = o.rows.map((r: unknown[]) => r.slice(0, 2)); }).files;
+      const [a, b, s] = team(base, 'a', 'b', 's');
+      a.compound(C, (o) => { o.values.yield = { percent: '61' }; }).save();
+      const was = a.files;
+      table(a, (o) => { o.rows[0] = long(300); });
+      for (const who of ['', 'a']) { const files = reopened(new Person('q', base).get(a), a.files, who); expect(dec(files.get(a.path(TEXT, TABLE)))).toContain('R299'); openHistory(files, who); }
+      a.save(); sync(s, [a]); sync(b, [s]);
+      expect(tableOf(shared(s))[0].length).toBe(300);
+      // and back
+      table(b, (o) => { o.rows[0] = long(2, 'BACK'); }).save(); sync(s, [b]); sync(a, [s]);
+      expect(tableOf(shared(s))[0]).toEqual(['BACK0', 'BACK1']);
+      expect([s.open.length, was.size > 0]).toEqual([0, true]);
+    }
+  });
+  it('what someone typed in a table that another made very uneven waits', () => {
+    for (const first of [0, 1]) {
+      const [a, b, s] = team(fixture(), 'a', 'b', 's');
+      table(a, (o) => { o.rows[0] = long(300); }).save(); table(b, (o) => { o.rows[1][1] = { text: 'TYPED' }; }).save();
+      sync(s, both(a, b)[first]);
+      kept(s, 'TYPED', 'R299');
+    }
+  });
+  it('one whose rows are not rows, by hand, still merges', () => {
+    for (const rows of [[1, 2], {}, null, [[{ text: 'A' }], 'odd']]) {
+      const [a, b, s] = team(fixture(), 'a', 'b', 's');
+      table(a, (o) => { o.rows = rows; }).save(); b.compound(C, (o) => { o.values.yield = { percent: '61' }; }).save();
+      sync(s, [a, b]);
+      expect(JSON.parse(dec(shared(s).get(s.path(TEXT, TABLE)))).rows).toEqual(rows);
+    }
+  });
+  for (const how of ['long', 'table'] as const) it(`what waits in a column someone deleted is asked about before all it is in goes (${how})`, () => {
+    const [a, b, s] = team(fixture(), 'a', 'b', 's');
+    table(b, (o) => { o.columns.splice(1, 1); for (const r of o.rows) r.splice(1, 1); }).save(); table(a, (o) => { o.rows[1][1] = { text: 'TYPED' }; }).save();
+    s.get(a); b.get(s);
+    if (how === 'long') table(b, (o) => { o.rows[0].push(...long(300)); }).save();
+    else { b.files.delete(b.path(TEXT, TABLE)); b.text(b.path(TEXT, 'content.txt'), (t) => t.split('\n').filter((l) => !l.startsWith('!table{')).join('\n')).save(); }
+    s.get(b); a.get(s);
+    kept(s, 'TYPED');
+    expect(s.open.length).toBeGreaterThan(0);
+  });
+  it('someone who deleted a table can still decide what waits in it', () => {
+    for (const choice of ['accept', 'reject'] as const) {
+      const [a, b, c, s] = team(fixture(), 'a', 'b', 'c', 's');
+      table(b, (o) => { o.rows[1][1] = { text: 'BBB' }; }).save(); table(c, (o) => { o.rows[1][1] = { text: 'CCC' }; }).save();
+      a.files.delete(a.path(TEXT, TABLE)); a.text(a.path(TEXT, 'content.txt'), (t) => t.split('\n').filter((l) => !l.startsWith('!table{')).join('\n')).save();
+      sync(s, [b, c, a]);
+      a.decide(a.open.find((x) => x.id.endsWith('@x/1/1'))!, choice);
+      s.get(a); a.get(s); b.get(s);
+      expect(tableOf(shared(s))[1][1]).toBe(choice === 'accept' ? 'CCC' : 'BBB');
+    }
+  });
+  it('without a heading row, a column stays the same one whatever its first cells become', () => {
+    const base = table(new Person('x', fixture()), (o) => { o.columns = ['left', 'right', 'right']; o.header_rows = 0; o.rows = cells(['Benz', '65', '80'], ['Tolu', '70', '85'], ['Xyl', '75', '90']); }).files;
+    for (const first of [0, 1]) {
+      const [a, b, s] = team(base, 'a', 'b', 's');
+      table(a, (o) => { o.rows[0][1].text = '66'; o.rows[1][1].text = '71'; }).save(); table(b, (o) => { o.rows[2][1].text = 'TYPED'; }).save();
+      sync(s, both(a, b)[first]);
+      expect([tableOf(shared(s)), s.open.length]).toEqual([[['Benz', '66', '80'], ['Tolu', '71', '85'], ['Xyl', 'TYPED', '90']], 0]);
+    }
+  });
+});
+
+describe('comments of two people in one place', () => {
+  const start = async (): Promise<[Person, Person, Person, string]> => {
+    const [a, b, s] = team(fixture(), 'a', 'b', 's');
+    await app(a, (p) => p.setFlag(p.compound(C), 'hrms', true, 'THEIRS')); s.get(a);
+    await app(b, (p) => p.setFlag(p.compound(C), 'hrms', true, 'MINE')); b.get(s); s.get(b);
+    expect(s.open.length).toBe(1);
+    return [a, b, s, (await opened(b.files)).s.allFlags()[0].anchor];
+  };
+  const says = async (p: Person): Promise<string[]> => (await opened(shared(p))).s.allFlags().map((f) => JSON.stringify(f)).map((t) => /THEIRS|MINE/.exec(t)?.[0] ?? '?');
+  it('taking back your own that waits shows theirs', async () => {
+    const [a, b, s] = await start();
+    const { stuck: _, ...u } = undoing(b.h.state, 'b', b.h.state.entries.find((e) => e.id === 'b.1')!); addEntry(b.h.state, b.me, u); b.show();
+    expect((await opened(b.files)).s.allFlags().map((f) => JSON.stringify(f).includes('THEIRS'))).toEqual([true]);
+    sync(s, [b]); sync(a, [s]);
+    expect([await says(s), s.open.length]).toEqual([['THEIRS'], 0]);
+  });
+  it('after deleting your own that waits, either can still be picked', async () => {
+    for (const choice of ['accept', 'reject'] as const) {
+      const [a, b, s, anchor] = await start();
+      const c = s.open[0];
+      await app(b, (p) => p.deleteFlag(anchor));
+      s.decide(c, choice); s.get(b); b.get(s); a.get(s);
+      expect(lostIn(s.h.state)).toEqual([]);
+      expect(await says(s)).toEqual([choice === 'accept' ? 'MINE' : 'THEIRS']);
+    }
+  });
+  it('taking back a comment that has answers leaves it, and says so', async () => {
+    const [a, b, s] = team(fixture(), 'a', 'b', 's');
+    await app(a, (p) => p.setFlag(p.compound(C), 'hrms', true, 'MINE'));
+    const e = a.h.state.entries[0], { anchor } = (await opened(a.files)).s.allFlags()[0];
+    sync(s, [a]); sync(b, [s]);
+    await app(b, (p) => p.replyToFlag(anchor, 'ANSWER')); sync(s, [b]); sync(a, [s]);
+    const { stuck, ...u } = undoing(a.h.state, 'a', e);
+    expect(stuck.length).toBeGreaterThan(0);
+    if (u.changes.length) { addEntry(a.h.state, a.me, u); a.show(); }
+    sync(s, [a]);
+    expect((await opened(shared(s))).s.allFlags().flatMap((f) => f.thread.replies.map((r) => r.text))).toEqual(['ANSWER']);
+  });
+  it('an answer typed while someone put the project back to before the comment is shown', async () => {
+    for (const first of [0, 1]) for (const has of [true, false]) {
+      const [a, c, s] = team(fixture(), 'a', 'c', 's');
+      let anchor = '';
+      await app(c, async (p) => { await p.setFlag(p.compound(C), 'hrms', true, 'BEFORE'); anchor = p.allFlags()[0].anchor; if (has) await p.replyToFlag(anchor, 'ONE'); });
+      sync(s, [c]); sync(a, [s]);
+      restore(a.h, a.me, 0, a.blobs); a.show();
+      await app(c, (p) => p.replyToFlag(anchor, 'TWO'));
+      sync(s, both(a, c)[first]);
+      const got = async () => (await opened(shared(s))).s.allFlags().flatMap((f) => f.thread.replies.map((r) => r.text));
+      expect(await got()).toContain('TWO');
+      expect(s.open.length).toBeGreaterThan(0);
+      for (const o of s.open) if (s.open.some((x) => x.id === o.id)) s.decide(o, 'reject');
+      expect(await got()).toContain('TWO');
+    }
+  });
+});
+
+it('putting the project back closes however much waits, in a few entries', () => {
+  const x = new Person('x', fixture());
+  for (let i = 0; i < 110; i++) clone(`c-${(0x20000000 + i).toString(16)}`)(x);
+  const ids = [...x.files.keys()].flatMap((k) => /(c-2[0-9a-f]{7})_[^/]*\/compound\.json$/.exec(k)?.[1] ?? []);
+  expect(ids.length).toBeGreaterThan(105);
+  const [a, b, s] = team(x.files, 'a', 'b', 's');
+  for (const id of ids) { a.files.set(a.path(id, 'compound.json').replace(/[^/]*$/, 'structure.cdxml'), enc(`<CDXML>${id}</CDXML>`)); b.compound(id, (o) => { o.values.hrms = { ...(o.values.hrms ?? {}), found: `1${id}` }; }); }
+  a.save(); b.save(); s.get(a, b);
+  expect(s.open.length).toBeGreaterThan(100);
+  const n = s.h.state.entries.length;
+  restore(s.h, s.me, n, s.blobs);
+  expect([s.open.length, s.h.state.entries.length < n + 10]).toEqual([0, true]);
+  for (const to of [-1, 1.5, 999]) expect(() => restore(s.h, s.me, to, s.blobs)).toThrow(RangeError);
+});
+
+it('a project that has odd things in it from the start opens again, or says at once that it can’t have a history', () => {
+  for (const replies of [['a'], [null], 'a', { x: 1 }]) {
+    const base = fixture(); base.set('chemweave-flags.json', enc(JSON.stringify({ threads: { [`c:${C}/yield`]: { replies } } })));
+    const [a, b, s] = team(base, 'a', 'b', 's');
+    a.compound(C, (o) => { o.values.yield = { percent: '61' }; }).save(); sync(s, [a, b]);
+    expect(openHistory(new Map([...shared(s), ...historyFiles(s.h, s.blobs)])).history.state.entries.length).toBe(1);
+  }
+  const p = new Person('x', fixture()), odd = new Map(p.files).set(p.path(C, 'compound.json').replace(/[^/]*$/, 'files/a\\..\\b.csv'), enc('x'));
+  expect(() => openHistory(odd)).toThrow(HistoryError);
+  expect(() => openHistory(new Map([...odd, ...historyFiles(p.h, p.blobs)]))).toThrow(HistoryError);
+});

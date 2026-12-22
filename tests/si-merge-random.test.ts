@@ -118,7 +118,12 @@ class Run {
   }
   /** Two cells were joined, which was taken back, while someone else wrote over the one that had been joined in: they had its words in the joined one. */
   parted(s: State): Set<string> {
-    return new Set(s.entries.flatMap((e) => e.changes.filter((c) => c.undo !== undefined && c.key.includes('#/rows@x/')).flatMap((c) => { const was = s.entries.find((x) => x.id === c.undo)?.changes.find((x) => x.key === c.key)?.after ?? ''; return /"(col|row)span"/.test(was) ? words(was) : []; })));
+    const said = (id: string, key: string): string => s.entries.find((x) => x.id === id)?.changes.find((x) => x.key === key)?.after ?? s.version(key, id)?.value ?? '';
+    const joined = s.entries.flatMap((e) => e.changes.filter((c) => c.undo !== undefined && c.key.includes('#/rows@x/')).flatMap((c) => { const was = said(c.undo!, c.key); return /"(col|row)span"/.test(was) ? words(was) : []; }));
+    if (!joined.length) return new Set();
+    // (only what someone did write over)
+    const over = new Set(s.entries.flatMap((e) => e.changes.filter((c) => c.undo === undefined && c.key.includes('#/rows@x/')).flatMap((c) => c.over.flatMap((id) => words(s.version(c.key, id)?.value ?? '')).filter((w) => !words(c.after ?? '').includes(w)))));
+    return new Set(joined.filter((w) => over.has(w)));
   }
   get(p: Person, from: Person): void {
     p.save(); from.save();
@@ -218,6 +223,8 @@ class Run {
       // the table pasted again, its columns in another order: with their cells, or still empty
       [2, () => { if (!tab) return; const v = this.word(), x = r(); let ok = false; p.json(tab, (o) => { const l = o.rows as any[][], n = o.columns.length; if (n < 2 || l.some((w) => w.some((k) => !k || k.colspan))) return; ok = true; const [i, j] = [Math.floor(r() * n), Math.floor(r() * n)]; for (const w of [o.columns, ...l]) w.splice(j, 0, ...w.splice(i, 1)); if (x < 0.4) { o.columns.push('center'); l.forEach((w, q) => w.push({ text: q ? '' : v })); } }); return ok ? `pastes the table ${v}` : undefined; }],
       [0.7, () => { if (!tab) return; p.json(tab, (o) => { for (const w of (o.rows as any[][]).slice(1)) for (const k of w.slice(1)) if (k) k.text = ''; }); return 'empties the cells'; }],
+      // one row very long, which makes the table one piece, and short again
+      [0.7, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const l = o.rows as any[][], i = l.findIndex((w) => w.length > 100); if (i >= 0) l[i].splice(o.columns.length); else this.pick(l).push(...Array.from({ length: 150 }, () => ({ text: '' })), { text: v }); }); return `a very long row ${v}`; }],
       // the same words again and again
       [1.5, () => { if (!tab) return; p.json(tab, (o) => { const c = this.pick((o.rows as any[][]).slice(1).flat()); if (c) c.text = 'the same'; }); return 'types the same in a cell'; }],
       [1.5, () => { lines((l) => l.splice(Math.floor(r() * (l.length + 1)), 0, 'The same line')); return 'adds the same line'; }],
@@ -300,8 +307,8 @@ class Run {
         const o = read(f, TEXT, TABLE), heads = o.rows[0].map((x: any) => words(x?.text ?? '')) as string[][];
         // (cells that were joined say what others said)
         const joined = this.log.some((l) => l.includes('joins or'));
-        if (!joined) for (const row of o.rows.slice(1)) row.forEach((x: any, i: number) => { for (const w of words(x?.text ?? '')) { const own = this.under.get(w) ?? []; if (heads.some((h) => h.some((y) => own.includes(y)))) expect(heads[i].some((y) => own.includes(y)), `${name}: ${w} is under its heading ${own}`).toBe(true); } });
-        expect(o.rows.map((x: unknown[]) => x.length), `${name}: every row has all columns`).toEqual(o.rows.map(() => o.columns.length));
+        if (!joined && o.header_rows !== 0) for (const row of o.rows.slice(1)) row.forEach((x: any, i: number) => { for (const w of words(x?.text ?? '')) { const own = this.under.get(w) ?? []; if (heads.some((h) => h.some((y) => own.includes(y)))) expect(heads[i]?.some((y) => own.includes(y)), `${name}: ${w} is under its heading ${own}`).toBe(true); } });
+        if (!this.log.some((l) => l.includes('very long row'))) expect(o.rows.map((x: unknown[]) => x.length), `${name}: every row has all columns`).toEqual(o.rows.map(() => o.columns.length));
         for (const row of o.rows) row.forEach((x: any, i: number) => { if (x?.colspan === 2) expect(row[i + 1], `${name}: a joined cell covers nothing`).toBeNull(); else if (!x) expect(row[i - 1]?.colspan, `${name}: a hole in the table`).toBe(2); });
       }
     }
@@ -350,9 +357,9 @@ class Run {
 }
 
 describe('three people doing anything', () => {
-  const full = small(), bare = small(true), from = Number(process.env.SI_MERGE_FROM) || 0;
+  const full = small(), bare = small(true), unheaded = new Person('x', small(true)).json([...bare.keys()].find((k) => k.endsWith(`/${TABLE}`))!, (o) => { o.header_rows = 0; }).files, from = Number(process.env.SI_MERGE_FROM) || 0;
   it.each(Array.from({ length: Number(process.env.SI_MERGE_RUNS) || 25 }, (_, i) => i + 1 + from))('lose nothing, and end with the same project (run %i)', (seed) => {
-    const base = seed % 8 < 2 ? bare : full;
+    const base = seed % 16 === 9 ? unheaded : seed % 8 < 2 ? bare : full;
     const run = new Run(seed, base), { r, people, file } = run;
     // by way of the shared project, or straight from each other; short runs, that are easy to read, and long ones
     const star = seed % 3 !== 0, steps = [6, 12, 25][seed % 7 === 0 ? 2 : seed % 2];
@@ -369,5 +376,5 @@ describe('three people doing anything', () => {
       }
       run.finish();
     } catch (e) { (e as Error).message += `\n${run.log.join('\n')}`; throw e; }
-  });
+  }, 30_000);
 });

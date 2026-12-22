@@ -90,26 +90,32 @@ function standing(s: State, key: string): Ver[] {
  * replaced as well.
  */
 function* notBefore(all: readonly Ver[]): Generator<Ver> {
-  const back = takenBack(all), count = new Map<Ver, number>();
-  for (const v of all) if (!v.undo && !back.has(v)) for (const o of v.over) count.set(o, (count.get(o) ?? 0) + 1);
+  const back = takenBack(all), count = new Map<Ver, number>(), by = new Map<Ver, Ver[]>();
+  for (const v of all) if (!v.undo) for (const o of v.over) { if (!back.has(v)) count.set(o, (count.get(o) ?? 0) + 1); const l = by.get(o); if (l) l.push(v); else by.set(o, [v]); }
   for (const v of all) {
     const e = v.entry;
     if (!e || v.undo || back.has(v) || e.restored !== undefined || e.deletions?.some((d) => d.decided && (d.of.includes(v.key) || d.with.includes(v.key)))) continue;
-    if (new Set(v.over.map((o) => o.value)).size < 2 && !(v.over.length && !v.over.some((o) => o.entry?.who === e.who) && stays(all, v, back))) continue;
+    if (new Set(v.over.map((o) => o.value)).size < 2 && !(v.over.length && !v.over.some((o) => o.entry?.who === e.who) && stays(all, v, back, by))) continue;
     const named = new Set((e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).filter(([k]) => k === v.key).map(([, id]) => id));
     for (const o of v.over) if (o.value !== null && o.value !== v.value && !o.weak && count.get(o) === 1 && !named.has(o.entry?.id ?? '') && !named.has(o.origin.entry?.id ?? '') && !o.entry?.decisions?.some((d) => e.decisions?.some((x) => x.conflict === d.conflict))) yield o;
   }
 }
 
 /** Whether a version of their own, that nobody they had seen replaced, was there beside what someone replaced: that is the one they had before them. */
-function stays(all: readonly Ver[], v: Ver, back: ReadonlySet<Ver>): boolean {
-  const e = v.entry!, had = all.slice(0, all.indexOf(v)).filter((x) => !!x.entry && hasSeen(e, x.entry)), own = had.filter((x) => x.entry!.who === e.who && !x.undo && !back.has(x) && !x.weak).at(-1);
+function stays(all: readonly Ver[], v: Ver, back: ReadonlySet<Ver>, by: ReadonlyMap<Ver, readonly Ver[]>): boolean {
+  const e = v.entry!;
+  let own: Ver | undefined;
+  for (let i = all.indexOf(v) - 1; i >= 0 && !own; i--) { const x = all[i]; if (x.entry?.who === e.who && !x.undo && !back.has(x) && !x.weak) own = x; }
   if (!own || own.value === v.over[0].value) return false;
   // (what went with something they took out, which waits when someone changed that: then the change is what is there)
   if (own.value === null && own.entry!.deletions?.some((d) => d.of.includes(v.key) || d.with.includes(v.key))) return false;
-  const under = new Set<Ver>();
-  for (const left = [...v.over, ...had.filter((x) => !x.undo).flatMap((x) => x.over)]; left.length;) { const x = left.pop()!; if (!under.has(x)) { under.add(x); left.push(...x.over); } }
-  return !under.has(own);
+  // (replaced by one they had seen, or by one that such a one, or `v`, replaced)
+  const seen = new Set<Ver>(), left = [own];
+  for (let x = left.pop(); x; x = left.pop()) for (const r of by.get(x) ?? []) {
+    if (r === v || (r.ord < v.ord && r.entry && hasSeen(e, r.entry))) return false;
+    if (r.ord < v.ord && !seen.has(r)) { seen.add(r); left.push(r); }
+  }
+  return true;
 }
 
 /** What was entered that is nowhere any more, as `<register> <entry>` (empty: nothing). `who`: also what they entered that they do not have before them. */
@@ -134,8 +140,8 @@ export function lostIn(s: State, who: string | null = null): string[] {
   const at = new Map(s.entries.map((e, i) => [e, i])), since = (a: Entry, e: Entry): boolean => at.get(a)! > at.get(e)! && hasSeen(a, e);
   // (the copy in the Trash of what is not deleted yet: the thing itself is there)
   const copies = new Set(s.groups.flatMap((g) => (g.contested ? g.with : [])));
-  /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it; a row's that came first is one for all, and what others typed in it waits). */
-  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v, _, l) => !!v.entry && !v.undo && gone(v) && !takenBack(l).has(v) && (!v.group?.contested || (mine && v.entry.who === who) || v.group.wins) && (!e || v.entry === e || since(v.entry, e) || (!!v.group?.wins && v.group.letGo.has(e.who))));
+  /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it, and a row's or column's also for what they typed in it themselves; a row's that came first is one for all, and what others typed in it waits). */
+  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v, _, l) => !!v.entry && !v.undo && gone(v) && !takenBack(l).has(v) && (!v.group?.contested || (mine && v.entry.who === who) || v.group.wins || (v.group.kind === 'row' && v.entry.who === e?.who)) && (!e || v.entry === e || since(v.entry, e) || (!!v.group?.wins && v.group.letGo.has(e.who))));
   // (one picked in a decision says what the one it was picked from said: who had seen that one had seen it)
   const isDeleted = (v: Ver, mine: boolean): boolean => {
     const { reg } = v, e = v.origin.entry, none = (x: Ver): boolean => x.value === null;
@@ -177,8 +183,9 @@ export function lostIn(s: State, who: string | null = null): string[] {
       const says = (w: Ver): string[] => said(reg.type === 'resolved' ? flagIn(w.value!) || '[]' : w.value!, reg.type !== 'para', file === REFS);
       const places = reg.type === 'resolved' ? [file, flagOf(file)] : [file];
       const there = (x: Said, w = v): boolean => x.items.get(file)?.value === w.value || waiting.has(w) || ((reg.type !== 'value' || reg.file === REFS || x.items.has(reg.item)) && places.some((p) => says(w).every((t) => isIn(t, x.in(p), key))));
+      // (what they picked in something they deleted is someone else's: that everyone has it is enough)
       // (in the Trash it is there, but someone who had it must have put it there)
-      const here = there(all) && !(v.entry && reg.owner && all.isTrashed(reg.owner)), mine = !own || v.entry?.who !== who || there(own) || (here && says(v).every((t) => isHeld(beside, key, t) || places.some((p) => isIn(t, own.in(p), key)))) || left.some((x) => x !== v && x.value !== null && x.entry?.who === who && there(own, x));
+      const here = there(all) && !(v.entry && reg.owner && all.isTrashed(reg.owner)), mine = !own || v.entry?.who !== who || v.origin.entry?.who !== who || there(own) || (here && says(v).every((t) => isHeld(beside, key, t) || places.some((p) => isIn(t, own.in(p), key)))) || left.some((x) => x !== v && x.value !== null && x.entry?.who === who && there(own, x));
       // (of several versions replaced at once, one was before whoever did it: that one may be gone)
       if (unseen.has(v)) { if (here || isDeleted(v, false)) unseen.delete(v); continue; }
       if ((!here && !isDeleted(v, false)) || (!mine && !isDeleted(v, true))) lost.push(`${key} ${v.entry?.id ?? ''}`.trimEnd());
@@ -188,9 +195,16 @@ export function lostIn(s: State, who: string | null = null): string[] {
   const folders = new Set(s.owners());
   // (which folders a list names is said by where each of them is, not here)
   // (what an entry could only say as a whole piece: gone when someone else's change to that piece is put in it)
+  // (what someone else's change, or the project from the start, says is looked for as theirs)
+  const known = new Map<string, Map<string, Set<Entry | null>>>();
+  const whose = (file: string): Map<string, Set<Entry | null>> => {
+    let m = known.get(file);
+    if (!m) { known.set(file, (m = new Map())); for (const k of s.regs()) for (const v of s.versions(k)) if (v.reg.file === file && v.value !== null && !v.undo) for (const x of said(v.value, v.reg.type !== 'para', file === REFS)) { const l = m.get(x); if (l) l.add(v.entry); else m.set(x, new Set([v.entry])); } }
+    return m;
+  };
   for (const e of s.entries) for (const [key, , kind, text] of e.exact ?? []) {
     const file = fileKeyOf(key);
-    if (text === null || !file || s.items.get(key)?.value === text || said(text, kind !== 'text', file === REFS).every((x) => folders.has(x) || isIn(x, all.in(file), key))) continue;
+    if (text === null || !file || s.items.get(key)?.value === text || said(text, kind !== 'text', file === REFS).every((x) => folders.has(x) || isIn(x, all.in(file), key) || [...(whose(file).get(x) ?? [])].some((o) => o !== e))) continue;
     const l = [...s.regs()].flatMap((k) => s.versions(k)[0]).filter((v) => v.reg.file === file);
     if (l.some((v) => s.versions(v.key).some((x) => x.entry && since(x.entry, e))) || (l[0] && isDeleted({ ...l[0], origin: { ...l[0], entry: e } }, false))) continue;
     lost.push(`${key} ${e.id}`);

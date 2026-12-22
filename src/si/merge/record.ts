@@ -30,6 +30,7 @@ function holdersOf(view: View, key: string): Set<string> {
   return out;
 }
 /** The versions nobody replaced, also the ones that count for nothing now. */
+const FLAGS_FILE = ':chemweave-flags.json';
 function loose(s: State, key: string): Ver[] {
   const out: Ver[] = [], all = s.versions(key), gone = new Set<Ver>();
   for (let i = all.length - 1; i >= 0; i--) {
@@ -243,7 +244,8 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     const g = gridOf(t)!, cur = view.grid(item);
     if (view.val(`${item}@cols`) !== g.head) w.write(`${item}@cols`, g.head);
     // its columns
-    const colKeys: (string | null)[] = columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length).map((i) => (i === null ? null : cur.cols[i]));
+    const heads = now.get(item.replace(/rows$/, 'header_rows'))?.value;
+    const colKeys: (string | null)[] = columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length, !heads || Number(jsonValue(heads).v) !== 0).map((i) => (i === null ? null : cur.cols[i]));
     const column = (key: string): number => cur.cols.indexOf(key);
     const movedCols = movedIn(cur.cols, colKeys.filter((k) => k !== null));
     let prev = '';
@@ -321,13 +323,18 @@ export function changesOf(s: State, who: string, now: Items): Draft {
   return w.draft;
 }
 
+/** Whether someone else's comment is in the same place as one that is taken out, waiting beside it: that one stays. */
+function hasOther(w: Writer, c: Change): boolean {
+  return [...w.view.heads(c.key), ...w.all.heads(c.key)].some((v) => v.value !== null && idOf(v) !== c.undo && !c.over.includes(idOf(v)) && v.entry?.who !== w.view.who);
+}
 /** A comment that is taken out goes with its thread, also with one that someone is just beginning. */
 function withThreads(w: Writer): void {
   for (const c of [...w.changes.values()]) {
     const on = c.after === null ? threadOn(c.key) : null;
     // (taking back a change of it, or that it was taken out, takes nothing out)
     const was = c.undo === undefined ? undefined : w.s.version(c.key, c.undo);
-    if (!on || w.changes.has(on) || w.view.val(on) !== null || (was && (was.value === null || was.over.some((o) => o.value !== null)))) continue;
+    // (someone else's comment that waits there is shown then, and what it has with it)
+    if (!on || hasOther(w, c) || w.changes.has(on) || w.view.val(on) !== null || (was && (was.value === null || was.over.some((o) => o.value !== null)))) continue;
     w.write(on, null); w.deletions.push({ of: [on], with: [c.key], ids: [] });
   }
 }
@@ -346,9 +353,10 @@ function isReworded(a: string | undefined, b: string | undefined): boolean {
  * Which of a table's columns each one is now (null: a new one), wherever it is put: by its heading
  * and its cells. One whose cells and heading say nothing is known only by its place between two
  * others. When that is not certain it is a new one, and the old one is taken out: what someone
- * else typed there meanwhile then waits, and is not put under another heading.
+ * else typed there meanwhile then waits, and is not put under another heading. `headed`: whether its
+ * first row is a heading; without one there is none to be under, and place alone will do.
  */
-function columnsOf(from: readonly string[][], to: readonly string[][], n: number, m: number): (number | null)[] {
+function columnsOf(from: readonly string[][], to: readonly string[][], n: number, m: number, headed: boolean): (number | null)[] {
   const same = from.length === to.length, none = (t: string | undefined): boolean => t === undefined || t === BLANK || t === '-';
   const column = (l: readonly string[][], i: number): string[] => l.map((r) => r[i]);
   const olds = Array.from({ length: n }, (_, i) => column(from, i)), news = Array.from({ length: m }, (_, j) => column(to, j));
@@ -357,7 +365,7 @@ function columnsOf(from: readonly string[][], to: readonly string[][], n: number
   const said = (c: readonly string[]): number => c.filter((t) => !none(t)).length;
   const like = (a: readonly string[], b: readonly string[]): number => {
     const all = new Set(b);
-    const got = a.filter((t, r) => !none(t) && (same ? b[r] === t : all.has(t))).length, head = !none(a[0]) && a[0] === b[0];
+    const got = a.filter((t, r) => !none(t) && (same ? b[r] === t : all.has(t))).length, head = headed && !none(a[0]) && a[0] === b[0];
     return head || (got && 2 * got >= Math.min(said(a), said(b))) ? got + (head ? 1 : 0) : 0;
   };
   const score = olds.map((a) => news.map((b) => like(a, b))), left = new Set(olds.keys());
@@ -377,7 +385,7 @@ function columnsOf(from: readonly string[][], to: readonly string[][], n: number
     const before = j ? out[j - 1]! : -1, after = end < m ? out[end]! : n, k = after - before - 1, between = Array.from({ length: Math.max(0, k) }, (_, x) => before + 1 + x);
     const plain = between.every((i) => !said(olds[i])) && news.slice(j, end).every((c) => !said(c));
     // (one that said something and is another now: written anew, or another one put in its place? nobody knows)
-    if (between.length && between.every((i) => left.has(i)) && (k === end - j || plain)) between.slice(0, end - j).forEach((i, x) => { if (said(olds[i]) && said(news[j + x]) && (!isReworded(olds[i][0], news[j + x][0]) || between.some((o) => o !== i && isReworded(olds[o][0], news[j + x][0])))) return; out[j + x] = i; left.delete(i); });
+    if (between.length && between.every((i) => left.has(i)) && (k === end - j || plain)) between.slice(0, end - j).forEach((i, x) => { if (headed && said(olds[i]) && said(news[j + x]) && (!isReworded(olds[i][0], news[j + x][0]) || between.some((o) => o !== i && isReworded(olds[o][0], news[j + x][0])))) return; out[j + x] = i; left.delete(i); });
     j = end;
   }
   return out;
@@ -433,10 +441,12 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
   for (const d of w.deletions) if (d.of.some((k) => { const v = view.shown(k); return !!v?.group?.contested && v.group.entry.who === view.who; })) d.waits = true;
   // a thread, with the flag it is about
   for (const d of w.deletions) {
+    // (all of them, when their file is)
+    if (d.of.includes(`${FLAGS_FILE}@file`)) for (const c of w.changes.values()) if (c.after === null && c.undo === undefined && threadOn(c.key) && !d.with.includes(c.key) && !hasOther(w, c)) d.with.push(c.key);
     const r = regOf(d.of[0])!;
     if (!r.item.startsWith(':chemweave-flags.json#/threads/')) continue;
     const flag = flagOf(r.item);
-    if (w.changes.get(flag)?.after === null && !d.with.includes(flag)) d.with.push(flag);
+    if (w.changes.get(flag)?.after === null && !d.with.includes(flag) && !hasOther(w, w.changes.get(flag)!)) d.with.push(flag);
   }
 }
 /** The changes of the entries of lists, and paragraphs, that say a file is there. */
@@ -608,6 +618,8 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     const r = regOf(k)!, at = r.type === 'resolved' && view.val(r.item) === null && !w.changes.has(r.item) ? flagOf(r.item) : null;
     if (at && w.changes.has(at) && view.val(at) !== null) for (const x of [k, at]) { w.changes.delete(x); stuck.add(x); }
   }
+  // (a comment that was answered since stays, with the answers)
+  for (const k of [...w.changes.keys()]) { const on = threadOn(k), v = s.version(k, e.id); if (on && v?.value && v.over.every((o) => o.value === null) && !w.changes.has(on) && view.val(on) !== null) { w.changes.delete(k); stuck.add(k); } }
   // (what stays, stays where it is)
   for (const k of [...w.changes.keys()]) if (k.endsWith('@pos')) { const v = s.version(k, e.id), of = k.slice(0, -4); if (v?.reg.file && !v.undo && !v.over.length && !w.changes.has(of) && view.val(of) !== null) { w.changes.delete(k); stuck.add(of); } }
   withThreads(w);

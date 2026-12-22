@@ -156,7 +156,8 @@ export function isValue(r: Reg, v: string | null): boolean {
         if (r.type === 'value' && HOLDERS.includes(v)) return v === '@tree' ? r.item === TREE : v !== '@order' || LISTS.test(r.item);
         if (/^=./.test(v)) return r.file === ':references.json';
         const h = jsonValue(v).holder;
-        return isObj(h) && Object.keys(h).length === 1;
+        // (a table's rows kept whole have its columns with them)
+        return isObj(h) && Object.keys(h).length === (r.item.endsWith('#/rows') && 'columns' in h ? 2 : 1);
       }
     }
   } catch { return false; }

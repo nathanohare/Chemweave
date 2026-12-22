@@ -14,7 +14,7 @@ import { parsePyJson } from '../pyjson';
 import { isHeld, waitIn, type Waits } from './check';
 import { rename, type Change, type Conflict, type Entry, type State, type Ver, type View } from './engine';
 import { dec, fileKeyOf, ownerOf, type Item, type Items } from './items';
-import { regOf } from './registers';
+import { HOLDERS, regOf } from './registers';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const FLAGS = ':chemweave-flags.json';
@@ -36,6 +36,12 @@ export function saysOf(text: string | null | undefined, plain: boolean): string[
 }
 type Count = Map<string, number>;
 const count = (l: Iterable<string>, into: Count = new Map()): Count => { for (const x of l) into.set(x, (into.get(x) ?? 0) + 1); return into; };
+/** The registers of what a register is in, in a JSON file: `f#/a/b@c/1` is in `f#/a/b` and in `f#/a`. */
+function above(key: string, file: string): string[] {
+  const out: string[] = [];
+  if (key.startsWith(`${file}#`)) for (let i = file.length + 2; i < key.length; i++) if (key[i] === '/' || key[i] === '@') out.push(key.slice(0, i));
+  return out;
+}
 /** What each file says, and how often. */
 function byFile(items: Items, as: (t: string) => string): Map<string, Count> {
   const out = new Map<string, Count>();
@@ -110,17 +116,19 @@ export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, v
   const sees = (e: Entry, w: Entry | null): boolean => !w || e.who === w.who || (e.saw[w.who] ?? 0) >= seq(w.id);
   /** Whether a change takes something out (going back on adding it does, and so does going back on bringing it back). */
   const isNone = (c: Change): boolean => { const was = c.undo === undefined ? undefined : s.version(c.key, c.undo); return c.undo === undefined ? c.after === null : was?.undo ? !was.undo.undo && was.undo.value === null : !!was && was.value !== null && was.over.every((o) => o.value === null); };
+  /** Whether a change makes what was kept in parts one piece: the parts are gone then, and what they said is in the piece or not. */
+  const isWhole = (c: Change): boolean => c.undo === undefined && c.after !== null && !HOLDERS.includes(c.after) && c.over.some((id) => HOLDERS.includes(s.version(c.key, id)?.value ?? ''));
   /** How often each text was in something such an entry deleted, having seen it there. */
   const deleted = once((file) => {
-    const out: Count = new Map(), folder: Entry[] = [], whole: Entry[] = [], parts: [Entry, string][] = [];
+    const out: Count = new Map(), folder: Entry[] = [], whole: Entry[] = [], parts = new Map<string, Entry[]>();
     for (const f of around(had, ownerOf(`${file}#`))) for (const [e, c] of moves.get(`${f}@in`) ?? []) if (isNone(c) || c.after?.startsWith(':trash/')) folder.push(e);
     for (const [e, c] of changesIn.get(file) ?? []) {
-      if (c.key === `${file}@file`) { if (isNone(c) || (c.undo === undefined && c.after !== 'text' && c.after !== 'json')) whole.push(e); } else if (isNone(c)) parts.push([e, c.key]);
+      if (c.key === `${file}@file`) { if (isNone(c) || (c.undo === undefined && c.after !== 'text' && c.after !== 'json')) whole.push(e); } else if (isNone(c) || isWhole(c)) put(parts, c.key, e);
     }
-    if (!folder.length && !whole.length && !parts.length) return out;
+    if (!folder.length && !whole.length && !parts.size) return out;
     for (const key of keysIn.get(file) ?? []) {
       const cell = /^(.*)@x\/([^/]+)\/([^/]+)$/.exec(key), in_ = cell ? [`${cell[1]}@r/${cell[2]}`, `${cell[1]}@c/${cell[3]}`] : [];
-      const by = [...folder, ...(key === `${file}@file` ? [] : whole), ...parts.filter(([, k]) => k !== key && (in_.includes(k) || (k.startsWith(`${file}#`) && (key.startsWith(`${k}/`) || key.startsWith(`${k}@`))))).map(([e]) => e)];
+      const by = [...folder, ...(key === `${file}@file` ? [] : whole), ...(parts.size ? [...in_, ...above(key, file)].flatMap((k) => parts.get(k) ?? []) : [])];
       if (!by.length) continue;
       const was: Count = new Map();
       for (const v of s.versions(key)) if ((!v.entry || known.has(v.entry.id)) && by.some((e) => sees(e, v.entry))) most(was, saysIn(v));

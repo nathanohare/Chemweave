@@ -195,6 +195,8 @@ export function gridOf(text: string): Grid | null {
   const fill = (l: readonly unknown[]): string[] => Array.from({ length: n }, (_, i) => (i < l.length ? oneText(l, i) : '-'));
   return { cols: fill(own), rows: rows.map(fill), head: !('columns' in holder) ? null : Array.isArray(columns) ? '@list' : jsonText(holder, 'columns', columns) };
 }
+/** Whether a piece that is whole is a table's rows (its columns are with them then). */
+const isRows = (item: string, text: string): boolean => /\/t-[^/]*\.json#\/rows$/.test(item) && ((v) => Array.isArray(v) && v.every(Array.isArray))(jsonValue(text).v);
 /** A thread as its parts' texts (null: not like one). */
 export function threadOf(text: string): { replies: string[]; resolved: string | null; rest: string | null } | null {
   const v = jsonValue(text).v;
@@ -353,6 +355,12 @@ export class State {
       }
       // (what they deleted before is still in it, if someone changed that)
       if (g.kind === 'folder') for (const h of this.#groups) if (h.ord < g.ord && h.contested && h.kind === 'folder' && hasSeen(g.entry, h.entry) && h.of.some((v) => v.over.some((o) => o.value !== null && g.d.ids.includes(placeOf(o.value).up)))) for (const v of h.touches) if (apart(v.entry, g.entry)) touches.add(v);
+      // (and what waits in a row or column of it that they had deleted, about which they were not asked yet)
+      if (g.kind !== 'row' && !g.d.decided) for (const h of this.#groups) if (h.ord < g.ord && h.contested && h.kind === 'row' && h.entry.who === g.entry.who) {
+        const d = h.of[0], { reg } = d;
+        if (!(g.d.ids.includes(reg.owner) || g.of.some((v) => v.key === reg.item || v.key === `${reg.file}@file`)) || this.versions(d.key).some((v) => v.ord > d.ord && v.ord < g.ord && (v.undo === d || replaces(v, d)) && hasSeen(g.entry, v.entry!))) continue;
+        for (const v of h.touches) if (counts(v) && !h.letGo.has(v.entry!.who)) touches.add(v);
+      }
       g.touches = [...touches].sort((a, b) => a.ord - b.ord);
       g.first = Math.min(Infinity, ...g.touches.map((v) => v.ord));
       // (what someone goes on to do with what they deleted, while others still have it, is part of that)
@@ -391,6 +399,16 @@ export class State {
     const named = new Set(e.changes.filter((c) => c.key === key).flatMap((c) => c.over));
     return heads.filter((v) => v.entry && v.value !== null && v.entry.who !== e.who && says(v) !== says(shown) && !named.has(idOf(v)));
   }
+  /** The cells of a row or column, from all of its table's: sorted once, until there are more. */
+  readonly #lines = new WeakMap<readonly string[], { n: number; of: Map<string, string[]> }>();
+  #cellsOf(cells: readonly string[], line: Reg): readonly string[] {
+    let got = this.#lines.get(cells);
+    if (got?.n !== cells.length) {
+      this.#lines.set(cells, (got = { n: cells.length, of: new Map() }));
+      for (const k of cells) { const c = regOf(k)!; add(got.of, `row ${c.part}`, k); add(got.of, `col ${c.col}`, k); }
+    }
+    return got.of.get(`${line.type} ${line.part}`) ?? [];
+  }
   /** What was changed in what a deletion was of by who had not seen it (or `also` did: had it all the same). */
   #touching(g: Group, also: (e: Entry) => boolean = () => false): Ver[] {
     const out = new Set<Ver>(), ids = new Set(g.d.ids), of = new Set(g.of.map((v) => v.key));
@@ -417,7 +435,7 @@ export class State {
       const { reg } = v, f = this.file(reg.file)!, p = f.parts.get(reg.item) ?? {};
       if (g.kind === 'row') {
         look(v.key, (x) => x.value !== null);
-        for (const k of p.cell ?? []) { const c = regOf(k)!; if ((reg.type === 'row' ? c.part : c.col) === reg.part) look(k, (x) => !isBlank(x.value)); }
+        for (const k of this.#cellsOf(p.cell ?? [], reg)) look(k, (x) => !isBlank(x.value));
       } else {
         look(v.key, (x) => x.value !== null);
         // (a thread that goes as its comment is put back in the field, which was flagged again)
@@ -763,7 +781,7 @@ export class View {
     };
     const put = (item: string): boolean => {
       const v = this.val(item), kids = f.kids.get(item), p = f.parts.get(item);
-      if (v && !HOLDERS.includes(v)) { out.set(item, { kind: kindAt(item), value: v }); return true; }
+      if (v && !HOLDERS.includes(v)) { out.set(item, { kind: isRows(item, v) ? 'rows' : kindAt(item), value: v }); return true; }
       const kind = v ?? (kids ? (kids.some((k) => this.s.versions(`${k}@pos`).length) ? '@list' : '@obj') : null);
       if (kind === '@order' || kind === '@tree') return order(item);
       if (kind === '@lines' || kind === '@rows' || kind === '@thread') { out.set(item, this.whole(item, kind, p ?? {})); return true; }

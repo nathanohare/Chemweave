@@ -39,8 +39,12 @@ const contentHash = (items: Items): string => hashOf(new TextEncoder().encode(JS
 /** An SI project with its history: `id` says which history it is, so two are never mixed. `ranks`: the places the shared project gave its entries. */
 export interface History { id: string; state: State; ranks: Map<string, number> }
 
+/** Whether each piece can be in a history: a file's name that means another folder on another computer, for one, can't. */
+function mustFit(items: Items): void {
+  for (const [k, it] of items) if (!readable(it.kind, it.value) || !isPiece(k, it.kind, [it.value])) throw new HistoryError('name', `This can’t be in a shared project: ${k.slice(k.indexOf(':') + 1).replace(/[@#].*$/, '')}`);
+}
 /** A new history, starting with the project as it is (the same for everyone who starts with the same project). */
-export const newHistory = (items: Items): History => ({ id: contentHash(items), state: newState(items), ranks: new Map() });
+export const newHistory = (items: Items): History => (mustFit(items), { id: contentHash(items), state: newState(items), ranks: new Map() });
 
 /** The project after its first `count` entries. */
 export function stateAt(s: State, count: number): State {
@@ -57,6 +61,7 @@ export function seenIn(s: State): Record<string, number> {
   return out;
 }
 
+const mustRead = (e: Entry): void => { if (!readEntry(e)) throw new HistoryError('name', 'This change can’t be written into the project’s history.'); };
 /** Add an entry of `me` with these changes or decisions, and apply it. */
 export function addEntry(s: State, me: Author, what: Partial<Draft> & { decisions?: DecisionDraft[]; restored?: string }): Entry {
   const saw = seenIn(s), changes = new Map((what.changes ?? []).map((c) => [c.key, c])), deletions = [...(what.deletions ?? [])], decisions: Decision[] = [];
@@ -68,12 +73,12 @@ export function addEntry(s: State, me: Author, what: Partial<Draft> & { decision
   const open = what.restored === undefined ? [] : s.conflicts.filter((c) => c.state === 'open');
   if (what.restored !== undefined) e.restored = what.restored;
   // (one that could not be read again must never get into a project)
-  if (!readEntry(e)) throw new Error('This change can’t be written into the project’s history.');
+  mustRead(e);
   s.add(e);
   if (open.length) {
     const still = new Set(s.conflicts.filter((c) => c.state === 'open').map((c) => c.id));
     const over = open.filter((c) => !still.has(c.id)).map(({ state: _, decisions: _d, ...was }): Decision => ({ conflict: was.id, choice: 'reject', was }));
-    if (over.length) s.amend(e, { decisions: over });
+    if (over.length) { mustRead({ ...e, decisions: over }); s.amend(e, { decisions: over }); }
   }
   return e;
 }
@@ -84,24 +89,30 @@ export function addEntry(s: State, me: Author, what: Partial<Draft> & { decision
  * files that were not kept, which stay as they are now.
  */
 export function restore(h: Pick<History, 'state'>, me: Author, count: number, blobs: Blobs): string[] {
+  if (!Number.isInteger(count) || count < 0 || count > h.state.entries.length) throw new RangeError(`No version ${count}`);
   const s = h.state, { missing, ...back } = restoring(s, me.who, stateAt(s, count), blobs);
   addEntry(s, me, { ...back, restored: count ? s.entries[count - 1].id : '' });
-  // (one closed can bring up the next; what is only to be checked is closed by saying that it is right)
-  for (let n = 0, open = openIn(s); open.length && n < 99; n++, open = openIn(s)) addEntry(s, me, { decisions: [decisionOn(s, open[0], open[0].kind === 'check' ? 'accept' : 'reject')] });
-  return missing;
+  // (what is only to be checked is closed by saying that it is right, all at once; one of the others closed can bring up the next)
+  const tried = new Set<string>();
+  for (;;) {
+    const open = s.conflicts.filter((c) => c.state === 'open' && !tried.has(c.id)), checks = open.filter((c) => c.kind === 'check'), next = checks.length ? checks : open.slice(0, 1);
+    if (!next.length) return missing;
+    for (const c of next) tried.add(c.id);
+    addEntry(s, me, { decisions: next.map((c) => decisionOn(s, c, c.kind === 'check' ? 'accept' : 'reject')) });
+  }
 }
-const openIn = (s: State): Conflict[] => s.conflicts.filter((c) => c.state === 'open');
 
 /** An entry that makes the project, as `me` has it, exactly `now`. */
 function commit(s: State, me: Author, draft: Draft, now: Items): Entry | null {
   const t = draft.changes.length ? addEntry(s, me, draft) : null, view = s.view(me.who).items, odd = differences(view, now);
   if (!odd.length) return t;
   const e = t ?? addEntry(s, me, {});
-  s.amend(e, { exact: odd.map((k) => { const it = now.get(k), was = view.get(k); return [k, was ? hashText(was.value) : null, (it ?? was)!.kind, it?.value ?? null]; }) });
+  const exact = odd.map((k): NonNullable<Entry['exact']>[number] => { const it = now.get(k), was = view.get(k); return [k, was ? hashText(was.value) : null, (it ?? was)!.kind, it?.value ?? null]; });
+  mustRead({ ...e, exact }); s.amend(e, { exact });
   return e;
 }
 /** Record what `me` changed: `now` is the project as they have it, compared with it as they saw it (null: nothing changed). */
-export const record = (s: State, me: Author, now: Items): Entry | null => commit(s, me, changesOf(s, me.who, now), now);
+export const record = (s: State, me: Author, now: Items): Entry | null => (mustFit(now), commit(s, me, changesOf(s, me.who, now), now));
 
 const later = (a: Entry, b: Entry): number => a.n - b.n || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -257,8 +268,6 @@ function readable(kind: Kind, v: string | null): boolean {
     if (!isObj(holder) || Object.keys(holder).length !== (kind === 'rows' && 'columns' in holder ? 2 : 1)) return false;
     if (kind === 'lines' || kind === 'tree') return Array.isArray(x);
     if (kind === 'rows') return Array.isArray(x) && x.every(Array.isArray);
-    // (a file's own notes can be anything; a thread that is one has replies that are)
-    if (kind === 'thread') return !isObj(x) || !Array.isArray(x.replies) || x.replies.every(isObj);
     return true;
   } catch { return false; }
 }
@@ -309,8 +318,8 @@ export function readEntry(v: unknown): Entry | null {
   return { ...v, by: isText(v.by) ? v.by : '', at: isText(v.at) ? v.at : '' } as unknown as Entry;
 }
 
-/** `newer`: made by a newer Chemweave; `damaged`: it can't be read. Either way it must not be written over. */
-export class HistoryError extends Error { constructor(readonly why: 'newer' | 'damaged', message: string) { super(message); } }
+/** `newer`: made by a newer Chemweave; `damaged`: it can't be read; `name`: something in the project can't be in one. Either way it must not be written over. */
+export class HistoryError extends Error { constructor(readonly why: 'newer' | 'damaged' | 'name', message: string) { super(message); } }
 
 export interface OpenedHistory {
   history: History;
@@ -352,6 +361,7 @@ export function openHistory(files: Files, who = ''): OpenedHistory {
   const history: History = { id: v.id, state: newState(start), ranks: new Map() };
   // (what can't be put together is damaged too, whatever it is)
   try { if (addEntries(history, entries as Entry[], ranks).waiting.length) return damaged(); } catch { return damaged(); }
+  mustFit(items);
   const { state } = history, draft = changesOf(state, who, items);
   // (the same entry on every computer that opens this file, so it is not one change made twice)
   const name = who || `outside-${hashText(JSON.stringify([state.entries.map((e) => e.id), draft, contentHash(items)])).slice(0, 16)}`;
