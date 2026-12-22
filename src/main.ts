@@ -11183,9 +11183,9 @@ function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
   const s = deck.slides[i];
   if (!s?.canvas) return [{ page: deck.page(i), doc: deck.docOf(i) }];
   // (its reference lines, and whether its layout items are its own, as on the canvas slide's own page)
-  const { refs, ownItems } = deck.page(i);
+  const { refs, ownItems, firstNumber } = deck.page(i);
   const split = splitCanvas<SplitSlide>({ id: s.id, layout: s.layout, doc: deck.docOf(i), notes: s.notes, transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas }, deck.master, deck.size, i);
-  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc }));
+  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, ...(firstNumber !== undefined ? { firstNumber } : {}), own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc }));
 }
 
 /**
