@@ -1792,7 +1792,7 @@ body.drawing-beside.floating-drawing #canvas-host { align-self: start; justify-s
 body.drawing-beside.floating-drawing #structure-bar { justify-self: stretch; width: auto; margin-left: var(--beside-left, 28px); }
 body.drawing-beside.floating-drawing #structure-bigger { display: none; }
 @media (max-width: 700px) {
-  #structure-beside { width: calc(100% - 16px); height: 30%; margin: 56px 8px 0; padding: 6px; }
+  #structure-beside { width: calc(100% - 16px); height: 30%; margin: 56px 8px 0; padding: 6px 6px 6px max(6px, calc(var(--beside-left, 28px) - 8px)); }
   body.drawing-beside.floating-drawing #canvas-host { align-self: end; justify-self: stretch; width: auto; height: calc(70% - 72px); margin: 0 8px 8px; }
 }
 body.floating-drawing #sheet-ribbon, body.floating-drawing #doc-ribbon, body.floating-drawing #si-ribbon { opacity: 0.55; pointer-events: none; }

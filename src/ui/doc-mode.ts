@@ -2960,10 +2960,15 @@ export class DocumentMode {
     const doc = new Doc();
     doc.style = { ...f.t.drawingStyle };
     doc.edit('Convert Ink', () => { drawThings(doc, things); });
-    const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed;
+    const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed, lay = f.layout(), was = f.t;
     if (!box) return false;
-    const d = drawingForInk({ t: f.t, anchor: ed.anchor, focus: ed.focus }, f.layout(), ink, contents, box);
+    // (one wider than the text is shown as wide as that: its middle stays where the ink's was)
+    const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
+    const at = { x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k };
+    const d = drawingForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, contents, at);
     this.stayPut(() => ed.update(d.t, 'Convert Ink', d.anchor, d.focus));
+    // (a protected document turned it away, and said so)
+    if (f.t === was) return false;
     this.pageInk?.clear();
     return true;
   }

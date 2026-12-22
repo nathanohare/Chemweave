@@ -115,6 +115,9 @@ export class PageInk {
     on('contextmenu', (e) => {
       if (this.press !== null) return true;
       if (!this.pens.menu || !this.host.ready() || !this.inBox(e, 4 / this.host.scale())) return false;
+      // (the menu is about the pane clicked: Delete there is of its ink, not of what is selected in the other)
+      this.host.begin(e.clientX, e.clientY, 'lasso');
+      this.pens.changed();
       this.pens.menu(e.clientX, e.clientY);
       return true;
     });
@@ -144,6 +147,15 @@ export class PageInk {
   /** The handwriting selected (highlighter lines are marks, not writing). */
   handwriting(): PageLine[] {
     return this.host.page() === this.on && this.host.ready() ? this.host.lines().filter((l) => this.selected.has(l.id) && this.host.lookOf(l.id)?.pen !== 'highlighter') : [];
+  }
+
+  /** These lines selected (again). */
+  pick(ids: Iterable<number>): void {
+    this.selected.clear();
+    for (const id of ids) this.selected.add(id);
+    this.on = this.host.page();
+    this.pens.changed();
+    this.paint();
   }
 
   /** Nothing selected any more. */
@@ -379,13 +391,8 @@ export class PageInk {
     // (copied from somewhere not in view: to the middle of what is)
     if (box.x2 + dx < a.x || box.x1 + dx > b.x || box.y2 + dy < a.y || box.y1 + dy > b.y) { dx = (a.x + b.x - box.x1 - box.x2) / 2; dy = (a.y + b.y - box.y1 - box.y2) / 2; }
     const ids = this.host.add(strokes.map((s) => ({ ...s, pts: s.pts.map((p) => ({ x: p.x + dx, y: p.y + dy })) })), true);
-    if (this.pens.tool() === 'lasso') {
-      this.selected.clear();
-      for (const id of ids) this.selected.add(id);
-      this.on = this.host.page();
-      this.pens.changed();
-    }
-    this.paint();
+    if (this.pens.tool() === 'lasso') this.pick(ids);
+    else this.paint();
     return true;
   }
 

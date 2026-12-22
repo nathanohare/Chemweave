@@ -239,16 +239,17 @@ export function readInkAnswer(answer: string, marks: InkMark[]): InkItem[] | nul
     // (with no mark of its own there is nowhere to put it, and nothing it would replace)
     if (!its.length) continue;
     const read: Read = { marks: its, note: text(r.note), sure: isSure(r) };
+    const listed = Object.hasOwn(INK_ARROWS, String(r.arrow));
     const smiles = text(r.smiles), words = text(r.text);
     // (cut short, a SMILES would be of another structure)
     if (r.type === 'structure' && smiles && !(typeof r.smiles === 'string' && r.smiles.trim().length > LONGEST)) out.push({ ...read, kind: 'structure', smiles });
-    else if (r.type === 'arrow') out.push({ ...read, kind: 'arrow', arrow: Object.hasOwn(INK_ARROWS, String(r.arrow)) ? r.arrow as InkArrow : 'forward', direction: Object.hasOwn(DIRECTIONS, String(r.direction)) ? DIRECTIONS[String(r.direction)] : null, above: text(r.above), below: text(r.below) });
+    else if (r.type === 'arrow') out.push({ ...read, sure: read.sure && (listed || r.arrow === undefined), kind: 'arrow', arrow: listed ? r.arrow as InkArrow : 'forward', direction: Object.hasOwn(DIRECTIONS, String(r.direction)) ? DIRECTIONS[String(r.direction)] : null, above: text(r.above), below: text(r.below) });
     else if (r.type === 'text' && words) out.push({ ...read, kind: 'text', text: words });
     else out.push({ ...read, kind: 'other', sure: false });
     for (const n of its) told.add(n);
   }
-  const left = marks.filter((m) => !told.has(m.n)).map((m) => m.n);
-  if (left.length) out.push({ kind: 'other', marks: left, note: '', sure: false });
+  // (each on its own: drawing one of them by hand takes away only its ink)
+  for (const { n } of marks) if (!told.has(n)) out.push({ kind: 'other', marks: [n], note: '', sure: false });
   return out;
 }
 

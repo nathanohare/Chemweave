@@ -75,9 +75,10 @@ interface Anchor { at: number; page: number }
  * Finds where in the text ink on a page is anchored: the start of the last paragraph to begin on that
  * page above the ink, else of the page's first; on a page with only the middle of a paragraph, its first
  * line. A table, a table of contents or a list of references is its paragraph's only character and stays
- * so: ink over it is anchored in the text near it, on another page when this one has none.
+ * so: ink over it is anchored in the text near it, on another page when this one has none. A `drawing` is
+ * laid out from the page its paragraph begins on, whichever of its lines it is anchored in.
  */
-function anchors(t: DocText, lay: DocLayout): (page: number, y: number) => Anchor {
+function anchors(t: DocText, lay: DocLayout): (page: number, y: number, drawing: boolean) => Anchor {
   const text = rt.plainText(t.runs), starts = [0];
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
   const paraOf = (at: number) => lastStart(starts, at);
@@ -89,7 +90,7 @@ function anchors(t: DocText, lay: DocLayout): (page: number, y: number) => Ancho
     at += r.text.length;
   }
   const open = (p: number) => !alone.has(p) || words.has(p);
-  return (page, y) => {
+  return (page, y, drawing) => {
     let to = -1, first = -1, before = -1, after = -1;
     lay.paraTops.forEach((q, i) => {
       if (!open(i)) return;
@@ -106,7 +107,7 @@ function anchors(t: DocText, lay: DocLayout): (page: number, y: number) => Ancho
       const word = text.indexOf(' ', line.start) + 1;
       // (never between the two halves of one character, as an emoji is kept)
       const next = /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(line.start, line.start + 2)) ? 2 : 1;
-      return { at: word > line.start && word < line.end ? word : Math.min(line.start + next, line.end), page };
+      return { at: word > line.start && word < line.end ? word : Math.min(line.start + next, line.end), page: drawing ? lay.paraTops[paraOf(line.start)].page : page };
     }
     const near = before >= 0 ? before : after;
     return near >= 0 ? { at: starts[near], page: lay.paraTops[near].page } : { at: text.length, page: -1 };
@@ -132,7 +133,7 @@ function put(d: WithCaret, lay: DocLayout, items: { id: number; o: InkObject | E
   }
   for (const { id, o, box, float } of items) {
     const w = rd(box.x2 - box.x1), h = rd(box.y2 - box.y1), page = pageOf(box);
-    let { at: place, page: on } = anchorOf(page.index, together.get(keyOf(o) ?? '')?.top ?? box.y1), y = box.y1 - page.top;
+    let { at: place, page: on } = anchorOf(page.index, together.get(keyOf(o) ?? '')?.top ?? box.y1, o.kind === 'drawing'), y = box.y1 - page.top;
     if (on < 0) {
       // (nothing but tables: an empty paragraph after them)
       if (!added) t = { ...t, runs: [...t.runs, { text: '\n' }], paras: [...t.paras, {}] };

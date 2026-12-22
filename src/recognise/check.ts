@@ -5,6 +5,7 @@
 import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { toMolfile } from '../chem/molfile';
+import { cxLeftOutNote } from '../chem/reaction-io';
 import { addMolfile } from '../io/chem-formats';
 import { addRead, type Placed } from './to-drawing';
 import type { ReadResult } from './reader';
@@ -49,6 +50,8 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
   if (r.kind === 'smiles') {
     if (!r.smiles) problems.push('No structure was found in the picture.');
     else if (!pending) problems.push(`The AI model's answer (${r.smiles}) isn't SMILES the chemistry engine can read.`);
+    const left = pending ? cxLeftOutNote(r.smiles) : '';
+    if (left) problems.push(left);
     if (r.note) problems.push('The AI model says: ' + r.note);
   } else {
     if (!r.graph.symbols.length) problems.push('No structure was found in the picture.');

@@ -9,15 +9,22 @@ import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
+import { chargeDigitEdits } from '../text/charge-digits';
 import type { InkItem } from './ink-read';
 
 /** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line; or, once changed by hand, the drawing it was made into. */
 export interface InkThing { item: InkItem; box: Rect; molblock?: string | null; line?: { tail: Vec; head: Vec; sweep: number }; contents?: Contents }
 
 /** A text's runs as it is written in a drawing, its formulas set as formulas. */
-const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => [{ text, formula: true, ...look }];
+const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
+  // (a charge written on the line, as in Fe3+, is raised with its digits)
+  const up = new Set(chargeDigitEdits(text, () => false).flatMap((e) => Array.from({ length: e.end - e.start }, (_, i) => e.start + i)));
+  const out: TextRun[] = [];
+  for (let i = 0, from = 0; i < text.length; i++) if (i + 1 === text.length || up.has(i + 1) !== up.has(i)) { out.push({ text: text.slice(from, i + 1), ...(up.has(i) ? { sup: true } : { formula: true }), ...look }); from = i + 1; }
+  return out;
+};
 
-interface Drawn { item: InkItem; /** Its ink's box, and the middle of it. */ ink: Rect; mid: Vec; /** The box it takes, round its own middle. */ box: Rect; to(at: Vec, ends?: [Vec, Vec]): void; /** An electron-pushing arrow's ends, where they were drawn. */ ends?: readonly [Vec, Vec]; /** Curved arrows alone: they may lie over the rest. */ over?: boolean }
+interface Drawn { item: InkItem; /** Its ink's box, and the middle of it. */ ink: Rect; mid: Vec; /** The box it takes, round its own middle. */ box: Rect; to(at: Vec, ends?: [Vec, Vec]): void; /** An electron-pushing arrow's ends, where they were drawn. */ ends?: readonly [Vec, Vec]; /** Curved arrows alone: they may lie over the rest. */ over?: boolean; /** Has atoms, for a curved arrow to run between. */ atoms?: boolean }
 
 const middle = (r: Rect): Vec => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 });
 
@@ -56,7 +63,7 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
     const mid = byLine ? middle({ x1: line!.tail.x, y1: line!.tail.y, x2: line!.head.x, y2: line!.head.y }) : middle(ink);
     // (insertDrawing goes by the middle of bounds())
     const c0 = middle(src.bounds()!);
-    return [{ item, ink, mid, over, ...(byLine && over ? { ends: [byLine.tail, byLine.head] as const } : {}), box: { x1: b.x1 - p.x, y1: b.y1 - p.y, x2: b.x2 - p.x, y2: b.y2 - p.y }, to: (at, ends) => {
+    return [{ item, ink, mid, over, atoms: src.atoms.size > 0, ...(byLine && over ? { ends: [byLine.tail, byLine.head] as const } : {}), box: { x1: b.x1 - p.x, y1: b.y1 - p.y, x2: b.x2 - p.x, y2: b.y2 - p.y }, to: (at, ends) => {
       const to = ends ? middle({ x1: ends[0].x, y1: ends[0].y, x2: ends[1].x, y2: ends[1].y }) : at;
       const got = insertDrawing(doc, src, { x: to.x + c0.x - p.x, y: to.y + c0.y - p.y }, 'Convert Ink');
       if (ends) for (const id of got.arrows) doc.updateArrow(id, { tail: ends[0], head: ends[1] });
@@ -70,7 +77,7 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
     if (item.kind === 'structure' && molblock) {
       const ids = addMolfile(doc, molblock, 0, 0), b = atomsBox(doc, ids, m), c = middle(b);
       for (const id of ids) { sel.atoms.add(id); for (const x of doc.adj.get(id) ?? []) sel.bonds.add(x); }
-      return [{ item, ink, mid, box: { x1: b.x1 - c.x, y1: b.y1 - c.y, x2: b.x2 - c.x, y2: b.y2 - c.y }, to: (at: Vec) => move(ids, { x: at.x - c.x, y: at.y - c.y }) }];
+      return [{ item, ink, mid, atoms: true, box: { x1: b.x1 - c.x, y1: b.y1 - c.y, x2: b.x2 - c.x, y2: b.y2 - c.y }, to: (at: Vec) => move(ids, { x: at.x - c.x, y: at.y - c.y }) }];
     }
     if (item.kind === 'text') {
       const id = caption(runsOf(item.text), 'left'), b = box(id), c = middle(b);
@@ -132,7 +139,7 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
   const by = solid.length ? { x: back(low('x1'), top('x2'), within.x1, within.x2), y: back(low('y1'), top('y2'), within.y1, within.y2) } : { x: 0, y: 0 };
   const at = (p: Vec): Vec => ({ x: from.x + (p.x - from.x) * best.kx + by.x, y: from.y + (p.y - from.y) * best.ky + by.y });
   // an end of an electron-pushing arrow stays at the same place on (or as far off) the structure it was drawn at
-  const structures = solid.filter((d) => d.item.kind !== 'arrow' && d.item.kind !== 'text');
+  const structures = solid.filter((d) => d.atoms);
   const off = (v: number, a: number, b: number) => (v < a ? v - a : v > b ? v - b : 0);
   const endAt = (p: Vec): Vec => {
     let near: Drawn | null = null, least = L * 2;

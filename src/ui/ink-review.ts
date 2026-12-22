@@ -13,6 +13,7 @@ import { svgDataUrl } from '../io/xml';
 import { Doc, type Contents } from '../model';
 import type { DocStyle } from '../style';
 import { addInfo } from './info-tip';
+import { ask } from './ask';
 
 export interface InkReviewHost {
   lines: InkLine[];
@@ -24,13 +25,15 @@ export interface InkReviewHost {
   cannot?(item: InkItem): string | null;
   /** Opens a result (null: nothing yet) in the drawing tools with its ink beside it; gives what it was made into, null when nothing changed, or 'gone' when the page isn't showing any more. */
   edit(contents: Contents | null, title: string, ink: HTMLElement | null): Promise<Contents | null | 'gone'>;
+  /** Why results can't be opened in the drawing tools here. */
+  noEdit?: string;
   /** Draws what was chosen in place of the ink, in one step. */
   convert(things: InkThing[], ink: number[]): void;
 }
 
-const NOTE = 'Read by the AI model you linked, which can make mistakes: compare each one with your ink. Double-click a result to change it with the drawing tools. Ones marked ⚠ were unsure and start unchecked. Only the ink of what you check is replaced, in one step that Undo takes back.';
+const NOTE = 'Read by the AI model you linked, which can make mistakes: compare each one with your ink. Double-click a result to change it with the drawing tools. Ones marked ⚠ need a closer look and start unchecked. Only the ink of what you check is replaced, in one step that Undo takes back.';
 
-interface Row { item: InkItem; tick: HTMLInputElement; el: HTMLElement; out: HTMLElement; notes: HTMLElement; thing: InkThing | null; edit: HTMLButtonElement; /** Changed by hand: what it was made into. */ made?: Contents; /** Counts each check, so a late one is ignored. */ gen: number; busy: boolean }
+interface Row { item: InkItem; tick: HTMLInputElement; el: HTMLElement; out: HTMLElement; notes: HTMLElement; thing: InkThing | null; edit: HTMLButtonElement; /** Changed by hand: what it was made into. */ made?: Contents; /** Counts each check, so a late one is ignored. */ gen: number; busy: boolean; /** Deselect All was pressed while it was being checked. */ off?: boolean }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = Object.assign(document.createElement(tag), props);
@@ -58,10 +61,23 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   let over = () => {};
   const closed = new Promise<void>((done) => { over = () => { asked++; d.remove(); done(); }; });
   // (it closes for a moment too while a result is being changed)
-  d.addEventListener('close', () => { if (!editing) over(); });
-  // (a second Esc, pressed out of habit after the one that left the drawing area, doesn't throw everything read away)
-  d.addEventListener('cancel', (e) => { if (Date.now() - back < 800) e.preventDefault(); });
-  let rows: Row[] | null = null, asked = 0, editing = false, say = () => {}, back = 0;
+  d.addEventListener('close', () => { if (!editing && !d.open) over(); });
+  /** Cancel or Esc: what was drawn by hand isn't thrown away without asking. */
+  async function leave(): Promise<void> {
+    if (asking) return;
+    if (rows?.some((r) => r.made)) {
+      asking = true;
+      const ok = await ask('Discard Changes?', [], { ok: 'Discard', note: 'The results you changed will be lost. Your ink stays as it is.' });
+      asking = false;
+      if (!ok) return;
+    }
+    d.close();
+  }
+  // (a second Esc, pressed out of habit after the one that left the drawing area, isn't meant for the window)
+  const esc = (e: Event) => { e.preventDefault(); if (Date.now() - back >= 800) void leave(); };
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape') esc(e); });
+  d.addEventListener('cancel', esc);
+  let rows: Row[] | null = null, asked = 0, editing = false, asking = false, say = () => {}, back = 0;
 
   /** Before anything is sent: the picture that would be, and where to. */
   function before(problem = ''): void {
@@ -98,6 +114,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   async function check(row: Row): Promise<void> {
     const gen = ++row.gen, { item } = row, its = marksOf(item), problems: string[] = [];
     row.busy = true;
+    row.off = false;
     counted();
     const box = boxOfPoints(its.flatMap((m) => m.lines.map((l) => l.pts)));
     let thing: InkThing | null = null;
@@ -106,6 +123,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
       const own = item.kind === 'arrow' ? arrowInk(item, rows!.map((r) => r.item), marks) ?? its.flatMap((m) => m.lines) : null, line = item.kind === 'arrow' && own ? arrowLine(own, item) : null;
       if (Object.values(made).some((l) => Array.isArray(l) && l.length)) thing = { item, box, contents: made, ...(line ? { line } : {}) };
       else problems.push('Nothing is drawn.');
+      if (thing && item.kind === 'arrow') problems.push(...arrowDoubts(item, !!own));
     } else if (item.kind === 'structure') {
       const got = await checkRead({ kind: 'smiles', smiles: item.smiles, note: '', ms: 0 }, h.style, h.chem).catch((e) => String(e));
       if (gen !== row.gen) return;
@@ -114,13 +132,13 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     } else if (item.kind === 'arrow') {
       const own = arrowInk(item, rows!.map((r) => r.item), marks), line = arrowLine(own ?? its.flatMap((m) => m.lines), item);
       if (line) thing = { item, box, line }; else problems.push('Its ink is too small to be an arrow.');
-      if (line && !own) problems.push('Drawn too close to something else to tell its line apart: check where it goes.');
-      else if (line && (item.arrow === 'curved' || item.arrow === 'fishhook')) problems.push('Structures are drawn afresh, so check which atoms and bonds it runs between.');
+      if (line) problems.push(...arrowDoubts(item, !!own));
     }
     else if (item.kind === 'text' && item.text.trim()) thing = { item, box };
     const cannot = thing ? h.cannot?.(item) ?? null : null;
     if (cannot) { problems.push(cannot); thing = null; }
     if (rows!.some((r) => r !== row && r.item.kind === 'structure' && item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Read from the same ink as another structure: choose one.');
+    if (thing && item.kind === 'text' && !made && rows!.some((r) => r.item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Written against a structure, so it may be drawn over it: check where it goes.');
     if (!item.sure && item.kind !== 'other' && !made) problems.push(item.note ? `The AI model is unsure: ${item.note}` : 'The AI model is unsure of this one.');
     else if (item.note && !made) problems.push('The AI model says: ' + item.note);
     row.busy = false;
@@ -128,13 +146,14 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     const pic = thing ? picture(thing, h.style) : null;
     row.out.replaceChildren(pic ?? (item.kind === 'other' && !made ? 'Not read: stays as ink' : 'Not converted'));
     // (what can't go where the ink is has nothing to change)
-    row.edit.disabled = !!cannot;
+    row.edit.disabled = !!(cannot ?? h.noEdit);
     row.edit.textContent = pic || cannot ? 'Edit' : 'Draw';
-    row.edit.title = cannot ?? (pic ? 'Change it with the drawing tools, beside your ink (or double-click it)' : 'Draw it yourself, beside your ink');
+    row.edit.setAttribute('aria-label', `${row.edit.textContent} item ${rows!.indexOf(row) + 1}`);
+    row.edit.title = cannot ?? h.noEdit ?? (pic ? 'Change it with the drawing tools, beside your ink (or double-click it)' : 'Draw it yourself, beside your ink');
     row.notes.replaceChildren(...problems.map((p) => el('div', { className: 'import-problem', textContent: '⚠ ' + p })));
     row.el.classList.toggle('doubtful', problems.length > 0 && (item.kind !== 'other' || !!made));
     row.tick.disabled = !thing;
-    row.tick.checked = !!thing && (!!made || (item.sure && !problems.length));
+    row.tick.checked = !!thing && !row.off && (!!made || (item.sure && !problems.length));
     counted();
   }
 
@@ -145,7 +164,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     const top = list.scrollTop, ink = inkPicture(marksOf(row.item), { most: 900 });
     if (ink) { ink.setAttribute('role', 'img'); ink.setAttribute('aria-label', `The ink of item ${n}`); }
     d.close();
-    const got = await h.edit(row.made ?? (row.thing ? drawnAlone(row.thing, h.style).contents() : null), `Item ${n}`, ink).catch(() => null);
+    settle();
+    let got: Contents | null | 'gone' = null;
+    try { got = await h.edit(row.made ?? (row.thing ? drawnAlone(row.thing, h.style).contents() : null), `Item ${n}`, ink); } catch (e) { console.error('The result could not be opened:', e); }
     editing = false;
     if (got === 'gone') { over(); return; }
     d.showModal();
@@ -170,7 +191,6 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
       if (ink) { ink.className = 'import-picture'; ink.setAttribute('role', 'img'); ink.setAttribute('aria-label', `The ink of item ${i + 1}`); }
       const notes = el('div', { className: 'import-notes', role: 'status' }), out = el('div', { className: 'import-result', textContent: 'Checking…' });
       const edit = el('button', { type: 'button', textContent: 'Edit', disabled: true });
-      edit.setAttribute('aria-label', `Edit item ${i + 1}`);
       const row: Row = { item, tick, el: el('div', { className: 'import-row' }, tick, ink ?? '', out, edit, notes), out, notes, edit, thing: null, gen: 0, busy: false };
       edit.addEventListener('click', () => void change(row, i + 1));
       out.addEventListener('dblclick', () => { if (!edit.disabled) void change(row, i + 1); });
@@ -189,10 +209,10 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     for (const r of rows) void check(r);
   }
 
-  const ticks = (on: boolean) => { for (const r of rows ?? []) r.tick.checked = on && !r.tick.disabled; counted(); };
+  const ticks = (on: boolean) => { for (const r of rows ?? []) { r.tick.checked = on && !r.tick.disabled; r.off = !on; } counted(); };
   all.addEventListener('click', () => ticks(true));
   none.addEventListener('click', () => ticks(false));
-  cancel.addEventListener('click', () => d.close());
+  cancel.addEventListener('click', () => void leave());
   go.addEventListener('click', () => {
     if (!rows) { void send(); return; }
     const chosen = rows.filter((r) => r.tick.checked && r.thing);
@@ -206,6 +226,23 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   return closed;
 }
 
+/** Why to look at where an arrow goes; `own`: its lines could be told from what is near them. */
+const arrowDoubts = (item: InkItem & { kind: 'arrow' }, own: boolean): string[] => (!own ? ['Drawn too close to something else to tell its line apart: check where it goes.']
+  : item.arrow === 'curved' || item.arrow === 'fishhook' ? ['Structures are drawn afresh, so check which atoms and bonds it runs between.'] : []);
+
+/** The second click of a double-click on Edit isn't a press on the drawing area that opened under it. */
+function settle(): void {
+  const stop = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); }, kinds = ['pointerdown', 'mousedown', 'dblclick'];
+  for (const k of kinds) window.addEventListener(k, stop, true);
+  setTimeout(() => { for (const k of kinds) window.removeEventListener(k, stop, true); }, 400);
+}
+
+/** What a drawing holds, in words, for a screen reader. */
+function inWords(c: Contents): string {
+  const n = c.atoms.length, words = c.captions.map((x) => x.runs.map((r) => r.text).join('')).filter(Boolean);
+  return ['Changed by you', n ? count(n, 'atom') : '', c.arrows.length ? count(c.arrows.length, 'arrow') : '', ...words].filter(Boolean).join(', ');
+}
+
 /** One thing drawn by itself, where its ink is. */
 function drawnAlone(t: InkThing, style: DocStyle): Doc {
   const doc = new Doc();
@@ -217,6 +254,6 @@ function drawnAlone(t: InkThing, style: DocStyle): Doc {
 /** One thing as it will be drawn. */
 function picture(t: InkThing, style: DocStyle): HTMLElement | null {
   const pic = recordPicture(drawnAlone(t, style), 4), { item } = t;
-  const alt = t.contents ? 'The result as you changed it' : item.kind === 'structure' ? item.smiles : item.kind === 'text' ? item.text : item.kind === 'arrow' ? [INK_ARROWS[item.arrow], item.above, item.below].filter(Boolean).join(', ') : '';
+  const alt = t.contents ? inWords(t.contents) : item.kind === 'structure' ? item.smiles : item.kind === 'text' ? item.text : item.kind === 'arrow' ? [INK_ARROWS[item.arrow], item.above, item.below].filter(Boolean).join(', ') : '';
   return pic && el('img', { className: 'import-structure', alt, draggable: false, src: svgDataUrl(pictureSvg(pic)) });
 }

@@ -1188,11 +1188,24 @@ async function convertInk(): Promise<void> {
     lines, prefs: aiPrefs, chem,
     style: sheet ? sheetMode.book!.drawingStyle : page ? docStyle() : doc.style,
     ...(sheet ? { cannot: (i) => (i.kind === 'arrow' ? 'Cells hold structures and text: an arrow stays as ink.' : null) } : {}),
+    // (in a structure's own drawing area already: a second one would close it)
+    ...(cellEdit ? { noEdit: 'You are in the drawing tools already: replace the ink, then change it there' } : {}),
     edit: async (contents, title, ink) => {
       if (gone()) return 'gone';
       const style = sheet ? sheetMode.book!.drawingStyle : page ? docStyle() : doc.style;
-      const got = await new Promise<Contents | null>((done) => editCellStructure(contents, title, done, { ...style }, undefined, undefined, ink));
-      return gone() ? 'gone' : got;
+      // (the page's tool, its ink selected and, in a split window, its side are as they were afterwards)
+      const main = ws.active, side = splitDrawing, tool = editor.toolName, shapes = new Set(editor.sel.shapes), lines = page ? [...page.selected] : [];
+      const got = await new Promise<Contents | null>((done) => {
+        editCellStructure(contents, title, done, { ...style }, undefined, undefined, ink);
+        if (Object.hasOwn(PAGE_INK_TOOLS, editor.toolName)) editor.setTool('select');
+      });
+      if (side && ws.active === main) setSplitSide(true);
+      if (gone()) return 'gone';
+      modeTool[main.mode] = tool;
+      editor.setTool(tool);
+      if (page) page.pick(lines);
+      else { editor.sel.shapes = shapes; editor.requestScene(); showInk(); }
+      return got;
     },
     convert: (things, ink) => {
       if (gone()) return;

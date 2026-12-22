@@ -65,10 +65,10 @@ With an AI model linked in **Edit ▸ Settings ▸ AI and Online**, handwritten 
 2. Choose **Draw ▸ Convert with AI** (also **Insert ▸ Ink ▸ Convert Ink with AI…** and the right-click menu). It shows only when a model is linked and pen ink is selected. Highlighter ink is never read.
 3. The window shows the picture that will be sent and where to. Click **Send**. Only the selected ink is sent, never the rest of the page.
 4. Each thing read is shown beside the ink it was read from. Check each one: the chemistry engine checks every structure, and those it can't read or the model was unsure of are marked ⚠ and left unchecked. So are curved arrows, since the structures under them are drawn afresh: check which atoms and bonds each one runs between.
-5. To change a result, double-click it or click **Edit**. It opens in the drawing area with your ink beside it, and every drawing tool works on it: fix a bond, an atom, an arrow or its text, then click **Apply** (Ctrl+Enter), or **Cancel** to leave it as it was. A result you changed is checked. Where nothing could be read, **Draw** opens an empty drawing area.
+5. To change a result, double-click it or click **Edit**. It opens in the drawing area with your ink beside it, and every drawing tool works on it: fix a bond, an atom, an arrow or its text, then click **Apply** (Ctrl+Enter), or **Cancel** to leave it as it was. A result you changed is checked. Where nothing could be read, **Draw** opens an empty drawing area. (Ink converted inside a structure's own drawing area has no Edit: replace it, then change it there.)
 6. Check the ones you want and click **Replace**. Only their ink is replaced, and one Undo brings it back.
 
-In a canvas, a slide or a design you get structures, arrows and text as if you had drawn them, in the file's drawing style. In a document they are one drawing in front of the text, where the ink was. In a spreadsheet each structure or text goes in the cell under its ink; an arrow stays as ink, since a cell can't hold one. With **Local only** on, only a model on this computer is asked.
+In a canvas, a slide or a design you get structures, arrows and text as if you had drawn them, in the file's drawing style. In a document they are one drawing in front of the text, where the ink was. In a spreadsheet each structure or text goes in the cell under its ink, and a number is read as if you had typed it, in the unit of its column's heading; an arrow stays as ink, since a cell can't hold one. With **Local only** on, only a model on this computer is asked.
 
 ### Bonds and chains
 

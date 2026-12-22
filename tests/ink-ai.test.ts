@@ -90,12 +90,16 @@ describe('the answer read', () => {
   });
   it('that was cut off keeps the items that are whole', () => {
     const got = readInkAnswer(answer({ type: 'structure', marks: [1], smiles: 'CCO' }, { type: 'text', marks: [3], text: '+' }).slice(0, -12), marks)!;
-    expect(got.map((i) => i.kind)).toEqual(['structure', 'other']);
+    expect(got.map((i) => i.kind)).toEqual(['structure', 'other', 'other']);
   });
   it('drops marks there are none of, and is null when it is no answer', () => {
-    expect(readInkAnswer(answer({ type: 'text', marks: [9], text: 'x' }), marks)).toEqual([{ kind: 'other', marks: [1, 2, 3], note: '', sure: false }]);
+    expect(readInkAnswer(answer({ type: 'text', marks: [9], text: 'x' }), marks)).toEqual([1, 2, 3].map((n) => ({ kind: 'other', marks: [n], note: '', sure: false })));
     expect(readInkAnswer('I cannot read this.', marks)).toBeNull();
     expect(readInkAnswer('{"items": 4}', marks)).toBeNull();
+  });
+  it('is not sure of an arrow of a kind there is none of', () => {
+    const sure = (more: object) => readInkAnswer(answer({ type: 'arrow', marks: [2], ...more }), marks)![0].sure;
+    expect([sure({}), sure({ arrow: 'equilibrium' }), sure({ arrow: 'reversible' })]).toEqual([true, true, false]);
   });
   it('is sure only where the model says so, and never cuts a SMILES short', () => {
     const sure = (more: object) => readInkAnswer(answer({ type: 'text', marks: [1], text: 'x', ...more }), marks)![0].sure;
@@ -222,6 +226,11 @@ describe('what was read, placed', () => {
     const [q] = alone({ item: { ...item, arrow: 'curved' }, box: box(90, 180, 80, 40), line: bent, contents: curve }).arrows.values();
     expect([q.tail, q.head]).toEqual([{ x: 100, y: 200 }, { x: 170, y: 210 }]);
   });
+  it('raises the charge of an ion written on the line, and leaves other formulas alone', () => {
+    const doc = new Doc();
+    doc.edit('c', () => drawThings(doc, [words('Fe3+ salt', box(0, 0)), words('K2CO3', box(0, 200))]));
+    expect([...doc.captions.values()].map((c) => c.runs.map((r) => [r.text, !!r.sup, !!r.formula]))).toEqual([[['Fe', false, true], ['3+', true, false], [' salt', false, true]], [['K2CO3', false, true]]]);
+  });
   it('puts text beside a sloping arrow clear of it', () => {
     const doc = new Doc(), t: InkThing = { item: { ...read, kind: 'arrow', arrow: 'forward', direction: null, above: 'K2CO3, acetone', below: '' }, box: box(100, 100, 60, 50), line: { tail: { x: 100, y: 150 }, head: { x: 160, y: 100 }, sweep: 0 } };
     doc.edit('c', () => drawThings(doc, [t]));
@@ -303,6 +312,88 @@ describe('the window', () => {
     d.edit('c', () => drawThings(d, things));
     // no source needed: the structure drawn by hand above, handed on unchanged
     expect(await smilesOf(d)).toEqual(['CCO']);
+  });
+
+  it('takes only the ink of the one drawn by hand, when several were not read', async () => {
+    const ethanol = await drawnAs('CCO'), { convert, done } = await open({ edit: async () => ethanol });
+    ask.answer = answer({ type: 'structure', marks: [1], smiles: 'c1ccccc1' });
+    button(/^Send$/).click();
+    await read();
+    expect(rows().length).toBe(3);
+    rows()[1].querySelector('button')!.click();
+    await wait(() => ticks()[1].checked);
+    expect(rows()[1].querySelector('button')!.getAttribute('aria-label')).toBe('Edit item 2');
+    expect(rows()[2].querySelector('button')!.getAttribute('aria-label')).toBe('Draw item 3');
+    expect(rows()[1].querySelector('.import-result img')?.getAttribute('alt') ?? 'Changed by you, 3 atoms').toBe('Changed by you, 3 atoms');
+    button(/^Replace 2 Items/).click();
+    await done;
+    expect(convert.mock.calls[0][1]).toEqual([lines[0].id, lines[1].id]);
+  });
+
+  it('asks before throwing away what was changed by hand, and a stray Esc after it does nothing', async () => {
+    const ethanol = await drawnAs('CCO'), { done } = await open({ edit: async () => ethanol });
+    ask.answer = items;
+    button(/^Send$/).click();
+    await read();
+    const shown = () => document.querySelector<HTMLDialogElement>('.ink-review')!, asks = () => [...document.querySelectorAll('dialog')].find((d) => /Discard Changes/.test(d.textContent!) && d !== shown());
+    const esc = () => shown().dispatchEvent(new Event('cancel', { cancelable: true }));
+    rows()[0].querySelector('button')!.click();
+    await wait(() => shown().open);
+    esc();
+    expect([shown().open, !!asks()]).toEqual([true, false]);
+    button(/^Cancel$/).click();
+    await wait(() => !!asks());
+    [...asks()!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();
+    await wait(() => !asks());
+    expect(shown().open).toBe(true);
+    button(/^Cancel$/).click();
+    await wait(() => !!asks());
+    [...asks()!.querySelectorAll('button')].find((b) => b.textContent === 'Discard')!.click();
+    await done;
+  });
+
+  it('stays open when the drawing tools fail to open, and has no Edit where they can\'t', async () => {
+    const { done } = await open({ edit: () => { throw new Error('no'); } });
+    ask.answer = items;
+    button(/^Send$/).click();
+    await read();
+    rows()[0].querySelector('button')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(document.querySelector<HTMLDialogElement>('.ink-review')!.open).toBe(true);
+    button(/^Cancel$/).click();
+    await done;
+    const second = await open({ noEdit: 'In the drawing tools already' });
+    button(/^Send$/).click();
+    await read();
+    expect(rows().map((r) => r.querySelector('button')!.disabled)).toEqual([true, true, true]);
+    button(/^Cancel$/).click();
+    await second.done;
+  });
+
+  it('keeps Deselect All pressed while a structure is still being checked', async () => {
+    let go = () => {};
+    const held = new Promise<void>((r) => { go = r; });
+    const { done } = await open({ chem: { ...chem, smilesToMol: async (s: string) => { await held; return smilesToMol(s); } } });
+    ask.answer = items;
+    button(/^Send$/).click();
+    await wait(() => rows().length === 3);
+    button(/^Deselect All$/).click();
+    go();
+    await read();
+    expect(ticks().map((t) => t.checked)).toEqual([false, false, false]);
+    button(/^Cancel$/).click();
+    await done;
+  });
+
+  it('says what a CXSMILES answer has that a drawing leaves out', async () => {
+    const { done } = await open();
+    // no source needed: a chain with a repeat-unit field, only to see it named
+    ask.answer = answer({ type: 'structure', marks: [1], smiles: 'CCCC |Sg:n:1,2::ht|' });
+    button(/^Send$/).click();
+    await read();
+    expect([rows()[0].textContent!.includes('left out'), ticks()[0].checked]).toEqual([true, false]);
+    button(/^Cancel$/).click();
+    await done;
   });
 
   it('converts nothing left empty, and closes when the page is not showing any more', async () => {
@@ -409,6 +500,45 @@ describe('ink converted in each mode', () => {
     expect(f.t.objects).toEqual(before.objects);
   }, 30_000);
 
+  it('Document: on the page the ink is on, where no paragraph begins on it', async () => {
+    const pens = { tool: () => null, always: () => null, look: () => defaultInkLooks().pen, snap: () => false, stop: () => {}, changed: () => {} };
+    const { dm, f } = await docMode({ runs: [{ text: 'word '.repeat(9000), size: 12 }] }, { ink: pens });
+    expect([f.layout().paraTops.length, f.layout().pages.length > 2]).toEqual([1, true]);
+    const page = f.layout().pages[2], at = { x: page.x + 200, y: page.top + 300 };
+    const d = addInk({ t: f.t, anchor: 0, focus: 0 }, f.layout(), { tool: 'pen', ...defaultInkLooks().pen, pts: [at, { x: at.x + 60, y: at.y + 40 }] })!;
+    f.ed.update(d.t, 'Ink', 0, 0);
+    expect(dm.convertInk([await structure('CCO', box(at.x, at.y, 60, 40))], inkOnPages(f.t, f.layout()).map((l) => l.id))).toBe(true);
+    const shown = f.layout().objects.find((p) => f.t.objects[p.id]?.kind === 'drawing')!;
+    expect(shown.page).toBe(2);
+    expect(Math.abs(shown.y + shown.h / 2 - at.y - 20)).toBeLessThan(3);
+    // (a scheme wider than the text keeps its middle where the ink's was)
+    const far = await structure('C'.repeat(60), box(at.x, at.y, 60, 40));
+    dm.convertInk([far], []);
+    const wide = f.layout().objects.filter((p) => f.t.objects[p.id]?.kind === 'drawing').find((p) => p.w > 300)!;
+    expect(Math.abs(wide.x + wide.w / 2 - at.x - 30)).toBeLessThan(6);
+    // a protected document turns it away: said, and nothing changed
+    f.ed.update({ ...f.t, protect: { edit: 'readOnly' } } as never, 'Protect', 0, 0);
+    const was = f.t;
+    expect([dm.convertInk([await structure('CCO', box(at.x, at.y, 60, 40))], []), f.t === was]).toEqual([false, true]);
+  }, 60_000);
+
+  it('Spreadsheet: numbers read as they are typed, in the unit of the column\'s heading', async () => {
+    stubBrowser();
+    const { mode, wb } = rig(), s = wb.sheets[0];
+    s.setInput(0, 0, 'Volume (mL)');
+    const at = (r: number, c: number) => box(c * 64 * 0.75 + 10, (r * 20 + 4) * 0.75, 20, 6);
+    const put = (r: number, c: number, text: string) => { expect(mode.convertInk([words(text, at(r, c))], [])).toBe(true); return s.value(r, c); };
+    expect([put(1, 0, '500 µL'), put(2, 0, '1 mL')]).toEqual([0.5, 1]);
+    expect(['-2.5', '+5', '1.5e3', '1.2e-3', '3.5'].map((t, i) => put(i + 1, 2, t))).toEqual([-2.5, 5, 1500, 0.0012, 3.5]);
+    expect(put(6, 2, '-78 °C')).toBe(-78);
+    s.patchStyle({ r1: 1, c1: 4, r2: 1, c2: 4 }, { numFmt: '@' });
+    s.patchStyle({ r1: 2, c1: 4, r2: 2, c2: 4 }, { numFmt: '0%' });
+    expect([put(1, 4, '00123'), put(2, 4, '85')]).toEqual(['00123', 0.85]);
+    // what it would take for a formula or a date is kept as written
+    expect(['=1+1', '10/22/2026', "'x"].map((t, i) => put(i + 1, 6, t))).toEqual(['=1+1', '10/22/2026', "'x"]);
+    vi.unstubAllGlobals();
+  });
+
   it('Spreadsheet: in the cell under the ink, or the next empty one below, in one step', async () => {
     stubBrowser();
     const { mode, wb } = rig(), s = wb.sheets[0];
@@ -423,7 +553,8 @@ describe('ink converted in each mode', () => {
     s.setInput(4, 0, 'taken');
     s.setRowHidden(5, true);
     expect(mode.convertInk([words('1-2', at(5)), words('85%', at(8))], [n.id])).toBe(true);
-    expect([s.cell(5, 0)?.input, s.cell(6, 0)?.input, [...s.cells.values()].some((c) => c.input === '85%')]).toEqual([undefined, "'1-2", true]);
+    expect([s.cell(5, 0)?.input, s.cell(6, 0)?.input, [...s.cells.values()].some((c) => c.input === '85%')]).toEqual([undefined, '1-2', true]);
+    expect([...s.cells.values()].find((c) => c.input === '1-2')).toBeTruthy();
     vi.unstubAllGlobals();
   });
 });

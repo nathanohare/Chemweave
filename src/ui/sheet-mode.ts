@@ -25,7 +25,8 @@ import { MAX_CELLS, cutShort, deleteCount, lastLine, usedPart } from './sheet-li
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
-import { isError, CellError, ChemistryEngineError, Value, maxOf } from '../sheet/values';
+import { isError, CellError, ChemistryEngineError, Value, maxOf, readTyped } from '../sheet/values';
+import { readDateTime } from '../sheet/dates';
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
@@ -412,10 +413,11 @@ export class SheetMode {
       things.forEach((thing, i) => {
         const { row: r, col: c } = cells[i], { item, molblock, contents: made } = thing;
         // (text changed by hand is still the cell's text while it is one line of text and nothing else)
-        const only = made && made.captions.length === 1 && !made.atoms.length && !made.arrows.length && !made.shapes.length ? made.captions[0].runs.map((x) => x.text).join('') : null;
-        const text = made ? only : item.kind === 'text' ? item.text : null;
+        const only = made && made.captions.length === 1 && !made.atoms.length && !made.arrows.length && !made.shapes.length ? made.captions[0].runs.map((x) => x.text).join('') : null, one = only !== null && !only.trim().includes('\n') ? only.trim() : null;
+        const text = made ? one : item.kind === 'text' ? item.text : null;
         // (a number is a number; what the sheet would take for a formula or a date, such as compound 1-2, is kept as written)
-        if (text !== null) s.setInput(r, c, /^[=+@'-]/.test(text) || /^\d+\s*[-/:.]\s*[a-z\d]+(\s*[-/:.]\s*\d+|$)/i.test(text) && !/^\d+\.\d+$/.test(text) ? `'${text}` : text);
+        // (and read as typing is, in the unit of the column's heading and the cell's own format)
+        if (text !== null) s.typeInput(r, c, text.startsWith("'") || readTyped(text).formula !== undefined || readDateTime(text.trim(), true) ? `'${text}` : text);
         else if (made || (item.kind === 'structure' && molblock)) {
           const doc = new Doc();
           doc.style = { ...style };
