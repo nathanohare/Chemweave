@@ -318,10 +318,10 @@ describe('reviews of the kept PivotTables', () => {
   // (outside review of #1403)
   const unusedMade = () => plainTable();
   it('a report with rows deleted or put in is not written over other cells, also when it shows no field Excel made', async () => {
-    for (const how of ['delete', 'insert', 'insert col'] as const) for (const table of [tableXml(), unusedMade()]) {
+    for (const how of ['delete', 'delete all', 'insert', 'insert col'] as const) for (const table of [tableXml(), unusedMade()]) {
       const { book } = await readXlsx(await excelFile([table]));
       const s = book.sheets[1];
-      book.edit('t', () => { if (how === 'delete') s.deleteRows(3, 1); else if (how === 'insert') s.insertRows(4, 1); else s.insertCols(1, 1); });
+      book.edit('t', () => { if (how === 'delete') s.deleteRows(3, 1); else if (how === 'delete all') s.deleteRows(0, 20); else if (how === 'insert') s.insertRows(4, 1); else s.insertCols(1, 1); });
       const { p, notes } = await save(book);
       expect([how, p[T1]]).toEqual([how, undefined]);
       expect(notes.join()).toMatch(/PivotTable1.*inserted in or deleted from/);

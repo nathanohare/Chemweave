@@ -107,7 +107,9 @@ const reportSize = (pt: PivotTable, L: Range): NonNullable<KeptPivot['size']> =>
 /** Were rows or columns deleted from inside a kept PivotTable's report, or put in there? Its parts still lay out the report as it was. */
 export function reportCut(pt: PivotTable, file: KeptPivot): boolean {
   const L = pt.last, was = file.size;
-  if (!L || !was) return false;
+  if (!was) return false;
+  // (every row or column of it deleted: no report is left)
+  if (!L) return true;
   const now = reportSize(pt, L);
   return now.rows !== was.rows || now.cols !== was.cols || now.down !== was.down || now.right !== was.right;
 }
