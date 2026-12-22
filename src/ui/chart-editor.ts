@@ -372,6 +372,18 @@ class ChartPane {
     if (this.bind && !this.bind.current()) this.hide();
   }
 
+  /** Undo or Redo on the page (a button, or the page's own keys): its type, data and settings are shown again as they are there. */
+  reload(): void {
+    const b = this.bind;
+    if (!b) return;
+    const now = b.current();
+    if (!now) { this.hide(); return; }
+    if (boxPrint(now) === this.committed) return;
+    // (nor is there a picture of the pane's own to make again: making one after an Undo would clear Redo)
+    this.rough = false;
+    this.checkPage();
+  }
+
   private hide(): void {
     this.release(false);
     this.el.hidden = true;
@@ -445,6 +457,8 @@ class ChartPane {
     this.charts = charts;
     // (what the page has, as the pane keeps it: opening and closing with no change changes nothing)
     this.committed = boxPrint(this.box()!);
+    // (nor is there a picture of the pane's own to make again: making one after an Undo here would clear Redo)
+    this.rough = false;
     this.paint(true);
   }
 
@@ -716,7 +730,7 @@ function thePane(flash: (msg: string, ms?: number) => void): ChartPane {
   if (!pane) {
     const made = new ChartPane(flash);
     pane = made;
-    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close(), check: () => made.checkGone() });
+    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close(), check: () => made.checkGone(), reload: () => made.reload() });
   }
   if (!pane.el.isConnected) (document.getElementById('work') ?? document.body).append(pane.el);
   return pane;

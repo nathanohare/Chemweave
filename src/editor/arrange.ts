@@ -614,6 +614,24 @@ export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?
 }
 
 /**
+ * How far to move a box so that it doesn't lie exactly over another of its size (a copy of the same
+ * thing pasted before, with no clear spot left): `step` down and to the right for each copy in the
+ * way, turning back up and to the left where the page ends. (0, 0) when none is under it.
+ */
+export function clearOfCopies(b: Rect, others: readonly Rect[], step: number, page?: { w: number; h: number }): Vec {
+  const w = b.x2 - b.x1, h = b.y2 - b.y1, near = step / 2;
+  const over = (d: number) => others.some((o) => Math.abs(o.x1 - b.x1 - d) < near && Math.abs(o.y1 - b.y1 - d) < near && Math.abs(o.x2 - o.x1 - w) < 1 && Math.abs(o.y2 - o.y1 - h) < 1);
+  const onPage = (d: number) => !page || (b.x1 + d >= 0 && b.y1 + d >= 0 && b.x2 + d <= page.w && b.y2 + d <= page.h);
+  if (!over(0)) return { x: 0, y: 0 };
+  for (const way of [1, -1]) for (let k = 1; k <= 200; k++) {
+    const d = way * k * step;
+    if (!onPage(d)) break;
+    if (!over(d)) return { x: d, y: d };
+  }
+  return { x: step, y: step };
+}
+
+/**
  * Where something w × h goes beside box `b` (a structure's drawn box, labels and all): its
  * top-left corner. To the right of the box, else below it, where it is clear of `others` (by half
  * a gap, as clearOffset) and on the page; failing both, the nearest clear spot to either
