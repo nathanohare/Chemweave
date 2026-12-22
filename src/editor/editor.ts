@@ -75,7 +75,8 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
-import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, onePairMore, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
+import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
+import { morePairs } from '../chem/lone-pairs';
 import { chargesByAtoms, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
@@ -4589,8 +4590,8 @@ export class Editor {
     if (atom && aim) { dir = symbolDir(doc, this.measure(), atom.id, aim); at = symbolAt(doc, this.measure(), atom.id, dir, size); }
     else if (atom) ({ at, dir } = this.openSpot(atom, size));
     // one more lone pair: those already there make room, so they stay evenly spaced
-    const more = atom && !aim && kind === 'LonePair' && !this.besidesPairs(atom) ? onePairMore(doc, this.measure(), atom.id) : null;
-    if (atom && more) { dir = more.dir; at = symbolAt(doc, this.measure(), atom.id, dir, size); }
+    const more = atom && !aim && kind === 'LonePair' && !this.besidesPairs(atom) ? morePairs(doc, this.measure(), atom.id, 1) : null;
+    if (atom && more?.dirs.length) { dir = more.dirs[0]; at = symbolAt(doc, this.measure(), atom.id, dir, size); }
     doc.edit('Symbol', () => {
       this.sel = emptySel();
       for (const { pair, dir: way } of more?.move ?? []) {

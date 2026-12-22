@@ -331,7 +331,7 @@ function headOnBonds(doc: Doc, id: number, c1: Vec, head: Vec, near: Vec[], hl: 
 }
 
 /** Directions of the bonds round an atom. */
-const bondDirs = (doc: Doc, id: number): Vec[] => doc.neighbors(id).map((n) => norm(sub(n, doc.atoms.get(id)!)));
+export const bondDirs = (doc: Doc, id: number): Vec[] => doc.neighbors(id).map((n) => norm(sub(n, doc.atoms.get(id)!)));
 
 /** The angle between two directions, 0 to π. */
 const angleBetween = (a: Vec, b: Vec) => { const d = normAngle(angleOf(a) - angleOf(b)); return Math.min(d, 2 * Math.PI - d); };
@@ -1515,62 +1515,10 @@ export function symbolSpot(doc: Doc, m: Measure, id: number, taken: Vec[], size:
 }
 
 /**
- * Which ways `n` lone pairs go round an atom: spaced evenly, three at right angles and two 120° apart
- * (wider where a bond or the atom's hydrogens leave no room for that), in the open space between its
- * bonds and the rest of its label. In order round the atom.
- */
-export function pairDirs(doc: Doc, m: Measure, id: number, n: number): Vec[] {
-  // (a charge goes where the pairs leave room: chargesByAtoms)
-  const bare = withoutCharge(m);
-  const bonds = bondDirs(doc, id).map(angleOf), label = labelParts(doc, bare, id).map(angleOf), blocked = behindLabel(doc, bare, id);
-  const between = (a: number, b: number) => { const d = normAngle(a - b); return Math.min(d, 2 * Math.PI - d); };
-  const steps = n === 1 ? [0] : n === 2 ? [120, 135, 150, 165, 180, 105, 90, 75] : n === 3 ? [90, 100, 110, 120, 80, 70, 60] : [360 / n, 300 / n, 240 / n];
-  const starts = new Set(Array.from({ length: 24 }, (_, k) => k * 15));
-  // (set by its bonds too, so the pairs of an atom at any angle are placed evenly about them)
-  for (const b of bonds) for (let k = 0; k < 24; k++) starts.add(b / DEG + k * 15);
-  let best: number[] = [], least = Infinity;
-  for (const [k, step] of steps.entries()) for (const start of starts) {
-    const at = Array.from({ length: n }, (_, i) => (start + i * step) * DEG);
-    let bad = 0.05 * k;
-    for (const a of at) {
-      if (blocked(fromAngle(a))) bad += 5;
-      for (const b of bonds) bad += 3 * Math.max(0, 1 - between(a, b) / (60 * DEG));
-      for (const b of label) bad += Math.max(0, 1 - between(a, b) / (45 * DEG));
-    }
-    const all = [...bonds, ...label];
-    // (a right angle or more from every bond is clear enough)
-    if (bonds.length) bad += 0.3 * Math.max(0, 1 - Math.min(...at.map((a) => Math.min(...bonds.map((b) => between(a, b))))) / (Math.PI / 2));
-    // (with no bonds to go by, square to the page)
-    else bad += 0.1 * Math.min(...at.map((a) => Math.abs(Math.sin(2 * a))));
-    // (side by side, with no bond or label between them)
-    for (let i = 1; i < n; i++) bad += 0.6 * all.filter((b) => between(b, at[i - 1]) + between(b, at[i]) < step * DEG + 1e-6).length;
-    // of ways as good, the one with a pair nearest straight up, then to the left (its charge goes to the right)
-    bad += 0.02 * Math.min(...at.map((a) => between(a, -90 * DEG))) + 0.001 * at.reduce((t, a) => t + Math.cos(a), 0);
-    if (bad < least - 1e-9) { least = bad; best = at; }
-  }
-  return best.map((a) => fromAngle(a));
-}
-
-/** Which ways the lone pairs drawn on an atom go once there is one more, evenly spaced; null when those there were put somewhere by hand or an arrow starts at one. */
-export function onePairMore(doc: Doc, m: Measure, id: number): { move: { pair: Shape; dir: Vec }[]; dir: Vec } | null {
-  const a = doc.atoms.get(id)!, own = pairsOn(doc, id);
-  if (own.length > 3) return null;
-  const way = (s: Shape) => norm(sub(shapeCentre(s), a));
-  const match = (dirs: Vec[]) => {
-    const left = [...dirs];
-    return own.map((pair) => { let k = 0; left.forEach((d, i) => { if (angleBetween(d, way(pair)) < angleBetween(left[k], way(pair))) k = i; }); return { pair, dir: left.splice(k, 1)[0] }; });
-  };
-  if (own.length && match(pairDirs(doc, m, id, own.length)).some((x) => angleBetween(x.dir, way(x.pair)) > 4 * DEG)) return null;
-  for (const r of doc.arrows.values()) if ((r.sweep || r.bez?.length) && arrowDrawn(doc, r) && own.some((s) => dist(r.tail, shapeCentre(s)) < 0.35 * doc.style.bondLength)) return null;
-  const dirs = pairDirs(doc, m, id, own.length + 1), move = match(dirs);
-  return { move, dir: dirs.find((d) => !move.some((x) => x.dir === d))! };
-}
-
-/**
  * Which ways the parts of an atom's label off the atom itself lie (an H, a charge): they take room
  * as a bond does, so a lone pair on OH goes on the O, not past the H.
  */
-function labelParts(doc: Doc, m: Measure, id: number): Vec[] {
+export function labelParts(doc: Doc, m: Measure, id: number): Vec[] {
   const a = doc.atoms.get(id)!;
   return m.atomBoxes(a).map((b) => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }))
     .filter((c) => dist(c, a) > 0.3 * doc.style.bondLength).map((c) => norm(sub(c, a)));
