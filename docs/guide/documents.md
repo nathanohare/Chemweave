@@ -161,13 +161,15 @@ While you are in a table, the **Table** tab offers:
 - **Lines** (grid, ACS rules or none) and **Header Rows**;
 - **Shading** and **No Shading**;
 - alignment **Horizontal** (Left, Center, Right, for the column) and **Vertical** (Top, Middle, Bottom, for the cell);
-- **Column Width**, **Fit to Contents**, **Fit to Page** and **Distribute Columns**.
+- **Column Width**, **Fit to Contents**, **Fit to Page** and **Distribute Columns**. Or drag a border: the one between two columns moves width from one to the other, and the table's right border changes the last column (Esc stops the drag);
 - **Merge Cells** (joins the cells you dragged across), **Split Table** (a new table from this row down) and **Cell Margins…** (the room between a cell's edge and its text);
 - **Table Styles**: a gallery of ready-made looks, with check boxes for **Header Row**, **Total Row**, **Banded Rows**, **First Column**, **Last Column** and **Banded Columns**. They are saved as Word table styles;
 - **Borders**: pick the line, its weight and color, then **Borders ▾** puts it on the selected cells' edges, or **Border Painter** draws it on each edge you click or drag along (Esc stops). **View Gridlines** shows faint dotted lines where a table has no borders, on screen only;
 - **Convert to Text**, which turns the rows into paragraphs, with tabs, commas or another character between the cells.
 
 Going the other way, **Insert** tab ▸ **Text to Table** makes a table of the selected paragraphs: each paragraph becomes a row, cut into cells at tabs, commas or another character.
+
+Drag across cells to choose a block of them: Delete, Cut, Copy and the font, alignment and case commands then act on all of them, and a copied block pastes back as a table.
 
 The same commands are on the right-click menu. Esc picks the whole table, and Delete then removes it.
 
@@ -441,7 +443,7 @@ Letters are set in italic as variables. Use `\mathrm{…}` for element symbols, 
 
 ## Find and replace
 
-**Home** tab ▸ **Find** (Ctrl+F) opens a box at the top right of the pages. Every match is lit up; Enter and Shift+Enter step through them, and **Match case** and **Whole words** narrow the search. **Replace** (Ctrl+H) adds the replace part, with **Replace** for one at a time and **Replace All** for every match.
+**Home** tab ▸ **Find** (Ctrl+F) opens a box at the top right of the pages. Every match is lit up, in the cells of tables too; Enter and Shift+Enter step through them, and **Match case** and **Whole words** narrow the search. **Replace** (Ctrl+H) adds the replace part, with **Replace** for one at a time and **Replace All** for every match.
 
 The **Make it** buttons change how the replacement looks: formula, bold, italic, underline, subscript, superscript, or plain. Leave "Replace with" empty to change only the style: for example, find `CH2Cl2`, choose the formula look, then **Replace All**, and every CH2Cl2 in the text becomes CH₂Cl₂. Each Replace All is one step to undo. Finding goes by the letters alone, so CH2Cl2 is found however it is formatted.
 
