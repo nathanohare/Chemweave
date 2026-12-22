@@ -7,7 +7,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -8565,6 +8565,13 @@ export class Editor {
       }
     }
     doc.lastApplied = [];
+    // a diagram moved or drawn again by the step is selected as the one object it is, not as all of its lines and names
+    for (const id of [...sel.shapes]) {
+      const s = doc.shapes.get(id);
+      if (!s || !isChartFrame(s) || !s.frame || !sel.shapes.has(id)) continue;
+      const m = frameMembers(doc, s.frame);
+      for (const [from, own] of [[sel.atoms, m.atoms], [sel.captions, m.captions], [sel.arrows, m.arrows], [sel.shapes, m.shapes]]) for (const x of own) if (x !== id) from.delete(x);
+    }
     if (!sel.atoms.size && !sel.captions.size && !sel.arrows.size && !sel.shapes.size) return;
     for (const b of doc.bonds.values()) if (sel.atoms.has(b.a1) && sel.atoms.has(b.a2)) sel.bonds.add(b.id);
     this.sel = sel;

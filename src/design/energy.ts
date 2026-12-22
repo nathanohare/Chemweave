@@ -666,9 +666,10 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
   if (d.paths.length > 1) {
     // a key at the top right
     let ky = at.y - 1.2 * L;
-    for (const p of d.paths) {
+    for (const [j, p] of d.paths.entries()) {
       const x2 = at.x + d.w, x1 = x2 - 1.6 * L;
-      const k = caption(p.name || 'pathway', { x: x1 - gap, y: ky }, 'left', p.color, {}, 'label', p.name ? p.nameRich : undefined);
+      // (one with no name: numbered as the window's route buttons are)
+      const k = caption(p.name.trim() ? p.name : `Route ${j + 1}`, { x: x1 - gap, y: ky }, 'left', p.color, {}, 'label', p.name.trim() ? p.nameRich : undefined);
       // the key shows a pathway's line style where the pathways differ in it, else its level
       const styled = d.paths.some((o) => joinDash(d, o) !== joinDash(d, p));
       line(x1, ky, x2, ky, { ...(styled ? dashLook(joinDash(d, p)) : { bold: d.style === 'levels' }), ...(p.color !== '#000000' ? { color: p.color } : {}) });

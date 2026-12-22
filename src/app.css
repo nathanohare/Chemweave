@@ -4557,13 +4557,14 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .crystal-canvas { display: block; width: 100%; height: min(64vh, 500px); border: 1px solid var(--line); border-radius: var(--r-tab); background: #fff; cursor: grab; touch-action: none; }
 .crystal-canvas:focus-visible { outline: 2px solid var(--accent, #1a7f8e); outline-offset: 1px; }
 .crystal-status { margin: 4px 0 0; min-height: 1.2em; }
-.crystal-side { width: 230px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; max-height: 68vh; }
-.crystal-side fieldset { border: 1px solid var(--line); border-radius: var(--r-tab); margin: 0; padding: 4px 8px 6px; }
+.crystal-side { width: 248px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; max-height: 68vh; }
+/* (never wider than the column, which hides what hangs over its side: a fieldset is by itself as wide as its widest row) */
+.crystal-side fieldset { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-tab); margin: 0; padding: 4px 8px 6px; }
 .crystal-side legend { font-size: 11px; font-weight: 600; padding: 0 4px; }
 .crystal-side label.ask-check { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
 .crystal-row { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
 .crystal-row > span:first-child { flex: none; min-width: 72px; }
-.crystal-row input[type=number] { width: 56px; }
+.crystal-row input[type=number] { width: 56px; min-width: 36px; }
 .crystal-row select { flex: 1; min-width: 0; }
 .crystal-row .crystal-fill { flex: 1; }
 .crystal-row label.ask-check { margin: 0; }
@@ -6956,6 +6957,7 @@ body:not(.one-row) .ribbon > .rb-tabs { flex-wrap: wrap; row-gap: 0; }
 .diagram-pane .dp-inline { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 4px; align-items: center; }
 .diagram-pane .dp-seg { display: flex; width: 100%; }
 .diagram-pane .dp-seg button { flex: 1 1 0; min-height: 0; height: 22px; padding: 0 4px; font-size: var(--fs-xs); }
+.diagram-pane .dp-seg button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
 .diagram-pane .dp-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
 .diagram-pane .dp-status { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .diagram-pane .dp-status sub, .diagram-pane .dp-status sup { font-size: 0.78em; }

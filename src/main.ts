@@ -221,11 +221,12 @@ import { fillTemplate, templateSize } from './design/templates';
 import { applyDiagramStructures, putDiagram, readDiagramStructures, renderDiagramDoc, type DiagramData } from './design/diagrams';
 import { energyAutoLook, type EnergyData } from './design/energy';
 import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './design/plates';
-import { fitWidth, fromMolecule, moNameToEdit, toRich, withLevel } from './design/mo';
+import { fitWidth, fromMolecule, moleculeHeight, moNameToEdit, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
 import { askDSplit, askMo } from './ui/mo-dialog';
 import { dSplitChemWarning } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
+import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
@@ -970,7 +971,7 @@ function moTemplate(cmd: string, molecule?: string): PlateData {
   if (cmd === 'd-orbital-splitting') return newDSplitPlate(L);
   const plate = newPlate('mo', L);
   const spec = molecule ? fromMolecule(molecule) : null;
-  return spec ? { ...plate, mo: { ...spec, labelBack: 'white' } } : plate;
+  return spec ? { ...plate, h: moleculeHeight(L), mo: { ...spec, labelBack: 'white' } } : plate;
 }
 
 const canvasRibbon = new CanvasRibbon({
@@ -22311,6 +22312,7 @@ const smartPane = new SmartPane({
     return { x1: a.x + o.left, y1: a.y + o.top, x2: b.x + o.left, y2: b.y + o.top };
   },
   area: () => { const o = host.getBoundingClientRect(); return { x1: o.left, y1: o.top, x2: o.right, y2: o.bottom }; },
+  taken: floatingToolboxes,
   slotRuns: (id, k, parts) => editor.smartSlotRuns(id, k, parts),
   stepRuns: (id, k, part, parts) => editor.smartStepRuns(id, k, part, parts),
   toStructure: (id, k) => editor.smartToHolder(id, k),
@@ -22376,6 +22378,7 @@ diagramPane = new DiagramPane({
     return { x1: a.x + o.left, y1: a.y + o.top, x2: b.x + o.left, y2: b.y + o.top };
   },
   area: () => { const o = host.getBoundingClientRect(); return { x1: o.left, y1: o.top, x2: o.right, y2: o.bottom }; },
+  taken: floatingToolboxes,
   edit: (id) => {
     const sh = doc.shapes.get(id);
     if (!sh) return;

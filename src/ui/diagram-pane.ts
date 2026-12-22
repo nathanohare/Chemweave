@@ -8,6 +8,7 @@
 import { radioArrowKeys, rovingTabStop } from './radio-keys';
 import type { Contents, Doc, Shape } from '../model';
 import type { Rect } from '../geom';
+import { besideSpot } from './beside';
 import { energyZero, isTsLabel, keptZero, labelParts, nextTsName, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
 import { HARTREE } from '../chem/qm-output';
 import { GEL_LOOKS, TLC_LOOKS, type PlateData } from '../design/plates';
@@ -19,7 +20,7 @@ import {
 } from '../design/diagram-rows';
 import {
   MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS,
-  moCounts, moMolecule, moParts, moPeriod, moSides, parseMarkup, setMolecule, setSides,
+  moCounts, moleculeHeight, moMolecule, moParts, moPeriod, moSides, parseMarkup, setMolecule, setSides,
   type MoSpec,
 } from '../design/mo';
 import {
@@ -34,6 +35,8 @@ export interface DiagramPaneHooks {
   selected(): number | null;
   screenRect(r: Rect): Rect;
   area(): Rect;
+  /** What floats over the drawing (the Style panel, the Drawing Tools), for the card to stay clear of. */
+  taken?(): Rect[];
   edit(id: number): void;
   // (onto: the undo step the change belongs to, more typing in one field; left out, a step of its own)
   restyleEnergy(id: number, patch: Partial<EnergyData>, onto?: object): void;
@@ -556,11 +559,7 @@ export class DiagramPane {
     const area = this.hooks.area();
     const w = this.el.offsetWidth || (this.folded ? 28 : 220);
     const h = this.el.offsetHeight || (this.folded ? 28 : 160);
-    let x = r.x2 + 10;
-    if (x + w > area.x2 - 4) x = Math.max(area.x1 + 4, r.x1 - w - 10);
-    x = Math.min(x, area.x2 - w - 4);
-    x = Math.max(area.x1 + 4, x);
-    const y = Math.max(area.y1 + 4, Math.min(r.y1, area.y2 - h - 4));
+    const { x, y } = besideSpot(r, w, h, area, this.hooks.taken?.() ?? [], 10, 4);
     this.el.style.left = `${Math.round(x)}px`;
     this.el.style.top = `${Math.round(y)}px`;
     this.placeSettingsFly();
@@ -909,7 +908,7 @@ export class DiagramPane {
       addSelect('molecule', 'Molecule', kinds, (v) => {
         const p = curPlate(), m = p?.mo;
         if (!p || !m) return;
-        const tall = Math.round(22 * this.hooks.doc().style.bondLength);
+        const tall = moleculeHeight(this.hooks.doc().style.bondLength);
         this.hooks.restylePlate(id, { mo: setMolecule(m, v), ...(moMolecule(v) && p.h < tall ? { h: tall } : {}) });
       });
 

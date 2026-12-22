@@ -294,6 +294,9 @@ function sideLevels(a: MoAtom, column: 'left' | 'right'): MoLevel[] {
   return os.map((o, i) => ({ ...lv(column, o.label, os.length === 1 ? 0.5 : 0.3 + (0.4 * i) / (os.length - 1), o.n, o.electrons), auto: true }));
 }
 
+/** The least height between two levels of one column (of the diagram's): the electrons on the lower one stay under the upper one's line. */
+const CLEAR_STEP = 0.085;
+
 /**
  * The diagram for two sides, each an atom or one orbital (MO_ATOMS ids), with `electrons` in the
  * molecule (not given: the sides' own, a neutral molecule). Two atoms with s and p orbitals make
@@ -430,12 +433,30 @@ export function fromAtoms(a: string, b: string, electrons?: number, mixing?: boo
   // would move electrons from one atom to the other, as from argon's 3p to fluorine's lower 2p)
   const levels = unmixed ? ownFill([...sides, ...mid].map((l) => ({ ...l, auto: true })), total) : aufbau([...sides, ...mid].map((l) => ({ ...l, auto: true })), total);
   const spec = toRelative({ titles: [symA, title, symB], axis: true, rich: true, levels, atoms: { left: a, right: b, mixing: mix } });
-  if (pa && pb && a !== b) {
-    // two different atoms spread the diagram out, which can leave the molecule's middle orbitals
-    // too close to tell apart: from the top down, each is kept a clear step below the one above
-    // (moving a bonding orbital down keeps it below its atomic orbitals)
-    const mos = spec.levels.filter((l) => l.column === 'middle').sort((x, y) => y.e - x.e);
-    for (let i = 1; i < mos.length - 1; i++) if (mos[i - 1].e - mos[i].e < 0.085) mos[i].e = Math.round(Math.max(mos[mos.length - 1].e + 0.085 * (mos.length - 1 - i), mos[i - 1].e - 0.085) * 1000) / 1000;
+  if (a !== b) {
+    // two different sides spread the diagram out, which can leave orbitals of one column too close
+    // to tell apart (a pair of electrons drawn through the level above it): from the top down, each
+    // is kept a clear step below the one above, the lowest where it is (moving a bonding orbital
+    // down keeps it below its atomic orbitals); an orbital left as it was on its atom moves with it there
+    const apart = (ls: MoLevel[]) => {
+      ls.sort((x, y) => y.e - x.e);
+      for (let i = 1; i < ls.length - 1; i++) if (ls[i - 1].e - ls[i].e < CLEAR_STEP) ls[i].e = Math.round(Math.max(ls[ls.length - 1].e + CLEAR_STEP * (ls.length - 1 - i), ls[i - 1].e - CLEAR_STEP) * 1000) / 1000;
+      // (what still crowds the lowest one goes up from it)
+      for (let i = ls.length - 2; i > 0; i--) if (ls[i].e - ls[i + 1].e < CLEAR_STEP - 0.0005) ls[i].e = Math.round((ls[i + 1].e + CLEAR_STEP) * 1000) / 1000;
+    };
+    for (const side of ['left', 'right'] as const) {
+      const [s1, p1] = spec.levels.filter((l) => l.column === side).sort((x, y) => x.e - y.e);
+      if (!p1 || p1.e - s1.e >= CLEAR_STEP) continue;
+      // (the upper one has room above it when it is not at the very top; else the lower one goes down)
+      const was = [s1.e, p1.e], up = Math.min(1, s1.e + CLEAR_STEP);
+      const now = [Math.round((up - CLEAR_STEP) * 1000) / 1000, Math.round(up * 1000) / 1000];
+      for (const l of spec.levels) {
+        if (l.column !== side && !(l.column === 'middle' && l.fromSide === side)) continue;
+        const k = was.indexOf(l.e);
+        if (k >= 0) l.e = now[k];
+      }
+    }
+    apart(spec.levels.filter((l) => l.column === 'middle'));
   }
   return spec;
 }
@@ -564,6 +585,9 @@ export const MO_TWO_ATOMS = 'two';
 
 /** A ready-made molecule by its id (undefined: two atoms, or not one of them). */
 export const moMolecule = (id: string | undefined): MoMolecule | undefined => (id ? MO_MOLECULES.find((m) => m.id === id) : undefined);
+
+/** The least height (points, for bonds of length `L`) that keeps a ready-made molecule's names apart: it has about twice the levels of most two-atom diagrams. */
+export const moleculeHeight = (L: number): number => Math.round(22 * L);
 
 /** The diagram of a ready-made molecule, with `electrons` in it (not given: the neutral molecule's). Null: not one of MO_MOLECULES. */
 export function fromMolecule(id: string, electrons?: number): MoSpec | null {

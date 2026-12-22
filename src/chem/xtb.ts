@@ -5,7 +5,7 @@
 // ranked again, as the order often changes.
 
 import type { Conformer, Model3d } from './model3d-build';
-import { withPopulations } from './conformer-rank';
+import { formsMoved, withPopulations } from './conformer-rank';
 import { chargeAndMultiplicity, lowestMultiplicity, xyzFile } from './qm-input';
 
 /**
@@ -99,7 +99,9 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
     const xyz = opts.opt ? readXyz(r.xyz, m) : m.conformers[k].xyz;
     if (!xyz) throw new Error('xtb gave back a geometry with different atoms.');
     // the conformer keeps how many equivalent forms it was found in (its degeneracy) for its share
-    out.push({ ...m.conformers[k], xyz, energy: r.energy * KCAL_PER_HARTREE, population: undefined });
+    // (and those forms, moved as its own shape was)
+    const forms = opts.opt && m.conformers[k].forms ? { forms: formsMoved(m, m.conformers[k], xyz) } : {};
+    out.push({ ...m.conformers[k], ...forms, xyz, energy: r.energy * KCAL_PER_HARTREE, population: undefined });
     progress?.(k + 1, n);
   }
   if (!out.length) return m;

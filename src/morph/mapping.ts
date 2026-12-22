@@ -4,7 +4,7 @@
 // A step's settings (the pairs the person chose, 1,2-shifts, lines that slide) turned into the
 // full pairing the animation runs on, with every request checked against the two structures.
 
-import { matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, motion, type NodeMap } from './match';
+import { matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import type { MScene } from './scene';
 
@@ -115,7 +115,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         });
       }
     }
-    nmap = bestPairing(A, B, cands);
+    nmap = keepWhole(A, B, bestPairing(A, B, cands), forced);
   }
   if (!(cfg.exact && cfg.pairs)) {
     // an atom that swapped sides while its group turned about a bond is only found once the turn is known

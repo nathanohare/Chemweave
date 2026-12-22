@@ -264,6 +264,72 @@ export function matchFragments(A: MScene, B: MScene, forced: NodeMap = new Map()
   return out;
 }
 
+/** Changes keepWhole tries on one step, at most. */
+const SWAPS = 4000;
+
+/**
+ * A pairing with the atoms left over on both sides joined up where one exchange of partners does it.
+ * Fitting the biggest molecule first gives its every atom a partner, also the one that leaves: in an acid
+ * and methanol going to the methyl ester and water, the acid's OH takes the ester oxygen, methanol's OH is left
+ * the water (or nothing), and its methyl has no partner. So the small molecule's oxygen takes that place and what
+ * had it goes to the water instead. The new pairing is kept when the small molecule then stays whole and it
+ * carries more bonds, or as many with more atoms: the labeled oxygen of methanol does end up in the ester
+ * (Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391).
+ * Pairs chosen by hand (`forced`) stay as they are.
+ */
+export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = new Map()): NodeMap {
+  let m: NodeMap = new Map(m0), n = matchBonds(A, B, m).size, tries = 0;
+  const alike = (a: string, b: string) => massOf(A.nodes.get(a)!) === massOf(B.nodes.get(b)!);
+  const same = (a: string, b: string) => alike(a, b) && lab(A.nodes.get(a)!) === lab(B.nodes.get(b)!);
+  const members = new Map<string, string[]>();
+  for (const [k, x] of A.nodes) members.set(x.frag, [...(members.get(x.frag) ?? []), k]);
+  const frag = (k: string) => A.nodes.get(k)!.frag;
+  const better = (): NodeMap | null => {
+    const inv = new Map([...m].map(([a, b]) => [b, a]));
+    const freeB = [...B.nodes.keys()].filter((b) => !inv.has(b));
+    /** The pairing with atom `x` going to `y` and what had `y` going to where `x` went, or to a left-over atom of its element; `more` too. Null: no better. */
+    const exchange = (x: string, y: string, more?: [string, string]): NodeMap | null => {
+      const x2 = inv.get(y);
+      // (between two molecules, at an oxygen, a nitrogen or the like: within one, or at a carbon, the fit knows better)
+      if (x2 === undefined || x2 === x || !alike(x, y) || forced.has(x) || forced.has(x2) || frag(x2) === frag(x) || massOf(A.nodes.get(x)!).split('^')[0] === '6') return null;
+      const y2 = m.get(x) ?? freeB.filter((b) => b !== more?.[1] && alike(x2, b)).sort((p, q) => B.nbr.get(p)!.length - B.nbr.get(q)!.length)[0];
+      if (y2 === undefined || !alike(x2, y2)) return null;
+      const next: NodeMap = new Map(m);
+      if (more) next.set(...more);
+      next.set(x, y); next.set(x2, y2);
+      // the rest of the small molecule follows along its bonds
+      const had = new Set(next.values()), queue = [x, ...(more ? [more[0]] : [])];
+      for (const p of queue) for (const q of A.nbr.get(p)!) {
+        if (next.has(q)) continue;
+        const to = B.nbr.get(next.get(p)!)!.find((v) => !had.has(v) && same(q, v));
+        if (to !== undefined) { next.set(q, to); had.add(to); queue.push(q); }
+      }
+      if (!members.get(frag(x))!.every((k) => next.has(k))) return null;
+      const k = matchBonds(A, B, next).size;
+      if (k < n || (k === n && next.size <= m.size)) return null;
+      n = k;
+      return next;
+    };
+    for (const a of A.nodes.keys()) if (!m.has(a)) {
+      // its neighbor's partner joined to a left-over atom like it (methanol's carbon, the ester's methyl)
+      for (const b of freeB) if (same(a, b)) for (const x of A.nbr.get(a)!) for (const y of B.nbr.get(b)!) {
+        if (++tries > SWAPS) return null;
+        const next = exchange(x, y, [a, b]);
+        if (next) return next;
+      }
+      // or itself, left over beside a neighbor that has its partner (ethanol's oxygen, its ethyl group in the ester)
+      for (const x of A.nbr.get(a)!) for (const y of m.has(x) ? B.nbr.get(m.get(x)!)! : []) {
+        if (++tries > SWAPS) return null;
+        const next = exchange(a, y);
+        if (next) return next;
+      }
+    }
+    return null;
+  };
+  for (let next = better(); next; next = better()) m = next; // bounded: each round carries more bonds or pairs more atoms
+  return m;
+}
+
 /** Partial pairings matchEquivalent tries before it gives up (the caller then pairs by position). */
 export const EQUIV_BUDGET = 200_000;
 
