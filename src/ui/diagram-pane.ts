@@ -224,6 +224,8 @@ export class DiagramPane {
   private putting = false;
   /** The drawing's newest undo step when the pane last looked: another one, and the field with the caret is out of date. */
   private seenStep: object | undefined;
+  /** The drawing's version after the last change typed here. */
+  private madeHere = -1;
 
   constructor(private hooks: DiagramPaneHooks) {
     this.el = document.createElement('div');
@@ -261,6 +263,7 @@ export class DiagramPane {
     const step = doc.lastStep();
     this.typing = step && (joins || step !== was) ? { field, doc, key: doc.contentsKey, step, version: doc.version } : null;
     this.seenStep = step;
+    this.madeHere = doc.version;
   }
 
   /** Read a text field at each key; the browser's own Undo in it (Ctrl+Z) is not more typing. */
@@ -315,17 +318,11 @@ export class DiagramPane {
     if (!gear) return;
     const host = popupHost();
     if (this.settingsFly.parentElement !== host) host.append(this.settingsFly);
-    const gr = gear.getBoundingClientRect();
     const pr = this.el.getBoundingClientRect();
     const fw = this.settingsFly.offsetWidth || 236;
     const fh = this.settingsFly.offsetHeight || 248;
-    let left = pr.right + 6;
-    if (left + fw > window.innerWidth - 6) left = Math.max(6, pr.left - fw - 6);
-    if (left + fw > window.innerWidth - 6) left = Math.max(6, gr.right - fw);
-    let top = Math.max(6, Math.min(gr.bottom + 4, windowFoot() - fh - 6));
-    if (pr.right + 6 + fw <= window.innerWidth - 6 || pr.left - fw - 6 >= 6) {
-      top = Math.max(6, Math.min(pr.top, windowFoot() - fh - 6));
-    }
+    // beside the card, off the toolboxes floating over the drawing, as the card itself is placed
+    const { x: left, y: top } = besideSpot({ x1: pr.left, y1: pr.top, x2: pr.right, y2: pr.bottom }, fw, fh, { x1: 0, y1: 0, x2: window.innerWidth, y2: windowFoot() }, this.hooks.taken?.() ?? [], 6, 6);
     this.settingsFly.style.left = `${Math.round(left)}px`;
     this.settingsFly.style.top = `${Math.round(top)}px`;
   }
@@ -522,10 +519,11 @@ export class DiagramPane {
     const outdated = stale && this.shownId === id && inPaneOrFly && active instanceof HTMLInputElement && active.type === 'text';
     if (outdated) { this.syncValues(sh, null); this.drawnKey = ''; }
 
-    if (!outdated && this.shownId === id && focusedField !== null && nextStruct === this.structKey) {
+    // (a change made as a field is left, by a press on a button here: built anew, the card would lose the click)
+    if (!outdated && this.shownId === id && (focusedField !== null || this.putting || this.madeHere === doc.version) && nextStruct === this.structKey) {
       if (key !== this.drawnKey) {
         this.drawnKey = key;
-        this.syncValues(sh, active!);
+        this.syncValues(sh, active);
       }
       this.place();
       return;

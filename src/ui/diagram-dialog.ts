@@ -4,10 +4,11 @@
 // Edit Diagram omits layout switching and presents a spacious 2-column studio: a detailed outline
 // table on the left and a large live preview (with attached structures) + style settings on the right.
 
+import { bindNumericStep, setAutoNumber } from './num-range';
 import { radioGroup } from './radio-keys';
 import {
   DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
-  diagramParts, diagramStructureLines, heldLane, heldLines, laneLine, newDiagram, renderDiagramDoc, shownText,
+  diagramParts, diagramStructureLines, diagramTextSize, heldLane, heldLines, laneLine, newDiagram, renderDiagramDoc, shownText,
   type DiagramCategory, type DiagramColours, type DiagramData,
 } from '../design/diagrams';
 import {
@@ -197,6 +198,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
 
     const accent = $<HTMLInputElement>('input[name=accent]');
     const size = $<HTMLInputElement>('input[name=size]');
+    bindNumericStep(size, 0.5, 4, 96);
     const wIn = $<HTMLInputElement>('input[name=w]'), hIn = $<HTMLInputElement>('input[name=h]');
     const rounded = $<HTMLInputElement>('input[name=rounded]'), shadow = $<HTMLInputElement>('input[name=shadow]');
     const rowsBox = $<HTMLDivElement>('.dg-rows');
@@ -1212,6 +1214,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const draw = (): void => {
       const cur = data();
       const structs = currentStructures();
+      // (what a blank Text Size box stands for, for its arrow keys to go from)
+      setAutoNumber(size, cur.size ? undefined : diagramTextSize(cur));
       const passStructs = Object.keys(structs).length > 0 || o.structures !== undefined || o.structureHooks !== undefined;
       view.innerHTML = passStructs ? o.preview(cur, structs) : o.preview(cur);
       const svg = view.querySelector('svg');

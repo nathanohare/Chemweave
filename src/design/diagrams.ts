@@ -1294,6 +1294,12 @@ export function diagramParts(d: DiagramData): { shapes: Omit<Shape, 'id'>[]; lin
   return { shapes, lines };
 }
 
+/** The text size, in points, a diagram's items get when none is set: the largest any of its shapes is written in. */
+export function diagramTextSize(d: DiagramData): number | undefined {
+  const got = diagramParts({ ...d, size: undefined }).shapes.flatMap((s) => (s.name?.startsWith('Item') ? (s.text?.runs ?? []).flatMap((r) => r.size ?? []) : []));
+  return got.length ? maxOf(got) : undefined;
+}
+
 /** The width and height of what is drawn for a diagram (its frame's box). */
 function drawnSize(d: DiagramData): { w: number; h: number } {
   const b = laidBox(d, lay(d));

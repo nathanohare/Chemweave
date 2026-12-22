@@ -10,8 +10,8 @@ import { Doc } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { POINTS } from '../src/editor/arrange';
 import { plainMeasure } from '../src/chem/reaction';
-import { newDiagram } from '../src/design/diagrams';
-import { ENERGY_DEFAULTS, energyZero, putEnergy, soundEnergyZeros, type EnergyData } from '../src/design/energy';
+import { diagramParts, newDiagram } from '../src/design/diagrams';
+import { drawEnergy, ENERGY_DEFAULTS, energyZero, putEnergy, soundEnergyZeros, type EnergyData } from '../src/design/energy';
 import { NEWMAN_LOOK, putMark, putNewman, refitNewman, remarked, type NewmanData } from '../src/design/newman';
 import { MO_CUSTOM, MO_TWO_ATOMS } from '../src/design/mo';
 import { newPlate, putPlate } from '../src/design/plates';
@@ -189,5 +189,65 @@ describe('an acetal made in Animate Reaction', () => {
     // (no source needed: a hemiacetal's OH is the old C=O's, as the alcohol adds to it: ch. 11 as above)
     const h = pair(['CC=O', 'CO', 'O'], ['CC(O)OC', 'O'], 3);
     expect(h.to(h.a[0][2])).toBe(h.b[0][2]);
+  });
+});
+
+describe('a button of the quick controls pressed from an energy just blanked', () => {
+  it('is still there for the click', () => {
+    const { doc, id, pane } = mount((d) => putEnergy(d, plainMeasure(d), energy([{ label: 'SM', g: 0 }, { label: 'TS', g: 12 }, { label: 'P', g: -5 }]), { x: 100, y: 100 }));
+    const box = document.querySelector<HTMLInputElement>('[data-dp-field="en-val-1"]')!, button = document.querySelector<HTMLButtonElement>('[data-dp-act="remove-species"]')!;
+    box.focus();
+    box.value = '';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    pane.refresh();
+    // (the press takes the focus: the box says it has changed, the drawing changes, and then the click comes)
+    box.blur();
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    pane.refresh();
+    expect(doc.shapes.get(id)!.energy!.paths[0].points[1].g).toBeNull();
+    expect(button.isConnected).toBe(true);
+  });
+});
+
+describe('the settings of the quick controls beside a floating toolbox', () => {
+  it('open clear of it', () => {
+    const box = { x1: 530, y1: 0, x2: 790, y2: 600 };
+    const { pane } = mount((d) => putEnergy(d, plainMeasure(d), energy([{ label: 'SM', g: 0 }, { label: 'P', g: -5 }]), { x: 100, y: 100 }));
+    (pane as unknown as { hooks: { taken: () => unknown[] } }).hooks.taken = () => [box];
+    pane.el.getBoundingClientRect = () => ({ left: 300, top: 100, right: 520, bottom: 300, width: 220, height: 200 }) as DOMRect;
+    pane.el.querySelector<HTMLButtonElement>('.dp-gear')!.click();
+    pane.place();
+    const fly = document.querySelector<HTMLElement>('.dp-settings-fly')!, x = parseFloat(fly.style.left);
+    // (236 wide where nothing is laid out)
+    expect(x + 236 <= box.x1 || x >= box.x2).toBe(true);
+  });
+});
+
+describe('the energies of two close levels of one column', () => {
+  it('are written apart', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const two = energy([{ label: '', g: 0 }, { label: '', g: 20 }]);
+    two.paths.push({ name: '', color: '#c00000', points: [{ label: '', g: 0 }, { label: '', g: 19 }] });
+    let got: ReturnType<typeof drawEnergy> | undefined;
+    const m = plainMeasure(doc);
+    doc.edit('Draw', () => { got = drawEnergy(doc, m, two, { x: 0, y: 0 }); });
+    const at = (t: string) => m.captionBox([...got!.captions].map((c) => doc.captions.get(c)!).find((c) => c.runs.map((r) => r.text).join('') === t)!);
+    const [high, low] = [at('20.0'), at('19.0')];
+    expect(high.y2).toBeLessThanOrEqual(low.y1);
+  });
+});
+
+describe('the Text Size box of the Diagram window, blank', () => {
+  it('steps from the size the diagram has', async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    const d = newDiagram('process', 'Mix\nHeat\nCool');
+    void askDiagram(d, { preview: () => '<svg xmlns="http://www.w3.org/2000/svg"></svg>', scale: 1 });
+    await new Promise((r) => setTimeout(r, 0));
+    const box = document.querySelector<HTMLInputElement>('dialog input[name=size]')!;
+    const drawn = Math.max(...diagramParts(d).shapes.flatMap((s) => (s.text?.runs ?? []).map((r) => r.size ?? 0)));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    expect(Number(box.value)).toBe(drawn + 0.5);
   });
 });

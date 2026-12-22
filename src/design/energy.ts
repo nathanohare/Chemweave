@@ -417,6 +417,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
   const gap = 0.25 * L;
   const joinW = look.joinWidth ? { lineWidth: look.joinWidth } : {};
   const fmt = (g: number) => fixedText(g, d.digits);
+  const valueSize = look.valueSize ?? doc.style.captionSize;
   /** On a curve, a peak's name goes over it (the curve falls away beneath). */
   const peakAt = (shown: { q: EnergyPoint }[], i: number): boolean => {
     const prev = shown[i - 1]?.q.g ?? -Infinity, next = shown[i + 1]?.q.g ?? -Infinity;
@@ -457,7 +458,9 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       if (!shared) {
         if (d.style === 'levels') line(x(k) - bar / 2, yy, x(k) + bar / 2, yy, { bold: true, ...(look.levelWidth ? { lineWidth: look.levelWidth } : {}), ...(own !== '#000000' ? { color: own } : {}) });
         // on a curve, a trough's energy goes under it too (the curve rises on either side)
-        const under = d.style === 'curve' && !peak;
+        // (and a level's, where another pathway's is so close over it that the two energies would be written on each other)
+        const near = (dir: 1 | -1) => d.paths.some((o) => { const g = o.points[k]?.g; return g !== null && g !== undefined && isFinite(g) && g !== q.g && (yy - y(g)) * dir > 0 && (yy - y(g)) * dir < 1.2 * valueSize; });
+        const under = d.style === 'curve' ? !peak : near(1) && !near(-1);
         if (d.values && under) bottom = m.captionBox(caption(fmt(q.g!), { x: x(k), y: bottom }, 'below', own)).y2;
         else if (d.values) top = m.captionBox(caption(fmt(q.g!), { x: x(k), y: top }, 'above', own)).y1 - gap / 2;
       }

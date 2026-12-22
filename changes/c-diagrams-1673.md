@@ -4,4 +4,8 @@ Fixed: Newman Projection: a viewing mark hidden or locked in the Layers panel st
 Fixed: Opening PowerPoint files: an energy diagram on a damaged slide opens without the file energies that are not numbers.
 Fixed: Diagram window: clicking a lane's name in the preview goes to the first line of that lane.
 Fixed: Animate Reaction: a single acetal or dithioacetal made from an aldehyde or ketone keeps the alcohol, diol or dithiol whole, and the C=O oxygen leaves as water.
+Fixed: Diagram quick controls: a button pressed right after an energy is cleared does what it says on the first click.
+Fixed: Diagram quick controls: the settings open clear of a floating toolbox.
+Fixed: Energy Diagram: the energies of two close levels in one column are no longer written on each other; the lower level's goes under its level.
+Fixed: Diagram window: the arrow keys in a blank Text Size box go from the size the diagram has, not from 4 pt.
 Changed: Energy Diagram: redrawing a structure with very many atoms on one spot is faster.
