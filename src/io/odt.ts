@@ -709,7 +709,7 @@ class OdtReader {
         if (name === 'p' || name === 'h') { this.paragraph(el, ctx, into); continue; }
         // (what holds text of its own that is not the body's: left to the paragraph it is in, or tracked as a deletion)
         if (name === 'note' || name === 'annotation' || name === 'deletion' || name === 'tracked-changes') continue;
-        if (name === 'frame') { if (!into) this.pageFrames.push(pageFrame(el)); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); continue; }
+        if (name === 'frame') { if (!into) this.holdFrame(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); continue; }
         if (name === 'table' && room && !(into && into.holder !== 'hf')) { this.table(el, undefined, undefined, into); continue; }
         // (a drawing's shapes other than a frame, as at shallow depth, are not the body's text; elements of other namespaces that wrap paragraphs are followed)
         for (let c = el.lastElementChild; c; c = c.previousElementSibling) if (c.namespaceURI !== NS.draw || c.localName === 'frame') todo.push(c);
@@ -794,7 +794,7 @@ class OdtReader {
         case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
         // a frame anchored to the page, which LibreOffice writes outside any paragraph (ODF 1.3 Part 3, 10.4.2, and
         // 19.874 text:anchor-type): put in the next paragraph, which is on its page, or one of its own at the end
-        case 'frame': if (!into) this.pageFrames.push(pageFrame(el)); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); break;
+        case 'frame': if (!into) this.holdFrame(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); break;
         case 'table': {
           // (a header's or footer's table is one of its paragraphs)
           if (into && into.holder !== 'hf') { this.warnings.add(into.holder === 'box' ? 'Tables inside text boxes were left out.' : into.holder === 'note' ? 'Tables inside notes were left out.' : 'Tables inside table cells were left out.'); break; }
@@ -983,7 +983,7 @@ class OdtReader {
     const runs: TextRun[] = [];
     if (!into) {
       if ((ps.pageBreak || this.b.pendingBreak) && (this.b.paraCount || this.b.hasText)) this.pageAt++;
-      if (this.pageFrames.length) for (const f of this.framesHere()) this.frame(f, base, runs, false);
+      for (const f of this.framesHere()) this.frame(f, base, runs, false);
       this.pageAt += el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
     }
     // (a note or text box in it has paragraphs with bookmarks of their own)
@@ -1030,15 +1030,19 @@ class OdtReader {
   private pageFrames: { el: Element; page: number }[] = [];
   /** The page the text read so far is on, as its page breaks and the places LibreOffice says its pages end (text:soft-page-break) tell it. */
   private pageAt = 1;
-  private framesAsked = '';
+  /** The page of the next frame waiting (none: Infinity), so that a paragraph asks nothing of frames on later pages. */
+  private nextFrame = Infinity;
+  private holdFrame(el: Element): void {
+    const f = pageFrame(el);
+    this.pageFrames.push(f);
+    this.nextFrame = Math.min(this.nextFrame, f.page);
+  }
   /** The frames whose page the text has come to. */
   private framesHere(): Element[] {
-    // (asked at each paragraph: looked through again only on a new page or with more of them)
-    const now = `${this.pageAt} ${this.pageFrames.length}`;
-    if (now === this.framesAsked) return [];
-    this.framesAsked = now;
+    if (this.nextFrame > this.pageAt) return [];
     const here = this.pageFrames.filter((f) => f.page <= this.pageAt);
-    if (here.length) this.pageFrames = this.pageFrames.filter((f) => f.page > this.pageAt);
+    this.pageFrames = this.pageFrames.filter((f) => f.page > this.pageAt);
+    this.nextFrame = this.pageFrames.reduce((n, f) => Math.min(n, f.page), Infinity);
     return here.map((f) => f.el);
   }
 
