@@ -86,7 +86,7 @@ export class SiTableEditor {
   private pics: SiPictures;
 
   constructor(private host: SiTableHost, readonly id: string, title: string) {
-    this.pics = new SiPictures(host);
+    this.pics = new SiPictures(host, true);
     this.el = el('div', 'si-card si-table-card');
     this.el.dataset.table = id;
     const h = el('h3', 'si-sub');
@@ -164,22 +164,22 @@ export class SiTableEditor {
     if (!this.t) return;
     const r = this.sel;
     switch (cmd) {
-      case 'row-above': return this.change(() => insertRow(this.t!, r.r));
-      case 'row-below': return this.change(() => insertRow(this.t!, r.r + r.rows));
-      case 'col-left': return this.change(() => insertColumn(this.t!, r.c));
-      case 'col-right': return this.change(() => insertColumn(this.t!, r.c + r.cols));
-      case 'del-rows': return this.change(() => { for (let i = r.rows - 1; i >= 0; i--) deleteRow(this.t!, r.r + i); });
-      case 'del-cols': return this.change(() => { for (let i = r.cols - 1; i >= 0; i--) deleteColumn(this.t!, r.c + i); });
+      case 'row-above': return this.change(() => insertRow(this.t!, r.r), true, 'Insert Row Above');
+      case 'row-below': return this.change(() => insertRow(this.t!, r.r + r.rows), true, 'Insert Row Below');
+      case 'col-left': return this.change(() => insertColumn(this.t!, r.c), true, 'Insert Column Left');
+      case 'col-right': return this.change(() => insertColumn(this.t!, r.c + r.cols), true, 'Insert Column Right');
+      case 'del-rows': return this.change(() => { for (let i = r.rows - 1; i >= 0; i--) deleteRow(this.t!, r.r + i); }, true, 'Delete Rows');
+      case 'del-cols': return this.change(() => { for (let i = r.cols - 1; i >= 0; i--) deleteColumn(this.t!, r.c + i); }, true, 'Delete Columns');
       case 'merge':
         if (r.rows * r.cols < 2) { this.host.flash('Shift+click a second cell to select the cells to merge.'); return; }
-        return this.change(() => merge(this.t!, r));
-      case 'split': return this.change(() => split(this.t!, r.r, r.c));
+        return this.change(() => merge(this.t!, r), true, 'Merge Cells');
+      case 'split': return this.change(() => split(this.t!, r.r, r.c), true, 'Split Cells');
       case 'align-left': case 'align-center': case 'align-right': return this.align(cmd.slice(6) as Align);
       case 'picture': return this.pictureFile();
       case 'paste-picture': return this.pasteButton();
       case 'draw-structure': return this.drawStructure();
       case 'compound': return this.fromCompound();
-      case 'remove-picture': return this.change(() => setPicture(this.t!, r.r, r.c, ''));
+      case 'remove-picture': return this.change(() => setPicture(this.t!, r.r, r.c, ''), true, 'Remove Picture');
       case 'shade-none': return this.shade(undefined);
       case 'valign-top': case 'valign-center': case 'valign-bottom': {
         const v = cmd.slice(7) as 'top' | 'center' | 'bottom';
@@ -273,14 +273,16 @@ export class SiTableEditor {
   }
 
   setHeaderRows(n: number): Promise<void> {
-    return this.change(() => { this.t!.header_rows = Math.max(0, Math.min(rowsOf(this.t!).length, Math.round(n) || 0)); });
+    return this.change(() => { this.t!.header_rows = Math.max(0, Math.min(rowsOf(this.t!).length, Math.round(n) || 0)); }, true, 'Header Rows');
   }
 
   /** The selected cell's picture width in cm (0: its own size). */
   setPictureWidth(cm: number): Promise<void> {
     const cell = this.selected();
     if (!cell?.image) { this.host.flash('The selected cell has no picture.'); return Promise.resolve(); }
-    return this.change(() => setPicture(this.t!, this.sel.r, this.sel.c, String(cell.image), Math.max(0, cm || 0)));
+    // (the cell selected now: another may be by the time the change's turn comes)
+    const { r, c } = this.sel;
+    return this.change(() => setPicture(this.t!, r, c, String(cell.image), Math.max(0, cm || 0)), true, 'Picture Width');
   }
 
   private bottom(): HTMLElement {
@@ -521,26 +523,29 @@ export class SiTableEditor {
 
   /**
    * Change the table, save it, and (`repaint`) show it again with the selection kept where it can
-   * be. With a `label` (a Table Design or Cell Size command) it is one step of Undo, named for it:
+   * be. With a `label` (a command, not typing) it is one step of Undo, named for it:
    * what was typed is saved first, as its own step, and a change the project refuses (it was read
    * again meanwhile) is said and leaves the table as it was.
    */
-  private async change(f: () => void, repaint = true, label = ''): Promise<void> {
+  private async change(f: () => void | Promise<void>, repaint = true, label = ''): Promise<void> {
     if (!this.t) return;
     // (nothing changes in a project open read-only: not the table shown either)
     if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     for (const b of this.boxes) b.commit();
-    const apply = () => { f(); squareUp(this.t!); this.cache = null; };
+    const n0 = rowsOf(this.t).length, m0 = colCount(this.t);
+    const changed = (): void => { squareUp(this.t!); this.cache = null; };
     if (label) {
       await this.pending;
       try {
-        await this.host.step(label, async () => { apply(); await this.save(); });
+        await this.host.step(label, async () => { await f(); changed(); await this.save(); });
       } catch (e) {
         this.host.flash(e instanceof Error ? e.message : String(e));
         return;
       }
     } else {
-      apply();
+      // (at once: commit() waits for the save this starts)
+      void f();
+      changed();
       await this.save();
     }
     if (!repaint || this.gone) return;
@@ -551,7 +556,7 @@ export class SiTableEditor {
     this.paint();
     this.pick(r, c, false);
     // (a block selected stays selected after a command that changes no rows or columns: Borders, Shading, Select Table…)
-    if (label && was.r + was.rows <= rows && was.c + was.cols <= n && was.rows * was.cols > 1) {
+    if (label && rows === n0 && n === m0 && was.r + was.rows <= rows && was.c + was.cols <= n && was.rows * was.cols > 1) {
       this.sel = blockAround(this.t, was.r, was.c, was.r + was.rows - 1, was.c + was.cols - 1);
       this.showSel();
     }
@@ -560,8 +565,9 @@ export class SiTableEditor {
   }
 
   private align(a: Align): Promise<void> {
+    const s = this.sel;
     return this.change(() => {
-      const t = this.t!, s = this.sel;
+      const t = this.t!;
       const whole = s.r === 0 && s.rows === rowsOf(t).length;
       for (const x of spans(t)) {
         if (x.r < s.r || x.r >= s.r + s.rows || x.c < s.c || x.c >= s.c + s.cols) continue;
@@ -569,18 +575,22 @@ export class SiTableEditor {
         if (whole) delete cell.align; else cell.align = a;
       }
       if (whole) for (let c = s.c; c < s.c + s.cols; c++) (t.columns as unknown[])[c] = a;
-    });
+    }, true, a === 'center' ? 'Center' : a === 'right' ? 'Align Right' : 'Align Left');
   }
 
   // ------------------------------------------------------------------ pictures
 
-  /** A picture (its path in images/) into the cell selected when it was asked for. */
-  private async put(at: Span, rel: string | null): Promise<void> {
-    if (!rel || !this.t) return;
+  /** The picture just chosen (`got`: one was; written in this same step of Undo) into the cell selected when it was asked for; `id`: its compound, mentioned under it when the cell has no text yet. */
+  private async put(at: Span, got: string | null, what = 'Insert Picture', id = ''): Promise<void> {
+    if (!got || !this.t) return;
     const cell = cellAt(this.t, at.r, at.c);
     const w = cell && Number(cell.image_width) > 0 ? Number(cell.image_width) : 0;
     this.sel = at;
-    await this.change(() => setPicture(this.t!, at.r, at.c, rel, w));
+    await this.change(async () => {
+      setPicture(this.t!, at.r, at.c, await this.pics.writePending(got), w);
+      const now = id ? cellAt(this.t!, at.r, at.c) : null;
+      if (now && !String(now.text ?? '').trim()) now.text = `**@{${id}}**`;
+    }, true, what);
   }
 
   private async pictureFile(): Promise<void> { const at = { ...this.sel }; await this.put(at, await this.pics.fromFile('Picture for the cell')); }
@@ -588,8 +598,8 @@ export class SiTableEditor {
   private async pasteButton(): Promise<void> {
     const at = { ...this.sel };
     const p = await this.host.readClipboard().catch(() => null);
-    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
-    await this.put(at, p ? await this.pics.fromRead(p) : await this.pics.fromClipboard());
+    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows)), true, 'Paste'); return; }
+    await this.put(at, p ? await this.pics.fromRead(p) : await this.pics.fromClipboard(), 'Paste');
   }
 
   private pasteEvent(e: ClipboardEvent): void {
@@ -607,9 +617,9 @@ export class SiTableEditor {
     e.stopPropagation();
     const at = { ...this.sel };
     void this.host.readClipboard(e).then(async (p) => {
-      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
+      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows)), true, 'Paste'); return; }
       const rel = await this.pics.fromPasted(p);
-      if (rel) await this.put(at, rel);
+      if (rel) await this.put(at, rel, 'Paste');
       else if (text && !refused) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
     });
   }
@@ -617,16 +627,14 @@ export class SiTableEditor {
   private async drawStructure(): Promise<void> {
     const at = { ...this.sel };
     const cell = this.selected();
-    await this.put(at, await this.pics.draw(typeof cell?.image === 'string' ? cell.image : '', 'Table cell picture'));
+    await this.put(at, await this.pics.draw(typeof cell?.image === 'string' ? cell.image : '', 'Table cell picture'), 'Draw Structure');
   }
 
   private async fromCompound(): Promise<void> {
     const at = { ...this.sel };
     const got = await this.pics.fromCompound();
     if (!got) return;
-    await this.put(at, got.rel);
-    // its ID in bold under the structure, when the cell has no text yet
-    const cell = cellAt(this.t!, at.r, at.c);
-    if (cell && !String(cell.text ?? '').trim()) await this.change(() => { cell.text = `**@{${got.id}}**`; });
+    // (its ID in bold under the structure, when the cell has no text yet)
+    await this.put(at, got.rel, 'Insert Compound', got.id);
   }
 }
