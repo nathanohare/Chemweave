@@ -284,6 +284,16 @@ describe('a date cell written as an ISO 8601 date (t="d")', () => {
     expect(Number(s.cell(0, 1)?.input)).toBe(59);
     expect(Number(s.cell(0, 2)?.input)).toBe(61);
   });
+
+  it('of a year from 0 to 99 is that year, before Excel\'s first day, not the same day of the 1900s', async () => {
+    const file = excelBook('<sheetData><row r="1"><c r="A1" t="d"><v>0050-01-31</v></c><c r="B1" t="d"><v>0150-01-31</v></c><c r="C1" t="d"><v>1950-01-31T12:00</v></c></row></sheetData>');
+    const s = (await readXlsx(file)).book.sheets[0];
+    const day = (c: number) => Number(s.cell(0, c)?.input);
+    expect(day(0)).toBeLessThan(0);
+    // (a hundred years of the Gregorian calendar with 24 leap years: 100 is not one)
+    expect(day(1) - day(0)).toBe(36524);
+    expect(day(2) % 1).toBe(0.5);
+  });
 });
 
 describe('filter values and highlight rules with tabs or line breaks', () => {
@@ -322,7 +332,8 @@ describe('a highlight look read from another program', () => {
   it('takes val="false" and an underline of none as off (ECMA-376 Part 1, 18.8.2, 18.4.13, 22.9.2.1 ST_OnOff)', () => {
     const styles = parse(`<styleSheet xmlns="${MAIN}"><dxfs count="2"><dxf><font><b val="false"/><i val="false"/><u val="none"/></font></dxf><dxf><font><b/><i val="true"/><u/></font></dxf></dxfs></styleSheet>`);
     const [off, on] = readDxfs(styles, () => undefined);
-    expect(off).toEqual({});
+    // (changed on purpose: off was read as nothing said; a highlight can now turn them off)
+    expect(off).toEqual({ bold: false, italic: false, underline: false });
     expect(on).toEqual({ bold: true, italic: true, underline: true });
   });
 });

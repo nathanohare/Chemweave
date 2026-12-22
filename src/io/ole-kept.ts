@@ -53,6 +53,10 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedId
     if (rest.multi) rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
     if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo.group ??= 1;
     const p = map(a);
+    if (rest.xyz) {
+      const q = map({ x: rest.xyz[0], y: rest.xyz[1] });
+      rest.xyz = [q.x, q.y, rest.xyz[2]];
+    }
     ids.set(id, doc.addAtom(p.x, p.y, a.z, { ...rest, x: p.x, y: p.y }).id);
   }
   for (const b of src.bonds.values()) {

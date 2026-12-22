@@ -15,7 +15,7 @@ import { readRef, newChartId, type Chart } from '../sheet/chart';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource, type PivotReport,
   filePivot,
-  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
+  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, valueNames, fieldItems, hiddenList, hidesItem, itemNames, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
 import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange, writeDetails, withoutExcelFields, excelFieldsNote } from '../sheet/pivot-sheet';
 
@@ -113,6 +113,9 @@ export class SheetPivots {
     if (wouldCover(s, pt, R) && !quiet) {
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });
       if (!ok) return false;
+      // (looked at again after the question: the sheet may change while it is open)
+      const now = placeProblem(s, pt, R);
+      if (now) { this.host.flash(now, 6000); return false; }
     }
     this.view.commitEdit();
     this.wb.edit(label, () => writePivot(s, pt), this.view.place());
@@ -124,6 +127,9 @@ export class SheetPivots {
   }
 
   private change(label: string, fn: (pt: PivotTable) => PivotTable): void {
+    const away = this.fieldsWin?.guard?.();
+    // (the window is made again from the PivotTable the next time its workbook shows)
+    if (away) { this.fieldsWin!.error(away); this.shown = null; return; }
     const c = this.current();
     // (a change that is refused or answered Cancel leaves the PivotTable as it was, so the window shows it so)
     if (c) void this.apply(c.sheet, fn(c.pt), label).then((ok) => { if (!ok && this.fieldsWin && ToolWindow.open === this.fieldsWin) this.renderFields(); });
@@ -212,7 +218,7 @@ export class SheetPivots {
     const series = typeof rep === 'string' ? [] : pivotChartSeries(rep, kept.at, s.name, kept);
     const R = kept.last ?? { r1: kept.at.row, c1: kept.at.col, r2: kept.at.row, c2: kept.at.col + 2 };
     const chart: Chart = {
-      id: newChartId(), kind: 'column', title: kept.values.length === 1 ? valueCaption(kept.values[0]) : '', series,
+      id: newChartId(), kind: 'column', title: kept.values.length === 1 ? (typeof rep === 'string' ? undefined : rep.valueNames?.[0]) ?? valueCaption(kept.values[0]) : '', series,
       x: { grid: false }, y: { grid: true }, legend: 'right', pivot: kept.id,
       at: { row: R.r1, col: R.c2 + 2, dx: 0, dy: 0 }, w: 460, h: 280,
     };
@@ -291,6 +297,7 @@ export class SheetPivots {
     if (old) { old.onClose = null; this.fieldsWin = null; }
     const w = new ToolWindow('PivotTable Fields', 'pivot-fields');
     w.home = s;
+    w.bind(() => this.view.wb, s.wb, s);
     this.fieldsWin = w;
     // Field List is off until asked for again only when the person closed the window (Close or
     // Escape), not when another window, or Clear PivotTable, took its place
@@ -334,6 +341,7 @@ export class SheetPivots {
     const w = this.fieldsWin, c = this.current();
     if (!w) return;
     w.body.replaceChildren();
+    w.error(null);
     this.shown = c?.pt ?? null;
     if (!c) { w.note('This PivotTable no longer exists.'); return; }
     const { sheet, pt } = c;
@@ -422,7 +430,7 @@ export class SheetPivots {
     const legend = document.createElement('legend');
     legend.textContent = area === 'cols' ? 'Columns' : AREA_NAMES[area];
     box.append(legend);
-    const names = area === 'values' ? pt.values.map(valueCaption) : pt[area];
+    const names = area === 'values' ? valueNames(pt.values, src.fields) : pt[area];
     const drop = (e: DragEvent, at: number) => {
       const raw = e.dataTransfer?.getData('text/x-pivot-field');
       if (!raw) return;
@@ -492,10 +500,12 @@ export class SheetPivots {
     const items = fieldItems(src, field);
     const hid = new Set(hiddenItems(c.pt, field));
     if (items.length > 200) { this.host.flash(`${field} has ${items.length} different items: too many to list. Filter the source instead.`); return; }
-    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.label, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
+    const names = itemNames(items);
+    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: names[k], value: String(!hidesItem(hid, it.key)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
     if (!got) return;
-    const hidden = items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.text);
-    if (hidden.length === items.length) { this.host.flash('Keep at least one item checked.'); return; }
+    const off = new Set(items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.key));
+    const hidden = hiddenList(items.map((it) => it.key), (k) => off.has(k));
+    if (off.size === items.length) { this.host.flash('Keep at least one item checked.'); return; }
     this.change(`Filter ${field}`, (p) => {
       const h: Record<string, string[]> = Object.assign(Object.create(null), p.hidden);
       if (hidden.length) h[field] = hidden;
@@ -509,20 +519,29 @@ export class SheetPivots {
     const c = this.current();
     const vf = c?.pt.values[i];
     if (!c || !vf) return;
+    // the names as the report writes them, made different where two would be the same ("Sum of Yield2")
+    const src = readSource(this.wb, c.pt, c.sheet);
+    const fields = typeof src === 'string' ? [] : src.fields;
+    const shown = valueNames(c.pt.values, fields)[i];
     const got = await ask('Value Field Settings', [
-      { name: 'name', label: 'Custom Name', value: valueCaption(vf) },
+      { name: 'name', label: 'Custom Name', value: shown },
       { name: 'fn', label: 'Summarize value field by', value: vf.fn, options: (Object.keys(PIVOT_FN_LABELS) as PivotFn[]).map((k) => ({ value: k, label: PIVOT_FN_LABELS[k] })) },
       { name: 'show', label: 'Show values as', value: vf.showAs ?? 'normal', options: (Object.keys(SHOW_AS_LABELS) as ShowAs[]).map((k) => ({ value: k, label: SHOW_AS_LABELS[k] })) },
       { name: 'fmt', label: 'Number Format', value: vf.numFmt ?? '', placeholder: 'General', suggestions: ['0', '0.0', '0.00', '#,##0', '0%', '0.0%', '0.00E+00'] },
     ], { note: `Source Name: ${vf.field}` });
     if (!got) return;
     const fn = got.fn as PivotFn;
-    const auto = valueCaption({ ...vf, name: undefined });
     const next: PivotValueField = { field: vf.field, fn, ...(got.show !== 'normal' ? { showAs: got.show as ShowAs } : {}), ...(got.fmt.trim() ? { numFmt: got.fmt.trim() } : {}) };
     // a caption left as it was follows the new summary ("Sum of" becomes "Average of")
     const name = got.name.trim();
-    if (name && name !== auto && name !== valueCaption({ ...next })) next.name = name;
-    if (c.sheet.pivots.find((p) => p.id === c.pt.id)?.values.some((v, k) => k !== i && valueCaption(v) === valueCaption(next))) { this.host.flash('That name is already used by another value field.'); return; }
+    if (name === shown) { if (vf.name) next.name = vf.name; } else if (name) {
+      // (a name typed must be its own, case aside: the report would put a number after it otherwise)
+      const others = valueNames(c.sheet.pivots.find((p) => p.id === c.pt.id)?.values ?? c.pt.values, fields).filter((_, k) => k !== i);
+      const same = (x: string) => x.toLowerCase() === name.toLowerCase();
+      if (others.some(same)) { this.host.flash('That name is already used by another value field.'); return; }
+      if (fields.some(same)) { this.host.flash('That name is already used by a field of the source data.'); return; }
+      if (name !== valueCaption(vf.name ? { ...vf, name: undefined } : vf) && name !== valueCaption(next)) next.name = name;
+    }
     this.change('Value Field Settings', (p) => ({ ...p, values: p.values.map((v, k) => (k === i ? next : v)) }));
   }
 

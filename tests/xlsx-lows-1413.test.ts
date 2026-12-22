@@ -471,11 +471,7 @@ describe('Excel lows 1413 ▸ a chart whose data workbook is too big to keep', (
     expect(small.xlsx).toBeTruthy();
   });
 
-  it('is said when the chart is opened in PowerPoint and Word files', async () => {
-    const { readFileSync } = await import('node:fs');
-    expect(readFileSync('src/io/pptx-read.ts', 'utf8')).toMatch(/if \(got\.bookTooBig\) this\.warnings\.add\("Some charts have a data workbook over 32 MB/);
-    expect(readFileSync('src/io/docx-read.ts', 'utf8')).toMatch(/if \(got\.bookTooBig\) this\.warn\('chartBook'\)/);
-  });
+  // (said on opening PowerPoint and Word files: tests/xlsx-lows-1443.test.ts, from the files themselves)
 });
 
 describe('Excel lows 1413 ▸ a chart series over a whole sheet with a far cell in use', () => {

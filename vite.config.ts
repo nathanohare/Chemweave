@@ -91,6 +91,10 @@ export default defineConfig({
       output: { entryFileNames: `[name]${STAMP}.js`, assetFileNames: assetFileName, chunkFileNames: `[name]${STAMP}.js` },
     },
   },
+  // Data in .json files goes into the build as text the app parses, not as code: read as code, the
+  // Knowledge Base's structure pictures alone were 270,000 pieces of syntax, held in memory for the
+  // whole build. (Vite does this only for files whose fields can't be imported by name.)
+  json: { namedExports: false },
   // color-mix() has a plain fallback for Safari before 16.2
   css: { postcss: { plugins: [colorMixFallback()] } },
   // ("-run": without a build stamp, a worker and the chunk holding its ?worker&url address would otherwise

@@ -193,7 +193,7 @@ export function mentionPicker(ta: HTMLTextAreaElement, people: readonly string[]
   ta.addEventListener('click', close);
   ta.addEventListener('select', () => { if (!current()) close(); });
   ta.addEventListener('keydown', (e) => {
-    if (list.hidden || !items.length) return;
+    if (list.hidden || !items.length || e.isComposing || e.keyCode === 229) return;
     if (!current() || ['Home', 'End', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.key)) { close(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); at = (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; show(); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pick(items[at]); }
@@ -218,7 +218,8 @@ function header(author: string, date: string): HTMLElement {
   badge.style.background = authorColour(author);
   const who = el('span', 'cmt-who', author || 'Author');
   const when = el('span', 'cmt-when', shortDate(date));
-  when.title = new Date(date).toLocaleString();
+  // (a comment from a file can have no date)
+  if (Number.isFinite(Date.parse(date))) when.title = new Date(date).toLocaleString();
   h.append(badge, who, when);
   return h;
 }

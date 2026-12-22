@@ -37,6 +37,14 @@ export function deleteCount(r: Range, kind: 'row' | 'col', used: number): number
   return (reaches(r, kind) ? Math.min(hi, Math.max(lo, used)) : hi) - lo + 1;
 }
 
+/**
+ * How many rows (columns) Group groups: as deleteCount, but at most MAX_LINES past the cells in use,
+ * as each keeps an outline level of its own (a million of them would take minutes to draw and save).
+ */
+export function groupCount(r: Range, kind: 'row' | 'col', used: number): number {
+  return Math.min(deleteCount(r, kind, used), Math.max(used - (kind === 'row' ? r.r1 : r.c1) + 1, MAX_LINES));
+}
+
 /** A block as far as its cells go: a side that runs to the end of the sheet stops at the cells in use. */
 export function usedPart(r: Range, lastRow: number, lastCol: number): Range {
   return {

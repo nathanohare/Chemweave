@@ -19,12 +19,13 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
-import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup } from './labels';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
+import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
-import { metalCarbonyl } from './hapto';
+import { hapticAllene, metalCarbonyl } from './hapto';
 import { ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
+import { metalEnds } from './later-joins';
 import { drawnAsSingle } from './aromatic';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -142,13 +143,6 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   NCCH3: { l: 1, x: 0 },
 });
 
-/** The group number of a d-block (or s- or p-block) metal; f-block metals aren't counted. */
-export function groupNumber(z: number): number | null {
-  const p = tablePosition(z);
-  if (!p || p.row > 7) return null;
-  return p.col;
-}
-
 /** The atoms bonded to `id` (through ordinary bonds and through a ring's middle). */
 function neighbours(doc: Doc, id: number): number[] {
   const out: number[] = [];
@@ -187,9 +181,16 @@ const MAX_LABEL_LIGANDS = 24;
 
 /**
  * Formula-style metal labels with their ligands written in (PdCl2, Pd(PPh3)4, RhCl(PPh3)3): the
- * metal and its ligands, or null when the label isn't one metal followed by ligands.
+ * metal and its ligands, or null when the label isn't one metal followed by ligands. (A charge typed at
+ * its end, PdCl3−, is the metal's charge, not a ligand: countElectrons.)
  */
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
+  label = label.trim();
+  if (/[+\-−]$/.test(label)) {
+    // (Pd(PPh3)22+ is not 22 phosphines: with two digits before the sign, which is the count isn't clear)
+    if (/\D\d{2,}[+\-−]$/.test(label)) return null;
+    label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
+  }
   if (!NICKNAMES[label]) label = metalFormula(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
@@ -270,6 +271,35 @@ function spelledAnionAt(text: string): string | null {
   }
   return null;
 }
+
+/**
+ * A label with its metal written last (Cl2Pd, Br2Ni, (Ph3P)2Pd, MePd), read as metalLabelParts reads
+ * it metal first, or null. Only where what comes before splits into whole ligands either way round:
+ * halogens and H, or one abbreviation, and groups in brackets. Ph3PAu and MeOPd, written from the far
+ * end of the ligand in, would come apart (P and Ph, Me and O), and an abbreviation beside a halogen or
+ * another abbreviation can be one ligand (PhINi iodobenzene's I, ClPhPd a chlorophenyl), so they
+ * aren't read.
+ */
+function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
+  const text = metalFormula(label.trim());
+  if (NICKNAMES[label] || leadingMetal(text) !== null) return null;
+  const last = /^(.+?)([A-Z][a-z]?)$/.exec(text);
+  if (!last || !isMetal(elementNumber(last[2]) ?? 0) || GROUP_LIKE.has(last[2])) return null;
+  const parts = metalLabelParts(last[2] + last[1]);
+  const bracketed = new Set([...last[1].matchAll(/\(([^()]+)\)/g)].map((m) => m[1]));
+  const whole = (name: string) => WHOLE_LIGANDS.has(name) || bracketed.has(name) || !!NICKNAMES[name];
+  if (!parts || !isMetal(parts.z) || !parts.ligands.length || !parts.ligands.every(whole)) return null;
+  const open = new Set(metalLabelParts(last[2] + last[1].replace(/\([^()]+\)\d*/g, ''))?.ligands);
+  return open.size > 1 && [...open].some((name) => !WHOLE_LIGANDS.has(name)) ? null : parts;
+}
+const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
+
+/**
+ * Whether a metal has only a typed charge, and one that may be a charge of more than one or a count and a
+ * charge of one (PdCl42−, [PtCl4]2−, (PPh3)2Pd2+): a label not read for its ligands that ends in a digit and
+ * a sign. Fe3+ and PdCl3− are read.
+ */
+const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /\d[+\-−]\s*$/.test(a.label) && !metalLabelParts(a.label);
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
 const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se']);
@@ -575,7 +605,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (a charge typed in a label that is just an element, O− or N3−, as one drawn on the atom: the
   // bare atom it is read as below (bareLabelElement); a group's typed charge, CH3CO2−, stays the
   // label's, as it gives its pair)
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return !a ? 0 : a.charge || (a.label && bareLabelElement(a) !== null ? ionCharge(a) : 0); };
+  // (a metal's own, or else the one typed in its label, PdCl3−, when it is clear)
+  const metalCharge = new Map(metals.map((m) => {
+    const a = doc.atoms.get(m)!;
+    return [m, unclearCharge(a) ? 0 : ionCharge(a.label ? { ...a, label: a.label.trim() } : a)];
+  }));
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : a.charge || (a.label && bareLabelElement(a) !== null ? ionCharge(a) : 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -622,7 +657,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (only a label that starts with a metal: ClPd or ClAlEt2 is the metal written last, below, not a
       // chlorine with a Pd or Al ligand; outside review of PR #1318)
       const read = metalLabelParts(a.label);
-      const parts = read && isMetal(read.z) ? read : null;
+      const parts = read && isMetal(read.z) ? read : metalLastParts(a.label);
       if (parts) z = parts.z;
       else {
         // a label that can't be read for its ligands but starts with a metal ([Pd], Pd-X) is counted
@@ -633,10 +668,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const lead = leadingMetal(a.label) ?? (head && !head.dummy && isMetal(head.z) ? head.z : null);
         if (lead === null) continue;
         z = lead;
-        notes.get(m)!.push(`The label ${a.label} isn't read for its ligands.`);
+        notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${unclearCharge(a) ? ' or its charge' : ''}.`);
       }
       metalZ.set(m, z);
-      const oxo = parts ? labelOxo(z, parts.ligands, a.charge) : false;
+      const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
         const c = oxo && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
@@ -684,11 +719,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // a ring or π-bond bonded through its middle: ηⁿ, X for an odd number of atoms, then L for each pair
     if (a.multi) {
       const n = a.multi.length;
-      const name = `η${sup(n)}-${n === 2 ? 'alkene' : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
-      for (const b of toMetal) add(metalOf(b), { name, l: Math.floor(n / 2), x: n % 2, z: 0, hapto: n });
+      // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
+      const allene = hapticAllene(doc, a.multi);
+      const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (a.multi.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
+      for (const b of toMetal) add(metalOf(b), { name, l: allene ? 2 : Math.floor(n / 2), x: allene ? 0 : n % 2, z: 0, hapto: n });
       // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
       const charged = a.multi.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
-      if (charged !== undefined && n % 2) credit(charged, toMetal.length);
+      if (charged !== undefined && n % 2 && !allene) credit(charged, toMetal.length);
       // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
       // gives the metal nothing, as in ferrocenecarboxylate)
       for (const r of a.multi) ownCounted.add(r);
@@ -764,6 +801,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // an electron, X, and a chelate's second line is the N's lone pair, L)
       const g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(a.label, others);
       const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
+      // (lines joined together where one at a time can't be right, both at the N of H2NCH2CH2 or two to
+      // a bridging CN: as the molfile writer joins them)
+      const ends = metalEnds(doc, id);
+      if (ends.size) {
+        for (const b of plain) if (ends.get(b.id)?.gives) pair(id, metalOf(b), a.label);
+        const own = plain.filter((b) => !ends.get(b.id)?.gives);
+        if (own.length) share1(a.label, own.reduce((s, b) => s + b.order, 0), own);
+        continue;
+      }
       // (a metal's line to a later atom of the label joined as that atom's own bond (labelJoinAt), the O
       // of CH2CH(Me)O with a Cl on its CH2, shares an electron, X, as the molfile writer saves it,
       // whatever the label's first atom would give)
@@ -791,7 +837,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const head = g?.atoms[0];
       const low = head && !head.dummy ? lowestValence(head.z, (head.charge ?? 0) + a.charge) : undefined;
       const inner = g ? valenceOfBonds(g.bonds.filter((x) => x.a === 0 || x.b === 0).map((x) => x.order), head?.z) + (head?.hCount ?? 0) : 0;
-      const room = low === undefined ? plain.reduce((s, b) => s + b.order, 0) : Math.max(0, low - inner - others);
+      // (past its lowest valence, up to its next one: a sulfonyl's S(=O)2R shares an electron, as labelDonates has it)
+      const room = low === undefined ? plain.reduce((s, b) => s + b.order, 0) : low > inner + others ? low - inner - others : metalBondRoom(head!.z, inner + others, (head!.charge ?? 0) + a.charge) ?? 0;
       share1(a.label, room, plain);
       continue;
     }
