@@ -8,7 +8,7 @@
 // where the structure was. Ring systems that can't be made of regular polygons (bridged
 // rings such as norbornane) keep their drawn shape, resized.
 
-import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
+import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG, inPolygon } from '../geom';
 import { Doc, isWedge, outsideValence, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
 import { hasAttachDiamond } from '../render/atom-marks';
 import { fullStyle } from '../render/highlight';
@@ -19,7 +19,7 @@ import { flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './rin
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, notCovalent, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength, labelElement, lonePairBent } from './chemgeom';
-import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
+import { atomsOnBonds, countCrossings, CROSSING, segmentsCross, untangleSystem } from './untangle';
 
 export interface CleanAtom {
   x: number;

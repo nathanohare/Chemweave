@@ -5,7 +5,7 @@
 
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
-import { perp, norm, sub, add, mul, crosses } from '../geom';
+import { perp, norm, sub, add, mul, crosses, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 
@@ -112,15 +112,6 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
   return best ? { other: best.other, spine: spineOf(best.other) } : null;
 }
 
-function inside(p: Vec, poly: Vec[]): boolean {
-  let c = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i], b = poly[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
-  }
-  return c;
-}
-
 /** Every labeled repeat group in the drawing. */
 export function repeatGroups(doc: Doc): RepeatGroup[] {
   const out: RepeatGroup[] = [];
@@ -132,7 +123,7 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
     // the four ends in order round the region (the spines run opposite ways when facing)
     const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
     const poly = sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
-    const inner = [...doc.atoms.values()].filter((at) => inside(at, poly)).map((at) => at.id);
+    const inner = [...doc.atoms.values()].filter((at) => inPolygon(at, poly)).map((at) => at.id);
     const inSet = new Set(inner);
     const crossing: RepeatGroup['crossing'] = [];
     const seen = new Set<number>();

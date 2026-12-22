@@ -2,8 +2,7 @@
 // Select over a page or a sheet's cells. The drawing area has its own (editor.ts); both make the
 // same lines of ink (design/ink.ts) with the same pens. Everything here is in points.
 
-import type { Rect, Vec } from '../geom';
-import { insidePolygon } from '../chem/label-align';
+import { inPolygon, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { inkClipHtml, inkFromClip } from '../design/ink-clip';
 import { inkCursor } from '../editor/cursors';
@@ -264,7 +263,7 @@ export class PageInk {
     const near = 5 / this.host.scale();
     const small = loop.every((p) => Math.hypot(p.x - loop[0].x, p.y - loop[0].y) < near);
     for (const l of this.host.lines()) {
-      const got = small ? lineNear(l.pts, l.width, loop[0], near) : l.pts.filter((p) => insidePolygon(p, loop)).length * 2 > l.pts.length;
+      const got = small ? lineNear(l.pts, l.width, loop[0], near) : l.pts.filter((p) => inPolygon(p, loop)).length * 2 > l.pts.length;
       if (got) this.selected.add(l.id);
     }
     this.on = this.host.page();

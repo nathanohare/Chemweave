@@ -5,7 +5,7 @@
 
 import { inkNearest, labelLetters } from '../chem/label-ink';
 import { newTextLook } from '../chem/arrow-text';
-import { labelPieces, styleLabel, type AlkylLook } from '../chem/labels';
+import { chargePrefs, labelPieces, styleLabel, type AlkylLook } from '../chem/labels';
 import { Doc, type Atom } from '../model';
 import { lookCaption } from '../editor/tied-look';
 import { placeAttached } from '../editor/attached';
@@ -492,6 +492,33 @@ export function chargeSwatch(circled: boolean, style?: DocStyle): HTMLElement {
     applyCharge(doc, n.id, 1, circled, (a, size) => symbolSpot(doc, measureOf(doc), a.id, [], size).at);
   });
   return thumb(doc, SWATCH_W, SWATCH_H, SWATCH_SCALE);
+}
+
+/** A drawing with its label charges placed as these settings place them. */
+function chargesThumb(build: (doc: Doc, L: number) => void, prefs: Partial<typeof chargePrefs>, style: DocStyle | undefined, h = SWATCH_H): HTMLElement {
+  const doc = new Doc();
+  if (style) doc.style = { ...style };
+  doc.bulk(() => build(doc, doc.style.bondLength));
+  const was = { ...chargePrefs };
+  Object.assign(chargePrefs, { clear: false, outside: false }, prefs);
+  try { return thumb(doc, SWATCH_W, h, SWATCH_SCALE); } finally { Object.assign(chargePrefs, was); }
+}
+
+/** An alkoxide whose bond runs up past the O⁻'s charge: cut short there, or the charge moved out of its way. */
+export function chargeClearSwatch(clear: boolean, style?: DocStyle): HTMLElement {
+  return chargesThumb((doc, L) => {
+    const o = doc.addAtom(0, 0, 8, { charge: -1 }), a = doc.addAtom(L * 0.866, -L / 2), b = doc.addAtom(L * 1.732, 0);
+    doc.addBond(o.id, a.id, 1);
+    doc.addBond(a.id, b.id, 1);
+  }, { clear }, style);
+}
+
+/** A pyrylium with its O at the bottom, its + inside the ring or outside it (half as tall again as the others, so the sign can be read). */
+export function chargeOutsideSwatch(outside: boolean, style?: DocStyle): HTMLElement {
+  return chargesThumb((doc, L) => {
+    const ring = Array.from({ length: 6 }, (_, i) => { const t = Math.PI / 2 + (i * Math.PI) / 3; return doc.addAtom(L * Math.cos(t), L * Math.sin(t), i ? 6 : 8, i ? {} : { charge: 1 }).id; });
+    ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+  }, { outside }, style, 1.5 * SWATCH_H);
 }
 
 /** A counterion typed as text, with the charge it gets when typed (BF₄ → BF₄⁻), or as typed, at SWATCH_SCALE. */
