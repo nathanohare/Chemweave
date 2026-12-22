@@ -9,6 +9,7 @@ import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { SYMBOLS } from './chem/elements';
+import { hybridsOnPage, hybridsPlain } from './chem/hybrid';
 import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -274,6 +275,12 @@ export interface Atom {
    * in place of the automatic one (chem/electrons.ts). Not set: everything automatic.
    */
   ecount?: ElectronCountSettings;
+  /**
+   * In a drawn resonance hybrid: this atom's charge and unpaired electron are shown for the whole ion, not on the atom
+   * ('charge': only the charge, nitrogen dioxide's unpaired electron being on its nitrogen in each structure).
+   * See chem/hybrid.ts. Goes when either is changed.
+   */
+  hybrid?: true | 'charge';
   /**
    * The pairing chosen by hand for a step across an equivalency sign into this structure (Animate
    * Reaction, a '(turn)' step): the sign is only lines, so it is kept on one atom of the structure
@@ -544,6 +551,9 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
   };
 }
 
+/** Whether a bond of this order can have its second (or third) line drawn this way: a double bond any way, a triple bond dashed. */
+export const line2Fits = (order: number, line2: Bond['line2']): boolean => !line2 || order === 2 || (order === 3 && line2 === 'dash');
+
 /**
  * Give `out`, a copy of part of a drawing with the same ids, the labels of the drawing as they are now.
  * Where they are still being worked out the copy has its own worked out (frozenStereo), and is told what the
@@ -609,7 +619,8 @@ export interface Bond {
   crossing?: number[];
   /**
    * How a double bond's second line is drawn, where it isn't a plain line (ChemDraw's Display2):
-   * dashed (a partial double bond, as in an amide's resonance form), bold or hashed.
+   * dashed (a partial double bond, as in an amide's resonance form), bold or hashed. A triple bond's third
+   * line may be dashed too (a bond between double and triple, as in an azide's resonance hybrid).
    */
   line2?: 'dash' | 'bold' | 'hash';
   /** Which character of a1's label the bond meets, counted from 0 (ChemDraw's BeginAttach; unset is the default). */
@@ -618,6 +629,11 @@ export interface Bond {
   endAttach?: number;
   /** The person chose to ignore this bond's chemistry warnings. */
   ignoreWarnings?: boolean;
+  /**
+   * In a drawn resonance hybrid: the order its lines are drawn with (1.5 with a dashed second line, 2, or 3 with a
+   * dashed third line), where `order` is the best resonance structure's (chem/hybrid.ts). Goes when the bond is given an order.
+   */
+  hybrid?: 1.5 | 2 | 3;
   /**
    * A hapto bond (to a multicentre point) drawn as a line from the metal to each of the point's
    * atoms, rather than one line to their middle.
@@ -2975,6 +2991,7 @@ export class Doc {
     this.touch('a', id);
     const n = { ...a, ...patch, id };
     if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
+    if (n.hybrid && !('hybrid' in patch) && (n.charge !== a.charge || n.radical !== a.radical)) { delete n.hybrid; if (!('hideCharge' in patch)) delete n.hideCharge; }
     // a contracted label's group belongs to the label it was made with: new label text (typed,
     // replaced, pasted or set in the Properties pane) stands for what it says, not the old group (#351)
     // (the mass number it kept was the group's attachment atom's: [13CH2]CC contracted as a label, #351)
@@ -3118,8 +3135,8 @@ export class Doc {
     const id = extra.id ?? this.newId();
     this.touch('b', id);
     const b: Bond = { id, a1, a2, order, display, dpos: 'auto', ...extra };
-    // (a second line is a double bond's: one given for another order is not kept, as updateBond has it)
-    if (b.order !== 2) delete b.line2;
+    // (a second line's style given for an order that has none is not kept, as updateBond has it)
+    if (!line2Fits(b.order, b.line2)) delete b.line2;
     this.rawSet('b', id, b);
     return b;
   }
@@ -3131,6 +3148,7 @@ export class Doc {
     const next: Bond = { ...b, ...patch, id };
     // (a ChemDraw order kept from the file goes once the bond is given another order)
     if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
+    if (next.hybrid && 'order' in patch && !('hybrid' in patch)) { delete next.hybrid; if (!('dpos' in patch)) next.dpos = 'auto'; }
     // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
     // chair's; a recolor or another change that leaves its look keeps it)
     if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;
@@ -3141,8 +3159,8 @@ export class Doc {
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
-    // (a dashed, bold or hashed second line is a double bond's: a bond given another order loses it, so it doesn't come back when the bond is made double again)
-    if (('order' in patch || 'line2' in patch) && next.order !== 2 && next.line2) delete next.line2;
+    // (a dashed, bold or hashed second line is a double bond's, and a dashed third line a triple bond's: a bond given another order loses it, so it doesn't come back when the bond is changed back)
+    if (next.line2 && (!line2Fits(next.order, next.line2) || (next.order !== b.order && !('line2' in patch)))) delete next.line2;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);
@@ -3329,6 +3347,7 @@ export class Doc {
       for (const x of c.captions) this.rawSet('c', x.id, clone(x));
       for (const x of c.arrows) this.rawSet('r', x.id, arcInBounds(clone(x)));
       for (const x of c.shapes) this.rawSet('s', x.id, clone(x));
+      if (!hybridsOnPage.allowed) hybridsPlain(this);
     });
     this.allDirty = true;
   }
