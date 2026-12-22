@@ -160,6 +160,11 @@ const WARN = {
   damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
+  damagedNotes: 'The footnotes or endnotes of this file were damaged and were left out; the text was read.',
+  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
+  damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
+  damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
+  damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
   cellMarks: 'Index entries and marked citations inside tables drawn as figures were left out (those in tables in the text are kept).',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
@@ -1347,7 +1352,7 @@ class DocxReader {
   private readFontTable(): void {
     const path = this.pkg.relOfType(this.main, DOCX_REL.fontTable);
     let root: Element | null | undefined = null;
-    try { root = path ? this.pkg.xml(path)?.documentElement : null; } catch { root = null; }
+    root = this.optionalXml(path, 'damagedFonts')?.documentElement;
     if (!root) return;
     for (const f of Array.from(root.getElementsByTagNameNS(W_NS, 'font'))) {
       const name = f.getAttributeNS(W_NS, 'name');
@@ -1378,9 +1383,10 @@ class DocxReader {
 
   /** Other programs' data, kept as it is; Chem4Word's structures by their id. */
   private readKept(): void {
+    // (first, so a damaged font table, dropped as it is read, is not kept and written back)
+    this.readFontTable();
     // (with Word's building blocks stored in the file, and its list of the people who commented)
     this.kept = readKeptParts(this.pkg, { main: this.main, ours: (root) => root.namespaceURI === MODEL_NS, ownProp: (name) => /^ZOTERO_PREF_\d+$/.test(name), theme: true, trees: [GLOSSARY_REL, PEOPLE_REL, DOCX_REL.fontTable] });
-    this.readFontTable();
     for (const x of this.kept?.xml ?? []) {
       const guid = cmlGuid(x.xml);
       if (guid) this.cml.set(guid, x.xml);
@@ -1570,7 +1576,7 @@ class DocxReader {
     if (!m) {
       m = new Map();
       const path = this.pkg.relOfType(this.main, end ? DOCX_REL.endnotes : DOCX_REL.footnotes);
-      const root = path ? this.pkg.xml(path)?.documentElement : null;
+      const root = this.optionalXml(path, 'damagedNotes')?.documentElement ?? null;
       for (const n of root ? kids(root, end ? 'endnote' : 'footnote') : []) {
         const t = this.a(n, 'type');
         if (!t || t === 'normal') m.set(this.a(n, 'id') ?? '', n);
@@ -2503,7 +2509,7 @@ class DocxReader {
    */
   private readComments(): { comments: Record<number, CommentThread>; replies: Set<number> } | null {
     const path = this.pkg.relOfType(this.main, DOCX_REL.comments);
-    const root = path ? this.pkg.xml(path)?.documentElement : null;
+    const root = this.optionalXml(path, 'damagedComments')?.documentElement ?? null;
     if (!root) return null;
     const notes = new Map<number, CommentNote & { para: string }>();
     for (const c of kids(root, 'comment')) {
@@ -2523,7 +2529,7 @@ class DocxReader {
       notes.set(id, { author: this.a(c, 'author') ?? '', date: fromWordDate(this.a(c, 'date') ?? ''), text, para: last?.getAttributeNS(W14_NS, 'paraId') ?? '', ...(runs ? { runs } : {}), ...(Object.keys(word).length ? { word } : {}) });
     }
     // Word 365 keeps each comment's time in UTC too, by a lasting id found from its paragraph id
-    const part = (rel: string) => { const at = this.pkg.relOfType(this.main, rel); return at ? this.pkg.xml(at)?.documentElement ?? null : null; };
+    const part = (rel: string) => this.optionalXml(this.pkg.relOfType(this.main, rel), 'damagedCommentTimes')?.documentElement ?? null;
     const durable = new Map<string, string>(), utc = new Map<string, string>();
     for (const e of [...(part(DOCX_REL.commentsIds)?.getElementsByTagNameNS(W16CID_NS, 'commentId') ?? [])]) durable.set(e.getAttributeNS(W16CID_NS, 'paraId') ?? '', e.getAttributeNS(W16CID_NS, 'durableId') ?? '');
     for (const e of [...(part(DOCX_REL.commentsExtensible)?.getElementsByTagNameNS(W16CEX_NS, 'commentExtensible') ?? [])]) utc.set(e.getAttributeNS(W16CEX_NS, 'durableId') ?? '', e.getAttributeNS(W16CEX_NS, 'dateUtc') ?? '');
@@ -2537,7 +2543,7 @@ class DocxReader {
     // which comment each reply answers, and which are resolved
     const parent = new Map<string, string>(), done = new Set<string>();
     const exPath = this.pkg.relOfType(this.main, DOCX_REL.commentsExtended);
-    const ex = exPath ? this.pkg.xml(exPath)?.documentElement : null;
+    const ex = this.optionalXml(exPath, 'damagedComments')?.documentElement ?? null;
     for (const e of ex ? [...ex.getElementsByTagNameNS(W15_NS, 'commentEx')] : []) {
       const pid = e.getAttributeNS(W15_NS, 'paraId') ?? '';
       const up = e.getAttributeNS(W15_NS, 'paraIdParent');
@@ -4850,7 +4856,7 @@ class DocxReader {
 
   /** A header or footer read as paragraphs, with its pictures, tables and fields (its pictures from its own part). */
   private hfBody(path: string): HfBody {
-    const root = this.pkg.xml(path)?.documentElement;
+    const root = this.optionalXml(path, 'damagedHeaders')?.documentElement;
     if (!root) return { runs: [{ text: '' }] };
     // Word's watermark shapes are the page's look, not the header's
     for (const pict of Array.from(root.getElementsByTagNameNS(this.W, 'pict'))) {
@@ -4886,7 +4892,7 @@ class DocxReader {
   /** A header or footer: its text at the left, centre and right, and where its page number is. */
   private hfPart(path: string | null): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean } {
     const zones: [string, string, string] = ['', '', ''];
-    const root = path ? this.pkg.xml(path)?.documentElement : null;
+    const root = this.optionalXml(path, 'damagedHeaders')?.documentElement ?? null;
     if (!root) return { zones, page: null, rich: false };
     let rich = false;
     let page: { zone: number; prefix: string } | null = null;
@@ -5081,7 +5087,7 @@ class DocxReader {
     const border = this.pageBorderOf(sect);
     if (border) t.pageBorder = border;
     const head = this.relTarget(rAttr(kids(sect, 'headerReference').find((e) => (this.a(e, 'type') ?? 'default') === 'default'), 'id'));
-    const hroot = head ? this.pkg.xml(head)?.documentElement : null;
+    const hroot = this.optionalXml(head, 'damagedHeaders')?.documentElement ?? null;
     const shape = hroot ? Array.from(hroot.getElementsByTagNameNS('*', 'shape')).find((e) => /^PowerPlusWaterMarkObject/.test(e.getAttribute('id') ?? '')) : undefined;
     const tp = shape && Array.from(shape.getElementsByTagNameNS('*', 'textpath'))[0];
     const text = tp?.getAttribute('string');
