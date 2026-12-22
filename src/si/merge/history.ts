@@ -20,6 +20,7 @@
 
 import { differences, newState, State, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
 import { HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
+import { lostIn, unreadable } from './check';
 import { changesOf, decisionOn, type DecisionDraft, type Draft } from './record';
 import { hashText, isObj, isValue, regOf, type Reg } from './registers';
 
@@ -143,6 +144,22 @@ export function combine(a: History, b: History): History {
   if (a.id !== b.id) throw new OtherHistoryError('These two projects do not share a history.');
   const h: History = { id: a.id, state: newState(a.state.start), ranks: new Map(a.ranks) };
   addEntries(h, [...a.state.entries, ...b.state.entries], b.ranks);
+  return h;
+}
+
+/** A merge that would lose something (`lost`: what). Nothing may be written then: both copies stay as they were. */
+export class LostError extends Error { constructor(readonly lost: string[]) { super(`Putting these two copies together would lose something: ${lost.slice(0, 5).join(', ')}`); } }
+/**
+ * Two copies put together, looked over before anyone uses it: every entry of both is in it, all
+ * they entered is there or waits, for everyone and for `who` (whose working copy this is, if it
+ * is one), and it can be written as files and read again. Throws LostError when not.
+ */
+export function mergeChecked(a: History, b: History, blobs: Blobs, who: string | null = null): History {
+  const h = combine(a, b), have = new Map(h.state.entries.map((e) => [e.id, e])), lost: string[] = [];
+  for (const e of [...a.state.entries, ...b.state.entries]) { const x = have.get(e.id); if (!x || (x !== e && contentOf(x) !== contentOf(e))) lost.push(e.id); }
+  lost.push(...lostIn(h.state, who), ...unreadable(h.state.items, blobs));
+  if (who !== null) lost.push(...unreadable(h.state.view(who).items, blobs));
+  if (lost.length) throw new LostError([...new Set(lost)]);
   return h;
 }
 

@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { viewOf, type Conflict } from '../src/si/merge/engine';
 import { restoring, undoing } from '../src/si/merge/record';
 import { addEntry, combine, openHistory, stateAt, type History } from '../src/si/merge/history';
+import { lostIn, unreadable } from '../src/si/merge/check';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
 import { C, C2, dec, dice, enc, GP, ownCopy, Person, read, reopen, S, sameItems, shared } from './si-merge-helpers';
@@ -71,7 +72,7 @@ class Run {
   /** One person changes their files and saves. */
   save(p: Person, act: () => string | void): void {
     p.save();
-    const files = wordsIn(p.files), waits = this.waits(p), other = shared(p);
+    const files = wordsIn(p.files), waits = this.waits(p), other = shared(p), open = p.open, before = new Map(p.files);
     const what = act();
     if (!what) return;
     this.log.push(`${p.who}: ${what}`);
@@ -84,6 +85,9 @@ class Run {
     const all = this.has(p);
     // (who takes something out as a whole takes out both versions of what waited in it)
     const whole = /^deletes ([cs]-\w+)/.exec(what)?.[1] ?? (/^(deletes the table|rows|columns)/.test(what) ? TABLE : /^deletes the procedure/.test(what) ? GP : null);
+    // (what is deleted for good goes with what waited in it, which they had before them)
+    const inTrash = (key: string): boolean => [...before.keys()].some((k) => k.startsWith('trash/') && (k.includes(`/${key.slice(0, key.indexOf(':'))}_`) || key.startsWith(`:${k}`)));
+    for (const o of open) if (/for good$/.test(what) ? o.key.startsWith(whole!) : what === 'empties the Trash' && inTrash(o.key)) for (const w of this.saidBy(p, JSON.stringify(o))) if (!all.has(w)) this.removed.add(w);
     if (whole) for (const w of wordsIn(new Map([...other].filter(([k]) => k.includes(whole))))) if (!all.has(w)) this.removed.add(w);
     expect(waits.filter((w) => !all.has(w) && !this.removed.has(w)), `what waited still waits after ${what}`).toEqual([]);
     this.look(p);
@@ -92,8 +96,10 @@ class Run {
   entry(p: Person, what: string, about: Set<string>, make: () => void): void {
     p.save();
     this.log.push(`${p.who}: ${what}`);
-    const before = this.has(p);
+    const before = this.has(p), refs = (): string[] => { try { return (JSON.parse(dec(p.files.get('references.json')) || '[]') as { id: string }[]).map((o) => o.id); } catch { return []; } }, had = refs();
     make();
+    // (a reference put back is put beside the ones they have)
+    for (const id of refs()) if (!had.includes(id)) this.refs.set(id, new Set([...(this.refs.get(id) ?? []), ...had]));
     const after = this.has(p), gone = [...before].filter((w) => !after.has(w));
     expect(gone.filter((w) => !about.has(w) && !this.removed.has(w)), `${what} touches only what it is about`).toEqual([]);
     for (const w of gone) this.removed.add(w);
@@ -107,6 +113,7 @@ class Run {
     p.get(from);
     const after = this.has(p);
     expect([...before].filter((w) => !after.has(w) && !this.removed.has(w)), `${p.who} has all they had after getting ${from.who}`).toEqual([]);
+    expect(lostIn(p.h.state, p.who), `the merge's own check after ${p.who} got ${from.who}`).toEqual([]);
     this.look(p);
   }
   wordsOfConflict(p: Person, c: Conflict): Set<string> {
@@ -222,6 +229,7 @@ class Run {
 
   /** What must hold for one computer's copy. */
   check(h: History, blobs: Person['blobs'], name: string): void {
+    expect([lostIn(h.state), unreadable(h.state.items, blobs)], `${name}: the merge's own check`).toEqual([[], []]);
     const s = h.state, got = filesOf(s.items, blobs, new Map()), f = got.files;
     expect(got.missing, `${name}: all files`).toEqual([]);
     const open = s.conflicts.filter((c) => c.state === 'open'), all = new Set([...wordsIn(f), ...words(JSON.stringify(open))]);

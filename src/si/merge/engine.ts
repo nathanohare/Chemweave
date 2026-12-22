@@ -415,7 +415,8 @@ export function names(text: string, id: string): boolean {
   for (let i = text.indexOf(id); id && i >= 0; i = text.indexOf(id, i + 1)) if (!isWord(text[i - 1]) && !isWord(text[i + id.length])) return true;
   return false;
 }
-function rename(text: string, to: ReadonlyMap<string, string>): string {
+/** A text with IDs it names renamed. */
+export function rename(text: string, to: ReadonlyMap<string, string>): string {
   for (const [id, by] of to) {
     if (!names(text, id)) continue;
     let out = '', from = 0;
@@ -467,6 +468,8 @@ export class View {
     }
   }
   #leave(l: readonly Ver[]): void { for (const v of l) this.#out.add(v); }
+  /** Whether a version doesn't count here. */
+  isHidden(v: Ver): boolean { return this.#out.has(v); }
   /** A deletion that waits, of something that isn't there anyway (or of a comment that was answered): nothing to decide. */
   isQuiet(g: Group): boolean { return g.kind === 'reopen' || !g.of.some((v) => this.has(v.reg)); }
   /** Whether what a deletion was of is there: its folder in the project, or its file. */

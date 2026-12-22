@@ -1,7 +1,7 @@
 // What one person does to an SI project, as changes to its registers (engine.ts): a save, a
 // decision, a step back, and putting the whole project back to an earlier version.
 
-import { dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
+import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
 import { differences, filesOfForm, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { parseAnchor } from '../flag-threads';
 import { SNAPSHOTS_DIR } from '../snapshot';
@@ -240,6 +240,12 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     const item = key.replace(/@(order|obj)$/, '');
     if (!done.has(item)) { done.add(item); piece(item); }
   }
+  // (what comes back as they had it: what others moved into it meanwhile, which they did not see, waits beside that)
+  const isBack = (key: string): boolean => { const c = w.changes.get(key); return !!c && c.after !== null && !inTrash(placeOf(c.after)); };
+  for (const g of s.groups) if (g.contested && g.kind === 'folder' && g.entry.who === who && g.of.some((v) => isBack(v.key))) for (const v of g.touches) {
+    const has = view.shown(v.key);
+    if (v.reg.type === 'in' && !w.changes.has(v.key) && now.has(atKey(v.reg.owner)) && has && has !== v && view.isHidden(v)) w.write(v.key, has.value);
+  }
   together(w, now, view, gone, dropped);
   mergedReferences(w);
   for (const c of w.changes.values()) { const on = c.after === null ? undefined : goesWith(view, c.key); if (on) c.on = withNew(w, c.key, on); }
@@ -401,7 +407,8 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
 export function undoing(s: State, who: string, e: Entry, which: readonly Change[] = e.changes): Draft & { stuck: string[] } {
   const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
   const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v ? [v] : []; });
-  const holders = all.filter((v) => !v.undo && ['in', 'file', 'row', 'col'].includes(v.reg.type));
+  const hasParts = (v: Ver): boolean => ['in', 'file', 'row', 'col'].includes(v.reg.type);
+  const holders = all.filter((v) => !v.undo && hasParts(v));
   const before = (v: Ver): Ver | undefined => v.over[0];
   /** Whether a part belongs to a holder. */
   const partOf = (k: string, h: Reg): boolean => {
@@ -410,16 +417,22 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (h.type === 'file') return r.file === h.file;
     return r.item === h.item && (h.type === 'row' ? r.part === h.part && (r.type === 'cell' || r.type === 'pos') : r.type === 'cell' ? r.col === h.part : r.part === h.part && r.type === 'pos');
   };
+  /** What was changed in a holder since. */
+  const sinceIn = (v: Ver): string[] => [...s.regs()].filter((k) => { const x = view.shown(k); return !!x?.entry && x !== v && (x.ord > v.ord || !hasSeen(e, x.entry)) && partOf(k, v.reg); });
   // what was made then goes whole, or stays whole
   const stays = new Set<Ver>(), goes = new Set<Ver>(), left = new Set<string>();
   const made = holders.filter((v) => isThere(v.reg, v.value) && !isThere(v.reg, before(v)?.value ?? null));
   for (const v of made) {
     if (view.shown(v.key) !== v) { stays.add(v); stuck.add(v.key); continue; }
-    const since: string[] = [];
-    for (const k of s.regs()) { const x = view.shown(k); if (x?.entry && x !== v && (x.ord > v.ord || !hasSeen(e, x.entry)) && partOf(k, v.reg)) since.push(k); }
+    const since = sinceIn(v);
     if (since.length) { stays.add(v); for (const k of since) stuck.add(k); }
     // (what brought something back only stops counting: it is deleted again as it was, waiting for whom it waited)
     else if (!before(v)?.group) goes.add(v);
+  }
+  // (and what was brought back by taking back that it was deleted)
+  for (const v of all) if (v.undo && hasParts(v) && isThere(v.reg, view.shown(v.key)?.value ?? null) && !isThere(v.reg, v.undo.value)) {
+    const since = sinceIn(v);
+    if (since.length) { stays.add(v); for (const k of [v.key, ...since]) stuck.add(k); }
   }
   for (const v of stays) {
     left.add(v.key);

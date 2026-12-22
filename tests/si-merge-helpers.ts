@@ -2,7 +2,7 @@
 
 import { expect } from 'vitest';
 import { viewOf, type Conflict } from '../src/si/merge/engine';
-import { addEntry, combine, historyFiles, openHistory, rankAll, record, withoutHistory, type History } from '../src/si/merge/history';
+import { addEntry, historyFiles, mergeChecked, openHistory, rankAll, record, withoutHistory, type History } from '../src/si/merge/history';
 import { filesOf, itemsOf, type Blobs, type Files, type Items } from '../src/si/merge/items';
 import { decisionOn } from '../src/si/merge/record';
 import { fixture } from './si-merge-fixture';
@@ -40,7 +40,7 @@ export class Person {
   }
   /** Take what others saved ('s' is the shared project: each entry gets its place there). */
   get(...others: Person[]): this {
-    for (const o of others) { for (const [k, b] of o.blobs) this.blobs.set(k, b); this.h = combine(this.h, o.h); if (this.who === 's') rankAll(this.h); }
+    for (const o of others) { for (const [k, b] of o.blobs) this.blobs.set(k, b); this.h = mergeChecked(this.h, o.h, this.blobs, this.who === 's' ? null : this.who); if (this.who === 's') rankAll(this.h); }
     return this.show();
   }
   decide(c: Conflict, choice: 'accept' | 'reject', note?: string): this { addEntry(this.h.state, this.me, { decisions: [decisionOn(this.h.state, c, choice, note)] }); return this.show(); }
