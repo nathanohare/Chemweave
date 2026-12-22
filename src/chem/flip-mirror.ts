@@ -5,7 +5,7 @@
 
 import type { Doc } from '../model';
 import { drawnOutMolfile } from './molfile';
-import { axialTags } from './axial';
+import { axialTags, axisSenses, readMol } from './axial';
 
 /** The atoms of every structure that the selected atoms and bonds are part of, the structures a flip turns over. */
 export function flipStructureAtoms(doc: Doc, atoms: Iterable<number>, bonds: Iterable<number>): number[] {
@@ -33,7 +33,8 @@ const showsStereo = (smi: string): boolean => /[@/\\]/.test(smi);
  * SMILES differ. Also true when the engine can't read either (`smiles` gives null or fails), so
  * the warning is given as before, never lost, and when the engine reads no configuration at all
  * before the flip: the chirality is then one it can't read (an allene drawn with a wedge, a biaryl
- * whose ortho group is wedged), so their equal SMILES say nothing of the mirror image. An axis
+ * whose ortho group is wedged), so their equal SMILES say nothing of the mirror image. (Not when each
+ * wedge is on one axis whose groups are alike, a plain biphenyl's: that has no mirror image.) An axis
  * whose Ra or Sa is worked out here (axial.ts) is compared instead, beside any the engine reads:
  * 'axis' when only such an axis changed (with stereocentres kept, a diastereomer).
  */
@@ -42,7 +43,7 @@ export async function flipMadeOtherMolecule(before: string, after: string, smile
   if (!a || !b || a !== b) return true;
   // (one ring of a biaryl flipped on its own, the ring with the wedge, leaves the axis as it was)
   const was = axesOf(before);
-  if (was === '') return !showsStereo(a);
+  if (was === '') return !showsStereo(a) && !onlyAlikeAxis(before);
   const now = axesOf(after);
   return was === null || now === null || (was !== now && 'axis');
 }
@@ -50,6 +51,15 @@ export async function flipMadeOtherMolecule(before: string, after: string, smile
 /** The axes of chirality the engine can't read (an allene's or a biaryl's, drawn with a wedge) and their labels, as one text: empty for none, null when they can't be read. */
 function axesOf(molblock: string): string | null {
   try { const t = axialTags(molblock, [], true); return [...t.atoms, ...t.bonds].map((x) => x.join(' ')).join(';'); } catch { return null; }
+}
+
+/** Whether every wedge and hash is there to show one and the same axis, whose groups are alike (biphenyl's), so it shows no configuration. */
+function onlyAlikeAxis(molblock: string): boolean {
+  const m = readMol(molblock);
+  if (!m) return false;
+  const axes = axisSenses(m);
+  // (two such axes in one molecule can tell each other's groups apart)
+  return axes.length === 1 && !axes[0].ranked && m.bonds.every((b, i) => (b.stereo !== 1 && b.stereo !== 6) || axes[0].shownBy.includes(i));
 }
 
 /**

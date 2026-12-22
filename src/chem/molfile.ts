@@ -10,7 +10,7 @@ import { haptoKekule } from './hapto-kekule';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
-import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, labelGraph, labelJoinAt, laterAtom, readAsWritten, MiniGraph } from './labels';
+import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, MiniGraph } from './labels';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
@@ -1166,6 +1166,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (superoxide, peroxide and the like with their charges, unpaired electron and no hydrogens)
       const charged2 = !a.group && !charged.get(id) ? chargedDiatomic(a.label, own - later, a.charge) : undefined;
       if (charged2) { g = charged2; inGraph = true; }
+      else if (!a.group && unreadIon(a.label, own - later, a.charge)) g = null;
       // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
       // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
       // drawn one is, and the giving atom keeps its own hydrogens)
@@ -1257,7 +1258,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
       for (const [k, orders] of met) used[k] += valenceOfBonds(orders);
       // (B of B(OH)3 − takes it with its four bonds, as a borate is drawn; review F1e-R02)
-      qAt = labelChargeOnRing(doc, a) ? 0 : negativeChargeSite(g.atoms, used, 0, q);
+      qAt = labelChargeOnRing(doc, a) ? 0 : negativeChargeSite(g.atoms, used, 0, q, undefined, g.bonds);
     }
     // A bonded label that is its element with the hydrogens it shows (N, NH on a methyl) means that
     // atom with those hydrogens, whatever the valence rule gives (maintainer, 2026-11-23): its valence is
@@ -1287,7 +1288,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (but a ¹³C or a radical typed HC is its carbon's: labelMarksGoTo; labelZ(g, a.z) differs from a.z only for a hydrogen atom)
     const isoAt = a.isotope ? (a.group ? (labelMarksGoTo(a.z, g.atoms[0]?.z) ? 0 : -1) : labelIsotopeAtom(a.label!, a.z, g.atoms.map((x) => x.z), a.isotope)) : -1;
     const ownIso = isoAt >= 0 && !g.atoms[isoAt].iso ? a.isotope : 0;
-    const ownRad = labelMarksGoTo(a.z, g.atoms[0]?.z, a.group ? null : a.label, 'radical') ? (a.radical === 'singlet' ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0) : 0;
+    // (an ion read whole has its unpaired electron already: superoxide, S2 with a −)
+    const ownRad = !(inGraph && g.atoms.some((x) => x.rad)) && labelMarksGoTo(a.z, g.atoms[0]?.z, a.group ? null : a.label, 'radical') ? (a.radical === 'singlet' ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0) : 0;
     // A group written as SMILES (a nickname, or a contracted label's own group) fixes the hydrogens
     // of its bracketed atoms ([C] of IMes's carbene carbon: none). Where the engine would add more,
     // the atom's valence is written (V2000 vvv, V3000 VAL=), and for the engine, as for a text box

@@ -50,11 +50,18 @@ describe('a long text cell as chemistry', () => {
   }, 30_000); // (up to 2.4 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('a 16,000-character characterisation paragraph saves quickly', async () => {
-    const wb = new Workbook();
-    wb.edit('x', () => wb.sheet.setInput(0, 0, 'NMR: ' + 'δ 7.26 (s, 1H), '.repeat(1000)));
-    const t = performance.now();
-    await writeXlsx(wb, pictures);
-    // about 5 s when every word end read the text from the start
-    expect(performance.now() - t).toBeLessThan(1500);
+    /** The time to save a sheet with `n` peaks in a cell (16 characters each; `shift` makes the text a new one, not looked at before). */
+    const save = async (n: number, shift: number) => {
+      const wb = new Workbook();
+      wb.edit('x', () => wb.sheet.setInput(0, 0, `NMR ${shift}: ` + 'δ 7.26 (s, 1H), '.repeat(n)));
+      const t = performance.now();
+      await writeXlsx(wb, pictures);
+      return performance.now() - t;
+    };
+    // (timed against itself, so a slow machine slows both alike: a text four times as long takes about four times as long,
+    // and took 17 times as long when every word end read the text from the start)
+    await save(250, 1);
+    const short = Math.min(await save(250, 2), await save(250, 3));
+    expect(Math.min(await save(1000, 4), await save(1000, 5)) / short).toBeLessThan(8);
   }, 120_000);
 });

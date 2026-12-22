@@ -959,6 +959,8 @@ export class SiMode {
     this.tree.setAttribute('role', 'tree');
     this.tree.setAttribute('aria-label', 'Sections and compounds');
     this.page = el('div', 'si-page');
+    // (in a narrow window each field's name goes above it, so its boxes get the page's width)
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); }).observe(this.page);
     this.live = this.livePane();
     this.wirePageScroll();
     let collapsed = false;
@@ -4834,8 +4836,12 @@ export class SiMode {
   }
 
   private zoomBar: StatusZoom | null = null;
+  /** The Live Preview is folded to its strip: by hand, or on a page it has nothing to show for. */
+  private get liveShut(): boolean { return this.pane.classList.contains('si-live-off'); }
   /** DocView's 100% (its ACTUAL; doc-view itself loads only with the preview). */
   private static readonly ACTUAL = 96 / 72;
+  /** The preview's zoom when it last showed. */
+  private zoomShown = SiMode.ACTUAL;
 
   /** The status bar's zoom slider, percent and Page Width at its right end, as in the other
    *  modes (G5-34): they zoom the Live Preview, and are dimmed while it is hidden. */
@@ -4844,7 +4850,8 @@ export class SiMode {
       const side = document.querySelector('#status-side');
       if (!side || !on) return;
       this.zoomBar = statusZoom({
-        get: () => ((this.live.view?.zoom ?? SiMode.ACTUAL) / SiMode.ACTUAL) * 100,
+        // (folded, the preview has no width of its own to fit: the zoom it had while it showed)
+        get: () => { if (!this.liveShut) this.zoomShown = this.live.view?.zoom ?? SiMode.ACTUAL; return (this.zoomShown / SiMode.ACTUAL) * 100; },
         set: (pct) => { const v = this.live.view; if (v) { v.setZoom((pct / 100) * SiMode.ACTUAL); v.redraw(); } },
         fit: { label: 'Page Width', icon: FIT_WIDTH_ICON, run: () => { this.live.view?.fitWidth(); this.live.view?.redraw(); } },
         refocus: () => { /* (the typing stays where it was) */ },
@@ -4855,7 +4862,7 @@ export class SiMode {
       side.before(this.zoomBar.el);
     }
     this.zoomBar.el.hidden = !on;
-    const live = on && this.liveOn && !!this.live.view;
+    const live = on && this.liveOn && !this.liveShut && !!this.live.view;
     this.zoomBar.el.classList.toggle('si-zoom-off', !live);
     for (const b of this.zoomBar.el.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) {
       b.disabled = !live;
@@ -4875,8 +4882,10 @@ export class SiMode {
   private liveIdle(): void {
     const idle = this.liveOn && !!this.project && !this.liveAsked && !this.liveTarget();
     const shut = !this.liveOn || idle;
+    const was = this.liveShut;
     this.live.el.classList.toggle('off', shut);
     this.pane.classList.toggle('si-live-off', shut);
+    if (shut !== was) this.showZoom(!!this.tab);
   }
 
   /** Ctrl+Shift+L and View ▸ Live Preview: hidden when it shows, shown when it doesn't (folded on a page with nothing to preview, too). */
@@ -4967,6 +4976,10 @@ export class SiMode {
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
       editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
       cellWidths: (d, t) => import('../document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
+      counts: {
+        pages: (b) => import('../render/pdf-page').then((m) => m.pdfPageStandIns(b)),
+        laid: async (d) => { const { DocFile } = await import('../document/doc-file'); return new DocFile({ ...d, drawingStyle: { ...this.host.siStyle() } }).layout().pages.length; },
+      },
     };
   }
 
@@ -7317,6 +7330,9 @@ export class SiMode {
   undo(redo = false): Promise<void> {
     // (one at a time: Ctrl+Z held down never starts an Undo while another is putting files back)
     // (nothing is typed on the page until it is drawn again: its fields are of the project as it was before)
+    // (the keys leave the box they are in: the page drawn again puts back what a box with the keys held, which is what Undo takes back)
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && this.page.contains(at)) at.blur();
     this.undos++;
     const spacing = this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]');
     this.page.inert = true;

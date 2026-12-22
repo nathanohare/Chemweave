@@ -6,13 +6,13 @@
 // and bond and only recomputed near what changed.
 
 import { radicalDotSpots, RADICAL_DOT } from './radical-dots';
-import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, type TextBase, type HighlightStyle } from '../model';
+import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, inBoxDy, type TextBase, type HighlightStyle } from '../model';
 import { centredSpots, fullStyle, highlightPieces, highlightSizes, movePieces, tracePieces, type Piece } from './highlight';
 import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionOf, type FxLayer, type FxPaint, type FxStep, type HighlightFx, type Region, shapeShadow } from './highlight-fx';
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
+import { dist, Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
@@ -23,7 +23,7 @@ import { isGenericLabel } from '../chem/labels';
 import { carbonCharge } from './carbon-charge';
 export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
-import { bracketPath, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
@@ -2364,7 +2364,8 @@ export class Renderer {
       ctx.setLineDash(shaftDash(r, lw));
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
-      ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
+      if (r.line === 'wavy') traceWave(ctx, [s, e], lw);
+      else { ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y); }
       ctx.stroke();
       ctx.setLineDash([]);
       // (a short arrow's heads are shortened as its shaft is, so they don't reach back past its tail)
@@ -2456,9 +2457,10 @@ export class Renderer {
     ctx.setLineDash(shaftDash(r, lw));
     ctx.lineJoin = 'miter';
     ctx.beginPath();
-    ctx.moveTo(s0.x, s0.y);
-    for (let i = 1; i < n - 1; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.lineTo(e.x, e.y);
+    // (each leg its own waves, so the corners stay where they are)
+    const legs = [s0, ...pts.slice(1, n - 1), e];
+    if (r.line === 'wavy') for (let i = 1; i < legs.length; i++) traceWave(ctx, [legs[i - 1], legs[i]], lw);
+    else legs.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
     ctx.stroke();
     ctx.setLineDash([]);
     this.arrowHead(ctx, pts[n - 1], dirEnd, r.headStyle, r);
@@ -2481,8 +2483,9 @@ export class Renderer {
     ctx.setLineDash(shaftDash(r, lw));
     ctx.beginPath();
     for (const k of [h, -h]) {
-      ctx.moveTo(r.tail.x + n.x * k, r.tail.y + n.y * k);
-      ctx.lineTo(stop.x + n.x * k, stop.y + n.y * k);
+      const from = add(r.tail, mul(n, k)), to = add(stop, mul(n, k));
+      if (r.line === 'wavy') traceWave(ctx, [from, to], lw);
+      else { ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); }
     }
     ctx.stroke();
     ctx.setLineDash([]);
@@ -2512,6 +2515,7 @@ export class Renderer {
       for (let i = 0; i < 20 && lo < hi; i++) { const mid = (lo + hi) / 2; if (behind(mid) < 0) hi = mid; else lo = mid; }
       const part = bezSlice(side, 0, lo);
       if (!part.length) continue;
+      if (r.line === 'wavy') { traceWave(ctx, sampleBez(part, 24), lw); continue; }
       ctx.moveTo(part[0].x, part[0].y);
       for (let i = 1; i + 2 < part.length; i += 3) ctx.bezierCurveTo(part[i].x, part[i].y, part[i + 1].x, part[i + 1].y, part[i + 2].x, part[i + 2].y);
     }
@@ -2547,9 +2551,15 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    ctx.arc(center.x, center.y, radius, a0 + (hasTail ? s * back : 0), a1 - (hasHead ? s * back : 0), sweep < 0);
-    ctx.lineTo(end.x, end.y);
+    const from = a0 + (hasTail ? s * back : 0), to = a1 - (hasHead ? s * back : 0);
+    // (along the sweep itself: the two angles can lie either side of the turn from 180° to −180°)
+    const run = sweep - s * back * (+hasTail + +hasHead);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...Array.from({ length: 49 }, (_, i) => add(center, fromAngle(from + (run * i) / 48, radius))), end], ctx.lineWidth);
+    else {
+      ctx.moveTo(start.x, start.y);
+      ctx.arc(center.x, center.y, radius, from, to, sweep < 0);
+      ctx.lineTo(end.x, end.y);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
     this.roundTail(ctx, r, hasTail, tail);
@@ -2579,12 +2589,15 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    if (path.length) {
-      ctx.lineTo(path[0].x, path[0].y);
-      for (let i = 1; i + 2 < path.length; i += 3) ctx.bezierCurveTo(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, path[i + 2].x, path[i + 2].y);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path, 24) : []), end], ctx.lineWidth);
+    else {
+      ctx.moveTo(start.x, start.y);
+      if (path.length) {
+        ctx.lineTo(path[0].x, path[0].y);
+        for (let i = 1; i + 2 < path.length; i += 3) ctx.bezierCurveTo(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, path[i + 2].x, path[i + 2].y);
+      }
+      ctx.lineTo(end.x, end.y);
     }
-    ctx.lineTo(end.x, end.y);
     ctx.stroke();
     ctx.setLineDash([]);
     if (r.ellipse) this.roundTail(ctx, r, hasTail, tail);
@@ -2911,7 +2924,8 @@ export class Renderer {
       const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
       if (!p || !q) continue;
       const g = of(b.highlight, b.hl, b.s ?? 1);
-      g.bonds.push([p, q]);
+      // (a hapto bond drawn as a line to each atom: along those lines)
+      g.bonds.push(...drawnLines(doc, b, p, q));
       g.lit.push(b);
     }
     for (const a of atoms) if (a.highlight) of(a.highlight, a.hl, a.s ?? 1).atoms.push(a);
@@ -3454,11 +3468,19 @@ export class Renderer {
       r = { x1: Math.min(r.x1, f.x1), y1: Math.min(r.y1, f.y1), x2: Math.max(r.x2, f.x2), y2: Math.max(r.y2, f.y2) };
     } else if (c.fit && c.boxH) {
       // a text box that doesn't grow with its text keeps its height
-      const top = c.inBox ? c.y - c.inBox.dy : r.y1;
+      const top = this.captionTop(c);
       r = { ...r, y1: Math.min(r.y1, top), y2: Math.max(r.y2, top + c.boxH) };
     }
     this.capBoxes.set(c, r);
     return r;
+  }
+
+  /** The top of a text box that keeps its height (not a placeholder), before it is turned. */
+  captionTop(c: Caption): number {
+    if (c.inBox) return c.y - c.inBox.dy;
+    // (one from PowerPoint: where PowerPoint has the top of its text)
+    if (c.pbox) return c.y - inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, this.baseOf(c), this.captionSize);
+    return c.y + this.captionLayout(c).box.y1;
   }
 
   /** Slide Master view: every placeholder's box is outlined on screen, as in PowerPoint. */
@@ -3578,7 +3600,7 @@ type HighlightGroup = { colour: string; style: Required<HighlightStyle>; scale: 
 
 /** The atoms a highlight covers, and the ends of its bonds. */
 function groupIds(g: HighlightGroup): number[] {
-  return [...g.atoms.map((a) => a.id), ...g.lit.flatMap((b) => [b.a1, b.a2])];
+  return [...g.atoms.map((a) => a.id), ...g.lit.flatMap((b) => [b.a1, b.a2]), ...g.bonds.flatMap(([p, q]) => [p.id, q.id])];
 }
 
 /**
@@ -3699,6 +3721,32 @@ export function turnAt(ctx: CanvasRenderingContext2D, at: Vec, deg: number): voi
   ctx.translate(at.x, at.y);
   ctx.rotate(deg * DEG);
   ctx.translate(-at.x, -at.y);
+}
+
+
+/**
+ * A wavy arrow's shaft added to the current path: waves along the line through `pts`, in proportion to the
+ * line's width `lw` as a wavy bond's are, starting and ending on the line so the head sits on its end.
+ */
+function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurveTo'>, pts: Vec[], lw: number): void {
+  const total = polylineLength(pts);
+  if (total < 1e-6) return;
+  const waves = Math.min(MAX_HASHES, Math.max(2, Math.round(total / (lw * 3.5)))), half = total / waves / 2;
+  // (lower on a line too short for whole waves)
+  const high = Math.min(lw * 4, half * 2.5);
+  // (walked once along the line: every other stop is a wave's middle)
+  let i = 1, gone = 0;
+  const next = (want: number): { at: Vec; n: Vec } => {
+    while (i < pts.length - 1 && want > gone + dist(pts[i - 1], pts[i])) { gone += dist(pts[i - 1], pts[i]); i++; } // bounded: by the points of the line
+    const l = dist(pts[i - 1], pts[i]), dir = l > 1e-9 ? mul(sub(pts[i], pts[i - 1]), 1 / l) : { x: 0, y: 0 };
+    return { at: add(pts[i - 1], mul(dir, Math.min(l, want - gone))), n: perp(dir) };
+  };
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let w = 0; w < waves; w++) { // bounded: at most MAX_HASHES waves
+    const mid = next((2 * w + 1) * half), end = next((2 * w + 2) * half);
+    const c = add(mid.at, mul(mid.n, (w % 2 ? -1 : 1) * high));
+    ctx.quadraticCurveTo(c.x, c.y, end.at.x, end.at.y);
+  }
 }
 
 /** An arrow's dashes, the same on a straight, bent, curved or double shaft: its own spacing, else by the width of its line. */
