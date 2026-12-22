@@ -114,7 +114,7 @@ const slack = (p: Problem, size: number) => Math.max(p.precision, 1e-13 * size);
 
 /** Back on to the limits by the shortest way (each variable by its own size), with the slopes already known; null where that doesn't get there. */
 function restore(p: Problem, x: number[], at: At, s: Slopes, size: number[], held: number[], ctr: Evals): { x: number[]; at: At } | null {
-  for (let k = 0; ; k++) {
+  for (let k = 0; ; k++) { // bounded: returns once k is 6
     if (!finite(at)) return null;
     const over = p.limits.map((l, i) => (l.rel === '=' ? at.g[i] : Math.max(0, signOf(l.rel) * at.g[i]) * signOf(l.rel)));
     const worst = over.reduce((m, v, i) => Math.max(m, Math.abs(v) / Math.min(slack(p, size[i]), 1e-9 * size[i])), 0);
