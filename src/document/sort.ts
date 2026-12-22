@@ -9,6 +9,7 @@ import * as rt from '../richtext';
 import { rowHeights } from '../table';
 import { continuesLine, fitParas, paraCount, reorderedParas, wholeParas } from '../text/paragraphs';
 import { OBJECT_CHAR, type DocText } from './document';
+import { pushAll } from '../io/min-max';
 import { utcAt } from '../utc-date';
 
 export type SortType = 'text' | 'number' | 'date';
@@ -185,7 +186,7 @@ export function sortParagraphs(t: DocText, first: number, last: number, o: SortO
   for (let at = 0; at < n; at++) {
     const src = place[at];
     const rs = bodies[src] ?? [];
-    runs.push(...rs);
+    pushAll(runs, rs);
     if (at === n - 1) break;
     if (breaks[src]) { runs.push(breaks[src]); continue; }
     // (the document's last paragraph, moved up, had none: the look of the text before it)

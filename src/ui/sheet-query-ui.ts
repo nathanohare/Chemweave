@@ -9,10 +9,12 @@
 // fetch from other sites). In a browser a file is read again from the copy picked this session,
 // or asked for again; web pages can be read only where the site allows it.
 
+import { trimChars, trimEndChars } from '../text/space-runs';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { answeredWithError, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
+import { placeAboveFoot } from './float-box';
 import { ToolWindow } from './tool-window';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
@@ -359,7 +361,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
+    const name = trimEndChars(url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1'), '/').replace(/^.*\//, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';
@@ -920,7 +922,7 @@ export class SheetQueries {
 
   /** A sheet name for a query's results: its name, made allowed and not yet used. */
   private sheetName(name: string): string {
-    const b = name.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Query';
+    const b = trimChars(name.replace(/[\\/?*[\]:]/g, ' '), "'").trim().slice(0, 31) || 'Query';
     if (!this.wb.sheetNamed(b)) return b;
     for (let n = 2; ; n++) {
       const t = `${b.slice(0, 31 - String(n).length - 3)} (${n})`;
@@ -1075,6 +1077,33 @@ export class SheetQueries {
     return { problems, write };
   }
 
+  /** What the Queries & Connections window was drawn from: its queries, and where each is loaded. */
+  private paneOf: { queries: Query[]; places: string } | null = null;
+
+  private placesNow(): string {
+    return this.wb.queries.map((q) => { const p = queryTable(this.wb, q); return p ? `${p.sheet.name}!${p.table.name} ${p.table.range.r1}:${p.table.range.r2}` : ''; }).join('|');
+  }
+
+  /** Undo or Redo changed the workbook: the window shows the queries as they are now, where it was, and the keys stay where they were. */
+  workbookChanged(): void {
+    const w = this.paneWin;
+    if (!w || ToolWindow.open !== w || w.guard?.()) return;
+    if (this.paneOf?.queries === this.wb.queries && this.paneOf.places === this.placesNow()) return;
+    const at = document.activeElement, { left, top, right } = w.d.style;
+    const down = w.body.scrollTop, listDown = w.body.querySelector('.qp-list')?.scrollTop ?? 0;
+    this.queriesPane();
+    const now = this.paneWin!;
+    if (left || top) {
+      // (moved by hand: there again, and no taller than shows from there)
+      Object.assign(now.d.style, { left, right });
+      placeAboveFoot(now.d, parseFloat(top) || 0, 120);
+    }
+    now.body.scrollTop = down;
+    const list = now.body.querySelector('.qp-list');
+    if (list) list.scrollTop = listDown;
+    if (at instanceof HTMLElement && at.isConnected) at.focus({ preventScroll: true });
+  }
+
   /** The Queries & Connections window, drawn again when it is open. */
   refreshPane(): void {
     if (this.paneWin && ToolWindow.open === this.paneWin) this.queriesPane();
@@ -1090,6 +1119,7 @@ export class SheetQueries {
     w.onClose = () => { if (this.paneWin === w) this.paneWin = null; };
     const list = el('div', 'qp-list');
     const qs = this.wb.queries;
+    this.paneOf = { queries: qs, places: this.placesNow() };
     if (!qs.length) {
       list.append(el('p', 'muted', 'No queries yet.'));
       addInfo(w.d.querySelector('h2'), 'Data ▸ Get Data creates a query from a CSV, JSON, web page or workbook.');

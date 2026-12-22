@@ -13,6 +13,7 @@ import { fitParas, paraCount } from '../text/paragraphs';
 import type { DocText, NamedStyle } from './document';
 import { parseRev } from './revisions';
 import { notAfter } from '../regex-behind';
+import { pushAll } from '../io/min-max';
 
 /** Word's categories of authorities, numbered from 1 as in its Mark Citation window (Word's own 8 to 16 have no names). */
 export const TOA_CATEGORIES = ['Cases', 'Statutes', 'Other Authorities', 'Rules', 'Treatises', 'Regulations', 'Constitutional Provisions'];
@@ -267,8 +268,8 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
     }
     runs.push({ ...base, text: it.text });
     if (!right) {
-      if (it.pages.length) runs.push({ ...base, text: ', ' }, ...pageRuns(it));
-      if (it.see) runs.push({ ...base, text: '. ' }, ...seeRuns(it.see));
+      if (it.pages.length) { runs.push({ ...base, text: ', ' }); pushAll(runs, pageRuns(it)); }
+      if (it.see) { runs.push({ ...base, text: '. ' }); pushAll(runs, seeRuns(it.see)); }
     }
     const indent = (it.level - 1) * INDEX_INDENT + INDEX_INDENT;
     paras.push({ line, indent, firstLine: -INDEX_INDENT, indentRight: keep || undefined });
@@ -396,6 +397,15 @@ export function paragraphsWith(t: Pick<DocText, 'runs'>, find: string): number[]
 /** Text in a field's quotes: quotes and backslashes escaped (and, in an entry, colons, which split levels). */
 const quoted = (s: string, colons = false) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, colons ? '\\:' : ':')}"`;
 
+/** The paragraphs of a table's first cell with the index entries and marked citations of the table's own paragraph, which Word and RTF files have no paragraph for. */
+export function withTableMarks(paras: ParaStyle[], of: Pick<ParaStyle, 'xe' | 'ta'> | undefined): ParaStyle[] {
+  if (!paras.length || (!of?.xe?.length && !of?.ta?.length)) return paras;
+  const first = { ...paras[0] };
+  if (of.xe?.length) first.xe = [...of.xe, ...(first.xe ?? [])];
+  if (of.ta?.length) first.ta = [...of.ta, ...(first.ta ?? [])];
+  return [first, ...paras.slice(1)];
+}
+
 /** An index entry as Word's XE field instruction. */
 export function xeInstr(m: IndexMark): string {
   const entry = m.main.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') + (m.sub ? ':' + m.sub.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') : '');
@@ -455,16 +465,19 @@ function switchArg(words: { text: string; quoted: boolean }[], name: string): st
 export function parseXe(instr: string): IndexMark | null {
   const w = fieldWords(instr);
   if (w[0]?.text.toUpperCase() !== 'XE' || !w[1]) return null;
-  // levels are split at colons not escaped (\:)
-  const levels = w[1].text.split(notAfter(/:/, /\\/)).map((x) => x.replace(/\\:/g, ':').trim());
-  if (!levels[0]) return null;
   const see = switchArg(w, 't');
+  return indexMark(w[1].text, { ...(typeof see === 'string' && see ? { see } : {}), ...(switchArg(w, 'b') ? { bold: true } : {}), ...(switchArg(w, 'i') ? { italic: true } : {}) });
+}
+
+/** An index entry from its text as Word has it ("main:sub"), or null for an empty one. */
+export function indexMark(text: string, more: Omit<IndexMark, 'main' | 'sub'> = {}): IndexMark | null {
+  // levels are split at colons not escaped (\:)
+  const levels = text.split(notAfter(/:/, /\\/)).map((x) => x.replace(/\\:/g, ':').trim());
+  if (!levels[0]) return null;
   return {
     main: levels[0],
     ...(levels.length > 1 && levels.slice(1).join(', ') ? { sub: levels.slice(1).join(', ') } : {}),
-    ...(typeof see === 'string' && see ? { see } : {}),
-    ...(switchArg(w, 'b') ? { bold: true } : {}),
-    ...(switchArg(w, 'i') ? { italic: true } : {}),
+    ...more,
   };
 }
 
