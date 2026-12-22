@@ -1116,6 +1116,7 @@ pub fn run() {
         .run(|_app, _event| {
             if matches!(_event, tauri::RunEvent::Exit) {
                 live::stop(_app);
+                xtb::close();
             }
             // macOS hands over files opened from Finder as an event, not on the command line
             #[cfg(target_os = "macos")]

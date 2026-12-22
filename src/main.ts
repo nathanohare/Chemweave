@@ -3980,7 +3980,7 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
     return { ...l, compounds: l.compounds.map((x) => (x.id === c.id ? { ...x, spectra: [...have, ...fresh], modified: now } : x)) };
   });
   if (!id) { flash('This structure could not be added to the Compound Library.'); return; }
-  const what = entries.length > 1 ? 'predicted and measured spectra' : 'predicted spectrum';
+  const what = entries.length > 1 ? 'predicted and measured spectra' : `${entries[0].kind} spectrum`;
   const told = added && notes.length ? notes : [];
   const extra = told.length ? ` ${told.join(' ')}` : '';
   flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, told.length ? 9000 : 5000,

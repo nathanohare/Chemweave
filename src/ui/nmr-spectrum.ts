@@ -543,9 +543,13 @@ export class SpectrumWindow {
       if (e.key === 'Escape') {
         // Esc while dragging out a range drops the range; otherwise it closes the window
         if (this.gesture) { e.preventDefault(); e.stopPropagation(); this.gesture = null; this.draw(); return; }
+        e.preventDefault();
+        e.stopPropagation();
         this.close();
         return;
       }
+      // (nothing in the window is deleted: the key doesn't go on to the drawing, sheet or text behind it)
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.stopPropagation(); return; }
       // (Ctrl/Cmd with − + 0 zooms the page, Alt+arrows go back and forward: never the spectrum's)
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if ((e.target as HTMLElement).closest('select, input')) return;
@@ -689,6 +693,8 @@ export class SpectrumWindow {
     if (this.el.hidden) return;
     const qs = this.el.querySelector<HTMLSelectElement>('.nmr-spec-quality');
     if (qs) qs.value = this.quality;
+    const ms = this.el.querySelector<HTMLSelectElement>('.nmr-spec-mhz');
+    if (ms) ms.value = String(this.sf);
     const ss = this.el.querySelector<HTMLSelectElement>('.nmr-spec-solvent');
     if (ss && this.host.solvent) ss.value = this.host.solvent.get();
     this.d = this.host.data(this.sf, this.quality);
