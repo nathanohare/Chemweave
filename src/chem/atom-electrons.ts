@@ -6,7 +6,7 @@ import { isMetalAtom, outsideValence } from '../model';
 import { groupNumber, hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, valenceOfBonds } from './elements';
 
 /** Valence electrons of a main-group element (null for the rest). */
-function valenceElectrons(z: number): number | null {
+export function valenceElectrons(z: number): number | null {
   if (z === 1) return 1;
   const g = groupNumber(z);
   if (g === null) return null;

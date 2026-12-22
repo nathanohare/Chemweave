@@ -121,7 +121,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       const own = g.atoms.slice(base);
       // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
       const metalAt = a.charge && labelAt.has(id) ? chargedMetal(a.label, lg, new Set((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1)).map((b) => endOf(id, b) - base))) : undefined;
-      const at = placeLabelCharge(a.label, own, used, a.charge, labelChargeOnRing(doc, a) ? 0 : metalAt);
+      const at = placeLabelCharge(a.label, own, used, a.charge, labelChargeOnRing(doc, a) ? 0 : metalAt, lg.bonds);
       if (at >= 0) {
         // (a charge no atom of the label can take, CO2Me with a −, can't be written: refused)
         const max = maxValence(own[at].z, own[at].charge);

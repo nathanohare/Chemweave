@@ -320,7 +320,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     for (const id of atoms) {
       const a = doc.atoms.get(id)!;
       const copy = structuredClone(a);
-      delete copy.grp; delete copy.grpName; delete copy.xyz; delete copy.alt;
+      delete copy.grp; delete copy.grpName; delete copy.xyz; delete copy.alt; delete copy.hybrid;
       // (a charge whose sign isn't drawn again, as one hidden in the Layers panel, is shown in the label)
       if (copy.hideCharge && !symbols.get(id)?.some(showsCharge)) delete copy.hideCharge;
       if (copy.multi) copy.multi = copy.multi.filter((x) => atoms.has(x));
@@ -330,6 +330,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (!atoms.has(b.a1) || !atoms.has(b.a2)) continue;
       const copy = structuredClone(b);
       delete copy.z;
+      // (a resonance hybrid's product is drawn as the structure its bonds are of)
+      if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
     for (const [id, x] of reading.after) {

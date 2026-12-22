@@ -46,7 +46,7 @@ export function siSettingsWindow(p: SiProject, host: SiSettingsHost, page?: stri
     { id: 'output', title: 'Output', words: 'journal style acs wiley rsc hrms tolerance ppm salt ion counter-ion adduct formula calcd charge brackets 31p 11b phosphorus boron nmr reports', open: () => output(p, host) },
     { id: 'headings', title: 'Headings', words: 'heading numbers outline decimal 1.1 roman letters numbering', open: () => headings(p, host) },
     { id: 'page', title: 'Page', words: 'header footer page numbers prefix roman cover title authors date paper size margins letter a4', open: () => pageSetup(p, host) },
-    { id: 'styles', title: 'Styles', words: 'styles normal heading caption compound title font size bold italic color alignment spacing before after line spacing modify style default new projects', open: () => styles(p, host) },
+    { id: 'styles', title: 'Styles', wide: true, words: 'styles normal heading caption compound title font size bold italic color alignment spacing before after line spacing modify style default new projects', open: () => styles(p, host) },
     { id: 'labels', title: 'Labels', words: 'figure table scheme label word prefix numbering fig.', open: () => labels(p, host) },
     { id: 'layout', title: 'Layout', words: 'structure structures position wrap text square top bottom behind front left center right in line beside below title space gap place float figure figures caption', open: () => layout(p, host) },
     { id: 'structures', title: 'Structures', words: 'drawing style bond length line width font labels acs 1996 arrows', open: () => structures(p, host) },
