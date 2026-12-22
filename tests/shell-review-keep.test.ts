@@ -211,7 +211,7 @@ describe('a file changed on disk', () => {
 
 describe('lock files', () => {
   const at = '/w/a.cdxml', lock = lockPath(at);
-  const theirs = 'Researcher,asmith,OFFICE-3,21.10.2026 16:40,file:///home/asmith;';
+  const theirs = 'Researcher,jdoe,OFFICE-3,21.10.2026 16:40,file:///tmp/office;';
   it('are written again once a colleague’s that took this one’s place is gone', async () => {
     const t = tabAt(1, at);
     const { k, keeper } = keeperOf([t], { lockFiles: true });
@@ -242,7 +242,7 @@ describe('lock files', () => {
     const t = tabAt(1, at), tabs = [t];
     const { k, keeper } = keeperOf(tabs, { lockFiles: true });
     await k.checkLocks(t);
-    disk.set(lock, { data: text(lockText({ user: 'asmith', host: 'OFFICE-3' }, 'other-1')), modified: 2 });
+    disk.set(lock, { data: text(lockText({ user: 'jdoe', host: 'OFFICE-3' }, 'other-1')), modified: 2 });
     await k.checkLocks(t);
     tabs.length = 0;
     keeper.dropped(t);
