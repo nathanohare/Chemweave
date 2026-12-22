@@ -92,6 +92,28 @@ pub fn ole_object_folder() -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+/// Remove a folder `ole_object_folder` made, with the object's file in it, once the document's tab
+/// is closed. Nothing else can be removed: only a real folder with a name object_folder_in gives.
+#[tauri::command]
+pub fn ole_object_folder_remove(dir: String) -> Result<(), String> {
+    let dir = std::path::Path::new(&dir);
+    if !is_object_folder(&std::env::temp_dir(), &objects_name(), dir) || !std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?.file_type().is_dir() {
+        return Err("Not a folder of an embedded object".into());
+    }
+    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+}
+
+/// Whether `dir` is a place object_folder_in puts an object in: a folder directly inside `name`, or,
+/// where something else had that name, one in `temp` itself named `name` and 32 random digits.
+fn is_object_folder(temp: &std::path::Path, name: &str, dir: &std::path::Path) -> bool {
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let Some(own) = dir.file_name().and_then(|n| n.to_str()) else { return false };
+    if dir.parent() == Some(temp.join(name).as_path()) {
+        return hex(own);
+    }
+    dir.parent() == Some(temp) && own.strip_prefix(name).and_then(|r| r.strip_prefix(' ')).is_some_and(|r| r.len() == 32 && hex(r))
+}
+
 /// The name of the folder the objects' folders are made in. On Linux and other Unix systems the
 /// temporary folder is shared by every user, so each user has their own ("Chemweave objects 1000").
 fn objects_name() -> String {
@@ -200,6 +222,24 @@ mod private_dir_tests {
     }
 
     #[test]
+    fn an_object_folder_is_removed_and_nothing_else_is() {
+        let d = super::ole_object_folder().unwrap();
+        let p = std::path::Path::new(&d);
+        std::fs::write(p.join("notes.txt"), "x").unwrap();
+        super::ole_object_folder_remove(d.clone()).unwrap();
+        assert!(!p.exists());
+        // not the folder they are all in, one outside it, or a way back out of it
+        let parent = p.parent().unwrap();
+        let other = std::env::temp_dir().join(format!("abc{:x}", std::process::id()));
+        std::fs::create_dir_all(&other).unwrap();
+        for bad in [parent.to_path_buf(), other.clone(), parent.join(".."), parent.join("abc").join("..")] {
+            assert!(super::ole_object_folder_remove(bad.to_string_lossy().into_owned()).is_err());
+        }
+        assert!(other.exists() && parent.exists());
+        let _ = std::fs::remove_dir(&other);
+    }
+
+    #[test]
     fn each_user_has_a_folder_of_their_own_for_objects() {
         // (SAFETY: getuid has no preconditions and cannot fail)
         let me = unsafe { libc::getuid() };
@@ -248,6 +288,12 @@ mod private_dir_tests {
                 assert!(m.file_type().is_dir(), "{name}");
                 assert_eq!(m.uid(), me, "{name}");
                 assert_eq!(m.permissions().mode() & 0o777, 0o700, "{name}");
+                // closing the document's tab may remove it, and nothing else named much like it
+                assert!(super::is_object_folder(&base, name, d), "{name}");
+                assert!(!super::is_object_folder(&base, "other", d), "{name}");
+            }
+            for no in [base.join(name), base.join(format!("{name} notes")), base.join(format!("{name} abc"))] {
+                assert!(!super::is_object_folder(&base, name, &no), "{name}");
             }
         }
         // nothing was put in what was there
@@ -265,6 +311,7 @@ mod private_dir_tests {
         std::fs::set_permissions(&usual, std::fs::Permissions::from_mode(0o755)).unwrap();
         let d = super::object_folder_in(&base, "usual").unwrap();
         assert_eq!(d.parent().unwrap(), usual);
+        assert!(super::is_object_folder(&base, "usual", &d));
         // (a looser mode from an earlier version is put right)
         assert_eq!(std::fs::metadata(&usual).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = std::fs::remove_dir_all(&base);

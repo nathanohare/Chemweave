@@ -449,6 +449,70 @@ pub(crate) fn rename_retrying_unless(from: &Path, to: &Path, stopped: impl Fn() 
     }
 }
 
+/// Give `from` the name `to` only when nothing has that name (AlreadyExists otherwise), in one step
+/// of the system's own, so a file that comes to be there meanwhile is never replaced; tried again as
+/// `rename_retrying` tries. Not every disk or share can: any other error means it was not done.
+pub(crate) fn rename_new_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 1;
+    loop {
+        match rename_new(from, to) {
+            Err(e) if tries < 10 && held_for_a_moment(&e) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (from, to) = (wide(from), wide(to));
+    // (no flags: MOVEFILE_REPLACE_EXISTING left out, so a file of that name makes it fail)
+    // SAFETY: both are paths ending in a zero, alive for the call
+    let done = unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
+    if done == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let (from, to) = (std::ffi::CString::new(from.as_os_str().as_bytes())?, std::ffi::CString::new(to.as_os_str().as_bytes())?);
+    // (rename(2) with RENAME_NOREPLACE, 1; on a Mac renamex_np with RENAME_EXCL, 4)
+    // SAFETY: both are paths ending in a zero, alive for the call
+    #[cfg(target_os = "linux")]
+    let done = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), 1 as libc::c_uint) } == 0;
+    #[cfg(target_os = "macos")]
+    let done = {
+        unsafe extern "C" {
+            fn renamex_np(from: *const libc::c_char, to: *const libc::c_char, flags: libc::c_uint) -> libc::c_int;
+        }
+        unsafe { renamex_np(from.as_ptr(), to.as_ptr(), 4) == 0 }
+    };
+    if done { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn rename_new(_from: &Path, _to: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Remove a file, tried again as `rename_retrying` tries while another program holds it for a moment.
+pub(crate) fn remove_retrying(path: &Path) -> std::io::Result<()> {
+    let mut tries = 1;
+    loop {
+        match std::fs::remove_file(path) {
+            Err(e) if tries < 10 && held_for_a_moment(&e) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Make (or empty) the temporary file `tmp` that will replace `target`, with the target's
 /// permissions where the system has them (Unix): a file only its owner could read stays so after
 /// a save, and is never readable by others even while it is written. A new target gets the usual ones.

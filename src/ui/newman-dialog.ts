@@ -248,7 +248,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           confs = got;
           if (choice.index >= confs.length) choice.index = 0;
           status.textContent = confs.length ? note : 'No conformers were found.';
-          setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, most stable first (${choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+'}). Tab in a preview: next conformer. Shift+Tab: previous.`);
+          setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, ${confs[0]?.unrelaxed ? 'not relaxed and in no order of energy: MMFF94s+ has no parameters for one of the atoms' : `most stable first (${choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+'})`}. Tab in a preview: next conformer. Shift+Tab: previous.`);
         }
       } catch (e) {
         if (ask !== req || over) return;

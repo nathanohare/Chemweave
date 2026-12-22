@@ -1628,7 +1628,7 @@ export class SiMode {
       contentsOf: (m) => this.host.contentsOf(m),
       sizeOf: (x) => this.host.sizeOf(x),
       pictureOf: (m) => this.host.pictureOf(m),
-      pdfPages: (b, most) => import('../render/pdf-page').then((m) => m.pdfPages(b, most)),
+      pdfPages: (b, most, each) => import('../render/pdf-page').then((m) => m.pdfPages(b, most, each)),
       contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
       act: (f) => this.act(f, false),

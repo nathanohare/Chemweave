@@ -595,12 +595,12 @@ export class PackageReader {
       const doc = this.xml('[Content_Types].xml');
       for (const el of Array.from(doc?.documentElement.children ?? [])) {
         const type = el.getAttribute('ContentType') ?? '';
-        if (el.localName === 'Override') this.types.overrides.set((el.getAttribute('PartName') ?? '').replace(/^\//, '').toLowerCase(), type);
+        if (el.localName === 'Override') this.types.overrides.set(partKey((el.getAttribute('PartName') ?? '').replace(/^\//, '')), type);
         else if (el.localName === 'Default') this.types.defaults.set((el.getAttribute('Extension') ?? '').toLowerCase(), type);
       }
     }
     const ext = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '';
-    return this.types.overrides.get(path.toLowerCase()) ?? this.types.defaults.get(ext) ?? null;
+    return this.types.overrides.get(partKey(path)) ?? this.types.defaults.get(ext) ?? null;
   }
 
   /** The first relationship of a type from a part. */

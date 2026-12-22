@@ -73,6 +73,35 @@ function sortRuns(subs: Sub[]): void {
   for (let k = 1; k < subs.length; k++) if (subs[k].start < subs[k - 1].start + subs[k - 1].count) throw new GiveUp();
 }
 
+/** What is read of a file's text, one character for each byte: a string, or LatinText for a big file. */
+export interface Text {
+  readonly length: number;
+  at(i: number): string | undefined;
+  slice(from: number, to?: number): string;
+  startsWith(s: string, at: number): boolean;
+  indexOf(s: string, from: number): number;
+}
+
+/**
+ * A file's bytes read as text only where they are looked at. As one string a scanned book of 200 MB
+ * takes about two seconds and 200 MB more, though its attachments are found from a few kilobytes.
+ */
+export class LatinText implements Text {
+  readonly length: number;
+  constructor(private readonly bytes: Uint8Array) { this.length = bytes.length; }
+  at(i: number): string | undefined { const b = this.bytes[i]; return b === undefined ? undefined : String.fromCharCode(b); }
+  slice(from: number, to = this.length): string { return new TextDecoder('latin1').decode(this.bytes.subarray(from, Math.max(from, to))); }
+  startsWith(s: string, at: number): boolean {
+    for (let k = 0; k < s.length; k++) if (this.bytes[at + k] !== s.charCodeAt(k)) return false;
+    return true;
+  }
+  indexOf(s: string, from: number): number {
+    // bounded: each place its first byte is found at is past the one before, to the end of the file
+    for (let i = this.bytes.indexOf(s.charCodeAt(0), from); i >= 0; i = this.bytes.indexOf(s.charCodeAt(0), i + 1)) if (this.startsWith(s, i)) return i;
+    return -1;
+  }
+}
+
 class Reader {
   /** Characters looked at, values parsed and entries visited, in all: past MOST_WORK, the reading gives up. */
   private work = 0;
@@ -82,7 +111,7 @@ class Reader {
   private readonly objStms = new Map<number, { text: string; offsets: Map<number, number> } | null>();
   trailer: Map<string, Val> | null = null;
 
-  constructor(readonly pdf: Uint8Array, readonly text: string) {}
+  constructor(readonly pdf: Uint8Array, readonly text: Text) {}
 
   spend(n: number): void {
     this.work += n;
@@ -92,40 +121,40 @@ class Reader {
   // ------------------------------------------------------------ the parser
 
   /** Past white space and comments from `i` in `t`. */
-  private skip(t: string, i: number): number {
+  private skip(t: Text, i: number): number {
     const start = i;
     for (;;) {
-      while (i < t.length && isSpace(t[i])) i++;
-      if (t[i] !== '%') break;
-      while (i < t.length && t[i] !== '\n' && t[i] !== '\r') i++;
+      while (i < t.length && isSpace(t.at(i))) i++;
+      if (t.at(i) !== '%') break;
+      while (i < t.length && t.at(i) !== '\n' && t.at(i) !== '\r') i++;
     }
     this.spend(i - start);
     return i;
   }
 
   /** A run of regular characters from `i` (a number, a name's text, a keyword). */
-  private word(t: string, i: number): number {
+  private word(t: Text, i: number): number {
     let j = i;
-    while (j < t.length && isRegular(t[j])) j++;
+    while (j < t.length && isRegular(t.at(j))) j++;
     this.spend(j - i);
     if (j - i > MOST_TOKEN) throw new GiveUp();
     return j;
   }
 
   /** The value at `i` in `t` and where it ends; a keyword (obj, stream, R…) is returned as `kw`. */
-  value(t: string, i: number, depth = 0): { v: Val; end: number; kw?: string } {
+  value(t: Text, i: number, depth = 0): { v: Val; end: number; kw?: string } {
     if (depth > MOST_DEPTH) throw new GiveUp();
     i = this.skip(t, i);
-    const c = t[i];
+    const c = t.at(i);
     this.spend(VALUE_COST);
     if (c === undefined) throw new GiveUp();
-    if (c === '<' && t[i + 1] === '<') {
+    if (c === '<' && t.at(i + 1) === '<') {
       const d = new Map<string, Val>();
       i += 2;
       for (;;) {
         i = this.skip(t, i);
-        if (t[i] === '>' && t[i + 1] === '>') return { v: d, end: i + 2 };
-        if (t[i] !== '/') throw new GiveUp();
+        if (t.at(i) === '>' && t.at(i + 1) === '>') return { v: d, end: i + 2 };
+        if (t.at(i) !== '/') throw new GiveUp();
         const keyEnd = this.word(t, i + 1);
         const key = t.slice(i + 1, keyEnd);
         const got = this.value(t, keyEnd, depth + 1);
@@ -146,7 +175,7 @@ class Reader {
       i++;
       for (;;) {
         i = this.skip(t, i);
-        if (t[i] === ']') return { v: a, end: i + 1 };
+        if (t.at(i) === ']') return { v: a, end: i + 1 };
         const got = this.value(t, i, depth + 1);
         if (got.kw === 'R') {
           // n g R: the two numbers before it make a reference
@@ -162,9 +191,9 @@ class Reader {
     if (c === '(') {
       let j = i + 1, open = 1;
       for (; j < t.length && open > 0; j++) {
-        if (t[j] === '\\') j++;
-        else if (t[j] === '(') open++;
-        else if (t[j] === ')') open--;
+        if (t.at(j) === '\\') j++;
+        else if (t.at(j) === '(') open++;
+        else if (t.at(j) === ')') open--;
         if (j - i > MOST_TOKEN) throw new GiveUp();
       }
       this.spend(j - i);
@@ -182,10 +211,10 @@ class Reader {
       // "n g R" (a reference) read here, from the two integers and the R after them
       if (/^\d+$/.test(t.slice(i, Math.min(end, i + 12)))) {
         const gAt = this.skip(t, end);
-        const gEnd = isDigit(t[gAt]) ? this.word(t, gAt) : gAt;
+        const gEnd = isDigit(t.at(gAt)) ? this.word(t, gAt) : gAt;
         if (gEnd > gAt && gEnd - gAt <= 5 && /^\d+$/.test(t.slice(gAt, gEnd))) {
           const rAt = this.skip(t, gEnd);
-          if (t[rAt] === 'R' && !isRegular(t[rAt + 1])) return { v: { ref: n, gen: Number(t.slice(gAt, gEnd)) }, end: rAt + 1 };
+          if (t.at(rAt) === 'R' && !isRegular(t.at(rAt + 1))) return { v: { ref: n, gen: Number(t.slice(gAt, gEnd)) }, end: rAt + 1 };
         }
       }
       return { v: n, end };
@@ -219,8 +248,8 @@ class Reader {
     const s = this.skip(t, end);
     if (!t.startsWith('stream', s)) return null;
     let at = s + 6;
-    if (t[at] === '\r') at++;
-    if (t[at] === '\n') at++;
+    if (t.at(at) === '\r') at++;
+    if (t.at(at) === '\n') at++;
     const lenVal = this.resolve(dict.get('Length'));
     let stop = typeof lenVal === 'number' && lenVal >= 0 && at + lenVal <= t.length ? at + lenVal : -1;
     if (stop < 0 || !t.startsWith('endstream', this.skip(t, stop))) {
@@ -403,10 +432,10 @@ class Reader {
       this.spend(head[0].length);
       const start = Number(head[1]), count = Number(head[2]);
       i += head[0].length;
-      while (isSpace(t[i])) i++;
+      while (isSpace(t.at(i))) i++;
       // (entries are 20 bytes, each ending in two characters; some writers end them in one)
       if (count) {
-        width = (t[i + 18] === '\n' || t[i + 18] === '\r') && t[i + 19] !== '\n' ? 19 : 20;
+        width = (t.at(i + 18) === '\n' || t.at(i + 18) === '\r') && t.at(i + 19) !== '\n' ? 19 : 20;
         subs.push({ start, count, base: i });
         if (subs.length > MOST_ITEMS) throw new GiveUp();
       }
@@ -583,9 +612,9 @@ function unpredict(data: Uint8Array, parms: Map<string, Val>): Uint8Array {
  * its "n g obj"), in no order; null when the file has no cross-reference chain and catalog that can
  * be read without doubt (a damaged file, or one past a cap or too costly to read this way), so the
  * caller can look through the bytes instead. `text` is the file as Latin-1 (one character for each
- * byte). An encrypted file lists nothing that can be read.
+ * byte), or a LatinText of it. An encrypted file lists nothing that can be read.
  */
-export function pdfAttachments(pdf: Uint8Array, text: string): number[] | null {
+export function pdfAttachments(pdf: Uint8Array, text: Text): number[] | null {
   try {
     const r = new Reader(pdf, text);
     if (!r.readChain()) return null;

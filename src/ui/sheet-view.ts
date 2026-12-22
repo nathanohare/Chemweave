@@ -11,7 +11,7 @@ import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
-import { formatValue, generalFitting, turnedNumber } from '../sheet/numfmt';
+import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
@@ -43,7 +43,6 @@ import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, grou
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
 import { MAX_CELLS, lastLine, sizeLines } from './sheet-lines';
-import { widePieces } from '../text/layout';
 
 /** The row numbers' width and the column letters' height (when shown). */
 const HEAD_W = 44;
@@ -238,7 +237,7 @@ function samePicture(a: Chart, b: Chart): boolean {
 }
 
 /** The room beside a cell's text, in pixels at 100%: more with an indent. */
-const textPad = (style: CellStyle | undefined, align: string | undefined): number => 3 + (align === 'center' ? 0 : 9 * (style?.indent ?? 0));
+export const textPad = (style: CellStyle | undefined, align: string | undefined): number => 3 + (align === 'center' ? 0 : 9 * (style?.indent ?? 0));
 /** Letters and signs that reach under the baseline (in a lowered part of a cell's text). */
 const DESCENDS = /[gjpqyQ,;()[\]{}|_/@]/;
 
@@ -556,7 +555,9 @@ export class SheetView {
       // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
       if (s.mergeAt(row, col)) return 0;
       const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align);
-      const lines = this.linesOf(s.shownText(row, col), this.font(style, 1), w);
+      const v = s.values.get(keyOf(row, col)) ?? null, font = this.font(style, 1), shown = s.shownText(row, col);
+      // (a number is never broken inside: it is rounded or #### as it is drawn)
+      const lines = this.linesOf(typeof v === 'number' ? numberWrapping(v, shown, style.numFmt, w, (t) => this.textWidth(t, font)) : shown, font, w);
       h = lines * this.lineHeight(style) + 6;
     } else if (style?.rotate && c.input) {
       if (s.mergeAt(row, col)) return 0;
@@ -1796,33 +1797,27 @@ export class SheetView {
     return m.measureText(text).width;
   }
 
-  /** How many of a word's letters fit a width: at least one (looking no further than the line is long). */
-  private lettersFit(word: string, font: string, width: number): number {
-    let fits = 0, over = 1;
-    while (over <= word.length && this.textWidth(word.slice(0, over), font) <= width) { fits = over; over = Math.min(over * 2, Math.max(over + 1, word.length)); }
-    if (fits >= word.length) return word.length;
-    while (over - fits > 1) { const k = (fits + over) >> 1; if (this.textWidth(word.slice(0, k), font) <= width) fits = k; else over = k; }
-    fits = Math.max(1, fits);
-    // (never between the two halves of one character)
-    if (/[\uD800-\uDBFF]/.test(word[fits - 1])) fits += fits > 1 ? -1 : 1;
-    return fits;
+  /**
+   * A number at full size in a cell `w` by `h` pixels inside its borders, for the printed page: what it shows, by the grid's
+   * rules and with its room at the sides, a \n where it goes on to a next line (a date with Wrap Text on).
+   */
+  numberShown(n: number, text: string, style: CellStyle | undefined, w: number, h: number): string {
+    const font = this.font(style, 1), align = style?.align ?? 'right', widthOf = (t: string) => this.textWidth(t, font);
+    if (style?.rotate) return turnedNumber(n, text.replace(/\n/g, ' '), style.numFmt, style.rotate, this.turnedCell(style, align, w, h, 1), widthOf);
+    const room = w - 2 * textPad(style, align);
+    if (!style?.wrap) return numberFitting(n, text.replace(/\n/g, ' '), style?.numFmt, room, widthOf);
+    return wrapWords(numberWrapping(n, text, style.numFmt, room, widthOf), room, widthOf, true).join('\n');
   }
 
-  /** Text broken into lines that fit a width: between words (Chinese and Japanese between their characters), and inside a word longer than a line, as in Excel. */
+  /** Where a cell's turned text goes in a cell `w` by `h` pixels inside its borders, at full size, for the printed page: its middle, and a line's height. */
+  turnedAt(text: string, style: CellStyle, align: string, w: number, h: number): { x: number; y: number; line: number } {
+    const cell = this.turnedCell(style, align, w, h, 1), stacked = style.rotate === 255;
+    return { ...turnedPlace(style.rotate!, stacked ? cell.line : this.textWidth(text, this.font(style, 1)), stacked ? [...text].length : 1, cell), line: cell.line };
+  }
+
+  /** Text broken into lines that fit a width, as in Excel (wrapWords). */
   private wrapLines(text: string, font: string, width: number): string[] {
-    const out: string[] = [];
-    for (const para of text.split('\n')) {
-      let line = '';
-      for (const word of (para.match(/\S+\s?|\s/g) ?? [para]).flatMap(widePieces)) {
-        if (line && this.textWidth(line + word, font) <= width) { line += word; continue; }
-        if (line) out.push(line.trimEnd());
-        line = word;
-        // (the space after a word may hang past the edge)
-        for (let n = this.lettersFit(line, font, width); n < line.trimEnd().length; n = this.lettersFit(line, font, width)) { out.push(line.slice(0, n)); line = line.slice(n); }
-      }
-      out.push(line.trimEnd());
-    }
-    return out;
+    return wrapWords(text, width, (t) => this.textWidth(t, font), true);
   }
 
   private drawRegion(g: Region, budget: { n: number }): void {
@@ -2366,11 +2361,14 @@ export class SheetView {
     const valign = style?.valign ?? 'bottom';
     let last = c;
     if (style?.rotate) {
-      if (typeof v === 'number') text = turnedNumber(v, text, style.numFmt, style.rotate, { w, h, line: lineH }, (t) => this.textWidth(t, font));
-      this.drawTurned(text, style, x, y, w, h, pad, align, valign, font);
+      const cell = this.turnedCell(style, align, w, h, this.zoom);
+      text = text.replace(/\n/g, ' ');
+      if (typeof v === 'number') text = turnedNumber(v, text, style.numFmt, style.rotate, cell, (t) => this.textWidth(t, font));
+      this.drawTurned(text, style, x, y, cell, font);
       return c;
     }
     if (style?.wrap) {
+      if (typeof v === 'number') text = numberWrapping(v, text, style.numFmt, w - 2 * pad, (t) => this.textWidth(t, font));
       const lines = this.wrapLines(text, font, w - 2 * pad);
       const total = lines.length * lineH;
       let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - Math.max(2, this.roomUnder(text, style, looks) - lineH * 0.22);
@@ -2403,8 +2401,7 @@ export class SheetView {
     let tw = widthOf(text);
     // a number too wide for its column: fewer decimals (General), else ### as in Excel
     if (typeof v === 'number' && tw > w - 2 * pad) {
-      const general = !style?.numFmt || /^general$/i.test(style.numFmt);
-      text = (general ? generalFitting(v, (t) => widthOf(t) <= w - 2 * pad) : null) ?? '#'.repeat(Math.max(1, Math.floor((w - 2 * pad) / Math.max(1, this.textWidth('#', font)))));
+      text = numberFitting(v, text, style?.numFmt, w - 2 * pad, widthOf);
       looks = wholeLook ? looksOf(text, undefined) : undefined;
       tw = widthOf(text);
     }
@@ -2450,42 +2447,33 @@ export class SheetView {
    * Text turned in its cell (Format Cells > Orientation): at an angle, up or down the cell, or
    * stacked a letter to a line. Turned text stays in its cell (it doesn't run on over the next).
    */
-  private drawTurned(text: string, style: CellStyle, x: number, y: number, w: number, h: number, pad: number, align: string, valign: string, font: string): void {
-    const ctx = this.ctx;
-    const lineH = this.lineHeight(style) * this.zoom;
+  private drawTurned(text: string, style: CellStyle, x: number, y: number, cell: TurnedCell, font: string): void {
+    const ctx = this.ctx, lineH = cell.line, stacked = style.rotate === 255;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(x, y, w - 1, h - 1);
+    ctx.rect(x, y, cell.w - 1, cell.h - 1);
     ctx.clip();
-    text = text.replace(/\n/g, ' ');
-    if (style.rotate === 255) {
-      // stacked: one letter under another, centred across the cell
-      const chars = [...text];
-      const total = chars.length * lineH;
-      let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - 2;
-      ctx.textAlign = 'center';
-      const cx = align === 'left' ? x + pad + lineH / 2 : align === 'right' ? x + w - pad - lineH / 2 : x + w / 2;
-      for (const ch of chars) { ctx.fillText(ch, cx, ty + lineH * 0.78); ty += lineH; }
-      ctx.textAlign = 'left';
-      ctx.restore();
-      return;
-    }
-    const a = (style.rotate! * Math.PI) / 180;
-    const tw = this.textWidth(text, font);
-    // the turned text's box, to place it in the cell as aligned
-    const bw = Math.abs(tw * Math.cos(a)) + Math.abs(lineH * Math.sin(a)), bh = Math.abs(tw * Math.sin(a)) + Math.abs(lineH * Math.cos(a));
-    const cx = align === 'left' ? x + pad + bw / 2 : align === 'center' ? x + w / 2 : x + w - pad - bw / 2;
-    const cy = valign === 'top' ? y + 2 + bh / 2 : valign === 'middle' ? y + h / 2 : y + h - 2 - bh / 2;
-    ctx.translate(cx, cy);
-    ctx.rotate(-a);
-    ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     ctx.font = font;
-    ctx.fillText(text, 0, 0);
-    if (style.underline) ctx.fillRect(-tw / 2, lineH * 0.35, tw, Math.max(1, this.zoom));
+    // stacked: one letter under another, centred across the cell
+    const chars = stacked ? [...text] : [text], tw = stacked ? lineH : this.textWidth(text, font);
+    const at = turnedPlace(style.rotate!, tw, chars.length, cell);
+    ctx.translate(x + at.x, y + at.y);
+    if (stacked) chars.forEach((ch, i) => ctx.fillText(ch, 0, (i - chars.length / 2 + 0.78) * lineH));
+    else {
+      ctx.textBaseline = 'middle';
+      ctx.rotate(-(style.rotate! * Math.PI) / 180);
+      ctx.fillText(text, 0, 0);
+      if (style.underline) ctx.fillRect(-tw / 2, lineH * 0.35, tw, Math.max(1, this.zoom));
+    }
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.restore();
+  }
+
+  /** The cell of a turned text, for turnedPlace and turnedNumber, `w` by `h` pixels at a zoom. */
+  private turnedCell(style: CellStyle, align: string, w: number, h: number, zoom: number): TurnedCell {
+    return { w, h, line: this.lineHeight(style) * zoom, size: ((style.size ?? CELL_SIZE) * 96 / 72) * zoom, pad: textPad(style, align) * zoom, align, valign: style.valign, cut: 1 };
   }
 
   /** The cell's look with chemistry on where its text has a formula in it (see showsChem). */
