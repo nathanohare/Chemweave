@@ -158,6 +158,12 @@ describe('Double and Triple Bond dragged over a bond change it the way a click d
   it('drops a second line the new order has no use for', () => {
     expect(result('bond-triple', 2, 'drag', 'dash').line2).toBeUndefined();
   });
+  it('Tautomeric Triple Bond makes a triple bond with a dashed third line, and moves the line when used on one', () => {
+    for (const order of [1, 2, 3]) for (const how of ['click', 'drag'] as const) expect(result('bond-triple-dash', order, how), `${order} ${how}`).toMatchObject({ order: 3, line2: 'dash' });
+    expect(result('bond-triple-dash', 3, 'click', 'dash')).toMatchObject({ order: 3, line2: 'dash', dpos: 'right' });
+    expect(result('bond-triple', 3, 'click', 'dash').line2).toBeUndefined();
+    expect(result('bond-double', 3, 'click', 'dash').line2).toBeUndefined();
+  });
 });
 
 describe('Erasing an atom and a bond together leaves Smart Scheme frames their own species', () => {

@@ -469,7 +469,7 @@ export function alkylSwatch(look: AlkylLook): HTMLElement {
 }
 
 /** How the drawing's labels are measured, as the canvas measures them (or roughly, where text can't be measured here). */
-function measureOf(doc: Doc): Measure {
+export function measureOf(doc: Doc): Measure {
   try {
     const r = new Renderer(noCanvas, noCanvas);
     r.showWarnings = false;

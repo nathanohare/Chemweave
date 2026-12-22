@@ -429,7 +429,7 @@ function matchedBonds(doc: Doc, todo: Set<number>, part: number[], optional: (id
 }
 
 /** A largest matching of a graph (any graph, odd rings too): each vertex's partner, or −1. Edmonds' blossom method. */
-function maximumMatching(adj: number[][]): number[] {
+export function maximumMatching(adj: number[][]): number[] {
   const n = adj.length;
   const match = new Array<number>(n).fill(-1), p = new Array<number>(n).fill(-1), base = new Array<number>(n).fill(0);
   const used = new Array<boolean>(n).fill(false), blossom = new Array<boolean>(n).fill(false);
