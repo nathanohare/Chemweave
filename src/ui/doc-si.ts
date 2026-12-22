@@ -14,6 +14,7 @@ import type { RunStyle } from '../richtext';
 import { COMPOUND } from '../document/document';
 import { checkAgainstSi, mentionCounts, compoundNumbers, isCompoundNumber, linkNumber, linkTypedIds, manuscriptIds, nextLetter, numberKey, renumberClashes, renumberPlan, siField, updateSiFields, useSiValue, type SiFinding, type SiView } from '../si/manuscript';
 import { ask, askChoice } from './ask';
+import { shownPath } from './confirm';
 
 /** What the app gives documents of SI projects. */
 export interface SiAccess {
@@ -149,7 +150,7 @@ export class DocSiUI {
     const si = this.host.si();
     if (!si) return false;
     if (siReadAllowed(link, si)) return true;
-    const pick = await askChoice('Read Linked SI', `This document links to the SI project at\n\n${link.path}\n\nRead it? Read SI projects only from places you trust.`,
+    const pick = await askChoice('Read Linked SI', `This document links to the SI project at\n\n${shownPath(link.path)}\n\nRead it? Read SI projects only from places you trust.`,
       [{ value: 'yes', label: 'Read SI', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     this.host.focus();
     if (pick !== 'yes') return false;
