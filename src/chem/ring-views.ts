@@ -1344,14 +1344,37 @@ export function depthCentres(doc: Doc, atoms: Set<number>): Set<number> {
  */
 export function unreadShapedRing(doc: Doc, atoms: Set<number>): boolean {
   if (onHexGrid(doc, atoms)) return false;
+  // The atoms that could be such a centre by their bonds alone: possibleStereocentres' centres have three
+  // or four neighbours, or two and a label (CHD). Only the rings through one are looked for, as going
+  // through every ring made a large file open a quarter slower (npm run bench, open CDXML).
+  const bondsOf = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!));
+  const other = (bid: number, id: number) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; };
+  const maybe = [...atoms].filter((id) => {
+    const a = doc.atoms.get(id)!;
+    const n = a.multi ? 0 : bondsOf(id).filter((bid) => { const o = other(bid, id); return atoms.has(o) && !doc.atoms.get(o)!.multi; }).length;
+    return (n === 3 || n === 4 || (n === 2 && !!a.label)) && !a.hDot && !(doc.adj.get(id) ?? []).some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === id);
+  });
+  if (!maybe.length) return false;
+  // (an atom of a six-membered ring is at most three bonds from any other)
+  const near = new Set(maybe);
+  let edge = maybe;
+  for (let k = 0; k < 3; k++) {
+    const next: number[] = [];
+    for (const id of edge) for (const bid of bondsOf(id)) {
+      const o = other(bid, id);
+      if (atoms.has(o) && !near.has(o)) { near.add(o); next.push(o); }
+    }
+    edge = next;
+  }
+  const could = new Set(maybe);
   let centres: Set<number> | null = null;
-  for (const r of perspectiveRings(doc, atoms)) {
-    if (r.some((id) => doc.atoms.get(id)!.depth !== undefined)) continue;
+  for (const r of perspectiveRings(doc, near)) {
+    if (!r.some((id) => could.has(id)) || r.some((id) => doc.atoms.get(id)!.depth !== undefined)) continue;
     // (fused or bridged: a bond leaving the ring is in a small ring too)
     const own = new Set(ringBonds(doc, r));
     if (!r.some((id) => (doc.adj.get(id) ?? []).some((bid) => !own.has(bid) && !outsideValence(doc.bonds.get(bid)!) && ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e)).length > 0))) continue;
-    centres ??= new Set(possibleStereocentres(doc, atoms));
-    if (r.some((id) => centres!.has(id) && !doc.atoms.get(id)!.hDot && !(doc.adj.get(id) ?? []).some((b) => stereoAnchor(doc, doc.bonds.get(b)!) === id))) return true;
+    centres ??= possibleStereocentres(doc, atoms);
+    if (r.some((id) => could.has(id) && centres!.has(id))) return true;
   }
   return false;
 }
@@ -1359,8 +1382,11 @@ export function unreadShapedRing(doc: Doc, atoms: Set<number>): boolean {
 /** The six-membered rings of single bonds among these atoms drawn as a chair or boat. */
 function perspectiveRings(doc: Doc, atoms: Set<number>): number[][] {
   const rings: number[][] = [];
-  const done = new Set<string>();
+  const done = new Set<string>(), looked = new Set<number>();
   for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
+    // (each bond once, not again from its other end)
+    if (looked.has(bid)) continue;
+    looked.add(bid);
     if (doc.bonds.get(bid)!.order !== 1 || outsideValence(doc.bonds.get(bid)!)) continue;
     for (const r of ringsThroughBond(doc, bid, 6, (e) => !outsideValence(e))) {
       const key = [...r].sort((x, y) => x - y).join(',');
