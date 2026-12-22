@@ -94,6 +94,32 @@ describe('Slide show ▸ something drawn over what a click acts on', () => {
   });
 });
 
+describe('Slide show ▸ a sound\'s icon and a video', () => {
+  const media = (doc: Doc, audio: boolean) => doc.addShape({ kind: 'picture', src: 'data:image/png;base64,AA==', x1: 100, y1: 100, x2: 400, y2: 200, video: { src: 'data:video/mp4;base64,AA==', ...(audio ? { audio: true } : {}) } } as never);
+  const spot = (audio: boolean, under: boolean) => {
+    const d = deckOf(1), doc = d.docOf(0);
+    const cover = () => doc.addShape({ kind: 'rect', x1: 90, y1: 90, x2: 250, y2: 210, filled: true, z: under ? 1 : -1 } as never);
+    doc.edit('s', () => { if (!under) cover(); media(doc, audio); if (under) cover(); });
+    (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = () => 1;
+    const p = new Player(document.createElement('canvas'), d);
+    p.resize(960, 540, 1);
+    p.show(0);
+    // (at the part covered, and beside it)
+    const got = [p.mediaAt(150, 150), p.mediaAt(350, 150)];
+    p.stop();
+    return got;
+  };
+
+  it('a sound\'s icon under a filled shape is not played through it', () => {
+    expect(spot(true, true)).toEqual([false, true]);
+    expect(spot(true, false)).toEqual([true, true]);
+  });
+
+  it('a video, which plays over everything on the slide, still takes the click', () => {
+    expect(spot(false, true)).toEqual([true, true]);
+  });
+});
+
 describe('Slide show ▸ a transition begun under a black screen', () => {
   it('goes from the slide that was showing, not from the black screen', () => {
     const d = deckOf(2);
@@ -110,6 +136,13 @@ describe('Slide show ▸ a transition begun under a black screen', () => {
     p.show(0);
     p.cover = noop;
     expect(start()).not.toContain(canvas);
+    // (nor when the slide's pictures were let go meanwhile, as a window of another size does)
+    p.cover = null;
+    p.show(0);
+    p.cover = noop;
+    p.resize(480, 270, 1);
+    expect(start()).not.toContain(canvas);
+    expect(from.get((p as unknown as { moving: { from: HTMLCanvasElement } }).moving.from)).toBeTruthy();
     p.stop();
     canvas.remove();
   });

@@ -10,10 +10,12 @@ import type { Anim, AnimTarget, Transition } from './animation';
 import type { Background } from './background';
 import type { NotesKept, SlideHF } from './deck';
 import type { CanvasData } from './canvas';
-import { notesCharLooks, type NotesLook } from './notes-look';
+import { notesCharLooks, notesLookKey, type NotesLook } from './notes-look';
 import { commentPlace, type CommentNote, type PinnedComment } from '../document/comments';
 import { keyAsSaved } from './canvas';
 import { keptHash } from '../long-hash';
+import { SKIP_ATTRS } from '../io/native-print';
+import { parseNoDoctype } from '../io/xml';
 
 /**
  * Metals whose four-coordinate complexes are square planar, as d8 ions: Ni(II), Pd(II), Pt(II),
@@ -155,7 +157,12 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       const plain = (b: Bond): boolean => stereo(b) && (!done || signs.has(b.a1) || flat.has(b.a1) || poly.has(b.a1) || related.has(b.a1));
       /** An atom with no hand and no other telling of its faces. */
       const handless = (x: Atom): boolean => !signs.has(x.id) && !flat.has(x.id) && !poly.has(x.id) && !related.has(x.id);
-      const look = (b: Bond): string => (b.display === 'hollowWedge' ? 'wedge' : b.display);
+      // (`over`: with every mark kept as drawn turned over, the same drawing seen from behind)
+      let over = false;
+      const look = (b: Bond): string => {
+        const as = b.display === 'hollowWedge' ? 'wedge' : b.display;
+        return over && UP[as] ? (as === 'wedge' ? 'hashWedge' : 'wedge') : as;
+      };
       const edge = (b: Bond, from: number): string => {
         const other = from === b.a1 ? b.a2 : b.a1;
         if (plain(b)) return `${b.order}solid${sig.get(other)}`;
@@ -286,9 +293,6 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       // (while some are still alike, a wedge or hash from such a centre is kept as drawn, so where they sit still counts: the key used
       // when no more can be singled out)
       done = true;
-      // (so is a hydrogen drawn as a dot or a dash on one)
-      if (left && frag.some((x) => hOf(x) && handless(x))) sig = new Map(frag.map((x) => [x.id, hOf(x) && handless(x) ? hashOf(`${sig.get(x.id)}h${hOf(x)}`) : sig.get(x.id)!]));
-      if (left) refine();
       // a centre with five or six bonds: which ligands are trans to which (opposite, in three dimensions, a wedge's far end out of the
       // page), and the turn of each three told apart (a mirror image turns each the other way; an arrangement that is its own mirror
       // image, MA5 or mer-MA3B3, has no three told apart, so it is the same flipped over)
@@ -330,19 +334,18 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
         const h = hOf(x);
         if (h) round.forEach((t, k) => { if (!/:[wh]$/.test(t)) round[k] = `${t}:${h > 0 ? 'w' : 'h'}`; });
         // (the same, flipped over with its wedges turned to hashes, goes round the other way with the marks turned)
-        const over = [...round].reverse().map((t) => t.replace(/:([wh])$/, (_, m: string) => (m === 'w' ? ':h' : ':w')));
-        return `${sig.get(id)}@${[round, over].flatMap((r) => r.map((_, k) => [...r.slice(k), ...r.slice(0, k)].join(','))).sort()[0]}`;
+        const behind = [...round].reverse().map((t) => t.replace(/:([wh])$/, (_, m: string) => (m === 'w' ? ':h' : ':w')));
+        return `${sig.get(id)}@${[round, behind].flatMap((r) => r.map((_, k) => [...r.slice(k), ...r.slice(0, k)].join(','))).sort()[0]}`;
       };
       // a metal known to be square planar with four ligands (d8 Ni, Pd, Pt, Rh, Ir, Au) and no wedge
       // or hash of its own, drawn flat (cis- and trans-PtCl2(NH3)2): its neighbours as they go round
       // it, so cis and trans differ, the same turned or flipped over. Any other metal drawn flat, a
       // tetrahedral [ZnCl2Br2]2- or an octahedral complex, has no geometry read from the drawing, as a
       // carbon drawn as a cross is a tetrahedral centre, its plain bonds no stereo
-      const planar = frag.filter((x) => {
+      const planar = () => frag.filter((x) => {
         const ring = around.get(x.id) ?? [];
         return ring.length === 4 && SQUARE_PLANAR.has(x.z) && !ring.some((b) => b.a1 === x.id && stereo(b)) && new Set(ring.map((b) => sig.get(b.a1 === x.id ? b.a2 : b.a1))).size > 1;
       }).map((x) => `sq${goRound(x.id)}`);
-      const turns = [...flat].map(goRound).concat([...poly].map((id) => `${sig.get(id)}@${ligands(id)}`), planar).sort().join(';');
       // a double bond's two sides: the substituents on the same side of it (cis) or opposite sides (trans), when each end has substituents that differ
       const geometry = (b: Bond): string => {
         if (b.order !== 2) return '';
@@ -359,14 +362,39 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
         // (seen from each end the axis runs the other way, so the same side is the opposite sign)
         return p && q ? (p === -q ? 'c' : 't') : '';
       };
-      const atoms = frag.map((x) => sig.get(x.id)).sort().join(',');
-      const joins = bonds.map((b) => {
-        const p = sig.get(b.a1)!, q = sig.get(b.a2)!;
-        // (a wedge or hash from a centre with a hand is told by the hand: a plain bond here; from anywhere else, as drawn)
-        if (plain(b)) return [p, q].sort().join(`${b.order}solid`);
-        return DIRECTED.has(b.display) ? `${p}${b.order}${look(b)}>${q}` : `${[p, q].sort().join(`${b.order}${b.display}${geometry(b)}`)}`;
-      }).sort().join(',');
-      return { key: `${atoms}|${joins}${turns ? `|${turns}` : ''}`, left };
+      const written = (): string => {
+        const turns = [...flat].map(goRound).concat([...poly].map((id) => `${sig.get(id)}@${ligands(id)}`), planar()).sort().join(';');
+        const atoms = frag.map((x) => sig.get(x.id)).sort().join(',');
+        const joins = bonds.map((b) => {
+          const p = sig.get(b.a1)!, q = sig.get(b.a2)!;
+          // (a wedge or hash from a centre with a hand is told by the hand: a plain bond here; from anywhere else, as drawn)
+          if (plain(b)) return [p, q].sort().join(`${b.order}solid`);
+          return DIRECTED.has(b.display) ? `${p}${b.order}${look(b)}>${q}` : `${[p, q].sort().join(`${b.order}${b.display}${geometry(b)}`)}`;
+        }).sort().join(',');
+        return `${atoms}|${joins}${turns ? `|${turns}` : ''}`;
+      };
+      // a hydrogen drawn as a dot or a dash on such a centre is kept as drawn too, and then the same drawing seen from behind, every one of
+      // these marks turned over together, is the same structure: the side whose marks come first in order is the one written, and only
+      // when both sides read alike (each mark with its opposite on an atom like its own) are both worked out, for the lesser
+      const dots = left ? frag.filter((x) => hOf(x) && handless(x)) : [];
+      if (!dots.length) {
+        if (left) refine();
+        return { key: written(), left };
+      }
+      const base = sig;
+      const side = (turned: boolean): string => {
+        const t = turned ? -1 : 1;
+        return [...dots.map((x) => `${base.get(x.id)}h${hOf(x) * t}`), ...bonds.flatMap((b) => (stereo(b) && !plain(b) ? [`${base.get(b.a1)}>${base.get(b.a2)}w${UP[b.display] * t}`] : []))].sort().join(',');
+      };
+      const asDrawn = side(false), behind = side(true);
+      const keyOf = (turned: boolean): string => {
+        over = turned;
+        sig = new Map(base);
+        for (const x of dots) sig.set(x.id, hashOf(`${base.get(x.id)}h${hOf(x) * (turned ? -1 : 1)}`));
+        refine();
+        return written();
+      };
+      return { key: asDrawn === behind ? [keyOf(false), keyOf(true)].sort()[0] : keyOf(behind < asDrawn), left };
     };
     // a wedged centre whose neighbours are alike as far as the drawing tells (round a ring, decalin's and cyclobutane's centres) gets a hand
     // once one of them is singled out: each of that kind is singled out in turn, and the least key taken, the same whichever was drawn where;
@@ -546,10 +574,8 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
       const t = v.notes.trim(), from = v.notes.length - v.notes.trimStart().length;
       return stable(notesCharLooks(v.notes, v.extra?.notesLook).slice(from, from + t.length));
     };
-    // (and what else PowerPoint gave the same words, a color, a size, a bullet, a link, when both decks still hold its copy of them)
-    const kept = (v: SlideView) => (v.extra?.notesKept?.xml && v.extra.notesKept.text === v.notes ? v.extra.notesKept : null);
-    const ka = kept(a), kb = kept(b);
-    if (a.notes.trim() === b.notes.trim() && (look(a) !== look(b) || (ka && kb && keptNotesKey(ka) !== keptNotesKey(kb)))) out.push('Speaker notes formatting changed');
+    // (and what else PowerPoint gave the same words, a color, a size, a bullet, a link, which only its own copy of them holds)
+    if (a.notes.trim() === b.notes.trim() && (look(a) !== look(b) || keptNotesLook(a) !== keptNotesLook(b))) out.push('Speaker notes formatting changed');
     if (!!x.ownItems !== !!y.ownItems) out.push(y.ownItems ? 'Layout items unlocked' : 'Layout items locked');
     // (not compared, as they follow what is: `zotero`, what Zotero last wrote for the references compared above (and so
     // the list's `zotero` and each reference's `live` link above), and the pictures and shapes on a notes page in `notesKept`)
@@ -557,21 +583,49 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   return out;
 }
 
+/** What a run in PowerPoint's copy of the notes says that is no formatting (its language and spelling marks), or is kept beside the notes (notes-look.ts). */
+const NOTES_RUN_SKIPS = new Set([...SKIP_ATTRS, 'kumimoji', 'b', 'i', 'u', 'strike']);
+/** What a paragraph there says for its bullet, which the notes' text has. */
+const NOTES_BULLET = new Set(['marL', 'indent']);
+/** How deep a run's or paragraph's formatting there is read (a gradient's colors are five deep). */
+const NOTES_DEEPEST = 32;
+
 /**
- * PowerPoint's copy of a slide's notes, to tell whether two look the same: what PowerPoint writes
- * for itself (the proofing language, spelling marks, a paragraph's last mark) and how it splits
- * alike words into runs left out, and each link by where it goes rather than its number.
+ * The formatting of a slide's notes that only PowerPoint's own copy of them has (color, size, font,
+ * links, alignment), as text to compare: '' for none, with no copy, or with one of other words or
+ * looks than the notes now have (which is not saved back). Alike words are joined however PowerPoint
+ * split them into runs, and a link goes by its address.
  */
-function keptNotesKey(k: NotesKept): string {
-  let x = k.xml.replace(/<[^<>]*>/g, (tag) => tag
-    .replace(/\s(?:xmlns(?::[\w-]+)?|lang|altLang|dirty|err|smtClean|noProof)="[^"]*"/g, '')
-    .replace(/="__REL_(\d+)__"/g, (_m, n: string) => { const r = k.rels[Number(n)]; return `="${hashOf(stable(r ? [r.type, r.target ?? '', r.data ?? ''] : null))}"`; })
-    .replace(/\s+(\/?>)$/, '$1'));
-  x = x.replace(/<a:endParaRPr\b(?:[^<>]*\/>|[\s\S]*?<\/a:endParaRPr>)/g, '').replace(/<a:(rPr|pPr|lstStyle|bodyPr)\s*(?:\/>|><\/a:\1>)/g, '');
-  // (two runs in a row with the same look are one)
-  const runs = /<a:r>((?:<a:rPr\b(?:[^<>]*\/>|(?:(?!<\/a:rPr>)[\s\S])*<\/a:rPr>))?)<a:t>([^<]*)<\/a:t><\/a:r><a:r>\1<a:t>/;
-  for (let m = runs.exec(x); m; m = runs.exec(x)) x = x.slice(0, m.index) + `<a:r>${m[1]}<a:t>${m[2]}` + x.slice(m.index + m[0].length);
-  return x;
+function keptNotesLook(v: SlideView): string {
+  const kept = v.extra?.notesKept;
+  if (!kept?.xml || kept.text !== v.notes || (kept.look !== undefined && kept.look !== notesLookKey(v.notes, v.extra?.notesLook))) return '';
+  const doc = parseNoDoctype(kept.xml);
+  if (doc.getElementsByTagName('parsererror').length) return '';
+  const inside = (el: Element | undefined, name?: string): Element[] => (el ? [...el.children].filter((e) => !name || e.localName === name) : []);
+  const say = (el: Element, leave?: ReadonlySet<string>, skip: (k: Element) => boolean = () => false, deep = 0): string => {
+    const attrs = [...el.attributes].filter((a) => !a.name.startsWith('xmlns') && !leave?.has(a.localName)).map((a) => {
+      const rel = /^__REL_(\d+)__$/.exec(a.value), r = rel ? kept.rels[Number(rel[1])] : undefined;
+      return `${a.localName}=${JSON.stringify(r ? r.target ?? r.data ?? '' : a.value)}`;
+    }).sort();
+    const held = deep >= NOTES_DEEPEST ? [] : inside(el).filter((k) => k.localName !== 'extLst' && !skip(k)).map((k) => `${k.localName}(${say(k, undefined, undefined, deep + 1)})`);
+    return [...attrs, ...held].join(';');
+  };
+  let any = false;
+  const paras = inside(doc.documentElement, 'p').map((p) => {
+    const pPr = inside(p, 'pPr')[0], bullet = inside(pPr, 'buChar').length > 0;
+    const para = pPr ? say(pPr, bullet ? NOTES_BULLET : undefined, (k) => bullet && k.localName.startsWith('bu')) : '';
+    const runs: { look: string; n: number }[] = [];
+    for (const r of inside(p)) {
+      if (r.localName !== 'r' && r.localName !== 'fld' && r.localName !== 'br') continue;
+      const rPr = inside(r, 'rPr')[0], is = rPr ? say(rPr, NOTES_RUN_SKIPS) : '';
+      const n = r.localName === 'br' ? 1 : (inside(r, 't')[0]?.textContent ?? '').length, last = runs[runs.length - 1];
+      if (last?.look === is) last.n += n; else runs.push({ look: is, n });
+      if (is) any = true;
+    }
+    if (para) any = true;
+    return [para, runs];
+  });
+  return any ? JSON.stringify(paras) : '';
 }
 
 /** A slide's own look for its reference lines, or null for none (an empty one is none). */

@@ -7,13 +7,14 @@
 // and a delay, and the pane lists them in the order they play.
 
 import { foldIntoInfo } from './info-tip';
-import type { Doc } from '../model';
+import type { Doc, HighlightStyle } from '../model';
 import type { Deck } from '../deck/deck';
 import type { Selection } from '../editor/editor';
 import { selectionBox } from '../editor/arrange';
-import { paintedBox } from '../objects';
+import { padRect, paintedBox } from '../objects';
 import { plainMeasure } from '../chem/reaction';
-import type { Rect } from '../geom';
+import type { Rect, Vec } from '../geom';
+import { fullStyle, highlightSizes } from '../render/highlight';
 import {
   TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, splitParas, partOf, partName, targetOf, buildSteps,
   mainAnims, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
@@ -133,6 +134,31 @@ export function markerBox(doc: Doc, p: Part): Rect | null {
   // (one paragraph of a text box: its own band)
   if (!memo.boxes.has(key)) memo.boxes.set(key, p.para !== undefined && p.sel.captions.size ? paraBands(doc, Math.min(...p.sel.captions))[p.para] ?? null : selectionBox(doc, p.sel, plainMeasure(doc)));
   return memo.boxes.get(key)!;
+}
+
+/**
+ * Where all that a part of the slide paints is: its box with its shapes' glow, shadow and reflection,
+ * and the highlights on its structures with theirs. (Text itself has no glow here.) Null for a part
+ * with no box.
+ */
+function paintedMarkerBox(doc: Doc, p: Part): Rect | null {
+  const own = markerBox(doc, p);
+  if (!own) return null;
+  let b = own;
+  for (const id of p.sel.shapes) { const s = doc.shapes.get(id); if (s) b = unionRect(b, paintedBox(s)); }
+  const L = doc.style.bondLength;
+  const lit = (o: { highlight?: string; hl?: HighlightStyle; s?: number }, ends: (Vec | undefined)[], labeled: boolean) => {
+    if (!o.highlight) return;
+    const st = fullStyle(o.hl), unit = L * (o.s ?? 1) * st.size;
+    const reach = Math.max(st.glow ? st.glowSize * unit : 0, st.line === 'none' ? 0 : st.lineWidth / 2, st.shadow ? (st.shadowDistance + st.shadowBlur / 2) * unit : 0);
+    const { disc } = highlightSizes(L * (o.s ?? 1), st.size);
+    for (const q of ends) if (q) b = unionRect(b, padRect({ x1: q.x, y1: q.y, x2: q.x, y2: q.y }, disc + reach));
+    // (grown round a label)
+    if (labeled && st.fit) b = unionRect(b, padRect(own, 0.04 * unit + reach));
+  };
+  for (const id of p.sel.atoms) { const a = doc.atoms.get(id); if (a) lit(a, [a], a.z !== 6 || !!a.label); }
+  for (const id of p.sel.bonds) { const d = doc.bonds.get(id); if (d) lit(d, [doc.atoms.get(d.a1), doc.atoms.get(d.a2)], false); }
+  return b;
 }
 
 export class AnimationUI {
@@ -972,10 +998,9 @@ export class AnimationUI {
     ctx.save();
     ctx.font = `${11 * k}px system-ui, sans-serif`;
     for (const [p, l] of labels) {
-      let b = box(p);
-      if (!b) continue;
       // (beside all the object paints: its glow, shadow and reflection too)
-      for (const id of p.sel.shapes) { const s = doc.shapes.get(id); if (s) b = unionRect(b, paintedBox(s)); }
+      const b = paintedMarkerBox(doc, p);
+      if (!b) continue;
       const text = l.join(', ');
       const w = ctx.measureText(text).width + 8 * k, h = 15 * k;
       const x = b.x1 - w - 3 * k, y = b.y1;

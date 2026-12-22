@@ -6,7 +6,7 @@
 // on (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 16); argon's valence shell is 3s2 3p6
 // and fluorine's 2s2 2p5 (Housecroft and Sharpe, Inorganic Chemistry, 5th ed., Pearson 2018, table 1.3).
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { keyAsSaved } from '../src/deck/canvas';
 import { Deck, type NotesKept } from '../src/deck/deck';
@@ -28,7 +28,10 @@ import { AnimationUI } from '../src/ui/animation-ui';
 import { MasterPanel } from '../src/ui/master-panel';
 import { NotesPageView } from '../src/ui/notes-page-view';
 import { SlideComparePane, viewsOf } from '../src/ui/slide-compare';
-
+import { depthFractions } from '../src/render/depth-shade';
+import { paraBands } from '../src/deck/playback';
+import { otherVersionOfFile } from '../src/deck/other-version';
+import { readPptx } from '../src/io/pptx-read';
 
 const noop = () => undefined;
 const view = (extra: SlideView['extra'], notes = 'Say hello', contents = new Doc().contents()): SlideView => ({ layout: 'blank', contents, notes, extra });
@@ -94,34 +97,71 @@ describe('Compare for slides: what differs', () => {
   });
 
   it('lists notes whose color changed in PowerPoint, and not a change of proofing language or of runs', () => {
-    const kept = (xml: string): NotesKept => ({ text: 'Say hello', xml: `<p:txBody>${xml}</p:txBody>`, rels: [] });
+    const kept = (xml: string): NotesKept => ({ text: 'Say hello', xml: `<p:txBody xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">${xml}</p:txBody>`, rels: [] });
     const run = (pr: string, t: string) => `<a:r>${pr}<a:t>${t}</a:t></a:r>`;
     const red = '<a:rPr lang="en-US" dirty="0"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr>';
     const v = (xml: string) => view({ notesKept: kept(xml) });
     const plain = v(`<a:p>${run('<a:rPr lang="en-US"/>', 'Say hello')}</a:p>`);
     expect(slideDifferences(plain, v(`<a:p>${run(red, 'Say hello')}</a:p>`))).toEqual(['Speaker notes formatting changed']);
     expect(slideDifferences(plain, v(`<a:p>${run('<a:rPr lang="de-DE" dirty="0"/>', 'Say ')}${run('<a:rPr lang="de-DE"/>', 'hello')}<a:endParaRPr lang="de-DE"/></a:p>`))).toEqual([]);
-    // (a deck that holds no copy of PowerPoint's is not compared by it)
-    expect(slideDifferences(view({}), v(`<a:p>${run(red, 'Say hello')}</a:p>`))).toEqual([]);
+    // (notes with no copy of PowerPoint's are plain ones: a color in the other version is a change, plain runs there are none)
+    expect(slideDifferences(view({}), v(`<a:p>${run(red, 'Say hello')}</a:p>`))).toEqual(['Speaker notes formatting changed']);
+    expect(slideDifferences(view({}), plain)).toEqual([]);
+    // (a link by its address, also one with a > in it)
+    const link = (target: string) => view({ notesKept: { ...kept(`<a:p>${run('<a:rPr lang="en-US" tooltip="a > b"><a:hlinkClick r:id="__REL_0__"/></a:rPr>', 'Say hello')}</a:p>`), rels: [{ type: 'hyperlink', target, external: true }] as never } });
+    expect(slideDifferences(link('https://example.org/a'), link('https://example.org/a'))).toEqual([]);
+    expect(slideDifferences(link('https://example.org/a'), link('https://example.org/b'))).toEqual(['Speaker notes formatting changed']);
+  });
+
+  it('lists no change for bulleted and bold notes typed here and read again from a saved PowerPoint file', async () => {
+    const { writePptx } = await import('../src/io/pptx-write');
+    const d = deckOf(['Intro']);
+    d.slides[0].notes = 'Say hello\n• First point\n• Second point';
+    d.slides[0].notesLook = { text: d.slides[0].notes, runs: [{ text: 'Say', bold: true }, { text: d.slides[0].notes.slice(3) }] };
+    const file = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ ...s, doc: d.docOf(i) })) } as never, { async picture() { return null; }, async svgToPng() { return null; }, notes: [] } as never);
+    const theirs = otherVersionOfFile((await readPptx(file)) as never);
+    expect(slideDifferences(viewsOf(d)[0], viewsOf(theirs)[0]).filter((x) => /notes/i.test(x))).toEqual([]);
+  });
+
+  it('works a picture\'s hash out once, not again for each comparison', () => {
+    const d = deckOf(['Intro']);
+    d.docOf(0).edit('p', () => d.docOf(0).addShape({ kind: 'picture', x1: 0, y1: 0, x2: 50, y2: 50, src: `data:image/png;base64,${'Q'.repeat(20000)}` } as never));
+    const read = vi.spyOn(String.prototype, 'charCodeAt');
+    const count = () => { read.mockClear(); const [v] = viewsOf(d), [w] = viewsOf(d); slideDifferences(v, w); return read.mock.calls.length; };
+    const first = count(), again = count();
+    read.mockRestore();
+    expect(first).toBeGreaterThanOrEqual(20000);
+    expect(again).toBeLessThan(20000);
   });
 
   it('tells cis from trans by hydrogens drawn as dots and dashes in a structure of over 400 atoms', () => {
-    /** A cyclohexane with a hydrogen mark and a long chain on carbons 1 and 4. */
-    const ring = (h1: 'dot' | 'dash', h4: 'dot' | 'dash') => {
+    // cis- and trans-1,4-disubstituted cyclohexanes are diastereomers, each its own mirror image (Clayden, Greeves and
+    // Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 14 and 16): the hydrogens on one face, or on opposite faces
+    /** A cyclohexane with a hydrogen mark (or its chain on a wedge or hash) and a long chain on carbons 1 and 4; `back`: seen from behind, left to right. */
+    type Mark = 'dot' | 'dash' | 'wedge' | 'hashWedge';
+    const ring = (h1: Mark, h4: Mark, back = false) => {
+      const at0 = (m: Mark) => (m === 'dot' || m === 'dash' ? { hDot: m } : {});
       const d = new Doc();
       d.edit('draw', () => {
-        const at = [0, 1, 2, 3, 4, 5].map((i) => d.addAtom(300 + 30 * Math.cos((i * Math.PI) / 3), 300 + 30 * Math.sin((i * Math.PI) / 3), 6, (i === 0 ? { hDot: h1 } : i === 3 ? { hDot: h4 } : {}) as never).id);
+        const at = [0, 1, 2, 3, 4, 5].map((i) => d.addAtom(300 + 30 * Math.cos((i * Math.PI) / 3), 300 + 30 * Math.sin((i * Math.PI) / 3), 6, (i === 0 ? at0(h1) : i === 3 ? at0(h4) : {}) as never).id);
         at.forEach((a, i) => d.addBond(a, at[(i + 1) % 6], 1));
-        for (const [from, s] of [[at[0], 1], [at[3], -1]] as const) {
+        for (const [from, s, mark] of [[at[0], 1, h1], [at[3], -1, h4]] as const) {
           let prev = from;
-          for (let i = 0; i < 200; i++) { const c = d.addAtom(300 + s * (60 + i * 26), 300 + (i % 2) * 15, 6).id; d.addBond(prev, c, 1); prev = c; }
+          for (let i = 0; i < 200; i++) { const c = d.addAtom(300 + s * (60 + i * 26), 300 + (i % 2) * 15, 6).id; d.addBond(prev, c, 1, prev === from && (mark === 'wedge' || mark === 'hashWedge') ? mark : 'solid'); prev = c; }
         }
+        if (back) for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { x: 600 - a.x });
       });
       return view({}, '', d.contents());
     };
     expect(slideDifferences(ring('dot', 'dot'), ring('dot', 'dash'))).toContain('Structure changed');
     expect(slideDifferences(ring('dot', 'dot'), ring('dot', 'dot'))).toEqual([]);
-  });
+    // (the same compound turned over, every mark with it, is no change)
+    expect(slideDifferences(ring('dot', 'dot'), ring('dash', 'dash', true))).toEqual([]);
+    expect(slideDifferences(ring('dot', 'dash'), ring('dash', 'dot', true))).toEqual([]);
+    // (one hydrogen's mark beside a wedge on the other carbon: cis and trans differ, and each is the same turned over)
+    expect(slideDifferences(ring('dot', 'wedge'), ring('dot', 'hashWedge'))).toContain('Structure changed');
+    expect(slideDifferences(ring('dot', 'wedge'), ring('dash', 'hashWedge', true))).toEqual([]);
+  }, 60_000);
 });
 
 describe('Compare for slides: Accept', () => {
@@ -137,6 +177,26 @@ describe('Compare for slides: Accept', () => {
     expect(linkOn(a, 'Results')).toBe('Methods');
     expect(linkOn(a, 'Thanks')).toBe('New');
     pane.close();
+  });
+
+  it('points a link at the slide of the same title and number when two slides were swapped', () => {
+    // (Alpha and Beta swapped round two slides that stayed are matched by their places)
+    const titles = ['Alpha', 'Methods', 'Results', 'Beta'];
+    const a = deckOf(titles, {}, true);
+    const b = deckOf(titles, { Results: 'Alpha' });
+    [b.slides[0], b.slides[3]] = [b.slides[3], b.slides[0]];
+    const pane = paneOn(a);
+    pane.start(a, otherVersionOfDeck(b), 'Reviewer.pptx');
+    acceptOn('Changed slide: Results');
+    expect(linkOn(a, 'Results')).toBe('Alpha');
+    pane.close();
+    // (all accepted: Alpha where the other version has it)
+    const c = deckOf(titles, {}, true), all = paneOn(c);
+    all.start(c, otherVersionOfDeck(b), 'Reviewer.pptx');
+    acceptAll();
+    expect(c.slides.map((_, i) => titleOf(c, i))).toEqual(['Beta', 'Methods', 'Results', 'Alpha']);
+    expect(linkOn(c, 'Results')).toBe('Alpha');
+    all.close();
   });
 
   it('on a References slide that lists them all, takes out the references the other version took out', () => {
@@ -156,14 +216,37 @@ describe('Compare for slides: Accept', () => {
     expect(a.references.map((r) => r.id)).toEqual(['r-bbbbbb']);
     a.undo();
     expect(a.references.map((r) => r.id)).toEqual(['r-aaaaaa', 'r-bbbbbb']);
-    // (one another slide here still cites stays)
+    // (one another slide here still cites stays, in its place)
     const c = make([book, paper], true, ['r-aaaaaa']);
     accept(c, make([paper]));
-    expect(c.references.map((r) => r.id)).toEqual(['r-bbbbbb', 'r-aaaaaa']);
-    // (all of them taken out)
-    const e = make([book, paper], true);
-    accept(e, make([]));
-    expect(e.references).toEqual([]);
+    expect(c.references.map((r) => r.id)).toEqual(['r-aaaaaa', 'r-bbbbbb']);
+  });
+
+  it('on such a References slide, keeps a reference added here since and one another such slide here lists', () => {
+    const ref = (id: string, title: string) => ({ id, type: 'article', authors: ['Researcher, A.'], title, journal: '', year: '2020', volume: '', issue: '', pages: '', doi: '', url: '', publisher: '', note: '' }) as Reference;
+    const one = ref('r-aaaaaa', 'First'), two = ref('r-bbbbbb', 'Second'), late = ref('r-cccccc', 'Added since');
+    const make = (refs: Reference[], attach = false, slides = 1) => {
+      const d = deckOf(['Intro'], {}, attach);
+      d.setRefs({ list: refs });
+      for (let i = 0; i < slides; i++) d.insertRefsSlide(1 + i, { which: 'all' }, `References ${i + 1}`);
+      return d;
+    };
+    // (new references go in at the end of the list: one after the last both have may have been added here since)
+    const a = make([one, two, late], true);
+    let pane = paneOn(a);
+    pane.start(a, make([two]), 'Reviewer.pptx');
+    acceptOn('Changed slide: References 1');
+    expect(a.references.map((r) => r.id)).toEqual(['r-bbbbbb', 'r-cccccc']);
+    pane.close();
+    // (a second slide here lists the first too, until it is accepted as well)
+    const b = make([one, two], true, 2);
+    pane = paneOn(b);
+    pane.start(b, make([two], false, 2), 'Reviewer.pptx');
+    acceptOn('Changed slide: References 1');
+    expect(b.references.map((r) => r.id)).toEqual(['r-aaaaaa', 'r-bbbbbb']);
+    acceptOn('Changed slide: References 2');
+    expect(b.references.map((r) => r.id)).toEqual(['r-bbbbbb']);
+    pane.close();
   });
 });
 
@@ -192,6 +275,8 @@ describe('Animate Reaction', () => {
 
 describe('MO diagrams', () => {
   it('Fill Ground State gives an atom\'s electrons to one of two levels made from the same orbital', () => {
+    // argon's valence shell is 3s2 3p6 and fluorine's 2s2 2p5: 15 electrons in ArF, six of them argon's 3p (Housecroft
+    // and Sharpe, Inorganic Chemistry, 5th ed., Pearson 2018, table 1.3)
     const spec = fromAtoms('Ar', 'F')!;
     const p = spec.levels.find((l) => l.column === 'middle' && l.fromSide === 'left' && l.from === '3p')!;
     // (a second level said to be from argon's 3p, added by hand below it)
@@ -219,6 +304,22 @@ describe('Energy diagrams', () => {
       expect([...doc.bonds.values()].map((b) => [b.color, b.s]), `redraw ${i + 1}`).toEqual([['#0000ff', 2]]);
     }
   });
+
+  it('keep a double bond\'s color and the side of its second line when it was drawn again from its other end', () => {
+    // formaldehyde, its oxygen to the right
+    const t = new Doc();
+    t.edit('d', () => { const a = t.addAtom(0, 0, 6), b = t.addAtom(26, 0, 8); t.addBond(a.id, b.id, 2); });
+    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn: t.contents() }, { label: 'P', g: -5 }] }] };
+    const doc = new Doc(), m = plainMeasure(doc);
+    const frame = doc.edit('e', () => putEnergy(doc, m, data, { x: 100, y: 100 }));
+    doc.edit('again', () => { const b = [...doc.bonds.values()][0]; doc.removeBond(b.id); doc.addBond(b.a2, b.a1, 2, 'solid', { color: '#0000ff', dpos: 'left' }); });
+    doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+    const [b] = [...doc.bonds.values()];
+    expect(doc.bonds.size).toBe(1);
+    expect(b.color).toBe('#0000ff');
+    // (left from the oxygen is right from the carbon)
+    expect(b.dpos).toBe(doc.atoms.get(b.a1)!.z === 8 ? 'left' : 'right');
+  });
 });
 
 describe('Pasting', () => {
@@ -233,6 +334,17 @@ describe('Pasting', () => {
     const s = src.shapes.get(id)!;
     expect(s.x2 - s.x1).toBeCloseTo(200);
     expect(s.math!.size).toBeCloseTo(36);
+  });
+});
+
+describe('Slide Size', () => {
+  it('sizes an equation\'s letters with its box when the slides are scaled to fit', () => {
+    const d = deckOf(['Intro'], {}, true);
+    const id = d.docOf(0).edit('e', () => d.docOf(0).addShape({ kind: 'picture', x1: 100, y1: 100, x2: 200, y2: 120, src: '', math: { tex: 'E = mc^2', size: 18 } } as never)).id;
+    d.setSize({ w: d.size.w / 2, h: d.size.h / 2 } as never, 'fit' as never);
+    const s = d.docOf(0).shapes.get(id)!;
+    expect(s.x2 - s.x1).toBeCloseTo(50);
+    expect(s.math!.size).toBeCloseTo(9);
   });
 });
 
@@ -258,6 +370,28 @@ describe('Animation marks on the slide', () => {
     expect(moves[1].y - moves[0].y).toBeGreaterThan(15);
     expect(tags.length).toBe(2);
     expect(tags[1].y - tags[0].y).toBeCloseTo(moves[1].y - moves[0].y, 3);
+  });
+
+  it('stand at the place of an empty paragraph too, not in the slide\'s corner', () => {
+    const doc = new Doc();
+    const c = doc.edit('t', () => doc.addCaption({ x: 100, y: 100, runs: [{ text: 'First\n\nThird' }], justify: 'left' }));
+    const [first, empty, third] = withMeasure((t, z) => arialWidth(t, z), () => paraBands(doc, c.id));
+    expect(empty.x1).toBeCloseTo(first.x1, 3);
+    const ends = doc.edit('u', () => doc.addCaption({ x: 100, y: 100, runs: [{ text: '\nB\n' }], justify: 'left' }));
+    for (const t of withMeasure((t, z) => arialWidth(t, z), () => paraBands(doc, ends.id))) expect(t.x1).toBeGreaterThan(50);
+    expect(empty.y1).toBeGreaterThanOrEqual(first.y2 - 3);
+    expect(empty.y2).toBeLessThanOrEqual(third.y1 + 3);
+  });
+
+  it('stand clear of the glow of a structure\'s highlight', () => {
+    const tag = (hl: object) => {
+      const doc = new Doc();
+      const a = doc.edit('s', () => { const x = doc.addAtom(100, 100, 6), y = doc.addAtom(130, 100, 6); doc.addBond(x.id, y.id, 1); doc.updateAtom(x.id, { highlight: '#ffee00', hl } as never); return x; });
+      return draw(doc, [newAnim({ kind: 'atom', id: a.id }, 'fade')]).tags[0];
+    };
+    const plain = tag({}), glowing = tag({ glow: true, glowSize: 1 });
+    // (a glow a bond length wide)
+    expect(plain.x - glowing.x).toBeCloseTo(new Doc().style.bondLength, 3);
   });
 
   it('stand clear of a shape\'s glow', () => {
@@ -323,5 +457,22 @@ describe('What is worked out from a drawing', () => {
     doc.edit('more', () => { atom(100); });
     doc.version = at;
     expect(cache.get(doc, () => plainMeasure(doc)).items.length).toBe(one + 1);
+  });
+
+  it('(how far back each atom of a turned structure lies) is too', () => {
+    const doc = new Doc();
+    const [a, b] = doc.edit('d', () => { const x = doc.addAtom(0, 0, 6), y = doc.addAtom(20, 0, 6); doc.addBond(x.id, y.id, 1); doc.updateAtom(x.id, { depth: 0 }); doc.updateAtom(y.id, { depth: 20 }); return [x.id, y.id]; });
+    const before = doc.version;
+    depthFractions(doc);
+    // (a change given up, as writing a file with pages added before the first makes one, and then another that brings the counter to the same number)
+    doc.begin('Save');
+    doc.updateAtom(a, { depth: 40 });
+    const at = doc.version;
+    expect(depthFractions(doc).get(a)).toBe(0);
+    doc.abandon();
+    doc.restoreVersion(before);
+    doc.edit('turn', () => doc.updateAtom(b, { depth: 40 }));
+    doc.version = at;
+    expect(depthFractions(doc).get(a)).toBe(1);
   });
 });

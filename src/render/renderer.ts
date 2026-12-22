@@ -263,7 +263,7 @@ export class Renderer {
   private tileBg = '';
   private freeCanvases: (OffscreenCanvas | HTMLCanvasElement)[] = [];
   private shapeList: Shape[] | null = null;
-  private shapeVersion = -1;
+  private shapeVersion = '';
   private shapeDoc: Doc | null = null;
   /** True when some tiles still need painting (the caller should ask for another frame). */
   incomplete = false;
@@ -1051,7 +1051,7 @@ export class Renderer {
    * with Arial's published widths, as when saving, so a label sits in the file where it was seen.
    */
   private stereoPlacer(doc: Doc): StereoPlacer {
-    const key = `${doc.version}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}`;
+    const key = `${doc.stamp}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}`;
     if (!this.placer || this.placerDoc !== doc || this.placerKey !== key) {
       this.placer = new StereoPlacer(doc, arialWidth, { preview: this.previewStereo });
       this.placerDoc = doc;
@@ -1062,9 +1062,9 @@ export class Renderer {
 
   private sortedShapes(doc: Doc): Shape[] {
     // (a version number alone can match another drawing's: an animation's copies of a scheme)
-    if (this.shapeVersion !== doc.version || this.shapeDoc !== doc || !this.shapeList) {
+    if (this.shapeVersion !== doc.stamp || this.shapeDoc !== doc || !this.shapeList) {
       this.shapeList = shapeOrder([...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden));
-      this.shapeVersion = doc.version;
+      this.shapeVersion = doc.stamp;
       this.shapeDoc = doc;
       this.ringShadows = ringShadowGroups(this.shapeList, doc.style.bondLength);
     }

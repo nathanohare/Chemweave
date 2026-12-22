@@ -31,3 +31,11 @@ export function keptHash(holder: object | null, key: string, v: string): string 
   }
   return hash;
 }
+
+/** keptHash(owner's), kept on `copy` too (a copy of `owner` made afresh each time), so it isn't worked out again for each copy. */
+export function shareHash(owner: object | undefined, copy: object, key: string, v: string): void {
+  const hash = keptHash(owner ?? copy, key, v);
+  let m = longHashes.get(copy);
+  if (!m) longHashes.set(copy, (m = new Map()));
+  m.set(key, { text: v, hash });
+}

@@ -1422,7 +1422,13 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       } else {
         // (the same bonds, their color, thickness, dashes or second line's side changed by hand)
         const liveAt = new Map<string, Bond>();
-        for (const bd of found.flatMap((g) => g.bonds)) { const u = toDrawn.get(bd.a1), v = toDrawn.get(bd.a2); if (u !== undefined && v !== undefined) liveAt.set(`${u},${v}`, bd); }
+        for (const bd of found.flatMap((g) => g.bonds)) {
+          const u = toDrawn.get(bd.a1), v = toDrawn.get(bd.a2);
+          if (u === undefined || v === undefined) continue;
+          liveAt.set(`${u},${v}`, bd);
+          // (found from its other end too, where its second line is on the other hand)
+          liveAt.set(`${v},${u}`, bd.dpos === 'left' || bd.dpos === 'right' ? { ...bd, dpos: bd.dpos === 'left' ? 'right' : 'left' } : bd);
+        }
         bonds = c.bonds.map((b) => { const live = liveAt.get(`${b.a1},${b.a2}`); return live ? withLook(b, live, BOND_LOOK) : b; });
         if (bonds.some((b, i) => b !== c.bonds[i])) changed = true; else bonds = c.bonds;
       }

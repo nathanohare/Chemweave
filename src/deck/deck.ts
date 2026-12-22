@@ -1047,6 +1047,8 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
       ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+      // (an equation's letters, as its box)
+      ...(k !== 1 && s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
       // (an energy diagram's plot and drawn structures, kept to be drawn and found again on the diagram: at the size they now are)
       ...(k !== 1 && s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
     });
@@ -2689,6 +2691,7 @@ export class Deck {
       // (kept formatting: the placeholders stay where they were among the source's own shapes, a
       // white title on its band, say, rather than moving to this size's places off the band)
       if (resized && !keep) made.doc.bulk(() => this.fitPlaceholders(made.doc, lay, target));
+      if (from.version && from.origin !== undefined) this.takenFrom.set(made, from.origin);
       return made;
     });
     // links to slides (#slide=id) name a slide by its number in the deck they came from: those go to the pasted copies, or stay as they were
@@ -2703,8 +2706,8 @@ export class Deck {
         if (sameDeck && here) return link;
         const copy = copyOf.get(n) ?? from.ids?.get(n) ?? from.links?.get(n);
         if (copy !== undefined) return `#slide=${copy}`;
-        // (another version of this presentation numbers its slides as this one does: links to slides here stay,
-        // unless the number is one of its own slides that isn't matched with that slide here)
+        // (from another version of this presentation, a number none of its own slides has stays when a slide here has it;
+        // one of its slides with no slide here to stand for it is let go)
         return sameDeck || (from.version && here && !from.theirs?.includes(n)) ? link : null;
       }));
     }
@@ -3375,18 +3378,37 @@ export class Deck {
     return added.length || updated.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }
 
+  /** The deck (its uid) each slide accepted from another version came from. */
+  private takenFrom = new WeakMap<Slide, number>();
+
   /**
    * Compare's Accept on a References slide that lists every reference: the deck's list as the other
-   * version has it, in its order, without those it took out, but for any another slide here still
-   * cites (kept, after them). `refs`: what adoptRefs gave. Any other slide: `refs` as it is.
+   * version has it, in its order, without those it took out. A reference is one it took out only when
+   * the two versions share one listed after it: new references go in at the end of the list, so one
+   * after the last they share may as well have been added here since, and stays. So does any that
+   * another slide here cites, or lists on a References slide of its own that lists them all.
+   * `refs`: what adoptRefs gave. Any other slide: `refs` as it is.
    */
   private wholeList(from: SlideSource, made: Slide, old: Slide, refs: DeckRefs | undefined): DeckRefs | undefined {
     if (!from.version || made.refList?.which !== 'all') return refs;
-    const list = refs?.list ?? this.settings.refs?.list ?? [];
+    const had = this.settings.refs?.list ?? [];
+    const list = refs?.list ?? had;
     const { ids } = mergeReferences(list, from.refs ?? []);
     const theirs = [...new Set((from.refs ?? []).map((r) => ids.get(r.id) ?? r.id))];
-    const cited = new Set(this.slides.flatMap((s, i) => (s === old ? [] : [...(s.refs ?? []), ...[...this.docOf(i).captions.values()].flatMap((c) => c.runs.flatMap((r) => (r.cite ? [r.cite] : [])))])));
-    const next = [...theirs.flatMap((id) => list.filter((r) => r.id === id)), ...list.filter((r) => !theirs.includes(r.id) && cited.has(r.id))];
+    // (one accepted from the same version lists what that version does)
+    const listed = this.slides.some((s) => s !== old && s.refList?.which === 'all' && this.takenFrom.get(s) !== from.origin);
+    const used = new Set(this.slides.flatMap((s, i) => (s === old ? [] : [...(s.refs ?? []), ...this.citedOn(i)])));
+    const shared = new Set(theirs);
+    let last = -1;
+    had.forEach((r, k) => { if (shared.has(r.id)) last = k; });
+    // (each that stays keeps its place, after the one it followed)
+    const after = new Map<string, Reference[]>();
+    let prev = '';
+    had.forEach((r, k) => {
+      if (shared.has(r.id)) prev = r.id;
+      else if (listed || used.has(r.id) || k > last) after.set(prev, [...(after.get(prev) ?? []), r]);
+    });
+    const next = [...(after.get('') ?? []), ...theirs.flatMap((id) => [...list.filter((r) => r.id === id), ...(after.get(id) ?? [])])];
     const same = next.length === list.length && next.every((r, k) => r === list[k]);
     return same ? refs : { ...(this.settings.refs ?? {}), list: next };
   }

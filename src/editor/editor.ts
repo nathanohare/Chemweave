@@ -7271,7 +7271,7 @@ export class Editor {
   private stepsCache: { key: string; steps: { arrow: Arrow; roles: StepRoles }[] } | null = null;
   allSteps(): { arrow: Arrow; roles: StepRoles }[] {
     // (worked out again when the drawing changes, or how near a structure must be to count)
-    const key = `${this.doc.version} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
+    const key = `${this.doc.stamp} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
     if (this.stepsCache?.key !== key) {
       const bond = this.doc.style.bondLength;
       const steps = reactionSteps(this.doc, this.schemeItems());
@@ -9303,7 +9303,7 @@ export class Editor {
    */
   private sidesFree(r: Arrow): Record<ArrowSide, boolean> {
     // (and the role reach, Settings ▸ Schemes: which text an arrow owns depends on it)
-    const v = `${this.doc.version} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
+    const v = `${this.doc.stamp} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
     if (this.emptySides?.version !== v) this.emptySides = { version: v, map: new Map() };
     let got = this.emptySides.map.get(r.id);
     if (!got) {

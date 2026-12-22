@@ -486,6 +486,22 @@ export class SlideFrames {
     return out;
   }
 
+  /**
+   * The video or sound a click at a point on the canvas (CSS pixels) is on, of those `has` takes: a
+   * video first, which plays over everything on the slide, else the sound's icon in front, when no
+   * picture, table or filled shape is drawn over it there.
+   */
+  mediaSpotAt(px: number, py: number, done: number, fired?: Map<string, { done: number; t: number }>, has: (s: MediaSpot) => boolean = () => true): MediaSpot | null {
+    const on = this.videoSpots(done, fired).filter((s) => onSpot(s, px, py) && has(s));
+    const videos = on.filter((s) => !s.media.audio);
+    if (videos.length || !on.length) return videos[videos.length - 1] ?? null;
+    const { x, y, k } = this.at, rank = this.stackRank();
+    const over = this.covering({ x: (px - x) / k, y: (py - y) / k }, done, fired)?.rank ?? -1;
+    const of = (s: MediaSpot) => rank.get(`shape:${s.id}`) ?? 0;
+    const top = on.reduce((a, b) => (of(b) >= of(a) ? b : a));
+    return of(top) >= over ? top : null;
+  }
+
   /** Sounds whose icons are hidden in the show (they play all the same). */
   private hiddenMedia: Shape[] = [];
 
@@ -1129,11 +1145,11 @@ export class Player {
    */
   zoom(i: number, rect: Rect, out = false): void {
     this.halt(true);
-    this.started = true;
     const from = document.createElement('canvas');
     from.width = this.canvas.width;
     from.height = this.canvas.height;
     this.snapshot(from);
+    this.started = true;
     this.wasDone = this.done;
     this.i = i;
     this.framesBy.clear();
@@ -1153,7 +1169,8 @@ export class Player {
   private snapshot(to: HTMLCanvasElement): void {
     const ctx = to.getContext('2d');
     if (!ctx) return;
-    if (this.coverWith && this.framesBy.size) this.drawNow(ctx, -1, this.firedAt(performance.now()));
+    // (its pictures made again when they were let go meanwhile: the window's size changed, or a font or picture arrived)
+    if (this.coverWith && this.started) this.drawNow(ctx, -1, this.firedAt(performance.now()));
     else ctx.drawImage(this.canvas, 0, 0);
   }
 
@@ -1381,23 +1398,20 @@ export class Player {
   /** A click in the show on a video or a sound's icon starts or pauses it; false when there is none there. */
   clickMedia(px: number, py: number): boolean {
     if (this.moving) return false;
-    for (const s of this.current.videoSpots(this.done, this.idleFired())) {
-      if (!onSpot(s, px, py)) continue;
-      const v = this.vids.get(s.id);
-      if (!v) continue;
-      if (v.el.paused) {
-        const w = playWindow(v.media, Number.isFinite(v.el.duration) ? v.el.duration : v.media.length);
-        if (v.el.currentTime >= w.end - 0.05) v.el.currentTime = w.start;
-        this.play(v);
-      } else { v.el.pause(); this.fullScreen(v, false); }
-      return true;
-    }
-    return false;
+    const s = this.current.mediaSpotAt(px, py, this.done, this.idleFired(), (x) => this.vids.has(x.id));
+    const v = s && this.vids.get(s.id);
+    if (!v) return false;
+    if (v.el.paused) {
+      const w = playWindow(v.media, Number.isFinite(v.el.duration) ? v.el.duration : v.media.length);
+      if (v.el.currentTime >= w.end - 0.05) v.el.currentTime = w.start;
+      this.play(v);
+    } else { v.el.pause(); this.fullScreen(v, false); }
+    return true;
   }
 
   /** Whether there is a video or sound to click at a point (for the pointer). */
   mediaAt(px: number, py: number): boolean {
-    return !this.moving && this.current.videoSpots(this.done, this.idleFired()).some((s) => onSpot(s, px, py));
+    return !this.moving && !!this.current.mediaSpotAt(px, py, this.done, this.idleFired());
   }
 
   /** A morph from slide `was` (as it was left) to the slide now showing. */
@@ -1971,7 +1985,6 @@ export class Player {
   /** Show slide `i`: with its transition (from what is on screen now), or straight away; at its start or with everything played. */
   show(i: number, how: { transition?: boolean; atEnd?: boolean; pos?: number; done?: number } = {}): void {
     this.halt(true);
-    this.started = true;
     let from: HTMLCanvasElement | null = null;
     const t = this.deck.slides[i].transition;
     if (how.transition && t && t.kind !== 'none') {
@@ -1980,6 +1993,7 @@ export class Player {
       from.height = this.canvas.height;
       this.snapshot(from);
     }
+    this.started = true;
     const was = this.framesBy.size && this.i !== i ? this.i : undefined;
     // a morph pairs things by where they are on two slides: not into or out of a canvas, where places are on the canvas
     const morph = t?.kind === 'morph' && was !== undefined && !this.deck.slides[was]?.canvas && !this.deck.slides[i].canvas;
