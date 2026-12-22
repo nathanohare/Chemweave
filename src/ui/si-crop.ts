@@ -8,6 +8,7 @@ import { pictureDpi } from '../si/compile-doc';
 import { PICTURE_MIME } from './si-picture';
 import { ASPECTS, aspectCrop } from './picture-dialog';
 import { addInfo } from './info-tip';
+import { fileFingerprint } from '../render/pdf-page';
 import { checkedSvgText } from '../io/xml';
 
 const PREVIEW_W = 480, PREVIEW_H = 340;
@@ -262,28 +263,12 @@ const MADE_KEPT = 64;
 let madeBytes = 0;
 
 /**
- * A short fingerprint of a file's bytes (FNV-1a over its length, its first and last 16 KB and
- * 4096 bytes spread through it), to tell one picture from another in the cache without reading
- * all of a large photo each time.
- */
-function bytesPrint(b: Uint8Array): string {
-  let h = 0x811c9dc5;
-  const add = (v: number): void => { h ^= v; h = Math.imul(h, 0x01000193); };
-  const ends = Math.min(b.length, 16384);
-  for (let i = 0; i < ends; i++) add(b[i]);
-  for (let i = Math.max(ends, b.length - 16384); i < b.length; i++) add(b[i]);
-  const step = Math.max(1, Math.floor(b.length / 4096));
-  for (let i = 0; i < b.length; i += step) add(b[i]);
-  return `${b.length}:${(h >>> 0).toString(36)}`;
-}
-
-/**
  * A figure's picture cropped and turned as its record says (renderEdited; at full resolution
  * to print, or no bigger than `maxSide` for the SI page), the last ones kept: the compiled SI,
  * the Live Preview and the SI page draw it from this, never from a file of its own.
  */
 export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit, maxSide = 0): Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null> {
-  const key = `${rel}\n${bytesPrint(bytes)}\n${maxSide}\n${e.rotate}${e.flip ? 'f' : ''}:${e.crop.l},${e.crop.t},${e.crop.r},${e.crop.b}`;
+  const key = `${rel}\n${bytes.length}:${fileFingerprint(bytes)}\n${maxSide}\n${e.rotate}${e.flip ? 'f' : ''}:${e.crop.l},${e.crop.t},${e.crop.r},${e.crop.b}`;
   const hit = made.get(key);
   if (hit) { made.delete(key); made.set(key, hit); return hit.got; }
   const got = renderEdited(rel, bytes, e, maxSide).catch(() => null);
@@ -296,7 +281,9 @@ export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit, ma
     item.size = r.bytes.length;
     madeBytes += item.size;
     for (const [k, v] of made) {
-      if ((madeBytes <= MADE_BYTES && made.size <= MADE_KEPT) || k === key) break;
+      if (madeBytes <= MADE_BYTES && made.size <= MADE_KEPT) break;
+      // (never the one just made, but those asked for after it can go; one still being drawn holds nothing yet, and would be drawn twice)
+      if (k === key || !v.size) continue;
       made.delete(k);
       madeBytes -= v.size;
     }

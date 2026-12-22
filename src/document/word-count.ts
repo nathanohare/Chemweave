@@ -82,15 +82,44 @@ export function countDocument(t: Pick<DocText, 'runs' | 'objects'>, extras: bool
  * box's or cell's runs can hold tables too).
  */
 export function rangeText(t: Pick<DocText, 'runs' | 'objects'>, range: [number, number], view?: ReviewView): string {
-  const picked: TextRun[] = [];
-  let at = 0;
+  return rangesText(t, [range], view);
+}
+
+/**
+ * The text of several ranges, in order, as counted (Select Text with Similar Formatting): each parted
+ * from the next as a figure parts words, or by a line break when they are in different paragraphs.
+ */
+export function rangesText(t: Pick<DocText, 'runs' | 'objects'>, ranges: readonly [number, number][], view?: ReviewView): string {
+  const out: string[] = [];
+  let picked: TextRun[] = [], at = 0, k = 0, parted = false;
+  const take = () => { if (picked.length) out.push(countedText(picked, t.objects, view)); picked = []; };
   for (const r of t.runs) {
-    if (at >= range[1]) break;
-    const a = Math.max(range[0], at), b = Math.min(range[1], at + r.text.length);
-    if (b > a) picked.push(a === at && b === at + r.text.length ? r : { ...r, text: r.text.slice(a - at, b - at) });
-    at += r.text.length;
+    const end = at + r.text.length;
+    let from = at;
+    while (k < ranges.length && ranges[k][0] < end) {
+      const a = Math.max(ranges[k][0], from), b = Math.min(ranges[k][1], end);
+      parted ||= r.text.slice(from - at, a - at).includes('\n');
+      if (b > a) {
+        if (!picked.length && out.length && (parted || ranges[k][0] >= from)) out.push(parted ? '\n' : OBJECT_CHAR);
+        parted = false;
+        picked.push(a === at && b === end ? r : { ...r, text: r.text.slice(a - at, b - at) });
+      }
+      from = Math.max(from, b);
+      if (ranges[k][1] > end) break;
+      take();
+      k++;
+    }
+    if (k >= ranges.length) break;
+    parted ||= !picked.length && r.text.slice(from - at).includes('\n');
+    at = end;
   }
-  return countedText(picked, t.objects, view);
+  take();
+  return out.join('');
+}
+
+/** The text of a block of a table's cells as counted, each cell's on lines of its own. */
+export function cellsText(rows: readonly (readonly { runs: TextRun[] }[])[], block: { r0: number; c0: number; r1: number; c1: number }, objects: DocText['objects'], view?: ReviewView): string {
+  return rows.slice(block.r0, block.r1 + 1).flatMap((row) => row.slice(block.c0, block.c1 + 1).map((c) => countedText(c.runs, objects, view))).join('\n');
 }
 
 /**

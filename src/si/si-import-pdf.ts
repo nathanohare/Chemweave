@@ -13,7 +13,7 @@
 // Chemweave has no PDF writer for that). Without a canvas (tests), `cut` gives nothing unless
 // replaced.
 
-import { pdfjsLib, pdfSpans } from './ms-read';
+import { pdfSpans, readingTask } from './ms-read';
 import type { Span } from './ms-parse';
 import { isIdLabel, STEREO, type ImportPlan } from './si-import';
 import { linePlain, shownPage, toLines } from './si-import-read';
@@ -59,8 +59,7 @@ export class PdfPages {
 
   /** The PDF opened (null when it can't be). */
   static async open(bytes: Uint8Array): Promise<PdfPages | null> {
-    const pdfjs = await pdfjsLib();
-    const task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, fontExtraProperties: true, password: '' });
+    const task = await readingTask(bytes);
     try {
       const doc = await task.promise;
       return new this(doc, () => { void task.destroy(); }, doc.numPages);

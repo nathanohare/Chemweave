@@ -8,7 +8,7 @@ import type { Vec } from '../geom';
 import type { BevelKind, Shape } from '../model';
 import { flatten, inkOutline, isPenId } from '../design/geo';
 import { clipHalf, fillShade, signedArea } from './fills';
-import { minus, moveMP, polysMP, regionOf, rgba, type FxPaint, type MP } from './highlight-fx';
+import { minus, moveMP, polysMP, regionOf, rgba, type FxPaint, type MP, type Region } from './highlight-fx';
 
 /** Eight ways round, for shrinking an outline. */
 const AROUND: Vec[] = Array.from({ length: 8 }, (_, i) => ({ x: Math.cos((i * Math.PI) / 4), y: Math.sin((i * Math.PI) / 4) }));
