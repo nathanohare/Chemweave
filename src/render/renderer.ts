@@ -34,15 +34,16 @@ import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
-import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, linearSpan, radialSpan, type GradientBox, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape } from './picture-fx';
+import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
-import { paintChartBox, chartPictureNow } from './chart-box-paint';
+import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { figureHeld } from '../editor/frames';
@@ -68,7 +69,7 @@ const PROMPTS = { title: 'Click to add title', subtitle: 'Click to add subtitle'
 const HOLDER_HINT: { runs: TextRun[] } = { runs: [{ text: 'Draw the structure here, or select the box and paste', color: '#8a909b' }] };
 
 /** Something that can record a picture instead of drawing it (the vector recorder). */
-interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number }
+interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number; missedAt?: LeftOutPicture[]; items: unknown[]; cutRound(from: number): boolean }
 
 export interface View {
   /** Screen pixels per point. */
@@ -194,16 +195,10 @@ const patternPaths = new WeakMap<Shape, { kind: unknown; sig: string; path: Path
 const geoFx = new WeakMap<Shape, { width: number; fx: ShapeFxPaints }>();
 
 /** A canvas's own gradient for a fill that shades from one colour to another, over the shape's box (`ink`: each colour as it is to be painted). */
-function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial, angle }: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, x: number, y: number, w: number, h: number): CanvasGradient {
+function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial, angle }: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, box: GradientBox): CanvasGradient {
   let g: CanvasGradient;
-  if (radial && shaded) g = ctx.createRadialGradient(x + w * 0.35, y + h * 0.3, 0, x + w / 2, y + h / 2, Math.max(w, h) * 0.6);
-  else if (radial) g = ctx.createRadialGradient(x + w / 2, y + h / 2, 0, x + w / 2, y + h / 2, Math.hypot(w, h) / 2);
-  else {
-    // across the shape at the angle, from edge to edge
-    const a = (angle * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
-    const half = (Math.abs(dx) * w + Math.abs(dy) * h) / 2, cx = x + w / 2, cy = y + h / 2;
-    g = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
-  }
+  if (radial) { const r = radialSpan(box, shaded); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
+  else { const l = linearSpan(box, angle); g = ctx.createLinearGradient(l.x0, l.y0, l.x1, l.y1); }
   g.addColorStop(0, ink(from));
   g.addColorStop(1, ink(to));
   return g;
@@ -2293,29 +2288,38 @@ export class Renderer {
     if ('picture' in ctx) {
       // a vector picture has no blur: the shadow is a grey box, lighter when soft
       if (look?.shadow) {
-        const d = PICTURE_SHADOWS[look.shadow].off;
+        // (it falls down and to the right of the page however the picture is turned or flipped, as on screen: the turn and flip drawShape set are undone for the offset)
+        const d = PICTURE_SHADOWS[look.shadow].off, a = -shapeTurn(s) * DEG, free = flipsFreely(s);
+        const dx = (Math.cos(a) - Math.sin(a)) * d, dy = (Math.sin(a) + Math.cos(a)) * d;
         ctx.fillStyle = look.shadow === 'soft' ? '#c9c9c9' : '#8c8c8c';
-        outline(d, d);
+        outline(free && s.flipH ? -dx : dx, free && s.flipV ? -dy : dy);
         ctx.fill();
       }
       // a chart or an equation drawn from its data at the size it has now, not its saved picture
       // stretched (that one is only made again when it is edited in its dialog: coordinators #874)
-      // (rounded corners, and an equation's crop, can't clip shapes in a vector picture: it keeps its picture, cut)
-      const live = (s.chart || (s.math && !s.crop)) && !r;
-      if (live && look?.shadow) {
+      const sink = ctx as unknown as PictureSink;
+      // (not a cropped equation: a crop can't cut its text, so it keeps its picture, cropped)
+      const own = !!(s.chart || (s.math && !s.crop)), from = sink.items.length;
+      if (own && look?.shadow) {
         // as on screen: a white box over the shadow, so it doesn't show through
         ctx.fillStyle = '#ffffff';
         outline();
         ctx.fill();
       }
-      if (live && s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
-      else if (live && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
-      else {
+      if (s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
+      else if (own && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
+      // (rounded corners cut its shapes and lines; one with text or a picture past them, which can't be cut, goes in as its picture, cut round)
+      let live = own;
+      if (own && r) { outline(); live = sink.cutRound(from); }
+      if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
-        const sink = ctx as unknown as PictureSink;
-        const src = s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrcToShare(s);
-        if (!src && s.src && !(s.chart && !s.fx)) sink.missed = (sink.missed ?? 0) + 1;
-        sink.picture({ ...s, src }, r);
+        const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
+        const src = fresh ? fresh.src : fxSrcToShare(s);
+        if (!src && s.src) {
+          sink.missed = (sink.missed ?? 0) + 1;
+          sink.missedAt?.push({ src: s.src, x, y, w, h });
+        }
+        sink.picture({ ...s, ...fresh, src }, r);
       }
       edge();
       return;
@@ -3117,24 +3121,23 @@ export class Renderer {
       const alpha = (col: string) => (clear ? withAlpha(col, 1 - clear) : col);
       const shade = fillShade(s);
       if (shade) {
-        const { from, to, radial, angle } = shade;
+        const { shaded, from, to, radial, angle } = shade;
+        // (where it runs, the same for the screen's gradient and for the bands that stand in for it)
+        const box: GradientBox = { x, y, w, h };
         if (typeof ctx.createLinearGradient === 'function') {
-          ctx.fillStyle = shadeGradient(ctx, shade, alpha, x, y, w, h);
+          ctx.fillStyle = shadeGradient(ctx, shade, alpha, box);
           ctx.fill();
         } else {
           // pictures and copies: bands of colour, which every format can hold
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
-          const bands: { poly: Vec[]; color: string; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0) : gradientBands(outline(), angle, from, to);
-          // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
+          const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded)) : gradientBands(outline(), angle, from, to, 48, box);
           for (let i = 0; i < bands.length;) {
-            const p = this.makePath(), color = bands[i].color;
-            for (; i < bands.length && bands[i].color === color; i++) {
-              const b = bands[i];
-              for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
-                p.moveTo(part[0].x, part[0].y);
-                for (const v of part.slice(1)) p.lineTo(v.x, v.y);
-                p.closePath();
-              }
+            const { step, color } = bands[i], p = this.makePath();
+            // (a band's pieces of every outline of the shape in one fill, so a hollow shape's hole stays empty)
+            for (; i < bands.length && bands[i].step === step; i++) for (const part of bands[i].hole ? [bands[i].poly, bands[i].hole!] : [bands[i].poly]) {
+              p.moveTo(part[0].x, part[0].y);
+              for (const v of part.slice(1)) p.lineTo(v.x, v.y);
+              p.closePath();
             }
             ctx.fillStyle = alpha(color);
             ctx.fill(p);
@@ -3196,9 +3199,9 @@ export class Renderer {
    */
   private paintShares(ctx: CanvasRenderingContext2D, s: Shape, shade: NonNullable<ReturnType<typeof fillShade>>, paints: FxPaint[], x: number, y: number, w: number, h: number): void {
     const solid = 1 - Math.max(0, Math.min(1, s.transparency ?? 0));
-    const screen = typeof ctx.createLinearGradient === 'function', polys = screen ? [] : shapePolygons(s);
+    const screen = typeof ctx.createLinearGradient === 'function', box: GradientBox = { x, y, w, h };
     ctx.save();
-    if (screen) ctx.fillStyle = shadeGradient(ctx, shade, (c) => c, x, y, w, h);
+    if (screen) ctx.fillStyle = shadeGradient(ctx, shade, (c) => c, box);
     const a0 = ctx.globalAlpha;
     for (const p of paints) {
       const a = solid * (p.share ?? 1);
@@ -3207,20 +3210,20 @@ export class Renderer {
         ctx.beginPath();
         traceRegion(ctx, p.region);
         ctx.fill();
-      } else this.paintRegions(ctx, shadedPieces(p.region, polys, shade, a >= 1).map((b) => ({ region: b.region, colour: a < 1 ? withAlpha(b.color, a) : b.color })));
+      } else this.paintRegions(ctx, shadedPieces(p.region, box, shade, a >= 1).map((b) => ({ region: b.region, colour: a < 1 ? withAlpha(b.color, a) : b.color })));
     }
     ctx.restore();
   }
 
   /** Parts of a design shape's picture fill, each at its share (on screen only: a picture or copy has no clipping to an outline). */
-  private paintPicShares(ctx: CanvasRenderingContext2D, s: Shape, paints: FxPaint[], prst: string | undefined, body: GeoStep[], x: number, y: number, w: number, h: number): void {
+  private paintPicShares(ctx: CanvasRenderingContext2D, s: Shape, paints: FxPaint[], body: GeoStep[], x: number, y: number, w: number, h: number): void {
     for (const p of paints) {
       ctx.save();
       ctx.beginPath();
       traceRegion(ctx, p.region);
       ctx.clip();
       ctx.globalAlpha *= p.share ?? 1;
-      this.paintPicFill(ctx, s, prst, body, x, y, w, h);
+      this.paintPicFill(ctx, s, body, x, y, w, h);
       ctx.restore();
     }
   }
@@ -3230,12 +3233,12 @@ export class Renderer {
    * the outline; in pictures and copies it is cut to PowerPoint's shape of that name (a box for
    * a shape PowerPoint has no name for).
    */
-  private paintPicFill(ctx: CanvasRenderingContext2D, s: Shape, prst: string | undefined, body: GeoStep[], x: number, y: number, w: number, h: number): void {
+  private paintPicFill(ctx: CanvasRenderingContext2D, s: Shape, body: GeoStep[], x: number, y: number, w: number, h: number): void {
     const f = s.picFill!;
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const vector = 'picture' in ctx;
-    const cut = vector && prst && prst !== 'rect' ? prst : undefined;
-    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(cut || clear ? { fx: { ...(cut ? { shape: cut } : {}), ...(clear ? { alpha: clear } : {}) } } : {}) };
+    const fx = vector ? picFillFx(s.geo, clear) : clear ? { alpha: clear } : undefined;
+    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(fx ? { fx } : {}) };
     ctx.save();
     if (!vector) {
       ctx.beginPath();
@@ -3320,7 +3323,7 @@ export class Renderer {
           ctx.save();
           ctx.translate(0, turn);
           ctx.scale(1, -1);
-          if (s.picFill) this.paintPicShares(ctx, s, paints, def.prst, body, x, y, w, h);
+          if (s.picFill) this.paintPicShares(ctx, s, paints, body, x, y, w, h);
           else if (shade) this.paintShares(ctx, s, shade, paints, x, y, w, h);
           ctx.restore();
         }
@@ -3332,8 +3335,8 @@ export class Renderer {
     if (s.picFill) {
       if (fx?.fill && !('picture' in ctx)) {
         // soft edges fade a picture fill too: the picture drawn in each ring of the fade, as see-through as the ring
-        this.paintPicShares(ctx, s, fx.fill, def.prst, body, x, y, w, h);
-      } else this.paintPicFill(ctx, s, def.prst, body, x, y, w, h);
+        this.paintPicShares(ctx, s, fx.fill, body, x, y, w, h);
+      } else this.paintPicFill(ctx, s, body, x, y, w, h);
       ctx.beginPath();
       traceSteps(ctx, body);
     } else if (fx?.fill) {

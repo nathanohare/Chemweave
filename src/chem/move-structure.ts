@@ -76,11 +76,14 @@ export function joinedByBrackets(doc: Doc, sets: readonly Iterable<number>[]): n
 }
 
 /** The repeat brackets among a drawing's contents (a structure kept in a diagram's settings). */
-export function repeatBracketsIn(c: Contents): Set<number> {
-  if (!c.shapes.some((s) => s.kind === 'bracket' && s.repeat)) return new Set();
+export const repeatBracketsIn = (c: Contents): Set<number> => new Set(repeatPairsIn(c).flatMap((g) => g.shapes));
+
+/** The same by pairs, each with the region between its brackets. */
+export function repeatPairsIn(c: Contents): { shapes: number[]; poly: Vec[] }[] {
+  if (!c.shapes.some((s) => s.kind === 'bracket' && s.repeat)) return [];
   const d = new Doc();
   d.restoreContents(structuredClone(c));
-  return new Set(repeatBracketsOf(d)(new Set(d.atoms.keys())));
+  return repeatGroups(d).filter((g) => g.inner.length).map((g) => ({ shapes: [...new Set([g.label.id, g.other.id])], poly: g.poly }));
 }
 
 /**

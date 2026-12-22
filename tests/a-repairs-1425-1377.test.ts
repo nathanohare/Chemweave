@@ -54,9 +54,9 @@ describe('electron count of a metal label whose typed charge is not clear', () =
     return countElectrons(d, id)[0];
   };
 
-  // The digit before the sign may be the charge or a count: tetrachloroplatinate is [PtCl4]2−, Pt(II), not
-  // Pt with a charge of −1, and tetraamminecopper is [Cu(NH3)4]2+ (Greenwood & Earnshaw, ch. 27 and 28).
-  it.each(['PdCl42−', '[PtCl4]2−', 'Fe(CO)42−', '(PPh3)2Pd2+', 'Pd(PPh3)22+', 'Cu(bpy)22+', '[Cu(NH3)4]2+', '[Fe(CN)6]4-'])('leaves out the charge of %s and says so', (label) => {
+  // The digit before the sign may be the charge or a count, (PPh3)2Pd2+, of two metals or one (an ion with its
+  // charge after a count, PdCl42− or [PtCl4]2−, is read: a-typed-ions-1735.test.ts).
+  it.each(['(PPh3)2Pd2+', '(PPh3)2Ni2+', 'Hg22+'])('leaves out the charge of %s and says so', (label) => {
     const c = count(label);
     expect(c).toMatchObject({ charge: 0, ligands: [] });
     expect(c.notes.join(' ')).toContain('or its charge');
