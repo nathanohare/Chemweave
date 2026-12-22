@@ -74,6 +74,7 @@ pub async fn print_page(
     duplex: Option<String>,
     color: Option<String>,
 ) -> Result<(), String> {
+    crate::test_copy::refuse("the printers")?;
     let d = device(collate.unwrap_or(true), duplex.as_deref().unwrap_or("default"), color.as_deref().unwrap_or("default"));
     imp::print(window, printer, w, h, copies, pages, d).await
 }
