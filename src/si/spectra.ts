@@ -383,11 +383,13 @@ function readMixture(head: { name: string; written: string }): string {
 export function nmrConditions(c: SiCompound, nucleus: string): [string, string] {
   // (not from reports of an NMR field taken off the page: they aren't printed)
   const reports = (fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).filter((r): r is Json => !!r && typeof r === 'object');
+  // (its paragraphs joined by line breaks, so a solvent on the line after the frequency is read; a name broken over two is
+  // written on one line in the caption)
   // (each report's text read from its markup only when its nucleus may be the one asked for, and once for both passes)
   const texts = new Map<Json, string>();
   const textOf = (r: Json) => {
     let t = texts.get(r);
-    if (t === undefined) { t = parseMarkup(String(r.text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' '); texts.set(r, t); }
+    if (t === undefined) { t = parseMarkup(String(r.text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join('\n'); texts.set(r, t); }
     return t;
   };
   const want = reportIsotope(nucleus, '');
@@ -413,7 +415,7 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
         : head ? { written: head.plain && !protiated ? readMixture(head) : head.written } : namedSolvent(text);
       // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
       if (!freq && !solvent) continue;
-      return [freq ? `${freq} MHz` : '', solvent ? subscripted(solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))) : ''];
+      return [freq ? `${freq} MHz` : '', solvent ? subscripted(solvent.written.replace(/\n/g, ' ').replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))) : ''];
     }
   }
   return ['', ''];

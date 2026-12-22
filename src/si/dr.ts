@@ -13,11 +13,11 @@ const END = String.raw`(?!\.?\d|(?!d\.?r)[A-Za-zα-ωµ]|-[A-Za-z(]|${UNIT})`;
 /** A footnote's letter, or letters, right after a number in a cell ("90:5:5a", "90:5:5b,c"). */
 export const CELL_NOTE = String.raw`(?!d\.?r)[a-z](?:,[a-z])*(?![\w-])`;
 
-/** Three parts or more, every colon spaced the same way; `num` is the pattern of one part. */
+/** Three parts or more, every colon spaced the same way (or, in a cell, which holds the ratio alone, any way); `num` is the pattern of one part. */
 const partsOf = (num: string, cell: boolean): string => {
   const end = cell ? `(?:(?=${CELL_NOTE})|${END})` : END;
   const more = (colon: string): string => String.raw`${num}(?:${colon}${num}){2,6}${end}`;
-  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)})`;
+  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
 };
 
 /** The pattern of a dr: all its parts, else its two. `cell`: in a table's cell or a value of its own, where a letter after it is a footnote's, not a unit. */

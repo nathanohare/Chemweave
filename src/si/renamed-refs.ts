@@ -78,7 +78,7 @@ const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.
 /** Keys whose values are text wherever they are, never a file's name. */
 const TEXT_KEYS = new Set(['caption', 'title', 'name', 'note', 'notes', 'label', 'text', 'struct_caption', 'comment', 'message', 'reason', 'sentence', 'description', 'footnotes', 'top', 'bottom', 'id']);
 /** Keys not known here ('any') whose value may be a file's name alone, with no folder. */
-const FILE_KEYS = new Set(['file', 'original', 'copy', 'image', 'picture', 'path']);
+const FILE_KEYS = new Set(['file', 'original', 'copy', 'image', 'picture', 'path', 'structure']);
 
 /** The nearest key over a string (a list's own key for one in the list). */
 function keyOf(at: JsonPath): string {
@@ -150,10 +150,10 @@ const tableMeaning = (place: Place) => (at: JsonPath): Meaning => (at[0] !== 'ro
 function meaningIn(path: string, data: unknown, owners: Owners): (at: JsonPath, s: string) => Meaning {
   const parts = path.split('/');
   const name = parts[parts.length - 1];
+  // (a table's cell pictures are read from the folder of the text it is in, the one above tables/; first, for a table with the ID "section")
+  if (parts[parts.length - 2] === 'tables' && (name !== 'compound.json' || (isObj(data) && Array.isArray(data.rows)))) return tableMeaning({ dir: '..' });
   if (name === 'compound.json' && isObj(data)) return compoundMeaning(data);
   if (name === 'section.json' || path === 'front/front.json') return ownerMeaning;
-  // (a table's cell pictures are read from the folder of the text it is in, the one above tables/)
-  if (parts[parts.length - 2] === 'tables') return tableMeaning({ dir: '..' });
   if (parts[0] === 'trash' && parts.length === 3) {
     if (name === 'entry.json') return trashMeaning;
     const at = owners.tables.get(dirOf(path));

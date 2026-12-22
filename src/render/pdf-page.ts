@@ -293,21 +293,35 @@ function pixelsOnce(src: string, read: typeof picturePixels = picturePixels): Pr
 /** For tests: pixelsOnce with its own reader. */
 export const pixelsOnceFor = (src: string, read: (src: string) => Promise<{ data: Uint8ClampedArray; w: number; h: number } | null>) => pixelsOnce(src, read);
 /**
- * A picture's key: its length and a fingerprint, so its data isn't kept a second time here. A PNG
- * (every drawn PDF page) ends in the checksums of all its pixels, so its end and 4,096 characters
- * spread over it tell it apart without reading megabytes at each relayout; any other is its own key.
+ * A picture's key, so its data isn't kept a second time here: a PNG's (every drawn PDF page) is the
+ * length, type and checksum of each of its parts, which tell it apart without reading megabytes at
+ * each relayout; any other picture, or a PNG whose parts can't be followed, is its own key.
  */
 function pictureKey(src: string): string {
-  if (!src.startsWith('data:image/png;base64,')) return src;
-  const step = Math.max(1, Math.floor(src.length / 4096));
-  let h1 = 0x811c9dc5, h2 = 0x050c5d1f;
-  for (let i = 0; i < src.length; i += step) { // bounded: step is at least 1 (above)
-    const c = src.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ c ^ (i & 0xff), 0x01000193) ^ (h2 >>> 15);
-  }
-  return `${src.length}:${h1 >>> 0}:${h2 >>> 0}:${src.slice(-64)}`;
+  const head = 'data:image/png;base64,';
+  if (!src.startsWith(head)) return src;
+  /** `n` bytes of the file from `at`, without decoding the rest. */
+  const bytes = (at: number, n: number): string => {
+    const from = Math.floor(at / 3), to = Math.ceil((at + n) / 3);
+    return atob(src.slice(head.length + from * 4, head.length + to * 4)).slice(at - from * 3, at - from * 3 + n);
+  };
+  const parts: string[] = [];
+  try {
+    // (after the 8 bytes every PNG starts with: each part's length and type, its data, its checksum)
+    for (let at = 8; parts.length < 100_000;) { // bounded: 100,000 parts, and each is 12 bytes or more
+      const start = bytes(at, 8);
+      if (start.length < 8) return src;
+      const size = [0, 1, 2, 3].reduce((n, i) => n * 256 + start.charCodeAt(i), 0), sum = bytes(at + 8 + size, 4);
+      if (sum.length < 4) return src;
+      parts.push(start + sum);
+      at += 12 + size;
+      if (start.endsWith('IEND')) return `${src.length}:${parts.join('')}`;
+    }
+  } catch { /* (no base64 the browser reads) */ }
+  return src;
 }
+/** For tests: pictureKey. */
+export const pictureKeyForTests = pictureKey;
 /** As many as the PDFs kept above: with fewer, a preview of more spectra than that would drop each answer just before it asks again. */
 const KEPT_ANSWERS = LATELY_MOST;
 function kept<T>(memo: Map<string, Promise<T>>, src: string, work: () => Promise<T>): Promise<T> {

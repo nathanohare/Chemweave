@@ -3,7 +3,8 @@
 // made-up spectra: EMF pictures written like Mnova's (an axis, peak labels turned by 90°, a
 // title), and the Word files its tests build from them (recorded: 4a and 4b, then their spectra).
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { strToU8, zlibSync } from 'fflate';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,6 +14,7 @@ import * as S from '../src/si/si-import-spectra';
 import { applyPlan } from '../src/si/si-import-apply';
 import { assignStructures, type StructureTools } from '../src/si/si-import-structures';
 import { molFacts } from '../src/si/chem';
+import * as capped from '../src/io/inflate-capped';
 import { readCdxml } from '../src/io/cdxml';
 import { toMolfile } from '../src/chem/molfile';
 import { MemoryFolder } from '../src/si/folder';
@@ -160,6 +162,20 @@ describe('Import SI: spectra', () => {
     // a spectrum grouped with a drawing labelled 4b whose peaks fit 4a: it is 4a's
     const plan = await planOf('peaks-win.docx');
     expect(plan.spectra.map((s) => [s.cid, s.type])).toEqual([['4a', '13C']]);
+  });
+
+  it('reads the drawing next to a spectrum without unpacking the pictures in it', async () => {
+    const hex = [...zlibSync(new Uint8Array(4096))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const cdx = strToU8(`<CDXML><page><fragment BoundingBox="100 95 114 105"><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2"/></fragment><t id="4" p="107 120" BoundingBox="100 112 114 122"><s font="3" size="10">4a</s></t><embeddedobject id="9" BoundingBox="0 0 50 50" CompressedEnhancedMetafile="${hex}"/></page></CDXML>`);
+    const plan = await planOf('spectra.docx');
+    const at = { name: '', picture_name: '', group: 1, width_in: null };
+    plan.objects = [{ ...at, kind: 'chemdraw', prog: 'ChemDraw.Document.6.0', picture: null, cdx }, { ...at, kind: 'mnova', prog: 'MestReNova', picture: spectrumEmf(C13_AXIS, []) }];
+    plan.own_objects = plan.compounds.map(() => []);
+    const unpack = vi.spyOn(capped, 'inflateCapped');
+    try {
+      expect((await S.wordSpectra(plan, tools)).map((x) => [x.cid, x.how])).toEqual([['4a', 'by the ID under the structure next to it']]);
+      expect(unpack).not.toHaveBeenCalled();
+    } finally { unpack.mockRestore(); }
   });
 
   it('stores the Word spectra (Mnova’s picture kept beside each)', async () => {

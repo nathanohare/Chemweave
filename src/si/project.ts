@@ -215,11 +215,13 @@ const nameOf = (rel: string): string => rel.slice(rel.lastIndexOf('/') + 1);
 /** Whether a record's file names a file in its folder: not empty, not the folder itself or one above it (a hand-edited or damaged record). */
 export const isFileName = (rel: string): boolean => !!rel.trim() && !rel.split(/[\\/]/).some((x) => /^[\s.]*$/.test(x));
 /** A name without the spaces and dots at its end, which Windows leaves off ("section.json." is section.json there). */
-const bareName = (x: string): string => { let n = x.length; while (n && /[\s.]/.test(x[n - 1])) n--; return x.slice(0, n); };
+export const bareName = (x: string): string => { let n = x.length; while (n && /[\s.]/.test(x[n - 1])) n--; return x.slice(0, n); };
 /** Whether a record's file names one added to its section (a figure's picture, an X-ray structure's CIF): not the section's own files (section.json, content.txt) or folders (its tables, compounds and general procedures). */
 export const isSectionAttachment = (rel: string): boolean => {
-  const at = rel.trim().toLowerCase().split(/[\\/]/).map(bareName);
-  return isFileName(rel) && ![SECTION_FILE, TEXT_CONTENT_FILE, 'tables', COMPOUNDS_DIR, GP_DIR].includes(at[0]);
+  // (a doubled slash is one, as the folder reads it)
+  const one = rel.replace(/[\\/]+/g, '/');
+  const at = one.trim().toLowerCase().split('/').map(bareName);
+  return isFileName(one) && ![SECTION_FILE, TEXT_CONTENT_FILE, 'tables', COMPOUNDS_DIR, GP_DIR].includes(at[0]);
 };
 
 /** The picture files a figure's entry names: the one it shows, and those its crop and rotation are from. */
@@ -1745,6 +1747,13 @@ export class SiProject {
     return (await this.readSectionText(s)).split('\n').filter((l) => placesObject(l, kind, id)).length;
   }
 
+  /** The file a section's record names for itself (isSectionAttachment), or '' where that is one of its folders ("images"). */
+  private async ownFile(s: SiSection, rel: string): Promise<string> {
+    if (!isSectionAttachment(rel)) return '';
+    const at = join(s.folder, rel.trim().replace(/[\\/]+/g, '/')), name = nameOf(at).toLowerCase();
+    return (await this.folder.entries(parentOf(at)).catch(() => [])).some((e) => e.folder && e.name.toLowerCase() === name) ? '' : rel;
+  }
+
   /**
    * Take a figure or table out of a Custom section: its paragraph leaves the text, and its picture
    * (with the drawing or metafile it was made from) or its table's file goes to the Trash, as SI
@@ -1775,7 +1784,7 @@ export class SiProject {
     // (the caption the figure or table keeps, else an older project's, on its line)
     const caption = storedCaption(kind === 'figure' ? fig : await this.readTable(s, id)) ?? captionFromLine(line);
     // (never a folder or the section's own file, which a hand-edited or damaged record can name)
-    let file = kind === 'figure' ? (isSectionAttachment(str(fig.file)) ? str(fig.file) : '') : (await tableFile(this.folder, s.folder, id)).slice(s.folder.length + 1);
+    let file = kind === 'figure' ? await this.ownFile(s, str(fig.file)) : (await tableFile(this.folder, s.folder, id)).slice(s.folder.length + 1);
     // (a picture another figure of the section shows too, or the text names, stays for it: a copy goes to the Trash)
     let ownOriginal: string | null = null;
     if (kind === 'figure' && file && (Object.entries(figs).some(([k, v]) => k !== id && picturesOf(v).includes(file)) || lines.some((l) => parseMarkup(l)[0].image === file))) {
@@ -1797,7 +1806,7 @@ export class SiProject {
       const edited = kind === 'figure' ? pictureEditOf(fig) : null;
       const edit = edited && ownOriginal !== null ? { ...edited, original: ownOriginal } : edited;
       const origPaths: string[] = [];
-      if (edit && file !== edit.original && isSectionAttachment(edit.original)) {
+      if (edit && file !== edit.original && (await this.ownFile(s, edit.original))) {
         const shared = Object.entries(figs).some(([k, v]) => k !== id && isObj(v) && (str(v.file) === edit.original || (isObj(v[EDIT_KEY]) && str((v[EDIT_KEY] as Json).original) === edit.original)));
         const om = join(s.folder, edit.original);
         const os = om.replace(/\.[^./]+$/, '');
@@ -1832,7 +1841,7 @@ export class SiProject {
     // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
     this.checkThere(s, s.name);
     // (never a folder or the section's own file, which a hand-edited or damaged record can name)
-    const old = isSectionAttachment(str(s.data.file)) ? str(s.data.file) : '';
+    const old = await this.ownFile(s, str(s.data.file));
     const passing = join(s.folder, `.incoming-${newId('t').slice(2)}`);
     await this.folder.writeBytes(passing, bytes);
     let entry: string | null = null;

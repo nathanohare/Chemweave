@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { callApp } from './live';
-import { view, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
+import { view, wholeArg, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
 import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
 
 /** The protocol versions this server speaks, newest first. */
@@ -54,10 +54,10 @@ const tabArg = (args: Record<string, unknown>): Record<string, unknown> => (type
 
 const TAB_PROP = { tab: { type: ['string', 'integer'], description: 'A tab\'s name, or its number from app_list_tabs; leave out for the tab in front.' } };
 
-/** A drawing as CDXML text, to send to the open window. */
-async function cdxmlOf(d: Drawing): Promise<string> {
+/** A drawing as CDXML text, to send to the open window, and what it could not hold. */
+async function cdxmlOf(d: Drawing): Promise<{ cdxml: string; notes: string[] }> {
   const w = await writeDrawing(d, 'cdxml');
-  return typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
+  return { cdxml: typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data), notes: w.notes };
 }
 
 const LIVE_NOTE = 'Needs the Chemweave desktop app open with Live Link on in Edit ▸ Settings ▸ AI and Online; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
@@ -69,7 +69,7 @@ const TOOLS: Tool[] = [
   {
     name: 'read_drawing',
     title: 'Read a chemistry file',
-    description: `Read a drawing or structure file (${IN_EXTENSIONS.join(', ')}) and report what is in it: for each drawing (each record of an SD or SMILES file), the objects it holds, its text, and each structure's SMILES, formula, molecular weight, exact mass, charge, InChI and InChIKey, with its number as set_stereo counts structures (a salt grouped with its counterions is one entry; "includes" gives their numbers). Records that can't be read are listed (those on the page asked for). Each drawing's index is its place in the file, counting from 0; view_drawing and app_add_file take it.`,
+    description: `Read a drawing or structure file (${IN_EXTENSIONS.join(', ')}) and report what is in it: for each drawing (each record of an SD or SMILES file), the objects it holds, its text, and each structure's SMILES, formula, molecular weight, exact mass, charge, InChI and InChIKey, with its number as set_stereo counts structures (a salt grouped with its counterions is one entry; "includes" gives their numbers). A polymer (a repeat group with a label that is not a whole number, such as n) has a formula such as C2H6(C2H4)n, no SMILES, InChI or single mass, and a "polymer" field with each repeat unit's and the end groups' formula and masses (no "polymer" field with an R group or with a wildcard atom in a unit, and null end-group masses with a wildcard atom in the end groups); with a charged repeat unit its charge is null and "polymer" has each part's. Records that can't be read are listed (those on the page asked for). Each drawing's index is its place in the file, counting from 0; view_drawing and app_add_file take it.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -81,8 +81,9 @@ const TOOLS: Tool[] = [
     },
     async run(args) {
       const path = resolve(str(args, 'path'));
-      const limit = typeof args.limit === 'number' && args.limit >= 1 ? Math.floor(args.limit) : READ_LIMIT;
-      const offset = typeof args.offset === 'number' && args.offset >= 0 ? Math.floor(args.offset) : 0;
+      // (a number given as text is taken too, and anything else refused rather than the first page given again)
+      const limit = wholeArg(args.limit, 'limit', READ_LIMIT, 1);
+      const offset = wholeArg(args.offset, 'offset');
       // (only this page is read and described; "index" is each record's place in the whole file, so it doesn't change when one before it can't be read)
       const { drawings, unread, total, empty, notes } = await readDrawings(path, await pagedInput(path), { offset, limit });
       const shown = [];
@@ -208,7 +209,7 @@ const TOOLS: Tool[] = [
   {
     name: 'app_read_drawing',
     title: 'Read the drawing open in Chemweave',
-    description: `Read the drawing in an open Chemweave tab (the one in front unless "tab" is given): its objects, text and each structure's SMILES, formula, masses, InChI and InChIKey, the structures selected there (front tab only), and a picture of it. Any Canvas tab can be read; a Presentation or Design tab only while in front (its slide or page showing). ${LIVE_NOTE}`,
+    description: `Read the drawing in an open Chemweave tab (the one in front unless "tab" is given): its objects, text and each structure's SMILES, formula, masses, InChI and InChIKey (a polymer, a repeat group with a label that is not a whole number, such as n, as read_drawing gives it: a formula such as C2H6(C2H4)n and a "polymer" field, no SMILES), the structures selected there (front tab only), and a picture of it. Any Canvas tab can be read; a Presentation or Design tab only while in front (its slide or page showing). ${LIVE_NOTE}`,
     inputSchema: { type: 'object', properties: { ...TAB_PROP, picture: { type: 'boolean', description: 'Show a picture of the drawing too (default true).' } } },
     async run(args) {
       const tab = typeof args.tab === 'string' || typeof args.tab === 'number' ? args.tab : undefined;
@@ -240,7 +241,8 @@ const TOOLS: Tool[] = [
       const list = Array.isArray(args.structures) ? args.structures.filter((s): s is string => typeof s === 'string' && !!s.trim()) : [];
       if (!list.length) throw new Error('"structures" needs at least one SMILES or name.');
       const d = await drawingOfMany(list.map((text) => ({ text, kind: kindOf(args) })), 'structures');
-      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true });
+      const { cdxml } = await cdxmlOf(d);
+      const got = await app({ op: 'insert', cdxml, replace: args.replace === true });
       return [String(got.done ?? 'Done.'), ...d.warnings.map((w) => `Name reader: ${w}`)].join('\n');
     },
   },
@@ -261,8 +263,10 @@ const TOOLS: Tool[] = [
       // (what the reader left out, such as atoms with no coordinates, is said with the answer, and
       // in the open window with the change)
       const { d, notes, windowNotes } = await recordAt(resolve(str(args, 'path')), args);
-      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true, ...(windowNotes.length ? { notes: windowNotes } : {}) });
-      return [String(got.done ?? 'Done.'), ...notes.map((n) => `Note: ${n}`)].join('\n');
+      const { cdxml, notes: lost } = await cdxmlOf(d);
+      const said = [...lost, ...windowNotes];
+      const got = await app({ op: 'insert', cdxml, replace: args.replace === true, ...(said.length ? { notes: said } : {}) });
+      return [String(got.done ?? 'Done.'), ...[...notes, ...lost].map((n) => `Note: ${n}`)].join('\n');
     },
   },
   {
@@ -497,9 +501,37 @@ export function lineHandler(version: string, write: (json: string) => void): { l
 export async function serve(version: string): Promise<void> {
   // (standard output carries only protocol messages: anything a library logs goes to standard error)
   console.log = console.info = console.debug = (...a: unknown[]) => console.error(...a);
-  const { createInterface } = await import('node:readline');
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const h = lineHandler(version, (json) => process.stdout.write(json + '\n'));
-  rl.on('line', (line) => h.line(line));
-  await new Promise<void>((done) => rl.on('close', () => { void h.done().then(done); }));
+  const lines = lineSplitter((line) => h.line(line));
+  process.stdin.on('data', (chunk: Buffer) => lines.add(chunk));
+  await new Promise<void>((done) => {
+    let over = false;
+    // (input that ends, or breaks off, as a closed pipe does)
+    const end = () => { if (over) return; over = true; lines.end(); void h.done().then(done); };
+    process.stdin.on('end', end).on('close', end).on('error', end);
+  });
+}
+
+/**
+ * Messages from standard input, one a line. Lines end at \n only (a \r before it is dropped), as MCP's stdio
+ * transport has it: node:readline also ends one at U+2028 and U+2029, which JSON leaves as they are inside a text.
+ */
+export function lineSplitter(line: (text: string) => void): { add(chunk: Uint8Array): void; end(): void } {
+  const decoder = new TextDecoder();
+  // (the pieces of the line not ended yet: joined once it is, so a long message in many chunks isn't copied for each)
+  let part: string[] = [];
+  const add = (text: string) => {
+    const at = text.split('\n');
+    for (let i = 0; i < at.length; i++) {
+      if (at[i]) part.push(at[i]);
+      if (i === at.length - 1) break;
+      const whole = part.join('');
+      part = [];
+      line(whole.endsWith('\r') ? whole.slice(0, -1) : whole);
+    }
+  };
+  return {
+    add: (chunk) => add(decoder.decode(chunk, { stream: true })),
+    end() { add(decoder.decode()); if (part.length) add('\n'); },
+  };
 }

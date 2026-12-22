@@ -13,6 +13,7 @@ import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, 
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { COMPOUND, emptyContents, fieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -32,11 +33,13 @@ import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
+import { pagesApart, tablesApart } from '../document/split-tables';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
+import { linePoints } from '../text/line-spacing';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -148,10 +151,24 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 
 export { isRtf } from './doc-sniff';
 
+/** A note's or text box's paragraphs with the index entries and citations read in it (`cut`: how many paragraphs were taken off its start). */
+function withListed(paras: ParaStyle[], listed: NoteState['listed'], cut = 0): ParaStyle[] {
+  if (!listed || !paras.length) return paras;
+  const out = paras.map((p) => ({ ...p }));
+  for (const m of listed) {
+    const p = out[Math.min(out.length - 1, Math.max(0, m.para - cut))];
+    if (m.xe) (p.xe ??= []).push(m.xe);
+    if (m.ta) (p.ta ??= []).push(m.ta);
+  }
+  return out;
+}
+
 interface NoteState {
   runs: TextRun[]; depth: number; end: boolean; ps: ParaState; soft: boolean;
   /** A text box's text (\shptxt), not a footnote's: its paragraphs' formatting. */
   box?: boolean; paras: ParaStyle[];
+  /** Its paragraph breaks so far, and the index entries and marked citations in it, each with the paragraph it is in. */
+  breaks?: number; listed?: { para: number; xe?: IndexMark; ta?: AuthorityMark }[];
   /** A header's or footer's text (\header, \footerf...): which one, and the bookmarks of the text's paragraph read before it. */
   hf?: HfKey; marks?: string[];
   /** A header or footer with a \\trowd of its own further on: its \\intbl paragraphs before the row are its cells. */
@@ -545,10 +562,13 @@ class RtfReader {
       // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its paragraph, a cell's too (the index
       // and table of authorities read the cells of a table on its paragraph's page), as docx-read keeps them
       const ins = this.field.inst.trim();
-      if (!this.note && /^(XE|TA)\b/i.test(ins)) {
+      if (!this.note?.hf && /^(XE|TA)\b/i.test(ins)) {
         const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null, ta = xe ? null : parseTa(ins);
-        if (xe) this.xe.push(xe);
-        if (ta) this.ta.push(ta);
+        // (in a footnote, endnote or text box, on the paragraph of its own text)
+        const n = this.note;
+        if (n && (xe || ta)) (n.listed ??= []).push({ para: n.breaks ?? 0, ...(xe ? { xe } : {}), ...(ta ? { ta } : {}) });
+        else if (xe) this.xe.push(xe);
+        else if (ta) this.ta.push(ta);
       }
       this.field = this.field.outer;
     }
@@ -800,6 +820,7 @@ class RtfReader {
     if (this.note && !this.hfCell()) {
       this.flushHfTable(true);
       this.note.runs.push({ ...this.look(), text: '\n' });
+      this.note.breaks = (this.note.breaks ?? 0) + 1;
       // (a line break in a text box is its next line, as in the body)
       if (this.note.box || this.note.hf) { this.note.paras.push(this.paraStyle()); this.soft = soft; }
       // (in a footnote, each break's kind: the paragraph after a \line is the next line of the one before)
@@ -1196,7 +1217,7 @@ class RtfReader {
         const v = n ?? 0;
         if (v === 0) { this.ps.line = undefined; this.ps.linePt = undefined; this.ps.lineRule = undefined; return; }
         // a multiple of single (with \slmult1), or points, exact when negative
-        this.ps.linePt = Math.abs(v) / TWIP;
+        this.ps.linePt = linePoints(Math.abs(v) / TWIP);
         this.ps.lineRule = v < 0 ? 'exact' : 'atLeast';
         return;
       }
@@ -1233,6 +1254,7 @@ class RtfReader {
         if (this.settleMaybe(true)) return;
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
+          this.note.breaks = (this.note.breaks ?? 0) + 1;
           if (this.note.box || this.note.hf) this.note.paras.push(this.paraStyle());
           this.ps.intbl = undefined;
           return;
@@ -1488,7 +1510,7 @@ class RtfReader {
     const sh = this.shape;
     const count = paraCount(text);
     // (a box's paragraphs are left aligned unless they say more)
-    const clean = fitParas(paras, count).map((p) => Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && v !== false && !(k === 'align' && v === 'left'))) as ParaStyle);
+    const clean = withListed(fitParas(paras, count), n.listed).map((p) => Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && v !== false && !(k === 'align' && v === 'left'))) as ParaStyle);
     const float: Float = {
       wrap: !sh || sh.wr === 2 || sh.wr === 4 || sh.wr === 5 ? 'square' : sh.wr === 1 ? 'topBottom' : sh.behind ? 'behind' : 'front',
       x: sh ? boxLen(sh.l / TWIP, -BOX_MAX, 0) : 0, y: sh ? boxLen(sh.t / TWIP, -BOX_MAX, 0) : 0,
@@ -1662,13 +1684,14 @@ class RtfReader {
     let runs = rt.normalizeRuns(n.runs);
     let text = rt.plainText(runs);
     const lead = /^\s*/.exec(text)?.[0].length ?? 0;
+    const cutLead = text.slice(0, lead);
     runs = rt.sliceRuns(runs, lead, text.length);
     text = rt.plainText(runs);
     if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
     // (each paragraph after the first is after the break before it: the last breaks read, as those at the start and end are cut)
     const count = paraCount(rt.plainText(runs));
     const after = count > 1 ? n.paras.slice(0, n.paras.length - (text.length === rt.plainText(runs).length ? 0 : 1)).slice(-(count - 1)) : [];
-    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: fitParas([{}, ...after], count), ...(n.end ? { end: true } : {}) };
+    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: withListed(fitParas([{}, ...after], count), n.listed, paraCount(cutLead) - 1), ...(n.end ? { end: true } : {}) };
     this.place(o, { ...this.outerLook(), sup: undefined });
   }
 
@@ -1956,7 +1979,10 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   if (settled.accepted) deps.warn?.(RTF_CHANGES_NOTE);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
-  const w = new RtfWriter(t, deps);
+  // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
+  const apart = tablesApart(t, false);
+  t = apart.t;
+  const w = new RtfWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
@@ -2001,6 +2027,8 @@ export function dttmOf(date: string): number | null {
   return mi + (h << 6) + (d << 11) + (mo << 16) + (y - 1900) * (1 << 20);
 }
 
+/** Said when ink is left out of a saved RTF file. */
+export const RTF_INK_NOTE = 'Ink was left out of the RTF file: save as .docx to keep it.';
 /** Said when a note, a text box or a table is inside another one: RTF keeps one level. */
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
 
@@ -2009,6 +2037,9 @@ function headingLinkPara(link: string | undefined): number {
   const m = link ? /^#heading:(\d+)$/.exec(link) : null;
   return m ? Number(m[1]) : -1;
 }
+
+/** Between two tables with nothing between them, which would open as one: an empty paragraph 1 point high. */
+const TABLE_GAP = '\\pard\\plain\\sl-20\\slmult0\\fs2\\par\n';
 
 class RtfWriter {
   /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
@@ -2464,10 +2495,12 @@ class RtfWriter {
       try {
         const paras = splitParagraphs(o.runs);
         // (a line after a line break stays in its paragraph: \\line)
-        const groups = lineGroups(fitParas(o.paras, paras.length));
+        // (its index entries and marked citations with it, as the body's)
+        const noteParas = fitParas(o.paras, paras.length);
+        const groups = lineGroups(noteParas);
         for (let k = 0; k < groups.length; k++) {
-          inner += (k ? '\\par ' : '') + await this.runs(paras[groups[k][0]]);
-          for (const q of groups[k].slice(1)) inner += '\\line ' + await this.runs(paras[q]);
+          inner += (k ? '\\par ' : '') + this.markFields(noteParas[groups[k][0]]) + await this.runs(paras[groups[k][0]]);
+          for (const q of groups[k].slice(1)) inner += '\\line ' + this.markFields(noteParas[q]) + await this.runs(paras[q]);
         }
       } finally { this.nested--; }
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
@@ -2552,6 +2585,7 @@ class RtfWriter {
 
   /** A text box as a shape with its text (RTF 1.9.1, Drawing Object Properties: \shp, \shpinst, \shptxt). */
   private async textBox(o: Extract<DocObject, { kind: 'textbox' }>, anchor: TextRun): Promise<string> {
+    if (isInkObject(o)) { this.deps.warn?.(RTF_INK_NOTE); return ''; }
     if (this.nested) { this.deps.warn?.(RTF_NESTED_NOTE); return ''; }
     this.nested++;
     let body = '';
@@ -2802,11 +2836,13 @@ class RtfWriter {
       const paras = Array.from({ length: runsOf.length }, (_, i): ParaStyle => b.paras?.[i] ?? {});
       const at = this.listing(paras);
       let out = '';
+      let afterTable = false;
       for (let p = 0; p < runsOf.length; p++) {
         const rs = runsOf[p], li = at(p);
         const only = rs.filter((r) => r.text);
         const tb = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-        if (tb?.kind === 'table') { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
+        if (tb?.kind === 'table') { out += (afterTable ? TABLE_GAP : '') + this.tableMarks(paras[p]) + await this.table(tb.table); afterTable = true; continue; }
+        afterTable = false;
         out += `${await this.paragraph(paras[p], rs, li)}\\par `;
       }
       return out;
@@ -2820,6 +2856,7 @@ class RtfWriter {
     // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
     const paras = laidParas(own);
     let out = '';
+    let afterTable = false;
     // each item's list, and its number or bullet as shown here (levels, Start At, restarts, numbering schemes)
     const at = this.listing(paras);
     const tableAt = (p: number) => {
@@ -2843,7 +2880,8 @@ class RtfWriter {
       const li = at(p);
       // a table is a paragraph of its own
       const tb = tableAt(p);
-      if (tb) { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
+      if (tb) { out += (afterTable && !brk ? TABLE_GAP : '') + this.tableMarks(paras[p]) + await this.table(tb.table); afterTable = true; continue; }
+      afterTable = false;
       out += `${await this.lines(g, runsOf, paras, li, at, false, false, ownOf)}\\par\n`;
     }
     return out;

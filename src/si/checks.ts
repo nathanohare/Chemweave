@@ -434,7 +434,9 @@ const AMOUNT_TO_MMOL: Record<string, number> = { mmol: 1, mol: 1000, 'µmol': 0.
 /** A unit as the tables above spell it: the Greek mu typed (μ, U+03BC) as the micro sign (µ, U+00B5), as Import SI reads it. */
 const unitKey = (u: string): string => u.trim().replace(/\u03bc/g, '\u00b5');
 
-const reportText = (r: Json): string => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
+/** A report's text, its paragraphs joined by `between`: spaces for a warning's fingerprint (as it always was, so a dismissed
+ *  warning stays dismissed), line breaks for the readers, which read a solvent on the line after the frequency. */
+const reportText = (r: Json, between: ' ' | '\n'): string => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join('')).join(between);
 
 /** One NMR report (or spectrum entry) as the checks read it: odd values read as text, a missing id as its position. */
 function cleanReport(r: unknown, i = 0): Json {
@@ -666,9 +668,11 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     return k;
   });
   const idOf = (_r: Json, i: number): string => reportKeys[i];
-  const texts = reports.map((r) => reportText(r));
+  const texts = reports.map((r) => reportText(r, ' '));
+  const lines = reports.map((r) => reportText(r, '\n'));
   const textOf = (_r: Json, i: number): string => texts[i] ?? '';
-  const readings = texts.map(nmrReading);
+  const linesOf = (_r: Json, i: number): string => lines[i] ?? '';
+  const readings = lines.map(nmrReading);
 
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
@@ -678,7 +682,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const label = r.label ? ` (${r.label})` : '';
       // (the leading isotope of the nucleus field, so 13C{1H} is 13C)
       if (leadingIsotope(String(r.nucleus ?? '')) === '13C') {
-        const n = nmr.carbonSignalCount(text, readings[i].peaks);
+        const n = nmr.carbonSignalCount(linesOf(r, i), readings[i].peaks);
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
         const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
@@ -688,7 +692,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
         }
       }
       if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
-        const total = nmr.protonCount(text, readings[i].peaks);
+        const total = nmr.protonCount(linesOf(r, i), readings[i].peaks);
         // (a peak with no integral counts as 0 H, and is said, as Check NMR Data says it; in a list with none at all there is no total)
         const bare = total ? nmr.noIntegral(readings[i].peaks) : [];
         const gap = bare.length ? ` ${noIntegralText(bare.map(shownShift))}` : '';
@@ -708,7 +712,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const [tolH, tolC] = nmr.impurityTolerances(project.settings);
   reports.forEach((r, i) => {
     const rid = idOf(r, i), text = textOf(r, i);
-    const reading = readings[i], solvent = nmr.solventOf(text, reading.header);
+    const reading = readings[i], solvent = nmr.solventOf(linesOf(r, i), reading.header);
     const nucleus = String(r.nucleus ?? '');
     // (the note about an assumed solvent, for a report of any nucleus; kept under the impurity check, which turns off with the solvent peaks)
     // (not for a nucleus run in a protiated solvent, 2H, where no deuteration is assumed; and with no nucleus, or one that is
@@ -732,7 +736,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
     if (leadingIsotope(String(r.nucleus ?? '')) !== '1H') return;
-    const large = nmr.couplings(textOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
+    const large = nmr.couplings(linesOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
 

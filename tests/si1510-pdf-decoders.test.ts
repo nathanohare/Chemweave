@@ -136,6 +136,9 @@ describe('scanned PDF pages', () => {
     const marks = async (b: Uint8Array) => (await pdfPages(b))!.map((p) => [!!p.failed, !!p.incomplete]);
     expect(await marks(scan(stencil(DAMAGED), 2))).toEqual([[true, false], [true, false]]);
     expect(await marks(scan(stencil(DAMAGED), 1, '0 0 200 100 re f'))).toEqual([[false, true]]);
+    // (its names written with letters as codes: ISO 32000-1, 7.3.5)
+    const coded = stencil(DAMAGED);
+    expect(await marks(scan({ ...coded, dict: coded.dict.replace('/ImageMask', '/Image#4Dask').replace('/JPXDecode', '/JPX#44ecode') }, 1, '0 0 200 100 re f'))).toEqual([[false, true]]);
     // (one that can be, with text over it in a font that is not in the file or not even named, as an OCR layer)
     const layer = 'BT /F1 12 Tf 3 Tr 20 20 Td (scan) Tj ET /Fx 9 Tf';
     expect(await marks(scan(stencil(FAX), 2, layer))).toEqual([[false, false], [false, false]]);

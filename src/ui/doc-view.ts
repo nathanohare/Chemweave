@@ -10,7 +10,9 @@ import type { LaidLine } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
 import { figures } from '../document/doc-file';
 import { turnOf } from '../document/arrange';
-import { boxTextTop, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
+import type { InkPreview } from './page-ink';
+import { isInkObject } from '../document/ink-objects';
+import { boxTextTop, drawInk, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
 import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocText } from '../document/document';
 import { BREAK_NAMES, sectionsOf } from '../document/sections';
 import { drawLayout, drawMarks } from '../text/draw';
@@ -120,6 +122,8 @@ export class DocView {
   perRow = 1;
   /** A figure's area being drawn (Insert > Figure), in the document's points. */
   sketch: Rect | null = null;
+  /** Lines of ink shown moved, or not at all, while the Draw tab's tools drag or rub them out. */
+  inkPreview: InkPreview | null = null;
   /** Figures proposed for a document's structures (the figures preview): their areas, labelled; those left out greyed. */
   proposals: { rect: Rect; on: boolean; label: string }[] | null = null;
   /** Where each proposal's label was drawn (the document's points), to click. */
@@ -1020,6 +1024,9 @@ export class DocView {
   private object(ctx: CanvasRenderingContext2D, t: DocText, o: PlacedObject, lay: DocLayout): void {
     // the structure being drawn in place is painted over the page as it is drawn
     if (this.live?.id === o.id) return;
+    // ink being dragged, or rubbed out
+    const ink = this.inkPreview;
+    if (ink?.ids.has(o.id)) { if (ink.hide) return; o = { ...o, x: o.x + ink.dx, y: o.y + ink.dy }; }
     // a picture turned or flipped (Arrange > Rotate) is drawn so about its middle
     const turn = turnOf(t.objects[o.id]);
     if (!turn) { this.objectBody(ctx, t, o, lay); return; }
@@ -1056,7 +1063,8 @@ export class DocView {
       }
       return;
     }
-    if (obj.kind === 'textbox') {
+    if (isInkObject(obj)) drawInk(ctx, obj, o);
+    else if (obj.kind === 'textbox') {
       if (obj.fill) {
         ctx.fillStyle = obj.fill;
         if (obj.geo) { ctx.beginPath(); traceGeo(ctx, obj.geo, o); ctx.fill(); } else ctx.fillRect(o.x, o.y, o.w, o.h);

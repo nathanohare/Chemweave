@@ -156,8 +156,11 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
   if (damagedCopy(base)) base = base.replace(/^dismissed\./i, 'dismissed_');
   const named = (n: number): string => { const { stem, ext } = newFilename(base, n); return stem + ext; };
   // (a file already there under its whole name, longer than a new file's is made, is the one replaced)
-  const whole = replace && !OWN_FILES.includes(base) && (await p.folder.exists(join(MANUSCRIPT_DIR, base)).catch(() => false));
+  // (by the folder's own list: a folder can find a name too long for it under a shorter one)
+  const whole = replace && !OWN_FILES.includes(base) && (await manuscriptFiles(p)).includes(base);
   const first = whole ? base : named(1);
+  // (a name cut to fit may be another document's, alike to where it was cut: that one stays, and this one gets " (2)")
+  if (!whole && first !== base) replace = false;
   let pick = first;
   let trashed: string | null = null;
   if (replace && !OWN_FILES.includes(pick) && (await p.folder.exists(join(MANUSCRIPT_DIR, pick)))) {

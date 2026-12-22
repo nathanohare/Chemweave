@@ -791,7 +791,9 @@ function keptReports(): (c: SiCompound, r: unknown) => NmrItem | null {
     const used = kept.get(c.id) ?? new Set<number>();
     kept.set(c.id, used);
     const now = nmrList(c);
-    const at = now.findIndex((x, i) => !used.has(i) && (!nucleus || nucleusIn(x.nucleus).toLowerCase() === nucleus.toLowerCase()) && partText(x.text).trim() === text);
+    // (one with no text is only the one its id names: an id with the text of another, empty report would empty the one it names)
+    const id = r.id?.trim();
+    const at = now.findIndex((x, i) => !used.has(i) && (!!text || !id || partText(x.id) === id) && (!nucleus || nucleusIn(x.nucleus).toLowerCase() === nucleus.toLowerCase()) && partText(x.text).trim() === text);
     if (at < 0) return null;
     used.add(at);
     // (its nucleus as the page has it: "7Li" for "7li")

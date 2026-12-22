@@ -165,7 +165,7 @@ export class DocFind {
   /** Look again (the words or the text changed). */
   refresh(): void {
     const f = this.host.file();
-    this.hits = f && this.open ? findIn(f.t.runs, f.ed.text, this.findBox.value, this.options()) : [];
+    this.hits = f && this.open ? findIn(f.t.runs, f.ed.text, this.findBox.value, this.options(), f.ed.isAnchor) : [];
     this.showCount();
     this.host.redraw();
   }
@@ -226,11 +226,11 @@ export class DocFind {
     let after: number;
     if (who) {
       // tracked: the old words stay, struck through, with the new ones after them
-      const got = trackedReplaceRanges(f.t, [[a, b]], with_, this.look, f.ed.defaults, who);
+      const got = trackedReplaceRanges(f.t, [[a, b]], with_, this.look, f.ed.defaults, who, f.ed.isAnchor);
       after = got.caret;
       f.ed.update(got.t, 'Replace', after, after);
     } else {
-      const runs = this.formatTracked(f.t.runs, replaceRanges(f.t.runs, [[a, b]], with_, this.look, f.ed.defaults), [[a, b]], keep);
+      const runs = this.formatTracked(f.t.runs, replaceRanges(f.t.runs, [[a, b]], with_, this.look, f.ed.defaults, f.ed.isAnchor), [[a, b]], keep);
       after = keep ? b : a + with_.length;
       f.ed.update({ ...f.t, runs } as DocText, 'Replace', after, after);
     }
@@ -291,7 +291,7 @@ export class DocFind {
     if (this.replacer) { void this.hostReplace(true); return; }
     const keep = !with_ && lookPatch(this.look) !== null;
     const who = keep ? null : f.ed.track?.();
-    const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults), this.hits, keep) } as DocText);
+    const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who, f.ed.isAnchor).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults, f.ed.isAnchor), this.hits, keep) } as DocText);
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace All', at, at);
     this.refresh();

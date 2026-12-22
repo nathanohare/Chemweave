@@ -322,7 +322,7 @@ export function adductIn(raw: string): string {
     if (sign !== '⁻' && !before && !after && /\s$/.test(count) && body.includes('+')) {
       let z = -1;
       try { z = hrmsAdduct(superToPlain(body.slice(1, -1)).replace(/\s+/g, '').replace(/[−–]/g, '-')).z; } catch { /* (as written) */ }
-      if (z > 0) return adductText(`${body}+`);
+      if (z > 0) return adductText(`${body}${z > 1 ? z : ''}+`);
     }
   }
   return adductText(body + count + before + sign + after);

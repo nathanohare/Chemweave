@@ -94,7 +94,7 @@ describe('Check Against SI', () => {
   const si = view({ '2a': { yield: '82' } });
   const yields = (t: DocText) => checkAgainstSi(t, si).filter((f) => f.what === 'yield');
   it('compares the isolated yield only, not an NMR, GC or HPLC yield beside it', () => {
-    for (const head of ['NMR yield (%)', 'GC yield (%)', 'Yield (HPLC)']) expect(yields(table([[head, 'Isolated yield (%)']], ['95', '82'])), head).toEqual([]);
+    for (const head of ['NMR yield (%)', 'GC yield (%)', 'Yield (HPLC)', 'NMR yield (%) (GC yield)']) expect(yields(table([[head, 'Isolated yield (%)']], ['95', '82'])), head).toEqual([]);
     expect(yields(table([['Yield (%)', 'Yield (%)'], ['NMR', 'isolated']], ['95', '82']))).toEqual([]);
     // (the isolated one is still compared, and still replaced)
     const t = table([['NMR yield (%)', 'Isolated yield (%)']], ['95', '85']);
