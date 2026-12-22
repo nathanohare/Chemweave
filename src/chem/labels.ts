@@ -1,7 +1,7 @@
 // Atom labels: reading label text ("OMe", "CO2Et", "NHBoc"), choosing which way it runs
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
-import { inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
+import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
@@ -1104,8 +1104,8 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
       const end = b.far ? farCut / l : 0;
       for (const r of ink) {
         worst = Math.max(worst, passParam({ x: 0, y: 0 }, q, grow(r, cut)) + end);
-        if (b.wide) widest = Math.max(widest, passParam({ x: 0, y: 0 }, q, grow(r, cut + b.wide)) + end);
       }
+      if (b.wide) widest = Math.max(widest, inkCut({ x: 0, y: 0 }, q, ink.map(boxInk), cut, room + sp) + end);
     }
     return { worst, widest, touches };
   };

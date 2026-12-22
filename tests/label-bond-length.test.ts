@@ -172,6 +172,19 @@ describe('a bond to an atom label keeps its visible length as it turns', () => {
     }
   }));
 
+  it('O⁻ and N⁺: a wedge or a bold bond past the charge is left about as long as a plain bond, not cut to a stub', () => withMeasure(measure, () => {
+    const left = (z: number, charge: number, d: number, display: 'solid' | 'wedge' | 'bold') => {
+      const doc = new Doc(), v = at(d);
+      const [c, x] = doc.edit('Draw', () => { const c = doc.addAtom(v.x, v.y), x = doc.addAtom(0, 0, z, { charge }); doc.addBond(c.id, x.id, 1, display); return [c, x]; });
+      const [s, e] = new Renderer(noCanvas, noCanvas).bondEnds(doc, c, x);
+      return Math.hypot(e.x - s.x, e.y - s.y);
+    };
+    for (const [z, charge] of [[8, -1], [7, 1]]) {
+      const shortest = Math.min(...ANGLES.map((d) => left(z, charge, d, 'solid')));
+      for (const display of ['wedge', 'bold'] as const) for (const d of ANGLES) expect(left(z, charge, d, display), `${display} ${z} at ${d}`).toBeGreaterThan(shortest - 0.05 * L);
+    }
+  }));
+
   it('O⁻ and N⁺ with charges moved out of the way: no jump as the bond passes the charge', () => withMeasure(measure, () => {
     chargePrefs.clear = true;
     try {

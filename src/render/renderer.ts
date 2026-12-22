@@ -13,7 +13,7 @@ import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
 import { FADE, tint } from '../colours';
-import { Vec, Rect, sub, add, mul, norm, perp, len, dot, distToSegment, inPolygon, passParam, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
+import { Vec, Rect, sub, add, mul, norm, perp, len, dot, distToSegment, inPolygon, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
@@ -82,8 +82,8 @@ interface AtomCache {
   /** All the label's letters (without the charge), for a bond that starts from a letter further along. */
   allInk: Ink[];
   margin: number;
-  /** The charge shown by the label: which of `boxes` it is, where a bond touches it, and where a bond touching it stops. */
-  charge?: { index: number; hit: Rect[]; cut: Rect[] };
+  /** The charge shown by the label: which of `boxes` it is, where a bond touches it, and where a bond touching it stops; and for a wide end the sign itself, with the room it keeps to each side and past its end. */
+  charge?: { index: number; hit: Rect[]; cut: Rect[]; ink: Ink[]; near: number; gap: number };
   /** The font list the label is set in: the drawing's, or the atom's own. */
   stack: string;
 }
@@ -91,8 +91,9 @@ interface AtomCache {
 /** How far along p→q a bond from p starts so as to clear p's charge: 0 unless it would touch the sign. `extra` is how much further to each side it reaches there than a plain line (a wedge's wide end). */
 function chargeCut(p: Vec, q: Vec, c: AtomCache['charge'], extra = 0): number {
   if (!c) return 0;
-  const m = Math.max(extra, 0), far = (r: Rect) => passParam(p, q, m ? { x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m } : r);
-  return c.hit.every((r) => far(r) <= 0) ? 0 : Math.max(...c.cut.map(far));
+  const plain = c.hit.every((r) => passParam(p, q, r) <= 0) ? 0 : Math.max(...c.cut.map((r) => passParam(p, q, r)));
+  // (a wide end is square across the bond: measured along it, not by a box grown to each side, which would cut a wedge at 30° to a stub)
+  return extra > 0 ? Math.max(plain, inkCut(p, q, c.ink, c.gap, c.near + extra)) : plain;
 }
 
 interface BondCache {
@@ -564,7 +565,8 @@ export class Renderer {
       const grow = (m: number): Rect[] => ink.map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
       // (the signs are small, so three quarters of the label margin keeps the same look of space)
       const near = doc.style.lineWidth * k / 2 + CHARGE_ROOM * size;
-      c.charge = { index: layout.charge, hit: grow(near), cut: grow(Math.max(near, atomMargin(doc.style, a) * 0.75)) };
+      const gap = Math.max(near, atomMargin(doc.style, a) * 0.75);
+      c.charge = { index: layout.charge, hit: grow(near), cut: grow(gap), ink: ink.map(boxInk), near, gap };
     }
     return c;
   }
