@@ -6,7 +6,7 @@ import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
-import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
+import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
@@ -24,8 +24,8 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /** A formula with subscript counts and a superscript charge, as HTML. */
 export function formulaHtml(f: string): string {
   // the charge: + or − at the end, with its size after a space (C4H12N2 2+)
-  const m = /^(.*?)(?:\s+(\d+))?([+−])?$/.exec(f)!;
-  return esc(m[1]).replace(/([A-Za-z])(\d+)/g, '$1<sub>$2</sub>') + (m[3] ? `<sup>${m[2] ?? ''}${m[3]}</sup>` : '');
+  const c = f.endsWith('-') ? null : chargeAtEnd(f);
+  return esc(c?.body ?? f).replace(/([A-Za-z])(\d+)/g, '$1<sub>$2</sub>') + (c ? `<sup>${c.size}${c.sign}</sup>` : '');
 }
 
 /** An adduct label with its charge raised: [M+H]<sup>+</sup>. */

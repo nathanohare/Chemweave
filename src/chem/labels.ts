@@ -3699,8 +3699,9 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
   if (ext !== 0) return false;
-  const text = label.trim(), typed = charge ? null : /^(.*?)([-−]+|\++)$/.exec(text);
-  return oxoMetalate(typed ? typed[1] : text, typed ? (typed[2][0] === '+' ? 1 : -1) * typed[2].length : charge) === null;
+  // (the signs typed at its end, of one kind)
+  const text = label.trim(), plus = text.endsWith('+'), body = charge ? text : trimEndChars(text, plus ? '+' : '-−');
+  return oxoMetalate(body, body === text ? charge : (plus ? 1 : -1) * (text.length - body.length)) === null;
 };
 
 /** Group 13 metals, which take a fourth bond as an acceptor (an ate complex). */
