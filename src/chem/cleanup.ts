@@ -15,7 +15,7 @@ import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
-import { depthCentres, flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './ring-views';
+import { depthCentres, flatStandIn, puckeredSixRing, shapedRingIn, sheetView, wavyFromShape } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, notCovalent, turnedDisplay, turnedHDot } from './stereo';
 import { axisInDepth, axisTurns, drawnAxes } from './axis-keep';
@@ -329,7 +329,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     copy.bulk(() => {
       for (const id of f) {
         const a = doc.atoms.get(id)!, m = stand.moves.get(id);
-        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined });
+        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined, ...(stand.unread?.has(id) ? { hDot: undefined } : {}) });
       }
       for (const b of bondsWithin(doc, f)) {
         const n = stand.bonds.get(b.id);
@@ -675,6 +675,9 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
       after[a] = add(p0, sub(mul(u, 2 * t), d));
     }
   }
+  // Direct callers can supply a turned drawing without going through cleanUpOptions.
+  // Its wedges and H-Dots describe its own plane even when the page view has collapsed.
+  before = sheetView(doc, ids, before) ?? before;
   // stereocentres: the handedness the wedges give, before and after
   const out: [number, BondDisplay][] = [];
   for (const id of ids) {
@@ -879,6 +882,12 @@ function ringsOf(g: Graph, sys: Set<number>, ringBonds: Set<string>): number[][]
   const edges: string[] = [];
   for (const a of sys) for (const b of g.nbr[a]) if (a < b && sys.has(b) && ringBonds.has(key(a, b))) edges.push(key(a, b));
   const need = edges.length - sys.size + 1;
+  // One independent cycle: every ring edge leads back round the same ring.
+  if (need === 1 && edges.length) {
+    const [a, b] = edges[edges.length - 1].split('-').map(Number);
+    const only = smallestRing(g, sys, ringBonds, a, b);
+    return only ? [only] : null;
+  }
   const cands = new Map<string, number[]>();
   for (const e of edges) {
     const [a, b] = e.split('-').map(Number);

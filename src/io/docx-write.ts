@@ -73,7 +73,7 @@ import {
   BIB_MARK, CHART_NAME, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE, PICTURE_WORKED_IN_NOTE } from './picture-note';
 import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
@@ -2153,7 +2153,7 @@ class DocxWriter {
       if (got) return got;
     }
     const t = this.t;
-    let blip: string, svgId: string | null = null, size: { w: number; h: number }, name: string, smiles: string | null = null;
+    let blip = '', svgId: string | null = null, size: { w: number; h: number }, name: string, smiles: string | null = null;
     // a picture's Picture Format settings, its cropping, and its original when the blip has effects worked in
     let fx: PictureFx | undefined, crop: { l: number; t: number; r: number; b: number } | undefined, layer: string | null = null;
     // a diagram in the document's own text: Word gets its shapes as a group (the picture for older Words)
@@ -2199,16 +2199,24 @@ class DocxWriter {
       let baked: Uint8Array | null = null;
       // (a picture that can't be worked in is saved as it is: a converter that throws at once, not only one that rejects, is no aborted save)
       if (bakedPart(o.fx) && this.deps.bakePicture) { try { baked = await this.deps.bakePicture(o); } catch { baked = null; } }
-      if (ext === 'svg') {
+      if (ext === 'svg' && baked) {
+        // (the original beside it is a plain copy of the SVG; without one it goes in as worked in, not left out)
+        const plain = this.deps.svgToPng ? await this.svgPng(bytes, size, 300 / 72, false) : null;
+        if (plain) layer = this.media(main, plain, 'png');
+        else this.deps.warn?.(PICTURE_WORKED_IN_NOTE);
+      } else if (ext === 'svg') {
         // Word shows the SVG; older versions the PNG beside it
         if (!this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
         const k = 300 / 72;
         const png = await this.svgPng(bytes, size, k);
         if (!png) return '';
         blip = this.media(main, png, 'png');
-        if (!baked) svgId = this.media(main, bytes, 'svg');
-      } else blip = this.media(main, bytes, ext);
-      if (baked) { layer = blip; blip = this.media(main, baked, 'png'); }
+        svgId = this.media(main, bytes, 'svg');
+      } else {
+        blip = this.media(main, bytes, ext);
+        if (baked) layer = blip;
+      }
+      if (baked) blip = this.media(main, baked, 'png');
       fx = o.fx;
       crop = o.crop;
       if (fx?.bg?.tol !== undefined) (this.model.pictureTol ??= {})[id] = fx.bg.tol;

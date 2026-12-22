@@ -16,8 +16,9 @@ import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { circledRingsThroughBond } from '../chem/aromatic';
 import type { Rect, Vec } from '../geom';
+import { carbonCharge } from '../render/carbon-charge';
 import { piLooksOf, type PiLook } from '../chem/hapto';
-import { carbonCharge, FONT_STACK, measureText, type Renderer } from '../render/renderer';
+import { FONT_STACK, measureText, type Renderer } from '../render/renderer';
 import { hDotOver } from '../render/atom-marks';
 import { colorChannels } from '../render/css-color';
 import { radicalDotSpots, RADICAL_DOT } from '../render/radical-dots';
@@ -438,8 +439,8 @@ function delocalIn(doc: Doc, b: Bond): PiLook[] {
   return b.display === 'solid' && (b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) ? piLooksOf(doc, b) : [];
 }
 
-/** What the renderer draws a bond's main line as (Renderer.bondPaths), by its order and side. */
-function mainLook(b: Bond, order: number, side: number): MainLook {
+/** What the renderer draws a bond's main line as (Renderer.bondPaths), by its order. */
+function mainLook(b: Bond, order: number): MainLook {
   const d = b.display;
   if (b.order === 1.5 && b.circle) return d === 'bold' ? d : 'solid';
   if (d === 'dative') return d;
@@ -448,8 +449,7 @@ function mainLook(b: Bond, order: number, side: number): MainLook {
   if (order !== 2) return d;
   if (d === 'dash') return 'dashed';
   if (d === 'wavy') return b.order === 2 ? 'cross' : 'solid';
-  if (d === 'wedge' || d === 'hashWedge' || d === 'hash' || d === 'bold') return d;
-  return !side && (d === 'hollowWedge' || d === 'wavyWedge') ? d : 'solid';
+  return ['wedge', 'hashWedge', 'hash', 'bold', 'hollowWedge', 'wavyWedge'].includes(d) ? d : 'solid';
 }
 
 /**
@@ -480,7 +480,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   const order = one ? 1 : b.order === 1.5 ? 2 : b.order;
   // (an either double bond is two crossed lines, whichever side its second line was on)
   const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : 0;
-  const main = ringed ? 'solid' : mainLook(b, order, side);
+  const main = ringed ? 'solid' : mainLook(b, order);
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
   const label = (a: Atom) => r.atomInfo(doc, a).boxes.length > 0;
   const bare: [boolean, boolean] = [doc.degree(p.id) > 1 && !label(p), doc.degree(q.id) > 1 && !label(q)];

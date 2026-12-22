@@ -12,7 +12,7 @@ import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionO
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { Vec, Rect, sub, add, mul, norm, perp, len, dot, distToSegment, inPolygon, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
+import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
@@ -20,6 +20,8 @@ import { chainSide } from '../chem/double-bond-side';
 import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
+import { carbonCharge } from './carbon-charge';
+export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
 import { bracketPath, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
@@ -203,46 +205,6 @@ function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial
   g.addColorStop(0, ink(from));
   g.addColorStop(1, ink(to));
   return g;
-}
-
-/**
- * Where a carbon drawn without a label shows its charge: its text and size, and the sign's middle. Away
- * from its bonds; where they cancel (three at 120°), up to the right, or as near that as is off the bonds.
- * Settings ▸ Structure Drawing keeps it off the bonds, or outside the atom's rings, everywhere (chargePrefs).
- */
-export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; at: Vec } {
-  let sx = 0, sy = 0;
-  for (const n of doc.neighbors(a.id)) { const d = norm(sub(n, a)); sx += d.x; sy += d.y; }
-  const cancel = len({ x: sx, y: sy }) <= 0.1;
-  const away = cancel ? { x: 0.7, y: -0.7 } : norm({ x: -sx, y: -sy });
-  // (at the atom's own size, as its label and radical dots are, for a resized structure)
-  const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
-  const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
-  const spot = (u: Vec, r = 0.8) => ({ x: a.x + u.x * size * r, y: a.y + u.y * size * r });
-  const bonds = cancel || chargePrefs.clear || chargePrefs.outside ? labelBonds(doc, a) : [];
-  const rings = chargePrefs.outside ? bonds.flatMap((b) => b.rings ?? []) : [];
-  // (a number with its sign, 2+, is a box; a sign alone is small and round)
-  const w = text.length > 1 ? arialWidth(text, size) / 2 : 0, h = 0.36 * size;
-  const clear = (p: Vec, rings: Vec[][]) => {
-    const m = { x: p.x - a.x, y: p.y - a.y };
-    return !rings.some((r) => inPolygon(m, r)) && bonds.every((b) => {
-      if (!b.len) return true;
-      const q = { x: b.x * b.len, y: b.y * b.len }, g = (b.spread ?? 0) + 0.04 * size;
-      if (w) return passParam({ x: 0, y: 0 }, q, { x1: m.x - w - g, y1: m.y - h - g, x2: m.x + w + g, y2: m.y + h + g }) <= 0;
-      return distToSegment(m, { x: 0, y: 0 }, q) > 0.35 * size + (b.spread ?? 0);
-    });
-  };
-  let at = spot(away);
-  if (bonds.length && !clear(at, rings)) {
-    // the nearest way round that is clear, a little further out where the bonds are close together
-    const from = Math.atan2(away.y, away.x);
-    // (with rings on every side, off the bonds is all there is)
-    search: for (const out of rings.length ? [rings, []] : [[]]) for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
-      const t = from + (side * Math.PI) / 36, p = spot({ x: Math.cos(t), y: Math.sin(t) }, r);
-      if (clear(p, out)) { at = p; break search; }
-    }
-  }
-  return { text, size, at };
 }
 
 /** The width a design shape's outline is drawn at (0: none). */
@@ -1994,7 +1956,7 @@ export class Renderer {
     const t2 = qLabelled ? 0 : Math.min(gap * info.trim2, l * 0.3);
     // a wedged or hashed main line (a perspective ring) is drawn as the single bond would be
     if (b.display === 'wedge') { if (!this.fillBand(doc, b, p, q, fills, gaps)) line(thin, s, e); }
-    else if (b.display === 'hashWedge' || b.display === 'hash') this.bondPaths(doc, { ...b, order: 1 }, p, q, bb);
+    else if (b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge' || b.display === 'wavyWedge') this.bondPaths(doc, { ...b, order: 1 }, p, q, bb);
     else if (main !== bold || !this.fillBand(doc, b, p, q, fills)) line(main, s, e);
     secondLine(add(add(s, off), mul(dir, t1)), sub(add(e, off), mul(dir, t2)));
   }
@@ -3487,7 +3449,8 @@ export class Renderer {
       r = { x1: Math.min(r.x1, f.x1), y1: Math.min(r.y1, f.y1), x2: Math.max(r.x2, f.x2), y2: Math.max(r.y2, f.y2) };
     } else if (c.fit && c.boxH) {
       // a text box that doesn't grow with its text keeps its height
-      r = { ...r, y2: Math.max(r.y2, r.y1 + c.boxH) };
+      const top = c.inBox ? c.y - c.inBox.dy : r.y1;
+      r = { ...r, y1: Math.min(r.y1, top), y2: Math.max(r.y2, top + c.boxH) };
     }
     this.capBoxes.set(c, r);
     return r;

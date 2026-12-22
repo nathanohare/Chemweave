@@ -1,7 +1,7 @@
 // An embedded object opened in its own program (a document's Excel sheet, say): which files open
 // without asking, and the watch that brings each save there back into the document.
 
-import { avoidDeviceName, fitName } from '../si/ids';
+import { avoidDeviceName, fitName, safeFilename } from '../si/ids';
 
 /**
  * The name an object's file is written under, from its name made safe (`safe`): cut to Windows'
@@ -18,6 +18,16 @@ export function objectFile(safe: string): { name: string; extension: string } {
   // (a cut can leave a device name, "con      x" as "con": made safe again)
   const name = tidy(fitName(avoidDeviceName(tidy(fitName(plain)))));
   return { name, extension: /\.([^.\\/]+)$/.exec(name)?.[1] ?? 'bin' };
+}
+
+/**
+ * An object's file downloaded, where it can't open in its program (a browser): under the name the desktop
+ * app writes it under (objectFile), which the message says. `write` saves it.
+ */
+export async function downloadObjectFile(original: string, write: (name: string, extension: string) => Promise<unknown>): Promise<string> {
+  const { name, extension } = objectFile(safeFilename(original));
+  await write(name, extension);
+  return `${name} was downloaded: in a browser it can't open in its program or bring changes back here (the desktop app does both).`;
 }
 
 /**

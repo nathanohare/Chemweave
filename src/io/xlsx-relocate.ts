@@ -12,14 +12,15 @@
 //   picture (a structure's, which Excel moves with its cell), or after a sort by the same value
 //   in its column (a structure's SMILES, a property column's numbers).
 
-import { Sheet, Filter, Condition, makeStructure, type CellStyle } from '../sheet/workbook';
-import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS } from '../sheet/refs';
-import { formulaRefs, mapRefs, type RefToken } from '../sheet/formula';
+import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle } from '../sheet/workbook';
+import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
+import { formulaRefs, mapRefs, shiftFormula, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { mapChartRefs } from '../sheet/chart';
 import { mapDashboardRefs } from '../sheet/dashboard';
 import { isCard } from '../sheet/compound';
 import { structurePrint } from '../sheet/structure-doc';
+import { minOf } from './min-max';
 import { xml } from './ooxml';
 import type { ModelSheet, Wrote } from './xlsx';
 
@@ -36,6 +37,9 @@ export interface Grid { cols: number[]; rows: number[]; cross?: number[] }
 
 /** A name's formula Excel takes at most this long (Excel's specifications and limits). */
 const MAX_NAME_FORMULA = 8000;
+
+/** Of how many further ranges of a sheet's rules what they read is listed. */
+const MOST_RANGES = 200;
 
 const onSheet = (r: RefToken, sheet: string) => !r.sheet || r.sheet.toLowerCase() === sheet.toLowerCase();
 
@@ -140,11 +144,15 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   // in the room left: moved as the grid lists them while the formula's own row is listed where it was found, moveFormula's
   // `cells` and restoreSheet's `placed`)
   const single: [number, number][] = [];
+  // a chemistry formula's block's relative ends, each with the formula's own row in the same way (after the single cells'
+  // pairs, so these never push them out): so a cell found elsewhere is told from one left in place (restoreSheet's `went`)
+  const blocks: [number, number][] = [];
   const refsOf = (formula: string, cellRow?: number) => {
     for (const r of formulaRefs(formula)) {
       if (!onSheet(r, sheet) || r.broken) continue;
       if (r.b && r.kind !== 'cols') for (const c of [r.a, r.b]) if (!c.absRow) rel.add(c.row);
       if (cellRow !== undefined && !r.b && r.kind !== 'cols' && !r.a.absRow) single.push([cellRow, r.a.row]);
+      if (cellRow !== undefined && r.b && r.kind !== 'cols') for (const c of [r.a, r.b]) if (!c.absRow) blocks.push([cellRow, c.row]);
       for (const c of [r.a, r.b]) {
         if (!c) continue;
         cols.add(c.col);
@@ -171,16 +179,34 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     if (!(r.r1 === 0 && r.r2 >= MAX_ROWS - 1)) { rows.add(r.r1); rows.add(r.r2); }
     if (!(r.c1 === 0 && r.c2 >= MAX_COLS - 1)) { cols.add(r.c1); cols.add(r.c2); }
   };
+  // (what the formulas read from each further range of a rule, whose places are not those they say for the first cell:
+  // its columns, and the rows of its blocks; listed in the room left, for the first MOST_RANGES ranges of the sheet's rules)
+  const farCols = new Set<number>(), farRows = new Set<number>();
+  let rangesLeft = MOST_RANGES;
+  const farther = (ranges: Range[], home: { row: number; col: number }, formulas: string[]) => {
+    for (const r of ranges) {
+      if (r.r1 === home.row && r.c1 === home.col) continue;
+      if (!formulas.length || rangesLeft-- <= 0) return;
+      for (const f of formulas) for (const x of formulaRefs(shiftFormula(f, r.r1 - home.row, r.c1 - home.col))) {
+        if (!onSheet(x, sheet) || x.broken) continue;
+        for (const c of [x.a, x.b]) if (c) { farCols.add(c.col); if (x.b && x.kind !== 'cols' && !c.absRow) farRows.add(c.row); }
+      }
+    }
+  };
   const out = new Set(ms.cfLeftOut ?? []);
   for (const cf of ms.condFormats ?? []) {
     if (!out.has(cf.id)) continue;
     cf.ranges.forEach(ends);
+    if (cf.rule.kind === 'formula') farther(cf.ranges, { row: minOf(cf.ranges.map((r) => r.r1)), col: minOf(cf.ranges.map((r) => r.c1)) }, [cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula]);
     if (cf.rule.kind === 'formula') refsOf(cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula);
   }
   for (const v of ms.validationsLeftOut ?? []) {
     v.ranges.forEach(ends);
+    if (v.ranges.length > 1) farther(v.ranges, { row: v.ranges[0].r1, col: v.ranges[0].c1 }, [v.value1, v.value2].flatMap((t) => (t && (t.trim().startsWith('=') || v.kind === 'custom') ? ['=' + t.trim().replace(/^=/, '')] : [])));
     for (const t of [v.value1, v.value2]) if (t && (t.trim().startsWith('=') || v.kind === 'custom')) refsOf('=' + t.trim().replace(/^=/, ''));
   }
+  // (the cells a dashboard's stand-in charts read, so its own charts are still known when Excel moved their numbers)
+  if (Array.isArray(ms.tileCharts)) for (const c of ms.tileCharts) for (const x of c.series) for (const f of [x.x, x.y, x.size]) if (f) refsOf(f);
   if (ms.filter) {
     // (its first and last rows, so rows put in or taken out inside it in Excel move its end too)
     rows.add(ms.filter.range.r1);
@@ -224,19 +250,24 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   more(grid.rows, rel, false, false);
   more(grid.cols, innerCols, true, false);
   more(grid.rows, innerRows, false, false);
+  // (and what a rule's further ranges read)
+  more(grid.cols, farCols, true, false);
+  more(grid.rows, farRows, false, false);
   // (and those inside other sheets' blocks, after this sheet's own)
   if (elsewhere?.innerCols) more(grid.cols, elsewhere.innerCols, true, true);
   if (elsewhere?.innerRows) more(grid.rows, elsewhere.innerRows, false, true);
   more(grid.cols, ms.chemOffCols ?? [], true, false);
   more(grid.rows, ms.chemOffRows ?? [], false, false);
-  // (the single cells' pairs, from the top: a pair that doesn't fit ends them, as `more` does)
+  // (the single cells' pairs, from the top: a pair that doesn't fit ends them, as `more` does; then the blocks' in the same way)
   const have = new Set(grid.rows);
-  for (const pair of single.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
-    const add = [...new Set(pair)].filter((i) => !have.has(i));
-    const n = add.reduce((t, i) => t + areaLength(q, false, i), 0);
-    if (len + n > MAX_NAME_FORMULA) break;
-    len += n;
-    for (const i of add) { have.add(i); grid.rows.push(i); cross.push(i); }
+  for (const pairs of [single, blocks]) {
+    for (const pair of pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+      const add = [...new Set(pair)].filter((i) => !have.has(i));
+      const n = add.reduce((t, i) => t + areaLength(q, false, i), 0);
+      if (len + n > MAX_NAME_FORMULA) break;
+      len += n;
+      for (const i of add) { have.add(i); grid.rows.push(i); cross.push(i); }
+    }
   }
   grid.rows.sort((a, b) => a - b);
   // (and last what charts and dashboards read)
@@ -382,7 +413,15 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
    * 'own': a property column's or a rule's formula, written for the first of its cells (=SUM(B2:C2) in row 2): a block's
    * relative rows are each cell's own row too, and go with that first cell, whatever rows were put in or taken out.
    */
-  cells: boolean | 'own' = false): string | null {
+  cells: boolean | 'own' = false,
+  /**
+   * How a chemistry formula's cell came to be elsewhere than the grid says (restoreSheet), for its references with a
+   * relative row, single cells and blocks alike: `with` (a sort, or cells put in that moved what it reads as well): the rows
+   * go with the formula's own cell; `stay` (cut and pasted, dragged, or cells put in above it alone): the rows are where the
+   * grid's name lists them, as Excel keeps the references of a cell that is cut; `unknown`: the formula is not kept (Excel's
+   * value is). Unset: as the grid lists them.
+   */
+  went?: Went): string | null {
   if (m === STILL && from.row === to.row && from.col === to.col) return text;
   let lost = false;
   const out = mapRefs(text, (r) => {
@@ -396,7 +435,11 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // or taken out between the two cells would make it too long or too short, and the formula's cell staying put says
     // nothing of rows taken out above its end. Its end is where the grid's name lists its row, else not known
     // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
-    const listedEnds = cells !== 'own' && here && !whole && !!r.b && !!o.rowListed && (!r.a.absRow || !r.b.absRow);
+    const relBlock = cells !== 'own' && here && !whole && !!r.b && (!r.a.absRow || !r.b.absRow);
+    const relative = relBlock || (cells !== 'own' && here && !whole && !r.b && !r.a.absRow);
+    if (relative && went === 'unknown') { lost = true; return r; }
+    const stays = relative && went === 'stay';
+    const listedEnds = (stays || (relBlock && went !== 'with')) && !!o.rowListed;
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
     // (`listed`: only as the grid's name lists it, nothing guessed, for the places looked through to find what is left of a block)
     const rowNow = (c: CellRef, i: number, listed = false): number | null => {
@@ -407,7 +450,7 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
         if (v !== undefined) return v >= 0 && v < MAX_ROWS ? v : null;
       }
       if (listedEnds && !c.absRow) listed = true;
-      else if (here && !c.absRow) { const v = i + to.row - from.row; return v >= 0 && v < MAX_ROWS ? v : null; }
+      else if (here && !c.absRow && !stays) { const v = i + to.row - from.row; return v >= 0 && v < MAX_ROWS ? v : null; }
       let v: number | null | undefined;
       if (listed) v = o.rowListed ? o.rowListed(i) : o.rowGone?.(i) ? null : undefined;
       else v = (here ? o.row : o.crossRow ?? o.row)(i);
@@ -432,6 +475,9 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
   });
   return lost ? null : out;
 }
+
+/** How a formula's cell came to be elsewhere than the grid says, for its references with a relative row (moveFormula's `went`). */
+export type Went = 'with' | 'stay' | 'unknown';
 
 /** A row or column Excel took out (its place in a reference is #REF!, or shrinks a block). */
 const GONE = -1;
@@ -504,6 +550,43 @@ export function spillHash(v: Wrote): number {
   return (h >>> 0) || 1;
 }
 
+/** The most cells of a formula's references, and of its row, their numbers are made from (more: none is made). */
+const MAX_READ_CELLS = 1000;
+const MAX_ROW_CELLS = 64;
+
+/** Whether a reference reads cells of this sheet by a row relative to the formula's own. */
+const relativeHere = (r: RefToken, sheet: string): boolean => r.kind !== 'cols' && onSheet(r, sheet) && (!r.a.absRow || (!!r.b && !r.b.absRow));
+
+/**
+ * What the cells of this sheet a formula reads by a relative row hold, as one number: the same formula with its
+ * references moved to where those cells went gives the same (`hashAt`: a cell's value as spillHash gives it). Null for none, a reference that is broken, or too many cells.
+ */
+export function readsKey(formula: string, sheet: string, hashAt: (r: number, c: number) => number): number | null {
+  let h = 0, n = 0;
+  for (const r of formulaRefs(formula)) {
+    if (!relativeHere(r, sheet)) continue;
+    if (r.broken) return null;
+    const b = r.b ?? r.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+    n += (r2 - r1 + 1) * (c2 - c1 + 1);
+    if (n > MAX_READ_CELLS) return null;
+    for (let y = r1; y <= r2; y++) for (let x = c1; x <= c2; x++) h = (Math.imul(h, 0x01000193) ^ hashAt(y, x)) >>> 0;
+  }
+  return n ? h : null;
+}
+
+/** What the first cells of a row hold besides the one in column `but` (`cells`: the row's cells in column order), as one number: 0 when there is nothing else. */
+export function rowKey(cells: readonly number[], but: number, at: (k: number) => Wrote): number {
+  let h = 0, n = 0;
+  for (const k of cells) {
+    if (colOf(k) === but) continue;
+    const v = spillHash(at(k));
+    if (!v) continue;
+    h = (Math.imul(h, 0x01000193) ^ v) >>> 0;
+    if (++n >= MAX_ROW_CELLS) break;
+  }
+  return n ? h || 1 : 0;
+}
+
 /** Spill hashes as text for the file (base64 of their bytes, little-endian). */
 export function spillHashText(hashes: Uint32Array): string {
   const bytes = new Uint8Array(hashes.length * 4);
@@ -539,9 +622,247 @@ function spillHashCounts(text: string, most: number, wanted: Set<number>): Map<n
   return bytes === 4 * most ? out : null;
 }
 
+/** The most saved cells of a formula's blocks looked at to tell whether they moved with it (more: not known). */
+const MAX_BLOCK_CELLS = 1000;
+
+/**
+ * How each chemistry formula's cell got where it was found (`at`, by the cell's place in the part) from where the grid says
+ * its row is, told by the other cells saved: a sort puts the rows of a column in another order, so the places its cells
+ * left are the places others of them came to, round to the first (`with`). Then what the cells it reads held when saved
+ * (`reads`, readsKey; files saved before have none): found as far from where they were as the formula, and not still in
+ * their places, `with`; still in their places alone, `stay`, when its row is where it was too (a sort takes a row of what
+ * it reads elsewhere with it) and the place it left is empty. Else only what is sure is said, as a wrong guess
+ * is a wrong number nobody is told of (plain numbers are not among the cells saved, so they say nothing of a sort):
+ * - `stay` (cut and pasted, dragged, or cells put in): the place it left is empty now, and either another cell saved in its
+ *   row is still there with something else in the row the formula came to (a sort moves whole rows), or every cell it reads
+ *   by a relative row is a saved one still in its place;
+ * - `with`: what it reads by a relative row, at both ends of its blocks, moved as far as the formula did;
+ * - `unknown` for the rest: the cell keeps the value Excel shows, and that is said on opening.
+ * Each column is gone through once, at the first formula asked for.
+ */
+function wentFinder(ms: ModelSheet, sheet: string, m: Mover, at: Map<number, { r: number; c: number }>, raw: Map<number, Wrote>, same: (a: Wrote, b: Wrote) => boolean): (x: ModelSheet['cells'][number], own: number, p: { r: number; c: number }) => Went {
+  /** The moves of a sort, as row was > row now (a cell of the formula's row that a sort of its column moved says it too). */
+  let sorted: Set<string> | null = null;
+  /** The saved cells by column as saved, in order of their rows: the row, where the grid says it is, and where the cell is (null: not found). */
+  const byCol = new Map<number, [number, number, number | null][]>();
+  /** The saved cells still where the grid says they are, by row as saved. */
+  const inPlace = new Map<number, { c: number; wrote: Wrote }[]>();
+  const read = () => {
+    sorted = new Set();
+    /** By column now: from where the grid says a cell is to where it was found. */
+    const moves = new Map<number, Map<number, number>>();
+    ms.cells.forEach((x, i) => {
+      const r = m.row(x.r), c = m.col(x.c), p = at.get(i);
+      if (r === null || c === null) return;
+      const list = byCol.get(x.c);
+      const e: [number, number, number | null] = [x.r, r, p && p.c === c ? p.r : null];
+      if (list) list.push(e); else byCol.set(x.c, [e]);
+      if (p && p.c === c && p.r === r && x.wrote !== null && x.wrote !== '') {
+        const row = inPlace.get(x.r);
+        if (row) row.push({ c, wrote: x.wrote }); else inPlace.set(x.r, [{ c, wrote: x.wrote }]);
+      }
+      if (!p || p.c !== c || p.r === r) return;
+      const mv = moves.get(c);
+      if (mv) mv.set(r, p.r); else moves.set(c, new Map([[r, p.r]]));
+    });
+    for (const list of byCol.values()) list.sort((a, b) => a[0] - b[0]);
+    for (const mv of moves.values()) {
+      const seen = new Set<number>();
+      for (const first of mv.keys()) {
+        // bounded: each step passes a row not seen before
+        const path: number[] = [];
+        let r = first;
+        while (mv.has(r) && !seen.has(r)) { seen.add(r); path.push(r); r = mv.get(r)!; }
+        if (path.length && r === first) for (const f of path) sorted.add(`${f}>${mv.get(f)}`);
+      }
+    }
+  };
+  /** The file's cells by row, in column order (made at the first formula that asks). */
+  let rows: Map<number, number[]> | null = null;
+  const rowNow = (r: number, but: number): number => {
+    if (!rows) {
+      rows = new Map();
+      for (const k of raw.keys()) { const l = rows.get(rowOf(k)); if (l) l.push(k); else rows.set(rowOf(k), [k]); }
+      for (const l of rows.values()) l.sort((a, b) => a - b);
+    }
+    return rowKey(rows.get(r) ?? [], but, (k) => raw.get(k) ?? null);
+  };
+  return (x, own, p) => {
+    if (!sorted) read();
+    if (sorted!.has(`${own}>${p.r}`)) return 'with';
+    const left = raw.get(keyOf(own, p.c)) ?? null;
+    const cut = left === null || left === '';
+    if (typeof x.reads === 'number') {
+      const found = (went: Went): boolean => {
+        const f = moveFormula(x.formula!, sheet, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, false, went);
+        return f !== null && readsKey(f, sheet, (r, c) => spillHash(raw.get(keyOf(r, c)) ?? null)) === x.reads;
+      };
+      const there = found('stay'), along = found('with');
+      if (along && !there) return 'with';
+      if (there && !along && cut && (x.row === 0 || (rowNow(own, p.c) === x.row && rowNow(p.r, p.c) !== x.row))) return 'stay';
+    }
+    if (cut && (inPlace.get(x.r) ?? []).some((y) => !same(raw.get(keyOf(p.r, y.c)) ?? null, y.wrote))) return 'stay';
+    // whether everything read by a relative row is known to be in its place (moved with the formula)
+    let stay = cut, moved = true, looked = 0;
+    for (const r of formulaRefs(x.formula!)) {
+      if (r.broken || !relativeHere(r, sheet)) continue;
+      const b = r.b ?? r.a;
+      const r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+      let still = 0, top = false, bottom = false;
+      for (const [c, list] of byCol) {
+        if (c < c1 || c > c2) continue;
+        let lo = 0, hi = list.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][0] < r1) lo = mid + 1; else hi = mid; }
+        for (; lo < list.length && list[lo][0] <= r2; lo++) {
+          if (++looked > MAX_BLOCK_CELLS) return 'unknown';
+          const [row, was, now] = list[lo];
+          if (now === was) { still++; moved = false; continue; }
+          stay = false;
+          if (now === null || now - was !== p.r - own) moved = false;
+          if (row === r1) top = true;
+          if (row === r2) bottom = true;
+        }
+      }
+      if (still < (r2 - r1 + 1) * (c2 - c1 + 1)) stay = false;
+      if (!top || !bottom) moved = false;
+      if (!stay && !moved) return 'unknown';
+    }
+    return stay ? 'stay' : moved ? 'with' : 'unknown';
+  };
+}
+
+/** The most cells noted for a workbook (heldCells): past it none are, and a cell cut away from a formula is not told. */
+const MAX_HELD = 100_000;
+
+/** A sheet as written, for heldCells: its cells' keys and what each holds in the file. */
+export interface WrittenSheet { ms: ModelSheet; name: string; keys: Iterable<number>; at: (k: number) => Wrote }
+
+/**
+ * Notes on each sheet's part what the cells chemistry formulas read hold (spillHash), and how many cells of the workbook
+ * hold the same (ModelSheet.held): Excel is given those formulas as values, so when it moves a cell one of them reads (cut
+ * and pasted) nothing in the file says so but these (cutAway).
+ */
+export function heldCells(sheets: WrittenSheet[]): void {
+  /** By sheet and column, the rows read, as blocks. */
+  const read = new Map<string, Map<number, [number, number][]>>();
+  let wide = 0;
+  for (const { ms, name } of sheets) for (const x of ms.cells) {
+    if (!x.formula) continue;
+    for (const r of formulaRefs(x.formula)) {
+      if (r.broken || (r.kind !== 'cell' && r.kind !== 'range')) continue;
+      const b = r.b ?? r.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+      if ((wide += c2 - c1 + 1) > 10 * MAX_HELD) return;
+      const key = (r.sheet ?? name).toLowerCase();
+      let cols = read.get(key);
+      if (!cols) read.set(key, (cols = new Map()));
+      for (let c = c1; c <= c2; c++) { const l = cols.get(c); if (l) l.push([r1, r2]); else cols.set(c, [[r1, r2]]); }
+    }
+  }
+  if (!read.size) return;
+  const held = new Map<WrittenSheet, [number, number][]>();
+  let n = 0;
+  for (const s of sheets) {
+    const cols = read.get(s.name.toLowerCase());
+    if (!cols) continue;
+    for (const l of cols.values()) {
+      // (blocks that meet as one, so a cell is looked for once in each column's list)
+      l.sort((a, b) => a[0] - b[0]);
+      let to = 0;
+      for (const b of l) { if (b[0] <= l[to][1] + 1) l[to][1] = Math.max(l[to][1], b[1]); else l[++to] = [b[0], b[1]]; }
+      l.length = to + 1;
+    }
+    const list: [number, number][] = [];
+    for (const k of s.keys) {
+      const l = cols.get(colOf(k)), r = rowOf(k);
+      if (!l) continue;
+      let lo = 0, hi = l.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid][1] < r) lo = mid + 1; else hi = mid; }
+      if (lo === l.length || l[lo][0] > r) continue;
+      const h = spillHash(s.at(k));
+      if (!h) continue;
+      if (++n > MAX_HELD) return;
+      list.push([k, h]);
+    }
+    held.set(s, list);
+  }
+  const counts = countOf(new Set([...held.values()].flatMap((l) => l.map((x) => x[1]))), sheets.map((s) => ({ keys: s.keys, at: s.at })));
+  for (const [s, list] of held) if (list.length) s.ms.held = list.sort((a, b) => a[0] - b[0]).map(([k, h]) => [rowOf(k), colOf(k), h, counts.get(h) ?? 1]);
+}
+
+/** How many cells hold each of these hashes. */
+function countOf(wanted: Set<number>, sheets: { keys: Iterable<number>; at: (k: number) => Wrote }[]): Map<number, number> {
+  const out = new Map<number, number>();
+  if (wanted.size) for (const s of sheets) for (const k of s.keys) { const h = spillHash(s.at(k)); if (h && wanted.has(h)) out.set(h, (out.get(h) ?? 0) + 1); }
+  return out;
+}
+
+/** A chemistry formula put back by restoreSheet: as saved, as it is now, and what its cell (and those its array took) held before. */
+export interface PutBack { x: ModelSheet['cells'][number]; r: number; c: number; formula: string; was: Cell | undefined; cleared: [number, Cell][] }
+
+/**
+ * Chemistry formulas that read a cell which was cut and pasted elsewhere in Excel: their cells keep the value Excel shows
+ * (the number given back), as the formula would read the empty place the cell left. A cell was cut, not cleared, when its
+ * place is empty and as many cells of the workbook hold its value as when it was saved. Not looked for in a block that
+ * rows or columns were put into or taken out of, where a cell's place is not known.
+ */
+export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[], raws: Map<number, Wrote>[]): number {
+  const empty = (v: Wrote | undefined) => v === undefined || v === null || v === '';
+  /** The cells whose place is empty now, by sheet (its name now) and column as saved, rows in order. */
+  const left = new Map<string, Map<number, { row: number; h: number; n: number }[]>>();
+  const gone = new Map<number, number>();
+  for (const { s, ms, m, raw } of sheets) {
+    if (!Array.isArray(ms.held)) continue;
+    const cols = new Map<number, { row: number; h: number; n: number }[]>();
+    for (const [row, col, h, n] of ms.held) {
+      const r = m.row(row), c = m.col(col);
+      if (r === null || c === null || !empty(raw.get(keyOf(r, c)))) continue;
+      const l = cols.get(col), e = { row, h, n };
+      if (l) l.push(e); else cols.set(col, [e]);
+      gone.set(h, (gone.get(h) ?? 0) + 1);
+    }
+    if (cols.size) left.set(s.name.toLowerCase(), cols);
+  }
+  if (!gone.size) return 0;
+  const now = countOf(new Set(gone.keys()), raws.map((raw) => ({ keys: raw.keys(), at: (k) => raw.get(k) ?? null })));
+  for (const cols of left.values()) for (const [c, l] of cols) {
+    const cut = l.filter((e) => (now.get(e.h) ?? 0) > e.n - gone.get(e.h)!).sort((a, b) => a.row - b.row);
+    if (cut.length) cols.set(c, cut); else cols.delete(c);
+  }
+  const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
+  let kept = 0;
+  for (const { s, put, raw } of sheets) for (const f of put) {
+    const was = formulaRefs(f.x.formula!), is = formulaRefs(f.formula);
+    if (was.length !== is.length) continue;
+    const reads = was.some((r, i) => {
+      const cols = left.get((r.sheet ?? s.name).toLowerCase()), t = is[i];
+      if (!cols?.size || r.broken || t.broken || (r.kind !== 'cell' && r.kind !== 'range')) return false;
+      const b = r.b ?? r.a, tb = t.b ?? t.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+      const to1 = Math.min(t.a.row, tb.row), at1 = Math.min(t.a.col, tb.col);
+      if (Math.abs(t.a.row - tb.row) !== r2 - r1 || Math.abs(t.a.col - tb.col) !== c2 - c1) return false;
+      const there = rawOf.get((t.sheet ?? s.name).toLowerCase());
+      for (const [c, l] of cols) {
+        if (c < c1 || c > c2) continue;
+        let lo = 0, hi = l.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid].row < r1) lo = mid + 1; else hi = mid; }
+        // (a formula that moved with its row reads another place, where the value may be)
+        for (; lo < l.length && l[lo].row <= r2; lo++) if (empty(there?.get(keyOf(l[lo].row - r1 + to1, c - c1 + at1)))) return true;
+      }
+      return false;
+    });
+    // (what it reads is as it was saved: a sort took all of it along)
+    if (!reads || (typeof f.x.reads === 'number' && f.x.reads === readsKey(f.formula, s.name, (r, c) => spillHash(raw.get(keyOf(r, c)) ?? null)))) continue;
+    s.setCell(f.r, f.c, f.was);
+    for (const [k, cell] of f.cleared) s.setCell(rowOf(k), colOf(k), cell);
+    kept++;
+  }
+  return kept;
+}
+
 /** What restoring a sheet's part did. */
 export interface Restored {
   structures: number;
+  /** The chemistry formulas put back (cutAway looks through them once every sheet is read). */
+  put: PutBack[];
   /** Structures, calculated cells and chemistry formulas changed (or taken out) in Excel: they show what Excel saved. */
   changed: number;
 }
@@ -556,7 +877,7 @@ export function restoreSheet(
   same: (a: Wrote, b: Wrote) => boolean, hidden: string,
   inArray: (r: number, c: number) => boolean = () => false,
 ): Restored {
-  const out: Restored = { structures: 0, changed: 0 };
+  const out: Restored = { structures: 0, changed: 0, put: [] };
   for (const col of ms.chemCols) {
     const c = m.col(col);
     if (c !== null) s.patchColumn(c, { chem: true });
@@ -712,6 +1033,8 @@ export function restoreSheet(
     });
   }
 
+  const wentOf = wentFinder(ms, s.name, m, at, raw, same);
+
   // (by the row each was fitted on: another row of the same height may have been set by hand)
   const autoPx = new Map((ms.autoRows ?? []).map(([r, px]) => [r, px]));
   for (const [r, px] of ms.autoRows ?? []) {
@@ -733,7 +1056,7 @@ export function restoreSheet(
       // M  END is its last line, with no data lines after it)
       const mb = x.source?.molblock;
       const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
-      const end = lines.findIndex((l) => l.startsWith('M  END'));
+      const end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
       const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
       const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
       s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
@@ -752,9 +1075,13 @@ export function restoreSheet(
       // above the formula moves the formula's cell but not a row the name doesn't list)
       const own = m.rowListed ? m.rowListed(x.r) : m.row(x.r);
       const placed = own !== undefined && own === p.r && m.col(x.c) === p.c;
-      const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed);
+      // (its blocks' relative ends as the cells around it say how it got there, once its own row is known and it isn't there)
+      const went = own !== undefined && own !== null && !placed ? wentOf(x, own, p) : undefined;
+      const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed, went);
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
+      const put: PutBack = { x, r: p.r, c: p.c, formula, was: cur, cleared: [] };
+      out.put.push(put);
       // the array it spilled was saved as values: the formula fills those cells again
       // (only a cell holding one of the values saved there, whichever place it is in now, so a sort or a
       // row put in among them in Excel still lets the formula fill them: a value that isn't one of them
@@ -808,6 +1135,7 @@ export function restoreSheet(
             if (!n) continue;
             left.set(key, n - 1);
           }
+          put.cleared.push([k, y]);
           s.setCell(r, c, { style: y.style });
         }
       }

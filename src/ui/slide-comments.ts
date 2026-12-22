@@ -25,6 +25,8 @@ export interface SlideCommentsHooks {
   flash(msg: string): void;
   /** Back to the slide. */
   focus(): void;
+  /** Close Slide Master view (its pages take no comments: the slides are put back first). */
+  closeMaster(): void;
   /** Make the Comments pane visible (the side panel it is in may be folded away). */
   reveal(): void;
 }
@@ -250,10 +252,15 @@ export class SlideComments {
         moved = true;
         m.style.transform = `translate(${Math.round(v.ox + c.x * v.scale + dx)}px, ${Math.round(v.oy + c.y * v.scale + dy)}px)`;
       };
-      const onUp = (ev: PointerEvent) => {
+      const done = () => {
         m.removeEventListener('pointermove', onMove);
         m.removeEventListener('pointerup', onUp);
-        m.removeEventListener('pointercancel', onUp);
+        m.removeEventListener('pointercancel', onCancel);
+      };
+      // a drag the system took over (a touch scroll, a gesture) ends at no place of its own: the marker goes back
+      const onCancel = () => { done(); this.place(); };
+      const onUp = (ev: PointerEvent) => {
+        done();
         if (!moved) { this.active = c.id; this.key = ''; this.update(); return; }
         const size = this.hooks.deck()?.size ?? { w: 960, h: 540 };
         const x = Math.max(0, Math.min(size.w, c.x + (ev.clientX - sx) / v.scale));
@@ -264,7 +271,7 @@ export class SlideComments {
       };
       m.addEventListener('pointermove', onMove);
       m.addEventListener('pointerup', onUp);
-      m.addEventListener('pointercancel', onUp);
+      m.addEventListener('pointercancel', onCancel);
     });
     return m;
   }
@@ -321,6 +328,11 @@ export class SlideComments {
     const deck = this.hooks.deck();
     if (!deck?.current) return;
     if (!reviewAuthor() && !(await this.hooks.askName())) return;
+    // (another file came to the front while the name was asked for)
+    if (this.hooks.deck() !== deck) return;
+    // Slide Master view's pages go when it closes, a comment on one with them: it goes on the slide
+    if (deck.inMasterView) this.hooks.closeMaster();
+    if (!deck.current) return;
     const list = this.comments();
     const scale = this.hooks.view().scale;
     const at = freeSpot(this.hooks.anchor({ slideW: deck.size.w, markerW: MARKER_W / scale }) ?? { x: 8, y: 8 }, list, deck.size, scale);

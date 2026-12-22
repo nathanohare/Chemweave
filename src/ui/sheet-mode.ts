@@ -1781,8 +1781,33 @@ export class SheetMode {
     // (the selection now, or one remembered from before)
     const { r, c } = (at ?? v.sel).active;
     const R = (at ?? v.sel).range;
-    if (s.filter && inRange({ ...s.filter.range, r2: s.filterRows()!.r2 }, r, c)) {
-      const rows = s.filterRows()!;
+    const rows = s.filterRows();
+    const one = R.r1 === R.r2 && R.c1 === R.c2;
+    const own = s.tableAt(r, c);
+    // a block that reaches into a formatted table's columns takes all of them, so no row of the table is split
+    const wholeTables = (block: Range): Range => {
+      const t = s.tables.find((t) => rangesOverlap(t.range, block) && (t.range.c1 < block.c1) !== (t.range.c2 > block.c2));
+      return t ? wholeTables({ ...block, c1: Math.min(block.c1, t.range.c1), c2: Math.max(block.c2, t.range.c2) }) : block;
+    };
+    const inFilter = !!s.filter && !!rows && inRange({ ...s.filter.range, r2: rows.r2 }, r, c);
+    // a selection that reaches past the filtered columns, or a cell beside them: the filter's records, with
+    // every filtered column and the columns beside them, so each row keeps its cells
+    if (s.filter && rows && !(one && (inFilter || own))) {
+      const F = s.filter.range;
+      const block = one ? s.currentRegion(r, c) : s.chartableIn(R);
+      if (block && rangesOverlap(block, { ...F, r2: Math.max(F.r1, rows.r2) }) && (!inFilter || block.c1 < F.c1 || block.c2 > F.c2)) {
+        const r2 = Math.min(rows.r2, Math.max(F.r2, block.r2, s.currentRegion(F.r1, F.c1).r2));
+        const data = wholeTables({ r1: rows.r1, c1: Math.min(F.c1, block.c1), r2, c2: Math.max(F.c2, block.c2) });
+        const beside = s.tables.filter((t) => rangesOverlap(t.range, data));
+        // (more than one table, a table whose own header row is among the records, or records past a Total Row:
+        // sorted together they would run into each other)
+        if (beside.length > 1 || beside.some((t) => (t.header && t.range.r1 >= data.r1) || (t.totals && t.range.r2 < data.r2))) return null;
+        if (beside[0]?.totals) data.r2 = Math.min(data.r2, beside[0].range.r2 - 1);
+        const used = data.r2 >= data.r1 ? s.clipToValues(data) : null;
+        return { data: { ...data, r2: used ? used.r2 : data.r1 - 1 }, header: F.r1 };
+      }
+    }
+    if (s.filter && rows && inFilter) {
       // (as far as its last record with something in it, as for a table below)
       const data = { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 };
       const used = rows.r2 >= rows.r1 ? s.clipToValues(data) : null;
@@ -1800,11 +1825,11 @@ export class SheetMode {
       const used = r2 >= r1 ? s.clipToValues(data) : null;
       return { data: { ...data, r2: used ? used.r2 : r1 - 1 }, header: t.header && rows.r1 <= t.range.r1 ? t.range.r1 : null };
     };
-    const own = s.tableAt(r, c);
-    if (own && R.r1 === R.r2 && R.c1 === R.c2) return records(own, own.range);
+    if (own && one) return records(own, own.range);
     // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
-    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
-    if (!region || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
+    let region = one ? s.currentRegion(r, c) : s.chartableIn(R);
+    if (region) region = wholeTables(region);
+    if (!region || region.r2 < region.r1 || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
     // the table the block reaches into, wherever the selection started (a drag from below it)
     const tables = s.tables.filter((t) => rangesOverlap(t.range, region!));
     if (tables.length > 1) return null;
@@ -2921,7 +2946,7 @@ export class SheetMode {
       try {
         const o = JSON.parse(got.own);
         if (o?.kind === OWN_KIND) {
-          block = reviveBlock(o.block, o.book, wb);
+          block = reviveBlock(o.block, o.book, wb, o.rich);
           const drawn = (x: CellBlock) => x.cells.reduce((n, row) => n + row.filter((c) => c?.structure).length, 0);
           const lost = drawn(o.block) - drawn(block);
           if (lost) this.host.flash(`${lost === 1 ? 'A structure' : `${lost} structures`} on the clipboard could not be read, so ${lost === 1 ? 'its cell is' : 'their cells are'} pasted without ${lost === 1 ? 'it' : 'them'}.`, 7000);
@@ -3764,17 +3789,52 @@ function clipBookId(wb: Workbook): string {
   return id;
 }
 
-/** Our own clipboard copy of some cells, as text: the cells, and the id of the workbook they came from. */
+/** Prints of workbooks' rich values (pictures placed in cells), each worked out once. */
+const richPrints = new WeakMap<object, string>();
+/**
+ * A print of a workbook's rich values: the same for the same file opened again, in another window or after the program
+ * was closed, where a cell's pointer means the same picture. Undefined for a workbook with none.
+ */
+function richPrint(wb: Workbook): string | undefined {
+  const rich = wb.excel?.richValues;
+  if (!rich) return undefined;
+  let print = richPrints.get(rich);
+  if (print === undefined) {
+    // (each part's text gone through on its own, not all of them put together: many big pictures would make a text too
+    // long to hold, and the copy would fail)
+    let h1 = 0x811c9dc5, h2 = 0x01000193, n = 0;
+    const take = (c: number) => { n++; h1 = Math.imul(h1 ^ c, 0x01000193); h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13); };
+    const add = (v: unknown): void => {
+      if (v && typeof v === 'object') {
+        // (names and values in turn, and where each object ends)
+        for (const [k, x] of Object.entries(v)) if (x !== undefined) { add(k); add(x); }
+        take(1);
+        return;
+      }
+      const text = String(v);
+      for (let i = 0; i < text.length; i++) take(text.charCodeAt(i));
+      take(0);
+    };
+    // (two 32-bit FNV-1a runs, as attached.ts's; none to be had, and the cells are copied without their pictures)
+    try { add(rich); print = `${n}.${(h1 >>> 0).toString(36)}.${(h2 >>> 0).toString(36)}`; } catch { print = ''; }
+    richPrints.set(rich, print);
+  }
+  return print || undefined;
+}
+
+/** Our own clipboard copy of some cells, as text: the cells, the id of the workbook they came from, and (for cells with pictures placed in them) its print. */
 export function ownClipText(block: CellBlock, wb: Workbook): string {
-  return JSON.stringify({ kind: OWN_KIND, version: 1, block, book: clipBookId(wb) });
+  const rich = wb.excel?.richValues && block.cells.some((row) => row.some((c) => c?.rich)) ? richPrint(wb) : undefined;
+  return JSON.stringify({ kind: OWN_KIND, version: 1, block, book: clipBookId(wb), ...(rich ? { rich } : {}) });
 }
 
 /**
  * Cells read back from our own clipboard copy (structures get ids of their own). Copied from the workbook pasted into
- * (`book`, the id ownClipText wrote), they are known as its own again (CellBlock.from), so a picture placed in a cell
- * is pasted with it, as from a copy that never left the program.
+ * (`book`, the id ownClipText wrote, or `rich`, its print: the same file opened in another window or after a restart),
+ * they are known as its own again (CellBlock.from), so a picture placed in a cell is pasted with it, as from a copy
+ * that never left the program.
  */
-export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null): CellBlock {
+export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null, rich?: unknown): CellBlock {
   // (another program can write to the clipboard under this name: cells that aren't laid out as ours are not taken)
   const count = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 1;
   if (!count(b.rows) || !count(b.cols) || b.cells.length > b.rows || b.cells.some((row) => !Array.isArray(row) || row.length > b.cols)) throw new Error('not cells copied here');
@@ -3796,7 +3856,7 @@ export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null
   const empty = <T,>(grid: (T | null | undefined)[][] | undefined) => grid?.map((row) => row.map((x) => x ?? undefined));
   if (b.shown) out.shown = empty(b.shown);
   if (b.notes) out.notes = empty(b.notes);
-  if (into && typeof book === 'string' && clipBooks.get(into) === book) Object.defineProperty(out, 'from', { value: into, enumerable: false });
+  if (into && ((typeof book === 'string' && clipBooks.get(into) === book) || (typeof rich === 'string' && richPrint(into) === rich))) Object.defineProperty(out, 'from', { value: into, enumerable: false });
   return out;
 }
 

@@ -12,6 +12,7 @@ import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
+import { cxMatch } from '../chem/reaction-io';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { newValidation } from './validation';
 import { calculatedAt, calculatedIn, cellHoldsContent } from './cell-holds';
@@ -1141,7 +1142,8 @@ const PLACEHOLDERS = new Set(['n/a', 'na', 'none', '-', '--', '\u2014', '\u2013'
 
 /** The SMILES of a CXSMILES (SMILES, a space, then |…|: ChemAxon CXSMILES), or null for other text. */
 function cxPlain(t: string): string | null {
-  return /^(\S+) \|[^|]*\|$/.exec(t)?.[1] ?? null;
+  const m = cxMatch(t);
+  return m && !m[3] ? m[1] : null;
 }
 
 /**
