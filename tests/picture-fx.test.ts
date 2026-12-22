@@ -8,7 +8,7 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Doc, type PictureFx } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { brightContrast, clearColour, fade, recolor, removeBackground, sharpen, tidyFx, bakedPart, SEPIA_LIGHT, knownShape } from '../src/render/picture-fx';
-import { blipEffectsXml, imgPropsXml, readPictureFx } from '../src/io/picture-xml';
+import { blipEffectsXml, imgPropsXml, readPictureFx, withLayerFx } from '../src/io/picture-xml';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
@@ -185,7 +185,8 @@ describe('as Office keeps them', () => {
     expect(xml).toContain('backgroundRemoval t="0" b="100000" l="10000" r="100000"');
     const got = readPictureFx(blip(xml), spPr('ellipse'));
     expect(got.layer).toBe('rId7');
-    expect(got.fx).toEqual({ ...fx, shape: 'ellipse' });
+    expect(got.fx).toEqual({ shape: 'ellipse' });
+    expect(withLayerFx(got)).toEqual({ ...fx, shape: 'ellipse' });
   });
 
   it('notes effects it does not keep', () => {

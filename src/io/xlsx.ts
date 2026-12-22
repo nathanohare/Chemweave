@@ -20,9 +20,10 @@ import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, Pack
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
+import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
-import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
@@ -45,25 +46,28 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
-import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
+import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
-import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
+import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor } from './xlsx-print';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
-import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
+import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
+import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
-import { type PivotTable, seenPivotId, newPivotId } from '../sheet/pivot';
+import { nameTarget } from '../sheet/names';
+import { sourceRange } from '../sheet/pivot-sheet';
+import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
 import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme, themeSlotHex } from './xlsx-view';
-import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs } from './xlsx-view';
+import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs, mainXml } from './xlsx-view';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders } from '../sheet/cell-styles';
 import type { WorkbookTheme } from '../sheet/themes';
 import { themeOf } from '../sheet/themes';
@@ -261,9 +265,7 @@ function readsOtherWorkbook(text: string): boolean {
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
 function linkedFile(t: KeptTree): string {
   const target = t.rels.find((r) => r.from === t.path && r.external)?.target ?? '';
-  let name = target.split(/[\\/]/).pop() ?? '';
-  try { name = decodeURIComponent(name); } catch { /* left as written */ }
-  return name;
+  return linkedName(target);
 }
 
 /** Does a formula use a chemistry function (which Excel can't work out)? */
@@ -368,6 +370,8 @@ const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'b
 
 /** The settings of an axis Excel can change and its file says. */
 const AXIS_SETTINGS = ['min', 'max', 'step', 'log', 'reverse', 'grid', 'numFmt'] as const;
+/** The settings of a series' data labels Excel can change and its file says. */
+const LABEL_SETTINGS = ['labels', 'labelX', 'pieLabels', 'labelFmt'] as const;
 
 /** A chart as Excel's file has it once written here and read back (its axes and the like; no data); null when it doesn't read. */
 function asExcelReads(c: Chart): Chart | null {
@@ -389,8 +393,9 @@ function ownNumber(rec: Record<string, number> | undefined, name: string): numbe
 
 /**
  * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
- * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' error bars
- * (our copy can say more, so it is kept where Excel's says the same).
+ * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each
+ * series' name, data labels (LABEL_SETTINGS) and error bars (our copy can say more, so it is kept where
+ * Excel's says the same).
  */
 function withExcelEdits(was: Chart, excel: Chart): Chart {
   // a column chart turned into bars in Excel (or bars into columns): ours, turned the same way (a
@@ -444,6 +449,21 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
       if (excel.stacked) out.stacked = true; else delete out.stacked;
       if (excel.percent) out.percent = true; else delete out.percent;
     }
+    // (a pie made a doughnut, a doughnut a pie, or its hole another size)
+    if (excel.kind === 'pie' && given.hole !== excel.hole) {
+      if (excel.hole !== undefined) out.hole = excel.hole; else delete out.hole;
+    }
+    // (the data labels: shown or not, what a pie's hold and their number format)
+    if (given.kind === excel.kind) {
+      out.series = out.series.map((sr, i) => {
+        const was = given.series[i], theirs = excel.series[i];
+        const changed = was && theirs ? LABEL_SETTINGS.filter((f) => was[f] !== theirs[f]) : [];
+        if (!changed.length) return sr;
+        const s: Series = { ...sr };
+        for (const f of changed) { if (theirs[f] === undefined) delete s[f]; else Object.assign(s, { [f]: theirs[f] }); }
+        return s;
+      });
+    }
     // (the second value axis wherever Excel was given one, xlsx-chart.ts: for a series on it, our copy with no settings of its own too)
     for (const k of ['x', 'y', 'y2'] as const) {
       const theirs = excel[k], was = given[k];
@@ -461,8 +481,15 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
   // (error bars go to Excel only on the charts and series it draws them for, errBarsXml: the
   // others keep ours)
   const writesErrors = !isChartEx(mine.kind) && mine.kind !== 'pie' && mine.kind !== 'radar';
-  out.series = mine.series.map((sr, i) => {
-    const theirs = excel.series[i];
+  // (a series' name, a cell or typed text: as Excel's file has it, where Excel changed what it was given)
+  const nameKey = (s: Series) => (nameIsRef(s) ? `ref:${s.name!.replace(/^=/, '').replace(/('(?:[^']|'')*'!)|\$/g, (_m, sheet?: string) => (sheet ? `${sheet.slice(1, -2).replace(/''/g, "'")}!` : '')).toUpperCase()}` : `text:${s.name ?? ''}`);
+  out.series = out.series.map((was, i) => {
+    const theirs = excel.series[i], gave = given?.series[i];
+    let sr = was;
+    if (theirs && gave && nameKey(gave) !== nameKey(theirs)) {
+      const { name: _n, nameText: _t, ...rest } = was;
+      sr = { ...rest, ...(theirs.name !== undefined ? { name: theirs.name } : {}), ...(theirs.nameText ? { nameText: true } : {}) };
+    }
     if (!writesErrors || sr.sticks || !theirs || errorsKey(sr.errors) === errorsKey(theirs.errors)) return sr;
     const { errors: _was, ...rest } = sr;
     return theirs.errors ? { ...rest, errors: theirs.errors } : rest;
@@ -496,7 +523,7 @@ function movedRange(r: Range, m: Mover): Range | null {
 /** A formula written for a range's top-left cell, moved with the range (null when a cell it points at was taken out). */
 function movedHomeFormula(f: string, sheet: string, from: Range, to: Range, m: Mover): string | null {
   const text = f.startsWith('=') ? f : '=' + f;
-  const out = moveFormula(text, sheet, { row: from.r1, col: from.c1 }, { row: to.r1, col: to.c1 }, m);
+  const out = moveFormula(text, sheet, { row: from.r1, col: from.c1 }, { row: to.r1, col: to.c1 }, m, true, 'own');
   return out === null ? null : f.startsWith('=') ? out : out.replace(/^=/, '');
 }
 
@@ -607,6 +634,8 @@ export interface ModelSheet {
    * every entry away there): put back on opening.
    */
   cfLeftOut?: number[];
+  /** Excel was given what only its 2010 copies of rules say (a data bar's Automatic limits, 3 Stars); unset in files saved before. */
+  cfX14?: true;
   validationsLeftOut?: Validation[];
   /** Where each of those was among the sheet's rules (the first rule on a cell is the one that holds). */
   validationsLeftOutAt?: number[];
@@ -715,6 +744,11 @@ class Styles {
     let id = this.formats.get(code);
     if (id === undefined) { id = 164 + this.formats.size; this.formats.set(code, id); }
     return id;
+  }
+
+  /** The number of a number format's code. */
+  numberFormat(code: string): number {
+    return this.numFmt(code);
   }
 
   /** The style index for a cell's formatting. */
@@ -994,6 +1028,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const chemdrawFor = new Map<string, { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null>();
   const printOf = new Map<number, string>();
   const pivotCaches: string[] = [];
+  /** Kept pivot caches written so far, with their numbers: PivotTables that shared one still do. */
+  const keptCaches = new Map<KeptPivotCache, number>();
   let anyDynamic = false;
   // (whether any cell still points at a rich value: none, and the rich values' parts aren't written)
   let anyRich = false;
@@ -1055,7 +1091,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const standWrote: [number, Wrote][] | null = standIn ? [] : null;
     if (standWrote) ms.standIn = standWrote;
     if (s.dataTables.length) ms.dataTables = s.dataTables;
-    if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots;
+    // (and a PivotTable's own parts)
+    if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots.map(({ file: _file, ...p }) => p);
     // a data table's TABLE() formula sits on its first result cell
     const dataTableAt = new Map(s.dataTables.map((t) => [keyOf(t.ref.r1, t.ref.c1), t]));
     // a table's header cells hold its column names, as Excel needs them (filled in and all different)
@@ -1447,6 +1484,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     if (cfOut.length) ms.cfLeftOut = cfOut.map((cf) => cf.id);
     const cfX14: string[] = [];
     const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)), (l) => styles.dxf(l), ruleFormula, cfX14);
+    if (s.condFormats.length) ms.cfX14 = true;
     const tableIds: string[] = [];
     for (const t of s.tables) {
       tableNo++;
@@ -1482,11 +1520,32 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     }
     // PivotTables: a cache (the records) and a pivot table part for each, refreshed when Excel opens them
     for (const pt of standIn ? [] : s.pivots) {
+      // one with fields Excel made, or that can't be laid out here: its parts as Excel's file had them, or a word that it is gone
+      const file = filePivot(pt);
+      const noteEnd = (name: string, end: number) => { (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[name] = end; };
+      const asKept = () => {
+        const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }) : null;
+        if (!written) return false;
+        pivotNo++;
+        if (written.cache) pivotCaches.push(written.cache);
+        // (where its records were written to end, so a source made shorter in Excel stays so)
+        const at = nameTarget(pt.source.trim().replace(/^=/, '')) ? sourceRange(book, pt.source, s) : '';
+        if (typeof at !== 'string') noteEnd(pt.name, at.range.r2);
+        return true;
+      };
+      if (file?.made && asKept()) continue;
+      // (its report no longer as its parts lay it out: laid out from its source it would be another
+      // report, without the fields Excel made, and over cells that aren't its own)
+      if (file?.made && reportCut(pt, file)) { if (opts.notes) opts.notes.push(pivotLostNote(pt)); continue; }
       const parts = pivotParts(book, s, pt, pivotNo + 1);
-      if (!parts) continue;
+      if (!parts) {
+        if (!file?.made && asKept()) continue;
+        if (pt.last && opts.notes) opts.notes.push(pivotLostNote(pt));
+        continue;
+      }
       pivotNo++;
       // (by name in an object of its own: a PivotTable may be named __proto__)
-      if (parts.sourceEnd !== undefined) (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[pt.name] = parts.sourceEnd;
+      if (parts.sourceEnd !== undefined) noteEnd(pt.name, parts.sourceEnd);
       const cachePath = `xl/pivotCache/pivotCacheDefinition${pivotNo}.xml`, tablePath = `xl/pivotTables/pivotTable${pivotNo}.xml`;
       const recordsRid = pkg.relate(cachePath, PIVOT_REL.records, `pivotCacheRecords${pivotNo}.xml`);
       pkg.add(cachePath, HEAD + parts.cache(recordsRid), PIVOT_CT.cache);
@@ -1497,7 +1556,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       pivotCaches.push(`<pivotCache cacheId="${pivotNo}" r:id="${pkg.relate('xl/workbook.xml', PIVOT_REL.cache, `pivotCache/pivotCacheDefinition${pivotNo}.xml`)}"/>`);
     }
     const tableParts = tableIds.length ? `<tableParts count="${tableIds.length}">${tableIds.map((id) => `<tablePart r:id="${id}"/>`).join('')}</tableParts>` : '';
-    const merges = s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}"/>`).join('')}</mergeCells>` : '';
+    // (never one that reaches into a table: Excel says such a file is damaged, and its repair takes the table out)
+    const freeMerges = mergesOffTables(s.merges, s.tables);
+    const merges = freeMerges.length ? `<mergeCells count="${freeMerges.length}">${freeMerges.map((m) => `<mergeCell ref="${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}"/>`).join('')}</mergeCells>` : '';
     // charts: Excel's own chart parts, anchored at their corner cell
     for (const ch of s.charts) {
       chartNo++;
@@ -1528,9 +1589,13 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media, ...(img.byDefault ? {} : { type: img.mime }) });
         pic = pkg.relate(drawingPath, REL.image, `../media/image${imageNo}.${img.ext}`);
       }
-      const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
+      // (one turned about 90 or 270 degrees: by its box turned a quarter about its center, as Excel anchors it)
+      const turned = quarterTurned(o.rot);
+      const left = turned ? cols.start(o.at.col) + o.at.dx + (o.w - o.h) / 2 : 0, top = turned ? rows.start(o.at.row) + o.at.dy + (o.h - o.w) / 2 : 0;
+      const pc = turned ? cols.place(0, left, o.h) : cols.place(o.at.col, o.at.dx, o.w);
+      const pr = turned ? rows.place(0, top, o.w) : rows.place(o.at.row, o.at.dy, o.h);
       const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
-      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos }, pic));
+      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos, left: Math.min(0, left), top: Math.min(0, top) }, pic));
     }
     // notes and comments (a dashboard's stand-in has none), and objects embedded in the sheet kept
     // from the file read, which share the notes' VML drawing (their shapes numbered after the notes')
@@ -1723,6 +1788,9 @@ export const SUBSTRUCTURE_FILTER_MARK = '(Chemweave substructure filter)';
  */
 const worksheetExt = (...exts: string[]): string => (exts.some(Boolean) ? `<extLst>${exts.join('')}</extLst>` : '');
 
+/** What Excel tests for "does not equal" to keep the cells that aren't blank ((Blanks) unticked): one space. */
+const NOT_BLANK = ' ';
+
 /** A filter condition as Excel writes it (a substructure as SUBSTRUCTURE_FILTER_MARK, which Excel can't test: the rows it hid stay hidden). */
 function filterColumnXml(colId: number, cond: Condition): string {
   // (attributes keep their tabs and line breaks: a filter on a cell of two lines still matches it)
@@ -1733,7 +1801,7 @@ function filterColumnXml(colId: number, cond: Condition): string {
       return `<filterColumn colId="${colId}"><filters${blank ? ' blank="1"' : ''}>${cond.allowed.filter((a) => a !== '').map((a) => `<filter val="${xmlAttr(a)}"/>`).join('')}</filters></filterColumn>`;
     }
     case 'compare': {
-      const one = (op: CompareOp, v: number | string) => `<customFilter${op === '=' ? '' : ` operator="${OPS[op]}"`} val="${val(v)}"/>`;
+      const one = (op: CompareOp, v: number | string) => `<customFilter${op === '=' ? '' : ` operator="${OPS[op]}"`} val="${op === '<>' && v === '' ? NOT_BLANK : val(v)}"/>`;
       const two = cond.join && cond.op2 && cond.value2 !== undefined ? one(cond.op2, cond.value2) : '';
       return `<filterColumn colId="${colId}"><customFilters${cond.join === 'and' && two ? ' and="1"' : ''}>${one(cond.op, cond.value)}${two}</customFilters></filterColumn>`;
     }
@@ -2158,6 +2226,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const colourOf = (el: Element | null) => readColour(el, theme);
   const dxfs = readDxfs(stylesDoc, colourOf);
   const dxfEls = stylesDoc ? kids(kid(stylesDoc.documentElement, 'dxfs'), 'dxf') : [];
+  // (what a kept PivotTable's parts point at by number)
+  const pivotFormats: PivotFormats = {
+    numFmts: new Map(stylesDoc ? kids(kid(stylesDoc.documentElement, 'numFmts'), 'numFmt').map((f) => [Number(f.getAttribute('numFmtId')), f.getAttribute('formatCode') ?? 'General']) : []),
+    dxfs: dxfEls.map(mainXml),
+  };
   const personsPath = relTarget(NOTES_REL.persons);
   const personsDoc = optionalXml(personsPath, 'The list of people who wrote this file\'s threaded comments was damaged and was left out; the comments were read without their authors\' names.');
   const ssPath = relTarget(RELS.sharedStrings);
@@ -2283,6 +2356,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const foreignPivots: PivotTable[] = [];
   // (each such PivotTable's sheet, and the id our copy gave it, which its PivotCharts point at)
   const pivotWas = new Map<PivotTable, { s: Sheet; id: number }>();
+  // each PivotTable's parts in this file, for the ones that turn out not to be laid out here
+  const pivotFiles = new Map<PivotTable, KeptPivot>();
+  const keptPivotCaches = new Map<string, KeptPivotCache>();
   const foreignDataTables: DataTable[] = [];
   // (and, as for tables, a PivotTable or data table id our copy gives once only: a second saved
   // with an id already taken, on another sheet say, keeps what our copy says of it with a new id)
@@ -2643,6 +2719,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       let mover: Mover = STILL;
       // (with where Excel moved every other sheet's cells too, for formulas pointing at them: coordinators #771)
       let full: Mover = STILL;
+      // (a reference our copy of a chart or a dashboard has, as Excel moved its cells and named its sheet; one whose place isn't known as it was)
+      let movedRef: ((f: string) => string) | null = null;
       if (ms) {
         mover = moverOf(el, ms);
         full = othersMoved ? { ...mover, sheets: (name) => sheetMovers.get(name.toLowerCase()) } : mover;
@@ -2652,6 +2730,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const inArray = (r: number, c: number) => (arrays.get(Math.floor(r / 16)) ?? []).some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c));
         // (with where Excel moved every other sheet's cells, for formulas pointing at them: coordinators #771)
         const got = restoreSheet(s, renamedSheet(ms), raw, full, dr ? structurePictures(dr, sizeCol, sizeRow) : new Map(), sameWrote, HIDDEN, inArray);
+        if (othersMoved || renamed.size) {
+          movedRef = (f) => { const now = withNames(f); return moveFormula(now, s.name, { row: 0, col: 0 }, { row: 0, col: 0 }, full, true, true) ?? now; };
+        }
         restored.structures += got.structures;
         restored.changed += got.changed;
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
@@ -2676,7 +2757,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // each of Excel's rules: ours where it says the same once written (ours can say more), so a
         // rule changed there is Excel's and the others stay ours
         const kept = ms.condFormats.filter((x) => !cfOut.has(x.id));
-        const each = ruleMatches(rules, kept);
+        const each = ruleMatches(rules, kept, !ms.cfX14);
         if (each) rules = rules.map((x, i) => (each[i] ? kept[i] : x));
         // the rules left out of Excel's copy for their chemistry, back in their places
         ms.condFormats.forEach((x, i) => {
@@ -2746,7 +2827,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // (Excel's, with our substructure tests on the columns Excel still has them on)
         if (pick) filters.push({ s, f: ours && tf ? tf : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
-      if (tables.length) s.setTables(tables);
+      if (tables.length) {
+        s.setTables(tables);
+        // merged cells in a table, as files saved here before could have: the table is kept, its cells unmerged
+        const free = mergesOffTables(s.merges, tables);
+        if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
+      }
       // data tables and PivotTables: our own copy where it says the same as Excel's
       if (dataTables.length) {
         const saved = new Map<string, DataTable>();
@@ -2771,8 +2857,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const td = pkg.xml(r.target);
         const cacheTarget = [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target;
         const cacheDoc = cacheTarget ? pkg.xml(cacheTarget) : null;
-        const got = td ? readPivot(td, cacheDoc, s.name) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name, cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
+        const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);
         if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name))) {
           // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
@@ -2781,12 +2868,16 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           // cells both say are the report's: a location bigger than the report laid out here (a file
           // saved before a refresh, or a damaged one) does not take in cells beside it, which a refresh
           // asks about before covering and Clear All would take away without asking
-          const kept = { ...mine, last: sharedReport(got.last, mine.last) };
+          // (parts of Excel's file come only from the file's own parts, never from our copy)
+          const { file: _ours, ...said } = mine;
+          const kept: PivotTable = { ...said, last: sharedReport(got.last, mine.last) };
           if (ourPivotIds.has(mine.id)) { foreignPivots.push(kept); pivotWas.set(kept, { s, id: mine.id }); }
           else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
           pivots.push(kept);
+          pivotFiles.set(kept, file);
         } else {
           pivots.push(got); foreignPivots.push(got);
+          pivotFiles.set(got, file);
           // (its old id, which its PivotCharts point at, is not given to another PivotTable read here)
           if (mine) { pivotWas.set(got, { s, id: mine.id }); seenPivotId(mine.id); }
         }
@@ -2805,7 +2896,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const t = drawRels.get(rid)?.target;
           const bytes = t ? pkg.bytes(t) : null;
           return bytes ? bytesDataUrl(bytes, t!, pkg.contentType(t!)) : null;
-        }, (a) => anchorPlace(a, colPx, rowPx), theme, (name, el) => {
+        }, (a, turned) => { const p = anchorPlace(a, colPx, rowPx); return p && turned ? turnedPlace(p, colPx, rowPx, turned) : p; }, theme, (name, el) => {
           // (only a structure's own picture, named for its cell as saved here: another object called
           // "Structure ..." is read like any other)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
@@ -2843,9 +2934,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const editAs = anchor?.localName === 'oneCellAnchor' ? 'oneCell' : anchor?.localName === 'absoluteAnchor' ? 'absolute' : anchor?.getAttribute('editAs');
           const placement = editAs === 'oneCell' || editAs === 'absolute' ? { placement: editAs as Chart['placement'] } : {};
           const name = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('name') ?? '';
-          const mine = ms?.charts?.find((c) => name === `Chart ${c.id}`);
-          const got = readChartXml(cdoc, at, w, h, mine?.id ?? newChartId());
+          const was = ms?.charts?.find((c) => name === `Chart ${c.id}`);
+          const got = readChartXml(cdoc, at, w, h, was?.id ?? newChartId());
           if (!got) { foreignPictures++; continue; }
+          // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
+          const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
+          const mine = now && sameChartData(now, got.chart, excelFitKind) ? now : was;
           // its alt text, as set here or in Excel
           const descr = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
           const alt = descr ? { alt: descr } : {};
@@ -2909,12 +3003,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (s.objects.length) { excelOn.get(s)!.objects = [...s.objects]; s.setObjects([]); }
         if (s.lastRow >= 0) s.clear({ r1: 0, c1: 0, r2: Math.max(0, s.lastRow), c2: Math.max(0, s.lastCol) }, 'all');
         s.setCharts([]);
-        for (const t of ms.dashboard.tiles) {
+        // (its tiles read the cells where Excel moved them, and by the names Excel gave their sheets)
+        const dash = movedRef ? mapDashboardRefs(ms.dashboard, movedRef) : ms.dashboard;
+        for (const t of dash.tiles) {
           seenTileId(t.id);
           if (t.kind === 'chart') seenTileId(t.chart.id);
           if (ourTileIds.has(t.id)) foreignTiles.push(t); else ourTileIds.add(t.id);
         }
-        s.setDashboard(ms.dashboard);
+        s.setDashboard(dash);
       }
       // notes and comments, and data validation
       const sheetRelList = [...pkg.rels(path!).values()];
@@ -3151,6 +3247,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   }
   if (richValues) keepPointers(book, pointers);
 
+  // (once every sheet, table and name a PivotTable's source can be in is read)
+  for (const s of book.sheets) for (const pt of s.pivots) {
+    const file = pivotFiles.get(pt);
+    if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches);
+  }
+
   // (only pictures, unless some are data types or the like)
   const what = (many: boolean) => (richOther ? (many ? 'pictures or other values' : 'a picture or other value') : many ? 'pictures' : 'a picture');
   if (richCells && richValues) {
@@ -3328,6 +3430,34 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
   return { from: a, w, h, placement };
 }
 
+/**
+ * An anchor's place with its width and height exchanged about its center (the box of an object quarterTurned).
+ * `before`: how far the object's turned box starts before the sheet's left and top edges (0 or less), as its own place
+ * says. An anchor can't, so one against that edge is moved back by it (objectAnchorXml); one elsewhere is as it stands.
+ */
+function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: number) => number, before: { left: number; top: number }): ReadAnchor {
+  // (against the edge: nothing but hidden rows or columns before it)
+  const atEdge = (i: number, off: number, size: (i: number) => number) => {
+    let px = off;
+    // bounded: stops at the first row or column that shows
+    while (px < 0.5 && i > 0) px += size(--i);
+    return px < 0.5;
+  };
+  const dx = before.left && atEdge(p.from.col, p.from.colOff, colPx) ? before.left : 0;
+  const dy = before.top && atEdge(p.from.row, p.from.rowOff, rowPx) ? before.top : 0;
+  // (off the sheet's top or left edge, which the turned box can be though its anchor is not: before the first cell)
+  const move = (i: number, off: number, by: number, size: (i: number) => number, count: number) => {
+    off += by;
+    // bounded: a row or column each step, back to the sheet's first
+    while (off < 0 && i > 0) off += size(--i);
+    // bounded: a row or column each step, on to the sheet's last
+    while (i < count - 1 && off >= size(i)) off -= size(i++);
+    return { i, off };
+  };
+  const c = move(p.from.col, p.from.colOff, dx + (p.w - p.h) / 2, colPx, MAX_COLS), r = move(p.from.row, p.from.rowOff, dy + (p.h - p.w) / 2, rowPx, MAX_ROWS);
+  return { ...p, from: { col: c.i, colOff: c.off, row: r.i, rowOff: r.off }, w: p.h, h: p.w };
+}
+
 const sameRange = (a: Range, b: Range) => a.r1 === b.r1 && a.c1 === b.c1 && a.c2 === b.c2;
 
 const OP_BACK: Record<string, CompareOp> = { lessThan: '<', lessThanOrEqual: '<=', greaterThan: '>', greaterThanOrEqual: '>=', equal: '=', notEqual: '<>' };
@@ -3361,19 +3491,6 @@ function linkBlocks(s: Sheet): (Range & { link: string })[] {
     }
   }
   return out;
-}
-
-/**
- * A date cell's ISO 8601 text (t="d", ECMA-376 Part 1, 18.17.4) as a day number. Without a time
- * zone it is the date and time as written (a day number has none); with one (Z, +08:00) it is
- * taken as that moment in UTC. NaN when it isn't a date.
- */
-function isoSerial(v: string): number {
-  const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?$/.exec(v.trim());
-  const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0) + Number(m[6] ?? 0) * 1000 : Date.parse(v);
-  // (before 1 March 1900 Excel's count is one lower: it counts a 29 February 1900 that never was, as dateSerial does)
-  const n = ms / 86400000 + 25569;
-  return n < 61 ? n - 1 : n;
 }
 
 /**
@@ -3482,8 +3599,10 @@ function readFilterColumn(fc: Element): Condition | null {
       const m = /^\*(.*)\*$/.exec(raw);
       const plain = m && op === '=' ? unescapeWildcards(m[1]) : null;
       if (plain !== null) return { op, value: raw, contains: plain };
+      // (only spaces are not the number 0)
+      if (op === '<>' && raw === NOT_BLANK) return { op, value: '' };
       const n = Number(raw);
-      return { op, value: raw !== '' && Number.isFinite(n) ? n : raw };
+      return { op, value: raw.trim() !== '' && Number.isFinite(n) ? n : raw };
     };
     if (!list.length) return null;
     const a = one(list[0]);

@@ -25,6 +25,7 @@ import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { plainText } from '../richtext';
+import { fitParas, lineGroups } from '../text/paragraphs';
 import { Turner } from './turn-render';
 import { isSameView } from './turn3d';
 import {
@@ -81,6 +82,12 @@ const inPart = (part: Part, kind: 'atom' | 'caption' | 'arrow' | 'shape', id: nu
 export function captionParas(doc: Doc, id: number): string[] | null {
   const c = doc.captions.get(id);
   return c && !c.rot ? plainText(c.runs).split('\n') : null;
+}
+
+/** A text box's paragraphs as the lines each has: more than one where it has line breaks, as a PowerPoint file has them. */
+export function captionGroups(doc: Doc, id: number): number[][] | null {
+  const c = doc.captions.get(id);
+  return c ? lineGroups(fitParas(c.paras, plainText(c.runs).split('\n').length)) : null;
 }
 
 /** The band of the slide (points) each paragraph of a text box takes, top to bottom. */
@@ -193,7 +200,7 @@ export class SlideFrames {
       doc = this.doc = subDoc(doc, (kind, id) => !(kind === 'shape' && ids.has(id)));
     }
     // text played a paragraph at a time: an animation for each paragraph, and a part for each
-    const all = expandParas(anims, (id) => captionParas(doc, id));
+    const all = expandParas(anims, (id) => captionParas(doc, id), undefined, (id) => captionGroups(doc, id));
     // (the slide's parts are worked out once: telling them apart is slow on a slide with a lot on it)
     let whole: Part[] | undefined;
     const live = all.length ? (() => {

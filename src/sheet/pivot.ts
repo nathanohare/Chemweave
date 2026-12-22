@@ -68,7 +68,57 @@ export interface PivotTable {
   emptyText?: string;
   /** The cells the report filled last time (cleared before it is written again). */
   last?: Range;
+  /** Its parts in the Excel file it came from, when it can't be laid out here (see KeptPivot). */
+  file?: KeptPivot;
+  /** Rows or columns were put in or taken out of its report since it was read: those parts no longer lay it out. */
+  cut?: boolean;
 }
+
+/** A pivot cache as Excel's file had it. PivotTables that share a cache in the file share this object. */
+export interface KeptPivotCache {
+  xml: string;
+  records?: string;
+  /** Its links outside the file (the workbook its records are in), by the ids its XML has them by. */
+  links: { id: string; type: string; target: string }[];
+}
+
+/**
+ * An Excel PivotTable this program can't lay out (dates grouped into months, a calculated field,
+ * records in another workbook): its parts as the file had them, written back while nothing about its fields
+ * is changed here. Moved or renamed cells, sheets and tables are followed when it is written.
+ */
+export interface KeptPivot {
+  /** What the PivotTable said when it was read (pivotPrint). */
+  print: string;
+  /** The fields of its cache that Excel made (groups of another field's items, calculated fields) or put items of its own in, by name. */
+  made?: string[];
+  /** The report shows some of those: laying it out from its source would lose them. */
+  grouped?: boolean;
+  table: string;
+  cache: KeptPivotCache;
+  /** Its source and place as read. */
+  source: string;
+  at: { row: number; col: number };
+  /** How big its report was when it was read, and how far its corner is into it. */
+  size?: { rows: number; cols: number; down: number; right: number };
+  /** The file's number formats and differential formats its XML points at by number. */
+  numFmts: Record<string, string>;
+  dxfs: Record<string, string>;
+  /** Compared as what it says, not by the text of its parts, whose records can be many megabytes (Workbook.edit compares PivotTables by value). */
+  toJSON?(): unknown;
+}
+
+/** What a PivotTable's fields and options say, other than its name, source and place, which are followed. */
+export function pivotPrint(pt: PivotTable): string {
+  return JSON.stringify([
+    pt.rows, pt.cols, pt.filters, pt.values.map((v) => [v.field, v.fn, v.name ?? '', v.showAs ?? 'normal', v.numFmt ?? '']),
+    Object.keys(pt.hidden).sort().map((f) => [f, [...pt.hidden[f]].sort()]).filter(([, l]) => l.length),
+    pt.layout, pt.subtotals, pt.grandRows, pt.grandCols, !!pt.valuesOnRows, [...(pt.descending ?? [])].sort(), pt.emptyText ?? null,
+  ]);
+}
+
+/** Are a PivotTable's parts from Excel's file still what it says? */
+export const filePivot = (pt: PivotTable): KeptPivot | undefined => (pt.file && pt.file.print === pivotPrint(pt) ? pt.file : undefined);
 
 /** The items hidden in a field (a field named like an object method, toString, has none unless it was set). */
 export const hiddenItems = (pt: Pick<PivotTable, 'hidden'>, field: string): string[] =>
@@ -97,13 +147,16 @@ export function valueNames(values: PivotValueField[], fields: string[]): string[
   });
 }
 
-/** The label an item shows (an empty cell is "(blank)"). */
+/** The label an item shows (an empty cell is "(blank)"): a number to 15 figures, as Excel has it, so a time of day from a file's date is the one its cell holds. */
 export function itemText(v: Value): string {
   if (v === null || v === '') return '(blank)';
   if (isError(v)) return v.code;
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  return String(v);
+  return typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v) ? String(Number(v.toPrecision(15))) : String(v);
 }
+
+/** The items left out of a field, as itemText has them (a list saved before can have all of a number's figures). */
+const leftOut = (list: string[]): Set<string> => new Set(list.map((t) => (/^-?\d*\.\d{12,}$/.test(t) ? itemText(Number(t)) : t)));
 
 /** The records of a source block: field names from its header row, and the values of each record. */
 export interface PivotSource {
@@ -116,12 +169,20 @@ export function sourceOf(block: Value[][]): PivotSource | string {
   const head = block[0] ?? [];
   if (!head.length) return 'Select a table of records with a header row.';
   const fields: string[] = [];
+  const taken = new Set<string>(), nextOf = new Map<string, number>();
   for (let i = 0; i < head.length; i++) {
     const h = head[i];
     if (h === null || h === '') return 'The PivotTable field name is not valid: every column of the source needs a heading in its first row.';
     let name = itemText(h);
     // repeated headings are told apart as Excel does (Yield, Yield2)
-    if (fields.includes(name)) { let n = 2; while (fields.includes(`${name}${n}`)) n++; name = `${name}${n}`; }
+    if (taken.has(name)) {
+      const base = name;
+      let n = nextOf.get(base) ?? 2;
+      while (taken.has(`${base}${n}`)) n++;
+      nextOf.set(base, n + 1);
+      name = `${base}${n}`;
+    }
+    taken.add(name);
     fields.push(name);
   }
   if (block.length < 2) return 'The source needs at least one record below its header row.';
@@ -232,7 +293,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     if (idx(f) < 0) return `The source no longer has a field named "${f}".`;
   }
   // the records that pass every hidden list
-  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), new Set(list)] as const).filter(([i]) => i >= 0);
+  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), leftOut(list)] as const).filter(([i]) => i >= 0);
   const records = src.records.filter((r) => hidden.every(([i, set]) => !set.has(itemText(r[i] ?? null))));
   const nv = pt.values.length;
   // Σ Values sits on the columns (or rows) as the innermost field when there are two or more value fields
@@ -520,7 +581,7 @@ export function detailRecords(pt: PivotTable, src: PivotSource, rep: PivotReport
   const rl = rep.rowLines[i], cl = rep.colLines[j];
   if (!rl || !cl || rl.kind === 'header' || cl.kind === 'header') return null;
   const idx = (f: string) => src.fields.indexOf(f);
-  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), new Set(list)] as const).filter(([k]) => k >= 0);
+  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), leftOut(list)] as const).filter(([k]) => k >= 0);
   const under = (path: string[], fields: string[]) => (r: Value[]) => path.every((t, k) => itemText(r[idx(fields[k])] ?? null) === t);
   const rows = src.records.filter((r) => hidden.every(([k, set]) => !set.has(itemText(r[k] ?? null)))).filter(under(rl.path, pt.rows)).filter(under(cl.path, pt.cols));
   return [src.fields, ...rows];

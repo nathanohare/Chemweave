@@ -197,17 +197,21 @@ describe('ink over panes', () => {
     expect(l.page.selected.size).toBe(0);
   });
 
-  it('a split sheet takes ink only in the pane that shows it', () => {
+  it('a split sheet takes ink in each of its panes, which all show it', () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     const root = document.createElement('div');
     document.body.append(root);
     const view = new SheetView(root, new Proxy({} as Partial<SheetViewHost>, { get: () => () => false }) as SheetViewHost);
     const wb = new Workbook(), s = wb.sheets[0];
     view.show(wb, null);
-    expect(view.objectPane(400, 400)).toBe(view.objectPane(60, 40));
+    expect(view.paneAt(400, 400)).toBe(view.paneAt(60, 40));
     s.split = { rows: 5, cols: 0 };
-    expect(view.objectPane(400, 40)).toBeNull();
-    expect(view.objectPane(400, 400)).not.toBeNull();
+    expect(view.paneAt(400, 40)).not.toBe(view.paneAt(400, 400));
+    // (a point goes to the sheet and back to the pane it came from)
+    for (const [x, y] of [[400, 40], [400, 400]]) {
+      const p = view.sheetPoint(x, y), back = view.windowPoint(p.x, p.y);
+      expect(view.sheetPoint(back.x, back.y)).toEqual(p);
+    }
   });
 });
 

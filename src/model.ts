@@ -1788,6 +1788,8 @@ export interface TableCell {
   rowSpan?: number;
   /** The cell's background colour (Word's shading; on slides, over the table style's own). */
   fill?: string;
+  /** Slides and drawings: the cell shows no fill where its table style gives one (PowerPoint's Shading ▸ No Fill). */
+  noFill?: true;
   /** Documents: where the text sits up and down in a cell taller than it (top when left out). */
   valign?: 'center' | 'bottom';
   /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
@@ -1865,6 +1867,8 @@ export interface TableData {
    * see deck/table-styles.ts); in documents Word's, by its style id (document/table-styles.ts).
    */
   style?: string;
+  /** Slides and drawings: the color of a PowerPoint `style`, #rrggbb, where its deck's theme gives it another than Office's own. */
+  styleColor?: string;
   /** Which parts the style picks out (PowerPoint's and Word's Table Style Options). */
   look?: TableLook;
   /** Documents: the margins of every cell (Word's default cell margins), when not the standard ones. */
@@ -2197,6 +2201,16 @@ export class Doc {
   private born: Partial<Record<Kind, Map<number, number>>> = {};
   private births = 0;
   private undoStack: UndoEntry[] = [];
+  /** The text of each caption the last step changed, before it and after it (a slide's animations of single paragraphs follow it). */
+  lastTexts(): Map<number, { was: TextRun[]; now: TextRun[] }> {
+    const out = new Map<number, { was: TextRun[]; now: TextRun[] }>();
+    const step = this.undoStack[this.undoStack.length - 1];
+    for (const [key, was] of step?.before ?? []) {
+      const now = key[0] === 'c' ? step.after.get(key) : null;
+      if (was && now) out.set(Number(key.slice(1)), { was: (was as Caption).runs, now: (now as Caption).runs });
+    }
+    return out;
+  }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];

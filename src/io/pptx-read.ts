@@ -20,7 +20,7 @@ import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
 import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
 import { layoutTable, NOTE_SCALE } from '../table';
-import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles';
+import { PPT_STYLE_IDS, slideCellLook, themeStyleColor, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
@@ -44,13 +44,13 @@ import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, opacityOf, themeColorHex } from './dml-color';
-import { readAdjustGd, readPictureFx } from './picture-xml';
+import { readAdjustGd, readPictureFx, withLayerFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { readFill, readOneFill, slideSettingsPrint, type FillContext } from './pptx-background';
-import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
+import { TAG, paraLines, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
 import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
@@ -257,6 +257,40 @@ function shownFill(spPr: Element | null, from: Element[]): Element | null {
   }
   return null;
 }
+/**
+ * A placeholder's own properties with those it takes from the ones it takes after (its layout's, then its master's):
+ * its fill, outline, effects and shape, each its own where it has one (an outline is put together part by part), as
+ * PowerPoint shows them. One with a style of its own (p:style) takes nothing from further up, since the style says it.
+ * A picture fill is left out (PH_PIC_FILL_WARNING says so).
+ */
+function wholeBox(sp: Element, from: Element[]): { spPr: Element; style: Element | null } | null {
+  const own = kid(sp, 'spPr');
+  if (!own) return null;
+  const all = [sp, ...from];
+  const styled = all.findIndex((e) => kid(e, 'style'));
+  const levels = (styled < 0 ? all : all.slice(0, styled + 1)).map((e) => kid(e, 'spPr'));
+  const spPr = own.cloneNode(false) as Element;
+  const add = (e: Element | null | undefined) => { if (e) spPr.appendChild(e.cloneNode(true)); };
+  // (its place, and its shape, whatever the style)
+  for (const names of [['xfrm'], ['prstGeom', 'custGeom']]) add(all.flatMap((e) => kids(kid(e, 'spPr'))).find((k) => names.includes(k.localName)));
+  const fill = shownFill(levels[0], from.slice(0, levels.length - 1));
+  if (fill && fill.localName !== 'blipFill') add(fill);
+  else if (fill) spPr.appendChild(own.ownerDocument.createElementNS(NS.a, 'a:noFill'));
+  const lines = levels.map((e) => kid(e, 'ln')).filter((e) => e !== null);
+  if (lines.length) {
+    const ln = lines[0].cloneNode(true) as Element;
+    const part = (e: Element) => (FILL_KINDS.has(e.localName) ? 'fill' : e.localName);
+    for (const above of lines.slice(1)) {
+      for (const { name, value } of [...above.attributes]) if (!ln.hasAttribute(name)) ln.setAttribute(name, value);
+      const has = new Set(kids(ln).map(part));
+      for (const k of kids(above)) if (!has.has(part(k))) ln.appendChild(k.cloneNode(true));
+    }
+    spPr.appendChild(ln);
+  }
+  add(levels.map((e) => kid(e, 'effectLst')).find((e) => e));
+  add(levels.map((e) => kid(e, 'sp3d')).find((e) => e));
+  return { spPr, style: styled < 0 ? null : kid(all[styled], 'style') };
+}
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
@@ -421,12 +455,27 @@ function columnAligns(rows: TableCell[][], m: number): Justify[] | null {
   return out.every((j, c) => j === (c === 0 ? 'left' : 'center')) ? null : out;
 }
 
-function unstyle(t: TableData): TableData {
-  if (!slideCellLook(t, 0, 0)) return t;
+/**
+ * A table read from PowerPoint with only what its style doesn't give: fills, colors and bold that repeat it are left to
+ * it. Text with no color of its own (see Reader.text, inCell) has the style's, else `plain`, the color plain text has in
+ * the style or the deck; black text, and Bold turned off, are kept where the style gives another (`oldBlack`: not black, which files
+ * saved here once had on every run with no color of its own).
+ */
+function unstyle(t: TableData, plain: string, oldBlack = false): TableData {
   const rows = t.rows.map((row, r) => row.map((cell, c) => {
     const look = slideCellLook(t, r, c);
-    const out: TableCell = { ...cell, runs: unstyledRuns(cell.runs, look) };
+    const runs = unstyledRuns(cell.runs, look).map((x) => {
+      const y = { ...x };
+      if (!look?.color && y.color === undefined && y.text.trim()) y.color = plain;
+      if (y.color === '#000000' && (!look?.color || oldBlack)) delete y.color;
+      if (y.bold === false && !look?.bold) delete y.bold;
+      // (what it kept goes with its color as it is now)
+      return y.color === x.color ? y : finishRunKept(y);
+    });
+    const out: TableCell = { ...cell, runs: merge(runs, true) };
     if (out.fill && look?.fill && out.fill.toLowerCase() === look.fill.toLowerCase()) delete out.fill;
+    // (a cell with no fill in a style that gives it none, or in no style, says nothing more by it)
+    if (out.noFill && !look?.fill) delete out.noFill;
     return out;
   }));
   return { ...t, rows };
@@ -1500,13 +1549,14 @@ class Reader {
       const flags = root ? this.slideFlags(root) : {};
       const warn = (w: string) => this.warnings.add(w);
       const transition = root ? tryRead('transition', () => readTransition(root, warn)) : undefined;
+      if (root && targets) tryRead(null, () => this.boxTiming(root, targets));
       // its animations, of the things that were read
       let anims: Anim[] = [];
       if (root && kids(root, 'timing').length) {
         if (targets) {
           tryRead('highlight animations', () => this.findHighlights(doc, targets));
           tryRead('video and sound settings', () => this.mediaTiming(root, doc, targets));
-          anims = tryRead('animations', () => readTiming(root, (spid) => targets.get(spid) ?? null, warn)) ?? [];
+          anims = tryRead('animations', () => readTiming(root, (spid) => targets.get(spid) ?? null, warn, (id) => paraLines(doc, id))) ?? [];
         } else lost.push('animations');
       }
       // (the canvas, its keyframe moves and its turns in 3-D, as for a slide read whole)
@@ -1529,7 +1579,9 @@ class Reader {
         ...refs, layout: lay, contents, ...notes, ...shows, ...flags,
         ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}),
         ...(animsOut.length ? { anims: animsOut } : {}), ...(comments.length ? { comments } : {}), ...(hf ? { hf } : {}),
-        ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
+        // (its own copies of the layout's items in place of the layout's, unless its things failed to be read
+        // before any but placeholders was; the steps after them are begun only once all are)
+        ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' && (this.stepsBegun.size || doc.shapes.size || doc.atoms.size || doc.arrows.size || [...doc.captions.values()].some((c) => !c.ph)) ? { ownItems: true } : {}),
       };
     }
   }
@@ -1669,11 +1721,11 @@ class Reader {
     const transition = readTransition(root, warn);
     const targets = this.spidTargets;
     if (targets) {
+      this.boxTiming(root, targets);
       this.findHighlights(doc, targets);
       this.mediaTiming(root, doc, targets);
     }
-    let anims = targets ? readTiming(root, (spid) => targets.get(spid) ?? null, warn) : [];
-    this.spidTargets = null;
+    let anims = targets ? readTiming(root, (spid) => targets.get(spid) ?? null, warn, (id) => paraLines(doc, id)) : [];
     const comments = this.comments(path);
     const lay: LayoutId = hasLayout(this.masterOut, id) ? id : 'title-content';
     const { background, hideGraphics, hidden } = { ...this.slideShows(s, layout, lay), ...this.slideFlags(root) };
@@ -1721,6 +1773,8 @@ class Reader {
       for (const u of undo.reverse()) u();
       throw e;
     }
+    // (kept until here: a slide that fails after its animations were read has them read again, slideOrWhatWasRead)
+    this.spidTargets = null;
     return out;
   }
 
@@ -2277,9 +2331,12 @@ class Reader {
         boxes[i] = { x1: nx - hw, y1: ny - hh, x2: nx + hw, y2: ny + hh };
       });
     }
+    // (a box with a fill or an outline and no words: the box, behind the equation; with words shape() has made it)
+    if (!beside) this.boxBehind(s, layout, sp, t, doc);
     made.forEach((e, i) => {
       const box = boxes[i];
-      doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(e.math, arialMeasure), px: { w: Math.round(e.nat.w), h: Math.round(e.nat.h) }, math: e.math, ...(tilt !== undefined ? turn({ rot: tilt }) : turn(frame)) });
+      const pic = doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(e.math, arialMeasure), px: { w: Math.round(e.nat.w), h: Math.round(e.nat.h) }, math: e.math, ...(tilt !== undefined ? turn({ rot: tilt }) : turn(frame)) });
+      if (!beside && !i) this.animates(sp, { kind: 'shape', id: pic.id });
     });
     return true;
   }
@@ -2732,27 +2789,27 @@ class Reader {
       const bytes = target ? this.r.bytes(target) : null;
       if (!bytes || bytesHash(bytes) !== t.print) t = {};
     }
+    // (`whole`: the settings when the original comes in; without it, only the live ones, as the
+    // layer's are worked into the picture already)
     let layer = got.layer;
-    let fx = got.fx;
+    let fx = got.fx, whole = got.layerFx ? withLayerFx(got) : null;
     if (!layer && typeof t.orig === 'string' && t.fx && typeof t.fx === 'object') {
       const bg = t.fx.bg && typeof t.fx.bg === 'object' ? t.fx.bg as BackgroundRemoval : undefined;
       const sharpen = typeof t.fx.sharpen === 'number' ? Math.max(-1, Math.min(1, t.fx.sharpen)) : undefined;
       if (bg || sharpen) {
         layer = t.orig;
-        fx = { ...fx, ...(bg ? { bg: { ...(Array.isArray(bg.keep) ? { keep: bg.keep } : {}), ...(Array.isArray(bg.drop) ? { drop: bg.drop } : {}) } } : {}), ...(sharpen ? { sharpen } : {}) };
+        whole = { ...fx, ...(bg ? { bg: { ...(Array.isArray(bg.keep) ? { keep: bg.keep } : {}), ...(Array.isArray(bg.drop) ? { drop: bg.drop } : {}) } } : {}), ...(sharpen ? { sharpen } : {}) };
       }
     }
     // settings that were not worked into the picture (it is the original itself)
-    let asIs = false;
     if (!layer && t.orig === undefined && t.fx && typeof t.fx === 'object') {
       const bg = t.fx.bg && typeof t.fx.bg === 'object' ? t.fx.bg as BackgroundRemoval : undefined;
       const sharpen = typeof t.fx.sharpen === 'number' ? Math.max(-1, Math.min(1, t.fx.sharpen)) : undefined;
       if (bg || sharpen) {
-        asIs = true;
         fx = { ...fx, ...(bg ? { bg: { ...(Array.isArray(bg.keep) ? { keep: bg.keep } : {}), ...(Array.isArray(bg.drop) ? { drop: bg.drop } : {}) } } : {}), ...(sharpen ? { sharpen } : {}) };
       }
     }
-    if (!fx) return undefined;
+    if (!fx && !whole) return undefined;
     // the original: in our tag (files saved since), or a picture beside it (older files; PowerPoint
     // drops it when it saves, and gives its id to some other part)
     let bytes: Uint8Array | null = null, mime: string | undefined;
@@ -2765,15 +2822,13 @@ class Reader {
       bytes = target ? this.r.bytes(target) : null;
       mime = target && bytes ? this.mediaMime(target, bytes) : undefined;
     }
-    if (bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
+    if (whole && bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
+      fx = whole;
       img.src = dataUrl(bytes, mime);
       img.px = imageSize(bytes, mime) ?? img.px;
       img.mime = mime;
-    } else if (!asIs) {
-      delete fx.sharpen;
-      delete fx.bg;
     }
-    if (fx.bg && typeof t.tol === 'number' && t.tol > 0 && t.tol <= 1) fx.bg.tol = t.tol;
+    if (fx?.bg && typeof t.tol === 'number' && t.tol > 0 && t.tol <= 1) fx.bg.tol = t.tol;
     return tidyFx(fx);
   }
 
@@ -3040,6 +3095,76 @@ class Reader {
     return !!(look.fill || look.line);
   }
 
+  /**
+   * The box of a shape whose text comes in on its own (a placeholder, or a box holding only an equation): its fill and
+   * outline as a shape without text, for the text to go in front of. Nothing where it shows neither.
+   */
+  private boxBehind(s: Part, layout: Part | null, sp: Element, t: Xf, doc: Doc): void {
+    const ph = phOf(sp);
+    const own = kid(sp, 'spPr');
+    const whole = ph ? wholeBox(sp, this.inherited(layout, ph)) : own && { spPr: own.cloneNode(true) as Element, style: kid(sp, 'style') };
+    if (!whole) return;
+    const alone = sp.cloneNode(false) as Element;
+    const nv = kid(sp, 'nvSpPr')?.cloneNode(true) as Element | undefined;
+    // (not a placeholder any more, and with none of what was saved here for its text)
+    kid(nv, 'nvPr')?.replaceChildren();
+    if (nv) alone.appendChild(nv);
+    alone.appendChild(whole.spPr);
+    if (whole.style) alone.appendChild(whole.style.cloneNode(true));
+    const look = this.look(alone, whole.spPr);
+    if (!look.fill && !look.line && !kid(whole.spPr, 'blipFill')) return;
+    // (the equations' room is in the text, not in this box)
+    const math = this.inlineMath;
+    this.inlineMath = null;
+    const mark = doc.idMark;
+    this.shape(s, null, alone, kid(own, 'xfrm') ? t : IDENTITY, doc);
+    this.inlineMath = math;
+    // (noted beside the text for the shape's animations, which are of both: see boxTiming)
+    const spid = Number(kid(sp, 'nvSpPr', 'cNvPr')?.getAttribute('id'));
+    if (!this.spidTargets || !Number.isFinite(spid)) return;
+    for (let id = mark; id < doc.idMark; id++) if (doc.shapes.has(id)) { this.spidTargets.set(boxSpid(spid), { kind: 'shape', id }); return; }
+  }
+
+  /** The slides whose timing has been through boxTiming (once each: a slide read in part is read again). */
+  private boxTimed = new WeakSet<Element>();
+  /**
+   * The effects in a slide's timing on shapes that came in as a box and what is in front of it (boxBehind), written out for
+   * both: an effect on the whole shape moves the box With the text, one on the shape's background alone (ECMA-376
+   * Part 1, 19.5, p:bg) or its fill or line color moves the box only, and one on its text (p:txEl, or its text's color)
+   * leaves the box where it is.
+   */
+  private boxTiming(root: Element, targets: Map<number, AnimTarget>): void {
+    if (this.boxTimed.has(root)) return;
+    this.boxTimed.add(root);
+    const timing = kid(root, 'timing');
+    for (const tn of timing ? Array.from(timing.getElementsByTagNameNS(NS.p, 'cTn')) : []) {
+      if (!/^(entr|exit|emph|path)$/.test(tn.getAttribute('presetClass') ?? '')) continue;
+      const tgts = Array.from(tn.getElementsByTagNameNS(NS.p, 'spTgt'));
+      const spid = Number(tgts[0]?.getAttribute('spid'));
+      if (!Number.isFinite(spid) || !targets.has(boxSpid(spid))) continue;
+      const toBox = (el: Element) => {
+        el.setAttribute('spid', String(boxSpid(spid)));
+        el.replaceChildren();
+      };
+      const mine = (el: Element) => Number(el.getAttribute('spid')) === spid;
+      const changes = tn.getAttribute('presetClass') === 'emph' ? Array.from(tn.getElementsByTagNameNS(NS.p, 'attrName')).map((a) => a.textContent ?? '') : [];
+      if (kid(tgts[0], 'txEl') || changes.includes('style.color')) continue;
+      if (kid(tgts[0], 'bg') || changes.some((a) => /^(fill|stroke)/.test(a))) { tgts.filter(mine).forEach(toBox); continue; }
+      const eff = tn.parentElement;
+      if (eff?.localName !== 'par' || !eff.parentNode) continue;
+      const copy = eff.cloneNode(true) as Element;
+      kid(copy, 'cTn')?.setAttribute('nodeType', 'withEffect');
+      Array.from(copy.getElementsByTagNameNS(NS.p, 'spTgt')).filter(mine).forEach(toBox);
+      eff.parentNode.insertBefore(copy, eff.nextSibling);
+    }
+  }
+
+  /** Notes what a shape's animations are of, where that isn't the first thing it became (see element). */
+  private animates(sp: Element, target: AnimTarget): void {
+    const spid = Number(kid(sp, 'nvSpPr', 'cNvPr')?.getAttribute('id'));
+    if (this.spidTargets && Number.isFinite(spid) && !this.spidTargets.has(spid)) this.spidTargets.set(spid, target);
+  }
+
   private shape(s: Part, layout: Part | null, sp: Element, t: Xf, doc: Doc): void {
     const ph = phOf(sp);
     if (ph && SKIP_PH.has(ph.type)) return; // slide numbers, footers and dates come from the master
@@ -3141,7 +3266,11 @@ class Reader {
       return;
     }
     if (c) {
+      // a placeholder's fill and outline, behind its text (one saved here has none, and its box is a shape of its own:
+      // only what PowerPoint has given it since)
+      if (ph && (!tags[TAG.text] || kids(spPr).some((k) => FILL_KINDS.has(k.localName) || k.localName === 'ln'))) this.boxBehind(s, layout, sp, t, doc);
       const made = doc.addCaption(c);
+      if (ph) this.animates(sp, { kind: 'caption', id: made.id });
       const sid = (() => { try { return tags[TAG.text] ? (JSON.parse(tags[TAG.text]) as { sid?: unknown }).sid : undefined; } catch { return undefined; } })();
       if (typeof sid === 'number') this.saveId('c', sid, made.id);
     }
@@ -3542,6 +3671,8 @@ class Reader {
         if (down > 1) cell.rowSpan = down;
         const fill = this.color(kid(tcPr, 'solidFill'));
         if (fill) cell.fill = fill;
+        // (No Fill of its own, over the table style's: only where the style gives one, unstyle below)
+        else if (kid(tcPr, 'noFill')) cell.noFill = true;
         // (a cell's fill of another kind, which a:tcPr can hold, is left out, and said)
         else if (kid(tcPr, 'blipFill')) this.warnings.add(CELL_PIC_FILL_WARNING);
         else if (kid(tcPr, 'gradFill') || kid(tcPr, 'pattFill')) this.warnings.add(CELL_FILL_WARNING);
@@ -3558,6 +3689,9 @@ class Reader {
       borders.push(bs);
     }
     if (!rows.length) return;
+    // (the color text has with none of its own or its table style's: the presentation's, then the master's, 19.2.1.8
+    // defaultTextStyle and 19.3.1.35 otherStyle)
+    const plainColor = this.color(inheritEl(null, [this.defaultText, kid(this.styleMaster.doc.documentElement, 'txStyles', 'otherStyle')], 0, ['solidFill'], true)) ?? '#000000';
     const colAlign = columnAligns(rows, m);
     rows.forEach((row, r) => row.forEach((c) => { if (c.rowSpan !== undefined) { if (c.rowSpan > rows.length - r) c.rowSpan = rows.length - r; if (c.rowSpan < 2) delete c.rowSpan; } }));
     // the size most of the text is in becomes the table's
@@ -3569,14 +3703,34 @@ class Reader {
     const pr = kid(tbl, 'tblPr');
     const flag = (k: string) => pr?.getAttribute(k) === '1' || pr?.getAttribute(k) === 'true';
     const head = flag('firstRow') ? 1 : 0;
-    let read: TableData = { cols, rows: plainRows, head, lines: 'acs' };
+    let read: TableData = { cols, rows: plainRows, head, lines: 'none' };
     if (colAlign) read.align = colAlign;
     if (size !== undefined) read.size = size;
-    const ours = PPT_STYLE_IDS[style];
+    // (what was saved here, for a table of ours)
+    const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
+    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown; lc?: unknown; tc?: unknown } | null = null;
+    try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
+    // (JSON that isn't a table of ours is no table of ours)
+    if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
+    // (nor is a style's color that is none)
+    if (saved && !/^#[0-9a-f]{6}$/i.test(String(saved.table.styleColor))) delete saved.table.styleColor;
+    const ours = Object.hasOwn(PPT_STYLE_IDS, style) ? PPT_STYLE_IDS[style] : undefined;
+    // (its color is the deck's theme's, unless it was saved here in that style, whose cells carry the fills it had here)
+    const filled = () => kids(tbl, 'tr').every((tr) => kids(tr, 'tc').every((tc) => kid(tc, 'tcPr', 'solidFill') ?? kid(tc, 'tcPr', 'noFill')));
+    const asSaved = !!ours && saved?.table.style === ours && filled();
+    const styleColor = asSaved ? saved?.table.styleColor : ours && themeStyleColor(ours, this.theme.colors);
+    // (saved here before `tc` in the tag: a run with no color was written black, also where the style gives one)
+    const oldBlack = !!saved && saved.tc !== 1;
+    // (one of the styles kept here colors its text with the theme's dk1 itself, which the slide's color map leaves alone:
+    // it is dark also in a deck whose own text, tx1, is mapped to a light color; 20.1.2.3.29 schemeClr, 19.3.1.6 clrMap)
+    const dk1 = themeColorHex(this.theme.colors, 'dk1');
+    const textColor = ours ? (dk1 ? `#${dk1.toLowerCase()}` : '#000000') : plainColor;
     if (ours) {
       // one of the styles kept here: the cells' fills and text colours that only repeat it go
-      read = unstyle({ ...read, style: ours, look: { total: flag('lastRow'), bandRows: flag('bandRow'), firstCol: flag('firstCol'), lastCol: flag('lastCol'), bandCols: flag('bandCol') } });
+      read = unstyle({ ...read, lines: 'acs', style: ours, ...(styleColor ? { styleColor } : {}), look: { total: flag('lastRow'), bandRows: flag('bandRow'), firstCol: flag('firstCol'), lastCol: flag('lastCol'), bandCols: flag('bandCol') } }, textColor, oldBlack);
     } else {
+      // (a table with no style has the lines its cells give themselves, read below, and no others: "No Style, No Grid",
+      // the id written here for a table with no style, and a table that names none)
       if (style === '{5940675A-B579-460E-94D1-54222C63F5DA}') read.lines = 'grid';
       else if (style && style !== '{2D5ABB26-0587-4C30-8999-92F81FD0307C}') {
         // a PowerPoint style: its fills and text colours, under any lines the cells give themselves
@@ -3584,6 +3738,7 @@ class Reader {
         read = baked.table;
         if (!lines) color = baked.line;
       }
+      read = unstyle(read, plainColor);
       if (lines) {
         read = { ...read, ...linesFromBorders(borders) };
         // (the cells' line width, kept: PowerPoint's 2 pt borders stay 2 pt)
@@ -3605,15 +3760,10 @@ class Reader {
         }
       }
     }
-    // what was saved here, when the table still has its rows and columns (and its text, for its formatting)
-    const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
-    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown; lc?: unknown } | null = null;
-    try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
-    // (JSON that isn't a table of ours is no table of ours)
-    if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
     // a styled table's own line color, while its cells' lines still have it (the lines of one without
     // are its style's, or, changed cell by cell in PowerPoint, no color of the whole table)
     const lineOwn = typeof saved?.lc === 'string' && color?.toLowerCase() === saved.lc.toLowerCase() ? { own: color } : {};
+    // what was saved here, when the table still has its rows and columns (and its text, for its formatting):
     // prints of the table as written (files from before them have none): its cells' text and how
     // it looks, and its cells' lines and fills (native-print.ts)
     const printNow = slideTablePrint(tbl);
@@ -3639,13 +3789,20 @@ class Reader {
       const out = trH.map((h, r) => (h !== null && typeof rh[r] === 'number' && Math.abs(h - rh[r]) > 25400 ? { h: fromEmu(h) * t.sy } : was?.[r] ?? null));
       return out.some(Boolean) ? out : undefined;
     };
+    // the room kept in a cell for a structure, which PowerPoint has no place for: as saved, cell by cell, while the
+    // table has its columns (`was`: the saved row each row is, where rows were added or deleted)
+    const withFigs = (tb: TableData, was?: (number | undefined)[]): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((c, k) => {
+      const fig = saved?.table.rows[was ? was[r] ?? -1 : r]?.[k]?.fig;
+      const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10_000;
+      return fig && !c.fig && sound(fig.w) && sound(fig.h) ? { ...c, fig: { w: fig.w, h: fig.h } } : c;
+    })) });
     const withRows = (tb: TableData): TableData => {
       const rowH = resized(tb.rowH);
       const { rowH: _, ...rest } = tb;
       return rowH ? { ...rest, rowH } : rest;
     };
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m && (lookNow !== savedTableLook(saved.table) || (typeof saved.pf === 'string' && saved.pf !== printNow.frame))) {
-      this.tables.push({ key: String(saved.key), table: withRows({ ...read, ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) }), frame, color, ...lineOwn, ...shown });
+      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...read, ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
@@ -3674,12 +3831,23 @@ class Reader {
       const { title: _t, notes: _n, ...rest } = saved.table;
       const table = { ...rest, cols: widths, rows: own };
       // text changed in PowerPoint carries the style's colours written out on it
-      this.tables.push({ key: String(saved.key), table: withRows(same ? table : unstyle(table)), frame, color, ...lineOwn, ...shown });
+      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, textColor, oldBlack))), frame, color, ...lineOwn, ...shown });
       return;
     }
     // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
     // row at least as tall as PowerPoint has it, as a row's height is in PowerPoint (a:tr h, its
     // least height, 21.1.3.18; the maintainer, matching Office)
+    // (a row of ours with the words it was saved with, in the order they were, is that row: it keeps its structures' room)
+    if (saved && saved.table.cols.length === m && Array.isArray(saved.plain)) {
+      const words = saved.plain.map((row) => JSON.stringify(row));
+      let next = 0;
+      read = withFigs(read, rows.map((row) => {
+        const k = words.indexOf(JSON.stringify(row.map((c) => c.runs.map((r) => r.text).join(''))), next);
+        if (k < 0) return undefined;
+        next = k + 1;
+        return k;
+      }));
+    }
     const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
     this.tables.push({ key: saved ? String(saved.key) : null, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
   }
@@ -3729,7 +3897,7 @@ class Reader {
         }
       }
       const out: TableCell = { ...cell };
-      if (fill && out.fill === undefined) out.fill = fill;
+      if (fill && out.fill === undefined && !out.noFill) out.fill = fill;
       if (color || bold) out.runs = cell.runs.map((x) => ({ ...x, ...(color && x.color === undefined ? { color } : {}), ...(bold && x.bold === undefined ? { bold: true } : {}) }));
       return out;
     }));
@@ -3842,9 +4010,10 @@ class Reader {
    * How PowerPoint shows linked text: underlined, in the theme's link colour, or in the text's own
    * colour when the link says so (hlinkClr val="tx", which PowerPoint 2019 and later write).
    */
-  private linkLook(click: Element | null, own: string | undefined): { underline: true; color: string } {
+  private linkLook(click: Element | null, own: string | undefined): { underline: true; color?: string } {
     const tx = click ? Array.from(click.getElementsByTagNameNS('*', 'hlinkClr')).some((e) => e.getAttribute('val') === 'tx') : false;
-    if (tx && own) return { underline: true, color: own };
+    // (text with no color of its own, a styled table's say, keeps having none: its link follows the style too)
+    if (tx) return { underline: true, ...(own ? { color: own } : {}) };
     const hex = themeColorHex(this.theme.colors, 'hlink', this.clrMap);
     return { underline: true, color: hex ? `#${hex}` : HLINK };
   }
@@ -3956,7 +4125,7 @@ class Reader {
       }
       pos += r.text.length;
     }
-    return merge(out);
+    return merge(out, true);
   }
 
   /**
@@ -4068,8 +4237,12 @@ class Reader {
       const ref = kid(style, 'lnRef');
       if (ref && ref.getAttribute('idx') !== '0') line = this.color(ref);
     }
-    const w = ln?.getAttribute('w');
-    const dash = kid(ln, 'prstDash')?.getAttribute('val');
+    // (what the outline doesn't say itself is the theme line's that its style names, ECMA-376 Part 1, 20.1.4.2.19
+    // lnRef, idx counted from 1; and a line's width is 9525 EMU, 0.75 pt, where nothing gives one, 20.1.2.2.24 ln)
+    const themed = kids(kid(this.themeFills, 'lnStyleLst'), 'ln')[Number(kid(style, 'lnRef')?.getAttribute('idx') ?? 0) - 1] ?? null;
+    const w = ln?.getAttribute('w') ?? themed?.getAttribute('w');
+    const own = kid(ln, 'prstDash') ?? kid(ln, 'custDash');
+    const dash = (own ?? kid(themed, 'prstDash'))?.getAttribute('val');
     return { fill, line, width: w ? fromEmu(w) : 0.75, dashed: !!dash && dash !== 'solid', dotted: dash === 'sysDot' || dash === 'dot', shaded };
   }
 
@@ -4147,6 +4320,13 @@ class Reader {
     let lineSpacing: number | undefined, lineHeight: number | undefined;
     const ps = paragraphsOf(body);
     const mathAt: { at: number; i: number }[] = [];
+    // each line, for the blank ones: the '\n' that starts it (none for the first) and the size and font of what ends it
+    const lineAt: { nl: TextRun | null; from: number; size?: number; font?: string }[] = [{ nl: null, from: 0 }];
+    const newLine = () => {
+      const nl: TextRun = { text: '\n' };
+      runs.push(nl);
+      lineAt.push({ nl, from: runs.length });
+    };
     ps.forEach((p, pi) => {
       const pPr = kid(p, 'pPr');
       const lvl = Math.max(0, Math.min(8, Number(pPr?.getAttribute('lvl') ?? 0)));
@@ -4201,7 +4381,9 @@ class Reader {
       // our lists put the marker one step in per level; anything further in is extra indent
       const pieces = unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br' || (k.localName === 'm' && k.namespaceURI === NS_A14));
       const firstSize = (() => {
-        const first = pieces.find((k) => k.localName !== 'br');
+        // (a paragraph with no text has the size of its first line break, or of its end mark)
+        const first = pieces.find((k) => k.localName !== 'br') ?? pieces[0];
+        if (!first) return runSizePt(inherit(kid(p, 'endParaRPr'), chain, lvl, (e) => e.getAttribute('sz'), true)) * scale;
         // (an equation's size is its own runs')
         const rPr = first?.localName === 'm' ? first.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(first, 'rPr');
         const v = inherit(rPr, chain, lvl, (e) => e.getAttribute('sz'), true) ?? kid(p, 'endParaRPr')?.getAttribute('sz') ?? null;
@@ -4218,11 +4400,20 @@ class Reader {
       if (after) para.spaceAfter = after;
       const extra = (list ? marL + indent : marL) - (list ? lvl * 1.6 * firstSize : 0);
       if (extra > 1) para.indent = +extra.toFixed(2);
-      if (pi > 0) runs.push({ text: '\n' });
+      // (a line with no text is as tall as its end says: the line break's or, for the last, the paragraph's end mark's,
+      // ECMA-376 Part 1, 21.1.2.2.1 br and 21.1.2.2.3 endParaRPr)
+      const endLine = (rPr: Element | null) => {
+        const line = lineAt[lineAt.length - 1];
+        if (runs.slice(line.from).some((r) => r.text)) return;
+        line.size = Math.round(runSizePt(inherit(rPr, chain, lvl, (e) => e.getAttribute('sz'), true)) * scale * 10) / 10;
+        line.font = this.font(inheritEl(rPr, chain, lvl, ['latin'], true)?.getAttribute('typeface') ?? null, title);
+      };
+      if (pi > 0) newLine();
       paras.push(para);
       for (const k of pieces) {
         if (k.localName === 'br') {
-          runs.push({ text: '\n' });
+          endLine(kid(k, 'rPr'));
+          newLine();
           // (a line of the same paragraph, not a paragraph of its own: no space between the lines, as one set
           // in PowerPoint's a:br, ECMA-376 Part 1, 21.1.2.2.1; `soft` is how a line break is kept here)
           paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true });
@@ -4256,6 +4447,8 @@ class Reader {
         r.size = runSizePt(sz) * scale;
         r.size = Math.round(r.size * 10) / 10;
         if (get('b') === '1' || get('b') === 'true') r.bold = true;
+        // (Bold turned off in a table cell, whose style may turn it on: unstyle keeps it where it does)
+        else if (this.inCell && inherit(rPr, ownChain, lvl, (e) => e.getAttribute('b'), true) !== null) r.bold = false;
         if (get('i') === '1' || get('i') === 'true') r.italic = true;
         const u = get('u');
         // the underline's kind by Word's name for it, and a double line through (21.1.2.3.9)
@@ -4279,7 +4472,9 @@ class Reader {
         // a shape's own text formatting, then its style's (fontRef: the white text on a filled
         // shape), then the deck's
         const fillEl = inheritEl(rPr, ownChain, lvl, ['solidFill'], true) ?? (fontRef?.firstElementChild ? fontRef : null) ?? inheritEl(null, chain.slice(ownChain.length), lvl, ['solidFill'], true);
-        r.color = this.color(fillEl) ?? '#000000';
+        const color = this.color(fillEl) ?? '#000000';
+        // (a table cell's text with no color of its own has its table style's: unstyle gives it one where there is none)
+        if (!this.inCell || inheritEl(rPr, ownChain, lvl, ['solidFill'], true)) r.color = color;
         // the Font box's text effects: no fill, a see-through fill, an outline, a shadow
         if (rPr) {
           if (kid(rPr, 'noFill')) r.noFill = true;
@@ -4307,13 +4502,22 @@ class Reader {
         // (a line break inside the run's text, _x000B_: a line of the same paragraph, as an a:br is above)
         if (mathTex === null && r.text.includes('\n')) {
           r.text.split('\n').forEach((piece, j) => {
-            if (j) { runs.push({ text: '\n' }); paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true }); }
+            if (j) { endLine(rPr); newLine(); paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true }); }
             if (piece) runs.push({ ...r, text: piece });
           });
           continue;
         }
         runs.push(r);
       }
+      endLine(kid(p, 'endParaRPr'));
+    });
+    // (a blank line's size is that of the '\n' that starts it; a blank first line's, which none starts, that of the text's
+    // first character, the '\n' after it, where that starts a line with text: with two blank lines first, that '\n' has the
+    // second's size, and the first has it too)
+    lineAt.forEach((l) => {
+      if (l.size === undefined) return;
+      const nl = l.nl ?? (lineAt[1]?.size === undefined ? lineAt[1]?.nl : undefined);
+      if (nl) Object.assign(nl, { size: l.size }, l.font ? { font: l.font } : {});
     });
     // a list's start kept only where it starts again (PowerPoint puts it on every item: an item
     // with the same start as the one before goes on counting). Counted once through with the starts
@@ -4333,7 +4537,7 @@ class Reader {
     if (base) out = stripBase(out, base);
     else out = out.map((r) => {
       const x = { ...r };
-      if (x.color === '#000000') delete x.color;
+      if (x.color === '#000000' && !this.inCell) delete x.color;
       if (x.font === 'Arial') delete x.font;
       return x;
     });
@@ -4410,6 +4614,8 @@ class Reader {
   }
 }
 
+/** The number the box behind a shape's text has among the slide's animation targets: none a file can give (its ids are from 0 up). */
+const boxSpid = (spid: number) => -1 - spid;
 /** PowerPoint's own link colour, for a theme without one. */
 const HLINK = '#0563C1';
 /** Our links PowerPoint keeps as show jumps. */
@@ -4443,7 +4649,11 @@ function placeSlideLinks(slides: PptxSlide[], ids: Map<number, number>, place: (
   for (const s of slides) s.contents = relinkValues(s.contents, fix) as Contents;
 }
 
-function merge(runs: TextRun[]): TextRun[] {
+/**
+ * Neighboring runs that look the same as one. A '\n' goes with the run before it, unless it has a size of its own (a blank
+ * line's); with `done` (runs merged before, whose '\n' without a size has the usual one) only where it looks the same.
+ */
+function merge(runs: TextRun[], done = false): TextRun[] {
   const same = (a: TextRun, b: TextRun) => {
     const ka = Object.keys(a).filter((k) => k !== 'text'), kb = Object.keys(b).filter((k) => k !== 'text');
     return ka.length === kb.length && ka.every((k) => (a as unknown as Record<string, unknown>)[k] === (b as unknown as Record<string, unknown>)[k]);
@@ -4451,7 +4661,7 @@ function merge(runs: TextRun[]): TextRun[] {
   const out: TextRun[] = [];
   for (const r of runs) {
     const last = out[out.length - 1];
-    if (r.text === '\n' && last) last.text += '\n';
+    if (r.text === '\n' && last && !done && (r.size === undefined || r.size === last.size)) last.text += '\n';
     else if (last && same(last, r)) last.text += r.text;
     else out.push({ ...r });
   }

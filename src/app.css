@@ -1876,6 +1876,8 @@ button.primary:hover { filter: brightness(1.08); }
 .sh-object-text { position: fixed; z-index: 50; box-sizing: border-box; padding: 4px 7px; border: 1.5px solid var(--accent, #1e8a50); resize: none; outline: none; line-height: 1.2; }
 .sp-table { font: 11pt Calibri, Carlito, Arial, sans-serif; color: #000; }
 .sp-table td { padding: 0 3px; vertical-align: bottom; overflow: hidden; box-sizing: border-box; }
+/* lowered and raised numbers don't make their row taller than the sheet has it (charts are placed by its heights) */
+.sp-table sub, .sp-table sup { line-height: 0; }
 .sp-table.sp-grid td { border: 0.75px solid #bfbfbf; }
 .sp-table td.sp-head { background: #f0f0f0; border: 0.75px solid #bfbfbf; text-align: center; vertical-align: middle; color: #444; font-size: 9pt; }
 .colour-grid { display: grid; grid-template-columns: repeat(12, 18px); gap: 3px; }
@@ -1924,6 +1926,8 @@ dialog.prop-dialog:has(.hm-section:not([hidden])) .prop-list { max-height: 24vh;
 .hm-section h3 { margin: 0 0 6px; font-size: var(--fs-sm); }
 .hm-section h3 .muted { font-weight: 400; }
 .hm-body { display: grid; grid-template-columns: 190px 1fr; gap: 14px; align-items: start; }
+/* no structure to show the position on: the choices take the whole width */
+.hm-body:has(> .hm-pic[hidden]) { grid-template-columns: 1fr; }
 .hm-pic { position: relative; width: 190px; height: 120px; border: 1px solid var(--line); border-radius: var(--r-control); background: #fff; overflow: hidden; }
 .hm-pic canvas { position: absolute; }
 .hm-pos { position: absolute; transform: translate(-50%, -50%); font: italic 600 11px/1 Georgia, 'Times New Roman', serif; color: #c25e0f; }

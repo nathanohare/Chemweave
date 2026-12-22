@@ -50,6 +50,8 @@ export interface TemplateWindowOptions {
   showPref?: { label: string; get(): boolean; set(on: boolean): void };
   /** Block the program until a card is picked or the window closed (Design's New window). */
   modal?: boolean;
+  /** Gives the new file the keyboard when the window closes, so the first key typed goes in it. */
+  focusFile?(): void;
 }
 
 export interface TemplateWindow {
@@ -132,6 +134,8 @@ export function showTemplateWindow(o: TemplateWindowOptions): TemplateWindow {
     if (root instanceof HTMLDialogElement && root.open) root.close();
     root.remove();
     if (current === win) current = null;
+    // (what the window held went with it; a box already clicked or typed in keeps the keyboard)
+    if (!document.activeElement || document.activeElement === document.body) o.focusFile?.();
     done(picked);
   };
   x.addEventListener('click', () => finish(false));

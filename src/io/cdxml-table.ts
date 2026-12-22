@@ -34,8 +34,12 @@ export interface TableTag {
   rowSpans?: [number, number, number][];
   /** Cells shaded: row, column and colour. */
   fills?: [number, number, string][];
+  /** Cells with no fill where the table style gives one: row and column. */
+  noFills?: [number, number][];
   /** The table style (PowerPoint's, used on drawings too) and which parts it picks out. */
   style?: string;
+  /** The style's color, when not Office's own (TableData.styleColor). */
+  styleColor?: string;
   look?: TableData['look'];
   /** The width of its lines, when not the drawing's (TableData.lineW). */
   lineW?: number;
@@ -223,7 +227,11 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
     const fill = typeof f === 'string' ? safeColor(f) : null;
     if (rows[r]?.[c] && fill) rows[r][c] = { ...rows[r][c], fill };
   }
+  for (const [r, c] of Array.isArray(tag.noFills) ? tag.noFills : []) {
+    if (rows[r]?.[c]) rows[r][c] = { ...rows[r][c], noFill: true };
+  }
   if (typeof tag.style === 'string' && tag.style) out.style = tag.style;
+  if (tag.styleColor) out.styleColor = tag.styleColor;
   if (tag.look && typeof tag.look === 'object') {
     const look: NonNullable<TableData['look']> = {};
     for (const [k, v] of Object.entries(tag.look)) if (typeof v === 'boolean') (look as Record<string, boolean>)[k] = v;
@@ -263,12 +271,15 @@ function soundTag(v: TableTag): TableTag {
   if (figs) out.figs = figs as [number, number, number, number][];
   const fills = list('fills', (e) => at(e) && typeof e[2] === 'string' && e[2].length > 0 && e[2].length <= 64);
   if (fills) out.fills = fills as [number, number, string][];
+  const noFills = list('noFills', at);
+  if (noFills) out.noFills = noFills as [number, number][];
   if (Array.isArray(o.align) && o.align.every((a) => typeof a === 'string' && JUSTIFY.includes(a))) out.align = o.align as Justify[];
   if (size(o.size, 1000)) out.size = o.size;
   if (size(o.lineW, 20)) out.lineW = o.lineW;
   const color = typeof o.color === 'string' ? safeColor(o.color) : null;
   if (color) out.color = color;
   if (typeof o.style === 'string' && o.style.length <= 200) out.style = o.style;
+  if (typeof o.styleColor === 'string' && /^#[0-9a-f]{6}$/i.test(o.styleColor)) out.styleColor = o.styleColor;
   if (o.look && typeof o.look === 'object' && !Array.isArray(o.look)) {
     // (only the look's own names, read with hasOwn: never a name the file chose put on an object)
     const look: NonNullable<TableData['look']> = {};

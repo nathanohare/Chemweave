@@ -246,8 +246,8 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
     const choose = async () => {
       const got = await o.pickPicture();
       if (got) {
-        // (another picture: the old one's crop, a part of that picture, is not put on it)
-        if (picture) { const { crop: _, ...rest } = picture; picture = { ...rest, src: got.src, px: got.px }; } else picture = { kind: 'picture', src: got.src, px: got.px, fit: 'stretch' };
+        // (another picture: the old one's crop, a part of that picture, and its corrections and color are not put on it)
+        if (picture) { const { crop: _, fx: _fx, ...rest } = picture; picture = { ...rest, src: got.src, px: got.px }; } else picture = { kind: 'picture', src: got.src, px: got.px, fit: 'stretch' };
         buildPicture();
       }
       draw();

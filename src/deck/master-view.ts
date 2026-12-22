@@ -92,22 +92,23 @@ export function refsBoxOf(c: Caption, size: SlideSize): { x: number; y: number; 
   return { x: r(c.x / size.w), y: r(top / size.h), w: r((c.wrap ?? 0.75 * size.w) / size.w), h: r((c.boxH ?? 0.08 * size.h) / size.h) };
 }
 
-/** A layout's page: its placeholders with its own looks set on their text, and its items. */
-export function layoutPageDoc(m: Master, def: LayoutDef, size: SlideSize): { doc: Doc; wrote: Partial<Record<Placeholder, PlaceholderFmt>> } {
+/** A layout's page: its placeholders with its own looks set on their text, and its items (`boxOfId`: which of the layout's boxes each placeholder is, by its id). */
+export function layoutPageDoc(m: Master, def: LayoutDef, size: SlideSize): { doc: Doc; wrote: Partial<Record<Placeholder, PlaceholderFmt>>; boxOfId: Map<number, number> } {
   const d = pageDoc(def.items);
   const mm = withLayout(m, def);
   const base = textStyles(mm, def.id, false);
   d.textStyles = base;
   const wrote: Partial<Record<Placeholder, PlaceholderFmt>> = {};
+  const boxOfId = new Map<number, number>();
   d.bulk(() => {
-    for (const b of def.boxes) {
+    def.boxes.forEach((b, i) => {
       const f = { ...masterFmt(mm, b.ph, def.id), ...stripUndefined(def.fmt?.[b.ph] ?? {}) };
       wrote[b.ph] ??= paraLook(f);
-      d.addCaption(pageCaption(b, size, base, f, def.fmt?.[b.ph] ?? {}));
-    }
+      boxOfId.set(d.addCaption(pageCaption(b, size, base, f, def.fmt?.[b.ph] ?? {})).id, i);
+    });
     if (def.refsBox) d.addCaption(refsCaption(def.refsBox, mm, size));
   });
-  return { doc: d, wrote };
+  return { doc: d, wrote, boxOfId };
 }
 
 const stripUndefined = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
@@ -144,19 +145,6 @@ export function boxOf(c: Caption, base: TextBase | undefined, size: SlideSize): 
 /** A box as its page has it, or as it was (`was`) when it wasn't moved (less than a thousandth of a point), so nothing is seen to change. */
 const unmoved = (b: PlaceholderBox, was: PlaceholderBox | undefined): PlaceholderBox =>
   (was && ['x', 'y', 'w', 'h'].every((k) => Math.abs(b[k as 'x'] - was[k as 'x']) < 1e-6) ? { ...b, x: was.x, y: was.y, w: was.w, h: was.h } : b);
-
-/** Which of the layout's boxes each placeholder on its page was made from: the one it still stands in, or else the next of its kind (the page has them in the layout's order). */
-function pagedBoxes(caps: Caption[], boxes: PlaceholderBox[], base: Record<Placeholder, TextBase>, size: SlideSize): Map<Caption, PlaceholderBox> {
-  const out = new Map<Caption, PlaceholderBox>(), left = new Set(boxes);
-  const made = [...caps].sort((a, b) => a.id - b.id);
-  for (const still of [true, false]) for (const c of made) {
-    if (out.has(c)) continue;
-    const at = boxOf(c, base[c.ph!], size);
-    const b = [...left].find((x) => x.ph === c.ph && (!still || unmoved(at, x) !== at));
-    if (b) { out.set(c, b); left.delete(b); }
-  }
-  return out;
-}
 
 /** Everything on a page but its placeholders (none when there is nothing). */
 export function pageItems(d: Doc): Contents | undefined {
@@ -213,17 +201,26 @@ export function readMasterPage(d: Doc, m: Master, base: Record<Placeholder, Text
 /**
  * A layout as its page has it. `meta` is the layout as it was (its id, name, title slide colors,
  * PowerPoint kind and its own looks); `wrote` the paragraph settings its page was given, so ones
- * still as given keep coming from where they came from. `m` is the master as it now is.
+ * still as given keep coming from where they came from. `m` is the master as it now is. `boxOfId`
+ * says which of the layout's boxes each placeholder on the page is: the boxes stay in the layout's
+ * order (a file's: Content with Caption lists its content, on the right, before its caption), each
+ * with its own kind and text styles.
  */
-export function readLayoutPage(d: Doc, meta: LayoutDef, m: Master, wrote: Partial<Record<Placeholder, PlaceholderFmt>>, size: SlideSize): LayoutDef {
+export function readLayoutPage(d: Doc, meta: LayoutDef, m: Master, wrote: Partial<Record<Placeholder, PlaceholderFmt>>, size: SlideSize, boxOfId: ReadonlyMap<number, number>): LayoutDef {
   const mm = withLayout(m, meta);
   const base = textStyles(mm, meta.id, false);
   const caps = pagePlaceholders(d);
-  // (in the layout's own order, new ones last: slides' boxes are paired with them by it)
-  const from = pagedBoxes(caps, meta.boxes, base, size);
-  const order = (c: Caption) => { const k = meta.boxes.indexOf(from.get(c)!); return k < 0 ? meta.boxes.length : k; };
-  const boxes = [...caps].sort((a, b) => order(a) - order(b) || a.id - b.id).map((c) => {
-    const was = from.get(c);
+  const at = new Map<Caption, number>();
+  for (const c of caps) { const i = boxOfId.get(c.id); if (i !== undefined && meta.boxes[i]?.ph === c.ph) at.set(c, i); }
+  // (one cut and pasted has a new id: it is the next box of its kind whose placeholder is gone)
+  const taken = new Set(at.values());
+  for (const c of caps) {
+    if (at.has(c)) continue;
+    const i = meta.boxes.findIndex((b, k) => b.ph === c.ph && !taken.has(k));
+    if (i >= 0) { at.set(c, i); taken.add(i); }
+  }
+  const boxes = [...caps].sort((a, b) => (at.get(a) ?? meta.boxes.length) - (at.get(b) ?? meta.boxes.length)).map((c) => {
+    const was = meta.boxes[at.get(c) ?? -1];
     return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.pptType ? { pptType: was.pptType } : {}), ...(was?.lst ? { lst: was.lst } : {}) };
   });
   const fmt: NonNullable<LayoutDef['fmt']> = {};

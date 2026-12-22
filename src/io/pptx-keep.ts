@@ -115,7 +115,9 @@ export function readRunKept(rPr: Element | null): RunKept | null {
     else if (n === 'rtl' || n === 'extLst') k.end = (k.end ?? '') + xmlOf(ch);
   }
   if (k.cs === undefined) k.cs = '';
-  if (kid(rPr, 'hlinkClick') && !hasFill && !rPr.hasAttribute('u')) k.pl = 1;
+  // (a link in its text's color, hlinkClr val="tx", doesn't follow the theme's)
+  const click = kid(rPr, 'hlinkClick');
+  if (click && !hasFill && !rPr.hasAttribute('u') && !Array.from(click.getElementsByTagNameNS('*', 'hlinkClr')).some((e) => e.getAttribute('val') === 'tx')) k.pl = 1;
   // (a run whose only note is that it has no complex script font: nothing to keep)
   return Object.keys(k).some((x) => x !== 'cs') || k.cs ? k : null;
 }

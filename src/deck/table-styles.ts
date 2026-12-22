@@ -42,17 +42,38 @@ export function slideTableStyle(id: string | undefined): SlideTableStyle | undef
 
 /**
  * PowerPoint's ids of the styles PowerPoint knows by heart (the Medium Style 2 set, its default
- * and by far the most used), so a table saved with one of them comes back with its style.
+ * and by far the most used), so a table saved with one of them comes back with its style. The ids
+ * are those of [MS-OE376], Part 4 Section 5.1.6.10, tableStyleId. The first id of a style is written.
  */
 export const PPT_STYLE_IDS: Record<string, string> = {
   '{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}': 'pp-medium2-0',
   '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}': 'pp-medium2-1',
-  '{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8}': 'pp-medium2-2',
+  '{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}': 'pp-medium2-2',
   '{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}': 'pp-medium2-3',
   '{00A15C55-8517-42AA-B614-E9B94910E393}': 'pp-medium2-4',
   '{7DF18680-E054-41AD-8BC1-D1AEF772440D}': 'pp-medium2-5',
   '{93296810-A885-4BE3-A3E7-6D5BEEA58F35}': 'pp-medium2-6',
+  // (not PowerPoint's: the id once written here for Accent 2, still read; after AFE0, so never written)
+  '{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8}': 'pp-medium2-2',
 };
+
+/**
+ * The color a style of PPT_STYLE_IDS has in a deck whose theme's isn't the Office one kept here (TableData.styleColor):
+ * the theme's accent of that number, or its dark text for the style with none. `theme` is its colors by name (accent1,
+ * dk1), as "RRGGBB".
+ */
+export function themeStyleColor(id: string, theme: Record<string, string>): string | undefined {
+  const shade = slideTableStyle(id)?.shade ?? 0;
+  const has = theme[shade ? `accent${shade}` : 'dk1'];
+  return has && /^[0-9a-f]{6}$/i.test(has) && has.toUpperCase() !== ACCENTS[shade] ? `#${has.toLowerCase()}` : undefined;
+}
+
+/** A table given a style: one in the same accent keeps the color its deck's theme gives that accent, any other has its own. */
+export function withSlideStyle(t: TableData, id: string): TableData {
+  const { styleColor, ...rest } = t;
+  const same = !!styleColor && slideTableStyle(id)?.shade === slideTableStyle(t.style)?.shade;
+  return { ...rest, ...(same ? { styleColor } : {}), style: id };
+}
 
 /** A line on one side of a cell: its width in points and colour. */
 export interface CellLine { w: number; color: string }
@@ -83,7 +104,7 @@ const WHITE = '#ffffff', DARK = '#000000';
 export function slideCellLook(t: TableData, r: number, c: number): CellLook | null {
   const st = slideTableStyle(t.style);
   if (!st) return null;
-  const A = ACCENTS[st.shade];
+  const A = t.styleColor?.slice(1) ?? ACCENTS[st.shade];
   const o = lookOf(t);
   const n = t.rows.length, m = t.cols.length;
   const head = Math.max(0, Math.min(t.head, n));
