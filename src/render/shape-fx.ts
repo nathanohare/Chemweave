@@ -7,11 +7,11 @@ import polygonClipping from 'polygon-clipping';
 import type { Vec } from '../geom';
 import type { BevelKind, Shape } from '../model';
 import { flatten, inkOutline, isPenId } from '../design/geo';
-import { clipHalf, fillShade, lineClear, signedArea } from './fills';
-import { minus, moveMP, polysMP, regionOf, rgba, type FxPaint, type MP, type Region } from './highlight-fx';
+import { clipHalf, fillShade, signedArea, lineClear } from './fills';
+import { minus, moveMP, outlineArea, polysMP, regionOf, rgba, type FxPaint, type MP, type Region } from './highlight-fx';
 
-/** Eight ways round, for shrinking an outline. */
-const AROUND: Vec[] = Array.from({ length: 8 }, (_, i) => ({ x: Math.cos((i * Math.PI) / 4), y: Math.sin((i * Math.PI) / 4) }));
+/** Eight ways round, for growing and shrinking an outline, from `turn` (radians). */
+const around = (turn: number): Vec[] => Array.from({ length: 8 }, (_, i) => ({ x: Math.cos((i * Math.PI) / 4 + turn), y: Math.sin((i * Math.PI) / 4 + turn) }));
 
 /**
  * The area grown by `g` all round with round corners, or, for `g` less than 0, taken in by that much:
@@ -19,11 +19,15 @@ const AROUND: Vec[] = Array.from({ length: 8 }, (_, i) => ({ x: Math.cos((i * Ma
  */
 export function offsetArea(area: MP, g: number): MP {
   if (!area.length || Math.abs(g) < 1e-6) return area;
-  try {
-    return g > 0 ? grownArea(area, g) : polygonClipping.intersection(area, ...AROUND.map((d) => moveMP(area, { x: d.x * -g, y: d.y * -g })));
-  } catch {
-    return area;
+  // (now and then the clipping can't put a round outline's pieces together: the same a little further round works)
+  if (g > 0) try { return grownArea(area, g); } catch { /* moved eight ways instead */ }
+  for (const turn of [0, 0.1, 0.23]) {
+    const moved = around(turn).map((d) => moveMP(area, { x: d.x * Math.abs(g), y: d.y * Math.abs(g) }));
+    try {
+      return g > 0 ? polygonClipping.union(area, ...moved) : polygonClipping.intersection(area, ...moved);
+    } catch { /* tried again */ }
   }
+  return area;
 }
 
 /** An outline's points, each once, with the way out of the area (a unit vector) from the edge that starts at each. */
@@ -139,7 +143,7 @@ export const hasShapeFx = (s: Shape): boolean => !!(s.glow || s.softEdge || s.be
 export interface ShapeFxPaints { under: FxPaint[]; fill: FxPaint[] | null; over: FxPaint[]; mirror?: { y: number; paints: FxPaint[] } }
 
 /** What a shape with no fill shows of itself: its outline, a line `width` wide. */
-function outlineArea(s: Shape, polys: Vec[][], area: MP, width: number): MP {
+function strokeArea(s: Shape, polys: Vec[][], area: MP, width: number): MP {
   if (width <= 0) return [];
   // (a curve that isn't closed: along it only, not back from its end to its start)
   if (isPenId(s.geo)) return polysMP(polys.flatMap((p) => flatten(inkOutline(p, width))));
@@ -153,7 +157,7 @@ function outlineArea(s: Shape, polys: Vec[][], area: MP, width: number): MP {
  */
 export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.lineWidth ?? 1): ShapeFxPaints {
   const out: ShapeFxPaints = { under: [], fill: null, over: [] };
-  const area = polysMP(polys);
+  const area = outlineArea(polys);
   if (!area.length) return out;
   const solid = 1 - Math.max(0, Math.min(1, s.transparency ?? 0));
 
@@ -165,7 +169,7 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.line
     // strips as it stands, from its bottom edge up; a point at height y shows at `turn` - y)
     const h = y2 - y1, turn = 2 * y2 + (r.dist ?? 0);
     const filled = !!s.filled || !!s.picFill, ink = filled ? colour : s.color ?? '#000000';
-    const whole = regionOf(filled ? area : outlineArea(s, polys, area, width));
+    const whole = regionOf(filled ? area : strokeArea(s, polys, area, width));
     const many = !!s.picFill || !!fillShade(s), paints: FxPaint[] = [];
     const n = 16, reach = h * Math.min(1, r.size);
     for (let i = 0; i < n; i++) {

@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
 import {
-  alignPoint, clearFocal, focalAtoms, focalKind, focalPoint, focalTarget, parseFocalPrefs, setFocal, setFocalDefault, tidyFocal, DEFAULT_FOCAL_PREFS,
+  alignPoint, clearFocal, focalAtoms, focalKind, focalPoint, focalTarget, largestRing, parseFocalPrefs, setFocal, setFocalDefault, tidyFocal, DEFAULT_FOCAL_PREFS,
 } from '../src/chem/focal';
 import { units, alignOffsets, distributeOffsets, joinGroups, POINTS, type Selection } from '../src/editor/arrange';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -38,6 +38,33 @@ function arene(doc: Doc, x: number, y: number, tail = 0): { ring: number[]; chai
   }
   return { ring, chain };
 }
+
+describe('a ring of more than 8 atoms', () => {
+  it('is the largest ring, not a phenyl on it, and can be a focal point', () => {
+    const doc = new Doc();
+    const { big, small } = doc.edit('build', () => {
+      const { ring: small } = arene(doc, 100, 0);
+      const big = Array.from({ length: 14 }, (_, k) => doc.addAtom(32 * Math.cos((2 * Math.PI * k) / 14), 32 * Math.sin((2 * Math.PI * k) / 14)).id);
+      big.forEach((a, k) => doc.addBond(a, big[(k + 1) % 14]));
+      doc.addBond(big[0], small[0]);
+      return { big, small };
+    });
+    const all = [...big, ...small];
+    expect(new Set(largestRing(doc, all, { x: 60, y: 0 }))).toEqual(new Set(big));
+    expect(alignPoint(doc, all, { x: 60, y: 0 }, 'ring')!.x).toBeCloseTo(0, 6);
+    expect(new Set(focalTarget(doc, { atoms: new Set(big), bonds: new Set() }))).toEqual(new Set(big));
+    // (fused rings: one of the two, not the line round both)
+    const two = new Doc();
+    const ids = two.edit('build', () => {
+      const { ring: r } = arene(two, 0, 0);
+      const x = [r[1], r[2]].map((id) => two.atoms.get(id)!);
+      const more = [[1.5, -1], [2.5, -0.5], [2.5, 0.5], [1.5, 1]].map(([i, j]) => two.addAtom(x[0].x + 14 * i, 14 * j).id);
+      [r[1], ...more, r[2]].forEach((a, k, l) => { if (k) two.addBond(l[k - 1], a); });
+      return [...r, ...more];
+    });
+    expect(largestRing(two, ids, { x: 0, y: 0 })).toHaveLength(6);
+  });
+});
 
 describe('focal point marks', () => {
   it('a ring, a bond or an atom, and its middle', () => {

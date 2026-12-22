@@ -3455,7 +3455,7 @@ class Reader {
       if (look.dotted) sh.dotted = true;
       if (look.line && look.lineClear) sh.lineTransparency = look.lineClear;
       if (look.width > 1.75 * doc.style.lineWidth) sh.bold = true;
-      if (look.line && sh.kind !== 'line') {
+      if (look.line) {
         const plain = sh.bold ? 2.5 * doc.style.lineWidth : doc.style.lineWidth;
         if (Math.abs(look.width - plain) > 0.01) sh.lineWidth = +look.width.toFixed(2);
       }
