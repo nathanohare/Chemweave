@@ -14,7 +14,7 @@
 //
 // The drawing is built at full size; how much it is shrunk or grown is returned as its scale.
 
-import { CHIRAL_FLAGS, Doc, type Contents, type Justify, type Shape, type TextRun } from '../model';
+import { CHIRAL_FLAGS, Doc, copyCrossing, enhancedGroupsFrom, usedStereoGroups, type Contents, type Justify, type Shape, type TextRun } from '../model';
 import type { Rect } from '../geom';
 import { atomsBox } from '../editor/arrange';
 import { freshGroups } from '../editor/groups';
@@ -151,7 +151,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
   };
   // (a repeat bracket's n or number, by its lower end, is part of what it takes up)
   const shapeRoom = (sh: Shape): Rect => {
-    const b = paintedBox(sh);
+    const b = paintedBox(sh, doc.style.lineWidth);
     if (sh.kind !== 'bracket' || !sh.repeat) return b;
     const size = repeatSize(sh), w = arialWidth(sh.repeat, size), p = repeatLabelPlace(sh, size, w);
     return unionRect(b, { x1: p.x, y1: p.y - 0.72 * size, x2: p.x + w, y2: p.y + 0.21 * size });
@@ -160,11 +160,14 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
   const between = 0.4 * textPt;
   const rowWidth = (ps: Placed[]): number => ps.reduce((w, x, i) => w + x.box.x2 + (i ? between : 0), 0);
   const segments: Part[][] = [];
+  // (each structure's AND and OR groups are its own: two racemates both drawn &1 are two mixtures, not one)
+  const usedGroups = usedStereoGroups([]);
   doc.edit('Scheme', () => {
     // a structure, `f` times its size (its labels and lines too), with its left edge at 0, centred on y = 0
     const structure = (contents: Contents, f = 1): Placed => {
       const ids = new Map<number, number>();
       const atoms: number[] = [];
+      const groups = enhancedGroupsFrom(usedGroups, contents.atoms.map((a) => a.enhStereo));
       for (const a of [...contents.atoms.filter((x) => !x.multi), ...contents.atoms.filter((x) => x.multi)]) {
         const { id, ...rest } = structuredClone(a);
         if (rest.multi) {
@@ -175,6 +178,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         delete rest.turnMorph;
         remapRefs('a', rest as unknown as Record<string, unknown>, (_kind, id) => ids.get(id));
         if (rest.ringOf && rest.ringOf.length < 3) delete rest.ringOf;
+        if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo = { ...rest.enhStereo, group: groups(rest.enhStereo.type, rest.enhStereo.group ?? 1) };
         if (f !== 1) { rest.s = (rest.s ?? 1) * f; rest.x = a.x * f; rest.y = a.y * f; }
         const n = doc.addAtom(rest.x, rest.y, a.z, rest);
         ids.set(id, n.id);
@@ -193,10 +197,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         if (f !== 1) rest.s = (rest.s ?? 1) * f;
         bondIds.set(bd.id, doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 }).id);
       }
-      for (const bd of contents.bonds) {
-        const over = bd.crossing?.map((k) => bondIds.get(k)).filter((k): k is number => k !== undefined);
-        if (over?.length && bondIds.has(bd.id)) doc.updateBond(bondIds.get(bd.id)!, { crossing: over });
-      }
+      copyCrossing(doc, contents.bonds, bondIds);
       const captions = contents.captions.map((t) => { const { id: _id, attach: _at, ...rest } = structuredClone(t); return doc.addCaption(f !== 1 ? { ...rest, x: rest.x * f, y: rest.y * f } : rest).id; });
       // what is drawn as shapes round the structure says what it is: a repeat unit's brackets and
       // number, an Abs or Rac flag (without them another compound is printed)

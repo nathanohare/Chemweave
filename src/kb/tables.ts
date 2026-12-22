@@ -45,6 +45,13 @@ export interface KbSource {
   url?: string;
 }
 
+/** Whether an entry of the imported tables' file is a table this version can show and search. */
+export function isKbTable(t: unknown): t is KbTable {
+  const isObject = (x: unknown): boolean => !!x && typeof x === 'object';
+  const v = t as KbTable;
+  return isObject(t) && typeof v.id === 'string' && Array.isArray(v.columns) && v.columns.every(isObject) && Array.isArray(v.rows) && v.rows.every(isObject);
+}
+
 export interface KbTable {
   id: string;
   title: string;
@@ -371,16 +378,28 @@ export function sortRows(rows: RowMatch[], col: KbColumn, down: boolean): RowMat
 export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColumn[], part?: string) => KbColumn[]): string {
   const clean = (v: Cell) => (v === null || v === undefined ? '' : String(v).replace(/[\t\n]+/g, ' '));
   // a number with a typographic minus or a power of ten pastes as text: in a numeric column it goes
-  // as a plain one (−6.4 as -6.4, 9.8 × 10⁻¹¹ or 9.8 x 10^-11 as 9.8E-11), which a sheet reads as a number
+  // as a plain one (−6.4 as -6.4, 9.8 × 10⁻¹¹ or 9.8 x 10^-11 as 9.8E-11), which a sheet reads as a
+  // number (a limit's as <4E-8)
+  // A number in brackets (a Hammett constant the paper marks as less certain) goes without them, since a
+  // sheet reads (0.53) as −0.53; an Uncertain column at the end then names the columns it was in.
+  const bracketed = (c: KbColumn, v: Cell) => (c.numeric && typeof v === 'string' ? /^\(([-−]?\d+(?:\.\d+)?)\)$/.exec(v.trim())?.[1] ?? null : null);
   const cell = (c: KbColumn, v: Cell) => {
-    const m = c.numeric && typeof v === 'string' ? WHOLE_NUMBER.exec(v.trim()) : null;
-    return m ? plainNumber(m) : clean(v);
+    const inner = bracketed(c, v);
+    if (inner !== null) return inner.replace('−', '-');
+    if (!c.numeric || typeof v !== 'string') return clean(v);
+    const t = v.trim();
+    const limit = /^[<>~]/.exec(t)?.[0] ?? '';
+    const m = WHOLE_NUMBER.exec(t.slice(limit.length));
+    return m ? limit + plainNumber(m) : clean(v);
   };
   // (`order`: the columns in the order the window shows them, by table part; a heading is cleaned
   // as a cell is, since an imported CSV heading can hold a line break; outside review of #1302)
   const block = (columns: KbColumn[], rs: RowMatch[], part?: string) => {
     const cols = (order ? order(columns, part) : columns).filter((c) => !c.hidden && !c.picture);
-    return [cols.map((c) => clean(c.label)).join('\t'), ...rs.map((m) => cols.map((c) => cell(c, m.row[c.key])).join('\t'))].join('\n');
+    const unsure = rs.map((m) => cols.filter((c) => bracketed(c, m.row[c.key]) !== null).map((c) => clean(c.label)).join(', '));
+    const more = unsure.some(Boolean);
+    return [[...cols.map((c) => clean(c.label)), ...(more ? ['Uncertain'] : [])].join('\t'),
+      ...rs.map((m, i) => [...cols.map((c) => cell(c, m.row[c.key])), ...(more ? [unsure[i]] : [])].join('\t'))].join('\n');
   };
   // a table in parts: each part under its title, a blank line between
   if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs, p.key)}`).join('\n\n');
@@ -388,9 +407,26 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
 }
 
 /**
+ * Whose shifts an imported column holds, by its heading, or null when it holds none. The nucleus is
+ * looked for first, anywhere in a heading that names a shift ("δ 13C (ppm)", "¹³C (ppm)"); δC and δH
+ * count only with no letter or digit after them, so "δ CDCl3" is a proton column in CDCl₃, not carbon.
+ * ppm beside another word is not a shift, "TLV (ppm)" being a concentration; a column named just ppm is.
+ */
+function headingShift(heading: string): '1H' | '13C' | null {
+  const h = heading.normalize('NFKC').trim(); // (¹³C as 13C)
+  const named = /shift|ppm|δ/i.test(h);
+  const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?([ch])(?![a-z0-9])/i.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
+  if (lead) return /c$/i.test(lead[1]) ? '13C' : '1H';
+  // (not carbon monoxide's ppm, a concentration)
+  if (named && /\bcarbon\b(?!\s+(?:mon|di|tetra|black))/i.test(h)) return '13C';
+  // (ppm beside a deuterated solvent's name, "CDCl3 (ppm)", "(CD3)2SO", "d6-DMSO", "TFA-d", or plain DMSO's, heads a column of an impurity table)
+  return /shift|δ|^\(?ppm\)?$/i.test(h) || (named && /\bproton\b|\bNMR\b|\b(?:CDCl3|CD2Cl2|C6D6|D2O|DMSO)\b|\bCD3|\bd\d{0,2}-|-d\d{0,2}\b/i.test(h)) ? '1H' : null;
+}
+
+/**
  * A table typed or pasted by the user, or saved from a spreadsheet as CSV or tab-separated text:
- * the first line names the columns. Columns named like "1H", "δH", "13C" or "shift" are searched as
- * shifts; a column called Solvent, Nucleus or Kind gets a filter list.
+ * the first line names the columns. Columns named like "1H", "δH", "13C" or "shift" (headingShift) are
+ * searched as shifts; a column called Solvent, Nucleus or Kind gets a filter list.
  */
 export function parseUserTable(text: string, title: string, id: string): KbTable | null {
   const plain = text.replace(/\r\n?/g, '\n');
@@ -465,9 +501,8 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     while (used.has(key)) key += '_';
     used.add(key);
     const c: KbColumn = { key, label: h };
-    if (/^(1h|δ ?h|h shift|1h shift|1h \(ppm\))/i.test(h)) c.shift = '1H';
-    else if (/^(13c|δ ?c|c shift|13c shift|13c \(ppm\))/i.test(h)) c.shift = '13C';
-    else if (/shift|ppm|δ/i.test(h)) c.shift = '1H';
+    const shift = headingShift(h);
+    if (shift) c.shift = shift;
     if (/^(solvent|nucleus|kind|type|class|group)$/i.test(h)) c.filter = true;
     return c;
   });
@@ -476,7 +511,8 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     const r: Record<string, Cell> = {};
     columns.forEach((c, i) => {
       const v = cells[keep[i].i] ?? '';
-      r[c.key] = v === '' ? null : /^-?\d+(?:\.\d+)?$/.test(v) ? Number(v) : v;
+      // (kept as typed when the number would be written another way: a lot 00123, a shift 7.20, 20 digits)
+      r[c.key] = v === '' ? null : /^-?\d+(?:\.\d+)?$/.test(v) && String(Number(v)) === v ? Number(v) : v;
     });
     return r;
   });

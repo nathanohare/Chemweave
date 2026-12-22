@@ -62,9 +62,9 @@ describe('An address shown without its user name and password', () => {
 describe('Get Data ▸ From Web with a user name and password in the address', () => {
   it('the list of queries names the source without them', () => {
     const url = 'https://jdoe@example.com:pa/ss@example.org/x.csv?page=2';
-    expect(sourceText({ kind: 'web', url, table: 0 })).toBe('Web: https://example.org/x.csv?page=2 (table 1)');
-    expect(sourceText({ kind: 'json', url, path: 'rows' })).toBe('JSON: https://example.org/x.csv?page=2 (rows)');
-    expect(sourceText({ kind: 'text', file: 'https://jdoe:SECRET@example.org', delimiter: 'auto' })).toBe('Text/CSV: example.org');
+    expect(sourceText({ kind: 'web', url, table: 0 })).toBe('Web: https://example.org/x.csv?… (table 1)');
+    expect(sourceText({ kind: 'json', url, path: 'rows' })).toBe('JSON: https://example.org/x.csv?… (rows)');
+    expect(sourceText({ kind: 'text', file: 'https://jdoe:SECRET@example.org', delimiter: 'auto' })).toBe('Text/CSV: https://example.org');
   });
 
   it('neither the message while it is read nor the query\'s name holds them', async () => {
@@ -74,7 +74,7 @@ describe('Get Data ▸ From Web with a user name and password in the address', (
     const q = new SheetQueries({ view: { wb: new Workbook() } as unknown as SheetView, flash: (m) => { said.push(m); } });
     const start = vi.spyOn(q as unknown as { start: (...a: unknown[]) => void }, 'start').mockImplementation(() => {});
     await q.fromWeb();
-    expect(said[0]).toBe('Reading https://example.org…');
+    expect(said[0]).toBe('Reading example.org…');
     // (the source keeps the address as typed, to read it again)
     expect(start.mock.calls[0][0]).toMatchObject({ kind: 'text', file: answer.url });
     expect(start.mock.calls[0][2]).toBe('example.org');

@@ -7,6 +7,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import { REPO_URL } from '../feedback';
 import { scrollToItem } from './motion';
 import { dragPress } from './drag-press';
+import { onFootChange, placeAboveFoot } from './float-box';
 import { windowOpened } from './window-open';
 export { guideSpot } from './guide-spot';
 
@@ -161,6 +162,9 @@ export function resolveLink(from: string, href: string): { page: string; anchor:
 /** One section of a page, with the text a search looks in. */
 interface GuideSection { heading: string; anchor: string; lower: string }
 
+/** The least height it is given (its min-height in app.css). */
+const LEAST_H = 240;
+
 export class GuideWindow {
   private el: HTMLDivElement | null = null;
   private article!: HTMLElement;
@@ -184,6 +188,7 @@ export class GuideWindow {
   async open(page = 'README.md', anchor = ''): Promise<void> {
     this.build();
     this.el!.hidden = false;
+    this.keepAboveBar();
     windowOpened(this.el!);
     await this.loadAll();
     this.history = [];
@@ -192,6 +197,11 @@ export class GuideWindow {
 
   close(): void {
     if (this.el) this.el.hidden = true;
+  }
+
+  /** Not over the status bar, where it is now. */
+  private keepAboveBar(): void {
+    if (this.el && this.isOpen) placeAboveFoot(this.el, this.el.getBoundingClientRect().top, LEAST_H);
   }
 
   private build(): void {
@@ -232,6 +242,7 @@ export class GuideWindow {
     this.wireDrag(el.querySelector('.gw-head')!, el);
     document.body.append(el);
     this.el = el;
+    onFootChange(() => this.keepAboveBar());
   }
 
   private async loadAll(): Promise<void> {
@@ -377,7 +388,7 @@ export class GuideWindow {
       head.setPointerCapture(e.pointerId);
       const move = (m: PointerEvent) => {
         el.style.left = `${Math.max(0, Math.min(innerWidth - 80, m.clientX - dx))}px`;
-        el.style.top = `${Math.max(0, Math.min(innerHeight - 40, m.clientY - dy))}px`;
+        placeAboveFoot(el, m.clientY - dy, LEAST_H);
         el.style.right = 'auto';
       };
       // (a drag the browser takes over, as a touch gesture, ends in pointercancel and not pointerup)

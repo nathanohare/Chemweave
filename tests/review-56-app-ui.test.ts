@@ -206,21 +206,20 @@ describe('a paste into a comment box', () => {
     window.removeEventListener(type, on);
     return n;
   }
-  it('reaches the window from a plain text area, a new comment\'s and a reply\'s, which types in a copied drawing\'s SMILES', () => {
+  it('reaches the window from a text box, a new comment\'s and a reply\'s, which types in a copied drawing\'s SMILES', () => {
     const first = card(false), old = card(false, false);
     document.body.replaceChildren(first, old);
     [...old.querySelectorAll('button')].find((b) => b.textContent === 'Reply')!.click();
     const boxes = [...document.querySelectorAll<HTMLElement>('textarea.cmt-input')];
     expect(boxes).toHaveLength(2);
-    for (const box of boxes) {
+    // (the rich box pastes by itself, but leaves an older clipboard's text to the window to refuse)
+    const rich = card(true);
+    document.body.append(rich);
+    for (const box of [...boxes, rich.querySelector<HTMLElement>('.cmt-rich')!]) {
       expect(heard(box, 'paste')).toBe(1);
       // the other keys and commands stay the comment's
       for (const t of ['copy', 'cut', 'keydown', 'keyup', 'keypress']) expect(heard(box, t), t).toBe(0);
     }
-  });
-  it('stays in the rich text box, which reads the clipboard itself', () => {
-    document.body.replaceChildren(card(true));
-    expect(heard(document.querySelector<HTMLElement>('.cmt-rich')!, 'paste')).toBe(0);
   });
 });
 

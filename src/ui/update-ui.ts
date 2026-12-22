@@ -5,6 +5,7 @@
 // that can't be kept.
 
 import { appVersion, findRelease, notesSince, newestNotes, noteLine, publishedReleases, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
+import { onFootChange, windowFoot } from './float-box';
 import { ask, askChoice } from './ask';
 
 export interface UpdateHost {
@@ -41,6 +42,8 @@ export class UpdateUI {
   /** Watches for the What's New card leaving the page some other way than its Close button. */
   private watch: MutationObserver | null = null;
   private busy = false;
+  /** Stops following the status bar (while a card shows). */
+  private following: (() => void) | null = null;
   /** Tabs the person agreed to lose unsaved changes to (Install Anyway): not kept, and not a reason to stop. */
   unkeptAgreed: string[] = [];
 
@@ -94,6 +97,7 @@ export class UpdateUI {
     this.watch?.disconnect();
     this.watch = null;
     if (this.box?.isConnected) this.box.hidden = false;
+    this.placeCards();
   }
 
   private offer(r: Release, channel: UpdateChannel = this.host.channel()): void {
@@ -125,14 +129,26 @@ export class UpdateUI {
       return b;
     };
     button('Install and Restart', () => void this.install(r, bar, row), true);
-    button('Later', () => { box.remove(); this.box = null; });
-    button('Skip This Version', () => { this.host.skip(r.version); box.remove(); this.box = null; });
+    const away = () => { box.remove(); this.box = null; this.placeCards(); };
+    button('Later', away);
+    button('Skip This Version', () => { this.host.skip(r.version); away(); });
     box.append(h, p, bar, row);
     // (found by the quiet check, under an open What's New card it waits, and shows when that card goes)
     this.newsGone();
     box.hidden = !!this.news?.isConnected;
     document.body.append(box);
     this.box = box;
+    this.placeCards();
+  }
+
+  /** Both cards in the corner: above the status bar, and What's New above an offer that shows. */
+  private placeCards(): void {
+    const foot = window.innerHeight - windowFoot() + 16;
+    const offer = this.box?.isConnected ? this.box : null;
+    if (offer) offer.style.bottom = `${foot}px`;
+    if (this.news?.isConnected) this.news.style.bottom = `${offer && !offer.hidden ? foot + offer.getBoundingClientRect().height + 8 : foot}px`;
+    if ((offer || this.news?.isConnected) && !this.following) this.following = onFootChange(() => this.placeCards());
+    else if (!offer && !this.news?.isConnected) { this.following?.(); this.following = null; }
   }
 
   /**
@@ -225,10 +241,10 @@ export class UpdateUI {
     box.append(h, list, row);
     const offer = this.box?.isConnected ? this.box : null;
     // (an update being installed keeps its progress showing: the notes go above it)
-    if (offer && this.busy) box.style.bottom = `${16 + offer.getBoundingClientRect().height + 8}px`;
-    else if (offer) offer.hidden = true;
+    if (offer && !this.busy) offer.hidden = true;
     document.body.append(box);
     this.news = box;
+    this.placeCards();
     if (typeof MutationObserver !== 'undefined') {
       this.watch = new MutationObserver(() => { if (!box.isConnected) this.newsGone(); });
       this.watch.observe(document.body, { childList: true });
@@ -289,6 +305,8 @@ export class UpdateUI {
       if (at.stage === 'closing') this.host.keepFailed?.();
       bar.textContent = `The update didn’t install: ${why}`;
       row.hidden = false;
+      // (taller now, with its reason and its buttons back: the notes over it move up)
+      this.placeCards();
     } finally {
       this.busy = false;
     }

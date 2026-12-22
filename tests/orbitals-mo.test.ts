@@ -552,3 +552,21 @@ describe('MO diagrams', () => {
     expect(fromChoices(hf.levels).map((c) => c.value)).toContain('right|2s');
   });
 });
+
+it('an orbital made from one level of each side is made from both once the two have one name, though another level keeps the old one', () => {
+  const spec: MoSpec = {
+    titles: ['A', 'Example', 'B'], axis: false, relative: true,
+    levels: [
+      { column: 'left', label: 'aa', e: 0.2, n: 1, electrons: 0 },
+      { column: 'right', label: 'aa', e: 0.4, n: 1, electrons: 0 },
+      { column: 'right', label: 'bb', e: 0.2, n: 1, electrons: 0 },
+      { column: 'middle', label: 'm', e: 0.1, n: 1, electrons: 0, from: 'aa, bb', fromSide: 'each' },
+    ],
+  };
+  const mo = withLevel(spec, 0, { label: 'bb' }).levels[3];
+  expect(mo.from).toBe('bb');
+  expect(mo.fromSide).toBeUndefined();
+  expect(fromValue(mo)).toBe('both|bb');
+  // (another name: still one of each side)
+  expect(withLevel(spec, 0, { label: 'cc' }).levels[3]).toMatchObject({ from: 'cc, bb', fromSide: 'each' });
+});

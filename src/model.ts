@@ -3,9 +3,9 @@
 // be undone as one step.
 
 import type { SectionBreak, Embedded } from './document/document';
-import { Vec, Rect, boundSweep } from './geom';
+import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
-import { arrowPoints, gluePoint, paintedBox } from './objects';
+import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
@@ -416,6 +416,16 @@ export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (E
   };
 }
 
+/** On copies of bonds (`ids`: each bond of `from` to its copy), the bonds a file said each one crosses are their own copies. */
+export function copyCrossing(doc: Doc, from: Iterable<Bond>, ids: ReadonlyMap<number, number>): void {
+  for (const b of from) {
+    const to = ids.get(b.id);
+    if (to === undefined || !b.crossing) continue;
+    const crossing = b.crossing.map((x) => ids.get(x)).filter((x): x is number => x !== undefined);
+    doc.updateBond(to, { crossing: crossing.length ? crossing : undefined });
+  }
+}
+
 /** An enhanced stereo label as drawn: abs, &1, or1. */
 export function enhancedText(e: EnhancedStereo): string {
   return e.type === 'abs' ? 'abs' : e.type === 'and' ? `&${e.group ?? 1}` : `or${e.group ?? 1}`;
@@ -463,17 +473,26 @@ export interface StereoInfo {
   undecided?(kind: 'a' | 'b', id: number): boolean;
   /** True while what the rules work out is what they first worked out for it: its structure hasn't changed since. */
   asFirst?(kind: 'a' | 'b', id: number): boolean;
+  /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
+  firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
   /** Changes whenever a label does. */
   readonly version?: number;
+  /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
+  readonly settled?: boolean;
 }
 
 /**
  * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
  * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
- * live, and are swapped for another tab's when one comes to the front). Null for null.
+ * live, and are swapped for another tab's when one comes to the front). Null for null, and while
+ * the labels are still being worked out: the copy then has its own worked out. Not with `passing`,
+ * for a copy drawn at once and let go (a moving part, a frame of a turn): it is given what is known
+ * and never asks the engine itself, and whoever draws it does so again once more is known.
  */
-export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
+export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>, passing = false): StereoInfo | null {
   if (!info) return null;
+  // (nothing asked of the engine for it: nothing to keep)
+  if (!passing && (info.settled === false || (info.settled && !info.version))) return null;
   type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
   const keep = (kind: 'a' | 'b', id: number): Kept => ({
     label: kind === 'a' ? info.atom(id) : info.bond(id),
@@ -491,6 +510,25 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
     version: info.version ?? 0,
   };
+}
+
+/**
+ * Give `out`, a copy of part of a drawing with the same ids, the labels of the drawing as they are now.
+ * Where they are still being worked out the copy has its own worked out (frozenStereo), and is told what the
+ * rules first said of the labels from ChemDraw's file: one whose structure was edited since is not the file's any more.
+ */
+export function carryStereo(out: Doc, info: StereoInfo | null): void {
+  out.stereo = frozenStereo(info, out.atoms.keys(), out.bonds.keys());
+  if (out.ownsStereo || !info?.firstOf) return;
+  const first = new Map<string, string | null>();
+  const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
+    if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
+    const l = info.firstOf!(kind, x.id);
+    if (l !== undefined) first.set(kind + x.id, l);
+  };
+  for (const a of out.atoms.values()) add('a', a);
+  for (const b of out.bonds.values()) add('b', b);
+  if (first.size) out.firstLabels = first;
 }
 
 export interface Bond {
@@ -1745,8 +1783,12 @@ export interface TableCell {
   rowSpan?: number;
   /** The cell's background colour (Word's shading; on slides, over the table style's own). */
   fill?: string;
+  /** Slides and drawings: the cell shows no fill where its table style gives one (PowerPoint's Shading ▸ No Fill). */
+  noFill?: true;
   /** Documents: where the text sits up and down in a cell taller than it (top when left out). */
   valign?: 'center' | 'bottom';
+  /** Documents: the way its text runs in Word (w:textDirection), kept for Word; shown across here. */
+  textDir?: 'tbRl' | 'btLr' | 'lrTbV' | 'tbRlV' | 'tbLrV';
   /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
   fig?: { w: number; h: number };
   /** Documents: the cell's own borders (Word's cell borders), over the table style's. */
@@ -1822,6 +1864,8 @@ export interface TableData {
    * see deck/table-styles.ts); in documents Word's, by its style id (document/table-styles.ts).
    */
   style?: string;
+  /** Slides and drawings: the color of a PowerPoint `style`, #rrggbb, where its deck's theme gives it another than Office's own. */
+  styleColor?: string;
   /** Which parts the style picks out (PowerPoint's and Word's Table Style Options). */
   look?: TableLook;
   /** Documents: the margins of every cell (Word's default cell margins), when not the standard ones. */
@@ -2016,8 +2060,17 @@ export function renameOldTorsionCharts(shapes: Iterable<Shape>): void {
   for (const s of shapes) if (s.torsion && s.name === OLD_TORSION_NAME) s.name = 'Torsional energy chart';
 }
 
+/** Frame.speciesAtoms with each atom's new number (`to`); one with none is 0, so the others keep their places in the list. */
+export const mapSpeciesAtoms = (species: number[][], to: (id: number) => number | undefined): number[][] =>
+  species.map((ids) => (Array.isArray(ids) ? ids.map((id) => (id ? to(id) ?? 0 : 0)) : []));
+
 export interface Frame {
   atoms: number[];
+  /**
+   * An energy diagram's drawn species, in drawing order: the atom made for each atom of the species' stored
+   * structure, in that structure's order, 0 for one no longer there. The next redraw finds the species by it.
+   */
+  speciesAtoms?: number[][];
   captions: number[];
   arrows: number[];
   shapes: number[];
@@ -2076,14 +2129,25 @@ export class Doc {
    * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts).
    */
   kept: { xml: string; refs: Record<string, string> }[] = [];
-  /** Live R/S and E/Z labels from the chemistry engine (not saved, not undone). */
-  stereo: StereoInfo | null = null;
+  /**
+   * R/S and E/Z labels from the chemistry engine (not saved, not undone): the window's drawing has
+   * live ones, a copy the ones it was made with, and any other drawing (a slide not showing, a
+   * document's figure, a cell's structure) those `offScreenStereo` gives, set where there is an engine.
+   */
+  get stereo(): StereoInfo | null { return this.ownStereo ?? Doc.offScreenStereo?.(this) ?? null; }
+  set stereo(info: StereoInfo | null) { this.ownStereo = info; }
+  private ownStereo: StereoInfo | null = null;
+  /** It has labels of its own, not the ones `offScreenStereo` gives. */
+  get ownsStereo(): boolean { return !!this.ownStereo; }
+  /** For a copy whose labels are still to be worked out: what the rules first said of its labels from ChemDraw's file, by 'a' or 'b' and the id (carryStereo). */
+  firstLabels: ReadonlyMap<string, string | null> | null = null;
+  static offScreenStereo: ((doc: Doc) => StereoInfo) | null = null;
   /** Formatting of placeholder text by kind (from a slide master); null outside slides. */
   textStyles: Partial<Record<Placeholder, TextBase>> | null = null;
   /** Called each time an undoable change is recorded (a slide deck keeps one history across its slides). */
   onCommit: (() => void) | null = null;
   /** Called when amend() adds to the last step instead of making a new one. */
-  onAmend: (() => void) | null = null;
+  onAmend: ((keptRedo: boolean) => void) | null = null;
   /** Called when the newest step is taken back as if never made (dropStep), for a listener counting steps. */
   onDrop: (() => void) | null = null;
   /**
@@ -2110,6 +2174,8 @@ export class Doc {
    * different drawing.
    */
   restores = 0;
+  /** `version` with `restores`: what a memo of something worked out from the drawing is kept by, never the same for two different drawings here. */
+  get stamp(): string { return `${this.version}/${this.restores}`; }
   /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
   amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
@@ -2154,6 +2220,16 @@ export class Doc {
   private born: Partial<Record<Kind, Map<number, number>>> = {};
   private births = 0;
   private undoStack: UndoEntry[] = [];
+  /** The text of each caption the last step changed, before it and after it (a slide's animations of single paragraphs follow it). */
+  lastTexts(): Map<number, { was: TextRun[]; now: TextRun[] }> {
+    const out = new Map<number, { was: TextRun[]; now: TextRun[] }>();
+    const step = this.undoStack[this.undoStack.length - 1];
+    for (const [key, was] of step?.before ?? []) {
+      const now = key[0] === 'c' ? step.after.get(key) : null;
+      if (was && now) out.set(Number(key.slice(1)), { was: (was as Caption).runs, now: (now as Caption).runs });
+    }
+    return out;
+  }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];
@@ -2276,8 +2352,10 @@ export class Doc {
    * Changes worked out after the last step finished (a caption's masses, from the chemistry
    * engine): they join that step, so one undo takes back both. With nothing to join, they make
    * a step of their own.
+   * `derived`: text worked out from the drawing (a caption's masses), never a change of the
+   * person's: what was undone can still be redone, and with no step to join it makes none.
    */
-  amend(label: string, fn: () => void, onto?: object): void {
+  amend(label: string, fn: () => void, onto?: object, derived = false): void {
     if (this.tx) { fn(); return; }
     // (onto: the step this belongs to; another on top of it, or it undone, and this is a step of its own;
     // coordinators #932, from #916)
@@ -2295,19 +2373,25 @@ export class Doc {
     }
     if (!tx.before.size) return;
     // a change made after an undo: what was undone can't be redone over it any more (as commit does)
-    this.redoStack.length = 0;
-    if (!last) {
+    if (derived) {
+      // (the next step to redo that changes the same things starts from them as they are now, so
+      // undoing it again brings back this text, not the one before it)
+      for (const key of tx.before.keys()) {
+        for (let i = this.redoStack.length - 1; i >= 0; i--) if (this.redoStack[i].before.has(key)) { this.redoStack[i].before.set(key, this.snapshot(key)); break; }
+      }
+    } else this.redoStack.length = 0;
+    if (!last && !derived) {
       for (const key of tx.before.keys()) tx.after.set(key, this.snapshot(key));
       this.undoStack.push(tx);
       this.onCommit?.();
     } else {
-      for (const [key, was] of tx.before) {
+      if (last) for (const [key, was] of tx.before) {
         if (!last.before.has(key)) last.before.set(key, was);
         last.after.set(key, this.snapshot(key));
       }
       // no new step: a listener counting steps (Slides' undo across slides) must not count one
       this.amends++;
-      this.onAmend?.();
+      this.onAmend?.(derived);
     }
   }
 
@@ -2344,6 +2428,10 @@ export class Doc {
   get inStep(): boolean { return !!this.tx; }
   canUndo(): boolean { return this.undoStack.length > 0; }
   canRedo(): boolean { return this.redoStack.length > 0; }
+  /** Does a step that can be redone change any of these things (keys such as "a12")? */
+  redoHolds(keys: readonly string[]): boolean {
+    return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
+  }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
@@ -2508,7 +2596,7 @@ export class Doc {
     } else {
       // its glow, shadow and reflection reach past its box (and a turned shape's corners stick out):
       // all it paints, as the renderer finds what to draw in a tile (paintedBox)
-      const b = paintedBox(e as Shape);
+      const b = paintedBox(e as Shape, this.style.lineWidth);
       this.dirtyRects.push({ x1: b.x1 - 4, y1: b.y1 - 4, x2: b.x2 + 4, y2: b.y2 + 4 });
     }
   }
@@ -3437,7 +3525,8 @@ export class Doc {
 
   /**
    * The room a caption takes, as bounds() counts it: its text measured (every line of it), at
-   * least the stored width when it has one.
+   * least the stored width when it has one (a file's; text made bigger since runs past it). Turned
+   * text: the box round it as it is turned.
    */
   captionExtent(c: Caption): Rect {
     // (a guess past a short caption at the page's edge adds a page; each caption's layout is kept
@@ -3450,7 +3539,8 @@ export class Doc {
     }
     const b = memo.box;
     const bottom = Math.max(c.y + 4, c.y + b.y2, c.fit && c.boxH ? c.y + b.y1 + c.boxH : -Infinity);
-    return { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + (c.width === undefined ? b.x2 : c.width), y2: bottom };
+    const box = { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + Math.max(b.x2, c.width ?? -Infinity), y2: bottom };
+    return c.rot ? boxOf(turnedCorners(box, c, c.rot)) : box;
   }
 
   private measureBounds(): Rect | null {
@@ -3460,7 +3550,7 @@ export class Doc {
     for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12)) grow(p.x, p.y);
     // (a shape as painted: turned, a bracket's other half, a shadow; #797, from #753)
-    for (const s of this.shapes.values()) { const b = paintedBox(s); grow(b.x1, b.y1); grow(b.x2, b.y2); }
+    for (const s of this.shapes.values()) { const b = paintedBox(s, this.style.lineWidth); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     if (x1 === Infinity) return null;
     return { x1, y1, x2, y2 };
   }

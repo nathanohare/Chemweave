@@ -12,7 +12,7 @@
 // Structures can sit in items, as they can in a table's cells: see "Structures held in items".
 
 import { maxOf, minOf } from '../io/min-max';
-import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type ParaStyle, type Shape, type TextRun } from '../model';
+import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type MadeLabel, type ParaStyle, type Shape, type TextRun } from '../model';
 import { POINTS, selectionBox, type Measure, type Selection } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
@@ -22,13 +22,14 @@ import { chemRuns } from '../text/chemtext';
 import { labelParts, placeContents, type LabelPart } from './energy';
 import { arialWidth } from '../text-metrics';
 import { tint } from '../colours';
+import { hash52 } from '../chem/nmr/env';
 import { frameBox } from '../editor/frames';
 import { hasPins, followPins } from '../chem/pins';
 import { moveStructure, repeatBracketsOf, structureMover, structureRemover } from '../chem/move-structure';
-import { gluePoint, shapeBox } from '../objects';
+import { arrowPoints, boxOf, gluePoint, shapeBox } from '../objects';
 import { HEX_CELL, geoDef, sectorBox, sectorId, sliceId, textArea } from './geo';
-import { findIcons, iconsLoaded, isIconId, ICON_PREFIX } from './icons';
-import { axisMarks, parseTaskLine, placeOnAxis, type TimeSpan } from './timescale';
+import { findIcons, iconsLoaded, isIconId, leadingIcon, ICON_PREFIX } from './icons';
+import { earlierTaskLine, markedAxis, parseTaskLine, placeOnAxis, type TimeSpan } from './timescale';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
 
@@ -50,7 +51,10 @@ export interface DiagramData {
   shadow: boolean;
   /** Text size in points; left out, the text is made as big as fits (the same size in every shape). */
   size?: number;
-  /** The box it is drawn in, in points. */
+  /**
+   * The box it was asked to fill, in points. What is drawn can be smaller (a row of boxes in a tall
+   * box), so this is not always the size of its frame.
+   */
   w: number;
   h: number;
   /** Space held in an item for a structure, by the item's line number (from 1): the structure's width and height in points. */
@@ -61,7 +65,20 @@ export interface DiagramData {
    * so a line changed elsewhere (in a shape, or in PowerPoint) simply shows its own text.
    */
   rich?: { [line: string]: LabelPart[] };
+  /**
+   * What each shape that holds words said when they were last taken into `text`, by the shape's name:
+   * the lines it shows (a lane's name cell: the lines naming that lane) and its words. Words typed
+   * into it are told by it from words drawn. Files from earlier versions haven't got it.
+   */
+  drawn?: { [name: string]: DrawnWords };
+  /**
+   * The drawing `drawn` tells of (labelsKey). A version from before `drawn` hands it on as it was when it draws the
+   * diagram again its own way: then this no longer fits the labels on the frame, and `drawn` is not gone by.
+   */
+  drawnAs?: string;
 }
+
+export interface DrawnWords { lines: number[]; said: string }
 
 export const DIAGRAM_CATEGORIES = ['List', 'Process', 'Timeline', 'Cycle', 'Hierarchy', 'Relationship', 'Matrix', 'Pyramid'] as const;
 export type DiagramCategory = (typeof DIAGRAM_CATEGORIES)[number];
@@ -138,7 +155,6 @@ export interface DiagramItem {
 
 const LEAD = /^[\t ]*/;
 const BULLET = /^[•\-*–·▪◦]\s+/;
-const ICON = /^\[([a-z0-9-]+)\]\s*/i;
 
 /** Whether a layout reads "[name]" in front of a line as its icon (only the icon list draws icons). */
 export const readsIcons = (layout: string | undefined): boolean => layout === undefined || layout === 'icon-list';
@@ -154,8 +170,8 @@ export function lineParts(line: string, icons = true): { level: number; text: st
   for (const ch of lead) level += ch === '\t' ? 1 : 0.5;
   let text = line.slice(lead.length).trim().replace(BULLET, '');
   let icon: string | undefined;
-  const m = icons ? ICON.exec(text) : null;
-  if (m) { icon = ICON_PREFIX + m[1].toLowerCase(); text = text.slice(m[0].length); }
+  const tag = icons ? leadingIcon(text) : null;
+  if (tag) { icon = ICON_PREFIX + tag.name; text = text.slice(tag.length); }
   // a line of just "[]" is an item without words: room for a structure and nothing else
   if (/^\[\s*\]$/.test(text)) text = '';
   return { level: Math.floor(level + 1e-9), text, ...(icon ? { icon } : {}) };
@@ -193,7 +209,7 @@ export function setItemText(text: string, n: number, words: string, icons = true
     if (!line.trim() || ++k !== n) return line;
     const lead = LEAD.exec(line)![0];
     const rest = line.slice(lead.length);
-    const icon = icons ? ICON.exec(rest.replace(BULLET, ''))?.[0] ?? '' : '';
+    const own = rest.replace(BULLET, ''), icon = icons ? own.slice(0, leadingIcon(own)?.length ?? 0) : '';
     return lead + icon + words;
   }).join('\n');
 }
@@ -250,6 +266,8 @@ export interface PartShape {
   fig?: NonNullable<DiagramData['figs']>[string];
   /** A ceiling on the text size in points when fitting (rows with width to spare, such as a Gantt chart's). */
   sizeCap?: number;
+  /** A swimlane's name cell: which lane, from 1. */
+  lane?: number;
 }
 
 /** A line or arrow of a diagram, from the diagram's top left; `from`/`to` stick it to shapes (index, side). */
@@ -287,9 +305,43 @@ function grid(n: number, w: number, h: number, g: number, aspect = 1.6): { c: nu
 const leaves = (it: DiagramItem): number => (it.kids.length ? it.kids.reduce((a, k) => a + leaves(k), 0) : 1);
 const depth = (it: DiagramItem): number => 1 + Math.max(0, maxOf(it.kids.map(depth)));
 
+/** The box round a layout's parts, as a frame round them has it (stuck lines run between shapes, so only free ones count). */
+function laidBox(d: DiagramData, laid: DiagramLaid): Rect {
+  const boxes = [
+    ...laid.shapes.map((p) => p.box),
+    ...laid.lines.filter((l) => !l.from && !l.to).map((l) => boxOf(arrowPoints({ tail: l.tail, head: l.head, sweep: l.sweep ?? 0 }))),
+  ];
+  if (!boxes.length) return R(0, 0, d.w, d.h);
+  return { x1: minOf(boxes.map((b) => b.x1)), y1: minOf(boxes.map((b) => b.y1)), x2: maxOf(boxes.map((b) => b.x2)), y2: maxOf(boxes.map((b) => b.y2)) };
+}
+
+/**
+ * The layout's parts filling the diagram's box. A round layout works from a circle in the box, and an
+ * odd number of circles round it reaches neither the sides nor the bottom: it is laid out bigger
+ * until it touches, in the middle of the box, so that a diagram keeps its size when drawn again.
+ */
+function filledParts(d: DiagramData): DiagramLaid {
+  let parts = layoutParts(d);
+  let b = laidBox(d, parts), at = d;
+  for (let pass = 0; pass < 16; pass++) {
+    const k = Math.min(d.w / Math.max(1, b.x2 - b.x1), d.h / Math.max(1, b.y2 - b.y1));
+    // (gaps don't shrink below a few points, so a tiny one can come out too big and is brought back)
+    if (at === d ? k < 1 + 1e-5 : Math.abs(k - 1) < 1e-5) break;
+    at = { ...at, w: at.w * k, h: at.h * k };
+    parts = layoutParts(at);
+    b = laidBox(d, parts);
+  }
+  if (at === d) return parts;
+  const dx = (d.w - b.x1 - b.x2) / 2, dy = (d.h - b.y1 - b.y2) / 2;
+  const move = (p: Vec): Vec => ({ x: p.x + dx, y: p.y + dy });
+  for (const p of parts.shapes) p.box = { x1: p.box.x1 + dx, y1: p.box.y1 + dy, x2: p.box.x2 + dx, y2: p.box.y2 + dy };
+  for (const l of parts.lines) { l.tail = move(l.tail); l.head = move(l.head); }
+  return parts;
+}
+
 /** The layout's parts, each item's shape marked with the space its held structure needs. */
 function lay(d: DiagramData): DiagramLaid {
-  const parts = layoutParts(d);
+  const parts = filledParts(d);
   if (!d.figs) return parts;
   for (const [line, part] of wordShapes(parts)) {
     const need = d.figs[String(line)];
@@ -525,21 +577,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
     case 'swimlane': {
       // lanes in the order they're first named, each a band across with its name in a cell at the
       // left; the steps run left to right in the order written, one column each
-      const laneNames: string[] = [];
-      const laneNo = (name: string): number => {
-        const k = laneNames.indexOf(name);
-        return k >= 0 ? k : laneNames.push(name) - 1;
-      };
-      const steps: { item: DiagramItem; words: string; lane: number }[] = [];
-      let lane = -1;
-      for (const it of items) {
-        const said = laneSplit(it.text);
-        if (said) lane = laneNo(said.lane);
-        else if (lane < 0) lane = laneNo('');
-        // "Lane:" with nothing after it only fixes where that lane goes
-        if (said && !said.step) continue;
-        steps.push({ item: it, words: said ? said.step : it.text, lane });
-      }
+      const { names: laneNames, steps } = swimLanes(items);
       if (!laneNames.length) return out(1);
       const titled = laneNames.some((name) => name !== '');
       // the name cells: 60 wide, kept between a tenth and 18% of the diagram's width
@@ -547,7 +585,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
       const laneH = h / laneNames.length;
       laneNames.forEach((name, k) => {
         shapes.push({ geo: 'rect', box: R(headW, k * laneH, w - headW, laneH), role: 'sub', tone: k });
-        if (titled) shapes.push({ geo: 'rect', box: R(0, k * laneH, headW, laneH), role: 'item', head: plainItem(name), tone: k, group: 'lanes' });
+        if (titled) shapes.push({ geo: 'rect', box: R(0, k * laneH, headW, laneH), role: 'item', head: plainItem(name), tone: k, group: 'lanes', lane: k + 1 });
       });
       const colW = (w - headW) / Math.max(1, steps.length);
       const listed = steps.some((s) => s.item.kids.length > 0);
@@ -575,7 +613,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
       // across them; the time scale runs along the top, with light grid lines down from its marks
       const rows = items.flatMap((top) => withKids(top));
       const parsed = rows.map((it) => parseTaskLine(it.text));
-      const { spans, axis } = placeOnAxis(parsed.map((p) => p?.when ?? null));
+      const { spans, axis: whole } = placeOnAxis(parsed.map((p) => p?.when ?? null));
       const rowNo = new Map(rows.map((it, k) => [it, k]));
       const summary = (k: number): TimeSpan | null => {
         const under = withKids(rows[k]).slice(1).map((it) => spans[rowNo.get(it)!]).filter((s): s is TimeSpan => !!s);
@@ -585,23 +623,26 @@ function layoutParts(d: DiagramData): DiagramLaid {
       const toneOf = new Map<DiagramItem, number>();
       items.forEach((top, k) => { for (const it of withKids(top)) toneOf.set(it, k); });
       const nameW = Math.min(0.3 * w, Math.max(0.2 * w, 84));
-      const scaleH = axis ? Math.min(0.12 * h, Math.max(14, h / (rows.length + 2))) : 0;
+      const scaleH = whole ? Math.min(0.12 * h, Math.max(14, h / (rows.length + 2))) : 0;
       const rowH = (h - scaleH) / rows.length;
       const indentStep = Math.min(12, 0.04 * w);
       const left = nameW + g, right = w - 1;
+      const { axis, marks } = whole ? markedAxis(whole, (right - left) / 34) : { axis: null, marks: [] };
       const xAt = (v: number) => (axis ? left + ((v - axis.lo) / (axis.hi - axis.lo)) * (right - left) : left);
       if (axis) {
-        const marks = axisMarks(axis, (right - left) / 34);
+        const words: PartShape[] = [];
         marks.forEach((mk, k) => {
           const x = xAt(mk.at), next = k + 1 < marks.length ? xAt(marks[k + 1].at) : right;
           lines.push({ tail: { x, y: scaleH }, head: { x, y: h }, tone: 0, light: true });
-          if (next - x > 4) shapes.push({ geo: 'rect', box: R(x, 0, next - x, scaleH), role: 'label', head: plainItem(mk.text), tone: 0, group: 'ticks', align: 'left', valign: 'bottom' });
+          if (next - x > 4) words.push({ geo: 'rect', box: R(x, 0, next - x, scaleH), role: 'label', head: plainItem(mk.text), tone: 0, group: 'ticks', align: 'left', valign: 'bottom' });
         });
+        shapes.push(...withRoom(d, words));
       }
       rows.forEach((it, k) => {
         const y = scaleH + k * rowH, tone = toneOf.get(it) ?? 0;
+        // (a line whose date has no place on the axis has no bar to tell it by: it is shown whole)
         const indent = Math.min(it.depth * indentStep, nameW / 2);
-        shapes.push({ geo: 'rect', box: R(indent, y, nameW - indent, rowH), role: 'label', head: sliceItem(it, parsed[k]?.name ?? it.text), tone, align: 'left', sizeCap: Math.max(6, 0.34 * rowH) });
+        shapes.push({ geo: 'rect', box: R(indent, y, nameW - indent, rowH), role: 'label', head: sliceItem(it, spans[k] ? parsed[k]!.name : it.text), tone, align: 'left', sizeCap: Math.max(6, 0.34 * rowH) });
         const own = spans[k];
         const s = own ?? summary(k);
         if (!s) return;
@@ -618,21 +659,23 @@ function layoutParts(d: DiagramData): DiagramLaid {
     }
     case 'dated-timeline': {
       const parsed = items.map((it) => parseTaskLine(it.text));
-      const { spans, axis } = placeOnAxis(parsed.map((p) => p?.when ?? null));
+      const { spans, axis: whole } = placeOnAxis(parsed.map((p) => p?.when ?? null));
       // nothing dated: the evenly spaced timeline instead
-      if (!axis) return layoutParts({ ...d, layout: 'timeline' });
+      if (!whole) return layoutParts({ ...d, layout: 'timeline' });
       const lineY = 0.46 * h;
+      const { axis, marks } = markedAxis(whole, w / 60);
       const xAt = (v: number) => g + ((v - axis.lo) / (axis.hi - axis.lo)) * (w - 2 * g);
       lines.push({ tail: { x: 0, y: lineY }, head: { x: w, y: lineY }, arrow: true, tone: 0 });
       // ticks, with their words just under the line
       const tickH = Math.min(0.08 * h, 16), gem = Math.min(14, 0.06 * h);
       const wordsY = lineY + Math.max(0.4 * tickH, gem / 2 + 1);
-      const marks = axisMarks(axis, w / 60);
+      const words: PartShape[] = [];
       marks.forEach((mk, k) => {
         const x = xAt(mk.at), next = k + 1 < marks.length ? xAt(marks[k + 1].at) : w;
         lines.push({ tail: { x, y: lineY }, head: { x, y: lineY + 0.4 * tickH }, tone: 0 });
-        if (next - x > 4) shapes.push({ geo: 'rect', box: R(x, wordsY, Math.min(next - x, w - x), tickH), role: 'label', head: plainItem(mk.text), tone: 0, group: 'ticks', align: 'left', valign: 'top' });
+        if (next - x > 4) words.push({ geo: 'rect', box: R(x, wordsY, Math.min(next - x, w - x), tickH), role: 'label', head: plainItem(mk.text), tone: 0, group: 'ticks', align: 'left', valign: 'top' });
       });
+      shapes.push(...withRoom(d, words));
       // spans: bars stacked above the line, each in the lowest track that is free where it starts
       type Placed = { it: DiagramItem; k: number; s: TimeSpan };
       const placed = items.flatMap((it, k): Placed[] => (spans[k] ? [{ it, k, s: spans[k]! }] : []));
@@ -893,23 +936,71 @@ export function laneSplit(text: string): { lane: string; step: string } | null {
   return m ? { lane: m[1], step: (m[2] ?? '').trim() } : null;
 }
 
+/** A swimlane's lanes in the order they're first named, with the lines naming each, and its steps in the order written. */
+function swimLanes(items: DiagramItem[]): { names: string[]; lines: DiagramItem[][]; steps: { item: DiagramItem; words: string; lane: number }[] } {
+  const names: string[] = [];
+  const lines: DiagramItem[][] = [];
+  const laneNo = (name: string): number => {
+    const k = names.indexOf(name);
+    if (k >= 0) return k;
+    lines.push([]);
+    return names.push(name) - 1;
+  };
+  const steps: { item: DiagramItem; words: string; lane: number }[] = [];
+  let lane = -1;
+  for (const it of items) {
+    const said = laneSplit(it.text);
+    if (said) lane = laneNo(said.lane);
+    else if (lane < 0) lane = laneNo('');
+    // (steps before any lane is named are in one without a name, which its first line stands for)
+    if (said || !lines[lane].length) lines[lane].push(it);
+    // "Lane:" with nothing after it only fixes where that lane goes
+    if (said && !said.step) continue;
+    steps.push({ item: it, words: said ? said.step : it.text, lane });
+  }
+  return { names, lines, steps };
+}
+
+/** Typed words as a lane's name: on one line, with no colon (which ends the name) and no longer than laneSplit reads. */
+const laneName = (typed: string): string => typed.replace(/:/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40).replace(/[\ud800-\udbff]$/, '').trim();
+
 /**
- * A line's words as its shape shows them, and what the layout keeps round them: a swimlane step's
- * "Lane: " in front, a dated line's ": when" after.
+ * The lines of a Gantt chart or a dated timeline whose shapes leave their dates out: those with a
+ * place on the axis (all others show whole). `earlier`: as versions before `drawn` was kept drew
+ * them, reading fewer dates, and leaving out every date of a Gantt chart.
  */
-function splitLine(layout: string, text: string, depth: number): { lead: string; words: string; tail: string } {
-  let shown = '';
-  let at = -1;
+function datelessLines(layout: string, items: DiagramItem[], earlier: boolean): Set<number> {
+  const rows = layout === 'gantt' ? items.flatMap(withKids) : layout === 'dated-timeline' ? items : [];
+  const parsed = rows.map((it) => (earlier ? earlierTaskLine : parseTaskLine)(it.text));
+  const { spans } = placeOnAxis(parsed.map((p) => p?.when ?? null));
+  return new Set(rows.flatMap((it, k) => (spans[k] || (earlier && layout === 'gantt' && parsed[k]) ? [it.n] : [])));
+}
+
+/** A part of a line shown in a shape, and what is kept round it: a swimlane step's "Lane: " in front, a dated line's ": when" after. */
+interface ShownPart { lead: string; words: string; tail: string }
+
+/** The ways a shape can show a line: whole, then without its lane or its date (as this version and earlier ones read dates). */
+function shownWays(layout: string, text: string, depth: number): ShownPart[] {
+  const ways: ShownPart[] = [{ lead: '', words: text, tail: '' }];
+  const add = (words: string | undefined, at: number) => { if (words && at >= 0) ways.push({ lead: text.slice(0, at), words, tail: text.slice(at + words.length) }); };
   if (layout === 'swimlane') {
     // (a step is a top line of the outline: the least indented, even when every line is indented)
     const step = depth === 0 ? laneSplit(text)?.step : '';
-    if (step) { shown = step; at = text.lastIndexOf(step); }
+    if (step) add(step, text.lastIndexOf(step));
   } else if (layout === 'gantt' || layout === 'dated-timeline') {
-    const name = parseTaskLine(text)?.name;
-    if (name !== undefined) { shown = name; at = text.indexOf(name); }
+    for (const read of [parseTaskLine, earlierTaskLine]) { const name = read(text)?.name; if (name) add(name, text.indexOf(name)); }
   }
-  if (at < 0) return { lead: '', words: text, tail: '' };
-  return { lead: text.slice(0, at), words: shown, tail: text.slice(at + shown.length) };
+  return ways;
+}
+
+/** True when words typed over a task's name bring a date of their own, of the kind of the one kept after it (`tail`). */
+function bringsDate(typed: string, tail: string): boolean {
+  const read = (t: string) => parseTaskLine(t) ?? earlierTaskLine(t);
+  const a = read(typed), b = read(`x${tail}`);
+  if (!a || !b) return false;
+  // (a ratio, "dr 20:1", is one only against another ratio)
+  const close = (t: string) => /:\d+(?:\.\d+)?$/.test(t);
+  return close(typed) === close(tail) && placeOnAxis([a.when, b.when]).spans.every(Boolean);
 }
 
 /** The middle of a radial diagram (or a matrix) and the items round it. */
@@ -1032,10 +1123,16 @@ function fits(p: PartShape, size: number, head: number | null): boolean {
   return lay.lines.every((l) => l.width <= l.room + 0.5);
 }
 
-/** The biggest size (in half points, up to `max`) at which every shape's text fits. */
-function fitSize(parts: PartShape[], max: number, head: (s: number) => number | null = () => null): number {
-  let lo = 4, hi = Math.max(4, max);
-  if (parts.every((p) => fits(p, hi, head(hi)))) return hi;
+/** The smallest text a diagram draws, in points. */
+const LEAST = 4;
+
+/** The biggest size (in half points, up to `max`) at which every shape's text fits, leaving out shapes whose text fits at no size. */
+function fitSize(all: PartShape[], max: number, head: (s: number) => number | null = () => null): number {
+  let lo = LEAST, hi = Math.max(LEAST, max);
+  if (all.every((p) => fits(p, hi, head(hi)))) return hi;
+  const parts = all.filter((p) => fits(p, LEAST, head(LEAST)));
+  if (!parts.length) return LEAST;
+  if (parts.length < all.length && parts.every((p) => fits(p, hi, head(hi)))) return hi;
   while (hi - lo > 0.25) {
     const mid = (lo + hi) / 2;
     if (parts.every((p) => fits(p, mid, head(mid)))) lo = mid; else hi = mid;
@@ -1043,10 +1140,29 @@ function fitSize(parts: PartShape[], max: number, head: (s: number) => number | 
   return Math.floor(lo * 2) / 2;
 }
 
+/** The biggest text a diagram of this size gets when none is set. */
+const mostSize = (d: DiagramData): number => Math.max(8, Math.min(28, Math.min(d.w, d.h) / 9));
+
+/**
+ * The words along a time axis that have room. The last stretch of the axis can be a sliver of a
+ * month: its words are left out when they'd make all the others much smaller.
+ */
+function withRoom(d: DiagramData, words: PartShape[]): PartShape[] {
+  const last = words[words.length - 1], rest = words.slice(0, -1);
+  if (!last) return words;
+  let size = LEAST;
+  if (rest.length) {
+    size = d.size ?? Math.max(LEAST, 0.75 * fitSize(rest, mostSize(d), (s) => s));
+    // (a size set by hand that none has room for says nothing about the last)
+    if (d.size && !rest.some((p) => fits(p, size, size))) return words;
+  }
+  return fits(last, size, size) ? words : rest;
+}
+
 /** The text sizes: the main shapes' words, and the lines under them (a little smaller). */
 function sizes(d: DiagramData, laid: DiagramLaid): Map<PartShape, { size: number; head: number | null }> {
   const out = new Map<PartShape, { size: number; head: number | null }>();
-  const max = d.size ?? Math.max(8, Math.min(28, Math.min(d.w, d.h) / 9));
+  const max = d.size ?? mostSize(d);
   const groups = new Map<string, PartShape[]>();
   for (const p of laid.shapes) {
     if (!p.head && !p.lines?.length) continue;
@@ -1076,15 +1192,19 @@ function sizes(d: DiagramData, laid: DiagramLaid): Map<PartShape, { size: number
     }
   }
   // all mixed shapes in a group take the smallest line size, so they match
-  const mixedSizes = [...out].filter(([p]) => mixed(p)).map(([, v]) => v.size);
+  // (a shape with a word wider than itself fits at no size: it takes the smallest and doesn't hold the others back)
+  const never = new Set<PartShape>();
+  if (!d.size) for (const [p, v] of out) if (!fits(p, v.size, v.head) && !fits(p, LEAST, v.head === null ? null : LEAST)) never.add(p);
+  const mixedSizes = [...out].filter(([p]) => mixed(p) && !never.has(p)).map(([, v]) => v.size);
   if (mixedSizes.length) { const s = minOf(mixedSizes); for (const [p, v] of out) if (mixed(p)) v.size = s; }
   // if a mixed shape still doesn't fit, everything comes down together
   if (!d.size) {
     for (let tries = 0; tries < 40; tries++) {
-      const bad = [...out].some(([p, v]) => !fits(p, v.size, v.head));
+      const bad = [...out].some(([p, v]) => !never.has(p) && !fits(p, v.size, v.head));
       if (!bad) break;
-      for (const v of out.values()) { v.size = Math.max(4, v.size - 0.5); if (v.head) v.head = Math.max(4, v.head - 0.5); }
+      for (const v of out.values()) { v.size = Math.max(LEAST, v.size - 0.5); if (v.head) v.head = Math.max(LEAST, v.head - 0.5); }
     }
+    for (const p of never) { const v = out.get(p)!; v.size = LEAST; if (v.head) v.head = LEAST; }
   }
   return out;
 }
@@ -1120,6 +1240,17 @@ function lineInk(d: DiagramData, c: string, arrow: boolean): string {
   return tint(c, arrow ? 0.35 : 0.25);
 }
 
+/** The name of a shape showing these lines of the text: "Item 3", "Items 3-5", or "Items 1,3-4" when some between are shown elsewhere. */
+function linesName(ns: number[]): string {
+  if (ns.length === 1) return `Item ${ns[0]}`;
+  const runs: [number, number][] = [];
+  for (const n of ns) {
+    const last = runs[runs.length - 1];
+    if (last && n === last[1] + 1) last[1] = n; else runs.push([n, n]);
+  }
+  return `Items ${runs.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(',')}`;
+}
+
 /** The layout's shapes and lines, coloured, with text sized to fit, from the diagram's top left (tests and previews). */
 export function diagramParts(d: DiagramData): { shapes: Omit<Shape, 'id'>[]; lines: (Omit<Arrow, 'id'> & { fromIndex?: number; toIndex?: number })[] } {
   d = grownToFit(d); // first made big enough for the structures it holds
@@ -1142,7 +1273,7 @@ export function diagramParts(d: DiagramData): { shapes: Omit<Shape, 'id'>[]; lin
       ...(p.align && p.align !== 'center' ? { textAlign: p.align } : {}),
       ...textValignOf(p),
       // which lines of the text it shows, so text changed in it (or in PowerPoint) goes back into the diagram's text
-      ...(shows.length ? { name: shows.length === 1 ? `Item ${shows[0]}` : `Items ${shows[0]}-${shows[shows.length - 1]}` } : {}),
+      ...(shows.length ? { name: linesName(shows) } : p.lane ? { name: `Lane ${p.lane}` } : {}),
     };
     return sh;
   });
@@ -1163,13 +1294,67 @@ export function diagramParts(d: DiagramData): { shapes: Omit<Shape, 'id'>[]; lin
   return { shapes, lines };
 }
 
+/** The width and height of what is drawn for a diagram (its frame's box). */
+function drawnSize(d: DiagramData): { w: number; h: number } {
+  const b = laidBox(d, lay(d));
+  return { w: b.x2 - b.x1, h: b.y2 - b.y1 };
+}
+
 /**
- * Draw a diagram in a frame of its own with its top left at `at`, or draw the diagram in frame
- * `id` again (what it drew before goes; structures and pictures put on it stay). Returns the
- * frame's id. Call inside an edit.
+ * Diagram `d`, drawn in a frame of size `frame`. Earlier versions kept the frame's size as the box to
+ * fill, which draws a smaller diagram when the layout leaves room (a dated timeline with nothing under
+ * its line): the box that gives the frame as it is then takes its place. Any other comes back as it is.
+ */
+function askedFor(d: DiagramData, frame: { w: number; h: number }): DiagramData {
+  if (Math.abs(d.w - frame.w) > 0.02 || Math.abs(d.h - frame.h) > 0.02) return d;
+  let at = d;
+  for (let pass = 0; pass < 8; pass++) {
+    const drawn = drawnSize(at);
+    const kw = Math.max(1, frame.w / Math.max(1, drawn.w)), kh = Math.max(1, frame.h / Math.max(1, drawn.h));
+    if (kw < 1.0005 && kh < 1.0005) return at;
+    at = { ...at, w: at.w * kw, h: at.h * kh };
+  }
+  // (no box gives it: an equation's gaps depend on its height)
+  return d;
+}
+
+/**
+ * Diagram `d` after its frame went from size `was` to `now`: a side that changed is filled anew, one
+ * that didn't keeps what it was asked to fill. Scaled evenly, the whole box is scaled, so a row of
+ * boxes in a tall box keeps its height for another layout.
+ */
+export function resizedDiagram(d: DiagramData, was: { w: number; h: number }, now: { w: number; h: number }): DiagramData {
+  d = askedFor(d, was);
+  const kw = now.w / Math.max(1e-6, was.w), kh = now.h / Math.max(1e-6, was.h);
+  if (Math.abs(kw / kh - 1) < 0.01) { const k = Math.min(kw, kh); return { ...d, w: d.w * k, h: d.h * k }; }
+  // (made longer, it never asks for less than it did: what is drawn may not have filled it)
+  const side = (asked: number, from: number, to: number) => (Math.abs(to - from) < 0.01 ? asked : to > from ? Math.max(asked, to) : Math.max(1, to));
+  return { ...d, w: side(d.w, was.w, now.w), h: side(d.h, was.h, now.h) };
+}
+
+/** A diagram read from a PowerPoint file, whose group there has size `now` (changed when it was resized in PowerPoint). */
+export function regroupedDiagram(d: DiagramData, now: { w: number; h: number }): DiagramData {
+  const near = (a: { w: number; h: number }) => Math.abs(a.w - now.w) < 0.5 && Math.abs(a.h - now.h) < 0.5;
+  const drawn = drawnSize(d);
+  if (near(drawn)) return d;
+  // (saved by an earlier version, the size kept is the group's own)
+  return near(d) ? askedFor(d, d) : resizedDiagram(d, drawn, now);
+}
+
+/**
+ * Draw a diagram in a frame of its own, the box it fills having its top left at `at`, or draw the
+ * diagram in frame `id` again with what is drawn having its top left there (what it drew before
+ * goes; structures and pictures put on it stay). Given another layout, it keeps its middle instead.
+ * Returns the frame's id. Call inside an edit.
  */
 export function putDiagram(doc: Doc, m: Measure, d: DiagramData, at: Vec, id?: number): number {
   const old = id !== undefined ? doc.shapes.get(id) : undefined;
+  const wasBox = old ? shapeBox(old) : undefined;
+  if (old?.diagram && wasBox && d.w === old.diagram.w && d.h === old.diagram.h) {
+    const { w, h } = askedFor(old.diagram, { w: wasBox.x2 - wasBox.x1, h: wasBox.y2 - wasBox.y1 });
+    d = { ...d, w, h };
+  }
+  d = grownToFit(d);
   // (a frame changed in another program is redrawn too, in this edit's undo step; review F1d-R01)
   frameRedrawn(doc, old);
   const was = readLabels(doc, old);
@@ -1186,6 +1371,13 @@ export function putDiagram(doc: Doc, m: Measure, d: DiagramData, at: Vec, id?: n
   const parts = diagramParts(d);
   if (hadIcons.length && d.layout === 'icon-list') keepIcons(parts.shapes, parseOutline(d.text), parseOutline(old!.diagram!.text), hadIcons, movedLines(old!.diagram!.text, d.text));
   const move = (p: Vec) => ({ x: p.x + at.x, y: p.y + at.y });
+  // where the drawing goes: its own box, not the one it was laid out in, stays put when drawn again
+  if (old && wasBox) {
+    const own = laidBox(d, lay(d));
+    at = old.diagram && old.diagram.layout !== d.layout
+      ? { x: (wasBox.x1 + wasBox.x2 - own.x1 - own.x2) / 2, y: (wasBox.y1 + wasBox.y2 - own.y1 - own.y2) / 2 }
+      : { x: at.x - own.x1, y: at.y - own.y1 };
+  }
   const made = parts.shapes.map((s) => doc.addShape({ ...s, x1: s.x1 + at.x, y1: s.y1 + at.y, x2: s.x2 + at.x, y2: s.y2 + at.y }).id);
   const arrows = parts.lines.map(({ fromIndex, toIndex, ...l }) => {
     const a: Omit<Arrow, 'id'> = { ...l, tail: move(l.tail), head: move(l.head) };
@@ -1197,9 +1389,9 @@ export function putDiagram(doc: Doc, m: Measure, d: DiagramData, at: Vec, id?: n
   // the frame's box goes round its shapes only: held structures are placed afterwards (refitDiagramStructures)
   const b = frameBox(doc, { ...frame, atoms: [] }, m) ?? R(at.x, at.y, d.w, d.h);
   const r = (v: number) => Math.round(v * 100) / 100;
-  const diagram: DiagramData = { ...d, w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) };
   // (looks set on its items' words by hand, or typed into them, stay)
   const madeLabels = keepLabels(doc, was, frame);
+  const diagram: DiagramData = { ...d, w: r(d.w), h: r(d.h), drawn: drawnWords(d, parts.shapes), drawnAs: labelsKey(madeLabels) };
   if (old) { doc.updateShape(old.id, { ...b, frame, diagram, madeLabels, editedOutside: undefined }); return old.id; }
   return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame, diagram, name: 'Diagram', madeLabels }).id;
 }
@@ -1238,48 +1430,180 @@ export function diagramFrameOf(doc: Doc, kind: 'atom' | 'bond' | 'caption' | 'ar
 
 /** The lines of the diagram's text a shape of it shows (from its name), or null. */
 export function heldLines(s: Pick<Shape, 'name'>): number[] | null {
-  const m = /^Items? (\d+)(?:-(\d+))?$/.exec(s.name ?? '');
-  if (!m) return null;
-  const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
-  // (a range far past any diagram's text, from a damaged or hostile file, is read as none)
-  return b >= a && b - a < 10000 ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : null;
+  const name = s.name ?? '';
+  if (!/^Items? \d/.test(name)) return null;
+  const out: number[] = [];
+  for (const run of name.slice(name.indexOf(' ') + 1).split(',')) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(run);
+    if (!m) return null;
+    const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+    // (numbers far past any diagram's text, from a damaged or hostile file, are read as none)
+    if (b < a || b > 1e6 || b - a + out.length >= 10000) return null;
+    for (let n = a; n <= b; n++) out.push(n);
+  }
+  return out;
+}
+
+/** The lane a swimlane's name cell stands for (from its name, "Lane 2"), from 1, or null. */
+export function heldLane(s: Pick<Shape, 'name'>): number | null {
+  const m = /^Lane (\d{1,5})$/.exec(s.name ?? '');
+  return m ? Number(m[1]) : null;
+}
+
+/** A shape's words, its paragraphs joined by line breaks. */
+const saidBy = (s: Pick<Shape, 'text'> | null | undefined): string => s?.text?.runs.map((r) => r.text).join('') ?? '';
+
+/** A short text that stands for the words of a frame's labels as they were drawn (Shape.madeLabels). */
+const labelsKey = (made: MadeLabel[]): string => hash52(made.map((l) => l.text).join('\0'));
+
+/** What each named shape of a diagram drawn from `d` says (DiagramData.drawn). */
+function drawnWords(d: DiagramData, shapes: Pick<Shape, 'name' | 'text'>[]): NonNullable<DiagramData['drawn']> {
+  const lanes = d.layout === 'swimlane' ? swimLanes(parseOutline(d.text, false)).lines : [];
+  const out: NonNullable<DiagramData['drawn']> = {};
+  for (const s of shapes) {
+    const lane = heldLane(s), lines = lane ? lanes[lane - 1]?.map((it) => it.n) : heldLines(s);
+    if (lines) out[s.name!] = { lines, said: saidBy(s) };
+  }
+  return out;
+}
+
+/** The words kept as drawn, as a file has them: only sound ones; undefined when there are none. */
+function readDrawn(v: unknown): DiagramData['drawn'] {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const out: NonNullable<DiagramData['drawn']> = {};
+  for (const [name, x] of Object.entries(v as Record<string, Partial<DrawnWords> | null>)) {
+    if (!heldLines({ name }) && !heldLane({ name })) continue;
+    if (!x || typeof x.said !== 'string' || !Array.isArray(x.lines) || x.lines.length > 10000 || !x.lines.every((n, i) => Number.isInteger(n) && n > (i ? x.lines![i - 1] : 0))) continue;
+    out[name] = { lines: [...x.lines], said: x.said };
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
- * The diagram's text with what its shapes now say (typed into one of them, here or in
- * PowerPoint or Word): each paragraph of a shape goes back to its line.
+ * The diagram with what its shapes now say (typed into one of them, here or in PowerPoint or Word):
+ * each paragraph of a shape goes back to its line, and a lane's name into the lines that name it.
+ * Only what differs from what the shape was drawn to say is taken (`drawn`; for a diagram from an
+ * earlier version, `before` gives the shape as it was, or else the ways its line can be shown tell),
+ * so a drawing that is behind its text, or was drawn by another version, changes nothing by itself.
+ * Returns the diagram itself when nothing was typed.
  */
-export function textFromShapes(doc: Doc, frame: Shape): string {
+export function typedInto(doc: Doc, frame: Shape, before: (id: number) => Shape | null | undefined = () => undefined): DiagramData {
   const d = frame.diagram!;
+  const icons = readsIcons(d.layout);
   let text = d.text;
   // each item's depth in the outline, by its number (how parseOutline makes the tree)
   const depths = new Map<number, number>();
   // (with a list of its own, not by calling itself: an outline can be nested as deep as it has lines, and a file's is not ours to trust)
-  const todo = [...parseOutline(d.text, readsIcons(d.layout))];
+  const items = parseOutline(d.text, icons);
+  const todo = [...items];
   while (todo.length) {
     const it = todo.pop()!;
     depths.set(it.n, it.depth);
     for (const kid of it.kids) todo.push(kid);
   }
+  // (a frame from a file that keeps no labels has nothing to tell by)
+  const as = frame.madeLabels && labelsKey(frame.madeLabels);
+  const kept = as === undefined || d.drawnAs === as ? readDrawn(d.drawn) : undefined;
+  const dateless = datelessLines(d.layout, items, !kept);
+  const drawn = { ...kept };
+  let news = false;
   for (const id of frame.frame?.shapes ?? []) {
     const s = doc.shapes.get(id);
-    const held = s && heldLines(s);
-    if (!s || !held) continue;
-    const paras = (s.text?.runs.map((r) => r.text).join('') ?? '').split('\n');
-    if (paras.length !== held.length) continue;
+    if (!s) continue;
+    const name = s.name ?? '', now = saidBy(s);
+    if (d.layout === 'swimlane' && heldLane(s)) {
+      const had = kept?.[name];
+      if (!had) continue;
+      const was = laneName(had.said), typed = laneName(now);
+      if (!typed || typed === was) continue;
+      const lines = linesOf(text);
+      for (const n of had.lines) {
+        const line = lines[n - 1];
+        if (line === undefined) continue;
+        const words = lineParts(line, false).text, lane = laneSplit(words)?.lane;
+        // (a line since given another lane by hand keeps that one)
+        if (was ? lane !== undefined && (laneName(lane) === was || laneName(shownText(lane)) === was) : lane === undefined && words) {
+          text = setItemText(text, n, was ? typed + words.slice(lane!.length) : `${typed}: ${words}`, false);
+        }
+      }
+      drawn[name] = { lines: had.lines, said: now };
+      news = true;
+      continue;
+    }
+    const held = heldLines(s);
+    if (!held) continue;
+    const had = kept?.[name] && kept[name].lines.every((n) => held.includes(n)) ? kept[name] : undefined;
+    const holds = had?.lines ?? (kept ? held : earlierLines(d.layout, items, held, dateless));
+    const wasShape = had ? undefined : before(id);
+    const said = had?.said ?? (wasShape ? saidBy(wasShape) : undefined);
+    const paras = now.split('\n'), was = said?.split('\n');
+    if (paras.length !== holds.length || now === said) {
+      if (!had && said !== undefined) drawn[name] = { lines: holds, said };
+      continue;
+    }
+    const known = was?.length === holds.length ? was : undefined;
     const lines = linesOf(text);
-    held.forEach((n, i) => {
-      const was = lines[n - 1];
-      if (was === undefined) return;
-      const now = paras[i].trim();
-      // a step's lane and a task's dates aren't in its shape: they go back round the new words
-      const icons = readsIcons(d.layout);
-      const { level, text: lineText } = lineParts(was, icons);
-      const { lead, words, tail } = splitLine(d.layout, lineText, depths.get(n) ?? level);
-      if (now && now !== shownText(words)) text = setItemText(text, n, lead + now + tail, icons);
+    holds.forEach((n, i) => {
+      const line = lines[n - 1], typed = paras[i].trim(), old = known?.[i].trim();
+      if (line === undefined || !typed || typed === old) return;
+      const { level, text: lineText } = lineParts(line, icons);
+      const ways = shownWays(d.layout, lineText, depths.get(n) ?? level);
+      const says = (w: ShownPart, t: string) => t === w.words || t === shownText(w.words).trim() || lineParts(t, icons).text === w.words;
+      let way = old === undefined ? undefined : ways.find((w) => says(w, old));
+      if (way) { if (says(way, typed) || says(ways[0], typed)) return; }
+      else {
+        // (not known how it was drawn: any way of showing the line is the line as it is)
+        if (ways.some((w) => says(w, typed))) return;
+        way = d.layout === 'swimlane' || dateless.has(n) ? ways[ways.length - 1] : ways[0];
+      }
+      // what its shape leaves out goes back round the new words, unless they bring a date of their own, or the lane it has
+      const own = way.tail ? bringsDate(typed, way.tail) : !!way.lead && laneSplit(typed)?.lane === laneSplit(lineText)?.lane;
+      const { lead, tail } = own ? ways[0] : way;
+      text = setItemText(text, n, lead + typed + tail, icons);
     });
+    // (a paragraph emptied keeps its line, and what it said)
+    drawn[name] = { lines: holds, said: paras.map((p, i) => (p.trim() ? p : known?.[i] ?? p)).join('\n') };
+    news = true;
   }
-  return text;
+  if (text === d.text && !(kept && news)) return d;
+  return { ...withTyped(d, text), drawn, ...(as === undefined ? {} : { drawnAs: as }) };
+}
+
+/**
+ * The lines a shape of an earlier version shows: a dated timeline's list of undated lines was named
+ * by its first and last, whatever stood between them.
+ */
+function earlierLines(layout: string, items: DiagramItem[], held: number[], dateless: Set<number>): number[] {
+  // (with nothing dated it is the ordinary timeline; a dated line's shape holds it and the lines under it)
+  if (layout !== 'dated-timeline' || !dateless.size || dateless.has(held[0])) return held;
+  const listed = new Set(items.filter((it) => !dateless.has(it.n)).flatMap(withKids).map((it) => it.n));
+  return held.filter((n) => listed.has(n));
+}
+
+/** The diagram's text with what its shapes now say (typedInto). */
+export function textFromShapes(doc: Doc, frame: Shape): string {
+  return typedInto(doc, frame).text;
+}
+
+/**
+ * The diagram with text its shapes gave back (typedInto): the looks typed for a swimlane step
+ * go by its whole line, so they take a renamed lane's new name.
+ */
+function withTyped(d: DiagramData, text: string): DiagramData {
+  if (text === d.text) return d;
+  if (d.layout !== 'swimlane' || !d.rich) return { ...d, text };
+  const was = linesOf(d.text), now = linesOf(text);
+  const rich = { ...d.rich };
+  for (const [line, parts] of Object.entries(d.rich)) {
+    const a = lineParts(was[Number(line) - 1] ?? '', false).text, b = lineParts(now[Number(line) - 1] ?? '', false).text;
+    const from = laneSplit(a), to = laneSplit(b);
+    if (a === b || !to || (from ? from.step : a) !== to.step || labelParts(a, parts) !== parts) continue;
+    // the new name in place of the old one's letters
+    let cut = from ? shownText(from.lane).length : 0;
+    const rest = parts.flatMap((p) => { const t = p.text.slice(cut); cut = Math.max(0, cut - p.text.length); return t ? [{ ...p, text: t }] : []; });
+    rich[line] = [{ text: shownText(from ? to.lane : `${to.lane}: `) }, ...rest];
+  }
+  return { ...d, text, rich };
 }
 
 const linesOf = (text: string) => text.split(/\r?\n/).filter((l) => l.trim());
@@ -1295,8 +1619,8 @@ export function refitDiagrams(doc: Doc, before: ReadonlyMap<string, Entity | nul
     // words typed into its shapes
     const typed = f.shapes.some((id) => { const was = before.get('s' + id) as Shape | null | undefined; return !!was && was.text !== doc.shapes.get(id)?.text; });
     if (typed) {
-      const text = textFromShapes(doc, s);
-      if (text !== s.diagram.text) doc.updateShape(s.id, { diagram: { ...s.diagram, text } });
+      const now = typedInto(doc, s, (id) => (before.has('s' + id) ? before.get('s' + id) as Shape | null : doc.shapes.get(id)));
+      if (now !== s.diagram) doc.updateShape(s.id, { diagram: now });
       continue;
     }
     const old = before.get('s' + s.id) as Shape | null | undefined;
@@ -1305,7 +1629,13 @@ export function refitDiagrams(doc: Doc, before: ReadonlyMap<string, Entity | nul
     if (Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1) + Math.abs(a.x2 - b.x2) + Math.abs(a.y2 - b.y2) < 1e-6) continue;
     const moved = f.captions.some((id) => before.has('c' + id)) || f.arrows.some((id) => before.has('r' + id)) || f.shapes.some((id) => before.has('s' + id));
     if (moved) continue;
-    putDiagram(doc, m, { ...s.diagram, w: b.x2 - b.x1, h: b.y2 - b.y1 }, { x: b.x1, y: b.y1 }, s.id);
+    const size = (q: Rect) => ({ w: q.x2 - q.x1, h: q.y2 - q.y1 });
+    const d = grownToFit(resizedDiagram(s.diagram, size(a), size(b)));
+    const drawn = drawnSize(d);
+    // a layout that doesn't fill the new box stays by the side that wasn't dragged
+    const start = (a1: number, a2: number, b1: number, b2: number, long: number) =>
+      Math.abs(a1 - b1) < 1e-6 ? b1 : Math.abs(a2 - b2) < 1e-6 ? b2 - long : (b1 + b2 - long) / 2;
+    putDiagram(doc, m, d, { x: start(a.x1, a.x2, b.x1, b.x2, drawn.w), y: start(a.y1, a.y2, b.y1, b.y2, drawn.h) }, s.id);
   }
 }
 
@@ -1929,10 +2259,10 @@ export function retypedDiagram(c: Contents, said: Map<string, string>): Contents
   const frame = c.shapes.find((s) => s.diagram && s.frame);
   if (!frame || !said.size) return c;
   const typed = docOf({ ...c, shapes: c.shapes.map((s) => (s.name && said.has(s.name) ? { ...s, text: { runs: [{ text: said.get(s.name)! }] } } : s)) });
-  const text = textFromShapes(typed, typed.shapes.get(frame.id)!);
-  if (text === frame.diagram!.text) return c;
+  const now = typedInto(typed, typed.shapes.get(frame.id)!, (id) => c.shapes.find((s) => s.id === id));
+  if (now.text === frame.diagram!.text) return c;
   const d = docOf(c);
-  d.edit('Diagram', () => putDiagram(d, POINTS, { ...frame.diagram!, text }, { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) }, frame.id));
+  d.edit('Diagram', () => putDiagram(d, POINTS, now, { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) }, frame.id));
   return d.contents();
 }
 
@@ -1957,6 +2287,7 @@ export function cleanDiagram(v: unknown): DiagramData | null {
   const o = v as Partial<DiagramData>;
   if (typeof o.layout !== 'string' || typeof o.text !== 'string') return null;
   const num = (x: unknown, dflt: number) => (typeof x === 'number' && isFinite(x) && x > 0 ? x : dflt);
+  const drawn = readDrawn(o.drawn);
   return {
     layout: DIAGRAM_BY_ID.has(o.layout) ? o.layout : 'blocks',
     text: o.text,
@@ -1968,6 +2299,7 @@ export function cleanDiagram(v: unknown): DiagramData | null {
     w: num(o.w, 400), h: num(o.h, 300),
     ...readSpaces(o.figs),
     ...readRich(o.rich),
+    ...(drawn ? { drawn, ...(typeof o.drawnAs === 'string' ? { drawnAs: o.drawnAs } : {}) } : {}),
   };
 }
 

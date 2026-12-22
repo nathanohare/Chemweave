@@ -67,9 +67,10 @@ export function labelSeen(t: Element): string {
  * `packed` that its depth goes in its structure's tag instead (fragMore).
  * Marks and raised digits set on the atom are kept only where they differ from `look` (not set,
  * the reader works them out from the runs as for any file). `just` is a label direction set by
- * hand that the file has no way to say, being the way the label runs by itself.
+ * hand that the file has no way to say, being the way the label runs by itself. `elementOut` is the
+ * atom's element, given when the reader would take it for another.
  */
-export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false, just?: 'left' | 'right'): Record<string, unknown> | null {
+export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false, just?: 'left' | 'right', elementOut?: number): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (!packed && a.depth !== undefined && num(a.depth)) v.depth = a.depth;
   if (seen !== null) {
@@ -78,6 +79,8 @@ export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: 
     if (a.ringH && a.label) { l.ringH = a.ringH; l.label = a.label; }
     if (a.labelMarks !== undefined && a.labelMarks !== look.marks) l.marks = a.labelMarks;
     if (a.supDigits !== undefined && a.supDigits !== look.supDigits) l.supDigits = a.supDigits;
+    // the drawn atom's element, which a group's node doesn't give, where its mass number or radical needs it
+    if (elementOut !== undefined) l.z = elementOut;
     // a direction set by hand that the file can't say (it is the way the label runs by itself)
     if (just) l.just = just;
     if (Object.keys(l).length) v.label = { ...l, seen };
@@ -92,6 +95,7 @@ export function atomMoreIn(a: Atom, v: Record<string, unknown>, seen: string | n
   const l = v.label as Record<string, unknown> | undefined;
   if (l && typeof l === 'object' && seen !== null && l.seen === seen) {
     if (typeof l.marks === 'string') a.labelMarks = l.marks;
+    if (num(l.z) && Number.isInteger(l.z) && l.z > 0 && l.z <= 118) a.z = l.z;
     if (typeof l.supDigits === 'boolean') a.supDigits = l.supDigits;
     // (not when ChemDraw was told which way it runs: LabelDisplay wins)
     if ((l.just === 'left' || l.just === 'right') && !a.fixedDir) a.just = l.just;
@@ -413,9 +417,9 @@ export function arrowMoreIn(r: Arrow, v: Record<string, unknown>, ref: RefIn): v
 }
 
 /** A frame's members by their ids in the file (ones not in it are left out). */
-function frameOut(f: Frame, ref: RefOut): Record<string, string[]> {
+function frameOut(f: Frame, ref: RefOut) {
   const ids = (kind: RefKind, list: number[]) => list.map((id) => ref(kind, id)).filter((x): x is string => x !== null);
-  return { atoms: ids('a', f.atoms), captions: ids('c', f.captions), arrows: ids('r', f.arrows), shapes: ids('s', f.shapes) };
+  return { atoms: ids('a', f.atoms), ...(f.speciesAtoms ? { speciesAtoms: f.speciesAtoms.map((list) => list.map((id) => ref('a', id) ?? '')) } : {}), captions: ids('c', f.captions), arrows: ids('r', f.arrows), shapes: ids('s', f.shapes) };
 }
 
 /** A shape's settings: its name and hidden (Selection Pane, Layers), a placeholder's label, a frame's made labels and members, and a pin. */
@@ -447,6 +451,8 @@ export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): v
   if (s.frame && fm && typeof fm === 'object') {
     const ids = (kind: RefKind, list: unknown) => (Array.isArray(list) ? list : []).map((x) => ref(String(x))).filter((r): r is { kind: RefKind; id: number } => r?.kind === kind).map((r) => r.id);
     s.frame = { ...s.frame, atoms: ids('a', fm.atoms), captions: ids('c', fm.captions), arrows: ids('r', fm.arrows), shapes: ids('s', fm.shapes) };
+    // (an atom no longer there keeps its place in the list, as 0)
+    if (Array.isArray(fm.speciesAtoms)) s.frame.speciesAtoms = fm.speciesAtoms.map((list) => (Array.isArray(list) ? list : []).map((x) => { const r = x ? ref(String(x)) : null; return r?.kind === 'a' ? r.id : 0; }));
   }
   const pin = pinIn(v.pin, ref);
   if (pin) s.pin = pin;

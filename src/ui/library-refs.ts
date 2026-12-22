@@ -8,10 +8,11 @@ import { duplicateFinder, type Reference } from '../document/references';
 import {
   applyRefList, restoreRefs, collectionAndInside, collectionsOf, newId, formatTags, parseTags, tagsOf, type LibraryData, type LibReference,
 } from '../library/library';
-import { pdfFileName, type Library } from '../library/library-store';
+import type { Library } from '../library/library-store';
 import { applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
 import type { HolderPanelContext, RefHolder } from './references-dialog';
 import { ask } from './ask';
+import { notSavedYet } from './message-wait';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = Object.assign(document.createElement(tag), props);
@@ -173,7 +174,7 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     if (!got) return;
     const typed = got.tags === original ? before : parseTags(got.tags);
     const t = Date.now();
-    // (the new collection's id is made once: a change made again on the library, after a move that failed, gives it the same one)
+    // (the new collection's id is made once: a change run again gives it the same one)
     let newColId: string | undefined;
     lib.change((l) => {
       let collections = l.collections;
@@ -253,18 +254,18 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     if (!r) { ctx.flash('Click a reference in your library first.'); return; }
     const f = await host.pickPdf();
     if (!f) return;
-    // (a plain file name made from the id: an id from a shared library file can hold ../ or a drive)
-    // (not a file another reference's PDF is kept under)
-    const name = pdfFileName(r.id, lib.now.references.filter((x) => x.id !== r.id && x.pdf).map((x) => x.pdf!));
+    if (lib.moving) ctx.flash('Your library is being moved. The PDF is attached when that is done.', 30000);
+    let kept = false;
     try {
-      await lib.place.writeFile(name, f.bytes);
+      kept = await lib.attachPdf(r.id, f.bytes);
     } catch (e) {
       ctx.flash(`Could not keep the PDF: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return;
     }
-    lib.change((l) => ({ ...l, references: l.references.map((x) => (x.id === r.id ? { ...x, pdf: name, modified: Date.now() } : x)) }));
     ctx.refresh();
-    ctx.flash(`Kept ${f.name} with the reference. Open PDF opens it.`);
+    if (!kept) { ctx.flash('The reference isn’t in your library any more, so the PDF was not attached.', 8000); return; }
+    const unsaved = notSavedYet(lib.unsavedWhy);
+    ctx.flash(`Kept ${f.name} with the reference. Open PDF opens it.${unsaved}`, unsaved ? 9000 : undefined);
   };
 
   const openPdf = async () => {
@@ -300,9 +301,16 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
       // first), the next sync brings the same changes again rather than skipping them
       await lib.saveNow();
       const saved = !lib.problem;
-      await host.zotero.write({ ...link, version: saved ? r.version : link.version });
+      // (nor is another Zotero library recorded as the one synced last: collections from the one before would then
+      // be taken for its own, should the app stop before the library is saved)
+      if (saved || !had || had.library === library) await host.zotero.write({ ...link, version: saved ? r.version : link.version });
       ctx.refresh();
-      if (!saved) { ctx.flash(`${lib.problem.replace(/\.?$/, '.')} The references from Zotero are here, and the next sync brings them again.`, 9000); return; }
+      if (!saved) {
+        // (with another library linked before, that one stays the one Sync with Zotero shows: this one is typed again)
+        const again = had && had.library !== library ? `Sync with Zotero still has your previous library: type ${library.replace(/^users\//, '')} and its API key there again to bring them again.` : 'The next sync brings them again.';
+        ctx.flash(`${lib.problem.replace(/\.?$/, '.')} The references from Zotero are here for now. ${again}`, 12000);
+        return;
+      }
       ctx.flash(r.added || r.updated ? `From Zotero: ${r.added} new reference${r.added === 1 ? '' : 's'}, ${r.updated} brought up to date.` : 'Nothing new in Zotero since the last sync.', 6000);
     } catch (e) {
       ctx.flash(e instanceof Error ? e.message : String(e), 9000);

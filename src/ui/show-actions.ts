@@ -14,7 +14,7 @@ interface Return { slide: number; rect: Rect; from: number; until: number }
 
 export interface ShowActionHooks {
   /** Go to slide i (without its transition, as a link does). */
-  go(i: number): void;
+  go(i: number, pos?: number): void;
   /** The show's own next and back (the next animation or slide). */
   next(): void;
   prev(): void;
@@ -22,8 +22,8 @@ export interface ShowActionHooks {
   end(): void;
   /** Open something outside the show (a web page, a file, an e-mail). */
   open(link: string): void;
-  /** A zoom in or out was played here (presenter view tells the audience's window). */
-  zoomed?(i: number, rect: Rect, out: boolean): void;
+  /** A zoom in or out was played here (presenter view tells the audience's window); `at`: where the slide it was played from was (Player.slidePlace), which its box is on. */
+  zoomed?(i: number, rect: Rect, out: boolean, at: { x: number; y: number; k: number }): void;
   /** A canvas slide's view flew to a keyframe: to look at it, or (`go`) to go on from there (presenter view tells the audience's window). */
   flew?(key: number, go: boolean): void;
   /** A video or sound was clicked (presenter view tells the audience's window), as fractions of the canvas. */
@@ -103,8 +103,9 @@ export class ShowActions {
           const until = to !== null ? d.slides.findIndex((s) => s.id === to) : i;
           this.returns.push({ slide: cur, rect: zoom.rect, from: i, until: until >= i ? until : i });
         }
+        const at = this.player.slidePlace;
         this.player.zoom(i, zoom.rect);
-        this.hooks.zoomed?.(i, zoom.rect, false);
+        this.hooks.zoomed?.(i, zoom.rect, false, at);
       } else this.goTo(i);
       return;
     }
@@ -121,7 +122,7 @@ export class ShowActions {
       if (link === '#next') this.hooks.next();
       else if (link === '#prev') this.hooks.prev();
       else if (link === '#first') this.goTo(this.player.first);
-      else if (link === '#last') this.goTo(this.player.last);
+      else if (link === '#last') this.goTo(this.player.last, this.player.lastPos);
       else if (link === '#end') this.hooks.end();
       else if (link === '#return') {
         // the slide before this one in the order they were shown
@@ -137,9 +138,9 @@ export class ShowActions {
    * Go to slide i by a link or jump. A zoom to come back from is forgotten when this leaves the
    * slides it zoomed into: the next click then goes on from where the link led, not back out.
    */
-  private goTo(i: number): void {
+  private goTo(i: number, pos?: number): void {
     this.returns = this.returns.filter((r) => i >= r.from && i <= r.until);
-    this.hooks.go(i);
+    if (pos === undefined) this.hooks.go(i); else this.hooks.go(i, pos);
   }
 
   /** Whether the next click comes back out of a zoom (the zoom's last slide has all played). */
@@ -164,8 +165,9 @@ export class ShowActions {
     const r = this.returns[this.returns.length - 1];
     if (!r || !this.atZoomEnd(r)) return false;
     this.returns.pop();
+    const at = this.player.slidePlace;
     this.player.zoom(r.slide, r.rect, true);
-    this.hooks.zoomed?.(r.slide, r.rect, true);
+    this.hooks.zoomed?.(r.slide, r.rect, true, at);
     return true;
   }
 

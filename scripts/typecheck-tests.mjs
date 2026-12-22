@@ -41,7 +41,8 @@ export function verdict({ status, error, signal, output }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const tsc = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url));
-  const r = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.tests.json'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  // (src and all of tests/ together need about 4 GB, which is Node's own limit on GitHub's machines)
+  const r = spawnSync(process.execPath, ['--max-old-space-size=8192', tsc, '-p', 'tsconfig.tests.json'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   const v = verdict({ status: r.status, error: r.error, signal: r.signal, output: `${r.stdout ?? ''}${r.stderr ?? ''}` });
   (v.fail ? console.error : console.log)(v.text);
   process.exit(v.fail ? 1 : 0);

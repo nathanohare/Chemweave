@@ -289,7 +289,8 @@ function partsSentence(c: SiCompound, def: FieldDef, o: BlockOptions): Run[] {
     }
     case 'rotation': {
       if (!v.value) return [];
-      let runs = [R('[α]'), R('D', { valign: 'sub' })];
+      // (the wavelength it was measured at, [α]546; none: the sodium D line)
+      let runs = [R('[α]'), v.wavelength ? V('wavelength', v.wavelength, { valign: 'sub' }) : R('D', { valign: 'sub' })];
       if (v.temperature) runs.push(V('temperature', v.temperature, { valign: 'super' }));
       runs.push(R(' '), V('value'));
       let inside = v.c ? [R('c', { italic: true }), R(' '), V('c')] : [];

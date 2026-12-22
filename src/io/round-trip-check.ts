@@ -416,3 +416,14 @@ export function compareTrees(a: unknown, b: unknown, what: string, skip: Readonl
   if (norm(x).includes(TOO_DEEP) || norm(y).includes(TOO_DEEP)) out.push({ what: `${what}: parts nested more than ${MAX_DEPTH} levels deep were not compared.`, kind: 'note' });
   return out;
 }
+
+/** What a workbook keeps while it is open and no file holds: its undo history, counters and what it worked out from its formulas. */
+const WORKBOOK_ONLY_OPEN = new Set(['edits', 'recalcs', 'tx', 'undoList', 'redoList', 'loadedUnrecorded', 'parsed', 'refsByText', 'refsBusy', 'shifted', 'graph', 'literals']);
+/** The same for its sheets, and links back to the workbook, at any depth. */
+const WORKBOOK_SKIP = new Set(['wb', 'uid', 'valuesGen', 'chem', 'hiddenSorted', 'condFormatPreview']);
+
+/** Differences between an open workbook and the same one read back from a file. */
+export function compareWorkbooks(open: object, back: object): Difference[] {
+  const content = (book: object): Obj => Object.fromEntries(Object.entries(book).filter(([k]) => !WORKBOOK_ONLY_OPEN.has(k)));
+  return compareTrees(content(open), content(back), 'Workbook', WORKBOOK_SKIP);
+}

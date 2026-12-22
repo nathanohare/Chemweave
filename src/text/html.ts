@@ -13,6 +13,27 @@ import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
 const OWN_ATTR = 'data-chem-illustrator-text';
+/** On text copied from a document: what in it the copy can't hold for another place to paste ("1 structure, 2 equations"). */
+const LEFT_OUT_ATTR = 'data-cw-left-out';
+
+/** What a copy of text from a document leaves out, of each kind. */
+export interface LeftOutCounts { structure: number; equation: number; picture: number }
+
+/** Copied HTML with a mark of what was in the text and couldn't be copied with it (as it is when nothing was). */
+export function markLeftOut(html: string, n: LeftOutCounts): string {
+  const said = (['structure', 'equation', 'picture'] as const).filter((k) => n[k]).map((k) => `${n[k]} ${k}${n[k] > 1 ? 's' : ''}`);
+  return said.length ? `<div ${LEFT_OUT_ATTR}="${said.join(', ')}">${html}</div>` : html;
+}
+
+/** A line saying what the copied text held that is not pasted with it, or '' (read from its HTML: markLeftOut). */
+export function leftOutNote(html: string | null | undefined): string {
+  // (only what markLeftOut writes: a page's own words never show in the message)
+  const m = /data-cw-left-out="(\d{1,6} (?:structure|equation|picture)s?(?:, \d{1,6} (?:structure|equation|picture)s?){0,2})"/.exec(html ?? '');
+  if (!m) return '';
+  const parts = m[1].split(', '), one = parts.length === 1 && parts[0].startsWith('1 ');
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+  return `Not pasted: ${list} in the copied text. In the document, click ${one ? 'it' : 'each'}, copy it on its own, and paste it here.`;
+}
 
 export interface ClipText {
   runs: TextRun[];
@@ -233,7 +254,7 @@ const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'T
 const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT', 'DESC', 'METADATA', 'DEFS']);
 
 /** CSS colour → #rrggbb (or null for black and anything unreadable), read as CSS reads one (css-color.ts colorChannels). */
-function cssColor(v: string): string | null {
+export function cssColor(v: string): string | null {
   // (windowtext, which Word's HTML writes, is the system's text colour: black)
   const k = colorChannels(v);
   if (!k) return null;
@@ -251,7 +272,7 @@ function cssSize(v: string): number | null {
 }
 
 /** One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is no part of the value). */
-function styleDecl(el: Element, prop: string): string | null {
+export function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   for (const part of s.split(';')) {

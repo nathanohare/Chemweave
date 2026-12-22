@@ -311,7 +311,7 @@ const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 const arial = <T>(f: () => T) => withMeasure((t, z) => arialWidth(t, z), f);
 const hooksFor = (doc: Doc) => ({
   doc: () => doc, renderer: () => new Renderer(noCanvas, noCanvas), selectedAtoms: () => new Set<number>(),
-  setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+  setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined,
 });
 const buttonNamed = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!;
 

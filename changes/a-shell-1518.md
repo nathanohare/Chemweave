@@ -6,7 +6,6 @@ Fixed: Style panel: the color menu opens above its button when there is no room 
 Fixed: Slides, Design and Documents: the Shape Styles gallery opens above its place when there is no room below. The shapes and icons menu, the @ list of compounds in SI text and the font list in Newman Projection settings do too.
 Fixed: Insert ▸ TLC Plate and Gel: a click outside the window that closes a spot's Description menu no longer closes the window or asks to discard changes as well.
 Fixed: Color palettes: the + of a palette that already holds 24 colors is dimmed and says the palette is full, instead of showing a color that was not kept. When several hex codes or New Palette from Drawing bring more colors than fit, Color Palettes says how many were left out.
-Fixed: Drawing Style: a custom style with a margin width of 0 is still there after Chemweave is closed and opened again.
 Fixed: Send Feedback: a report that was sent no longer comes back as your draft after you close the window with Esc or Close.
 Fixed: Help: searching the User Guide no longer reads every page again at each letter typed.
 Fixed: Keyboard Shortcuts: Enter after a search takes the command you named, by its whole name or by three letters or more that start a word of it (wedge, phenyl). Text that is an atom label (Cy, Bz, OH), or that names no command, is still taken as the label.

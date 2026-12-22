@@ -6,7 +6,7 @@
 // tabs offers Reset to Default, Export and Import of the layout, the full Customize window, and
 // Done. The changes are the same RibbonPrefs the Customize window makes, kept with the settings.
 
-import { buttonTip, ITEM_BUTTONS, itemKey, parseRibbons, RIBBON_IDS, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
+import { ADDED_ITEMS_FULL, ADDED_ITEMS_MAX, buttonTip, ITEM_BUTTONS, itemKey, OWN_GROUP_FULL, ownGroupRoom, parseRibbons, RIBBON_IDS, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import type { Pickable } from './toolboxes';
 import { addInfo } from './info-tip';
 
@@ -216,11 +216,24 @@ export class RibbonLive {
     return q;
   }
 
+  /** What to say when a group has no room for another command ('' when it has). */
+  private fullFor(p: RibbonPrefs, group: string): string {
+    if (group.startsWith('own:')) return ownGroupRoom(p.own?.[group.slice(4)]?.items ?? []) ? '' : OWN_GROUP_FULL;
+    return (p.extra?.[group]?.length ?? 0) < ADDED_ITEMS_MAX ? '' : ADDED_ITEMS_FULL;
+  }
+
   private moveItem(item: ItemDrag, to: string | null): void {
     let p = this.prefs();
     if (to && to === item.from) return;
     if (item.from) p = this.without(p, item.from, item.key);
-    if (to) p = this.withItem(p, to, item.key);
+    if (to) {
+      const full = this.fullFor(p, to);
+      const q = this.withItem(p, to, item.key);
+      // (more than a group keeps would be gone at the next start: the command stays where it was)
+      const count = (x: RibbonPrefs) => (to.startsWith('own:') ? x.own?.[to.slice(4)]?.items.length : x.extra?.[to]?.length) ?? 0;
+      if (full && count(q) > count(p)) { this.hooks.flash(full); return; }
+      p = q;
+    }
     this.save(p);
   }
 
@@ -332,7 +345,8 @@ export class RibbonLive {
   private ribbonShown(): boolean {
     const el = this.editing?.el;
     if (!el?.isConnected || el.closest('[hidden]')) return false;
-    return typeof el.checkVisibility !== 'function' || el.checkVisibility();
+    // (the File page leaves the ribbon in its place with visibility: hidden, which counts only when asked for)
+    return typeof el.checkVisibility !== 'function' || el.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true } as CheckVisibilityOptions);
   }
 
   private clearMarks(): void {

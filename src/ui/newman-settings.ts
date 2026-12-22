@@ -5,7 +5,7 @@
 
 import { previewSlot, showDialog } from './dialog-host';
 import { infoFromAttrs } from './info-tip';
-import { bindNumericStep, stepButtons } from './num-range';
+import { bindNumericStep, setAutoNumber, stepButtons } from './num-range';
 import { popupHost } from './popup-host';
 import { FONT_GROUPS } from '../fonts';
 import { DEFAULT_NEWMAN_PREFS, type EyeStyle, type NewmanLook, type NewmanPrefs, type RankLook } from '../design/newman-prefs';
@@ -150,6 +150,8 @@ export function newmanSettings(
   previews: NewmanSettingsPreviews,
   apply: (p: NewmanPrefs, restyle: boolean) => void,
   count: number,
+  /** The size labels with none chosen are written at now, in points (what Auto stands for). */
+  autoSize?: number,
 ): Promise<void> {
   return new Promise((resolve) => {
     const p: NewmanPrefs = structuredClone(now);
@@ -324,6 +326,8 @@ export function newmanSettings(
       bindNumericStep(inp, step, min, max);
       inp.after(stepButtons(inp, step, min, max, unit));
     }
+
+    setAutoNumber($<HTMLInputElement>('input[name=size]'), autoSize);
 
     const fontInput = $<HTMLInputElement>('input[name=font]');
     const fontPicker = mountDownwardFontPicker($<HTMLElement>('.ns-font-slot'), fontInput, () => { read(); redraw(); });

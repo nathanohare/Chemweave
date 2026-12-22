@@ -153,7 +153,7 @@ describe('hidden structures are left out of Show Stereo Labels and Check Structu
       checks: { list: () => list.map((w) => ({ ...w })) },
       labelWarnings: new Map<number, string>(),
       doc,
-      captionChemWarning: () => 'Its charge is missing.',
+      captionWarning: () => 'Its charge is missing.',
       editor: { measure: () => plainMeasure(doc) },
       dSplitChemWarning: () => null,
       shownProblems,
@@ -190,7 +190,7 @@ describe('atom lists are said or refused', () => {
       doc: new Doc(), Doc, addMolfile, queryNotes, queryNoteText, molfileOrSmiles,
       chem: { ready: true, smilesToMol: async () => null },
       is3D: () => false, flatten3D: async () => ({ molblock: '', failed: false }), flattenNote: () => '',
-      cxLeftOutNote: () => null, ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
+      cxLeftOutNote: () => '', ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
     });
   };
 

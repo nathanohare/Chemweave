@@ -182,6 +182,21 @@ export function overBudget<T>(fn: () => T, budget: Budget): { result: T; ms: num
 }
 
 /**
+ * How long `fn` takes at its quickest, in ms: run again (up to `tries` times) while it is over
+ * `budget`, so a runner that stalls for a moment doesn't fail a test, while work that really is
+ * too slow is over it every time.
+ */
+export function quickestMs(fn: () => void, budget: number, tries = 3): number {
+  let best = Infinity;
+  for (let i = 0; i < tries && best > budget; i++) {
+    const t = performance.now();
+    fn();
+    best = Math.min(best, performance.now() - t);
+  }
+  return best;
+}
+
+/**
  * Whether work grows about in step with the input: the cost for `big` things is at most
  * `slack` times (big / small) the cost for `small` things. Catches a loop over everything for each
  * thing (n²), which many small instances show and one large one doesn't.

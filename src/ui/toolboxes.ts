@@ -25,6 +25,8 @@ export interface BoxPlace {
   locked?: boolean;
   /** Floating at the top right of the drawing (true), or its top left ('left'), whatever the window's size, until it is moved (the side panel starts at the right; the web app's Drawing Tools at the left). */
   corner?: boolean | 'left';
+  /** Floating, dropped on purpose past the drawing's edge, over a dock: it stays there, inside the window. */
+  past?: boolean;
 }
 
 export interface ToolboxState {
@@ -244,6 +246,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
         ...(p.collapsed === true ? { collapsed: true } : {}),
         ...(typeof p.locked === 'boolean' ? { locked: p.locked } : {}),
         ...((p.corner === true || p.corner === 'left') && p.dock === 'float' ? { corner: p.corner } : {}),
+        ...(p.past === true && p.dock === 'float' ? { past: true } : {}),
       };
     }
   }
@@ -326,6 +329,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
       x: num(p?.x, 160), y: num(p?.y, 120),
       ...(p?.collapsed === true ? { collapsed: true } : {}),
       ...(typeof p?.locked === 'boolean' ? { locked: p.locked } : {}),
+      ...(p?.past === true && (p.dock ?? 'float') === 'float' ? { past: true } : {}),
     };
   }
   for (const id of s.removed ?? []) s.places[id] = { ...s.places[id], shown: false };
@@ -365,6 +369,22 @@ export function withoutGoneItems(st: ToolboxState, item: (k: string) => boolean,
   if (st.grids) out.grids = grids(st.grids, (_, k) => keep(k));
   if (st.flyouts) out.flyouts = some(lists(st.flyouts, tool), st.flyouts);
   if (st.flyGrids) out.flyGrids = some(grids(st.flyGrids, tool), st.flyGrids);
+  return out;
+}
+
+/** The toolboxes with tools that have a new name (`names`: old to new) under that name, each once in a toolbox or fly-out. */
+export function withRenamedTools(st: ToolboxState, names: ReadonlyMap<string, string>): ToolboxState {
+  const now = (k: string) => (k.startsWith('tool:') ? 'tool:' + (names.get(k.slice(5)) ?? k.slice(5)) : names.get(k) ?? k);
+  // (one renamed to what is there already goes; a grid's cell is then empty)
+  const again = (l: readonly (string | null)[], k: string | null, i: number) => k !== null && now(k) !== k && l.some((o, j) => o !== null && now(o) === now(k) && (j < i || o === now(k)));
+  const list = (l: string[]) => l.filter((k, i) => !again(l, k, i)).map(now);
+  const each = <T>(by: Record<string, T> | undefined, f: (v: T) => T) => by && Object.fromEntries(Object.entries(by).map(([id, v]) => [id, f(v)]));
+  const grid = (g: Grid): Grid => ({ ...g, cells: g.cells.map((k, i) => (k === null || again(g.cells, k, i) ? null : now(k))) });
+  const out: ToolboxState = { ...st, custom: list(st.custom) };
+  if (st.items) out.items = each(st.items, list);
+  if (st.grids) out.grids = each(st.grids, grid);
+  if (st.flyouts) out.flyouts = each(st.flyouts, list);
+  if (st.flyGrids) out.flyGrids = each(st.flyGrids, grid);
   return out;
 }
 
@@ -562,12 +582,17 @@ export type Box = { left: number; top: number; right: number; bottom: number };
  * leftwards, that overlaps none of the boxes already there. The top right corner when none is free.
  */
 export function freeSpot(w: number, h: number, area: Box, taken: Box[], gap = 8, step = 16): { x: number; y: number } {
+  return clearSpot(w, h, area, taken, gap, step) ?? { x: Math.round(Math.max(area.left + gap, area.right - w - gap)), y: Math.round(area.top + gap) };
+}
+
+/** As freeSpot, but null when no place in the area is free. */
+export function clearSpot(w: number, h: number, area: Box, taken: Box[], gap = 8, step = 16): { x: number; y: number } | null {
   const clear = (x: number, y: number) => taken.every((t) => x + w + gap <= t.left || x >= t.right + gap || y + h + gap <= t.top || y >= t.bottom + gap);
   const right = area.right - w - gap, bottom = area.bottom - h - gap;
   for (let x = right; x >= area.left + gap; x -= step) {
     for (let y = area.top + gap; y <= bottom; y += step) if (clear(x, y)) return { x: Math.round(x), y: Math.round(y) };
   }
-  return { x: Math.round(Math.max(area.left + gap, right)), y: Math.round(area.top + gap) };
+  return null;
 }
 
 /**
@@ -752,11 +777,33 @@ export class Toolboxes {
     const f = this.frames.get(id);
     // (one kept at a corner of the drawing goes back to its corner whenever it is drawn)
     if (!f?.isConnected || this.hooks.get().places[id]?.corner) return;
+    // (measured at the left, where it has its full width: beside the window's right edge its rows would wrap)
+    const now = f.getBoundingClientRect(), was = f.style.left;
+    f.style.left = '0px';
     const r = f.getBoundingClientRect();
+    f.style.left = was;
     const taken = [...this.frames.entries()].filter(([k, g]) => k !== id && g.isConnected && g.classList.contains('floating')).map(([, g]) => g.getBoundingClientRect());
-    const { x, y } = freeSpot(r.width, r.height, this.workRect(f), taken);
+    const area = this.workRect(f), side = id === 'details' ? [] : this.sideColumn();
+    const { x, y } = clearSpot(r.width, r.height, area, [...taken, ...side]) ?? freeSpot(r.width, r.height, area, taken);
     // (no room anywhere: left where it is, not placed again and again)
-    if (Math.abs(x - r.left) >= 1 || Math.abs(y - r.top) >= 1) this.place(id, { x, y });
+    if (Math.abs(x - now.left) >= 1 || Math.abs(y - now.top) >= 1) this.place(id, { x, y, past: undefined });
+  }
+
+  /**
+   * The column the floating side panel takes, down to the bottom of the drawing: hidden while nothing
+   * is selected, and as tall as what is selected needs, it would come up over a toolbox put there.
+   */
+  private sideColumn(): Box[] {
+    const p = this.hooks.get().places.details, f = this.frames.get('details');
+    if (!p?.shown || p.dock !== 'float' || !f?.isConnected || this.hooks.folded?.('details')) return [];
+    // (measured as it is when shown: ss-asked shows it with nothing selected)
+    const asked = f.classList.contains('ss-asked');
+    f.classList.add('ss-asked');
+    const at = f.getBoundingClientRect(), width = f.offsetWidth, area = this.workRect(f);
+    if (!asked) f.classList.remove('ss-asked');
+    if (!width) return [];
+    const left = p.corner === 'left' ? area.left + 6 : p.corner ? area.right - width - 6 : at.left;
+    return [{ left, right: left + width, top: p.corner ? area.top : at.top, bottom: area.bottom }];
   }
 
   isShown(id: string): boolean {
@@ -954,7 +1001,7 @@ export class Toolboxes {
         else if (what === 'customize') this.hooks.customize(def.id);
         else if (DOCKS.includes(what as Dock)) {
           const r = this.frames.get(def.id)?.getBoundingClientRect();
-          this.place(def.id, what === 'float' && r ? { dock: 'float', x: Math.round(r.left + 24), y: Math.round(r.top + 24), corner: undefined } : { dock: what as Dock, corner: undefined });
+          this.place(def.id, what === 'float' && r ? { dock: 'float', x: Math.round(r.left + 24), y: Math.round(r.top + 24), corner: undefined, past: undefined } : { dock: what as Dock, corner: undefined, past: undefined });
         }
       },
     });
@@ -1011,7 +1058,9 @@ export class Toolboxes {
       if (ev?.type === 'pointercancel') { this.render(); return; }
       const fr = f.getBoundingClientRect();
       this.found.delete(id);
-      this.place(id, target === 'float' ? { dock: 'float', x: Math.round(fr.left), y: Math.round(fr.top), corner: undefined } : { dock: target, corner: undefined });
+      const w = work.getBoundingClientRect();
+      const past = fr.left < w.left || fr.right > w.right || undefined;
+      this.place(id, target === 'float' ? { dock: 'float', x: Math.round(fr.left), y: Math.round(fr.top), corner: undefined, past } : { dock: target, corner: undefined, past: undefined });
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -1064,13 +1113,18 @@ export class Toolboxes {
     return new DOMRect(a.left, a.top, a.right - a.left, a.bottom - a.top);
   }
 
-  /** Floating toolboxes stay inside the window when it gets smaller. */
+  /**
+   * Floating toolboxes stay over the drawing when the window gets smaller, clear of the docks and of each
+   * other, and go back to where they were put when it is larger again (their saved places don't change).
+   */
   keepOnScreen(): void {
     this.watchRows();
     const st = this.hooks.get();
     // (the bottom of the drawing's area: a floating toolbox never hangs over the status bar below it,
     // whose buttons must stay in reach; a short window gives it a scroll bar instead)
-    const bottom = this.hooks.work()?.getBoundingClientRect().bottom || innerHeight;
+    const work = this.hooks.work()?.getBoundingClientRect();
+    const bottom = work?.bottom || innerHeight;
+    const settled: Box[] = [], moved: { f: HTMLElement; w: number; h: number }[] = [];
     for (const [id, f] of this.frames) {
       if (!f.classList.contains('floating') || !f.isConnected) { if (f.style.maxHeight) f.style.maxHeight = ''; continue; }
       // (a toolbox hidden for now, in another kind of tab, has no size to place by: it keeps its place)
@@ -1084,13 +1138,43 @@ export class Toolboxes {
         const top = f.getBoundingClientRect().top;
         if (top > bottom - least) f.style.top = `${Math.max(0, Math.floor(bottom - least))}px`;
       } else {
-        const r = f.getBoundingClientRect();
-        const x = Math.max(0, Math.min(r.left, innerWidth - Math.min(r.width, innerWidth))), y = Math.max(0, Math.min(r.top, bottom - least));
-        if (x !== r.left) f.style.left = `${x}px`;
-        if (y !== r.top) f.style.top = `${y}px`;
+        // (one being dragged goes where the pointer takes it)
+        if (f.classList.contains('dragging')) continue;
+        const p = st.places[id], was = f.getBoundingClientRect();
+        // (its own width, measured at the left: near the window's right edge its rows would wrap)
+        f.style.left = '0px';
+        const w = f.offsetWidth, x0 = p?.x ?? was.left, y0 = p?.y ?? was.top;
+        // (one wider than the drawing's area, or put past its edge by hand, keeps inside the window)
+        const inside = !!work && !p?.past && w <= work.right - work.left;
+        const lo = inside ? work.left : 0, hi = (inside ? work.right : innerWidth) - w;
+        const x = Math.max(lo, Math.min(x0, hi)), y = Math.max(0, Math.min(y0, bottom - least));
+        f.style.left = `${x}px`;
+        f.style.top = `${y}px`;
+        if (x !== x0 || y !== y0) moved.push({ f, w, h: f.offsetHeight });
       }
       const room = `${Math.max(least, Math.floor(bottom - f.getBoundingClientRect().top))}px`;
       if (f.style.maxHeight !== room) f.style.maxHeight = room;
+      if (!moved.some((m) => m.f === f) && f.dataset.id !== 'details') settled.push(f.getBoundingClientRect());
+    }
+    if (moved.length) this.spread(moved, settled);
+  }
+
+  /** Toolboxes a smaller window has moved, put clear of the others and of the side panel's column where there is room. */
+  private spread(moved: { f: HTMLElement; w: number; h: number }[], settled: Box[]): void {
+    const over = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const area = this.workRect();
+    for (const { f, w, h } of moved) {
+      // (the side panel's own column is no obstacle to itself)
+      const side = f.dataset.id === 'details' ? [] : this.sideColumn();
+      const r = f.getBoundingClientRect(), hits = (boxes: Box[]) => boxes.some((b) => over(r, b));
+      const to = hits([...settled, ...side]) ? clearSpot(w, h, area, [...settled, ...side]) ?? (hits(settled) ? clearSpot(w, h, area, settled) : null) : null;
+      if (to) {
+        f.style.left = `${to.x}px`;
+        f.style.top = `${to.y}px`;
+        // (all of it fits there)
+        f.style.maxHeight = `${Math.floor(area.bottom - to.y)}px`;
+      }
+      settled.push(f.getBoundingClientRect());
     }
     this.clearFound();
   }

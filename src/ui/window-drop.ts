@@ -2,6 +2,8 @@
 // once the parts of the page that take drops and pastes themselves have had theirs.
 
 import { chordOf } from '../editor/keymap';
+import { isTypingField } from '../editor/field-keys';
+import { isModal } from './popup-host';
 
 /** Drops whose files a part of the page took (the SI Project's report boxes, manuscript and attachments). */
 const taken = new WeakSet<Event>();
@@ -115,6 +117,8 @@ export function modalWindowOpen(root: ParentNode = document): boolean {
 }
 /** What the window says to files dropped (or dragged) over the page while a modal window is open. */
 export const DROP_BEHIND_WINDOW = 'Files aren’t opened while a dialog box is open: close it first, then drop the file again.';
+/** Why a dropped picture wasn't placed when another tab was brought forward while it was read (said after the file's name). */
+export const DROP_TAB_LEFT = 'another tab came to the front while it was being read, so it wasn’t placed; drop it again';
 
 /**
  * A file dragged over the page while a modal window is open, where no drop box in it took the
@@ -216,14 +220,23 @@ export function sayInWindow(d: Element, text: string, ms = 5000): void {
   noteTimers.set(n, setTimeout(() => n.remove(), ms));
 }
 /**
- * A window opened with showModal(): modal-guard marks every one (is-modal), and :modal says so where
- * the browser knows it. A tool window opened with show() is not one, even in a browser that doesn't
- * know :modal (as the keeper's modalOpen reads it).
+ * A text box in a window of settings, or one that takes only text (data-paste-text-only), while the
+ * drawing copied last here could not be put on the browser's clipboard (`refused`, copyWasRefused):
+ * what the clipboard holds is older than that copy, so Ctrl+V leaves the box as it is and `say`
+ * says why, as Paste does in the other text boxes. Before the box's own listeners (a grid's or a
+ * list's paste of several lines).
  */
-const isModal = (d: Element): boolean => {
-  if (d.classList.contains('is-modal')) return true;
-  try { return d.matches(':modal'); } catch { return false; }
-};
+export function stopRefusedPaste(refused: () => boolean, say: (text: string) => void, win: Window = window): () => void {
+  const stop = (e: Event): void => {
+    const field = e.target as HTMLElement | null;
+    if (!isTypingField(field) || !field.closest('dialog, [data-paste-text-only]') || !refused()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    say('There is no text to paste: the drawing copied last has none.');
+  };
+  win.addEventListener('paste', stop, true);
+  return () => win.removeEventListener('paste', stop, true);
+}
 
 /**
  * Where a point of the window is in `el`, measured now (a file dropped before may have opened a tab

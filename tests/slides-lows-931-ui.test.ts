@@ -99,7 +99,7 @@ describe('Animate Reaction ▸ Insert on Slide wording', () => {
       pause: () => undefined, video: async () => null, makeClip: () => null, clip: null, timing: { fps: 10 },
       // (the frames can't be drawn here: making the GIF stops there, after the message)
       frames: () => ({ n: 1, w: 1, h: 1, at: () => { throw new Error('no canvas'); } }),
-      say: (t: string) => { said.push(t); }, hooks: { putOnSlide: () => undefined, flash: () => undefined }, close: () => undefined,
+      say: (t: string) => { said.push(t); }, hooks: { slide: () => null, putOnSlide: () => undefined, flash: () => undefined }, close: () => undefined,
     };
     await (AnimateDialog.prototype as unknown as { putOnSlide(): Promise<void> }).putOnSlide.call(fake);
     expect(said[0]).toContain('animated GIF');

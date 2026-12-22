@@ -29,10 +29,16 @@ export function slideOutline(doc: Doc): SlideOutline {
 /** Body lines as the outline's text: one a line, a tab in for each level. */
 export const outlineText = (lines: OutlineLine[]): string => lines.map((l) => '\t'.repeat(l.level) + l.text).join('\n');
 
-/** The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels). */
-export function parseOutline(text: string): OutlineLine[] {
+/**
+ * The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels).
+ * `had`: the lines it was made from; one still as it was shown is that line, so spaces its text starts with stay text.
+ */
+export function parseOutline(text: string, had: OutlineLine[] = []): OutlineLine[] {
   if (!text) return [];
-  return text.split('\n').map((line) => {
+  const shown = had.map((l) => outlineText([l])), known = new Map(had.map((l, i) => [shown[i], l]));
+  return text.split('\n').map((line, i) => {
+    const same = shown[i] === line ? had[i] : known.get(line);
+    if (same) return { ...same };
     const m = /^((?:\t| {4})*)/.exec(line)![1];
     const level = Math.min(8, (m.match(/\t/g)?.length ?? 0) + (m.match(/ {4}/g)?.length ?? 0));
     return { text: line.slice(m.length), level };
@@ -43,28 +49,32 @@ export function parseOutline(text: string): OutlineLine[] {
 export interface OutlineLook { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; sub?: boolean; sup?: boolean }
 const LOOK_KEYS = ['bold', 'italic', 'underline', 'strike', 'sub', 'sup'] as const;
 
-/** Each character's look in some runs. */
-function charLooks(runs: TextRun[]): OutlineLook[] {
+/**
+ * Each character's look in some runs. A citation's number is not said to be raised (unless
+ * `raised`): that is the citation style's, not a look of its own, and text typed beside it in the
+ * outline's box takes the look of the character it is typed after.
+ */
+function charLooks(runs: TextRun[], raised = false): OutlineLook[] {
   const out: OutlineLook[] = [];
   for (const r of runs) {
     const l: OutlineLook = {};
-    for (const k of LOOK_KEYS) if (r[k]) l[k] = true;
+    for (const k of LOOK_KEYS) if (r[k] && (k !== 'sup' || !r.cite || raised)) l[k] = true;
     for (let i = 0; i < r.text.length; i++) out.push(l);
   }
   return out;
 }
 
-/** The look of each character of a slide's title, and of each body line (as slideOutline gives them). */
-export function outlineLooks(doc: Doc): { title: OutlineLook[] | null; body: OutlineLook[][] | null } {
+/** The look of each character of a slide's title, and of each body line (as slideOutline gives them); `raised`: a citation's raised number too. */
+export function outlineLooks(doc: Doc, raised = false): { title: OutlineLook[] | null; body: OutlineLook[][] | null } {
   const t = titleOf(doc), b = bodyOf(doc);
   let body: OutlineLook[][] | null = null;
   if (b) {
-    const all = charLooks(b.runs);
+    const all = charLooks(b.runs, raised);
     let at = 0;
     body = plain(b).split('\n').map((line) => { const l = all.slice(at, at + line.length); at += line.length + 1; return l; });
     if (body.length === 1 && !body[0].length) body = [];
   }
-  return { title: t ? charLooks(t.runs) : null, body };
+  return { title: t ? charLooks(t.runs, raised) : null, body };
 }
 
 /** Runs with these looks on their characters (the rest of each character's look as it is). */
@@ -76,7 +86,7 @@ function withLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): TextRun
     for (let i = 0; i < r.text.length; i++, at++) {
       const l = looks[at];
       const c: TextRun = { ...r, text: text[at] };
-      if (l) for (const k of LOOK_KEYS) { if (l[k]) c[k] = true; else delete c[k]; }
+      if (l) for (const k of LOOK_KEYS) { if (k === 'sup' && r.cite) continue; if (l[k]) c[k] = true; else delete c[k]; }
       // (a character is lowered or raised, never both)
       if (c.sub && c.sup) delete c.sup;
       if ((c.sub || c.sup) && c.formula) delete c.formula;

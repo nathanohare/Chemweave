@@ -347,7 +347,7 @@ export class Viewer3d {
       const de = c.energy !== null && e0 !== null ? c.energy - e0 : null;
       const pop = c.population === undefined ? '' : c.population >= 0.995 ? '>99%' : c.population < 0.005 ? '<1%' : `${Math.round(c.population * 100)}%`;
       for (const t of [String(i + 1), de === null ? '' : `${i ? '+' : ''}${de.toFixed(2)}`, pop]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); }
-      if ((c.degeneracy ?? 1) > 1) tr.title = `Found in ${c.degeneracy} equivalent forms (mirror images, or equivalent atoms swapped), counted in its population`;
+      if ((c.degeneracy ?? 1) > 1) tr.title = `Has ${c.degeneracy} equivalent forms (mirror images, or equivalent atoms swapped), counted in its population`;
       tr.addEventListener('click', () => this.pick(i));
       body.append(tr);
     });
@@ -778,14 +778,14 @@ export class Viewer3d {
     // (a molecule with few conformers is offered fewer, but the saved number is the person's own)
     const shown = Math.min(p.count, m.conformers.length);
     // (the multiplicity the last xTB Refine ran at is offered, as the force-field conformers refined
-    // from don't carry it, else the lowest for the electron count; a triplet or other high-spin state is typed)
-    const kept = this.results.xtb?.multiplicity;
+    // from don't carry it, else the model's own: 3 for a drawn triplet carbene, or the lowest for the electron count)
+    const kept = this.results.xtb && chargeAndMultiplicity(this.results.xtb).multiplicity;
     const spun = kept !== undefined ? { ...m, multiplicity: kept } : m;
     const { multiplicity: own } = chargeAndMultiplicity(spun);
     const got = await ask('xTB Refine', [
       { name: 'exe', label: 'xtb program', value: p.exe, type: 'text', placeholder: 'xtb', help: '"xtb" finds it on your PATH; otherwise the full path to xtb (xtb.exe on Windows). Install it from conda-forge (conda install -c conda-forge xtb) or github.com/grimme-lab/xtb/releases. xtb is free software (LGPL 3.0).' },
       { name: 'solvent', label: 'Solvent (ALPB)', value: p.solvent, options: [{ value: '', label: 'Gas phase' }, ...XTB_SOLVENTS.map((s) => ({ value: s, label: s }))] },
-      { name: 'mult', label: 'Multiplicity', value: String(own), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the one these conformers were refined at, or the lowest one for the number of electrons.' },
+      { name: 'mult', label: 'Multiplicity', value: String(own), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the one these conformers were refined at, 3 for a carbene drawn as a triplet, or the lowest one for the number of electrons.' },
       { name: 'opt', label: 'Optimize each conformer (otherwise energies only)', value: String(p.opt), type: 'checkbox' },
       { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
     ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });

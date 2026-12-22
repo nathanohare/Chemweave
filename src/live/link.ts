@@ -170,7 +170,7 @@ export interface LiveHost {
   /** An open SI Project (`tab` as for read; null: the one in front, or the only one open), or one compound or section of it (src/si/live-si.ts). */
   siRead(tab: string | number | null, what: SiReadWhat): Promise<Record<string, unknown>>;
   /** A change to the SI Project in front, as one step of Undo: what was done. `args` as the request gave them, checked there. */
-  siChange(op: SiChange, args: Record<string, unknown>, who: string): Promise<string>;
+  siChange(op: SiChange, args: Record<string, unknown>, who: string, stopped?: () => string | null): Promise<string>;
   /**
    * Ask the person whether this assistant may use the link; without `canRemember`, no Always Allow
    * (an assistant that gave no name). `stop` is aborted when the answer is no longer wanted (the
@@ -279,6 +279,15 @@ export function admit(call: unknown, host: LiveHost, s: LiveSession, now = Date.
   return { answer: { error: waitingFor(who), waiting: true } };
 }
 
+/** Why a request admit() let through may no longer be carried out, as its answer, or null when it may. */
+function stopped(a: Admitted, host: LiveHost, s: LiveSession, arrived: number): { error: string; refused?: true } | null {
+  if (!host.prefs().on || s.round !== a.round) return { error: OFF };
+  // (Always Allow unchecked in settings meanwhile)
+  if (!allowedNow(a.who, host, s)) return { error: `${a.who} is no longer allowed to use the open window in Chemweave, so nothing was done.`, refused: true };
+  if (Date.now() - arrived > REQUEST_LIFE_MS) return { error: 'This request waited too long in Chemweave, so it was not carried out. Send it again.' };
+  return null;
+}
+
 /**
  * Carry out a request admit() let through: { ...result } or { error }. `arrived` is when it came
  * (Date.now()); one that waited behind others for more than REQUEST_LIFE_MS is not done, since the
@@ -286,10 +295,8 @@ export function admit(call: unknown, host: LiveHost, s: LiveSession, now = Date.
  */
 export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arrived = Date.now()): Promise<Record<string, unknown>> {
   const { call, who } = a;
-  if (!host.prefs().on || s.round !== a.round) return { error: OFF };
-  // (Always Allow unchecked in settings meanwhile)
-  if (!allowedNow(who, host, s)) return { error: `${who} is no longer allowed to use the open window in Chemweave, so nothing was done.`, refused: true };
-  if (Date.now() - arrived > REQUEST_LIFE_MS) return { error: 'This request waited too long in Chemweave, so it was not carried out. Send it again.' };
+  const stop = stopped(a, host, s, arrived);
+  if (stop) return stop;
   try {
     switch (call.op) {
       case 'tabs': return { tabs: host.tabs() };
@@ -313,7 +320,8 @@ export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arri
       }
       case 'si-set-field': case 'si-add-nmr': case 'si-flag': {
         const { op, client: _client, ...args } = call;
-        return { done: await host.siChange(op as SiChange, args, who) };
+        // (asked again when its turn comes in the project's own queue, just before anything is written)
+        return { done: await host.siChange(op as SiChange, args, who, () => stopped(a, host, s, arrived)?.error ?? null) };
       }
       default: return { error: 'The request was not understood.' };
     }

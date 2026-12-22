@@ -10,6 +10,7 @@ import { traceOf } from '../document/document';
 import { showableSrc } from '../render/images';
 import { paintShown, turnedSize } from './doc-compare-card';
 import { commandIcon } from './command-icons';
+import { keptHash } from '../long-hash';
 import type { ColumnCard } from './doc-comments';
 import { TINTS } from './trace';
 
@@ -69,7 +70,7 @@ export class OriginalNotes {
       const shown = turnedSize(fp.at.w, fp.at.h, fp.picture.rot);
       const w = Math.max(24, Math.round(shown.w * at.pageK * z)), hgt = Math.max(24, Math.round(shown.h * at.pageK * z));
       const t = traceOf(fp);
-      const key = `${fp.picture.src.length}:${fp.picture.src.slice(-32)}|${fp.picture.rot ?? 0}|${!!fp.picture.flipH}|${!!fp.picture.flipV}|${w}x${hgt}|${t.on}|${t.opacity}|${t.tint}`;
+      const key = `${keptHash(fp.picture, 'src', fp.picture.src)}|${fp.picture.rot ?? 0}|${!!fp.picture.flipH}|${!!fp.picture.flipV}|${w}x${hgt}|${t.on}|${t.opacity}|${t.tint}`;
       let n = this.notes.get(id);
       if (!n || n.key !== key) {
         const el = this.card(id, fp.picture, w, hgt, t, fp.at);

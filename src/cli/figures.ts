@@ -21,12 +21,12 @@ import { shapeBox } from '../objects';
 import { VectorContext, itemBounds } from '../render/vector';
 import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { newPlate, parseMarks, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
-import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
+import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, parseMarks, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
+import { fromAtoms, fromMolecule, moleculeHeight, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
 import { putNewman, structureKey, newmanCentres, isEclipsed, NEWMAN_LOOK, type NewmanData } from '../design/newman';
-import { newmanView, sameAtomOrder, norm360, norm180, torsion as dihedralOf, type NewmanGroup, type NewmanMol } from '../chem/newman';
+import { newmanConformers, newmanView, sameAtomOrder, norm360, norm180, torsion as dihedralOf, type NewmanGroup, type NewmanMol } from '../chem/newman';
 import { fitProfile, extrema } from '../chem/torsion-profile';
 import { readCif } from '../chem/cif';
 import { CrystalError } from '../chem/crystal';
@@ -230,7 +230,7 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
   d.h = size(p.height, 'height', d.h);
   if (kind === 'tlc') {
     // (read as the plate reads them, 0,45 as 0.45)
-    for (const [i, l] of d.lanes.entries()) for (const { at: rf } of parseMarks(l.marks)) {
+    for (const [i, l] of d.lanes.entries()) for (const { at: rf } of parseMarks(l.marks, 'tlc')) {
       if (rf > 1) notes.push(`lane ${i + 1}: Rf ${rf} is past the solvent front (Rf runs from 0 to 1)`);
     }
   }
@@ -279,7 +279,8 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
   if (electrons !== undefined && placed < electrons) throw new Error(`"electrons" is ${electrons}, but this diagram's molecular orbitals hold ${placed}.`);
   d.mo = { ...spec, labelBack: 'white', ...(typeof p.axis === 'boolean' ? { axis: p.axis } : {}) };
   d.w = size(p.width, 'width', d.w);
-  d.h = size(p.height, 'height', d.h);
+  // (a ready-made molecule at the height its names need, as the window has it)
+  d.h = size(p.height, 'height', spec.molecule ? moleculeHeight(L) : d.h);
   return { data: d, notes: [] };
 }
 
@@ -333,8 +334,8 @@ function energyOf(p: Args, L: number): EnergyData {
 
 // ------------------------------------------------------------------ 3-D models (Newman projections, torsion charts)
 
-/** A structure drawn from SMILES or a name into the drawing, its top left at `at`; its atom ids in SMILES order. */
-async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: number }): Promise<number[]> {
+/** A structure drawn from SMILES or a name into the drawing, its top left at `at`; its atom ids in SMILES order, and what reading it left out or narrowed (an any-bond drawn as a single bond). */
+async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: number }): Promise<{ ids: number[]; notes: string[] }> {
   const read = await readStructureText(smiles);
   let ids: number[] = [];
   doc.edit('Paste', () => {
@@ -343,7 +344,7 @@ async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: numbe
     doc.moveAtoms(ids, at.x - Math.min(...xs), at.y - Math.min(...ys));
   });
   if (!ids.length) throw new Error(`"${smiles}" has no atoms to draw.`);
-  return ids;
+  return { ids, notes: [...read.warnings] };
 }
 
 /**
@@ -468,13 +469,15 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
   if (choice(p.method, 'method', ['mmff', 'xtb'], 'mmff') === 'xtb') throw new Error(XTB);
   const smiles = text(p.smiles ?? p.structure).trim();
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond to look down.');
-  const ids = await drawStructure(doc, smiles, at);
+  const { ids, notes } = await drawStructure(doc, smiles, at);
   const [front, back] = bondOf(doc, ids, p.bond);
   const { m, ex, drawn, fi, bi } = await modelOf(doc, ids, front, back);
   // (the two atoms' elements, so a sawhorse of a C–O bond draws its O as O)
   const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, fi, bi);
-  const conf = Math.round(optNum(p.conformer, 'conformer', 0, 0, m.conformers.length - 1));
-  const view = newmanView(m as NewmanMol, m.conformers[conf].xyz, fi, bi, { drawn });
+  // (the rows of the app's list: each picture down the bond once, gauche either way apart)
+  const all = newmanConformers(m as NewmanMol, m.conformers, fi, bi, { drawn });
+  const conf = Math.round(optNum(p.conformer, 'conformer', 0, 0, all.length - 1));
+  const view = all[conf].view;
   // (a dihedral asked for: the back atom turned from the conformer until the largest groups are that far apart)
   const turn = p.dihedral === undefined ? 0 : Math.round(norm180(num(p.dihedral, 'dihedral', -360, 360) - view.dihedral) * 100) / 100;
   const L = doc.style.bondLength;
@@ -484,7 +487,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     kind: choice(p.kind, 'kind', ['newman', 'sawhorse'], 'newman'),
     front: view.front, back: view.back, turn,
     conformer: conf,
-    ...(m.conformers[conf].energy !== null && m.conformers[conf].energy !== undefined ? { energy: m.conformers[conf].energy! - (m.conformers[0].energy ?? 0) } : {}),
+    ...(all[conf].energy !== null ? { energy: all[conf].energy! } : {}),
     method: 'MMFF94s+',
     source: p.dihedral === undefined ? 'stable' : 'angle',
     // (drawn at the angle asked, its back groups not fanned apart; where a back group would sit on a
@@ -494,7 +497,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     link: { atoms: ids, front, back, key: structureKey(doc, ids) },
     ...(centres ? { centres } : {}),
   };
-  return { data, centre, notes: [] };
+  return { data, centre, notes };
 }
 
 async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promise<{ data: TorsionData; corner: { x: number; y: number }; notes: string[] }> {
@@ -503,7 +506,7 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond is rotated.');
   const step = Math.round(optNum(p.step, 'step', 10, 5, 60));
   if (360 % step) throw new Error('"step" must divide 360 evenly, such as 10, 15 or 30.');
-  const ids = await drawStructure(doc, smiles, at);
+  const { ids, notes } = await drawStructure(doc, smiles, at);
   const [front, back] = bondOf(doc, ids, p.bond);
   const { m, ex, drawn, fi, bi, left } = await modelOf(doc, ids, front, back);
   const xyz0 = m.conformers[0].xyz;
@@ -513,7 +516,6 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   // the torsion between the biggest groups on each end (as the window's first choice)
   const heavy = (gs: NewmanGroup[]) => { const h = gs.filter((g) => m.atoms[g.atom].z !== 1); return h.length ? h : gs.slice(0, 1); };
   const a = [...heavy(v0.front)].sort((x, y) => y.size - x.size)[0].atom, d = [...heavy(v0.back)].sort((x, y) => y.size - x.size)[0].atom;
-  const notes: string[] = [];
   const unit = choice(p.unit, 'unit', ['kcal/mol', 'kJ/mol'], TORSION_DEFAULTS.unit);
   let points: { phi: number; energy: number }[];
   let method: string;

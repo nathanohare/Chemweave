@@ -11,6 +11,7 @@ mod keep;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac_quit;
+mod network;
 mod ole;
 mod ole_pres;
 mod on_path;
@@ -49,7 +50,7 @@ fn selftest_report(app: tauri::AppHandle, report: String, ok: bool) {
     app.exit(if ok { 0 } else { 1 });
 }
 
-/// Read a file the user chose in an Open dialog. (The four file commands here run off the main
+/// Read a file the user chose in an Open dialog. (The file commands here run off the main
 /// thread, `async`: a big file, a slow or network disk or a sync program holding the file up
 /// would otherwise freeze the whole window until it is done.)
 #[tauri::command(async)]
@@ -59,24 +60,26 @@ fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String>
 }
 
 /// Save a file the user chose. The text goes to a temporary file next to it first, so a
-/// failed save (full disk, lost network drive) never leaves a half-written drawing.
+/// failed save (full disk, lost network drive) never leaves a half-written drawing. `chosen`: the
+/// person chose this file (Save, Save As, an export); without it, it is one the app names itself.
 #[tauri::command(async)]
-fn write_text_file(app: tauri::AppHandle, path: String, contents: String, root: Option<String>) -> Result<(), String> {
+fn write_text_file(app: tauri::AppHandle, path: String, contents: String, chosen: Option<bool>, root: Option<String>) -> Result<(), String> {
     test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
-    save_file(&path, contents.as_bytes(), root.as_deref())
+    save_file(&path, contents.as_bytes(), chosen.unwrap_or(false), root.as_deref())
 }
 
 /// What the two saves (write_text_file, write_binary_file) do once the keys file is ruled out.
-/// `root` is the SI project's folder when the file is one of its own, else None.
-fn save_file(path: &str, bytes: &[u8], root: Option<&str>) -> Result<(), String> {
+/// `chosen`: the person chose this file; `root` is the SI project's folder when the file is one of
+/// its own, else None.
+fn save_file(path: &str, bytes: &[u8], chosen: bool, root: Option<&str>) -> Result<(), String> {
     folders::not_through_project_link(std::path::Path::new(path))?;
     folders::not_over_project_link(root.map(std::path::Path::new), std::path::Path::new(path))?;
-    write_bytes(path, bytes)
+    write_file(path, bytes, chosen)
 }
 
 /// Whether a file is there already (File > Save Workspace, so it doesn't write over one).
-#[tauri::command]
+#[tauri::command(async)]
 fn path_exists(path: String) -> bool {
     // (on Windows a device's name, "aux.cdxml", is "there" in every folder: it is no file, and saving
     // under it fails, so it is not there; an SI project renamed as it was unpacked asks too)
@@ -86,7 +89,7 @@ fn path_exists(path: String) -> bool {
 /// Whether a file is there, as path_exists, but a place that can't be looked at (a network
 /// share gone, a folder it may not read) is an error, not "not there": Library Location copies
 /// a library's PDFs, and must not take one it can't reach for one that was never there.
-#[tauri::command]
+#[tauri::command(async)]
 fn path_found(path: String) -> Result<bool, String> {
     found(std::path::Path::new(&path))
 }
@@ -144,7 +147,7 @@ fn si_read_file(app: tauri::AppHandle, root: String, path: String) -> Result<tau
 /// The size of a file dropped on the page, for a drop zone to judge before it reads it (as it does
 /// a page drop's files), refused as `read_user_file` would refuse it: a folder, a pipe, a device,
 /// or a file too large to read.
-#[tauri::command]
+#[tauri::command(async)]
 fn dropped_file_size(app: tauri::AppHandle, path: String) -> Result<u64, String> {
     ai::guard_key_file(&app, &path)?;
     user_file_size(std::path::Path::new(&path), MAX_READ)
@@ -269,7 +272,8 @@ pub(crate) fn open_without_waiting(path: &std::path::Path) -> std::io::Result<st
 }
 
 /// Save bytes to a file the user chose. The page sends the bytes as they are, with the path
-/// in a "path" header (percent-encoded, since headers only carry plain ASCII).
+/// in a "path" header (percent-encoded, since headers only carry plain ASCII). A "chosen" header
+/// says the person chose the file, as in write_text_file.
 #[tauri::command(async)]
 fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -285,7 +289,7 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
     ai::guard_key_file(&app, &path)?;
     // (an SI project's folder, when the file is one of its own)
     let root = request.headers().get("root").map(|v| v.to_str().map_err(|_| "the project folder's name can't be read".to_string()).and_then(percent_decode)).transpose()?;
-    save_file(&path, bytes, root.as_deref())
+    save_file(&path, bytes, request.headers().contains_key("chosen"), root.as_deref())
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -305,7 +309,18 @@ fn percent_decode(s: &str) -> Result<String, String> {
     String::from_utf8(out).map_err(|_| "bad file name".into())
 }
 
-/// Write through a temporary file next to the target, so a failed save never leaves half a file.
+/// Write a file: one the person chose where save_target says (a link's own file), one the app names
+/// itself in its own place.
+fn write_file(path: &str, bytes: &[u8], chosen: bool) -> Result<(), String> {
+    if !chosen {
+        return write_bytes(path, bytes);
+    }
+    refuse_device(path, cfg!(windows))?;
+    write_at(path, &folders::save_target(std::path::Path::new(path))?, bytes)
+}
+
+/// Write a file in its own place: what is at `path`, a link too, is replaced by it.
+/// It goes through a temporary file next to the target, so a failed save never leaves half a file.
 /// The temporary file's name is its own for each save (saves run on several threads now, and two to
 /// one path must not write the same file).
 fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -313,18 +328,28 @@ fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(1);
+    refuse_device(path, refuse_devices)?;
+    write_at(path, std::path::Path::new(path), bytes)
+}
+
+/// An error for a path that is a Windows pipe or device.
+fn refuse_device(path: &str, refuse_devices: bool) -> Result<(), String> {
     if refuse_devices && windows_device_path(path) {
         return Err(format!("Could not save {path}: it is not an ordinary file (it may be a pipe or a device)."));
     }
-    let target = PathBuf::from(path);
-    let tmp = temp_beside(&target, NEXT.fetch_add(1, Ordering::Relaxed));
+    Ok(())
+}
+
+/// The write itself, at `target`; `path` is the name a failure is said with.
+fn write_at(path: &str, target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let tmp = temp_beside(target, NEXT.fetch_add(1, Ordering::Relaxed));
     // (a rename a sync program or antivirus holds up for a moment is tried again)
     // (made with the target's permissions, so a private file stays private)
-    folders::create_replacing(&tmp, &target)
+    folders::create_replacing(&tmp, target)
         .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
-        .and_then(|_| folders::rename_retrying(&tmp, &target))
+        .and_then(|_| folders::rename_retrying(&tmp, target))
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             format!("Could not save {path}: {e}")
@@ -655,7 +680,10 @@ static WAS_MAXIMISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 #[cfg(test)]
 mod tests {
-    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, user_file_size, watches_maximised, windows_device_part, windows_device_path};
+    use super::{found, kept_inside, percent_decode, temp_beside, watches_maximised, windows_device_part, windows_device_path};
+    // (their tests make pipes and links, which only Unix has)
+    #[cfg(unix)]
+    use super::{read_user_file, user_file_size};
 
     /// Windows reports pipes and devices as files: they are known by their paths and names instead.
     #[test]
@@ -829,7 +857,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_save_keeps_a_linked_file_of_an_si_project_and_an_ordinary_save_is_as_before() {
-        let dir = std::env::temp_dir().join(format!("ci-save-link-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ci-save-project-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let project = dir.join("project");
         std::fs::create_dir_all(project.join("notes")).unwrap();
@@ -840,16 +868,72 @@ mod tests {
         let (path, root) = (linked.to_string_lossy().into_owned(), project.to_string_lossy().into_owned());
         // the project's own file: refused, with the link, and what it leads to, as they were
         for p in [path.clone(), format!("{path}/")] {
-            assert!(super::save_file(&p, b"new", Some(&root)).unwrap_err().contains("is a link to another file"));
+            assert!(super::save_file(&p, b"new", false, Some(&root)).unwrap_err().contains("is a link to another file"));
         }
         assert!(std::fs::symlink_metadata(&linked).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(dir.join("elsewhere.txt")).unwrap(), "elsewhere");
         assert_eq!(std::fs::read_dir(project.join("notes")).unwrap().count(), 1);
-        super::save_file(&project.join("notes").join("own.txt").to_string_lossy(), b"own", Some(&root)).unwrap();
+        super::save_file(&project.join("notes").join("own.txt").to_string_lossy(), b"own", false, Some(&root)).unwrap();
         // a save that names no project (a drawing in another program's folder, which may have a
         // project.json of its own) is not refused
-        super::save_file(&path, b"new", None).unwrap();
+        super::save_file(&path, b"new", true, None).unwrap();
         assert_eq!(std::fs::read_to_string(&linked).unwrap(), "new");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_to_a_link_changes_the_file_it_leads_to() {
+        let dir = std::env::temp_dir().join(format!("ci-save-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let (file, link) = (dir.join("real").join("a.cdxml"), dir.join("a.cdxml"));
+        std::fs::write(&file, "before").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        super::write_file(&link.to_string_lossy(), b"after", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_dir(dir.join("real")).unwrap().count(), 1);
+        // a link in an SI project is replaced, and what it led to is left alone
+        let project = dir.join("NaBH4 SI");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("project.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&file, project.join("scheme.cdxml")).unwrap();
+        super::write_file(&project.join("scheme.cdxml").to_string_lossy(), b"project", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+        assert_eq!(std::fs::read_to_string(project.join("scheme.cdxml")).unwrap(), "project");
+        assert!(!std::fs::symlink_metadata(project.join("scheme.cdxml")).unwrap().file_type().is_symlink());
+        // a project file saved to a link too
+        let (packed, by_link) = (dir.join("real").join("x.chemsi"), dir.join("x.chemsi"));
+        std::fs::write(&packed, "old").unwrap();
+        std::os::unix::fs::symlink(&packed, &by_link).unwrap();
+        super::si_file::pack(&project, &by_link, &[]).unwrap();
+        assert!(std::fs::read(&packed).unwrap().starts_with(b"PK"));
+        assert!(std::fs::symlink_metadata(&by_link).unwrap().file_type().is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_the_app_names_itself_are_written_in_their_own_place() {
+        let dir = std::env::temp_dir().join(format!("ci-save-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let (other, own) = (dir.join("real").join("other.pdf"), dir.join("ref-1.pdf"));
+        std::fs::write(&other, "other").unwrap();
+        std::os::unix::fs::symlink(&other, &own).unwrap();
+        super::write_file(&own.to_string_lossy(), b"own", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "own");
+        assert!(!std::fs::symlink_metadata(&own).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "other");
+        // a library in a folder reached through a link stays in that folder, first save and later ones
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("shared")).unwrap();
+        for text in ["one", "two"] {
+            super::write_file(&dir.join("shared").join("Library.json").to_string_lossy(), text.as_bytes(), false).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("real").join("Library.json")).unwrap(), text);
+        }
+        assert!(std::fs::symlink_metadata(dir.join("shared")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_dir(dir.join("real")).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -999,6 +1083,8 @@ pub fn run() {
         builder
     } else {
         builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            // (started again with no file, from the Start menu say: the window still comes forward)
+            file_types::show_window(app);
             file_types::open_files(app, file_types::files_in(args, Some(std::path::Path::new(&cwd))));
         }))
     };
@@ -1025,7 +1111,8 @@ pub fn run() {
             mac_quit::install(app.handle());
             portable::tidy();
             // the files the app was opened with (double-clicked, or "Open with")
-            file_types::open_files(app.handle(), file_types::files_in(std::env::args(), None));
+            // (a name given relative to the folder it was started in is made whole, as for a second start)
+            file_types::open_files(app.handle(), file_types::files_in(file_types::readable_args(std::env::args_os()), std::env::current_dir().ok().as_deref()));
             file_types::refresh();
             // Word and PowerPoint reach the app here to edit drawings embedded in their documents
             if !test_copy::on() {
@@ -1077,6 +1164,7 @@ pub fn run() {
             write_binary_file,
             path_exists,
             path_found,
+            network::path_on_network,
             file_held,
             settings_path,
             settings_read,
@@ -1126,6 +1214,7 @@ pub fn run() {
             ole::ole_close,
             ole::ole_registered,
             ole::ole_register,
+            ole::ole_refresh,
             ole::ole_object_folder,
             ole::chemdraw_prog_id,
             web::web_get,
@@ -1153,6 +1242,7 @@ pub fn run() {
         .run(|_app, _event| {
             if matches!(_event, tauri::RunEvent::Exit) {
                 live::stop(_app);
+                xtb::close();
             }
             // macOS hands over files opened from Finder as an event, not on the command line
             #[cfg(target_os = "macos")]

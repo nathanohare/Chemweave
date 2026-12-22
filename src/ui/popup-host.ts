@@ -12,7 +12,12 @@ export function popupHost(from?: Element | null): HTMLElement {
   return modal ?? document.body;
 }
 
-function isModal(d: HTMLDialogElement): boolean {
+/**
+ * A window opened with showModal(): modal-guard marks every one (is-modal), and :modal says so where
+ * the browser knows it (Safari before 15.6 doesn't, and throws). A tool window opened with show() is not one.
+ */
+export function isModal(d: Element): boolean {
+  if (d.classList.contains('is-modal')) return true;
   try { return d.matches(':modal'); } catch { return false; }
 }
 

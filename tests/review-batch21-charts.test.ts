@@ -39,17 +39,17 @@ describe('stacked charts (F198)', () => {
     return { wb, c };
   };
 
-  it('puts a data label at the top of its own piece of the stack', () => {
+  it('puts a data label in the middle of its own piece of the stack', () => {
     const { wb, c } = stacked();
     c.series[1].labels = true;
     const data = chartData(wb, wb.sheet, c);
     const v = new VectorContext();
     drawChart(v, c, data, 360, 240);
     const bar = paths(v.items).find((p) => p.fill === data[1].color)!;
-    const top = Math.min(...ys(bar));
+    const middle = (Math.min(...ys(bar)) + Math.max(...ys(bar))) / 2;
     const label = texts(v.items).find((t) => t.text === '17')!;
-    // drawn 6 px over the bar's end, not partway down it (at 17)
-    expect(label.y).toBeCloseTo(top - 6, 5);
+    // (in the middle of B's piece, 10 to 27, as Excel centers labels of stacked columns: #1579)
+    expect(label.y).toBeCloseTo(middle + label.size * 0.35, 5);
   });
 
   it('centres an error bar on the top of its own piece', () => {

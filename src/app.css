@@ -296,7 +296,7 @@ header > button, header > select { white-space: nowrap; flex-shrink: 0; }
   background: transparent;
 }
 .menu button[hidden] { display: none; }
-.menu button:hover, .menu button:focus-visible { background: var(--accent-soft); outline: none; }
+.menu button:hover, .menu button:focus-visible { background: var(--accent-soft); }
 /* the keyboard's place in a menu also shows as a ring (the fill alone is the hover's, and pale) */
 .menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .menu kbd { font: var(--fs-xs) var(--mono-font); color: var(--muted); }
@@ -503,7 +503,7 @@ body.cells-raised .tb-cells .tool.active { background: var(--accent-soft); borde
 html.touch-ui :is(.info-icon, .info-i)::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
 /* High Contrast drops backgrounds: the letter keeps the system's text color */
 @media (forced-colors: active) { :is(.info-icon, .info-i)::before { forced-color-adjust: none; background: CanvasText; } }
-.info-icon:hover, .info-icon:focus-visible, .info-icon[aria-expanded='true'] { color: var(--accent); outline: none; }
+.info-icon:hover, .info-icon:focus-visible, .info-icon[aria-expanded='true'] { color: var(--accent); outline: 2px solid transparent; outline-offset: 0; }
 /* help text lives in an "i" beside its header or label (src/ui/info-tip.ts) */
 .has-info > .info-icon { display: inline-flex; margin-left: 4px; vertical-align: 0.1em; }
 /* (an "i" with nothing to say is hidden: its own display would otherwise keep it showing) */
@@ -1472,6 +1472,13 @@ html:not([data-density]) :is([data-doc-panel='home'], [data-sh-panel='home'], [d
 .ribbon button.ink-snap { width: 24px; min-width: 24px; height: 18px; padding: 0; border-color: var(--line); }
 .ink-snap .hl-ab { padding: 0 2px; background: var(--hl); color: var(--hl-text, #111111); }
 .ink-snap[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Convert Ink with AI, beside the options while ink is selected */
+.ribbon:not(.cr-simple) .rb-row.ink-options:has(> .ink-convert:not([hidden])) { display: grid; grid-template-columns: auto auto; align-content: center; }
+.ribbon:not(.cr-simple) .ink-options > .ink-convert { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; justify-content: flex-start; width: 62px; padding: 3px 4px; line-height: 1.15; white-space: normal; }
+.ribbon:not(.cr-simple) .ink-convert svg { width: 26px; height: 26px; }
+.ink-convert { display: inline-flex; align-items: center; gap: 4px; }
+.ink-convert[hidden] { display: none; }
+.ink-convert svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
 .ink-more { width: 20px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); cursor: pointer; }
 .ink-field { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 20px; font-size: var(--fs-sm); color: var(--muted); }
 .ribbon .ink-field select { width: 70px; height: 20px; padding: 0 2px; }
@@ -1606,7 +1613,7 @@ dialog.design-size { width: min(94vw, 500px); }
 .sl-item.picked .sl-thumb { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .sl-item.current .sl-thumb { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .sl-item.current .sl-num { color: var(--accent); font-weight: 600; }
-.sl-list:focus-visible .sl-item.current .sl-thumb { box-shadow: 0 0 0 2px var(--accent), 0 0 0 5px var(--accent-soft); }
+.sl-list:focus-visible .sl-item.current .sl-thumb { outline: 2px solid transparent; outline-offset: 2px; box-shadow: 0 0 0 2px var(--accent), 0 0 0 5px var(--accent-soft); }
 .sl-has-notes { position: absolute; left: 6px; top: 18px; font-size: var(--fs-xs); color: var(--muted); }
 .sl-time { position: absolute; right: 4px; bottom: 4px; padding: 0 4px; border-radius: 3px; background: #000000b0; color: #fff; font-size: var(--fs-xs); line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none; }
 /* Hide Slide: greyed, its number struck through and boxed, as PowerPoint marks it */
@@ -1777,6 +1784,17 @@ body.boxed-drawing[data-structure-size='fill'] #canvas-host { height: auto; alig
 body.boxed-drawing #structure-bigger { display: inline-block; }
 /* the pop-out drawing area has no scroll bars (the wheel and Space+drag move round it) */
 body.floating-drawing #canvas-host .scrollbar { display: none; }
+/* a result of Convert Ink with AI: its ink at the left half, the drawing area at the right, under one bar */
+#structure-beside { grid-area: host; z-index: 3; box-sizing: border-box; display: flex; align-items: center; justify-content: center; align-self: start; justify-self: start; width: calc(50% - var(--beside-left, 28px) / 2 - 18px); height: min(5in, calc(100% - 78px)); margin: 56px 0 0 var(--beside-left, 28px); padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--r-tab); box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28); }
+#structure-beside[hidden] { display: none; }
+#structure-beside > * { max-width: 100%; max-height: 100%; object-fit: contain; }
+body.drawing-beside.floating-drawing #canvas-host { align-self: start; justify-self: end; box-sizing: border-box; width: calc(50% - var(--beside-left, 28px) / 2 - 18px); height: min(5in, calc(100% - 78px)); margin: 56px 28px 0 0; }
+body.drawing-beside.floating-drawing #structure-bar { justify-self: stretch; width: auto; margin-left: var(--beside-left, 28px); }
+body.drawing-beside.floating-drawing #structure-bigger { display: none; }
+@media (max-width: 700px) {
+  #structure-beside { width: calc(100% - 16px); height: 30%; margin: 56px 8px 0; padding: 6px 6px 6px max(6px, calc(var(--beside-left, 28px) - 8px)); }
+  body.drawing-beside.floating-drawing #canvas-host { align-self: end; justify-self: stretch; width: auto; height: calc(70% - 72px); margin: 0 8px 8px; }
+}
 body.floating-drawing #sheet-ribbon, body.floating-drawing #doc-ribbon, body.floating-drawing #si-ribbon { opacity: 0.55; pointer-events: none; }
 /* a document's structure drawn in place: a clear drawing layer exactly over the pages (placed from
    script), the page under it showing the structure as it is drawn; the bar floats over the page */
@@ -1884,6 +1902,8 @@ button.primary:hover { filter: brightness(1.08); }
 .sh-object-text { position: fixed; z-index: 44; box-sizing: border-box; padding: 4px 7px; border: 1.5px solid var(--accent, #1e8a50); resize: none; outline: none; line-height: 1.2; }
 .sp-table { font: 11pt Calibri, Carlito, Arial, sans-serif; color: #000; }
 .sp-table td { padding: 0 3px; vertical-align: bottom; overflow: hidden; box-sizing: border-box; }
+/* lowered and raised numbers don't make their row taller than the sheet has it (charts are placed by its heights) */
+.sp-table sub, .sp-table sup { line-height: 0; }
 .sp-table.sp-grid td { border: 0.75px solid #bfbfbf; }
 .sp-table td.sp-head { background: #f0f0f0; border: 0.75px solid #bfbfbf; text-align: center; vertical-align: middle; color: #444; font-size: 9pt; }
 .colour-grid { display: grid; grid-template-columns: repeat(12, 18px); gap: 3px; }
@@ -1932,6 +1952,8 @@ dialog.prop-dialog:has(.hm-section:not([hidden])) .prop-list { max-height: 24vh;
 .hm-section h3 { margin: 0 0 6px; font-size: var(--fs-sm); }
 .hm-section h3 .muted { font-weight: 400; }
 .hm-body { display: grid; grid-template-columns: 190px 1fr; gap: 14px; align-items: start; }
+/* no structure to show the position on: the choices take the whole width */
+.hm-body:has(> .hm-pic[hidden]) { grid-template-columns: 1fr; }
 .hm-pic { position: relative; width: 190px; height: 120px; border: 1px solid var(--line); border-radius: var(--r-control); background: #fff; overflow: hidden; }
 .hm-pic canvas { position: absolute; }
 .hm-pos { position: absolute; transform: translate(-50%, -50%); font: italic 600 11px/1 Georgia, 'Times New Roman', serif; color: #c25e0f; }
@@ -2135,7 +2157,9 @@ body.ribbon-collapsed .ribbon.rb-peek > .rb-tabs [role='tab'][aria-selected='tru
 .hl-menu .hl-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .hl-menu .hl-row button { flex: 1; padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
 /* the corner button of a ribbon group that opens its settings box */
-.rb-group:has(> .rb-launch) { position: relative; padding-right: 18px; }
+.rb-group:has(> .rb-launch) { position: relative; }
+/* (its own room beside the last buttons, whichever ribbon and density sets the group's padding) */
+html .rb-group.rb-group:has(> .rb-launch):not(.rb-folded) { padding-right: 18px; }
 .ribbon button.rb-launch { position: absolute; right: 2px; bottom: 0; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; min-width: 0; padding: 0; border: 0; border-radius: var(--r-control); background: none; color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; }
 .ribbon button.rb-launch svg { display: block; }
 .ribbon button.rb-launch:hover { background: var(--hover, rgb(0 0 0 / 0.08)); color: var(--text); }
@@ -2295,7 +2319,7 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 .cr-tpl-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .cr-tpl-name { font-weight: 600; font-size: var(--fs-sm); color: var(--text); line-height: 1.2; }
 .cr-tpl-sub { font-size: var(--fs-xs); color: var(--muted); line-height: 1.2; }
-.ribbon .cr-tpl-pane button.cr-tpl:hover, .ribbon .cr-tpl-pane button.cr-tpl:focus-visible { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); outline: none; background: var(--panel); }
+.ribbon .cr-tpl-pane button.cr-tpl:hover, .ribbon .cr-tpl-pane button.cr-tpl:focus-visible { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); outline: 2px solid transparent; outline-offset: -2px; background: var(--panel); }
 .ribbon .cr-tpl-pane button.cr-tpl:disabled { opacity: 0.55; }
 @media (max-width: 560px) { .cr-tpl-grid { grid-template-columns: 1fr; } }
 .cr-file-warnings { padding: 6px 10px 8px; max-width: 380px; }
@@ -2313,6 +2337,11 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 /* (on the Simplified ribbon's chip in Dark Gray the fill is the darker --bg #b4b8bf: #434956 is 4.5:1 there) */
 :root[data-gray] .canvas-ribbon:not(.cr-classic) .cr-analysis .cr-an-f.muted { color: #434956; }
 .cr-analysis .cr-an-f :is(sub, sup) { line-height: 0; }
+/* several structures: how many more there are always shows, and a long formula is what is cut short */
+.cr-analysis .cr-an-f:has(> .cr-an-n) { display: flex; gap: 5px; align-items: baseline; }
+.cr-an-fx { min-width: 0; overflow: hidden; overflow: clip; text-overflow: ellipsis; }
+.cr-an-n { flex: none; font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
+:root[data-gray] .canvas-ribbon:not(.cr-classic) .cr-an-n { color: #434956; }
 .cr-analysis .cr-an-row { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .cr-analysis .cr-an-v { font-family: var(--mono-font); color: var(--text); }
 .cr-analysis .cr-an-k sup { font-size: 0.75em; line-height: 0; }
@@ -2785,7 +2814,7 @@ body.split-drawing #split-bar { box-shadow: inset 0 -2px 0 var(--accent); }
 body.split-drawing #split-name { color: var(--text); }
 #split-handle { position: absolute; left: -4px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 6; }
 body.split-flip #split-handle { left: auto; right: -4px; }
-#split-handle:hover, #split-handle.dragging, #split-handle:focus-visible { background: color-mix(in srgb, var(--accent) 35%, transparent); outline: none; }
+#split-handle:hover, #split-handle.dragging, #split-handle:focus-visible { background: color-mix(in srgb, var(--accent) 35%, transparent); outline: 2px solid transparent; outline-offset: -2px; }
 /* the tab beside the one being worked on: shaded halfway between an active and an inactive tab (maintainer, 2026-11-26) */
 .tab.tab-beside { background: color-mix(in srgb, var(--panel) 50%, transparent); }
 header .tab.tab-beside { background: color-mix(in srgb, var(--bg) 50%, transparent); border-color: color-mix(in srgb, var(--line) 50%, transparent); }
@@ -2847,7 +2876,7 @@ dialog.cite-style-dialog h3 { margin: 10px 0 4px; font-size: var(--fs-md); }
 .tw-section:first-child { margin-top: 0; }
 .tw-section::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .tw-card { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.tw-card:hover, .tw-card:focus-visible { border-color: var(--m); box-shadow: inset 0 0 0 1px var(--m); background: color-mix(in srgb, var(--m) 7%, var(--panel)); outline: none; }
+.tw-card:hover, .tw-card:focus-visible { border-color: var(--m); box-shadow: inset 0 0 0 1px var(--m); background: color-mix(in srgb, var(--m) 7%, var(--panel)); outline: 2px solid transparent; outline-offset: -2px; }
 /* the default choice (the blank file), as Office marks Blank document */
 .tw-card.tw-default { border-color: var(--m); box-shadow: inset 0 0 0 1px var(--m); }
 .tw-card strong { font-weight: 600; font-size: var(--fs-sm); line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; max-width: 100%; }
@@ -2955,7 +2984,7 @@ dialog.toolbox-dialog:focus { outline: none; }
 .tbe-list { height: min(56vh, 520px); overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-tab); padding: 2px 4px; overscroll-behavior: contain; }
 .tbe-group { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 2px 2px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .tbe-row { display: flex; align-items: center; gap: 8px; padding: 2px 4px; border-radius: var(--r-control); cursor: grab; user-select: none; touch-action: none; }
-.tbe-row:hover, .tbe-row:focus-visible { background: var(--accent-soft); outline: none; }
+.tbe-row:hover, .tbe-row:focus-visible { background: var(--accent-soft); outline: 2px solid transparent; outline-offset: -2px; }
 .tbe-row.there .tbe-row-name { color: var(--muted); }
 .tbe-row-ic { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: 0 0 auto; border-radius: var(--r-tab); background: linear-gradient(var(--tile), var(--tile)), var(--panel); color: var(--tile-ink); border: 1px solid var(--line); }
 .tbe-row-ic svg { width: 20px; height: 20px; }
@@ -3152,6 +3181,8 @@ dialog.cf-manage button:disabled:hover { filter: none; }
 .dash-tile { position: absolute; display: flex; flex-direction: column; box-sizing: border-box; background: #ffffff; border: 1px solid #dfe3e8; border-radius: var(--r-tab); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); overflow: hidden; cursor: grab; user-select: none; }
 .dash-tile.dragging { cursor: grabbing; opacity: 0.85; z-index: 2; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); }
 .dash-tile.picked { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* By touch: a tile is dragged by its title or corner, or anywhere once picked; elsewhere the page scrolls, and so do a picked tile's own rows. */
+.dash-head, .dash-size, .dash-tile.picked:is(.dash-tile-chart, .dash-tile-kpi, .dash-tile-text) .dash-body { touch-action: none; }
 .dash-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 0; padding: 6px 10px 0; font-size: var(--fs-sm); font-weight: 600; color: #4a5263; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dash-head:empty { padding: 0; }
 .dash-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
@@ -3212,6 +3243,7 @@ dialog.cf-manage button:disabled:hover { filter: none; }
 .an-row { display: grid; grid-template-columns: 16px 16px 18px 1fr auto; align-items: center; gap: 3px; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--r-control); cursor: pointer; font-size: var(--fs-sm); }
 .an-row:hover { background: var(--accent-soft); }
 .an-row.picked { border-color: var(--accent); background: var(--accent-soft); }
+.an-list:focus-visible .an-row.picked { outline: 2px solid transparent; outline-offset: -2px; }
 .an-row.gone .an-name { color: var(--muted); text-decoration: line-through; }
 .an-row.dragging { opacity: 0.5; }
 .an-row.drop { border-top: 2px solid var(--accent); }
@@ -3572,7 +3604,7 @@ dialog.settings-window:focus { outline: none; }
 .sw-search-wrap { position: relative; display: inline-flex; align-items: center; }
 .sw-search-icon { position: absolute; left: 8px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
 .sw-search { width: 220px; height: 28px; padding: 0 8px 0 26px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--bg); color: var(--text); }
-.sw-search:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+.sw-search:focus-visible { outline: 2px solid transparent; border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
 .sw-close { width: 28px; height: 28px; border: 0; border-radius: var(--r-control); background: none; color: var(--text); font-size: var(--fs-xl); cursor: pointer; }
 .sw-close:hover { background: var(--hover, rgb(0 0 0 / 0.06)); }
 .sw-body { flex: 1; display: flex; min-height: 0; }
@@ -3819,7 +3851,7 @@ dialog.sd-find { position: fixed; inset: max(64px, var(--dlg-top, 0px)) 18px aut
 .show-grid-slide { display: grid; justify-items: center; gap: 4px; padding: 6px; border: 2px solid transparent; border-radius: var(--r-panel); background: none; color: #d8dbe0; font: var(--fs-md) var(--ui-font, system-ui), sans-serif; cursor: pointer; }
 .show-grid-slide canvas { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); background: #fff; }
 .show-grid-slide:hover { border-color: rgba(255, 255, 255, 0.35); }
-.show-grid-slide:focus-visible { outline: none; border-color: #7fb2ff; }
+.show-grid-slide:focus-visible { outline: 2px solid transparent; outline-offset: 0; border-color: #7fb2ff; }
 .show-grid-slide.now { border-color: #2b7bd6; }
 .present.laser-on canvas, .pv-cur.laser-on canvas { cursor: none !important; }
 .show-ink { z-index: 2; }
@@ -3931,7 +3963,7 @@ dialog.symbol-window { width: min(calc(100vw - 32px), 322px); min-width: 0; max-
 .sym-head[hidden], .sym-row[hidden] { display: none; }
 .sym-grid { max-height: 174px; overflow-y: auto; align-content: flex-start; }
 button.sym { width: 32px; height: 32px; padding: 0; font-size: var(--fs-xl); line-height: 1; font-family: 'Arimo', 'Segoe UI Symbol', 'Cambria Math', var(--ui-font); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
-button.sym:hover, button.sym:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
+button.sym:hover, button.sym:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: 2px solid transparent; outline-offset: -2px; }
 .sym-info { display: flex; align-items: center; gap: 10px; min-height: 40px; margin: 8px 0 0; flex-wrap: wrap; }
 .sym-big { font-size: 28px; min-width: 32px; text-align: center; color: var(--text); }
 .sym-warn { color: var(--warn); flex-basis: 100%; font-size: var(--fs-sm); }
@@ -4140,7 +4172,7 @@ dialog.show-setup { width: min(94vw, 600px); }
 .ol-title { font-size: var(--fs-lg); font-weight: 700; }
 .ol-body { resize: none; overflow: hidden; tab-size: 2.2em; line-height: 1.35; min-height: 1.6em; }
 .ol-title, .ol-body { position: relative; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.6em; cursor: text; }
-.ol-title:focus, .ol-body:focus { border-color: var(--line); background: var(--panel); outline: none; }
+.ol-title:focus, .ol-body:focus { border-color: var(--line); background: var(--panel); outline: 2px solid transparent; outline-offset: -2px; }
 .ol-title.empty::before, .ol-body.empty::before { content: attr(data-placeholder); color: var(--muted); font-weight: 400; position: absolute; pointer-events: none; }
 .ol-title[aria-disabled="true"], .ol-body[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 
@@ -4148,13 +4180,14 @@ dialog.show-setup { width: min(94vw, 600px); }
 .notes-pages { position: absolute; inset: 0; z-index: 5; overflow: auto; background: var(--surround, #d9dbe0); display: flex; flex-direction: column; align-items: center; padding: 10px 0 40px; }
 .notes-pages[hidden] { display: none; }
 .np-label { font: var(--fs-sm) var(--ui-font, system-ui), sans-serif; color: var(--muted); margin: 14px 0 4px; }
-.np-page { position: relative; flex: 0 0 auto; background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
-.np-page.np-current { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* (only in this view: the Newman Projection window's pages have the same class) */
+.notes-pages .np-page { position: relative; flex: 0 0 auto; background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
+.notes-pages .np-page.np-current { outline: 2px solid var(--accent); outline-offset: 2px; }
 .notes-pages .np-page > * { position: absolute; box-sizing: border-box; }
 #canvas-host .notes-pages canvas.np-slide { position: absolute; border: 1px solid #000; cursor: pointer; }
 .np-notes { border: 1px dashed transparent; background: transparent; color: #000; resize: none; padding: 2px; line-height: 1.25; }
 .np-notes:hover { border-color: #ccc; }
-.np-notes:focus { border-color: #999; outline: none; }
+.np-notes:focus { border-color: #999; outline: 2px solid transparent; }
 .np-hf { color: #444; overflow: hidden; white-space: nowrap; display: flex; align-items: center; }
 .np-date, .np-number { justify-content: flex-end; }
 #notes-pane.np-hidden { display: none; }
@@ -4225,7 +4258,13 @@ dialog.import-review[open] { display: flex; }
 .import-where { font-weight: 600; font-size: 0.9em; }
 .import-smiles { font-family: var(--mono, monospace); font-size: var(--fs-sm); width: 100%; box-sizing: border-box; }
 .import-problem { color: var(--slow); font-size: var(--fs-sm); }
+dialog.ink-review .import-status { margin: 4px 0; }
+.ink-sent { display: block; max-width: 100%; max-height: 50vh; margin: 0 auto; object-fit: contain; }
 .import-side button { align-self: flex-start; }
+dialog.ink-review .import-row { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto; }
+dialog.ink-review .import-notes { grid-column: 2 / -1; }
+dialog.ink-review .import-notes:empty { display: none; }
+dialog.ink-review .import-result { user-select: none; }
 dialog.import-review .ask-buttons .grow { flex: 1; }
 dialog.import-pick { width: min(96vw, 900px); max-height: 92vh; display: flex; flex-direction: column; }
 dialog.import-pick[open] { display: flex; }
@@ -4245,6 +4284,8 @@ dialog.import-pick .ask-buttons .grow { flex: 1; }
 body.focus-view .ribbon, body.focus-view .dock, body.focus-view > aside, body.focus-view .toolbox.floating { display: none !important; }
 /* Slide Sorter fills the canvas area: the floating Drawing Tools would cover its slides with nothing to draw on */
 body.sorter-view .toolbox[data-id='main'].floating { display: none !important; }
+/* (so do Notes Page view's pages) */
+body.notes-view .toolbox[data-id='main'].floating { display: none !important; }
 
 /* Mode colours "Buttons and highlights" (the default, src/ui/mode-colours.ts): every mode marks itself the same
    way. The ribbon's tabs sit on the panel colour with an accent line under the chosen one, and the open file's
@@ -4575,7 +4616,7 @@ dialog.plate-dialog { width: min(96vw, 560px); max-height: 92vh; }
 .plate-rows { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
 .plate-ladder { display: flex; align-items: center; gap: 6px; }
 .mo-rich { min-height: 22px; box-sizing: border-box; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font-family: Arial, Arimo, sans-serif; white-space: pre; overflow: hidden; outline: none; line-height: 1.35; cursor: text; }
-.mo-rich:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.mo-rich:focus { outline: 2px solid transparent; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .mo-rich.empty::before { content: attr(data-placeholder); color: var(--muted); }
 .mo-rich sub, .mo-rich sup { font-size: 0.72em; line-height: 0; }
 .mo-fmt { min-width: 24px; height: 22px; padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; line-height: 1; font-family: Arial, Arimo, sans-serif; }
@@ -4608,13 +4649,14 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .crystal-canvas { display: block; width: 100%; height: min(64vh, 500px); border: 1px solid var(--line); border-radius: var(--r-tab); background: #fff; cursor: grab; touch-action: none; }
 .crystal-canvas:focus-visible { outline: 2px solid var(--accent, #1a7f8e); outline-offset: 1px; }
 .crystal-status { margin: 4px 0 0; min-height: 1.2em; }
-.crystal-side { width: 230px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; max-height: 68vh; }
-.crystal-side fieldset { border: 1px solid var(--line); border-radius: var(--r-tab); margin: 0; padding: 4px 8px 6px; }
+.crystal-side { width: 248px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; max-height: 68vh; }
+/* (never wider than the column, which hides what hangs over its side: a fieldset is by itself as wide as its widest row) */
+.crystal-side fieldset { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-tab); margin: 0; padding: 4px 8px 6px; }
 .crystal-side legend { font-size: 11px; font-weight: 600; padding: 0 4px; }
 .crystal-side label.ask-check { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
 .crystal-row { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
 .crystal-row > span:first-child { flex: none; min-width: 72px; }
-.crystal-row input[type=number] { width: 56px; }
+.crystal-row input[type=number] { width: 56px; min-width: 36px; }
 .crystal-row select { flex: 1; min-width: 0; }
 .crystal-row .crystal-fill { flex: 1; }
 .crystal-row label.ask-check { margin: 0; }
@@ -4684,6 +4726,9 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .rb-fly { position: relative; display: flex; align-items: stretch; }
 .rb-fly-menu { position: fixed; z-index: 60; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16); }
 .rb-fly-menu[hidden] { display: none; }
+/* (the list has the focus itself when no button in it can: its ring shows for the keyboard, not after a click) */
+.rb-fly-menu:focus { outline: 2px solid transparent; outline-offset: -2px; }
+.rb-fly-menu:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ribbon .rb-fly-menu button, .ribbon .rb-fly-menu button.rb-big { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; width: 100%; padding: 4px 8px 4px 6px; text-align: left; line-height: 20px; font-size: var(--fs-sm); }
 .rb-fly-menu .rb-icon { height: 20px; line-height: 20px; font-size: 16px; width: 20px; flex: none; }
 .rb-fly-menu .rb-icon .ci-ic { width: 20px; height: 20px; }
@@ -4931,7 +4976,7 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel button[aria-pressed='true'] .ci-ic { --ic-ink: var(--text); }
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button, select, input):focus-visible { outline-color: var(--text); }
 /* (the Insert ▸ Diagrams cards draw their focus as a border instead of an outline) */
-:root[data-gray] .ribbon .cr-tpl-pane button.cr-tpl:focus-visible { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+:root[data-gray] .ribbon .cr-tpl-pane button.cr-tpl:focus-visible { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); outline-color: transparent; }
 /* muted words on the darker gray fill (--bg #b4b8bf): keycaps, atomic numbers, slide numbers, the
    add-sheet + (#5f687b is 2.8:1 there; #434956 is 4.5:1) */
 :root[data-gray] :is(.kb-cap, .pt-cell small, .sh-tab-add, .sl-num) { color: #434956; }
@@ -5096,7 +5141,7 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .kb-demo-actions { display: inline-flex; gap: 4px; margin-left: auto; }
 .kb-demo-actions button { padding: 2px 8px; font-size: var(--fs-xs); }
 .kb-demo-stage { position: relative; width: 100%; height: 172px; background: #ffffff; outline: none; overflow: hidden; touch-action: none; }
-.kb-demo-stage:focus-visible, .kb-demo-stage:hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.kb-demo-stage:focus-visible, .kb-demo-stage:hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); outline: 2px solid transparent; outline-offset: -2px; }
 .kb-demo-canvas { position: absolute; left: 0; top: 0; display: block; }
 .kb-demo-overlay { pointer-events: auto; }
 
@@ -5139,7 +5184,7 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .smart-pane .sp-ungroup { padding: 2px 8px; }
 /* the rows show their text as it looks on the page; the bar formats the row being typed in */
 .smart-pane .sp-rich { flex: 1; min-width: 0; min-height: 20px; box-sizing: border-box; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font-family: Arial, Arimo, sans-serif; white-space: pre; overflow: hidden; outline: none; line-height: 1.35; cursor: text; }
-.smart-pane .sp-rich:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.smart-pane .sp-rich:focus { outline: 2px solid transparent; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .smart-pane .sp-rich.empty::before { content: attr(data-placeholder); color: var(--muted); }
 .smart-pane .sp-rich sub, .smart-pane .sp-rich sup { font-size: 0.72em; line-height: 0; }
 .smart-pane .sp-step-fields .sp-rich { font-size: var(--fs-xs); min-height: 18px; }
@@ -5219,11 +5264,11 @@ dialog.hotkeys:not([data-view="board"]) .hk-board { display: none; }
 .smart-gallery .sg-thumb { display: flex; align-items: center; justify-content: center; height: 92px; padding: 3px; box-sizing: border-box; border-radius: 2px; background: #fff; overflow: hidden; }
 .smart-gallery .sg-thumb img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
 .smart-gallery .sg-name { font-size: var(--fs-xs); line-height: 1.25; min-height: 2.5em; overflow: hidden; }
-.smart-gallery :is(.sg-tile, .sg-card):hover, .smart-gallery :is(.sg-tile, .sg-card):focus-visible { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); outline: none; }
+.smart-gallery :is(.sg-tile, .sg-card):hover, .smart-gallery :is(.sg-tile, .sg-card):focus-visible { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); outline: 2px solid transparent; outline-offset: -2px; }
 .smart-gallery :is(.sg-tile, .sg-card):hover svg { color: var(--accent); }
 .smart-gallery .sg-foot { display: flex; border-top: 1px solid var(--line); margin-top: 2px; padding-top: 3px; }
 .smart-gallery .sg-foot button { border: none; background: none; padding: 3px 4px; border-radius: var(--r-control); }
-.smart-gallery .sg-foot button:hover:not(:disabled), .smart-gallery .sg-foot button:focus-visible { background: var(--accent-soft); outline: none; }
+.smart-gallery .sg-foot button:hover:not(:disabled), .smart-gallery .sg-foot button:focus-visible { background: var(--accent-soft); outline: 2px solid transparent; outline-offset: -2px; }
 .smart-gallery .sg-foot button:disabled { color: var(--muted); opacity: 0.6; cursor: default; }
 @media (max-width: 520px) { .smart-gallery .sg-cycles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .smart-loop-pop { width: 232px; }
@@ -5383,7 +5428,7 @@ dialog.newman-settings { width: min(96vw, 660px); max-height: 92vh; }
 /* the slide show's right-click menu, and short notes over the show */
 .present .show-menu { position: absolute; z-index: 5; min-width: 200px; padding: 3px 0; background: #26282d; color: #eee; border: 1px solid #444; border-radius: 4px; box-shadow: 0 6px 18px rgba(0,0,0,0.4); font: 13px system-ui, sans-serif; }
 .present .show-menu button { display: flex; width: 100%; justify-content: space-between; gap: 18px; padding: 4px 12px; background: none; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.present .show-menu button:hover:not(:disabled), .present .show-menu button:focus-visible { background: #3b5f8f; outline: none; }
+.present .show-menu button:hover:not(:disabled), .present .show-menu button:focus-visible { background: #3b5f8f; outline: 2px solid transparent; outline-offset: -2px; }
 .present .show-menu button:disabled { opacity: 0.45; cursor: default; }
 .present .show-menu kbd { font: inherit; opacity: 0.6; }
 .present .show-menu hr { border: none; border-top: 1px solid #444; margin: 3px 0; }
@@ -5935,6 +5980,10 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-part { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .si-part input, .si-part select { padding: 1px 4px; font-size: var(--fs-sm); max-width: 220px; }
 .si-part input.si-num { width: 6em; }
+/* (Optical rotation: narrower boxes, so the wavelength fits on the line the field had without it) */
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] input.si-num { width: 4.4em; }
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part input.si-num { width: 3.6em; }
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part[data-part="solvent"] input { width: 8.5em; }
 .si-plabel { color: var(--muted); }
 /* SI checks: warnings under their field, the Warnings page, the HRMS line */
 .si-fwarn[hidden], .si-chip[hidden], .si-part[hidden] { display: none; }
@@ -5953,7 +6002,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-found-note { font-size: var(--fs-sm); line-height: 18px; }
 /* HRMS report files under the HRMS boxes: name, what was read, ✕ */
 .si-reports { margin-top: 4px; padding: 3px 6px; border: 1px dashed var(--line); border-radius: var(--r-control); font-size: var(--fs-sm); outline: none; }
-.si-reports:focus-visible, .si-reports.si-drop { border-color: var(--accent); background: var(--accent-soft); }
+.si-reports:focus-visible, .si-reports.si-drop { outline: 2px solid transparent; border-color: var(--accent); background: var(--accent-soft); }
 .si-reports-head { display: flex; align-items: center; gap: 4px; }
 .si-reports-empty { line-height: 20px; }
 .si-report { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr) auto; gap: 8px; align-items: baseline; line-height: 20px; }
@@ -6001,6 +6050,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-refs { display: flex; flex-direction: column; margin: 6px 0 0; font-size: var(--fs-sm); }
 .si-ref-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 0 4px; padding: 3px 4px; border-radius: var(--r-control); cursor: default; outline: none; }
 .si-ref-row:hover { background: var(--hover, var(--accent-soft)); }
+.si-ref-row:focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
 .si-ref-row[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .si-ref-n { color: var(--muted); text-align: right; }
 .si-ref-uses { grid-column: 2; font-size: var(--fs-xs); }
@@ -6010,6 +6060,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-ms-files { display: flex; flex-direction: column; margin: 2px 0 6px; font-size: var(--fs-sm); }
 .si-ms-file { display: flex; gap: 8px; align-items: baseline; padding: 2px 4px; border-radius: var(--r-control); cursor: default; outline: none; }
 .si-ms-file:hover { background: var(--hover, var(--accent-soft)); }
+.si-ms-file:focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
 .si-ms-file[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .si-ms-file.si-bad .si-ms-fname { color: var(--warn, #d35400); }
 .si-ms-kind { font-size: var(--fs-xs); }
@@ -6020,6 +6071,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-ms-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .si-ms-table tbody tr { cursor: default; outline: none; }
 .si-ms-table tbody tr:hover { background: var(--hover, var(--accent-soft)); }
+.si-ms-table tbody tr:focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
 .si-ms-table tbody tr[aria-selected="true"] { background: var(--accent-soft); }
 .si-ms-table td:first-child { font-weight: 600; white-space: nowrap; }
 .si-ms-status { white-space: nowrap; }
@@ -6104,7 +6156,7 @@ dialog.si-import .ask-buttons { margin: 0; }
 /* a box for SI text (src/ui/si-rich.ts) */
 .si-rich { position: relative; min-height: 20px; padding: 2px 5px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; outline: none; }
 .si-rich.si-multi { min-height: 44px; }
-.si-rich:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.si-rich:focus { outline: 2px solid transparent; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* a project open read-only: its text shows as text, not as boxes to type in */
 .si-read-only .si-rich, .si-read-only .si-rich:focus { border-color: transparent; background: transparent; box-shadow: none; }
 .si-read-only .si-rich.si-empty::before { content: none; }
@@ -6136,7 +6188,7 @@ dialog.si-import .ask-buttons { margin: 0; }
 .si-tpic.si-missing { color: var(--warn, #b54); font-size: var(--fs-sm); }
 /* a figure (Custom sections): its picture at about printed size, picked to show the Picture Format tab */
 .si-figure-card { display: flex; flex-direction: column; gap: 4px; outline: none; }
-.si-figure-card:focus-within, .si-figure-card:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.si-figure-card:focus-within, .si-figure-card:focus { outline: 2px solid transparent; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .si-fig-pic { padding: 6px; border: 1px dashed var(--line); background: #fff; cursor: default; }
 .si-fig-pic .si-note { margin: 0; }
 /* a Data section's general procedures: name, title, who uses it; its text and compound sentence */
@@ -6319,7 +6371,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-scheme-paper svg { display: block; }
 .si-scheme-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 4px 2px 8px; }
 .si-scheme-box { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); cursor: default; outline: none; }
-.si-scheme-box.on, .si-scheme-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.si-scheme-box.on, .si-scheme-box:focus-within { outline: 2px solid transparent; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .si-scheme-pic { min-width: 96px; min-height: 64px; display: flex; align-items: center; justify-content: center; background: #fff; color: #000; }
 .si-scheme-pic svg { display: block; }
 .si-scheme-pic .muted { font-size: var(--fs-xs); padding: 0 6px; text-align: center; }
@@ -6669,7 +6721,7 @@ html.touch-ui .toolbox.toolbox.toolbox[data-id='details'] > .tb-head { height: 3
 .refs-box .rb-find { margin: 6px 8px 2px; padding: 3px 6px; }
 .refs-box .rfb-list { max-height: 260px; overflow-y: auto; padding: 2px 0; }
 .refs-box .rfb-row { display: flex; align-items: flex-start; gap: 6px; padding: 3px 8px; cursor: pointer; }
-.refs-box .rfb-row:hover, .refs-box .rfb-row:focus-visible { background: var(--accent-soft); outline: none; }
+.refs-box .rfb-row:hover, .refs-box .rfb-row:focus-visible { background: var(--accent-soft); outline: 2px solid transparent; outline-offset: -2px; }
 .refs-box .rfb-row input { margin: 2px 0 0; accent-color: var(--accent); }
 .refs-box .rfb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .refs-box .rfb-sub { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -7018,6 +7070,7 @@ body:not(.one-row) .ribbon > .rb-tabs { flex-wrap: wrap; row-gap: 0; }
 .diagram-pane .dp-inline { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 4px; align-items: center; }
 .diagram-pane .dp-seg { display: flex; width: 100%; }
 .diagram-pane .dp-seg button { flex: 1 1 0; min-height: 0; height: 22px; padding: 0 4px; font-size: var(--fs-xs); }
+.diagram-pane .dp-seg button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
 .diagram-pane .dp-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
 .diagram-pane .dp-status { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .diagram-pane .dp-status sub, .diagram-pane .dp-status sup { font-size: 0.78em; }
@@ -7188,6 +7241,9 @@ dialog.energy-dialog.dlg-hero.energy-studio { width: min(820px, calc(100vw - 24p
 .energy-studio .energy-gap-node.is-append .energy-gap-circle { fill: #e6f4f1; stroke: #0f766e; stroke-dasharray: none; }
 .energy-studio .energy-gap-plus { fill: none; stroke: #0f766e; stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
 
+.energy-studio .energy-level-handle:focus-visible,
+.energy-studio .energy-gap-node:focus-visible,
+.energy-studio .energy-span-handle:focus-visible { outline: 2px solid transparent; }
 .energy-studio .energy-span-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--fs-xs); }
 .energy-studio .energy-span-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); }
 .energy-studio .energy-span-chip-del { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; font: inherit; }
@@ -7251,7 +7307,8 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-text-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .diagram-studio .dg-text-title { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); }
 .diagram-studio .dg-rows { flex: 1; min-height: 120px; max-height: 265px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: color-mix(in srgb, var(--text) 2.5%, var(--panel)); }
-.diagram-studio .dg-card { display: flex; align-items: center; gap: 4px; margin-left: calc(var(--dg-level, 0) * 14px); padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); transition: border-color var(--m-short), background-color var(--m-short); }
+/* (a card with a lane, shape or date box puts its last buttons on a second line, not past its edge) */
+.diagram-studio .dg-card { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: calc(var(--dg-level, 0) * 14px); padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); transition: border-color var(--m-short), background-color var(--m-short); }
 .diagram-studio .dg-card.is-focused { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
 .diagram-studio .dg-card.is-dragging { opacity: 0.45; }
 .diagram-studio .dg-card.is-drop-target { border-color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
@@ -7268,7 +7325,7 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-date-chip { width: 78px; }
 .diagram-studio .dg-card .dg-row { flex: 1; min-width: 60px; margin: 0 !important; border: 0; background: transparent; padding: 1px 3px; min-height: 20px; }
 .diagram-studio .dg-card .dg-row:focus { box-shadow: none; }
-.diagram-studio .dg-del { flex: none; min-height: 0; width: 18px; height: 19px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.diagram-studio .dg-del { flex: none; margin-left: auto; min-height: 0; width: 18px; height: 19px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .diagram-studio .dg-del:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .diagram-studio .dg-outline-foot { display: grid; gap: 3px; }
 .diagram-studio .dg-outline-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -7532,6 +7589,9 @@ input.combo:hover:not(:disabled) { border-color: var(--accent); }
 /* (a number box with a list, such as Line spacing: the list's arrow stands in for the spin buttons, which sat on it; the arrow keys still step) */
 input.combo[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 input.combo[type='number']::-webkit-inner-spin-button, input.combo[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* (a stepped box showing its placeholder, Auto: the browser's own arrows would go from the smallest number, not from the size in use; the arrow keys and − + buttons do) */
+input[data-stepped]:placeholder-shown { -moz-appearance: textfield; appearance: textfield; }
+input[data-stepped]:placeholder-shown::-webkit-inner-spin-button, input[data-stepped]:placeholder-shown::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: none; appearance: none; padding: 2px 18px 2px 5px; background-color: var(--panel); background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
 .ribbon select:not(.rb-drop):not(.rb-mini):hover:not(:disabled) { border-color: var(--accent); }
 @media (forced-colors: active) {

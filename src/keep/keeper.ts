@@ -6,10 +6,11 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
 import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
+import { isModal } from '../ui/popup-host';
 import { browserVersionKey } from './version-handles';
-import { samePath } from '../io/same-path';
-import { keepStore, type KeepStore } from './store';
-import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
+import { samePath, PathMap } from '../io/same-path';
+import { keepStore, within, type KeepStore } from './store';
+import { Recovery, BEAT_MS, toOffer, type Copyable, type Session } from './recovery';
 import { Versions, contentHash, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
 import { parseKeepPrefs, type KeepPrefs } from './prefs';
@@ -45,6 +46,10 @@ const DISK_MS = 5000;
 const LOCK_MS = 15000;
 /** How many checks in a row a changed file that can't be read is reloaded at, before the change is offered as any other. */
 const UNREAD_TRIES = 6;
+/** As the app closes, how long the recovery copies wait for the lock files to go before they go too (and at a start, how long the ones a crash left are waited for). */
+const LOCKS_END_MS = 2000;
+/** How long one tab's disk or lock check holds up the others'. It goes on by itself after that, and what it finds still counts. */
+const CHECK_MS = 2000;
 /** The web version's browser lock for a running session is this plus the session's id. */
 const SESSION_LOCK = 'chemweave-session:';
 
@@ -72,9 +77,7 @@ async function versionKey(ref: FileRef, name: string, look = false): Promise<str
 function modalOpen(): boolean {
   if (saveQuestionOpen()) return true;
   for (const d of document.querySelectorAll('dialog[open]')) {
-    // (src/ui/modal-guard.ts marks every modal window; :modal where the browser knows it)
-    if (d.classList.contains('is-modal')) return true;
-    try { if (d.matches(':modal')) return true; } catch { /* an older browser */ }
+    if (isModal(d)) return true;
   }
   return false;
 }
@@ -123,8 +126,17 @@ export class Keeper {
   private lastDisk = 0;
   private lastLocks = 0;
   private checking = false;
+  /** Checks under way, by tab, each with the file it looks at: one on a drive that has stopped answering is not asked again. */
+  private diskChecks = new Map<number, FileRef>();
+  private lockChecks = new Map<number, FileRef>();
   private timer = 0;
   private ended = false;
+  /** Lock files being written now, each giving its path once it is there (null: it isn't this app's), with where it is to be. */
+  private lockWrites = new Map<Promise<string | null>, string>();
+  /** Lock files of this app's being taken away, or that couldn't be: they may still be there. */
+  private going = new PathMap<string>();
+  /** The last thing asked of each lock file: the shell's file work isn't done in the order it is asked for. */
+  private lockTurns = new PathMap<Promise<unknown>>();
 
   constructor(private host: KeeperHost, store: KeepStore = keepStore()) {
     this.recovery = new Recovery(store);
@@ -205,7 +217,8 @@ export class Keeper {
     window.addEventListener('focus', () => { this.lastDisk = 0; this.lastLocks = 0; });
     if (desktop) {
       await this.whoAmI();
-      await this.clearStrayLocks().catch(() => {});
+      // (one on a drive that doesn't answer never holds up the timer: no recovery copies would be made)
+      await within(this.clearStrayLocks(), LOCKS_END_MS);
     }
     this.timer = window.setInterval(() => void this.tick(), TICK_MS);
     // files opened before the timer started (a workspace, a file given when starting)
@@ -221,14 +234,38 @@ export class Keeper {
     void this.versions.tidy({ keep: this.prefs.versionsKeep, days: this.prefs.versionsDays }).catch(() => {});
   }
 
-  /** The app is closing normally (after the unsaved-changes questions): copies and locks go. */
+  /**
+   * The app is closing normally (after the unsaved-changes questions): copies and locks go. Lock files
+   * on a drive that has stopped answering don't keep the recovery copies here from going: their list
+   * stays, with only those lock files in it, for the next start to take them away. This then never
+   * ends, so whoever waits for it sets a limit (keptWritten, store.ts).
+   */
   async end(): Promise<void> {
     if (this.ended) return;
     this.ended = true;
     clearInterval(this.timer);
-    await Promise.all([...new Set(this.locks.values())].map((p) => this.removeLock(p, this.recovery.session)));
+    const locks = this.endLocks();
+    await within(locks, LOCKS_END_MS);
+    const left = this.locksLeft();
+    await this.recovery.end(left).catch(() => {});
+    await locks;
+    // (gone after all)
+    if (left.length) await this.recovery.end(this.locksLeft()).catch(() => {});
+  }
+
+  /** The lock files that may still be there though no tab has them: being written, being taken away, or that couldn't be. */
+  private locksLeft(): string[] {
+    return [...this.going.values(), ...this.lockWrites.values()];
+  }
+
+  /** Take away every lock file this app wrote, one still being written (on a slow share) once it is there. */
+  private async endLocks(): Promise<void> {
+    const mine = [...new Set(this.locks.values())];
+    const take = (p: string | null) => (p === null ? undefined : this.removeLock(p, this.recovery.session));
     this.locks.clear();
-    await this.recovery.end().catch(() => {});
+    await Promise.all([...mine.map(take), ...[...this.lockWrites.keys()].map((w) => w.then(take))]);
+    // (and one a tab closed just before is having taken away)
+    while (this.lockTurns.size) await Promise.all([...this.lockTurns.values()]);
   }
 
   // ---------------------------------------------------------------- the timer
@@ -266,6 +303,7 @@ export class Keeper {
       }
     } else if (this.lastCopy) {
       // switched off: the copies made so far go
+      // (the list of lock files stays: the files are still open)
       this.lastCopy = 0;
       await this.recovery.dropCopies().catch(() => {});
     } else if (this.recovery.count) {
@@ -280,11 +318,11 @@ export class Keeper {
     try {
       if (now - this.lastDisk >= DISK_MS) {
         this.lastDisk = now;
-        for (const t of this.ws.fileTabs) if (this.ws.tabs.includes(t)) await this.checkDisk(t);
+        for (const t of this.ws.fileTabs) if (this.ws.tabs.includes(t)) await this.check(this.diskChecks, t, () => this.checkDisk(t));
       }
       if (desktop && now - this.lastLocks >= LOCK_MS) {
         this.lastLocks = now;
-        for (const t of this.ws.fileTabs) if (t.ref.kind === 'path') await this.checkLocks(t);
+        for (const t of this.ws.fileTabs) if (t.ref.kind === 'path') await this.check(this.lockChecks, t, () => this.checkLocks(t));
       }
     } finally {
       this.checking = false;
@@ -305,6 +343,18 @@ export class Keeper {
   /** What a tab's recovery copy says about it besides its contents (recovery.ts Copyable). */
   private flagsOf(t: Tab): { v3000: boolean; ketJson: boolean; autoSave?: boolean; paused: boolean } {
     return { v3000: !!t.v3000, ketJson: !!t.ketJson, autoSave: t.autoSave ?? undefined, paused: this.paused.has(t.id) };
+  }
+
+  /**
+   * One tab's check, waited for no longer than CHECK_MS: a file on a drive that has stopped
+   * answering keeps no other tab's from being checked. Not begun while the last one of the same
+   * file is still under way.
+   */
+  private async check(under: Map<number, FileRef>, t: Tab, f: () => Promise<void>): Promise<void> {
+    const ref = t.ref, was = under.get(t.id);
+    if (was && sameRef(was, ref)) return;
+    under.set(t.id, ref);
+    await within(f().finally(() => { if (under.get(t.id) === ref) under.delete(t.id); }), CHECK_MS);
   }
 
   /** A tab reopened after an update: the copy it opened from is its recovery copy (when it hasn't changed since). */
@@ -544,9 +594,15 @@ export class Keeper {
     return (this.writing.get(t.id) ?? 0) > 0;
   }
 
+  /** Whether a save of the tab is under way: being written, waiting on a question, or its Save As window open. */
+  private isSaving(t: Tab): boolean {
+    return this.isWriting(t) || !!this.ws.saving?.(t);
+  }
+
   saved(tab: Tab, data: Uint8Array, how: SaveHow, was: FileRef): void {
     const p = this.prefs;
-    tab.stampUnknown = false;
+    // (a save whose stamp couldn't be taken stays unknown: the workspace has set it)
+    if (tab.stamp) tab.stampUnknown = false;
     // (changed again while it was written, it still needs one)
     if (!tab.dirty) this.copyNotNeeded(tab);
     // (an AutoSave let go just before the file went missing settles nothing: AutoSave stays paused
@@ -602,6 +658,8 @@ export class Keeper {
     this.auto.done(tab.id);
     this.writing.delete(tab.id);
     this.writes.delete(tab.id);
+    this.diskChecks.delete(tab.id);
+    this.lockChecks.delete(tab.id);
     // (exact keys: closing tab 1 must not close tab 12's notices)
     closeNotice(`disk-${tab.id}`);
     closeNotice(`lock-${tab.id}`);
@@ -613,8 +671,10 @@ export class Keeper {
 
   private async checkDisk(t: Tab): Promise<void> {
     if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isWriting(t)) return;
-    const writes = this.writes.get(t.id) ?? 0;
-    const disk = await stampOf(t.ref);
+    const writes = this.writes.get(t.id) ?? 0, ref = t.ref;
+    const disk = await stampOf(ref);
+    // (saved somewhere else meanwhile: an answer that took its time is about another file)
+    if (!sameRef(ref, t.ref)) return;
     // this app wrote the file meanwhile (or is writing it): the stamp read may be from half way through
     if (this.isWriting(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
     if (!this.ws.tabs.includes(t)) return;
@@ -715,18 +775,29 @@ export class Keeper {
       }
       return true;
     };
-    if (busy()) return false;
+    // (nor while the tab is being saved: the save would go on writing the file for the tab taken away,
+    // over what was reloaded, and the new tab would take that for someone else's change)
+    const isSaving = () => this.isSaving(t);
+    const saving = () => {
+      if (!isSaving()) return false;
+      if (!auto) {
+        this.host.flash(`${t.name} was not reloaded: it is being saved.`, 6000);
+        this.told.delete(t.id);
+      }
+      return true;
+    };
+    if (busy() || saving()) return false;
     const ref = t.ref;
     const wasDirty = t.dirty && !auto;
     // what the tab held when the reload was asked for: only those changes were agreed to be thrown away
     const asked = wasDirty ? this.ws.token(t) : 0;
     // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
-    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
+    const still = () => this.ws.tabs.includes(t) && !isSaving() && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
     // (the stamp is taken before the bytes are read: a change made between the two then shows as a
     // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
     const stamp = await stampOf(ref);
     const bytes = await readRef(ref);
-    if (busy()) return false;
+    if (busy() || saving()) return false;
     if (!still()) {
       if (!auto && this.ws.tabs.includes(t) && t.dirty) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
       return false;
@@ -737,9 +808,10 @@ export class Keeper {
       if (auto) this.notReloaded.set(t.id, { mark, unread: true, tries: last?.mark === mark ? last.tries + 1 : 1 });
       return false;
     }
-    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
+    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, stampUnknown: !stamp && ref.kind !== 'embedded', replace: t, still, behind: true });
     // (refused because a structure was started while the file was read: said, and offered again, as above)
     if (!n && busy()) { this.told.delete(t.id); return false; }
+    if (!n && saving()) return false;
     // (refused because something was typed while the file was read, in another window of it say: said, and offered again)
     if (!n && this.ws.tabs.includes(t) && t.dirty && !wasDirty) {
       if (!auto) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
@@ -795,9 +867,30 @@ export class Keeper {
   }
 
   /** Put this app's lock file beside `path`. False: someone else's is there (it is left as it is). */
-  private async writeLock(path: string): Promise<boolean> {
+  private writeLock(path: string): Promise<boolean> {
+    const lock = lockPath(path);
+    const made = this.lockTurn(lock, () => this.makeLock(lock));
+    const under = made.then((ours) => (ours ? lock : null), () => null);
+    this.lockWrites.set(under, lock);
+    void under.then(() => this.lockWrites.delete(under));
+    return made;
+  }
+
+  /** Work on one lock file at a time, in the order asked: a file closed and opened again keeps its new lock. */
+  private lockTurn<T>(lock: string, f: () => Promise<T>): Promise<T> {
+    const was = this.lockTurns.get(lock);
+    const turn = was ? was.then(f) : f();
+    const done = turn.then(() => {}, () => {});
+    this.lockTurns.set(lock, done);
+    void done.then(() => { if (this.lockTurns.get(lock) === done) this.lockTurns.delete(lock); });
+    return turn;
+  }
+
+  private async makeLock(lock: string): Promise<boolean> {
+    // (asked for before the app began to close, but only got here now: nothing would take it away)
+    if (this.ended) return false;
     try {
-      await invoke('write_lock_file', { path: lockPath(path), contents: lockText(this.me, this.recovery.session) });
+      await invoke('write_lock_file', { path: lock, contents: lockText(this.me, this.recovery.session) });
       return true;
     } catch (e) {
       const held = lockAlreadyHeld(e, this.recovery.session);
@@ -919,13 +1012,18 @@ export class Keeper {
    * Take a lock file away, only when it is still the one `session` wrote: a sync tool may have put a
    * colleague's lock in its place meanwhile, which says the file is open on their computer. One that
    * can't be read here is left to the desktop shell, which reads it again and removes it only when
-   * it is that session's.
+   * it is that session's. False: it couldn't be taken away (its drive or share is away, say).
    */
-  private async removeLock(path: string, session: string): Promise<void> {
-    let owner: string | null | undefined;
-    try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
-    if (owner !== undefined && owner !== session) return;
-    await invoke('remove_lock_file', { path, session }).catch(() => {});
+  private removeLock(path: string, session: string): Promise<boolean> {
+    const own = session === this.recovery.session;
+    if (own) this.going.set(path, path);
+    return this.lockTurn(path, async () => {
+      let owner: string | null | undefined;
+      try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
+      const gone = (owner !== undefined && owner !== session) || (await invoke('remove_lock_file', { path, session }).then(() => true, () => false));
+      if (gone && own) this.going.delete(path);
+      return gone;
+    });
   }
 
   /** Another user's lock file is where this app's was, or none is: no tab has a lock there any more. */
@@ -939,20 +1037,21 @@ export class Keeper {
     return [...this.locks.values()].some((l) => samePath(l, path));
   }
 
-  /** Write down the lock files there are now, for the start after a crash. */
+  /** Write down the lock files there are now (one that couldn't be taken away too), for the start after a crash. */
   private noteLocks(): void {
-    if (!this.ended) void this.recovery.setLocks([...this.locks.values()]).catch(() => {});
+    if (!this.ended) void this.recovery.setLocks([...this.locks.values(), ...this.going.values()]).catch(() => {});
   }
 
-  /** Take away the lock files a crashed copy of this app left beside files (only those it wrote itself). */
+  /**
+   * Take away the lock files a crashed copy of this app left beside files (only those it wrote
+   * itself), each by itself, so one on a drive that doesn't answer holds up no other. One that
+   * can't be taken away now stays in that copy's list, for a later start.
+   */
   private async clearStrayLocks(): Promise<void> {
-    for (const s of await this.recovery.strayLocks()) {
-      for (const path of s.paths) {
-        try {
-          if (lockSession(new TextDecoder().decode(await readPath(path))) === s.session) await invoke('remove_lock_file', { path, session: s.session });
-        } catch { /* gone already */ }
-      }
-    }
+    const all = await this.recovery.strayLocks();
+    await Promise.all(all.flatMap((s) => s.paths.map(async (path) => {
+      if (await this.removeLock(path, s.session)) await this.recovery.locksGone(s.session, [path]).catch(() => {});
+    })));
   }
 
   // ---------------------------------------------------------------- Recover Unsaved Work
@@ -970,7 +1069,9 @@ export class Keeper {
   }
 
   private async offer(left: Session[], atStart: boolean): Promise<void> {
-    const r = await recoverDialog(left, atStart);
+    // (at a start, only what wasn't asked about before; Recover Unsaved Work lists every copy)
+    const shown = atStart ? left.map(toOffer) : left;
+    const r = await recoverDialog(shown, atStart);
     if (!r || r.action === 'later') {
       if (atStart) for (const s of left) await this.recovery.markOffered(s).catch(() => {});
       return;
@@ -983,8 +1084,8 @@ export class Keeper {
       }
     }
     let opened = 0, unread = 0;
-    for (const s of left) {
-      const mine = r.picked.filter((x) => x.session === s).map((x) => x.tab);
+    for (const [i, s] of left.entries()) {
+      const mine = r.picked.filter((x) => x.session === shown[i]).map((x) => x.tab);
       // only the copies that are open in a tab now go: one that couldn't be read or opened stays to be tried again
       let done = mine, held = 0;
       if (r.action === 'reopen') {
@@ -1014,8 +1115,10 @@ export class Keeper {
         }
         unread += mine.length - done.length - held;
       }
+      // (counted before: forget leaves only the copies that stay in its list)
+      const all = s.tabs.length;
       if (done.length) await this.recovery.forget(s, done.map((t) => t.file)).catch(() => {});
-      if (atStart && s.tabs.length && done.length < s.tabs.length) await this.recovery.markOffered(s).catch(() => {});
+      if (atStart && done.length < all) await this.recovery.markOffered(s).catch(() => {});
     }
     const kept = unread ? ` ${unread === 1 ? 'One copy' : `${unread} copies`} couldn’t be opened; ${unread === 1 ? 'it is' : 'they are'} kept, and File ▸ Versions and Recovery ▸ Recover Unsaved Work can try again.` : '';
     if (r.action === 'reopen') this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved are saved to their original location).` : 'The copies couldn’t be read.') + kept, 8000);
@@ -1063,10 +1166,17 @@ export class Keeper {
   private async restoreVersion(tab: Tab, key: string, v: Version): Promise<boolean> {
     tab = this.ws.mainOf?.(tab) ?? tab;
     if (!this.ws.tabs.includes(tab)) return false;
-    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+    // (nor while the tab is being saved, as for Reload: the save would go on for the tab taken away)
+    const refused = () => {
+      const why = this.ws.drawnOver?.(tab) ? 'finish the structure being drawn (Apply or Cancel) first, then restore it.'
+        : this.isSaving(tab) ? `${tab.name} is being saved. Restore it again once it is saved.` : '';
+      if (why) this.host.flash(`The version wasn’t restored: ${why}`, 6000);
+      return !!why;
+    };
+    if (refused()) return false;
     const i = await choose('Restore Version', `Replace the current contents of ${tab.name} with the version from ${when(v.at)}? The current state is saved as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
     if (i !== 1) return false;
-    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+    if (refused()) return false;
     const bytes = await this.versions.read(key, v);
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
@@ -1078,11 +1188,15 @@ export class Keeper {
       // version, and each restore would add one, pushing out the oldest real version)
       const kept = await this.versions.list(key);
       if (!this.ws.tabs.includes(tab)) return false;
-      if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+      if (refused()) return false;
       // (another window of the document, or a split screen canvas, may have uncommitted typing: put it
       // into the document before checking dirty or taking the snapshot, so nothing misses the snapshot)
       this.ws.flushTab?.(tab);
-      let disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+      // (nor is it so for a tab saved here in a kind that keeps only part of it, a workbook as .csv, or one whose
+      // file is no longer as the tab opened or saved it: what the tab has is then in no version, so it is kept)
+      // (no time and size on either side says nothing: such a file isn't known to be the tab's)
+      const inFile = !tab.dirty && !!tab.stamp && kept.length > 0 && !(tab.savedAt && this.ws.partOnly?.(tab)) && sameStamp(await stampOf(tab.ref), tab.stamp);
+      let disk = inFile ? await readRef(tab.ref) : null;
       // (typing put in while the file was read: the tab no longer matches it, so it is kept below)
       if (disk) { this.ws.flushTab?.(tab); if (tab.dirty) disk = null; }
       const hash = disk ? contentHash(disk) : null;
@@ -1097,7 +1211,7 @@ export class Keeper {
           ? { keep: p.versionsKeep, days: p.versionsDays }
           : { keep: Number.POSITIVE_INFINITY, days: 0 };
         // (a structure started while the tab's contents were read: refused before keeping anything, so no version is pushed out)
-        if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+        if (refused()) return false;
         await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
       }
     } catch (e) {
@@ -1107,9 +1221,9 @@ export class Keeper {
     }
     // (`behind`: another tab brought to the front while the version was read and the tab's contents
     // kept stays in front; the restored tab takes its place behind it, and the message names it)
-    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true, still: () => this.ws.token(tab) === mark });
-    if (!t && this.ws.drawnOver?.(tab)) this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
-    else if (!t && this.ws.tabs.includes(tab) && this.ws.token(tab) !== mark) this.host.flash(`The version wasn’t restored: ${tab.name} was changed while its current state was being kept. Restore it again to keep that change first.`, 6000);
+    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true, still: () => !this.isSaving(tab) && this.ws.token(tab) === mark });
+    if (!t && this.ws.tabs.includes(tab) && refused()) return false;
+    if (!t && this.ws.tabs.includes(tab) && this.ws.token(tab) !== mark) this.host.flash(`The version wasn’t restored: ${tab.name} was changed while its current state was being kept. Restore it again to keep that change first.`, 6000);
     if (t) this.host.flash(`Restored ${t === this.ws.active || (this.ws.active && this.ws.mainOf?.(this.ws.active) === t) ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
   }

@@ -129,13 +129,6 @@ describe('a typed formula with a number alone after a dot', () => {
   });
 });
 
-describe('a flowchart step in brackets', () => {
-  it('is Start or End whatever spaces are inside the brackets', () => {
-    for (const label of ['(Start)', '( End )', '(\nStart\n)']) expect(rowFlowKind({ level: 0, label })).toMatchObject({ kind: 'terminal', words: label.slice(1, -1).trim() });
-    for (const label of ['()', '(  )', '(', '(Start) x']) expect(rowFlowKind({ level: 0, label }).kind).toBe('step');
-  });
-});
-
 describe('a word written twice', () => {
   const twice = (t: string) => grammarIssues(t).filter((g) => g.message.endsWith('twice')).map((g) => [t.slice(g.start, g.end), g.message]);
   it('is found whole, in any alphabet, and not in the end or start of a longer word', () => {

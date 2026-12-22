@@ -99,6 +99,18 @@ export function chargeText(charge: number): string {
   return (Math.abs(charge) > 1 ? ` ${Math.abs(charge)}` : '') + (charge > 0 ? '+' : '−');
 }
 
+/**
+ * A formula (its charge written as chargeText writes it) with real subscripts and a raised charge, for
+ * places that hold only plain text (a tip, a message): C₈H₁₀N₄O₂, C₄H₁₂N₂²⁺. Never for a file or a search.
+ */
+export function formulaCharacters(formula: string): string {
+  const sign = /[+−]$/.exec(formula)?.[0] ?? '';
+  const neutral = formula.slice(0, formula.length - sign.length), size = /\s(\d+)$/.exec(neutral);
+  const digits = (t: string, set: string) => t.replace(/\d/g, (d) => set[Number(d)]);
+  const body = (size ? neutral.slice(0, size.index).trimEnd() : neutral).replace(/([A-Za-z)])(\d+)/g, (_, a: string, d: string) => a + digits(d, '₀₁₂₃₄₅₆₇₈₉'));
+  return body + (sign ? digits(size?.[1] ?? '', '⁰¹²³⁴⁵⁶⁷⁸⁹') + (sign === '+' ? '⁺' : '⁻') : size ? ` ${size[1]}` : '');
+}
+
 /** A formula as written with its charge (C8H11N4O2+, C4H12N2 2+), without the charge. */
 export function withoutCharge(formula: string, charge: number): string {
   if (!charge) return formula;

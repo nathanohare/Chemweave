@@ -3,7 +3,7 @@
 // cation or anion alone; and which text boxes those are, so a structure drawn in place of one takes
 // its typed ions' place too.
 
-import { Doc, frozenStereo, type Caption } from '../model';
+import { Doc, carryStereo, type Caption } from '../model';
 import type { Measure } from '../editor/arrange';
 import { isHidden } from '../live/visible';
 import { drawnOutMolfile } from './molfile';
@@ -53,7 +53,7 @@ function asItIs(doc: Doc): Doc {
   out.loadFrom(doc);
   out.textStyles = doc.textStyles;
   out.restoreContents(doc.contents());
-  out.stereo = frozenStereo(doc.stereo, doc.atoms.keys(), doc.bonds.keys());
+  carryStereo(out, doc.stereo);
   return out;
 }
 
