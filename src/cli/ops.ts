@@ -13,7 +13,7 @@ import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxmlToCdx, chemDrawText } from '../io/cdx';
 import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
-import { splitSmilesList, molblockEnd } from '../io/batch-convert';
+import { fileLines, splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
@@ -381,7 +381,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     if (flatFailed) notes.push(flatFailedNote(flatFailed, file));
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
-    const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
+    const smilesRecords = () => fileLines(text()).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
     const lines = records(smilesRecords);
     const warnings: string[] = [];
     let extraWarnings = 0;

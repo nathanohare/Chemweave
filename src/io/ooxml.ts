@@ -649,11 +649,13 @@ export function zipHas(bytes: Uint8Array, entry: string): boolean {
   if (end < 0) return false;
   let at = u32(end + 16);
   const count = u16(end + 10);
+  // budget: each entry takes 46 bytes or more of the file
   for (let k = 0; k < count && at + 46 <= bytes.length; k++) {
     if (u32(at) !== 0x02014b50) return false;
     const n = u16(at + 28);
     if (n === want.length) {
       let same = true;
+      // budget: n is the wanted name's own length here
       for (let j = 0; j < n && same; j++) if (bytes[at + 46 + j] !== want[j]) same = false;
       if (same) return true;
     }

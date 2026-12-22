@@ -100,6 +100,7 @@ import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
+import { chargeAtEnd } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
 import { computeLabels, type SiLabels } from '../si/labels';
 import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
@@ -8078,8 +8079,8 @@ export function formulaNode(f: string): Node {
   const span = el('span', 'si-formula');
   // (an ion's charge, written after a space as the analysis gives it, "C10H8N2 2+", or a sign at the
   // end, "C2H3O2−": raised, its number too, never a count to subscript)
-  const ch = /^(.*?)(?:\s+(\d*[+\-−])|([+\-−]))$/.exec(f);
-  const body = ch ? ch[1] : f;
+  const ch = chargeAtEnd(f);
+  const body = ch ? ch.body.trimEnd() : f;
   for (const part of body.split(/(\[\d+[A-Z][a-z]?\]|\d+)/)) {
     if (!part) continue;
     const iso = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(part);
@@ -8087,7 +8088,7 @@ export function formulaNode(f: string): Node {
     else if (/^\d+$/.test(part)) span.append(el('sub', '', part));
     else span.append(document.createTextNode(part));
   }
-  if (ch) span.append(el('sup', '', (ch[2] ?? ch[3]).replace('-', '−')));
+  if (ch) span.append(el('sup', '', (ch.size + ch.sign).replace('-', '−')));
   return span;
 }
 

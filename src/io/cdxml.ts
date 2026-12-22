@@ -136,6 +136,7 @@ export function readableStart(text: string, reads?: (candidate: string) => boole
   // (each token looked for only at the next "<", which must begin one: looked for further on, every
   // unfinished tag went over the rest of the text, and a damaged file froze the app; a name is taken
   // whole, for the same reason)
+  // bounded: each pass reads on past a whole tag
   for (let lt = text.indexOf('<'); lt >= 0; lt = text.indexOf('<', from)) {
     tokens.lastIndex = lt;
     const m = tokens.exec(text);
@@ -2554,7 +2555,7 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
     if (typeof v === 'string' && to.has(v)) { hits.add(v); return to.get(v); }
     if (typeof v === 'string' && v !== shown(v) && to.has(shown(v))) { hits.add(shown(v)); return remark(v, shown(v), to.get(shown(v))!); }
     if (typeof v === 'string' && v.includes('\n')) {
-      const lines = v.split('\n').map((l) => { const m = /^(\s*)(.*)$/.exec(l)!; const k = to.has(m[2]) ? m[2] : to.has(shown(m[2])) ? shown(m[2]) : null; if (k === null) return l; hits.add(k); return m[1] + (k === m[2] ? to.get(k) : remark(m[2], k, to.get(k)!)); });
+      const lines = v.split('\n').map((l) => { const m = /^(\s*)([^]*)/.exec(l)!; const k = to.has(m[2]) ? m[2] : to.has(shown(m[2])) ? shown(m[2]) : null; if (k === null) return l; hits.add(k); return m[1] + (k === m[2] ? to.get(k) : remark(m[2], k, to.get(k)!)); });
       return lines.join('\n');
     }
     // (a list's items are what its key says: an MO diagram's titles are texts, its levels hold them)

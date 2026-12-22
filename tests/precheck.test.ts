@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { addsFixed, changedTests, HOSTILE, LINT_TESTS, options, staleBase } from '../scripts/precheck.mjs';
-import { lostFrozen } from '../scripts/frozen-check.mjs';
+import { lostFrozen, readFrozen } from '../scripts/frozen-check.mjs';
 
 describe('precheck', () => {
   it('takes origin/staging unless --base says otherwise', () => {
@@ -49,11 +49,22 @@ describe('frozen prints are only ever added to', () => {
     expect(lostFrozen(before, before.replace("'2.def', ", ''))).toEqual(['2.def']);
   });
   it('reads a value that holds brackets of its own', () => {
-    const sig = `frozen: ['["bullet",1,18,false,"•","","ctr"]'],`;
+    const sig = `const F = [{ frozen: ['["bullet",1,18,false,"•","","ctr"]'], }];`;
     expect(lostFrozen(sig, sig)).toEqual([]);
     expect(lostFrozen(sig, sig.replace('18', '20'))).toEqual(['["bullet",1,18,false,"•","","ctr"]']);
   });
   it('reads a value written over more than one line', () => {
-    expect(lostFrozen("frozen: [\n  'x1',\n  'x2',\n]", "frozen: ['x1']")).toEqual(['x2']);
+    expect(lostFrozen("const F = [{ frozen: [\n  'x1',\n  'x2',\n] }];", "const F = [{ frozen: ['x1'] }];")).toEqual(['x2']);
+  });
+  it('reads a list with a comment in it', () => {
+    const list = "const F = [{ frozen: [\n  'x1', // the build of 2026-12-21\n  /* with links: ['L'] */ 'x2',\n] }];";
+    expect(readFrozen(list)).toEqual({ values: ['x1', 'x2'], unread: [] });
+    expect(lostFrozen(list, list.replace("'x2'", "'x3'"))).toEqual(['x2']);
+    expect(lostFrozen("const F = [{ frozen: ['x1', 'x2'] }];", list)).toEqual([]);
+    expect(lostFrozen(list, "const F = [{ /* frozen: ['x1', 'x2'] */ }];")).toEqual(['x1', 'x2']);
+  });
+  it('says which lists it cannot read', () => {
+    expect(readFrozen("const F = [\n  { frozen: OLD },\n  { frozen: ['a', ...OLD] },\n  { frozen },\n  { frozen: ['b', `c`] as const },\n];")).toEqual({ values: ['a', 'b', 'c'], unread: [2, 3, 4] });
+    expect(readFrozen('interface Frozen { frozen: string[] }').unread).toEqual([]);
   });
 });

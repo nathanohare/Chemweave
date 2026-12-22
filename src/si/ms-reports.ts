@@ -865,6 +865,7 @@ export function readNetcdfVariables(content: Uint8Array): [Record<string, unknow
       const per = shape.slice(1).reduce((a, b) => a * b, 1);
       if (numrecs && (per * size > recsize || s.begin + (numrecs - 1) * recsize + per * size > content.length)) throw new ReportReadError('This netCDF file is damaged (its records don’t fit).');
       arr = [];
+      // budget: no more records than the file has room for (fit, above)
       for (let k = 0; k < numrecs; k++) append(arr, read(s.type, per, s.begin + k * recsize));
     } else {
       const count = shape.reduce((a, b) => a * b, 1);

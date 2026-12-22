@@ -78,6 +78,7 @@ import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOl
 import type { ObjectNotes } from './chemdraw-object';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
 import { maxOf } from './min-max';
+import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
@@ -2577,6 +2578,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
       }
       blanks.finish(s);
+      // budget: a cell reference past Excel's last column isn't read (parseCellRef), and a cell with none is one on from the last
       if (defW !== DEFAULT_COL_W) for (let c = 0; c <= maxCol; c++) if (!widthSet.has(c)) s.setColWidth(c, defW);
       // (after the cells, which would otherwise take Excel's fit off)
       for (const [r, px] of fitted) s.setFittedRow(r, px);
@@ -2585,6 +2587,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (s.fileRowHeight?.zero) {
         let last = -1;
         for (const r of listed) if (r > last) last = r;
+        // budget: a row past Excel's last one isn't listed (above)
         for (let r = 0; r <= last; r++) if (!listed.has(r)) s.setRowHidden(r, true);
       }
 
@@ -3020,6 +3023,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         r2 = R.r1 + rows - 1;
         c2 = R.c1 + width - 1;
         linksLeft -= rows * width;
+        // budget: 250,000 linked cells at most (linksLeft, above)
         for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
       }
     });
@@ -3243,8 +3247,9 @@ function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: st
   for (const p of file.parts) {
     if (at.has(p.path)) continue;
     const home = p.path.slice(0, p.path.lastIndexOf('/') + 1);
-    const [, stem, digits, ext] = /^(.*?)(\d*)(\.[^.]*)?$/.exec(p.path.slice(home.length))!;
-    const want = home === dir ? `${home}${stem}${n}${ext ?? ''}` : `${home}${stem}${digits}_c${n}${ext ?? ''}`;
+    const name = p.path.slice(home.length), dot = name.lastIndexOf('.');
+    const base = dot < 0 ? name : name.slice(0, dot), ext = dot < 0 ? '' : name.slice(dot);
+    const want = home === dir ? `${home}${splitDigits(base)[0]}${n}${ext}` : `${home}${base}_c${n}${ext}`;
     let to = want;
     for (let k = 2; pkg.has(to) || [...at.values()].some((v) => partKey(v) === partKey(to)); k++) to = want.replace(/(\.[^./]*)?$/, (e) => `_${k}${e}`);
     at.set(p.path, to);

@@ -238,7 +238,7 @@ export class GuideWindow {
       const page = path.slice(ROOT.length);
       const text = await load();
       this.texts.set(page, text);
-      this.titles.set(page, /^#\s+(.+)$/m.exec(text)?.[1].trim() ?? page);
+      this.titles.set(page, /^#\s+(\S.*)$/m.exec(text)?.[1].trim() ?? page);
     }));
     this.titles.set('README.md', 'Contents');
     // (a search made while the pages were loading kept their sections under the titles of then)

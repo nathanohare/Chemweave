@@ -3033,6 +3033,7 @@ function fieldStart(rPr: string, instr: string, data?: string): string {
 }
 
 /** A gradient fill (a:gradFill) made only of DrawingML's gradient and colour elements, well formed, with no text: one to write back as it is. */
+// redos-ok: gradientOk reads at most 20,000 characters, and an attribute needs a name after its spaces, so they are read twice at most
 const GRAD_TAG = /^<(\/?)a:(gradFill|gsLst|gs|srgbClr|schemeClr|prstClr|sysClr|lin|path|fillToRect|tileRect|lumMod|lumOff|alpha|alphaMod|alphaOff|tint|shade|satMod|satOff|hueMod|hueOff|gamma|invGamma)((?:\s+[A-Za-z]+="[^"<>&]*")*)\s*(\/?)>$/;
 export function gradientOk(xml: unknown): xml is string {
   if (typeof xml !== 'string' || !/^<a:gradFill[\s>]/.test(xml) || !xml.endsWith('</a:gradFill>') || xml.length > 20000) return false;

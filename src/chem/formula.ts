@@ -106,3 +106,15 @@ export function withoutCharge(formula: string, charge: number): string {
   if (formula.endsWith(tail)) return formula.slice(0, -tail.length).trimEnd();
   return formula.replace(/\s*[+\-−]$/, '');
 }
+
+/**
+ * The charge at the end of a formula as chargeText writes it (with any of +, - and −): what comes
+ * before it, its size after a space ('' when only a sign), and the sign. Null when no sign ends it.
+ */
+export function chargeAtEnd(formula: string): { body: string; size: string; sign: string } | null {
+  const sign = /[+\-−]$/.exec(formula)?.[0];
+  if (!sign) return null;
+  const head = formula.slice(0, -1);
+  const m = /^([^]*\S|)\s+(\d+)$/.exec(head);
+  return m ? { body: m[1], size: m[2], sign } : { body: head, size: '', sign };
+}

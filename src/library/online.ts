@@ -42,7 +42,7 @@ export function parsePmids(text: string): string[] {
 
 /** "Smith JA" (PubMed's way) as "Smith, J. A."; a group's name stays as it is. */
 export function pubmedAuthor(name: string): string {
-  const m = /^(.+?)\s+([A-Z]{1,4})$/.exec(name.trim());
+  const m = /^(.*\S)\s+([A-Z]{1,4})$/.exec(name.trim());
   if (!m) return name.trim();
   return `${m[1]}, ${m[2].split('').map((c) => `${c}.`).join(' ')}`;
 }

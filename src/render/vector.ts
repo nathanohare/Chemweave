@@ -407,7 +407,7 @@ export function rectOf(segs: Seg[]): ClipBox | null {
 
 /** "italic bold 7.5px Arial, 'Liberation Sans', sans-serif" → its parts. */
 export function parseFont(font: string): { size: number; family: string; bold: boolean; italic: boolean } {
-  const m = /([\d.]+)px\s+(.*)$/.exec(font);
+  const m = /([\d.]+)px\s+(.*)/.exec(font);
   const size = m ? Number(m[1]) : 10;
   const family = (m?.[2] ?? 'Arial').split(',')[0].trim().replace(/^['"]|['"]$/g, '') || 'Arial';
   return { size, family, bold: /\bbold\b|\b[6-9]00\b/.test(font), italic: /\bitalic\b|\boblique\b/.test(font) };

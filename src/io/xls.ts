@@ -383,6 +383,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (!biff8) break;
         const n = u32(d, 4);
         const r = new StringReader(d, 8, rec.breaks);
+        // budget: each text takes 3 bytes or more of the record
         for (let k = 0; k < n && r.at < d.length; k++) sst.push(r.rich());
         break;
       }
