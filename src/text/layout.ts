@@ -86,8 +86,9 @@ export interface TextFrame {
    * for each line with the top of its box (from the top of the first line's box) and its
    * height; gives how much to leave at the left and right, or how far down to move the line
    * to get past them. The tops are worked out as the lines are filled, from single spacing.
+   * `line` is the line's number in its paragraph (asked again for one moved down).
    */
-  narrow?: (top: number, height: number) => Narrow | null;
+  narrow?: (top: number, height: number, line: number) => Narrow | null;
   /** Columns in a text box (with `wrap` its whole width), and the room between them in points. */
   cols?: number;
   colGap?: number;
@@ -708,7 +709,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       if (!f.narrow) return NO_CUT;
       let down = 0;
       for (let k = 0; k < 50; k++) {
-        const c = f.narrow(top + down, lineGuess);
+        const c = f.narrow(top + down, lineGuess, pLines.length);
         if (!c) break;
         if (!c.down) return { left: c.left, right: c.right, down: down || undefined };
         down += c.down;

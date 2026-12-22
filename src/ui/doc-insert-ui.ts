@@ -2,10 +2,10 @@
 // properties (title, author… that fields and cover pages show), and Cross-reference to captions,
 // headings and bookmarks.
 
-import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
+import type { ParaStyle } from '../model';
 import type { TextEditing } from '../text/editing';
-import { paraAt } from '../text/paragraphs';
+import { paraAt, paraRange } from '../text/paragraphs';
 import type { DocFile } from '../document/doc-file';
 import { COMPOUND, OBJECT_CHAR, fieldTexts, flatRuns, innerObjects, nextObjectId, objectOffsets, type DocObject, type DocText } from '../document/document';
 import { DATE_FORMATS, FIELD_LIST, defaultPicture, fieldEnv, formatDate, type DocProps, type FieldCode, type FieldObj } from '../document/fields';
@@ -182,9 +182,9 @@ export class DocInsertUI {
     });
     this.host.focus();
     if (!got || this.f !== f) return;
-    const box = f.box?.ed === ed;
-    const part = box ? { name: got.name.trim() || 'Quick Part', runs: ed.selected().runs.filter((r) => r.obj === undefined), paras: [] as ParaStyle[] } : partFromSelection(f.t, ed.start, ed.end, got.name);
-    if (!part || !part.runs.some((r) => r.text.trim())) { this.host.flash('Select some text first (structures and fields can\'t be saved as a Quick Part).'); return; }
+    // (the text typed in: a cell's, box's or note's own, or the document's)
+    const part = partFromSelection(ed.t, ed.start, ed.end, got.name);
+    if (!part) { this.host.flash('Select some text first (structures and fields can\'t be saved as a Quick Part).'); return; }
     const list = this.host.quickParts().filter((p) => p.name.toLowerCase() !== part.name.toLowerCase());
     this.host.setQuickParts([...list, part].sort((a, b) => a.name.localeCompare(b.name)));
     this.host.flash(`Saved "${part.name}" to Insert ▸ Quick Parts.`);
@@ -223,7 +223,8 @@ export class DocInsertUI {
     const N = f.t.styles.Normal;
     const base = rt.cleanStyle({ font: N?.font, size: N?.size });
     const t = insertCover({ ...f.t, props }, design, got.accent, base, (code, format) => ({ id: next++, o: format ? { kind: 'field', code, format } : { kind: 'field', code } }));
-    f.ed.update(t, 'Cover Page', 0, 0);
+    // (refused in a protected document, which says so itself: no cover was added)
+    if (!f.ed.update(t, 'Cover Page', 0, 0)) return;
     this.host.flash(`Cover page added. Its text comes from the document's properties (Insert ▸ Quick Parts ▸ Document Properties…).`, 6000);
   }
 
@@ -244,13 +245,28 @@ export class DocInsertUI {
     if (!f) return;
     this.host.stopBox();
     const ed = f.ed;
+    // (what makes a paragraph the list item it is: all of it goes back on the rest of one split here)
+    const item = (q: ParaStyle = {}): Partial<ParaStyle> => ({ list: q.list, level: q.level, cont: q.cont, scheme: q.scheme, bullet: q.bullet, numType: q.numType, numLook: q.numLook, startAt: q.startAt, restart: q.restart });
+    const none = item();
     ed.together(() => {
+      const at = paraRange(ed.text, paraAt(ed.text, ed.focus));
+      const adds = !(ed.collapsed && ed.currentPara().list && at.start === at.end);
       ed.enter(false);
       let p = paraAt(ed.text, ed.focus);
-      ed.setParas(p, p, { pageBreak: true }, 'Blank Page');
+      // in a list, the blank page's paragraph is not an item (Enter in an empty one would only end the
+      // list, adding no paragraph); the rest of an item split here is one still, on the page after
+      let was = item(ed.t.paras[p]);
+      const rest = paraRange(ed.text, p).end > ed.focus;
+      // at the start of an item, the empty paragraph Enter left before it is no item: the whole item goes on the page after
+      const above = adds && p > 0 ? paraRange(ed.text, p - 1) : null;
+      if (above && above.start === above.end && ed.t.paras[p - 1]?.list) {
+        was = item(ed.t.paras[p - 1]);
+        ed.setParas(p - 1, p - 1, none, null);
+      }
+      ed.setParas(p, p, { pageBreak: true, ...none }, 'Blank Page');
       ed.enter(false);
       p = paraAt(ed.text, ed.focus);
-      ed.setParas(p, p, { pageBreak: true }, null);
+      ed.setParas(p, p, { pageBreak: true, ...(rest ? was : {}) }, null);
     });
     this.host.focus();
   }

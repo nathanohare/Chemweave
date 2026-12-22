@@ -198,7 +198,8 @@ export class DocSiUI {
     if (!got || this.f !== f) return;
     let link: SiLink | null = cur ?? null;
     if (got.which === 'unlink') {
-      f.ed.update({ ...f.t, siLink: undefined } as DocText, 'Unlink SI');
+      // (a protected document can refuse the change: it says so itself, and nothing was done; so below)
+      if (!f.ed.update({ ...f.t, siLink: undefined } as DocText, 'Unlink SI')) return;
       this.host.flash('Unlinked from the SI. SI fields keep the text they show.');
       return;
     }
@@ -209,7 +210,7 @@ export class DocSiUI {
     if (got.which === 'keep') { if (!(await this.mayRead(link)) || this.f !== f) return; }
     else allowSiRead(link.path);
     const linkedNow = link.path !== cur?.path || link.title !== cur?.title;
-    if (linkedNow) f.ed.update({ ...f.t, siLink: link } as DocText, 'Link SI');
+    if (linkedNow && !f.ed.update({ ...f.t, siLink: link } as DocText, 'Link SI')) return;
     const linkedAs = f.t;
     if (!cur) this.host.reveal?.();
     // (what the link brings in is one step of Undo with the link, as the Make Compound Numbers window says)
@@ -243,7 +244,7 @@ export class DocSiUI {
     }
     const up = updateSiFields(t, got.view);
     // (`linked`: the text the link was just made in; what it brings in joins that step, unless the text was typed in since: that step is the typing's)
-    if (up.t !== f.t) f.ed.update(up.t, linked && f.t === linked ? null : made ? 'Make Compound Numbers' : 'Update from SI');
+    if (up.t !== f.t && !f.ed.update(up.t, linked && f.t === linked ? null : made ? 'Make Compound Numbers' : 'Update from SI')) return;
     if (!say && !up.missing.length) return;
     const parts = [made ? `${made} compound number${made === 1 ? '' : 's'} made` : '', changed.length ? `renumbered by first mention: ${changed.map((x) => `${x.from}→${x.to}`).join(', ')}` : '', up.changed ? `${up.changed} SI label${up.changed === 1 ? '' : 's'} updated` : '', up.missing.length ? `${up.missing.length} point${up.missing.length === 1 ? 's' : ''} at something no longer in the SI` : ''].filter(Boolean);
     this.host.flash(`Linked to “${short(got.link.title, 40)}”${parts.length ? ': ' + parts.join('; ') : ': up to date'}.`, 8000);
@@ -419,8 +420,7 @@ export class DocSiUI {
     if (f.box) this.host.stopBox?.();
     const t = useSiValue(f.t, x);
     if (!t) return false;
-    f.ed.update(t, 'Use SI Value');
-    return true;
+    return f.ed.update(t, 'Use SI Value');
   }
 
   /** The check shown in a window (until the panel it belongs in is built): problems, then notes. */
@@ -448,7 +448,8 @@ export class DocSiUI {
       if (this.f?.box) this.host.stopBox?.();
       this.f?.ed.together(() => { for (const x of last) if (this.useSiValue(x)) n++; });
       const left = last.length - n;
-      this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.${left ? ` ${left} left as ${left === 1 ? 'it was' : 'they were'}: the table changed after it was checked.` : ''}`);
+      // (nothing said over the message of a protected document that refused it)
+      if (n || !f?.t.protect) this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.${left ? ` ${left} left as ${left === 1 ? 'it was' : 'they were'}: the table changed after it was checked.` : ''}`);
     }
   }
 

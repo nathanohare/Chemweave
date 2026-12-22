@@ -12,7 +12,7 @@ export interface Field {
   value: string;
   /** Text after the box, such as a unit. */
   unit?: string;
-  /** A checkbox gives 'true' or 'false'. A heading is a subheading over the fields after it (no box; its help goes in an "i" beside it). */
+  /** A checkbox gives 'true' or 'false', or 'mixed' (shown with a dash) when that was its value and it wasn't clicked. A heading is a subheading over the fields after it (no box; its help goes in an "i" beside it). */
   type?: 'number' | 'text' | 'textarea' | 'checkbox' | 'color' | 'password' | 'heading';
   /** Grey example text shown in an empty box. */
   placeholder?: string;
@@ -72,6 +72,10 @@ export interface AskActions {
   help?: string;
   buttons: { text: string; run: (say: (text: string) => void) => void }[];
 }
+
+/** What a box holds, as the caller gets it. */
+const valueOf = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): string =>
+  !(el instanceof HTMLInputElement && el.type === 'checkbox') ? el.value : el.indeterminate ? 'mixed' : String(el.checked);
 
 /** Show the fields; resolves with what was entered, or null if the window was cancelled. */
 export function ask(title: string, fields: Field[], opts: { ok?: string; note?: string; className?: string; /** Only an OK button, for a message. */ noCancel?: boolean; /** A short list under the note (two columns: what, and its value). */ lines?: [string, string][]; /** A list of points under the note (each a line of its own, left aligned). */ points?: string[]; preview?: AskPreview; /** Called with the values as they are typed or picked (a live preview). */ onInput?: (values: Record<string, string>) => void; /** A row of buttons under the fields that act at once (Export Settings…), with a name, its help behind an "i", and a line they can write to. */ actions?: AskActions; /** Something of the caller's own under the fields (a table to edit), read by the caller when the window is saved. */ body?: HTMLElement } = {}): Promise<Record<string, string> | null> {
@@ -155,6 +159,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         const inp = document.createElement('input');
         inp.type = 'checkbox';
         inp.checked = f.value === 'true';
+        inp.indeterminate = f.value === 'mixed';
         input = inp;
         row.classList.add('ask-check');
       } else if (f.options) {
@@ -250,7 +255,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         } else row.append(slot);
         if (f.type === 'checkbox') row.classList.add('ask-has-inline');
         const el = input;
-        inlines.push(() => slot.replaceChildren(f.inline!(el instanceof HTMLInputElement && el.type === 'checkbox' ? String(el.checked) : el.value)));
+        inlines.push(() => slot.replaceChildren(f.inline!(valueOf(el))));
       }
       if (f.exampleHtml) {
         const ex = document.createElement('span');
@@ -311,7 +316,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     };
     const values = () => {
       const out: Record<string, string> = {};
-      for (const [k, el] of inputs) out[k] = el instanceof HTMLInputElement && el.type === 'checkbox' ? String(el.checked) : el.value;
+      for (const [k, el] of inputs) out[k] = valueOf(el);
       return out;
     };
     form.addEventListener('submit', (e) => {
