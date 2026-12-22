@@ -6,8 +6,9 @@
 // updates it too, and Word's come back as fields.
 
 import type { ParaStyle, TextRun } from '../model';
-import type { DocObject } from './document';
+import type { DocObject, PageNumFormat } from './document';
 import { innerMarks, shownInText } from './inner-objects';
+import { formatNumber } from '../text/paragraphs';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -33,7 +34,8 @@ export interface DocProps {
 /**
  * A field as it sits in the text. `format` is a date picture; `target` a bookmark's name. A field
  * kept from Word ('word') has its instruction in `instr` and its last result in `text`; hidden
- * text ('hidden') has its text in `text`.
+ * text ('hidden') has its text in `text`. A page number or number of pages from Word with a switch
+ * of its own (PAGE \* roman) has its instruction in `instr` too, and is still worked out here.
  */
 export interface FieldObj { kind: 'field'; code: FieldCode; format?: string; target?: string; instr?: string; text?: string }
 
@@ -123,6 +125,26 @@ export function seqShowsOther(switches: string): boolean {
   return [...switches.matchAll(/\\\*\s*(\w+)/g)].some((m) => !/^(arabic|charformat|mergeformat)$/i.test(m[1]));
 }
 
+/** A page number format as a PAGE field's switch says it (\* roman: ECMA-376 Part 1, 17.16.4.3.1). */
+export const PAGE_SWITCHES: Record<PageNumFormat, string> = { decimal: 'Arabic', upperRoman: 'ROMAN', lowerRoman: 'roman', upperLetter: 'ALPHABETIC', lowerLetter: 'alphabetic' };
+
+/** The page number format a field's \* switch gives (Word's field reference: \* ROMAN, \* roman, \* ALPHABETIC, \* alphabetic, \* Arabic), its case telling capitals. */
+export function pageSwitchFormat(instr: string): PageNumFormat | undefined {
+  for (const m of instr.matchAll(/\\\*\s*(\w+)/g)) {
+    const w = m[1];
+    if (/^roman$/i.test(w)) return w === w.toUpperCase() ? 'upperRoman' : 'lowerRoman';
+    if (/^alphabetic$/i.test(w)) return w === w.toUpperCase() ? 'upperLetter' : 'lowerLetter';
+    if (/^arabic$/i.test(w)) return 'decimal';
+  }
+  return undefined;
+}
+
+/** A page's number or the number of pages in the field's own number format, when it has one (a label that is no plain number, iii or S-3, as it is). */
+export function pageNumberAs(o: FieldObj, label: string): string {
+  const fmt = o.instr ? pageSwitchFormat(o.instr) : undefined;
+  return fmt && /^\d+$/.test(label) && Number(label) > 0 ? formatNumber(Number(label), fmt) : label;
+}
+
 /** Word's own date picture for a field when none is given. */
 export function defaultPicture(code: FieldCode): string {
   return code === 'time' ? 'h:mm am/pm' : 'M/d/yyyy';
@@ -183,8 +205,8 @@ export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: nu
     case 'keywords': return props.keywords ?? '';
     case 'company': return props.company ?? '';
     case 'filename': return fieldEnv.fileName;
-    case 'page': return pages?.(para) || '1';
-    case 'numpages': return String(pageCount !== undefined && Number.isFinite(pageCount) ? Math.max(1, pageCount) : 1);
+    case 'page': return pageNumberAs(o, pages?.(para) || '1');
+    case 'numpages': return pageNumberAs(o, String(pageCount !== undefined && Number.isFinite(pageCount) ? Math.max(1, pageCount) : 1));
     case 'word': return o.text ?? '';
     case 'hidden': return '';
   }
@@ -219,8 +241,8 @@ export function fieldInstr(o: FieldObj): string {
     case 'keywords': return ' KEYWORDS ';
     case 'company': return ' DOCPROPERTY Company ';
     case 'filename': return ' FILENAME ';
-    case 'page': return ' PAGE ';
-    case 'numpages': return ' NUMPAGES ';
+    case 'page': return o.instr ?? ' PAGE ';
+    case 'numpages': return o.instr ?? ' NUMPAGES ';
     case 'ref': return ` REF ${o.target ?? ''} \\h `;
     case 'pageref': return ` PAGEREF ${o.target ?? ''} \\h `;
     case 'abovebelow': return ` REF ${o.target ?? ''} \\p \\h `;
@@ -229,26 +251,33 @@ export function fieldInstr(o: FieldObj): string {
   }
 }
 
-/** A Word field instruction as one of ours, or null for any other field. */
+/**
+ * A Word field instruction as one of ours, or null for any other field. One that asks for more than
+ * ours shows (FILENAME \p, a path; AUTHOR \* Upper; a new title in quotes) is another field, kept as
+ * Word had it with what it showed; a page number is worked out here even so, as it changes from page
+ * to page in a header, and keeps its instruction. (\* MERGEFORMAT and CHARFORMAT only keep the look,
+ * \* Arabic is how ours are written, and a date's \l only picks the picture when Word inserts it.)
+ */
 export function parseFieldInstr(instr: string): FieldObj | null {
   const s = instr.trim();
   const pic = /\\@\s*"([^"]*)"/.exec(s)?.[1] ?? /\\@\s*(\S+)/.exec(s)?.[1];
-  const withPic = (code: FieldCode): FieldObj => (pic ? { kind: 'field', code, format: pic } : { kind: 'field', code });
-  const word = /^(\S+)/.exec(s)?.[1]?.toUpperCase() ?? '';
+  const other = !!s.replace(/^[^\s\\]+/, '').replace(/\\@\s*(?:"[^"]*"|\S+)/, '').replace(/\\\*\s*(?:arabic|charformat|mergeformat)\b|\\l\b/gi, '').trim();
+  const withPic = (code: FieldCode): FieldObj | null => (other ? null : pic ? { kind: 'field', code, format: pic } : { kind: 'field', code });
+  const word = /^([^\s\\]+)/.exec(s)?.[1]?.toUpperCase() ?? '';
   switch (word) {
     case 'DATE': return withPic('date');
     case 'TIME': return withPic('time');
     case 'CREATEDATE': return withPic('createdate');
     case 'SAVEDATE': return withPic('savedate');
     case 'PRINTDATE': return withPic('printdate');
-    case 'AUTHOR': return { kind: 'field', code: 'author' };
-    case 'TITLE': return { kind: 'field', code: 'title' };
-    case 'SUBJECT': return { kind: 'field', code: 'subject' };
-    case 'KEYWORDS': return { kind: 'field', code: 'keywords' };
-    case 'FILENAME': return { kind: 'field', code: 'filename' };
-    case 'PAGE': return { kind: 'field', code: 'page' };
-    case 'NUMPAGES': return { kind: 'field', code: 'numpages' };
-    case 'DOCPROPERTY': return /^DOCPROPERTY\s+(?:"Company"|Company)(?=\s|$)/i.test(s) ? { kind: 'field', code: 'company' } : null;
+    case 'AUTHOR': return other ? null : { kind: 'field', code: 'author' };
+    case 'TITLE': return other ? null : { kind: 'field', code: 'title' };
+    case 'SUBJECT': return other ? null : { kind: 'field', code: 'subject' };
+    case 'KEYWORDS': return other ? null : { kind: 'field', code: 'keywords' };
+    case 'FILENAME': return other ? null : { kind: 'field', code: 'filename' };
+    case 'PAGE': return { kind: 'field', code: 'page', ...(other ? { instr: ` ${s} ` } : {}) };
+    case 'NUMPAGES': return { kind: 'field', code: 'numpages', ...(other ? { instr: ` ${s} ` } : {}) };
+    case 'DOCPROPERTY': return /^DOCPROPERTY\s+(?:"Company"|Company)(?:\s*\\\*\s*(?:charformat|mergeformat))*$/i.test(s) ? { kind: 'field', code: 'company' } : null;
     case 'PAGEREF': { const m = /^PAGEREF\s+(\S+)/i.exec(s); return m ? { kind: 'field', code: 'pageref', target: m[1] } : null; }
     case 'REF': {
       const m = /^REF\s+(\S+)/i.exec(s);

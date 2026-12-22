@@ -160,3 +160,27 @@ describe('F652: painting a frame tests only bonds whose boxes meet', () => {
     expect(along.length).toBe(2);
   });
 });
+
+describe('Bonds on the way from one drawing to the next', () => {
+  it('puts a shifted wedge tip at its moving endpoint', () => {
+    const atoms: [string, number, number][] = [['1', 0, 0], ['2', 20, 0], ['3', -20, 0]];
+    const A = scene(atoms, [['1', '2', 0]]);
+    const B = scene(atoms, [['3', '1', 0]]);
+    B.bonds.get('1')!.display = 'wedge';
+    const map = identity(A, B);
+    map.bmap.clear();
+    map.shifts.set('1', { tgt: '1', mover: '2', dest: '3' });
+    const line = frame(A, B, map, 0.9).lines.find((l) => l.grp === 'A1')!;
+    expect(line.stereo?.begin).toEqual(line.p1);
+  });
+
+  it('draws a double bond centered in the last frame', () => {
+    const atoms: [string, number, number][] = [['1', 0, 0], ['2', 20, 0]];
+    const A = scene(atoms, [['1', '2', 0]]), B = scene(atoms, [['1', '2', 0]]);
+    Object.assign(A.bonds.get('1')!, { order: 2, dpos: 'left' });
+    Object.assign(B.bonds.get('1')!, { order: 2, dpos: 'center' });
+    const lines = frame(A, B, identity(A, B), 1).lines.filter((l) => l.grp === 'A1');
+    expect(lines).toHaveLength(2);
+    expect(lines.map((l) => l.p0.y).sort((a, b) => a - b)).toEqual([-STYLE.gap / 2, STYLE.gap / 2]);
+  });
+});
