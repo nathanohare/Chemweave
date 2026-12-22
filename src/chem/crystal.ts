@@ -13,7 +13,6 @@
 //   use: rows (label, value) in chemistry text marks (*italic*, _{sub}, ^{sup}); rows with no value
 //   in the CIF are left out.
 
-import { cross } from './axial';
 import { CifBlock, cifMarked, cifNumber, cifPlain } from './cif';
 import { notAfter } from '../regex-behind';
 import { elementNumber } from './elements';
@@ -376,6 +375,7 @@ export function grow(s: Structure): Grown {
   // bonded: boxes at least as thick as the longest bond, so the search isn't every pair; review F391)
   const far = 2 * s.atoms.reduce((m, a) => Math.max(m, covalent(a.element)), 0) + BOND_TOLERANCE;
   const axis = [0, 1, 2].map((k) => [s.orth[0][k], s.orth[1][k], s.orth[2][k]] as V3);
+  const cross = (u: V3, v: V3): V3 => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
   const volume = Math.abs(det3(s.orth));
   // boxes along each axis: the cell's thickness across the other two axes over the bond length
   const per = [0, 1, 2].map((k) => Math.max(1, Math.min(64, Math.floor(volume / (norm3(cross(axis[(k + 1) % 3], axis[(k + 2) % 3])) || 1) / far) || 1)));

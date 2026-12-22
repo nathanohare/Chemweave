@@ -298,10 +298,10 @@ export function rankPair(m: Mol, root: number, s1: number, s2: number): number {
 
 // ------------------------------------------------------------------ geometry
 
-export type V3 = [number, number, number];
+type V3 = [number, number, number];
 const sub = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
 const dot = (p: V3, q: V3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-export const cross = (p: V3, q: V3): V3 => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+const cross = (p: V3, q: V3): V3 => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
 
 /** One end of an axis: its atom and its two groups (−1 for an implicit hydrogen). */
 interface End { atom: number; groups: [number, number] }

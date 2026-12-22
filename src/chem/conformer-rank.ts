@@ -3,7 +3,7 @@
 // model3d-build.ts (which loads OpenChemLib) so the window and xTB code can use them cheaply.
 
 import type { Conformer } from './model3d-build';
-import { cross, type V3 } from './axial';
+import { det3, type V3 } from './crystal';
 
 /** Conformer Search settings. */
 export interface SearchOptions {
@@ -204,7 +204,7 @@ export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
   const sub = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
   const dot = (p: number[], q: number[]) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
   // the hand of three neighbours round a centre, and which side of a double bond (or, across an allene, which hand) two groups are
-  const hand = (c: number, n: number[]) => { const [p, q, r] = n.map((x) => sub(at(x), at(c))); return dot(cross(p, q), r); };
+  const hand = (c: number, n: number[]) => { const [p, q, r] = n.map((x) => sub(at(x), at(c))); return det3([p, q, r]); };
   const centres = atoms.map((_, i) => i).filter((i) => isHeavy(i) && nb[i].length >= 3 && nb[i].length <= 4
     && (all[i].length === 4 || [15, 16, 33, 34].includes(atoms[i].z)) && Math.abs(hand(i, nb[i].slice(0, 3))) > 0.5);
   const doubles: [number, number, number, number][] = [], allenes: [number, number, number, number][] = [];
@@ -220,8 +220,8 @@ export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
     const p = nb[ends[0]].find((n) => n !== c), q = nb[ends[1]].find((n) => n !== c);
     if (p !== undefined && q !== undefined) allenes.push([p, ends[0], ends[1], q]);
   });
-  const side = ([p, i, j, q]: number[]) => { const u = sub(at(j), at(i)); return dot(cross(u, sub(at(p), at(i))), cross(u, sub(at(q), at(j)))); };
-  const turn = ([p, i, j, q]: number[]) => dot(cross(sub(at(p), at(i)), sub(at(j), at(i))), sub(at(q), at(j)));
+  const side = ([p, i, j, q]: number[]) => { const u = sub(at(j), at(i)), v = sub(at(p), at(i)), w = sub(at(q), at(j)); return dot(u, u) * dot(v, w) - dot(u, w) * dot(v, u); };
+  const turn = ([p, i, j, q]: number[]) => det3([sub(at(p), at(i)), sub(at(j), at(i)), sub(at(q), at(j))]);
   const ops: SymmetryOp[] = [];
   for (const pm of perms) {
     const to = (x: number[]) => x.map((i) => pm[i]);
