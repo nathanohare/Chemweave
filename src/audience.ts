@@ -89,6 +89,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     if (!player.clickMedia(x, y)) player.fireTrigger(x, y);
   }
   else if (m.kind === 'fly') player?.flyTo(m.key, m.go);
+  else if (m.kind === 'look') player?.lookAt(m.view);
   else if (m.kind === 'ink') ink?.setSlideInk(m.i, m.strokes);
   else if (m.kind === 'laser') ink?.showLaser(m.p);
   else if (m.kind === 'bye') void end();

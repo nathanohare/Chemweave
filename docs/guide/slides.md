@@ -437,7 +437,7 @@ With a second screen or projector set to extend the desktop, the slides fill the
 - a timer (**Pause** and **Reset**) and the clock;
 - **Back** and **Next**, **Black Screen**, **Audience Window** and **End Show**.
 
-Animations play on both screens. B and W blank the audience's screen. Esc or **End Show** closes the audience's window and takes you back to editing on the slide you ended on.
+Animations play on both screens. A **Slide Picker** button on a slide (or G) shows every slide on your own screen, and the audience sees the one you pick; a **Look Around** button (or L) lets you drag and scroll round a canvas slide, and the audience sees the same view. B and W blank the audience's screen. Esc or **End Show** closes the audience's window and takes you back to editing on the slide you ended on.
 
 With only one screen, the audience's slides open in a window of their own. Drag it to a projector when one is plugged in, or close it to rehearse; **Audience Window** opens it again. In a web browser, press F in that window to fill the screen.
 
