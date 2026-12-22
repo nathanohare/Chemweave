@@ -379,7 +379,8 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   hasH: (i: number) => boolean = (i) => (atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0)) > 0): number {
   if (q >= 0 || atoms.length < 2) return head;
   // (a phosphate's two, already on its oxygens: atomLabelGraph. Not two nitro groups', whose charges cancel)
-  if (q === -2 && atoms.reduce((t, x) => t + (x.charge ?? 0), 0) === -2) return -1;
+  const signed = (sign: number): number => atoms.filter((x) => Math.sign(x.charge ?? 0) === sign).length;
+  if (q === -2 && signed(-1) - signed(1) === 2) return -1;
   const ate = q === -1 ? ateAtom(atoms, used) : -1;
   if (ate >= 0) return ate;
   const u = Math.ceil(used[head] - 1e-6) + (atoms[head].hCount ?? 0);
