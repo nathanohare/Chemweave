@@ -78,6 +78,25 @@ describe('Pure Black and White keeps bonds, arrows and symbols', () => {
     expect(svg('#ff000033')).toBe(svg('rgba(255, 0, 0, 0.2)'));
     expect(svg('#f003')).toBe(svg('rgba(255, 0, 0, 0.2)'));
   });
+  it('marks every band of a gradient as part of one background, whatever its angle and the bond\'s', () => {
+    // (a wedge over them is white all along only when each is counted, however thin: print-ink.ts)
+    for (const turn of [0, 30, 45, 60, 90]) for (const length of [14, 110]) for (const gradAngle of [0, 45, 90]) for (const shape of [false, true]) {
+      const doc = new Doc(), t = (turn * Math.PI) / 180, look = shape ? {} : { highlight: '#ff2020', hl: { fill: 'linear' as const, colour2: '#c0407c', gradAngle } };
+      doc.bulk(() => {
+        if (shape) doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 150, y2: 150, filled: true, color: '#ff2020', fill: 'gradient', fill2: '#c0407c', gradAngle } as never);
+        const a = doc.addAtom(20, 20, 6, look), b = doc.addAtom(20 + length * Math.cos(t), 20 + length * Math.sin(t), 6, look);
+        doc.addBond(a.id, b.id, 1, 'wedge', look);
+      });
+      const paths = [...itemsToSvg(recordPicture(doc)!.items, { x1: -20, y1: -20, x2: 200, y2: 200 }, true).matchAll(/<path [^>]*>/g)].map((m) => m[0]);
+      const bands = paths.filter((p) => p.includes('data-band'));
+      expect(bands.length).toBeGreaterThan(20);
+      expect(paths.filter((p) => !p.includes('data-band'))).toHaveLength(1);
+      expect(paths[paths.length - 1]).toContain('data-ink');
+      expect(bands.join('')).not.toContain('data-ink');
+      // a file saved as a picture has no marks of the printing
+      expect(itemsToSvg(recordPicture(doc)!.items, { x1: 0, y1: 0, x2: 200, y2: 200 })).not.toContain('data-band');
+    }
+  });
   it('marks the line and head of an arrow in a spreadsheet', () => {
     const svg = objectSvg({ id: 1, kind: 'shape', shape: 'arrow', x: 0, y: 0, w: 80, h: 20, line: '#ffff00' } as never);
     expect(recolorMarkup(svg, 'bw')).not.toMatch(/fill="#ffffff"/);

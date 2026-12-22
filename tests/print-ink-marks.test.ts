@@ -129,7 +129,7 @@ describe('bonds in Pure Black and White', () => {
   });
   it('are white on a dark gradient, painted as thin bands, and not cut by the thin lines of a table', () => {
     // a highlight 80 wide in 32 bands of 2.5, as pictures, copies and prints have a gradient
-    const bands = Array.from({ length: 32 }, (_, i) => fill(box(10 + i * 2.5, 20, 12.5 + i * 2.5, 70), i < 16 ? '#102040' : '#ffe0a0')).join('');
+    const bands = Array.from({ length: 32 }, (_, i) => fill(box(10 + i * 2.5, 20, 12.5 + i * 2.5, 70), i < 16 ? '#102040' : '#ffe0a0', 'data-band="1"')).join('');
     const p = printed(`${bands}${wedge(0, 40, 150, 50)}`);
     expect([5, 11, 30, 48, 60, 120].map((x) => seen(p, x, 45))).toEqual([BLACK, WHITE, WHITE, WHITE, BLACK, BLACK]);
     expect(seen(p, 30, 30)).toBe(BLACK);

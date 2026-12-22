@@ -216,7 +216,7 @@ function onPage(items: readonly Item[], box: EmfBox): Item[] {
 }
 
 /** An SVG file showing the items, one point to one SVG unit, sized in points. */
-export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts), and only what is on the page is written. */ markInk = false): string {
+export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts), and so are the pieces of a gradient (data-band), which are one background together; and only what is on the page is written. */ markInk = false): string {
   const W = box.x2 - box.x1, H = box.y2 - box.y1;
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}pt" height="${n(H)}pt" viewBox="${n(box.x1)} ${n(box.y1)} ${n(W)} ${n(H)}">`];
   // an item cut off by a rectangle (a table row of exact height) goes in a group cut to it, one clipPath for each rectangle
@@ -225,7 +225,7 @@ export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, 
   for (const it of markInk ? onPage(items, box) : items) {
     const at = out.length;
     if (it.kind === 'path') {
-      const ink = markInk && it.ink ? ' data-ink="1"' : '';
+      const ink = markInk ? `${it.ink ? ' data-ink="1"' : ''}${it.band ? ' data-band="1"' : ''}` : '';
       if (!it.segs.some((s) => s.k !== 'M')) continue;
       if (it.fill) out.push(`<path d="${pathData(it.segs)}" ${paint('fill', it.fill)}${ink}/>`);
       else if (it.stroke) {
