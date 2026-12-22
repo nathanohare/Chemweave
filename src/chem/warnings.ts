@@ -16,9 +16,10 @@ import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { diatomicBridge } from './diatomic-bridge';
-import { atomLabelGraph, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
+import { atomLabelGraph, unreadIon, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
+import { loneIon } from './species';
 import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
 
@@ -228,9 +229,11 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   const ext = a.label && toMetal && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
   if (a.label) {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
+    // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
+    else if (!a.group && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && loneIon(a.label, a.charge)) { /* nothing to say */ }
     // (N2 or O2 between two atoms, one bond on each of its atoms: within their valences)
     else if (diatomicBridge(doc, a)) { /* nothing to say */ }
-    else if (!atomLabelGraph(a, ext)) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
+    else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
       // (a bridging OMe or Cl may go past its valence by its bonds to metals)

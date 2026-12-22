@@ -114,9 +114,9 @@ function orderValue(o: string): number {
 
 /**
  * The most characters of an atom's label read from a CML or Marvin file (an elementType that isn't
- * an element, a label or alias, a group's title; a long condensed label is about 30): cut silently,
- * as a damaged or hostile file can make it any length, and a label's layout takes time for each
- * character. readCml and readCmlFile (chem-formats.ts) both cut with cmlLabel.
+ * an element, a label or alias, a group's title; a long condensed label is about 30): cut, as a damaged or hostile file can make it any length, and a label's layout takes time for each
+ * character. readCml and readCmlFile (chem-formats.ts) both cut with cmlLabel;
+ * opening a file says how many labels were cut (queryNotes).
  */
 export const MAX_CML_LABEL = 200;
 
@@ -228,7 +228,8 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     // the shape still shows it, shapeWedgesRead)
     else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) { wedges.set(next, { display: display as 'wedge' | 'hashWedge', a1 }); display = 'solid'; }
     ids.set(b, next);
-    bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto' });
+    const unsaid = (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true' && !stereo;
+    bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto', ...(unsaid ? { faceGuessed: true } : {}) });
   }
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
   const stats = bondStats(atoms, bonds);
@@ -854,9 +855,12 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const stereo = STEREO_OUT[w ? w.display : b.display];
       // a look the stereo mark (or, for a partial bond, its order) doesn't say
       const own = w || b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
+      // (a group a chair or boat placed with no face given, Bond.faceGuessed: said beside it, so the
+      // chair doesn't read as a configuration when it is opened again; coordinators #1629)
+      const guessed = b.faceGuessed && !stereo ? ' c4w:faceGuessed="true"' : '';
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       const [p, q] = w ? [w.a1, w.a2] : [b.a1, b.a2];
-      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
+      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${guessed}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
     // (worked out only when the earlier CML kept names to give back: with the hydrogens as written,
     // and, for a file that left some out, without them)

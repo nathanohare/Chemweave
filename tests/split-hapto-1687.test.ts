@@ -219,6 +219,12 @@ describe('Split Hapto Bond', () => {
       expect(electrons(doc)).toEqual(was);
     }
   });
+  it('keeps the metal bonded to each atom in the structure the 3-D model is built from', () => {
+    const doc = onLines({ n: 5, orders: CP });
+    const block = toMolfile(doc, [...doc.atoms.keys()], '', { coordination: true }).molblock;
+    // (type 9: a coordination bond, BIOVIA CTfile formats)
+    expect(block.match(/^M {2}V30 \d+ 9 /gm)?.length).toBe(5);
+  });
   it('is taken back by a drag with the Hapto Bond tool from the metal to the bond\'s middle', () => {
     const { doc, ids, metal } = ligand({ n: 2, orders: [2], open: true, metal: 78 });
     doc.edit('Draw', () => bondHapto(doc, metal, ids));

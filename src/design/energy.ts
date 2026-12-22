@@ -20,9 +20,11 @@ import { hydrogensOn, qmBonds, qmCharges, strandedHydrogens, type QmBond } from 
 import { HARTREE, type QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { repeatBracketsIn, repeatBracketsOf } from '../chem/move-structure';
+import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { keepLabels, readLabels } from './frame-labels';
-import { maxOf, minOf } from '../io/min-max';
+import { maxOf, minOf, pushAll } from '../io/min-max';
 import { fixedText } from '../ui/minus-text';
+import { plainText } from '../richtext';
 import { freshGroups } from '../editor/groups';
 
 /** A species at one column: its name and energy (null: this pathway has nothing in that column). */
@@ -721,7 +723,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
           drawnBoxes.push(r);
           out.captions.push(...made.captions);
           out.shapes.push(...made.shapes);
-          (out.atoms ??= []).push(...made.atoms);
+          pushAll(out.atoms ??= [], made.atoms);
           (out.species ??= []).push(drawn.atoms.map((a) => made.ids.get(a.id) ?? 0));
           return;
         }
@@ -1375,6 +1377,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const f = old.frame;
     // (its lines as drawn, to find the plot of a diagram whose file kept no margins; below)
     const lines = old.energy && !old.energy.margins ? f.shapes.flatMap((s) => { const sh = doc.shapes.get(s); return sh?.kind === 'line' ? [sh] : []; }) : [];
+    // (its texts as they were, those of the species' structures among them; below)
+    const texts = f.captions.flatMap((c) => doc.captions.get(c) ?? []);
     for (const c of f.captions) doc.removeCaption(c);
     for (const r of f.arrows) doc.removeArrow(r);
     for (const s of f.shapes) {
@@ -1686,6 +1690,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const rest = [...stored];
       const nowBrackets = live.length || old.energy?.repeatsDrawn ? live.map((sh) => {
         const { id: _id, bracketPair, grp, ...look } = structuredClone(sh);
+        // (hidden or locked with the diagram, not by itself)
+        if (old.hidden) delete look.hidden;
+        if (old.locked) delete look.locked;
         const at = { x1: sh.x1 - off.x, y1: sh.y1 - off.y, x2: sh.x2 - off.x, y2: sh.y2 - off.y };
         const same = (o: Shape, tol: number) => (['x1', 'y1', 'x2', 'y2'] as const).every((k) => Math.abs(o[k] - at[k]) < tol);
         // (the stored one it is a copy of: the one where it sits, else one on the same side)
@@ -1699,9 +1706,23 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         return { ...look, ...at, id: mine?.id ?? nextShape++, ...(g !== undefined ? { grp: g } : {}), ...(pair !== undefined ? { bracketPair: pair } : {}) } as Shape;
       }) : rest.splice(0);
       if (rest.length) changed = true;
+      // (a text of the structure typed over where it is; its looks alone are kept with the diagram's other labels, keepLabels)
+      // (centered and right-aligned text keeps its middle or right end while it is typed, and starts elsewhere: found by that)
+      const spot = (t: Pick<Caption, 'x' | 'y' | 'rot' | 'width' | 'wrap' | 'justify'>): Vec => {
+        const by = t.wrap !== undefined ? 0 : t.justify === 'center' ? (t.width ?? 0) / 2 : t.justify === 'right' ? t.width ?? 0 : 0, a = ((t.rot ?? 0) * Math.PI) / 180;
+        return { x: t.x + by * Math.cos(a), y: t.y + by * Math.sin(a) };
+      };
+      const at = (p: Vec, q: Vec) => Math.abs(p.x - q.x - off.x) < 0.05 && Math.abs(p.y - q.y - off.y) < 0.05;
+      const captions = c.captions.map((t) => {
+        const live = texts.find((x) => at(x, t)) ?? texts.find((x) => at(spot(x), spot(t)));
+        if (!live || plainText(live.runs) === plainText(t.runs)) return t;
+        changed = true;
+        const { paras: _p, width: _w, ...rest } = t;
+        return { ...rest, x: live.x - off.x, y: live.y - off.y, ...(live.width !== undefined ? { width: live.width } : {}), runs: structuredClone(live.runs), ...(live.paras ? { paras: structuredClone(live.paras) } : {}) };
+      });
       if (changed) {
         const ownSet = new Set(own);
-        fresh.set(q, { ...c, atoms, bonds, shapes: [...c.shapes.filter((sh) => !had.has(sh.id) && (!ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh)))), ...signs, ...nowBrackets] });
+        fresh.set(q, { ...c, atoms, bonds, captions, shapes: [...c.shapes.filter((sh) => !had.has(sh.id) && (!ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh)))), ...signs, ...nowBrackets] });
       }
     }
     if (fresh.size) {
@@ -1714,18 +1735,29 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       // (the settings drawn now: the same point, or one holding the same stored structure (a name, energy or column
       // changed in the window keeps it), or else one at the same pathway and column, with the same name and structure)
       const isOld = new Set(olds.map((o) => o.q));
-      const freshFor = (pi: number, k: number, q: EnergyPoint): Contents | undefined => {
-        if (isOld.has(q)) return fresh.get(q);
+      const freshOf = (o: EnergyPoint): { was: Contents; up: Contents } | undefined => { const up = fresh.get(o); return up && { was: o.drawn!, up }; };
+      const freshFor = (pi: number, k: number, q: EnergyPoint): { was: Contents; up: Contents } | undefined => {
+        if (isOld.has(q)) return freshOf(q);
         const same = olds.filter((o) => o.q.drawn === q.drawn);
         const one = same.length === 1 ? same[0] : same.find((o) => o.pi === pi && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.k === k);
-        if (same.length) return one ? fresh.get(one.q) : undefined;
+        if (same.length) return one ? freshOf(one.q) : undefined;
         const sig = speciesSig(q.drawn!);
         const o = olds.find((x) => x.pi === pi && x.k === k && x.q.label === q.label && x.q.drawn?.atoms.length && speciesSig(x.q.drawn) === sig);
-        return o ? fresh.get(o.q) : undefined;
+        return o ? freshOf(o.q) : undefined;
+      };
+      // (the texts of a structure given anew, from the Structure editor: one changed there is as given, one that is
+      // as it was stored is as it now is on the diagram, and one taken out there stays out)
+      const textsOf = (now: Contents, was: Contents, up: Contents): Caption[] => {
+        const corner = (c: Contents): Vec => ({ x: minOf(c.atoms.map((a) => a.x)), y: minOf(c.atoms.map((a) => a.y)) });
+        const p = corner(now), q = corner(was), by = { x: q.x - p.x, y: q.y - p.y };
+        return now.captions.map((t) => {
+          const i = was.captions.findIndex((o) => plainText(o.runs) === plainText(t.runs) && Math.abs(o.x - t.x - by.x) < 0.05 && Math.abs(o.y - t.y - by.y) < 0.05);
+          return i >= 0 && up.captions[i] ? { ...up.captions[i], id: t.id } : { ...t, x: t.x + by.x, y: t.y + by.y };
+        });
       };
       d = { ...d, paths: d.paths.map((p, pi) => ({ ...p, points: p.points.map((q, k) => {
         const up = q.drawn?.atoms.length ? freshFor(pi, k, q) : undefined;
-        return up ? { ...q, drawn: up } : q;
+        return up ? { ...q, drawn: q.drawn === up.was ? up.up : { ...up.up, captions: textsOf(q.drawn!, up.was, up.up) } } : q;
       }) })) };
     }
     for (const g of frags) {
@@ -2231,6 +2263,15 @@ function speciesTracker(paths: { points: EnergyPoint[] }[]): (k: number, q: Ener
   };
 }
 
+/** The repeat groups of a stored structure. */
+function repeatsIn(c: Pick<Contents, 'atoms' | 'bonds'> & { shapes?: Contents['shapes'] }): RepeatGroup[] {
+  const brackets = c.shapes?.filter((s) => s.kind === 'bracket') ?? [];
+  if (!brackets.some((s) => s.repeat)) return [];
+  const d = new Doc();
+  d.restoreContents(structuredClone({ atoms: c.atoms, bonds: c.bonds, captions: [], arrows: [], shapes: brackets }));
+  return repeatGroups(d).filter((g) => g.inner.length);
+}
+
 /** Bond looks whose two ends are not alike (a wedge's narrow end, a dative bond's donor); every other look reads the same from either end. */
 const DIRECTED = new Set(['wedge', 'hashWedge', 'hash', 'hollowWedge', 'wavyWedge', 'dative']);
 
@@ -2238,10 +2279,11 @@ const DIRECTED = new Set(['wedge', 'hashWedge', 'hash', 'hollowWedge', 'wavyWedg
  * What makes one drawn structure another species than a second: its atoms (element, charge, isotope,
  * radical, label) and where they sit from its corner, and its bonds (order and look, a wedge's
  * direction), so ethane and ethene, or the two ways round a stereocenter, drawn on the same points
- * differ. With `labels` false the labels are left out (finding a structure in a drawing again: a file
+ * differ, and what its repeat brackets say and hold: CH3-[CH2]4-CH3 is not CH3-[CH2]6-CH3. With `labels` false
+ * the labels and the brackets are left out (finding a structure in a drawing again: a file
  * may write OH for an oxygen left unlabeled).
  */
-export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'>, labels = true): string {
+export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'> & { shapes?: Contents['shapes'] }, labels = true): string {
   if (!c.atoms.length) return '';
   const x0 = minOf(c.atoms.map((a) => a.x)), y0 = minOf(c.atoms.map((a) => a.y));
   // (the label is written with its length, so a ',' or '|' in it can't run into the next field)
@@ -2253,7 +2295,8 @@ export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'>, labels = true):
     const ends = !DIRECTED.has(b.display) && p > q ? `${q}>${p}` : `${p}>${q}`;
     return [`${ends}:${b.order}:${b.display}`];
   });
-  return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',');
+  const repeats = labels ? repeatsIn(c).map((g) => `${g.text.length}=${g.text}:${g.inner.map((id) => at.get(id)).sort().join(',')}`) : [];
+  return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',') + (repeats.length ? '|' + repeats.sort().join('|') : '');
 }
 
 /** How near (points) an atom must sit to where a structure's stored atom was drawn to be that atom. */

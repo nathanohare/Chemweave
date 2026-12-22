@@ -77,7 +77,7 @@ import { shapeMathPicture, shapeMathScale } from '../deck/equation';
 import { canvasTag, type CanvasData } from '../deck/canvas';
 import { splitCanvas, slidePrintXml, type CanvasPart } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint } from './native-print';
-import { minOf, maxOf } from './min-max';
+import { minOf, maxOf, pushAll } from './min-max';
 
 /** Tag names (PowerPoint keeps tags when it saves). */
 export const TAG = {
@@ -435,7 +435,7 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { isPlaceholderPng, placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
@@ -1134,7 +1134,7 @@ class Writer {
     const decor = decorShapes(size, m, id);
     const first = frames.length + 4;
     const shapes = decor.map((sh, k) => decorXml(sh, first + k));
-    shapes.push(...frames.map((f, i) => {
+    pushAll(shapes, frames.map((f, i) => {
       const prompt = f.ph === 'title' ? 'Click to edit Master title style' : f.ph === 'subtitle' ? 'Click to edit Master subtitle style' : 'Click to edit Master text styles';
       const algn = algnOf(f.justify), usual = algnOf(masterBoxes(m)[f.ph === 'title' ? 0 : 1].justify);
       // (its own look from Slide Master view, over the master's)
@@ -1439,7 +1439,7 @@ class Writer {
       while (g !== undefined && e < out.length - first && grpOf[e] === g) e++;
       const box = g !== undefined && e - k > 1 && !animated.has(g) ? groupBox(doc, g, lostPics) : null;
       if (box) wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join('')));
-      else wrapped.push(...out.slice(first + k, first + e));
+      else pushAll(wrapped, out.slice(first + k, first + e));
       k = e;
     }
     out.splice(first, out.length - first, ...wrapped);
@@ -2139,7 +2139,7 @@ class Writer {
     // the settings (a picture beside it that nothing on the slide shows is dropped when PowerPoint
     // saves the file): PowerPoint shows the worked-in picture and this program gets the original back
     let baked: Uint8Array | null = null;
-    if (pic && bakedPart(fx) && this.opts.bakePicture) { try { baked = await this.opts.bakePicture(pic); } catch { baked = null; } }
+    if (pic && bakedPart(fx) && this.opts.bakePicture) { try { baked = await this.opts.bakePicture(pic); } catch { baked = null; } if (!baked) this.pictureLost(PICTURE_EFFECTS_NOTE); }
     const tagFor = (orig?: { bytes: Uint8Array; mime: string }, shown?: Uint8Array) => {
       const t: Record<string, unknown> = {};
       if (fx?.bg?.tol !== undefined) t.tol = fx.bg.tol;

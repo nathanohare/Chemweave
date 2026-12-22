@@ -310,7 +310,9 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
     const sound = ofSymbol.every((p) => Number.isInteger(p) && p >= 0 && p < parsed.atoms.length) && new Set(ofSymbol).size === ofSymbol.length;
     const symbolOf = new Map(ofSymbol.map((p, i) => [p, i]));
     const index = new Map(parsed.atoms.map((a, i) => [a.sid, symbolOf.get(i)]));
-    const matches = sound && (listed || parsed.atoms.length === atoms.length) && ofSymbol.every((p, i) => atoms[i].z === undefined || atoms[i].z === parsed.atoms[p].z);
+    // (a letter the SMILES reader drops, a bare R or X, shifts every atom after it: coordinators #1627)
+    const sameCount = g.smilesAtomCount === undefined || g.smilesAtomCount === parsed.atoms.length;
+    const matches = sound && sameCount && (listed || parsed.atoms.length === atoms.length) && ofSymbol.every((p, i) => atoms[i].z === undefined || atoms[i].z === parsed.atoms[p].z);
     // (a wedge read the wrong way round gives the other enantiomer without a word: its sense is
     // checked against the @ or @@ the SMILES has. A wedged centre that can't be checked is reported:
     // the SMILES not matched to the symbols, two wedges or hashes on it (it is judged with the other

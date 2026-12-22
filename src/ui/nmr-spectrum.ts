@@ -380,13 +380,17 @@ export async function svgToPng(svg: string, scale = 2): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+/** A PNG still being made, as the clipboard takes it. */
+export const pngBlob = (png: Promise<Uint8Array>): Promise<Blob> => png.then((p) => new Blob([p as Uint8Array<ArrayBuffer>], { type: 'image/png' }));
+
 export interface SpectrumWindowHost {
   /** The data for the current structure at this field and quality (null when nothing is shown). */
   data(sf: number, quality: NmrQuality): SpectrumData | null;
   /** What to say when there is no data, in place of "Select a structure…" (null: that); optional. */
   emptyNote?(): string | null;
   hover(row: number | null): void;
-  copyPicture(png: Uint8Array): Promise<void>;
+  /** Copies the picture, given as it is still being made: Safari and the macOS app take a clipboard write only while the click counts. */
+  copyPicture(png: Promise<Uint8Array>): Promise<void>;
   putOnCanvas(png: Uint8Array): void;
   flash(text: string): void;
   closed(): void;
@@ -504,7 +508,7 @@ export class SpectrumWindow {
     el.querySelector('.nmr-spec-check')?.addEventListener('click', () => host.checkData?.());
     el.querySelector('.nmr-spec-gear')?.addEventListener('click', () => host.openSettings?.());
     el.querySelector('.nmr-spec-close')!.addEventListener('click', () => this.close());
-    el.querySelector('.nmr-spec-copy')!.addEventListener('click', () => void this.picture().then((p) => this.host.copyPicture(p).then(() => this.host.flash('Copied the spectrum as a picture.'), () => this.host.flash('Copying was refused by the system.')), () => this.host.flash('Couldn\'t create the picture.')));
+    el.querySelector('.nmr-spec-copy')!.addEventListener('click', () => void this.copyPicture());
     el.querySelector('.nmr-spec-put')!.addEventListener('click', () => void this.picture().then((p) => this.host.putOnCanvas(p), () => this.host.flash('Couldn\'t create the picture.')));
 
     // the wheel (and a trackpad's two-finger scroll and pinch) changes the peak height; sideways moves along
@@ -780,6 +784,15 @@ export class SpectrumWindow {
     const band = g?.kind === 'select' && Math.abs(g.x - g.x0) >= CLICK_PX ? { hi: ppmAt(Math.min(g.x0, g.x), w, vo), lo: ppmAt(Math.max(g.x0, g.x), w, vo) } : null;
     box.innerHTML = spectrumSvg(this.d, { w, h, ...vo, labels: true, hotRow: this.hotRow, overlay: true, peakLabels: peakLabels(), compare: compareMode(), measScale: 2 ** this.measK, cursor: this.cursor, band, emptyNote: this.view.range ? 'No peaks in this range. Double-click to show everything.' : undefined });
     plot.classList.toggle('zoomed', !!this.view.range);
+  }
+
+  private async copyPicture(): Promise<void> {
+    const png = this.picture();
+    // (which of the two failed: the picture, or the clipboard)
+    const made = png.then(() => true, () => false);
+    let copied = true;
+    try { await this.host.copyPicture(png); } catch { copied = false; }
+    this.host.flash(!(await made) ? 'Couldn\'t create the picture.' : copied ? 'Copied the spectrum as a picture.' : 'Copying was refused by the system.');
   }
 
   private picture(): Promise<Uint8Array> {

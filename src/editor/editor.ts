@@ -7,7 +7,8 @@ import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type Guide
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity, putInBox, type ParaStyle } from '../model';
+import type { RichText } from '../text/editing';
 import { doubleBondGap, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -43,11 +44,44 @@ import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
 import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
 import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } from '../page-grid';
 
+/** Does this text have a box of a height of its own (a placeholder, or a text box that doesn't grow with its text)? */
+const hasBoxHeight = (c: Caption): boolean => c.boxH !== undefined && (!!c.ph || !!c.fit);
+/** The atoms a step's shifts and slides name that it has no saved pair for (Animate Reaction pairs them by itself). */
+export function unpairedMoves(m: MorphStep | undefined): number[] {
+  if (!m?.shifts?.length && !m?.slides?.length) return [];
+  const paired = new Set((m.pairs ?? []).map(([a]) => a));
+  return [...new Set([...(m.shifts ?? []).flat(), ...(m.slides ?? []).flat(2)])].filter((id) => !paired.has(id));
+}
+/**
+ * A reaction step's animation settings for the step run backward: each atom pair, shift and slide the other way, in the
+ * atoms of what is the starting material now. `auto`: the pairs Animate Reaction makes by itself, for atoms a shift or
+ * slide names that have none saved (those are saved with it, so it means the same step). `lost`: how many had no pair.
+ */
+function reverseMorph(doc: Doc, m: MorphStep, auto?: ReadonlyMap<number, number>): { morph: MorphStep; lost: number } {
+  const to = new Map(m.pairs), added = new Map<number, number>();
+  for (const id of unpairedMoves(m)) { const b = auto?.get(id); if (b !== undefined) { to.set(id, b); added.set(id, b); } }
+  const has = (ids: number[]) => ids.every((id) => to.has(id)), of = (id: number) => to.get(id)!;
+  // (either end of a shift's bond can be the one that walks: the one bonded to where it goes)
+  const shifts = (m.shifts ?? []).filter(has).map(([u, v, w]): [number, number, number] => (doc.bondBetween(u, w) && !doc.bondBetween(v, w) ? [of(v), of(w), of(u)] : [of(u), of(w), of(v)]));
+  const slides = (m.slides ?? []).filter((s) => has(s.flat())).map(([s, t]): [[number, number], [number, number]] => [[of(t[0]), of(t[1])], [of(s[0]), of(s[1])]]);
+  const used = new Set([...shifts.flat(), ...slides.flat(2)]);
+  const pairs = [...(m.pairs ?? []), ...[...added].filter(([, b]) => used.has(b))].map(([a, b]): [number, number] => [b, a]);
+  const { pairs: was, shifts: _shifts, slides: _slides, exact, ...rest } = m;
+  return {
+    // ("only these pairs" was said of pairs chosen: not of those added here to a step with none)
+    morph: { ...rest, ...(was || pairs.length ? { pairs } : {}), ...(exact && was?.length ? { exact } : {}), ...(shifts.length ? { shifts } : {}), ...(slides.length ? { slides } : {}) },
+    lost: (m.shifts?.length ?? 0) + (m.slides?.length ?? 0) - shifts.length - slides.length,
+  };
+}
+/** Can text be typed in this shape? */
+const takesText = (s: Shape): boolean => s.kind === 'geo' && !isInk(s);
+
 /** A change to a text box's settings from the ribbon (see Editor.setTextBox). */
 export type TextBoxChange =
   | { kind: 'dir'; dir: 'vert' | 'vert270' | undefined }
   | { kind: 'cols'; cols: number; gap?: number }
-  | { kind: 'fit'; fit: 'grow' | 'shrink' | 'fixed' };
+  | { kind: 'fit'; fit: 'grow' | 'shrink' | 'fixed' }
+  | { kind: 'align'; at: 'top' | 'middle' | 'bottom' };
 import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
@@ -125,7 +159,7 @@ import { alongStroke, onText, structureUnder, textsUnder, type InkPlace, type In
 import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHighlighterInk, isInk, isPenInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
-import { isEmptyText, scaleShapeData } from '../deck/deck';
+import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
 import { crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
@@ -1634,7 +1668,7 @@ export class Editor {
     const t = this.captionEd.box();
     const r = { x1: Math.min(t.x1, c.ph ? f.x1 : t.x1), y1: Math.min(t.y1, c.ph ? f.y1 : t.y1), x2: Math.max(t.x2, c.ph || c.wrap !== undefined ? f.x2 : t.x2), y2: Math.max(t.y2, c.ph ? f.y2 : t.y2) };
     if (!c.ph && c.fit && c.boxH) {
-      const top = c.inBox ? c.y - c.inBox.dy : r.y1;
+      const top = c.inBox || c.pbox ? this.r.captionTop(c) : r.y1;
       r.y1 = Math.min(r.y1, top);
       r.y2 = Math.max(t.y2, top + c.boxH);
     }
@@ -2297,7 +2331,7 @@ export class Editor {
       // nothing goes past a fixed edge of the page grid
       const walls = this.walls?.();
       if (walls) {
-        if (!d.wallBox) { const b = this.selBox(); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
+        if (!d.wallBox) { const b = this.movingBox(d.brackets); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
         if (d.wallBox) to = clampMove(d.wallBox, to, walls);
       }
       this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
@@ -4624,10 +4658,14 @@ export class Editor {
     return arrows.length;
   }
 
-  /** Turn each picked curved arrow round: the same line, pointing back the way it came. Gives how many. */
-  reverseArrows(): number {
+  /**
+   * Turn each picked curved arrow round: the same line, pointing back the way it came. Gives how many.
+   * `auto`: the atom pairs Animate Reaction makes by itself for an arrow's step (needed when `reverseNeedsPairs`).
+   */
+  reverseArrows(auto?: (arrow: number) => ReadonlyMap<number, number>): number {
     const arrows = this.pickedPaths();
     if (!arrows.length) return 0;
+    let lost = 0;
     this.doc.edit('Reverse Arrow', () => {
       for (const r of arrows) {
         const tail = r.head, head = r.tail;
@@ -4637,6 +4675,13 @@ export class Editor {
           ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)), ellipse: mapCurve(r, (q) => ({ x: 1 - q.x, y: -q.y })).ellipse }
           : { tail, head, sweep: -r.sweep };
         if (pin) patch.pin = pin;
+        // the starting materials and products kept with it (chosen by hand, or from a file) change ends too
+        if (r.step) patch.step = { ...r.step, reactants: r.step.products, products: r.step.reactants };
+        if (r.morph) {
+          const back = reverseMorph(this.doc, r.morph, unpairedMoves(r.morph).length ? auto?.(r.id) : undefined);
+          patch.morph = back.morph;
+          lost += back.lost;
+        }
         // the shapes its ends are stuck to change ends with them
         if (r.from || r.to) Object.assign(patch, { from: r.to, to: r.from });
         // (one stuck to atoms keeps the line it was given, as one bent by hand does: rerouting leaves it be)
@@ -4647,7 +4692,13 @@ export class Editor {
       }
     });
     this.changed();
+    if (lost) this.onNotice(`Animate Reaction: ${lost === 1 ? 'a shift or double bond move typed for this step was' : `${lost} shifts or double bond moves typed for the step were`} left out, as the atoms couldn\'t be paired with the other side.`);
     return arrows.length;
+  }
+
+  /** Does Reverse Direction need the pairs Animate Reaction makes (a shift or slide was typed for a picked arrow's step with no pairs saved)? */
+  get reverseNeedsPairs(): boolean {
+    return this.pickedPaths().some((r) => unpairedMoves(r.morph).length > 0);
   }
 
   /** Smooth every corner of the picked curved arrows (Smooth Path), or redraw them with as few curves as keep their shape (Simplify Path). Gives how many changed. */
@@ -7181,6 +7232,11 @@ export class Editor {
     }
   }
 
+  /** The box of what moves with the selection: with the repeat brackets that go with its structures (`brackets`, or those round them now), picked or not. */
+  private movingBox(brackets: readonly number[] = this.bracketsMoving(withFrameContents(this.doc, this.sel).atoms)): Rect | null {
+    return brackets.some((id) => !this.sel.shapes.has(id)) ? selectionBox(this.doc, { ...this.sel, shapes: new Set([...this.sel.shapes, ...brackets]) }, this.measure()) : this.selBox();
+  }
+
   private movedLast: { doc: Doc; at: number[]; brackets: number[] } | null = null;
 
   /**
@@ -7211,7 +7267,9 @@ export class Editor {
       const now = sit(last.brackets);
       if (now.length === last.at.length && now.every((v, i) => Math.abs(v - last.at[i]) < 1e-3)) return last.brackets;
     }
-    const brackets = repeatBracketsOf(doc)(atoms);
+    // (empty brackets that were there before structures just put down inside them stay where they are)
+    const fresh = ids.every((id) => doc.addedNow('a', id));
+    const brackets = repeatBracketsOf(doc)(atoms).filter((id) => !fresh || doc.addedNow('s', id));
     this.movedLast = { doc, at: sit(brackets), brackets };
     return brackets;
   }
@@ -7396,14 +7454,20 @@ export class Editor {
     }
   }
 
-  /** Remove a bond and any bare carbon left on its own. */
+  /**
+   * Remove a bond and any bare carbon left on its own. The bond to a multicentre point selected
+   * alone, as a Variable Attachment drag leaves it, takes the point and keeps the atom it was
+   * dragged from, as the Delete key does (goesWithSelection; coordinators #1628).
+   */
   private removeBondAndOrphans(id: number): void {
     const doc = this.doc;
     const b = doc.bonds.get(id);
     if (!b) return;
+    const point = this.goesWithSelection({ kind: 'bond', id });
     doc.removeBond(id);
     for (const aid of [b.a1, b.a2]) {
       const a = doc.atoms.get(aid);
+      if (point && !a?.multi) continue;
       if (a && doc.degree(aid) === 0 && !a.label && a.z === 6) doc.removeAtom(aid);
     }
   }
@@ -7929,8 +7993,9 @@ export class Editor {
       if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = rule(b); if (to !== b.display) turned.push([id, to]); }
       return { m, atoms, bonds, turned };
     });
-    // (each as it is before any is turned, with its own repeat brackets round it)
-    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure()));
+    // (each as it is before any is turned, with its own repeat brackets round it, those read once for all of them)
+    const bracketsOf = repeatBracketsOf(doc);
+    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure(), bracketsOf));
     doc.edit(name, () => {
       for (const [k, { m, atoms, turned }] of plans.entries()) {
         const snap = snaps[k];
@@ -8022,6 +8087,7 @@ export class Editor {
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
+    this.bracketsHeld = false;
     const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
     if (!options.length) return false;
     const cycle = { version: -1, key, options, k: 0 };
@@ -8059,10 +8125,12 @@ export class Editor {
     if (of < 2) return false;
     // (a layout that can't keep the repeat brackets round the same atoms is passed over)
     // (with every other one passed over, the one on the page stays the one the next turn starts from)
+    const was = this.bracketsHeld, from = c.k;
     for (let n = 1; n < of; n++) {
-      const k = (c.k + n) % of;
+      const k = (from + n) % of;
       if (this.applyCleanUp(c.options[k]) || !this.bracketsHeld) { c.k = k; break; }
     }
+    if (c.k === from) this.bracketsHeld = was;
     c.version = this.doc.version;
     return { k: c.k, of, label: c.options[c.k][0].label };
   }
@@ -8435,6 +8503,7 @@ export class Editor {
   smartCleanScheme(seeds: Map<number, Vec>[] = []): 'tidied' | 'matched' | 'fitted' | false {
     const key = this.stepsKey(this.selectedSteps());
     const c = this.reactionCycle;
+    this.bracketsHeld = false;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();
     const tidied = this.cleanUp(seeds);
     if (!tidied || tidied === 'kept' || tidied === 'brackets') return this.cleanUpReaction();
@@ -9213,7 +9282,7 @@ export class Editor {
       this.changed();
       return true;
     }
-    const walls = this.walls?.(), b = walls && this.selBox();
+    const walls = this.walls?.(), b = walls && this.movingBox();
     if (walls && b) ({ x: dx, y: dy } = clampMove(b, { x: dx, y: dy }, walls));
     if (!dx && !dy) return true;
     this.doc.edit('Nudge', () => this.moveSelection(dx, dy));
@@ -10461,8 +10530,9 @@ export class Editor {
   }
 
   /**
-   * The text box settings on the ribbon (Text Direction, Columns, AutoFit) for each picked text
-   * box, or the one being typed in (finished first). False when no text box is picked.
+   * The text box settings on the ribbon (Text Direction, Align Text, Columns, AutoFit) for each
+   * picked text box, or the one being typed in (finished first); Align Text for picked shapes too.
+   * False when nothing it goes for is picked.
    */
   setTextBox(change: TextBoxChange): boolean {
     const typing = this.captionEd ? this.captionEdId : null;
@@ -10470,6 +10540,7 @@ export class Editor {
     const doc = this.doc;
     const ids = typing !== null ? [typing] : [...this.sel.captions];
     const caps = ids.map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c);
+    if (change.kind === 'align') return this.alignInBox(change.at, caps, typing);
     if (!caps.length) return false;
     doc.edit(change.kind === 'dir' ? 'Text Direction' : change.kind === 'cols' ? 'Columns' : 'AutoFit', () => {
       for (const c of caps) {
@@ -10500,6 +10571,51 @@ export class Editor {
     this.requestScene();
     this.changed();
     return true;
+  }
+
+  /** Align Text: the text of these text boxes and the picked shapes put at the top, in the middle or at the bottom, the boxes left where they are. */
+  private alignInBox(at: 'top' | 'middle' | 'bottom', caps: Caption[], typing: number | null): boolean {
+    const doc = this.doc;
+    const boxes = caps.filter(hasBoxHeight);
+    const shapes = typing !== null ? [] : [...this.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s && takesText(s));
+    if (!boxes.length && !shapes.length) return false;
+    doc.edit('Align Text', () => {
+      for (const c of boxes) {
+        const anchor = at === 'middle' ? 'ctr' as const : at === 'bottom' ? 'b' as const : undefined;
+        if (c.inBox?.anchor === anchor) continue;
+        const { anchor: _was, ...room } = c.inBox ?? { l: 0, t: 0, r: 0, b: 0, dy: this.topOfText(c) };
+        doc.dirtyRects.push(this.r.captionBox(c));
+        // (back at the top of a box with no margins: as a box never aligned has it, so it is where it was)
+        if (!anchor && !c.pbox && !room.l && !room.t && !room.r && !room.b) {
+          const a = ((c.rot ?? 0) * Math.PI) / 180, by = this.topOfText({ ...c, inBox: undefined }) - room.dy;
+          doc.updateCaption(c.id, { x: c.x - by * Math.sin(a), y: c.y + by * Math.cos(a), inBox: undefined });
+          continue;
+        }
+        doc.updateCaption(c.id, { inBox: { ...room, ...(anchor ? { anchor } : {}) } });
+      }
+      for (const s of shapes) doc.updateShape(s.id, { textValign: at === 'middle' ? undefined : at });
+    });
+    if (typing === null) this.requestOverlay();
+    this.requestScene();
+    this.changed();
+    return true;
+  }
+
+  /** How far below its box's top the first baseline is, of text that starts at the top. */
+  private topOfText(c: Caption): number {
+    return c.y - (c.ph ? placeholderRect(c, this.doc.textStyles?.[c.ph]).y1 : this.r.captionTop(c));
+  }
+
+  /** Where the first picked text box's or shape's text is, up and down in it; `grows` for a text box as tall as its text, which has no room for another place. */
+  alignTextLook(): { at: 'top' | 'middle' | 'bottom'; grows?: boolean } | null {
+    // (typing in a shape: that shape)
+    const typing = this.captionEd ? this.captionEdId : null, doc = this.doc;
+    const caps = (typing !== null ? [typing] : [...this.sel.captions]).map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c);
+    const c = caps.find(hasBoxHeight);
+    if (c) return { at: c.inBox?.anchor === 'ctr' ? 'middle' : c.inBox?.anchor === 'b' ? 'bottom' : 'top' };
+    const s = typing !== null ? undefined : [...this.sel.shapes].map((id) => doc.shapes.get(id)).find((x) => x && takesText(x));
+    if (s) return { at: s.textValign ?? 'middle' };
+    return caps.length ? { at: 'top', grows: true } : null;
   }
 
   /** The text box settings of the first picked text box (or the one being typed in). */
@@ -10906,6 +11022,10 @@ export class Editor {
       refused: (message: string) => this.onNotice(message),
       // a text box on a slide or design page shows its own frame and handles
       framed: this.textFirst && !!c,
+      ...(c?.inBox ? { startOf: (t: RichText) => {
+        const now = putInBox({ ...c, runs: t.runs, paras: t.paras, wrap: t.wrap, lineHeight: t.lineHeight, lineSpacing: t.lineSpacing }, base, st.captionSize);
+        return { x: now.x, y: now.y };
+      } } : {}),
     };
     // (on a slide, lines spaced as PowerPoint spaces them, as they are drawn)
     const lines = this.r.slideLines();
@@ -11238,7 +11358,12 @@ export class Editor {
     const s = doc.shapes.get(id);
     if (!s || s.kind !== 'geo' || isInk(s)) return;
     // where the first line starts: from the text there, or from a space while it's empty
-    const g = this.r.geoText(s, s.text?.runs.length ? s.text : { runs: [{ text: ' ' }] })!;
+    // (text in a shape flipped top to bottom is upside down, as it is drawn: laid out as for the half-turned shape)
+    const as = s.flipV ? { ...s, flipH: !s.flipH, flipV: false } : s;
+    const textAt = (t: { runs: TextRun[]; paras?: ParaStyle[] }, justify = s.textAlign) => this.r.geoText({ ...as, textAlign: justify }, t.runs.some((q) => q.text) ? { runs: t.runs, paras: t.paras } : { runs: [{ text: ' ' }] })!;
+    const g = textAt(s.text ?? { runs: [] });
+    // a turned shape's text is typed turned with it
+    const rot = shapeTurn(s) + (s.flipV ? 180 : 0), mid = shapeMid(s);
     const size = this.r.geoTextSize();
     this.sel = emptySel();
     this.sel.shapes.add(id);
@@ -11259,10 +11384,9 @@ export class Editor {
       refused: (message: string) => this.onNotice(message),
       hint: 'Enter: new line · Esc: done',
       around: () => shapeBox(doc.shapes.get(id) ?? s),
+      startOf: (t: RichText) => { const q = textAt(t, t.justify); return turnAbout({ x: q.x, y: q.y }, mid, rot); },
     };
     const wrap = Math.max(4, g.area.x2 - g.area.x1);
-    // a turned shape's text is typed turned with it
-    const rot = shapeTurn(s), mid = shapeMid(s);
     const ed = new CaptionEditor(host, turnAbout({ x: g.x, y: g.y }, mid, rot), { runs: s.text?.runs ?? [], paras: s.text?.paras, justify: s.textAlign ?? 'center', wrap, ...this.r.slideLines() }, {}, (res) => {
       if (this.captionEd === ed) { this.captionEd = null; this.captionEdId = null; }
       this.r.geoEdit = null;
