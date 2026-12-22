@@ -436,7 +436,8 @@ describe('Accessibility check ▸ fills and text colors', () => {
     const n = runStyleOf(d.styles.Normal);
     const t = { ...docWith([{ ...n, color: undefined, text: 'plain words' } as TextRun], 1), pageColor: '#1f1f1f' };
     const issues = checkDocument(t).filter((i) => i.rule === 'contrast');
-    expect(issues).toHaveLength(1);
+    // (the words, and the new document's page number, which is black too)
+    expect(issues.map((i) => i.place.kind)).toEqual(['doc-para', 'doc-hf']);
     expect(issues[0].detail).toContain('on #1f1f1f');
   });
 

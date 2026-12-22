@@ -299,7 +299,7 @@ On the **Layout** tab:
 In the Header and Footer settings (the small arrow in the corner of the group, or **Header…**):
 
 - **Different first page** gives the first page of the section its own header and footer (or none), as a title page has.
-- **Different odd and even pages** gives even pages their own header and footer, and puts the page number on the outside edge, as a bound thesis has.
+- **Different odd and even pages** gives even pages their own header and footer, and puts the page number on the outside edge, as a bound thesis has. It is one setting for the whole document, as in Word; each section can still have its own even-page header and footer.
 - **Picture…** puts a picture (a logo or a crest) at the left, center or right of the header or footer, on every page, the first page or even pages, at the height you give.
 - Headers and footers from Word with pictures, tables or formatting are shown and saved as they are. The settings say which ones; **Plain Text** turns them back into plain text you can type in the boxes.
 
@@ -443,7 +443,7 @@ Letters are set in italic as variables. Use `\mathrm{…}` for element symbols, 
 
 **Home** tab ▸ **Find** (Ctrl+F) opens a box at the top right of the pages. Every match is lit up; Enter and Shift+Enter step through them, and **Match case** and **Whole words** narrow the search. **Replace** (Ctrl+H) adds the replace part, with **Replace** for one at a time and **Replace All** for every match.
 
-The **Make it** buttons change how the replacement looks: formula, bold, italic, underline, subscript, superscript, or plain. Leave "Replace with" empty to change only the style: for example, find `CH2Cl2`, choose the formula look, then **Replace All**, and every CH2Cl2 in the text becomes CH₂Cl₂. Each Replace All is one step to undo. Finding goes by the letters alone, so CH2Cl2 is found however it is formatted.
+The **Make it** buttons change how the replacement looks: formula, bold, italic, underline, subscript, superscript, or plain. Leave "Replace with" empty to change only the style: for example, find `CH2Cl2`, choose the formula look, then **Replace All**, and every CH2Cl2 in the text becomes CH₂Cl₂. Each Replace All is one step to undo. Finding goes by the letters alone, so CH2Cl2 is found however it is formatted, and nBuLi finds ⁿBuLi. A search typed with subscript or superscript characters looks at the formatting too: O²⁻ finds O2- with its 2- set in superscript or on the line, but not one with its 2 set in subscript. Replace All leaves a raised or lowered letter that a plain one found (the footnote marker ᵃ, for `a`) as it is, and says so; **Replace** changes it.
 
 **Go To** (Ctrl+G or F5) goes to a page, section, line, bookmark, comment, footnote, endnote, field, table, figure, equation or heading: type its number, `+` or `-` with a number to go on or back from the cursor, or a bookmark's name. **Select ▾** selects everything, the figures, or all the text formatted like the text at the cursor (then change its formatting in one go).
 
