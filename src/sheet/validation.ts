@@ -272,12 +272,15 @@ function compare(op: ValidationOp, x0: number, a0: number | null, b0: number | n
   }
 }
 
+/** An item of a list whose source is cells: what it shows, and the cell holding it. */
+export interface ListCell { text: string; sheet: Sheet; row: number; col: number }
+
 /**
- * For a list whose source is a block of cells: what each item shows, and the cell holding it (its sheet and place), so a pick can
+ * For a list whose source is a block of cells: each item, in listItems' order, and the cell holding it, so a pick can
  * take the cell's own value (00123 the text, 12.5 the number) instead of reading the text shown again. Empty for any other source.
  */
-export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHost, row?: number, col?: number): Map<string, { sheet: Sheet; row: number; col: number }> {
-  const out = new Map<string, { sheet: Sheet; row: number; col: number }>();
+export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHost, row?: number, col?: number): ListCell[] {
+  const out: ListCell[] = [];
   const src = (v.value1 ?? '').trim();
   if (!src.startsWith('=')) return out;
   const home = homeOf(v);
@@ -292,7 +295,7 @@ export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHos
       const w = Math.min(extent(got).w, Math.max(0, s.lastCol - got.at.c + 1));
       for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
         const t = s.shownText(got.at.r + i, got.at.c + j);
-        if (t !== '' && !out.has(t)) out.set(t, { sheet: s, row: got.at.r + i, col: got.at.c + j });
+        if (t !== '') out.push({ text: t, sheet: s, row: got.at.r + i, col: got.at.c + j });
       }
     }
     return out;
@@ -302,7 +305,7 @@ export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHos
   for (let r = ref.range.r1; r <= Math.min(ref.range.r2, s.lastRow); r++) {
     for (let c = ref.range.c1; c <= Math.min(ref.range.c2, s.lastCol); c++) {
       const t = s.shownText(r, c);
-      if (t !== '' && !out.has(t)) out.set(t, { sheet: s, row: r, col: c });
+      if (t !== '') out.push({ text: t, sheet: s, row: r, col: c });
     }
   }
   return out;
@@ -348,11 +351,14 @@ function withNameFormulas(src: string, host: ValidationHost): string | null {
   for (let i = 0; i < parts.length; i++) {
     // (text in quotes, and a word followed by ( or ! (a function or a sheet), are not names)
     const bare = parts[i].replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'!/g, ' ');
-    for (const m of bare.matchAll(/(?:^|[^\w.$])([A-Za-z_\\][\w.]*)(?![\w.]*\s*[(!])/g)) {
-      const key = m[1].toUpperCase();
+    for (const m of bare.matchAll(/[\p{L}\p{M}\p{Nd}_.$\\]+/gu)) {
+      let next = m.index + m[0].length;
+      while (/\s/.test(bare[next] ?? '')) next++;
+      if (!/^[\p{L}_\\]/u.test(m[0]) || bare[next] === '(' || bare[next] === '!') continue;
+      const key = m[0].toUpperCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      const f = host.nameFormula(m[1]);
+      const f = host.nameFormula(m[0]);
       if (f === undefined) continue;
       if (parts.length > 64) return null;
       parts.push(f.trim().startsWith('=') ? f.trim() : '=' + f.trim());
@@ -386,57 +392,61 @@ function isFixedList(v: Validation, host: ValidationHost): boolean {
   return fixed;
 }
 
+/** One item of a list rule: as the drop-down shows it, and the value its cell holds (what the drop-down puts in), when it comes from one. */
+export interface ListItem { text: string; value?: Value }
+
 /** The items of a list rule, as the drop-down shows them (cells' items as they show). */
 export function listItems(v: Validation, sheet: Sheet, host: ValidationHost, row?: number, col?: number): string[] {
   const home = homeOf(v);
-  return readList(v, sheet, host, row ?? home.row, col ?? home.col) ?? [];
+  return (readList(v, sheet, host, row ?? home.row, col ?? home.col) ?? []).map((x) => x.text);
 }
 
 /**
  * The items of a list rule, or null when its source can't be worked out here (a formula this
  * program can't follow): such a rule lets values through rather than turning every one away.
  */
-function readList(v: Validation, sheet: Sheet, host: ValidationHost, row: number, col: number): string[] | null {
+function readList(v: Validation, sheet: Sheet, host: ValidationHost, row: number, col: number): ListItem[] | null {
   const src = (v.value1 ?? '').trim();
   if (!src) return [];
-  if (!src.startsWith('=')) return typedListItems(src);
+  if (!src.startsWith('=')) return typedListItems(src).map((text) => ({ text }));
   const home = homeOf(v);
   const ref = splitRef(src, row - home.row, col - home.col);
   if (!ref) return formulaList(src, v, sheet, host, row, col);
   const s = ref.sheet ? host.sheetNamed(ref.sheet) : sheet;
   if (!s || !ref.range) return [];
-  const out: string[] = [];
+  const out: ListItem[] = [];
   const R = ref.range;
   for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
     for (let c = R.c1; c <= Math.min(R.c2, s.lastCol); c++) {
       const t = s.shownText(r, c);
-      if (t !== '') out.push(t);
+      if (t !== '') out.push({ text: t, value: s.value(r, c) });
     }
   }
   return out;
 }
 
 /** A list whose source is a defined name (=Catalysts, the usual way in Excel) or a formula (=OFFSET(…)): the cells it names, as they show. */
-function formulaList(src: string, v: Validation, sheet: Sheet, host: ValidationHost, row: number, col: number): string[] | null {
+function formulaList(src: string, v: Validation, sheet: Sheet, host: ValidationHost, row: number, col: number): ListItem[] | null {
   if (!host.formulaArg) return null;
   const got = host.formulaArg(src, homeOf(v), row, col);
   if (got !== null && typeof got === 'object' && 'block' in got) {
     const s = got.sheet ? host.sheetNamed(got.sheet) : sheet;
-    const out: string[] = [];
+    const out: ListItem[] = [];
     // a whole column (=$H:$H named) stops at the cells in use, as a plain reference does
     let { h, w } = extent(got);
     if (got.at && s) { h = Math.min(h, Math.max(0, s.lastRow - got.at.r + 1)); w = Math.min(w, Math.max(0, s.lastCol - got.at.c + 1)); }
     for (let i = 0; i < h; i++) {
       for (let j = 0; j < w; j++) {
-        const t = got.at && s ? s.shownText(got.at.r + i, got.at.c + j) : plainText(got.block[i]?.[j] ?? null);
-        if (t !== '') out.push(t);
+        const value = got.at && s ? s.value(got.at.r + i, got.at.c + j) : got.block[i]?.[j] ?? null;
+        const t = got.at && s ? s.shownText(got.at.r + i, got.at.c + j) : plainText(value);
+        if (t !== '') out.push({ text: t, value });
       }
     }
     return out;
   }
   if (isError(got)) return null;
   const t = plainText(got);
-  return t === '' ? [] : [t];
+  return t === '' ? [] : [{ text: t, value: got }];
 }
 
 /** A value's own text, without its cell's number format (5, not 5.00). */
@@ -445,14 +455,18 @@ function plainText(v: Value): string {
   return typeof t === 'string' ? t : '';
 }
 
-/** Is a value one of a list's items? Capitals don't matter; a number matches an item that reads as the same number. */
-function inList(items: readonly string[], value: Value, shown: string): boolean {
+/**
+ * Is a value one of a list's items, as it shows or as its cell holds it (121.93 shown as 121.9 is both)? Capitals
+ * don't matter; a number matches an item that reads as the same number.
+ */
+function inList(items: readonly ListItem[], value: Value, shown: string): boolean {
   const want = shown.trim().toLowerCase(), own = plainText(value).trim().toLowerCase();
   return items.some((x) => {
-    const item = x.trim().toLowerCase();
+    const item = x.text.trim().toLowerCase();
     if (item === want || item === own) return true;
-    if (typeof value !== 'number') return false;
-    const n = readTyped(x.trim()).value;
+    if (typeof value !== 'number') return typeof x.value === 'string' && x.value !== '' && x.value.trim().toLowerCase() === own;
+    if (x.value === value) return true;
+    const n = readTyped(x.text.trim()).value;
     return typeof n === 'number' && n === value;
   });
 }
@@ -461,7 +475,7 @@ function inList(items: readonly string[], value: Value, shown: string): boolean 
  * Does a cell's value pass the rule? (`shown` is the value as the cell shows it.) `lists` keeps
  * each list rule's items while many cells are checked at once.
  */
-export function passes(v: Validation, value: Value, shown: string, sheet: Sheet, host: ValidationHost, row: number, col: number, lists?: Map<Validation, string[] | null>): boolean {
+export function passes(v: Validation, value: Value, shown: string, sheet: Sheet, host: ValidationHost, row: number, col: number, lists?: Map<Validation, ListItem[] | null>): boolean {
   if (v.kind === 'any') return true;
   if (value === null || value === '') return !v.noBlank;
   const op = v.op ?? 'between';
@@ -526,7 +540,7 @@ export const validationRangesText = (v: Validation): string => v.ranges.map(rang
 export function invalidCells(sheet: Sheet, host: ValidationHost): { row: number; col: number }[] {
   const out: { row: number; col: number }[] = [];
   // each list rule's items read once for every cell it covers, not again for each cell
-  const lists = new Map<Validation, string[] | null>();
+  const lists = new Map<Validation, ListItem[] | null>();
   for (const v of sheet.validations) {
     if (v.kind === 'any') continue;
     for (const R of v.ranges) {

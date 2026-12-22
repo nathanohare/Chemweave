@@ -473,17 +473,26 @@ export interface StereoInfo {
   undecided?(kind: 'a' | 'b', id: number): boolean;
   /** True while what the rules work out is what they first worked out for it: its structure hasn't changed since. */
   asFirst?(kind: 'a' | 'b', id: number): boolean;
+  /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
+  firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
   /** Changes whenever a label does. */
   readonly version?: number;
+  /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
+  readonly settled?: boolean;
 }
 
 /**
  * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
  * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
- * live, and are swapped for another tab's when one comes to the front). Null for null.
+ * live, and are swapped for another tab's when one comes to the front). Null for null, and while
+ * the labels are still being worked out: the copy then has its own worked out. Not with `passing`,
+ * for a copy drawn at once and let go (a moving part, a frame of a turn): it is given what is known
+ * and never asks the engine itself, and whoever draws it does so again once more is known.
  */
-export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
+export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>, passing = false): StereoInfo | null {
   if (!info) return null;
+  // (nothing asked of the engine for it: nothing to keep)
+  if (!passing && (info.settled === false || (info.settled && !info.version))) return null;
   type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
   const keep = (kind: 'a' | 'b', id: number): Kept => ({
     label: kind === 'a' ? info.atom(id) : info.bond(id),
@@ -501,6 +510,25 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
     version: info.version ?? 0,
   };
+}
+
+/**
+ * Give `out`, a copy of part of a drawing with the same ids, the labels of the drawing as they are now.
+ * Where they are still being worked out the copy has its own worked out (frozenStereo), and is told what the
+ * rules first said of the labels from ChemDraw's file: one whose structure was edited since is not the file's any more.
+ */
+export function carryStereo(out: Doc, info: StereoInfo | null): void {
+  out.stereo = frozenStereo(info, out.atoms.keys(), out.bonds.keys());
+  if (out.ownsStereo || !info?.firstOf) return;
+  const first = new Map<string, string | null>();
+  const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
+    if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
+    const l = info.firstOf!(kind, x.id);
+    if (l !== undefined) first.set(kind + x.id, l);
+  };
+  for (const a of out.atoms.values()) add('a', a);
+  for (const b of out.bonds.values()) add('b', b);
+  if (first.size) out.firstLabels = first;
 }
 
 export interface Bond {
@@ -2092,14 +2120,25 @@ export class Doc {
    * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts).
    */
   kept: { xml: string; refs: Record<string, string> }[] = [];
-  /** Live R/S and E/Z labels from the chemistry engine (not saved, not undone). */
-  stereo: StereoInfo | null = null;
+  /**
+   * R/S and E/Z labels from the chemistry engine (not saved, not undone): the window's drawing has
+   * live ones, a copy the ones it was made with, and any other drawing (a slide not showing, a
+   * document's figure, a cell's structure) those `offScreenStereo` gives, set where there is an engine.
+   */
+  get stereo(): StereoInfo | null { return this.ownStereo ?? Doc.offScreenStereo?.(this) ?? null; }
+  set stereo(info: StereoInfo | null) { this.ownStereo = info; }
+  private ownStereo: StereoInfo | null = null;
+  /** It has labels of its own, not the ones `offScreenStereo` gives. */
+  get ownsStereo(): boolean { return !!this.ownStereo; }
+  /** For a copy whose labels are still to be worked out: what the rules first said of its labels from ChemDraw's file, by 'a' or 'b' and the id (carryStereo). */
+  firstLabels: ReadonlyMap<string, string | null> | null = null;
+  static offScreenStereo: ((doc: Doc) => StereoInfo) | null = null;
   /** Formatting of placeholder text by kind (from a slide master); null outside slides. */
   textStyles: Partial<Record<Placeholder, TextBase>> | null = null;
   /** Called each time an undoable change is recorded (a slide deck keeps one history across its slides). */
   onCommit: (() => void) | null = null;
   /** Called when amend() adds to the last step instead of making a new one. */
-  onAmend: (() => void) | null = null;
+  onAmend: ((keptRedo: boolean) => void) | null = null;
   /** Called when the newest step is taken back as if never made (dropStep), for a listener counting steps. */
   onDrop: (() => void) | null = null;
   /**
@@ -2302,8 +2341,10 @@ export class Doc {
    * Changes worked out after the last step finished (a caption's masses, from the chemistry
    * engine): they join that step, so one undo takes back both. With nothing to join, they make
    * a step of their own.
+   * `derived`: text worked out from the drawing (a caption's masses), never a change of the
+   * person's: what was undone can still be redone, and with no step to join it makes none.
    */
-  amend(label: string, fn: () => void, onto?: object): void {
+  amend(label: string, fn: () => void, onto?: object, derived = false): void {
     if (this.tx) { fn(); return; }
     // (onto: the step this belongs to; another on top of it, or it undone, and this is a step of its own;
     // coordinators #932, from #916)
@@ -2321,19 +2362,25 @@ export class Doc {
     }
     if (!tx.before.size) return;
     // a change made after an undo: what was undone can't be redone over it any more (as commit does)
-    this.redoStack.length = 0;
-    if (!last) {
+    if (derived) {
+      // (the next step to redo that changes the same things starts from them as they are now, so
+      // undoing it again brings back this text, not the one before it)
+      for (const key of tx.before.keys()) {
+        for (let i = this.redoStack.length - 1; i >= 0; i--) if (this.redoStack[i].before.has(key)) { this.redoStack[i].before.set(key, this.snapshot(key)); break; }
+      }
+    } else this.redoStack.length = 0;
+    if (!last && !derived) {
       for (const key of tx.before.keys()) tx.after.set(key, this.snapshot(key));
       this.undoStack.push(tx);
       this.onCommit?.();
     } else {
-      for (const [key, was] of tx.before) {
+      if (last) for (const [key, was] of tx.before) {
         if (!last.before.has(key)) last.before.set(key, was);
         last.after.set(key, this.snapshot(key));
       }
       // no new step: a listener counting steps (Slides' undo across slides) must not count one
       this.amends++;
-      this.onAmend?.();
+      this.onAmend?.(derived);
     }
   }
 
@@ -2370,6 +2417,10 @@ export class Doc {
   get inStep(): boolean { return !!this.tx; }
   canUndo(): boolean { return this.undoStack.length > 0; }
   canRedo(): boolean { return this.redoStack.length > 0; }
+  /** Does a step that can be redone change any of these things (keys such as "a12")? */
+  redoHolds(keys: readonly string[]): boolean {
+    return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
+  }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
