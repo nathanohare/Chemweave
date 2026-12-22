@@ -696,15 +696,16 @@ class Compiler {
       file = str(entry.file);
       edit = shownEdit(entry);
       widthCm = Number(entry.width ?? entry.width_cm ?? 0) || 0;
-      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; omitted.`); this.leftOut.set(p.figure, label); return; }
+      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; omitted.`); this.leftOut.set(p.figure, label); if (!this.lifting) return; }
     } else if (p.image && owner) file = p.image;
-    if (!file || !owner) return;
+    if (!owner || (!file && !(p.figure && this.lifting))) return;
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
-    const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
+    const got = !file ? false : await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
     // (a picture that couldn't be used is said in the notes, and its caption is left out with it, as for
     // a compound's figures and an attachment's)
-    if (got === false) { if (p.figure) this.leftOut.set(p.figure, label); return; }
+    // (while captions are moved to their own place, it is written all the same, so its formatting is found and moved with it)
+    if (got === false) { if (p.figure) this.leftOut.set(p.figure, label); if (!p.figure || !this.lifting) return; }
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     // (the caption the figure keeps; an older project's, on its line in the text, until it is moved)
     const own = p.figure && owner && Object.hasOwn(owner.figures, p.figure) ? owner.figures[p.figure] : null;

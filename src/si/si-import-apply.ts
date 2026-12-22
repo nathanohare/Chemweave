@@ -220,6 +220,20 @@ function beforeSpectra(project: SiProject): number | undefined {
 async function addReferences(project: SiProject, plan: ImportPlan, result: ApplyResult): Promise<Map<string, string[]>> {
   const found = (plan.references ?? []) as ImportedReference[];
   const ids = new Map<number, string>();
+  // (a reference list that isn't saved over, one with a damaged entry say, takes no more: those it hasn't by their DOI are
+  // left out, and said, and the rest is imported, their citation numbers as text)
+  if (project.referencesHeld) {
+    const doiOf = (r: Json): string => String(r.doi ?? '').trim().toLowerCase();
+    const have = new Map(project.references.filter((r) => doiOf(r) && r.id).map((r) => [doiOf(r), String(r.id)]));
+    let out = 0;
+    for (const [k, r] of found.entries()) {
+      if (!r.keep) continue;
+      const id = have.get(doiOf(r.ref as unknown as Json));
+      if (id) { ids.set(k, id); result.references_known++; } else out++;
+    }
+    if (out) result.notes.push(`${out === 1 ? 'One reference was' : `${out} references were`} not imported, and ${out === 1 ? 'its citation number stays' : 'their citation numbers stay'} as text: ${project.referencesHeld}`);
+    return citationMap(found, ids);
+  }
   for (let k = 0; k < found.length; k++) {
     const r = found[k];
     if (!r.keep) continue;
