@@ -19,7 +19,7 @@ import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
 import { extensionOf, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
-import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
+import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, molNoteSentences, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
 import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
@@ -144,6 +144,16 @@ export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, f
   // flag kept in the library's SMILES, so a racemate is not taken for one enantiomer)
   const owners = flagOwners ?? (x ? flagOwnersOf(doc) : undefined);
   return forFile ? molfileToKeep(d, ids, species, owners, mols, repeatsToWrite(doc, s.atoms, x)) : toMolfile(d, ids, '', { species, enhanced: true, ...(owners ? { flagOwners: owners } : {}) }).molblock;
+}
+
+/** A structure as the Compound Library takes it: the molfile it keeps, the engine's (weighed, and the entry it is found by), and what the kept one can't hold. */
+export interface LibraryForms { molfile: string; engine: string; notes: string[] }
+
+/** One structure of a drawing (its atoms and the ions typed in its salt) as Add to Compound Library keeps and weighs it. */
+export function libraryForms(doc: Doc, s: { atoms: number[]; ions: Caption[] }, owners: Map<number, Shape> = flagOwnersOf(doc)): LibraryForms {
+  const mols: MolNoteSource[] = [];
+  const molfile = saltMolfile(doc, s, true, owners, mols);
+  return { molfile, engine: saltMolfile(doc, s, false, owners), notes: molNoteSentences(mols, { v3000: false }) };
 }
 
 /**

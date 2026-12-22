@@ -22,11 +22,11 @@ export type EditKind =
   /** It runs over more than one source (a field and the text after it): refused. */
   | { kind: 'across' };
 
-/** Sources whose stored value is the markup text format (escaped when typed into). */
+/** Sources whose stored value is the markup text format (escaped when typed into). Not a compound's name, whose only markup is its italics (markupOf). */
 export function markupSrc(src: string): boolean {
   const s = parseSrc(src);
   if (!s) return false;
-  return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 's' && s.field === 'caption') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references' || s.field === 'name'));
+  return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 's' && s.field === 'caption') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references'));
 }
 
 /**
@@ -96,11 +96,15 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
   }
   // (italics left with nothing in them go: "*tert*-butyl" with "tert" taken out is "-butyl", and with ")-*tert*" of
   // "(1R*)-*tert*-butyl" replaced by a backslash, "(1R\*\-butyl". Only two italic asterisks of the name side by side,
-  // near the edit: not an escaped one or a stereo asterisk, and not an empty ** further off, which turns automatic italics off)
+  // near the edit, that the edit brought together: not an escaped one or a stereo asterisk, and not an empty ** typed to
+  // turn automatic italics off, which was side by side already, before the edit or after it)
   if (toggles) {
+    const own = [...stars], gone = dropped ? 1 : 0;
+    const before = own.filter((i) => i < ra).length - gone, after = own.filter((i) => i >= rb).length - (kept ? 0 : gone);
     for (let i = Math.max(0, ra - 2); i <= ra + put.length + kept.length + 2 && i < out.length - 1;) {
-      const st = out[i] === '*' && out[i + 1] === '*' ? nameItalicStars(out) : undefined;
-      if (st?.has(i) && st.has(i + 1)) { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
+      const st = out[i] === '*' && out[i + 1] === '*' ? [...nameItalicStars(out)] : [];
+      const k = st.indexOf(i);
+      if (k >= 0 && st[k + 1] === i + 1 && k + 1 >= before && k < st.length - after) { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
     }
   }
   // (a name with no italics typed: taking out the ")" or "," after the stereo asterisk of (1R*) would make
@@ -112,7 +116,8 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
     }
     out = esc;
   }
-  return out;
+  // (a name with nothing left to print is empty: no lone ** stays behind)
+  return namePlainWithPlaces(out).plain ? out : '';
 }
 
 /** Whether a source's value can hold more than one paragraph (a text kept in its own file). */
