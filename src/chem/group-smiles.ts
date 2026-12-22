@@ -379,13 +379,16 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
   // (as axialTags finds them); the label would leave the wedges with no axis
   const double = (at: number) => links(at).some((x) => x.b.order === 2 || x.b.order === 1.5);
   // (or a flat N with three single bonds, a lactam's or an indole's)
-  const flat = (at: number) => double(at) || (doc.atoms.get(at)!.z === 7 && !doc.atoms.get(at)!.charge && links(at).length === 3 && links(at).some((x) => double(x.a.id)));
+  const flatN = (at: number) => !double(at) && doc.atoms.get(at)!.z === 7 && !doc.atoms.get(at)!.charge && !doc.atoms.get(at)!.label && (links(at).length === 3 || links(at).length === 2) && links(at).some((x) => double(x.a.id));
+  const flat = (at: number) => double(at) || flatN(at);
+  // (not an amide's own N–C(=O) bond, which isn't labeled: an acetyl group contracted to Ac leaves the axis to the N's ring)
+  const amide = (n: number, c: number) => flatN(n) && !links(c).some((x) => ringSize(x.b) !== 0);
   for (const id of set) for (const x of links(id)) {
     if (set.has(x.a.id) || x.b.order !== 1 || ringSize(x.b) !== 0) continue;
     const told = doc.stereo?.bond(x.b.id);
     // (a labeled axis can end at a flat N, with no double bond of its own)
     const labeled = !!told && /^(?:[RS]a|[PM])$/.test(told);
-    if (!labeled && (!flat(id) || !flat(x.a.id))) continue;
+    if (!labeled && (!flat(id) || !flat(x.a.id) || amide(id, x.a.id) || amide(x.a.id, id))) continue;
     // (a wedge from the far end or the atoms next to it, themselves flat: not a stereocenter's)
     const near = new Set([x.a.id, ...others(x.a.id, id).map((y) => y.a.id)]);
     const wedgeNear = [...near].some((at) => links(at).some((y) => {

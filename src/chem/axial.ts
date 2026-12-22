@@ -499,11 +499,11 @@ const multiple = (m: Mol, i: number) => m.nbrs[i].some((n) => n.order === 2 || n
 const sp2 = (m: Mol, i: number) => (m.atoms[i].z === 6 || m.atoms[i].z === 7) && multiple(m, i);
 
 /**
- * An N with three single bonds and no charge that is flat, its lone pair shared with a double or
+ * An N with three single bonds (one of them may be to a hydrogen that isn't drawn) and no charge that is flat, its lone pair shared with a double or
  * aromatic bond beside it (not `other`'s, the axis's far end): a lactam's, an amide's, a pyrrole's or an
  * indole's. A bond from it to a ring can be a chiral axis as a biaryl's C–C bond is.
  */
-const flatN = (m: Mol, i: number, other: number) => m.atoms[i].z === 7 && !m.atoms[i].charge && m.nbrs[i].length === 3 && !m.atoms[i].h
+const flatN = (m: Mol, i: number, other: number) => m.atoms[i].z === 7 && !m.atoms[i].charge && m.nbrs[i].length + m.atoms[i].h === 3 && m.atoms[i].h < 2
   && m.nbrs[i].every((n) => n.order === 1) && m.nbrs[i].some((n) => n.to !== other && sp2(m, n.to));
 
 export interface AxialTags {
@@ -527,7 +527,8 @@ function axesAt(m: Mol, i: number, inRing: (bond: number) => boolean, skipped: R
   const end = (k: number, other: number) => sp2(m, k) || (nitrogen && flatN(m, k, other));
   if (b.order === 1 && end(b.a, b.b) && end(b.b, b.a) && !inRing(i)) {
     const ga = twoGroups(m, b.a, [b.b]), gb = twoGroups(m, b.b, [b.a]);
-    if (!ga || !gb || ga[1] < 0 || gb[1] < 0) return [];
+    // (a flat carbon with a hydrogen, an aldehyde's, turns freely; a secondary anilide's N–H is an end)
+    if (!ga || !gb || (ga[1] < 0 && sp2(m, b.a)) || (gb[1] < 0 && sp2(m, b.b))) return [];
     return [{ a: { atom: b.a, groups: ga }, b: { atom: b.b, groups: gb }, viaGroup: true }];
   }
   if (b.order !== 2) return [];

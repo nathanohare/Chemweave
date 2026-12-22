@@ -15,7 +15,9 @@ import { toMolfile } from '../../src/chem/molfile';
 import { buildModel, searchModel, DEFAULT_SEARCH } from '../../src/chem/model3d-build';
 import { chargeAndMultiplicity } from '../../src/chem/qm-input';
 import { TOOLS } from '../../src/editor/editor';
-import { TEMPLATES, templateById } from '../../src/chem/templates';
+import { RENAMED_TOOLS, TEMPLATES, templateById } from '../../src/chem/templates';
+import { NICKNAMES } from '../../src/chem/labels';
+import { defaultToolboxes, withRenamedTools } from '../../src/ui/toolboxes';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -115,6 +117,67 @@ describe('decision: ions are saved as drawn, and an unbalanced charge is flagged
     expect(drawingSpecies(far)).toHaveLength(1);
     expect(left(far)).toEqual([1]);
   });
+  it('two grouped salts are counted each on its own', () => {
+    // Al³⁺ with one Cl⁻ is +2, Na⁺ with SO₄²⁻ is −1
+    const doc = new Doc();
+    for (const [smi, x, ion, grp] of [['[Al+3]', 200, 'Cl-', 4], ['[Na+]', 600, 'SO4 2-', 5]] as const) {
+      const at = draw(doc, smi, x);
+      doc.bulk(() => doc.updateAtom(at[0], { grp }));
+      type(doc, ion, x + 100, { grp });
+    }
+    expect(left(doc).sort()).toEqual([-1, 2]);
+  });
+  it('an ion in a hidden figure is not counted, as no file holds it', () => {
+    const doc = new Doc();
+    draw(doc, '[Mg+2]', 200);
+    type(doc, 'Cl-', 215);
+    const other = draw(doc, '[Cl-]', 170);
+    expect(left(doc)).toEqual([]);
+    doc.bulk(() => doc.addShape({ kind: 'rect', x1: 160, y1: 190, x2: 180, y2: 210, hidden: true, frame: { captions: [], arrows: [], shapes: [], atoms: other, padX: 0, padY: 0, fit: false }, energy: {} } as never));
+    expect(left(doc)).toEqual([1]);
+  });
+  it('an abbreviation of one\'s own counts with the charge its structure has', () => {
+    // (Trimam: a trimethylammonio group, +1)
+    NICKNAMES.Trimam = '[N+](C)(C)C';
+    try {
+      const doc = new Doc();
+      const ids = draw(doc, 'Cc1ccccc1', 200);
+      doc.bulk(() => doc.updateAtom(ids[0], { label: 'Trimam' }));
+      type(doc, 'Cl-', 280);
+      expect(drawingSpecies(doc).map((s) => s.text)).toEqual(['Cl']);
+      const ex = molfileToSave(doc, ids);
+      expect(ex.molblock).toMatch(/ Cl /);
+      expect(ex.chargeLeft).toBeUndefined();
+      expect(left(doc)).toEqual([]);
+    } finally { delete NICKNAMES.Trimam; }
+  });
+  it('a neutral compound typed beside a charged structure is no ion', () => {
+    const doc = new Doc();
+    const ids = draw(doc, '[NH4+]', 200);
+    doc.bulk(() => doc.addCaption({ x: 300, y: 200, runs: [{ text: 'CH3NO2' }], justify: 'left', chem: true }));
+    expect(drawingSpecies(doc)).toHaveLength(1);
+    expect(molfileToSave(doc, ids).chargeLeft).toBeUndefined();
+    const notes: string[] = [];
+    drawingMolfileToKeep(doc, notes);
+    expect(notes).toEqual([]);
+  });
+  it('a drawing with a great many typed ions is checked in a moment', () => {
+    // (every cation first: each then took over the group the ones before had made, walked whole for every pair)
+    const time = (n: number): [number, number[]] => {
+      const doc = new Doc();
+      draw(doc, '[Mg+2]', 0);
+      doc.bulk(() => { for (let k = 0; k < n; k++) doc.addCaption({ x: 20 + k / 300, y: 200, runs: [{ text: k < n / 2 ? 'Na+' : 'Cl-' }], justify: 'left' }); });
+      const t = performance.now();
+      const got = unbalancedIons(doc, (id) => { const c = doc.captions.get(id)!; return { x1: c.x, y1: c.y, x2: c.x + 10, y2: c.y + 10 }; }, (id) => (doc.captions.get(id)!.runs[0].text === 'Na+' ? 1 : -1));
+      return [performance.now() - t, [...got.values()]];
+    };
+    // (over 8 s before; past a few thousand ions no salt is looked for)
+    const [some, found] = time(1300), [many, none] = time(6000);
+    expect(some).toBeLessThan(1000);
+    expect(found).toEqual([2]);
+    expect(many).toBeLessThan(1000);
+    expect(none).toEqual([]);
+  });
   it('a charged structure with no ion typed has nothing said', () => {
     const doc = new Doc();
     const ids = draw(doc, 'C[N+](C)(C)C', 200);
@@ -147,6 +210,16 @@ describe('decision: a drawn triplet carbene starts at multiplicity 3', () => {
     expect(chargeAndMultiplicity(buildModel(carbene(), 1, 1)!).multiplicity).toBe(1);
     expect(chargeAndMultiplicity(buildModel(carbene('triplet', 2), 1, 1)!).multiplicity).toBe(1);
   });
+  it('not beside other atoms with an unpaired electron', () => {
+    const doc = new Doc();
+    const ids: number[] = [];
+    doc.bulk(() => {
+      for (let k = 0; k < 5; k++) { ids.push(doc.addAtom(200 + 12 * k, 200 + (k % 2) * 7, 6).id); if (k) doc.addBond(ids[k - 1], ids[k], 1); }
+      doc.updateAtom(ids[1], { radical: 'triplet' });
+      for (const k of [3, 4]) doc.updateAtom(ids[k], { radical: 'doublet' });
+    });
+    expect(chargeAndMultiplicity(buildModel(toMolfile(doc, ids).molblock, 1, 1)!).multiplicity).toBe(1);
+  });
 });
 
 describe('decision: decalin and hydrindane templates are listed once', () => {
@@ -160,5 +233,12 @@ describe('decision: decalin and hydrindane templates are listed once', () => {
     expect(TOOLS['tpl-bicyclo440']).toEqual({ kind: 'template', id: 'cis-decalin' });
     expect(templateById('bicyclo440')!.id).toBe('cis-decalin');
     expect(templateById('bicyclo430-trans')!.id).toBe('trans-hydrindane');
+  });
+  it('a saved toolbox with an old one shows it under its name now, once', () => {
+    const grid = { cols: 3, rows: 1, cells: ['tool:tpl-bicyclo440', null, 'tool:tpl-cis-decalin'] };
+    const st = withRenamedTools({ ...defaultToolboxes(), custom: ['tool:tpl-bicyclo430-trans', 'cmd:copy', 'tool:tpl-bicyclo440', 'tool:tpl-cis-decalin'], flyouts: { templates: ['tpl-bicyclo440-trans', 'tpl-benzene'] }, grids: { main: grid } }, RENAMED_TOOLS);
+    expect(st.custom).toEqual(['tool:tpl-trans-hydrindane', 'cmd:copy', 'tool:tpl-cis-decalin']);
+    expect(st.flyouts).toEqual({ templates: ['tpl-trans-decalin', 'tpl-benzene'] });
+    expect(st.grids!.main.cells).toEqual([null, null, 'tool:tpl-cis-decalin']);
   });
 });

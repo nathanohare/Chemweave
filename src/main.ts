@@ -37,7 +37,7 @@ import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
 import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
 import { RETIRED_COMMANDS } from './retired';
-import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
+import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, withRenamedTools, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
@@ -260,7 +260,7 @@ import { applyIconSet } from './ui/icon-set';
 import { RibbonLive } from './ui/ribbon-live';
 import { installRibbonFlyouts, markRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
-import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
+import { RENAMED_TOOLS, TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
 import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
@@ -18033,7 +18033,7 @@ function applySettings(s: Settings): void {
   for (const r of favoriteStrips) r.refresh();
   renderRecent();
   setPalettes(s.palettes);
-  toolboxState = withoutRetired(s.toolboxes);
+  toolboxState = withoutRetired(withRenamedTools(s.toolboxes, RENAMED_TOOLS));
   ribbonPrefs = s.ribbons;
   applyRibbons();
   quickPrefs = s.quickBar;
@@ -20706,7 +20706,6 @@ function pickTool(name: string): void {
   if (name === 'element') periodicTable.open();
 }
 
-/** A tool's button in a toolbox: picks the tool, and shows when it is the one in use. */
 /** Saved toolboxes without the tools and palettes taken off the tool bar since (they left empty cells). */
 function withoutRetired(saved: ToolboxState): ToolboxState {
   // the select button became a fly-out (with the lasso): a layout saved before keeps its place
@@ -20723,6 +20722,7 @@ function withoutRetired(saved: ToolboxState): ToolboxState {
   return withoutGoneItems(st, item, (pal, n) => (PALETTES.has(pal) || ownFly(pal)) && (pal === 'tpl-own' || isTool(n)), (pal) => PALETTES.has(pal) || ownFly(pal));
 }
 
+/** A tool's button in a toolbox: picks the tool, and shows when it is the one in use. */
 function toolButton(name: string): HTMLButtonElement | null {
   const t = ALL_TOOLS.get(name);
   if (!t) return null;

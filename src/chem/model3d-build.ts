@@ -332,9 +332,12 @@ function describe(shape: Molecule): Omit<Model3d, 'conformers'> {
  * open-shell atoms couple is not in a drawing.
  */
 function drawnMultiplicity(mol: Molecule): { multiplicity?: number } {
-  let triplets = 0;
-  for (let i = 0; i < mol.getAllAtoms(); i++) if (mol.getAtomRadical(i) === Molecule.cAtomRadicalStateT) triplets++;
-  return triplets === 1 ? { multiplicity: 3 } : {};
+  let triplets = 0, others = 0;
+  for (let i = 0; i < mol.getAllAtoms(); i++) {
+    const r = mol.getAtomRadical(i);
+    if (r === Molecule.cAtomRadicalStateT) triplets++; else if (r === Molecule.cAtomRadicalStateD) others++;
+  }
+  return triplets === 1 && !others ? { multiplicity: 3 } : {};
 }
 
 /** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */

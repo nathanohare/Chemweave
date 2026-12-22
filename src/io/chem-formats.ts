@@ -36,7 +36,7 @@ export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, placeSpecies, readSpecies, signedCharge, type PlacedSpecies } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
@@ -2302,7 +2302,7 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
     const ionMols: MolNoteSource[] = [];
     const out = molfileToKeep(md, mids, ions, owners, notes ? ionMols : undefined, reps);
     if (notes) {
-      const left = ions.some((sp) => sp.graph.atoms.some((a) => a.charge)) ? molCharge(out) : 0;
+      const left = ions.some(isIon) ? molCharge(out) : 0;
       notes.push(...molNoteSentences(ionMols, { v3000: false }), ...(left ? molNoteSentences([{ chargeLeft: left }]) : []));
     }
     return out;
@@ -2345,6 +2345,9 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), atomIds
   // (in the drawing's own order of text boxes, as every text box was taken before)
   return placeSpecies(doc, [...doc.captions.values()].filter((c) => kept.has(c)), m);
 }
+
+/** Whether a typed species is an ion (nitromethane's + and − are its own: it has no charge). */
+const isIon = (sp: PlacedSpecies): boolean => netCharge(sp.graph) !== 0;
 
 /** A molfile's net charge. */
 const molCharge = (mb: string): number => (readMolfile(mb, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
@@ -2920,7 +2923,7 @@ export interface WrittenChem { text: string; unknown: string[]; notes?: string[]
 export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions & { species?: MolfileOptions['species'] } = {}): MolExport {
   const species = o.species ?? (ids.length === doc.atoms.size ? drawingSpecies(doc) : []);
   const ex = savedMolfile(doc, ids, name, { species, maps: true, ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
-  const chargeLeft = ids.length && species.some((sp) => sp.graph.atoms.some((a) => a.charge)) ? molCharge(ex.molblock) : 0;
+  const chargeLeft = ids.length && species.some(isIon) ? molCharge(ex.molblock) : 0;
   return chargeLeft ? { ...ex, chargeLeft } : ex;
 }
 

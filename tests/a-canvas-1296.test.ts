@@ -153,7 +153,7 @@ describe('hidden structures are left out of Show Stereo Labels and Check Structu
       checks: { list: () => list.map((w) => ({ ...w })) },
       labelWarnings: new Map<number, string>(),
       doc,
-      captionChemWarning: () => 'Its charge is missing.',
+      captionWarning: () => 'Its charge is missing.',
       editor: { measure: () => plainMeasure(doc) },
       dSplitChemWarning: () => null,
       shownProblems,

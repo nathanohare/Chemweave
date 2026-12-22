@@ -44,6 +44,20 @@ describe('decision: Ra and Sa on C–N axes marked by a wedge', () => {
     expect(tags(...nAryl(false, 'wedge'))).toEqual(['Sa']);
     expect(tags(...nAryl(true, 'hashWedge'))).toEqual(['Sa']);
   });
+  it('labels a secondary anilide with its N–H drawn or not', () => {
+    // N-(2-chloro-6-methylphenyl)acetamide, C–Cl wedged. C(Cl) ranks over C(CH3), C=O over H. The Cl side is toward
+    // the reader and the C=O on its side of the axis, as OH and C=O in the lactam above: Ra
+    const anilide = (h: boolean): [A[], B[]] => [
+      [[6, -0.5, 0], [6, -1, H], [6, -2, H], [6, -2.5, 0], [6, -2, -H], [6, -1, -H], [17, -0.5, 2 * H], [6, -0.5, -2 * H], [7, 0.5, 0], [6, 1, H], [8, 0.5, 2 * H], [6, 2, H], ...(h ? [[1, 1, -H] as A] : [])],
+      [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [1, 6, 1, 'wedge'], [5, 7, 1], [0, 8, 1], [8, 9, 1], [9, 10, 2], [9, 11, 1], ...(h ? [[8, 12, 1] as B] : [])],
+    ];
+    expect(tags(...anilide(true))).toEqual(['Ra']);
+    expect(tags(...anilide(false))).toEqual(['Ra']);
+    // its acetyl group as a label leaves the axis; the whole amide as one doesn't
+    const { d, ids } = draw(...anilide(false));
+    expect(groupStereoLoss(d, ids.slice(9))).toBeFalsy();
+    expect(groupStereoLoss(d, ids.slice(8))).toMatch(/stereo axis/);
+  });
   it('a labeled axis is not lost by contracting the lactam to a label', () => {
     const { d, ids } = draw(...nAryl(true, 'wedge'));
     const axis = [...d.bonds.values()].find((b) => b.a1 === ids[0] && b.a2 === ids[11])!.id;

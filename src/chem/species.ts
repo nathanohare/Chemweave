@@ -86,7 +86,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
 
 const unbracket = (s: string) => (/^\[[^\[\]]+\]$/.test(s) ? s.slice(1, -1) : s);
 
-const netCharge = (g: MiniGraph) => g.atoms.reduce((s, a) => s + a.charge, 0);
+/** A structure read from text or SMILES: the sum of its atoms' charges. */
+export const netCharge = (g: MiniGraph): number => g.atoms.reduce((s, a) => s + a.charge, 0);
 
 /** Entries for an ion or a reagent, with their graphs parsed once. */
 const graphs = new Map<string, MiniGraph>();
@@ -673,10 +674,12 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
 /**
  * An atom's charge as the molfile writes it: its own, or the one its label writes (NMe3+); for a
  * contracted label, the charges its group holds (BF4− as [B-](F)(F)(F)F, as Contract Label keeps
- * them) with any charge of the atom's own on top.
+ * them) with any charge of the atom's own on top; for an abbreviation whose structure has a charge
+ * its text doesn't show (one of the person's own, Tp⁻), that structure's.
  */
 export function ionCharge(a: Atom): number {
-  if (!a.group || !a.label) return atomCharge(a);
+  if (!a.label) return atomCharge(a);
+  if (!a.group) return atomCharge(a) || (labelGraph(a.label)?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
   return (a.charge ?? 0) + (atomLabelGraph({ group: a.group })?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
 }
 

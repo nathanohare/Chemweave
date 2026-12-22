@@ -120,6 +120,8 @@ export const TEMPLATES = [...(data as Template[]), ...(conformerData as Template
 const BY_ID = new Map(TEMPLATES.map((t) => [t.id, t]));
 /** Old ids of templates that were in the list a second time (the bicyclo[4.4.0] and [4.3.0] rings), with the ids they have now. */
 export const OLD_TEMPLATE_IDS: readonly (readonly [string, string])[] = [['bicyclo440', 'cis-decalin'], ['bicyclo440-trans', 'trans-decalin'], ['bicyclo430', 'cis-hydrindane'], ['bicyclo430-trans', 'trans-hydrindane']];
+/** The same as tool names: a toolbox saved with an old one gets the new one. */
+export const RENAMED_TOOLS: ReadonlyMap<string, string> = new Map(OLD_TEMPLATE_IDS.map(([id, now]) => [`tpl-${id}`, `tpl-${now}`]));
 for (const [id, now] of OLD_TEMPLATE_IDS) {
   const t = BY_ID.get(now);
   if (t) BY_ID.set(id, t);
