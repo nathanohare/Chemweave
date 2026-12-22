@@ -7,6 +7,7 @@ import { formulaFromJson } from '../chem/formula';
 import { smilesMolblock } from '../chem/smiles-molfile';
 import { groupsAsInMolblock } from '../chem/reaction-io';
 import { readCtab, stereoTags } from '../chem/stereo';
+import { withAxes } from '../chem/axis-3d';
 import { molProps, substructureMatches, structureLibrary, libraryMatches, panelProps, massFragments, type PanelProps, type StructureLibrary } from '../chem/props';
 import { namerGraph } from '../chem/namer-graph';
 import { hammettSites } from '../chem/hammett-match';
@@ -236,7 +237,8 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
  * need (an isotope-labeled one stays), lays the molecule out flat (its other atoms in their order,
  * labels, charges and isotopes kept) and writes wedges for it. The layout is checked: the flat
  * molfile must read back as the same stereoisomer (a trans double bond in a small ring can come out
- * cis); the other layout is tried before giving up. The title line is the original's; the chiral
+ * cis); the other layout is tried before giving up. A chiral axis (a hindered biaryl's, an allene's) is
+ * wedged from the geometry too (axis-3d.ts). The title line is the original's; the chiral
  * flag is set when the molecule has a stereocentre and no enhanced-stereo groups, since a geometry
  * gives one enantiomer, not a racemate.
  */
@@ -250,6 +252,8 @@ export function flatMolblock(RDKit: any, molblock: string, keepHs = false): stri
     // (a hydrogen with an atom-map number, a reaction's mapped atom, stays like an isotope-labeled one)
     if (!keepHs) try { mol.remove_hs_in_place(JSON.stringify({ removeMapped: false })); } catch { /* keep them */ }
     const want = mol.get_smiles() as string;
+    // (the same atoms where they stand in space, numbered as the flat molfile numbers them)
+    const solid = mol.get_molblock() as string;
     const g = graphOf(molblock);
     const ways = g && hasMacrocycle(g) ? [false] : [true, false];
     for (const coordGen of ways) {
@@ -261,7 +265,15 @@ export function flatMolblock(RDKit: any, molblock: string, keepHs = false): stri
       const back = keepHs ? RDKit.get_mol(out, keep) : RDKit.get_mol(out);
       let same = false;
       try { same = !!back && back.is_valid() && back.get_smiles() === want; } finally { back?.delete(); }
-      if (same) return withHeader(out, molblock, /@/.test(want));
+      if (!same) continue;
+      // (the engine knows no chiral axis, so it writes no wedge for a biaryl's or an allene's: written
+      // here, and read back as the same molecule once more)
+      const axes = withAxes(solid, out);
+      if (!axes) continue;
+      if (!axes.shown) return withHeader(out, molblock, /@/.test(want));
+      const again = keepHs ? RDKit.get_mol(axes.molblock, keep) : RDKit.get_mol(axes.molblock);
+      try { if (!again || !again.is_valid() || again.get_smiles() !== want) continue; } finally { again?.delete(); }
+      return withHeader(axes.molblock, molblock, true);
     }
     return null;
   } finally {
