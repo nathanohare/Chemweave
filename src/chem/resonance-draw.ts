@@ -86,7 +86,7 @@ function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
   const lines = [...new Set(near.flatMap((o) => d.adj.get(o.id) ?? []))].map((x) => { const o = d.bonds.get(x)!; return { p: d.atoms.get(o.a1)!, q: d.atoms.get(o.a2)!, room: o.order > 1 ? 0.28 * L : 0.1 * L }; });
   const bonds = d.neighbors(id).map((n) => angleOf(sub(n, a)));
   let best = { x: a.x, y: a.y - L }, least = Infinity;
-  for (let k = 0; k < 24; k++) for (let r = 0.3; r < 1.5; r += 0.06) {
+  for (let k = 0; k < 24; k++) for (let r = 0.3; r < 1.5; r += 0.06) { // bounded: 24 ways, 20 steps out
     const u = fromAngle(k * 15 * DEG), at = { x: a.x + u.x * r * L, y: a.y + u.y * r * L };
     const box = { x1: at.x - w, y1: at.y - h, x2: at.x + w, y2: at.y + h };
     const open = Math.min(Math.PI, ...bonds.map((t) => { const g = normAngle(t - k * 15 * DEG); return Math.min(g, 2 * Math.PI - g); }));
