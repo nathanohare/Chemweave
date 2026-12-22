@@ -1,6 +1,6 @@
 // Showing and hiding hydrogens: terminal methyls written out (CH3 or Me), and H atoms drawn as atoms.
 
-import type { Doc } from '../model';
+import type { Atom, Bond, Doc } from '../model';
 import { stereoAnchor } from './stereo';
 import { implicitHydrogens } from './elements';
 import { sprout } from './chemgeom';
@@ -144,6 +144,27 @@ export function canMarkH(doc: Doc, id: number): boolean {
     && stereoAnchor(doc, b) !== id)
     && !doc.neighbors(id).some((n) => n.z === 1 && !n.isotope && !n.attach)
     && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) === 1;
+}
+
+/**
+ * Take the H-Dot or H-Dash off the atoms a change (`before`, as Doc.beforeCommit gives it) left with no such
+ * hydrogen: a bond to it added, removed or made double, wedged or bold, or the atom given a charge, label, radical or
+ * mass number. A mark that came with new atoms (a paste), or on an atom only moved, stays as it is.
+ */
+export function dropStaleHMarks(doc: Doc, before: ReadonlyMap<string, unknown>): void {
+  const look = new Set<number>();
+  for (const [key, was] of before) {
+    const id = Number(key.slice(1));
+    if (key[0] === 'a') {
+      const a = doc.atoms.get(id), old = was as Atom | null;
+      if (a?.hDot && old && (['z', 'label', 'charge', 'radical', 'isotope', 'showCarbon', 'attach'] as const).some((k) => (a[k] || null) !== (old[k] || null))) look.add(id);
+    } else if (key[0] === 'b') {
+      const b = doc.bonds.get(id), old = was as Bond | null;
+      if (b && old && b.order === old.order && b.display === old.display && b.a1 === old.a1 && b.a2 === old.a2) continue;
+      for (const x of [b, old]) if (x) { look.add(x.a1); look.add(x.a2); }
+    }
+  }
+  for (const id of look) if (doc.atoms.get(id)?.hDot && before.get(`a${id}`) !== null && !canMarkH(doc, id)) doc.updateAtom(id, { hDot: undefined });
 }
 
 /** Draw each of these atoms' hydrogens as H atoms on bonds. Returns how many were added. */

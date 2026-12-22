@@ -6,7 +6,7 @@ import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type Guide
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -66,7 +66,8 @@ import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes,
 import { freeSpace } from './free-space';
 import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
 import { labelHydrogens, labelWithoutCharge } from '../chem/hydrogen-count';
-import { canMarkH, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
+import { atomCharge } from '../label-charge';
+import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
@@ -102,7 +103,7 @@ export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
@@ -863,6 +864,7 @@ export class Editor {
     window.addEventListener('blur', () => this.setMods({ shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }));
     // frames that follow what they surround are refitted as each change finishes
     doc.beforeCommit = (before) => {
+      dropStaleHMarks(this.doc, before);
       let frames = false, rings = false, tied = false, energy = false, tables = false, diagrams = false, plates = false, smart = false, newman = false, torsion = false;
       for (const s of this.doc.shapes.values()) { if (s.frame?.fit) frames = true; if (s.kind === 'ring') rings = true; if (s.energy) energy = true; if (s.plate) plates = true; if (s.kind === 'table') tables = true; if (s.diagram) diagrams = true; if (s.smart) smart = true; if (s.newman?.link) newman = true; if (s.torsion) torsion = true; }
       // a linked Newman projection's viewing mark follows its bond; a changed structure is worked out again after
@@ -2854,10 +2856,8 @@ export class Editor {
         if (!this.sel.atoms.size) this.sel = emptySel();
         doc.edit('Bond', () => {
           if (h && h.kind === 'atom') {
-            const marked = this.markedEnds(doc.atoms.keys());
             const n = sprout(doc, h.id, t.order, t.display, 6, undefined, this.pickableAtom);
             this.secondLine(t, h.id, n.id);
-            this.dropMarks(marked);
             this.lastSprout = { atom: h.id, at: performance.now(), p };
             this.lastEdited = n.id;
           } else if (h && h.kind === 'bond') {
@@ -2907,24 +2907,13 @@ export class Editor {
 
   /** Whether a bold bond is the front edge of a ring in perspective: in a ring, with a wedge running into it at an end. */
   private isFrontEdge(b: Bond): boolean {
-    return !!this.doc.ringThroughBond(b.id) && [b.a1, b.a2].some((end) => [...(this.doc.adj.get(end) ?? [])].some((o) => isWedge(this.doc.bonds.get(o)!.display)));
-  }
-
-  /** Those of these atoms whose H-Dot or H-Dash means something now, before a bond at them changes. */
-  private markedEnds(ids: Iterable<number>): number[] {
-    return [...ids].filter((id) => this.doc.atoms.get(id)?.hDot && canMarkH(this.doc, id));
-  }
-
-  /** Take the H-Dot or H-Dash off those of these atoms that a new or changed bond left with no such hydrogen. */
-  private dropMarks(ids: number[]): void {
-    for (const id of ids) if (this.doc.atoms.has(id) && !canMarkH(this.doc, id)) this.doc.updateAtom(id, { hDot: undefined });
+    return !!this.doc.ringThroughBond(b.id, this.doc.bonds.size + 1) && [b.a1, b.a2].some((end) => [...(this.doc.adj.get(end) ?? [])].some((o) => isWedge(this.doc.bonds.get(o)!.display)));
   }
 
   private clickBond(id: number, t: Extract<Tool, { kind: 'bond' }>, p: Vec): void {
     const doc = this.doc;
     const b = doc.bonds.get(id)!;
     this.lastEdited = b.a1;
-    const marked = this.markedEnds([b.a1, b.a2]);
     if (t.display === 'solid' && t.order === 1) {
       // single → double → triple → single
       if (b.display !== 'solid') doc.updateBond(id, { display: 'solid', order: 1 });
@@ -2980,7 +2969,8 @@ export class Editor {
     }
     // (a dashed or bold second line goes with the double bond: clicked round to double again, it is plain)
     dropSecondLine(doc, id);
-    this.dropMarks(marked);
+    // (a file's plain look is an aromatic bond's only)
+    dropPlain(doc, id);
     // a bond made triple (or a second double bond on an allene carbon) straightens its ends
     straightenAt(doc, id);
   }
@@ -3600,7 +3590,6 @@ export class Editor {
       doc.edit('Add Variable Attachment', () => this.dragVariable(d, p));
     } else if (t.kind === 'bond') {
       doc.edit('Bond', () => {
-        const marked = this.markedEnds(doc.atoms.keys());
         const a = startAtom ?? doc.addAtom(start.x, start.y);
         const L = bondLength(doc, a);
         const end = this.snapEnd(a, p, L, a.id, d, t.order);
@@ -3611,10 +3600,9 @@ export class Editor {
           // (drawn from one end to the other of a bond it would change, a double, triple or aromatic bond tool changes it as
           // a click on it does: clickBond. One that is already as the tool makes it is left as it is: a click
           // would turn its second line to another side)
-          else if ((t.order === 2 || t.order === 3 || t.order === 1.5) && (ex.fileOrder || ex.order !== t.order || ex.display !== t.display || (t.order === 2 && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
+          else if ((t.order === 2 || t.order === 3 || t.order === 1.5) && (ex.fileOrder || ex.order !== t.order || ex.display !== t.display || (t.order === 1.5 && ex.plain) || (t.order === 2 && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
         }
         this.secondLine(t, a.id, to.id);
-        this.dropMarks(marked);
         this.lastEdited = to.id;
       });
       this.setKeyHot({ kind: 'atom', id: this.lastEdited! });
@@ -4537,7 +4525,11 @@ export class Editor {
         if (one) for (const sg of [...ownSymbols(doc, now, CHARGE_SIGNS), ...(shown.length ? [] : ownSymbols(doc, now, ['Electron']))]) doc.removeShape(sg.id);
         const box = one ? { x1: at.x - 1.5, y1: at.y, x2: at.x + 1.5, y2: at.y } : { x1: at.x, y1: at.y, x2: at.x, y2: at.y };
         if (shown.length) for (const sg of shown) this.sel.shapes.add(sg.id);
-        else this.sel.shapes.add(doc.addShape({ kind: 'symbol', symbol: one ? (charge > 0 ? 'RadicalCation' : 'RadicalAnion') : 'Electron', ...box }).id);
+        else {
+          const s = doc.addShape({ kind: 'symbol', symbol: one ? (charge > 0 ? 'RadicalCation' : 'RadicalAnion') : 'Electron', ...box });
+          stickSign(doc, s, atom.id);
+          this.sel.shapes.add(s.id);
+        }
         doc.updateAtom(atom.id, { radical: 'doublet', ...(one ? { hideCharge: true } : {}) });
         return;
       }
@@ -4559,12 +4551,7 @@ export class Editor {
       // a radical's dot makes the atom a radical (one hydrogen fewer)
       if (atom && kind === 'Electron' && !atom.radical) doc.updateAtom(atom.id, { radical: 'doublet' });
       if (atom && signed) doc.updateAtom(atom.id, { charge: atom.charge + (plus ? 1 : -1), hideCharge: true });
-      // (a sign or radical's dot is stuck to the atom it was put on, however far out a long label or the drag
-      // set it: left loose there, deleting it would leave its charge or radical behind, hidden)
-      if (atom && kind !== 'LonePair' && symbolOwner(doc, sign) !== atom.id) {
-        const pin = makePin(doc, 'atom', [atom.id], { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 });
-        if (pin) doc.updateShape(sign.id, { pin });
-      }
+      if (atom && kind !== 'LonePair') stickSign(doc, sign, atom.id);
     });
     this.changed();
   }
@@ -8567,16 +8554,23 @@ export class Editor {
 
   /** The points of attachment put on a new bond, which the tools and the key take off with it. */
   // (by the drawing the document holds now: another tab's atoms can have the same numbers)
-  private readonly ownBondPoints = new WeakMap<object, Set<number>>();
+  // (with what the atom it hangs on was, and the label it was left with, to give its hydrogen back)
+  private readonly ownBondPoints = new WeakMap<object, Map<number, { was: Partial<Atom>; left: string | null }>>();
 
   /** Whether a point of attachment would be one bond too many for this atom: says so. */
   private noRoomForPoint(id: number): boolean {
     const doc = this.doc, a = doc.atoms.get(id)!;
     if (a.attach) return false;
-    if (a.label && a.group && labelLessOneH(a.label, a.z)?.group) { this.onNotice('Expand this label first, then put the attachment point on its nitrogen.'); return true; }
-    const full = !a.radical && (a.z === 6 || a.z === 7 || a.z === 8) && doc.degree(id) > 1 && !(a.label && labelLessOneH(a.label, a.z))
-      // (a label with groups in it, NBoc: only a nitrogen's is known to have no hydrogen)
-      && (a.label && labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) === null ? a.z === 7 : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) <= 0);
+    const less = a.label ? labelLessOneH(a.label, a.z) : null;
+    // (a contracted group, or a label whose H can't be taken out of the text)
+    if (a.label && (a.group ? !!less || labelKeepsNH(a.label) : !less && labelKeepsNH(a.label))) { this.onNotice('Expand this label first, then put the attachment point on its nitrogen.'); return true; }
+    // one hydrogen by the valence rule for a plain atom (or its element with hydrogens, NH3+); for a label with groups
+    // (NBoc, BocN), whether it can take one bond more
+    const element = !a.label || labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) !== null;
+    const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !otherIsMetal(doc, b, id))
+      .reduce((sum, b) => sum + (b.order >= 2 ? b.order : 1), 0);
+    const full = !a.radical && doc.degree(id) > 1 && ((element && !less && (a.z === 6 || a.z === 7 || a.z === 8) && implicitHydrogens(a.z, doc.valenceSum(id), atomCharge(a)) <= 0)
+      || (!!a.label && (!element || !!less) && labelOverValent(less?.label ?? a.label, bonds + 1, a.charge).length > 0));
     if (full) this.onNotice('This atom has no hydrogen for an attachment point to replace.');
     return full;
   }
@@ -8594,13 +8588,15 @@ export class Editor {
     // (nor an NHBoc or BocHN; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
     const less = a.label && !a.group ? labelLessOneH(a.label, a.z) : null;
     const keepsAtom = less?.group || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
-    const own = this.ownBondPoints.get(doc.contentsKey) ?? new Set<number>();
+    const own = this.ownBondPoints.get(doc.contentsKey) ?? new Map<number, { was: Partial<Atom>; left: string | null }>();
     this.ownBondPoints.set(doc.contentsKey, own);
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
     if (kind === null) {
       if (whole && own.has(id) && doc.degree(id) === 1) {
-        const [host] = doc.neighbors(id);
+        const [host] = doc.neighbors(id), { was, left } = own.get(id)!;
         doc.removeAtom(id);
+        // (the hydrogen it took the place of comes back, unless the atom was changed since)
+        if (host.label === left && host.charge === was.charge) doc.updateAtom(host.id, was);
         return host.id;
       }
       doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
@@ -8609,14 +8605,14 @@ export class Editor {
     else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) { own.delete(id); doc.updateAtom(id, { ...plain, ...look(id) }); }
     else {
       // (always an atom of its own: never one of another structure that happens to be where it lands)
+      const was: Partial<Atom> = { label: a.label, z: a.z, charge: a.charge, fileLabel: a.fileLabel, hByRule: a.hByRule, ringH: a.ringH, labelMarks: a.labelMarks, hDot: a.hDot };
       const t = sprout(doc, id, 1, 'solid', 0, undefined, () => false);
       doc.updateAtom(t.id, { ...plain, ...look(t.id) });
       // (the new bond takes one of the hydrogens the label shows)
       if (less && a.z === 6 && !less.group) doc.updateAtom(id, { label: less.label, fileLabel: false, hByRule: undefined });
       else if (less) this.applyLabel(id, less.label);
-      own.add(t.id);
-      // (the point takes the place of the hydrogen a dot or dash showed)
-      if (a.hDot && !canMarkH(doc, id)) doc.updateAtom(id, { hDot: undefined });
+      if (less && was.labelMarks) doc.updateAtom(id, { labelMarks: marksWithout(was.label!, was.labelMarks, doc.atoms.get(id)!.label) });
+      own.set(t.id, { was, left: doc.atoms.get(id)!.label });
       return t.id;
     }
     return id;
@@ -9196,6 +9192,7 @@ export class Editor {
       if (patch.dpos && b.order !== 2) { patch.order = 2; patch.display = displayForOrder(2, b.display); }
       // (an order chosen by hand replaces a ChemDraw order kept from the file, even the one it is shown as)
       if (patch.order !== undefined && b.fileOrder) patch.fileOrder = undefined;
+      if (patch.order !== undefined && b.plain) patch.plain = undefined;
       doc.updateBond(id, patch);
       // (a dashed or bold second line goes with the double bond: it doesn't come back with a later Double key)
       dropSecondLine(doc, id);
@@ -11794,6 +11791,31 @@ function sameHit(a: Hit, b: Hit): boolean {
 export { MERGE_FRACTION, atomAt };
 
 
+/** The marks of a label's letters (Atom.labelMarks) once some letters in a row are taken out of it; none if it changed otherwise. */
+function marksWithout(label: string, marks: string, next: string | null): string | undefined {
+  if (!next || next.length > label.length) return undefined;
+  let p = 0;
+  while (p < next.length && label[p] === next[p]) p++;
+  const gone = label.length - next.length;
+  return label.slice(p + gone) === next.slice(p) ? marks.slice(0, p) + marks.slice(p + gone) : undefined;
+}
+
+/** An aromatic bond a file drew as one plain line, made another order: the plain look goes with the aromatic bond. */
+function dropPlain(doc: Doc, id: number): void {
+  const b = doc.bonds.get(id);
+  if (b?.plain && b.order !== 1.5) doc.updateBond(id, { plain: undefined });
+}
+
+/**
+ * Stick a sign or radical's dot to the atom it was put on where it lies too far out to be taken for that atom's (past a
+ * long label, or dragged there): left loose, deleting it would leave its charge or radical behind, hidden.
+ */
+function stickSign(doc: Doc, s: Shape, atom: number): void {
+  if (symbolOwner(doc, s) === atom) return;
+  const pin = makePin(doc, 'atom', [atom], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
+  if (pin) doc.updateShape(s.id, { pin });
+}
+
 /**
  * Give an atom a charge, inside an edit. A charge of one goes in a circle (a ⊕ or ⊖ symbol at
  * `spot`, with the label leaving the sign out) when `circled` is chosen or the atom's charge is
@@ -11834,7 +11856,8 @@ export function applyCharge(doc: Doc, id: number, charge: number, circled: boole
   if (ring && Math.abs(charge) === 1) {
     const size = 4.5;
     const at = spot(doc.atoms.get(id)!, size);
-    doc.addShape({ kind: 'symbol', symbol: charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
+    const sign = doc.addShape({ kind: 'symbol', symbol: charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
+    stickSign(doc, sign, id);
     doc.updateAtom(id, { charge, hideCharge: true });
   } else doc.updateAtom(id, { charge, hideCharge: undefined });
 }

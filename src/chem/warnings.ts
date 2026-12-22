@@ -284,30 +284,35 @@ const PART_AROMATIC = 'This aromatic bond counts as a single bond, because it is
 /**
  * Those of these bonds that are drawn as aromatic but count as single in the formula, the mass and SMILES
  * (aromaticAsSingle): the three double bonds of a pyridine made aromatic and the bonds between them not, say, which
- * reads as piperidine. Not one drawn as a plain line, as some files have single bonds, nor one of a ring system a metal is
- * bonded to the middle of a ring in (an indenyl's benzo ring too), which is written with its metal.
+ * reads as piperidine. Not one drawn as a plain line, as some files have single bonds, nor one of a Cp ring or allyl a
+ * metal is bonded to the middle of (or to each atom of), which is written with its metal.
  */
 function partAromatic(doc: Doc, bonds: Iterable<Bond>): Set<number> {
-  const drawn = [...bonds].filter((b) => b.order === 1.5 && !b.plain).map((b) => b.id);
+  const drawn = [...bonds].filter((b) => b.order === 1.5 && !b.plain);
   if (!drawn.length) return new Set();
-  const single = aromaticAsSingle(doc, drawn), out = new Set(drawn.filter((id) => single.has(id)));
-  const seen = new Set<number>();
-  for (const id of [...out]) {
-    if (seen.has(id)) continue;
-    // the 1½ bonds joined to it, and whether a metal is on the middle of a ring among them
-    const system = [id];
-    seen.add(id);
-    let hapto = false;
-    for (let i = 0; i < system.length; i++) {
-      const b = doc.bonds.get(system[i])!;
+  // the bonds within an odd ring or chain with a metal on its middle, of the ring systems these bonds are in: the
+  // engine's file has them written out already (molfile.ts), and takes the rings fused to them on their own
+  const written = new Map<number, number>();
+  if (doc.centresOf.size) {
+    const seen = new Set(drawn.map((b) => b.id));
+    for (const id of seen) {
+      const b = doc.bonds.get(id)!;
       for (const a of [b.a1, b.a2]) {
-        hapto ||= [...(doc.centresOf.get(a) ?? [])].some((c) => !doc.atoms.get(c)?.variable);
-        for (const n of doc.adj.get(a) ?? []) if (!seen.has(n) && doc.bonds.get(n)!.order === 1.5) { seen.add(n); system.push(n); }
+        for (const n of doc.adj.get(a) ?? []) if (doc.bonds.get(n)!.order === 1.5) seen.add(n);
+        for (const c of doc.centresOf.get(a) ?? []) {
+          const p = doc.atoms.get(c);
+          if (!p?.multi || p.variable || p.multi.length % 2 === 0 || !doc.degree(c)) continue;
+          const o = b.a1 === a ? b.a2 : b.a1;
+          if (p.multi.includes(o)) written.set(id, 1);
+        }
       }
     }
-    if (hapto) for (const n of system) out.delete(n);
   }
-  return out;
+  const single = aromaticAsSingle(doc, drawn.filter((b) => !written.has(b.id)).map((b) => b.id), written);
+  // (a ring drawn with a bond from the metal to each of its carbons)
+  const metals = (id: number) => doc.neighbors(id).filter((n) => isMetalAtom(n));
+  const onMetal = (b: Bond) => { const m = metals(b.a1); return m.length > 0 && metals(b.a2).some((x) => m.includes(x)); };
+  return new Set(drawn.filter((b) => single.has(b.id) && !written.has(b.id) && !onMetal(b)).map((b) => b.id));
 }
 
 const ON_ATOM = 'This atom is almost on top of another one, and the two are not joined.';
@@ -333,6 +338,8 @@ export class StructureChecks {
   private watch: AtomWatch;
   /** Atoms linked by closeness (either way round), so moving one re-checks the other. */
   private links = new Map<number, Set<number>>();
+  /** The atoms each multicenter point stood for when last looked at. */
+  private centres = new Map<number, number[]>();
 
   constructor(private doc: Doc) {
     this.watch = doc.watchAtoms();
@@ -356,7 +363,8 @@ export class StructureChecks {
       this.atoms.clear();
       this.bonds.clear();
       this.links.clear();
-      for (const a of doc.atoms.values()) this.checkAtom(a, null);
+      this.centres.clear();
+      for (const a of doc.atoms.values()) { this.checkAtom(a, null); if (a.multi) this.centres.set(a.id, a.multi); }
       for (const b of doc.bonds.values()) if (isLoneBond(doc, b)) this.bonds.set(b.id, [LONE_BOND]);
       for (const id of partAromatic(doc, doc.bonds.values())) this.bonds.set(id, [PART_AROMATIC]);
       this.version++;
@@ -377,8 +385,12 @@ export class StructureChecks {
         add(o);
       }
       this.links.delete(id);
-      // and so do atoms that a changed atom's bonds now run over
       const a = doc.atoms.get(id);
+      // the ring a metal is, or was, on the middle of: whether its aromatic bonds count as single depends on it
+      for (const m of [...(this.centres.get(id) ?? []), ...(a?.multi ?? [])]) if (doc.atoms.has(m)) { aromatic.add(m); add(m); }
+      if (a?.multi) this.centres.set(id, a.multi);
+      else this.centres.delete(id);
+      // and so do atoms that a changed atom's bonds now run over
       if (!a) continue;
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Doc, type Atom, type BondDisplay } from '../src/model';
 import { Editor, type Hit } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
+import { labelLessOneH } from '../src/chem/labels';
 import { atomWarnings, StructureChecks } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -63,13 +64,14 @@ function ring(doc: Doc, zs: number[], orders: number[]): { atoms: number[]; bond
 describe('an attachment point on a label with a hydrogen', () => {
   it.each([
     ['NHBoc', 7, 'NBoc'], ['BocHN', 6, 'NBoc'], ['AcNH', 6, 'NAc'], ['NHMe', 7, 'NMe'], ['OH', 8, null], ['HO', 8, null], ['NH2', 7, null], ['H2N', 7, null], ['SH', 16, null],
+    ['NHtBu', 7, 'NtBu'], ['HNBoc', 7, 'NBoc'], ['N(H)Boc', 7, 'NBoc'], ['N(Boc)H', 7, 'N(Boc)'], ['PhCH2HN', 6, 'PhCH2N'], ['TMSHN', 6, 'TMSN'],
   ] as const)('%s gives it up to the point, with no warning', (label, z, after) => {
     const { doc, click } = setup();
     const x = ethyl(doc, z, { label });
     click('attach-point-star', atom(x));
     expect(points(doc)).toHaveLength(1);
     expect(doc.atoms.get(x)!.label).toBe(after);
-    expect(doc.atoms.get(x)!.z).toBe(/N/.test(label) ? 7 : z);
+    expect(doc.atoms.get(x)!.z).toBe(z === 6 && /^N/.test(after ?? '') ? 7 : z);
     expect(doc.degree(x)).toBe(2);
     expect(problems(doc)).toEqual([]);
     doc.undo();
@@ -85,6 +87,47 @@ describe('an attachment point on a label with a hydrogen', () => {
     click('attach-point-bead', atom(n));
     expect(points(doc)).toHaveLength(1);
     expect(said).toHaveLength(2);
+  });
+  it.each([['BocN', 6, 0], ['MeN', 6, 0], ['Me2N+', 6, 0], ['NBoc', 7, 0], ['OH', 8, 0]] as const)('is refused on a %s with two bonds already', (label, z, charge) => {
+    const { doc, click, said } = setup();
+    const x = ethyl(doc, z, { label, charge });
+    doc.edit('Draw', () => doc.addBond(x, doc.addAtom(150, 120).id));
+    click('attach-point-star', atom(x));
+    expect(points(doc)).toHaveLength(0);
+    expect(said).toHaveLength(1);
+  });
+  it('is put on a typed N+ with three bonds, which has room for it', () => {
+    const { doc, click } = setup();
+    const x = ethyl(doc, 7, { label: 'N+' });
+    doc.edit('Draw', () => { doc.addBond(x, doc.addAtom(150, 120).id); doc.addBond(x, doc.addAtom(150, 80).id); });
+    click('attach-point-star', atom(x));
+    expect(points(doc)).toHaveLength(1);
+    expect(problems(doc)).toEqual([]);
+  });
+  it('says to expand a label whose hydrogen it can\'t take out, and leaves the label', () => {
+    const { doc, click, said } = setup();
+    const x = ethyl(doc, 6, { label: 'MeO2CHN' });
+    click('attach-point-star', atom(x));
+    expect(doc.atoms.get(x)!.label).toBe('MeO2CHN');
+    expect(said[0]).toMatch(/^Expand this label first/);
+  });
+  it('gives the hydrogen back when it is clicked off, marks on the letters too', () => {
+    for (const more of [{ label: 'NHBoc', labelMarks: '..bbb' }, { label: 'BocHN' }, { label: 'NH3', charge: 1 }, { label: 'OH2', z: 8, charge: 1 }, { label: null }] as Partial<Atom>[]) {
+      const { doc, click } = setup();
+      const x = ethyl(doc, more.z ?? 7, more), was = { ...doc.atoms.get(x)! };
+      click('attach-point-star', atom(x));
+      if (more.labelMarks) expect(doc.atoms.get(x)).toMatchObject({ label: 'NBoc', labelMarks: '.bbb' });
+      click('attach-point-star', atom(points(doc)[0].id));
+      expect(points(doc)).toHaveLength(0);
+      expect(doc.atoms.get(x)).toEqual(expect.objectContaining({ label: was.label, z: was.z, charge: was.charge }));
+      expect(doc.atoms.get(x)!.labelMarks).toBe(was.labelMarks);
+      expect(problems(doc)).toEqual([]);
+    }
+  });
+  it('takes the hydrogen of HgH, not the H of Hg', () => {
+    expect(labelLessOneH('HgH', 80)).toEqual({ label: 'Hg', group: false });
+    expect(labelLessOneH('H2N', 7)).toEqual({ label: 'HN', group: false });
+    expect(labelLessOneH('NH3+', 7)).toEqual({ label: 'NH2+', group: false });
   });
   it('never takes over an atom of another structure where the new bond lands', () => {
     const { doc, click } = setup();
@@ -137,6 +180,56 @@ describe('rings with only some bonds aromatic', () => {
     ring(doc, [...zs], [...orders]);
     expect(said(doc)).toHaveLength(n);
   });
+  /** A metal on the middle of a ring. */
+  const onto = (doc: Doc, atoms: number[], z: number) => doc.edit('Draw', () => {
+    const c = doc.addAtom(100, 100, 0, { multi: [...atoms] }), m = doc.addAtom(100, 130, z);
+    return { c: c.id, m: m.id, b: doc.addBond(m.id, c.id).id };
+  });
+  it('come and go with a metal on the middle of a Cp ring, whichever part of it is deleted', () => {
+    for (const part of ['metal', 'middle', 'bond', 'undo'] as const) {
+      const { doc } = setup();
+      const { atoms } = ring(doc, [6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5]);
+      const live = new StructureChecks(doc);
+      live.update();
+      expect(live.bonds.size).toBe(5);
+      const { c, m, b } = onto(doc, atoms, 26);
+      live.update();
+      expect(live.bonds.size).toBe(0);
+      if (part === 'undo') doc.undo();
+      else doc.edit('Delete', () => { if (part === 'metal') doc.removeAtom(m); else if (part === 'middle') doc.removeAtom(c); else doc.removeBond(b); });
+      live.update();
+      expect([...live.bonds.keys()].sort((x, y) => x - y)).toEqual(said(doc));
+      expect(live.bonds.size).toBe(5);
+    }
+  });
+  it('are not warned about in a Cp ring with a bond from the metal to each carbon', () => {
+    const { doc } = setup();
+    const { atoms } = ring(doc, [6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5]);
+    doc.edit('Draw', () => { const m = doc.addAtom(100, 130, 26).id; for (const a of atoms) doc.addBond(m, a); });
+    expect(said(doc)).toEqual([]);
+  });
+  it('are warned about in a half-aromatic six-ring even with a metal on its middle', () => {
+    const { doc } = setup();
+    const { atoms } = ring(doc, [6, 6, 6, 6, 6, 6], [1.5, 1, 1.5, 1, 1.5, 1]);
+    onto(doc, atoms, 24);
+    expect(said(doc)).toHaveLength(3);
+  });
+  it('get their dashed line from the bond key and a drag too, and lose the plain look with another order', () => {
+    const { doc, ed } = setup();
+    const { bonds } = ring(doc, [6, 6, 6, 6, 6, 6], [1.5, 1, 1, 1, 1, 1]);
+    const plain = () => doc.edit('Draw', () => doc.updateBond(bonds[0], { order: 1.5, plain: true }));
+    for (const act of ['dashed-double', 'single']) {
+      plain();
+      ed.bondKey(bonds[0], act);
+      expect(doc.bonds.get(bonds[0])!.plain).toBeUndefined();
+    }
+    plain();
+    const { a1, a2 } = doc.bonds.get(bonds[0])!, p = doc.atoms.get(a1)!, q = doc.atoms.get(a2)!;
+    ed.setTool('bond-aromatic');
+    (ed as unknown as { finishDraw(d: object, p: object): void }).finishDraw({ hit: atom(a1), start: { x: p.x, y: p.y }, path: [], alt: false, shift: false, ctrl: false, button: 0 }, { x: q.x, y: q.y });
+    expect(doc.bonds.get(bonds[0])).toMatchObject({ order: 1.5 });
+    expect(doc.bonds.get(bonds[0])!.plain).toBeUndefined();
+  });
   it('says nothing of bonds a file draws as plain lines, and the tool gives such a bond its dashed line', () => {
     const { doc, click } = setup();
     const { bonds } = ring(doc, [6, 6, 6, 6, 6, 6], [1.5, 1, 1, 1, 1, 1]);
@@ -186,7 +279,62 @@ describe('H-Dot and H-Dash', () => {
   });
 });
 
+describe('an H-Dot after an edit', () => {
+  const marked = () => {
+    const t = setup();
+    const { doc } = t;
+    const c = doc.edit('Draw', () => {
+      const id = doc.addAtom(100, 100).id;
+      for (const [dx, dy] of [[-L, 0], [L, 0], [0, -L]]) doc.addBond(id, doc.addAtom(100 + dx, 100 + dy).id);
+      return id;
+    });
+    t.click('sym-hdot', atom(c));
+    expect(doc.atoms.get(c)!.hDot).toBe('dot');
+    return { ...t, c, b: doc.adj.get(c)![0] };
+  };
+  type T = ReturnType<typeof marked>;
+  it.each([
+    ['the Double key', (t: T) => t.ed.bondKey(t.b, 'double')],
+    ['the Bold key', (t: T) => t.ed.bondKey(t.b, 'bold')],
+    ['the Wedge key', (t: T) => t.ed.bondKey(t.b, 'wedge')],
+    ['a deleted bond', (t: T) => t.ed.bondKey(t.b, 'delete')],
+    ['a deleted neighbor', (t: T) => t.doc.edit('Delete', () => t.doc.removeAtom(t.doc.neighbors(t.c)[0].id))],
+    ['the Chain tool', (t: T) => t.ed.drawChain(t.c, { x: 100, y: 130 }, 2)],
+    ['a ring drawn on it', (t: T) => t.click('ring-6', atom(t.c))],
+    ['a charge', (t: T) => t.doc.edit('Charge', () => t.doc.updateAtom(t.c, { charge: 1 }))],
+    ['a label', (t: T) => t.doc.edit('Label', () => t.ed.applyLabel(t.c, 'N'))],
+    ['a mass number', (t: T) => t.doc.edit('Isotope', () => t.doc.updateAtom(t.c, { isotope: 13 }))],
+  ])('goes with %s, in the same undo step', (_name, change) => {
+    const t = marked(), before = t.doc.version;
+    change(t);
+    expect(t.doc.version).not.toBe(before);
+    expect(t.doc.atoms.get(t.c)!.hDot).toBeUndefined();
+    t.doc.undo();
+    expect(t.doc.atoms.get(t.c)!.hDot).toBe('dot');
+  });
+  it('stays when the atom is moved or colored, even one a file put where it says nothing', () => {
+    const { doc, c } = marked();
+    doc.edit('Move', () => doc.updateAtom(c, { x: 101, color: '#ff0000' }));
+    expect(doc.atoms.get(c)!.hDot).toBe('dot');
+    const n = doc.edit('Draw', () => doc.addAtom(200, 200, 6, { hDot: 'dot' }).id);
+    doc.edit('Move', () => doc.updateAtom(n, { x: 210 }));
+    expect(doc.atoms.get(n)!.hDot).toBe('dot');
+  });
+});
+
 describe('a charge sign placed on an atom', () => {
+  it.each([[2, 'Minus', 1], [-2, 'Plus', -1], [2, 'RadicalAnion', 1], [-1, 'RadicalCation', 0]] as const)('of charge %s: a %s far out goes with the charge it shows', (charge, kind, now) => {
+    const { doc, ed } = setup();
+    const x = ethyl(doc, 7, { label: 'NHCH2CH2CH2CH2CH3', charge });
+    (ed as unknown as { placeSymbol(k: string, h: Hit, p: object, aim?: object): void }).placeSymbol(kind, atom(x), doc.atoms.get(x)!, { x: 1, y: 0 });
+    expect(doc.atoms.get(x)!.charge).toBe(now);
+    expect(doc.shapes.size).toBe(1);
+    ed.deleteSelection();
+    expect(doc.shapes.size).toBe(0);
+    expect(doc.atoms.get(x)!.charge).toBe(0);
+    expect(doc.atoms.get(x)!.hideCharge).toBeFalsy();
+    expect(doc.atoms.get(x)!.radical).toBeUndefined();
+  });
   it.each(['Minus', 'CircleMinus', 'Plus', 'RadicalAnion'])('%s takes its charge with it when deleted, however far out it was put', (kind) => {
     for (const aim of [{ x: 1, y: 0 }, { x: 0, y: -1 }]) {
       const { doc, ed } = setup();
@@ -213,6 +361,13 @@ describe('a charge sign placed on an atom', () => {
 });
 
 describe('the Double Bond tool', () => {
+  it('keeps the bold front edge of a ten-ring in perspective', () => {
+    const { doc, click } = setup();
+    const { bonds } = ring(doc, Array(10).fill(6), Array(10).fill(1));
+    doc.edit('Draw', () => { doc.updateBond(bonds[0], { display: 'wedge' }); doc.updateBond(bonds[1], { display: 'bold', order: 2 }); });
+    click('bond-double', { kind: 'bond', id: bonds[1] }, { x: 100, y: 93 });
+    expect(doc.bonds.get(bonds[1])!.display).toBe('bold');
+  });
   it('makes a bold C=O beside a wedge plain: it is in no ring', () => {
     const { doc, click } = setup();
     const id = doc.edit('Draw', () => {

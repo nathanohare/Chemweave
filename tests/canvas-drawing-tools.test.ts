@@ -113,6 +113,10 @@ describe('the H-Dot and H-Dash tools', () => {
     doc.edit('Wedge', () => doc.updateBond(own.id, { a1: f1, a2: right[0], display: 'wedge' }));
     expect(canMarkH(doc, f1)).toBe(false);
     expect(canMarkH(doc, f2)).toBe(true);
+    // (the wedge took the mark with it; one there all the same, as a file may have it, comes off with a click)
+    expect(doc.atoms.get(f1)!.hDot).toBeUndefined();
+    doc.edit('Draw', () => doc.updateAtom(f1, { hDot: 'dot' }));
+    expect(doc.atoms.get(f1)!.hDot).toBe('dot');
     click('sym-hdash', atom(f1));
     expect(doc.atoms.get(f1)!.hDot).toBeUndefined();
     click('sym-hdash', atom(f1));
