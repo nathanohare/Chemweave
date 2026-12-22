@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { docMode } from './doc-mode-harness';
 import { OBJECT_CHAR, newDocument, type DocText } from '../src/document/document';
 import type { ParaStyle } from '../src/model';
+import { bookmarksOf } from '../src/document/bookmarks';
 import { decideEverywhere } from '../src/document/revisions';
 import * as rt from '../src/richtext';
 
@@ -171,6 +172,18 @@ describe('a bookmark on text that is copied', () => {
     const names = Object.values(f.t.objects).map((o) => (o.kind === 'table' ? o.table.rows[0][0].paras?.[0] : undefined)).map((p) => [p?.marks ?? [], p?.xe?.length]);
     expect(names).toEqual([[['T'], 1], [[], 1]]);
   }, 60000);
+  it('in a table or a footnote stays when the copy goes over it', async () => {
+    const table = { cols: [100], rows: [[{ runs: [{ text: 'Cell' }], paras: [marked('T')] }]] };
+    for (const [o, end] of [[{ kind: 'table', table }, 2], [{ kind: 'note', runs: [{ text: 'Note' }], paras: [marked('T')] }, 1]] as const) {
+      const { f, take, paste } = await open(['', 'End'], [bare, bare], { runs: [{ text: OBJECT_CHAR, obj: 1 }, { text: '\nEnd' }], objects: { 1: o } } as never);
+      take('copy', 0, end);
+      f.ed.select(0, end);
+      await paste();
+      const id = f.t.runs.find((r) => r.obj !== undefined)!.obj!, now = f.t.objects[id];
+      expect(bookmarksOf(f.t).map((b) => b.name), o.kind).toEqual(['T']);
+      expect((now.kind === 'table' ? now.table.rows[0][0].paras : now.kind === 'note' ? now.paras : undefined)?.[0].marks, o.kind).toEqual(['T']);
+    }
+  }, 60000);
 
   it('stays on the text copied, and the copy has none', async () => {
     const { f, take, paste } = await open(['Alpha', 'Plain', 'End'], [marked('A'), bare, bare]);
@@ -217,6 +230,28 @@ describe('a marked paragraph cut and pasted with Track Changes on', () => {
     await paste(14);
     expect(shown(decideEverywhere(f.t, false))).toEqual(was);
     expect(shown(decideEverywhere(f.t, true))).toEqual(was);
+  }, 60000);
+  it('has its marks once when it was moved twice, rejected or accepted', async () => {
+    const lines = ['Alpha', 'Beta', 'Gamma', 'Delta'], own = [marked('A'), marked('B'), marked('G'), marked('D')];
+    const { f, take, paste } = await open(lines, own, { track: true } as never);
+    const was = shown(f.t);
+    take('cut', 0, 6);
+    await paste(f.ed.text.indexOf('Gamma'));
+    const at = f.ed.text.lastIndexOf('Alpha');
+    take('cut', at, at + 6);
+    await paste(f.ed.text.indexOf('Delta'));
+    expect(shown(decideEverywhere(f.t, false))).toEqual(was);
+    expect(shown(decideEverywhere(f.t, true))).toEqual([was[1], was[2], was[0], was[3]]);
+  }, 60000);
+  it('up to partway into the next has them once when it was pasted before another, rejected or accepted', async () => {
+    const { f, take, paste } = await open(['Start', 'Alpha 1', 'Beta 2', 'End'], [marked('S'), marked('A'), marked('B'), bare], { track: true } as never);
+    const was = shown(f.t);
+    take('cut', 6, 18);
+    await paste(0);
+    expect(shown(decideEverywhere(f.t, false))).toEqual(was);
+    const kept = decideEverywhere(f.t, true);
+    expect([kept.paras.flatMap((p) => p.marks ?? []), kept.paras.flatMap((p) => p.xe ?? []).map((x) => x.main), kept.paras.flatMap((p) => p.ta ?? []).map((x) => x.short)].map((x) => x.sort())).toEqual([['A', 'B', 'S'], ['Entry A', 'Entry B', 'Entry S'], ['A', 'B', 'S']]);
+    expect(shown(kept)[0]).toBe(`Alpha 1${on('A')}`);
   }, 60000);
 });
 

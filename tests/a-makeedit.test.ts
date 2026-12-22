@@ -301,7 +301,7 @@ describe('signs and unsure words in a line of conditions', () => {
   });
 
   it('keeps the charge of an ion, which the reader leaves out or reads as another sign', () => {
-    const cases: [string, 'minus' | 'plus', string][] = [['cl', 'minus', 'Cl-'], ['OH', 'minus', 'OH-'], ['CI~', 'minus', 'Cl-'], ['Na', 'plus', 'Na+'], ['Br"', 'minus', 'Br-']];
+    const cases: [string, 'minus' | 'plus', string][] = [['cl', 'minus', 'Cl⁻'], ['OH', 'minus', 'OH⁻'], ['CI~', 'minus', 'Cl⁻'], ['Na', 'plus', 'Na⁺'], ['Br"', 'minus', 'Br⁻']];
     for (const [read1, sign, want] of cases) for (const boxed of [false, true]) {
       const p = blank(200, 50), a = word(p, 10, 20, 2);
       fill(p, 24, 21, 27, 21);
@@ -311,7 +311,7 @@ describe('signs and unsure words in a line of conditions', () => {
       expect(text(caps), read1).toEqual([`${want} aq.`]);
       // its mark is the caption's: none of it is left in the picture
       expect(caps[0].marks).toHaveLength(6);
-      expect(textRuns(caps[0].lines[0])).toEqual([{ text: want, formula: true }, { text: ' aq.' }]);
+      expect(textRuns(caps[0].lines[0])).toEqual([{ text: want.replace('⁻', '-').replace('⁺', '+'), formula: true }, { text: ' aq.' }]);
     }
   });
 
@@ -326,7 +326,9 @@ describe('signs and unsure words in a line of conditions', () => {
     const q = blank(200, 50), b = word(q, 10, 20, 3);
     fill(q, 31, 21, 34, 21);
     for (const t of ['THF', 'DMF']) expect(text(read(q, [{ t, box: b, c: 95 }]))).toEqual([t]);
-    expect(textRuns('THF- and Cl-')).toEqual([{ text: 'THF- and ' }, { text: 'Cl-', formula: true }]);
+    expect(textRuns('THF⁻ and Cl⁻')).toEqual([{ text: 'THF- and ' }, { text: 'Cl-', formula: true }]);
+    // (a plus or hyphen the reader gave with the word is no charge: NaOH + HCl set close, Ph- as part of a name)
+    expect(textRuns('NaOH+ HCl, Ph- group')).toEqual([{ text: 'NaOH+ HCl, Ph- group' }]);
   });
 
   it('takes no other dash for a charge: one between words, one after a word that is no formula', () => {

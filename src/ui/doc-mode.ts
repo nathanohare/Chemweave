@@ -57,7 +57,7 @@ import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
-import { addBookmark, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
+import { addBookmark, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken, liveParas } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
@@ -2916,8 +2916,9 @@ export class DocumentMode {
   private cutText(ed: TextEditing): void {
     const was = ed.t, { text, start, end } = ed;
     const last = start > 0 && text[start - 1] !== '\n' ? ed.selected().paras.at(-1) : undefined;
-    // (an entry that a paragraph not cut has too, as when a tracked cut and paste were decided apart, stays that one's)
-    const stays = marksOf(was.paras.filter((_p, k) => k < paraAt(text, start) || k > paraAt(text, end))).entries;
+    // (an entry that a paragraph not cut has too, as when a tracked cut and paste were decided apart, stays that one's; not one deleted with Track Changes, which this text was moved from)
+    const p1 = paraAt(text, start), p2 = paraAt(text, end), live = liveParas(was.runs);
+    const stays = marksOf(was.paras.filter((_p, k) => (k < p1 || k > p2) && live.has(k))).entries;
     if (!ed.replaceSelection([], undefined, 'cut')) return;
     // (with Track Changes, text is only marked deleted, but what was put in with it goes)
     const gone = ed.text.length === text.length - (end - start);
@@ -3255,7 +3256,7 @@ export class DocumentMode {
     const { own: mine, moved } = this.pasteMoves(own, f);
     own = { ...mine, objects: shownTextFor(own.objects, own.references, f.t.references) };
     const { ids, objects: brought } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
-    const objects = moved ? brought : pastedInnerMarks(f.t, brought, new Set([...ids.values()].filter((id) => !f.t.objects[id])));
+    const objects = moved ? brought : pastedInnerMarks(f.t, brought, new Set([...ids.values()].filter((id) => !f.t.objects[id])), rt.sliceRuns(f.textEd.t.runs, f.textEd.start, f.textEd.end));
     // a pasted reference keeps pointing at its pasted caption, or at the caption it pointed to here
     const remap = (runs: TextRun[]) => runs.map((r) => (r.obj !== undefined ? { ...r, obj: ids.get(r.obj) } : r)).filter((r) => r.obj !== undefined || !r.text.includes(OBJECT_CHAR));
     for (const [, id] of ids) {

@@ -296,7 +296,7 @@ const uncharged = (w: string): boolean => /^(?:[A-Z][a-z]?\d*|[()[\]]\d*)+$/.tes
 
 /**
  * The charge after a formula, which the reader gives no word for or reads as another sign (Cl⁻ as cl, Cl~ or Cl"): a small
- * raised minus or plus of its own, right after the last letter. The word with its charge, and the charge's mark.
+ * raised minus or plus of its own, right after the last letter. The word with its charge as a raised sign (a - or + the reader itself gave may be a hyphen, or a plus between two reagents), and the charge's mark.
  */
 function chargeAfter(w: { t: string; box: [number, number, number, number] }, others: { box: [number, number, number, number] }[], marks: Mark[], width: number): { t: string; mark: Mark } | null {
   const said = chemWord(w.t.replace(/[-−–—~'"`´’”^°*¯_+]{1,2}$/, '')).replace(/^(?:cl|br)$/, (x) => x[0].toUpperCase() + x[1]);
@@ -319,7 +319,7 @@ function chargeAfter(w: { t: string; box: [number, number, number, number] }, ot
     const [x, y] = mid(m);
     return m !== mark && x > x1 && x < mark.x1 && y < y1 + 0.4 * h && y > y1 - 0.6 * h && m.y2 < y1 + 0.7 * h && !marks.some((o) => o !== m && o.y1 > m.y2 && o.y1 <= y2 && o.x1 <= m.x2 && o.x2 >= m.x1 && within(w.box, mid(o)));
   })) return null;
-  return { t: said + (isDash(mark) ? '-' : '+'), mark };
+  return { t: said + (isDash(mark) ? '⁻' : '⁺'), mark };
 }
 
 /**
@@ -513,7 +513,7 @@ export function chemWord(w: string): string {
 
 /**
  * A caption's text as runs: formulas (CH2Cl2, Et3N, H2O, Pd(PPh3)4) with their digits as
- * subscripts (the caption's formula style), the rest as it is.
+ * subscripts and a charge read by its raised sign as - or + (the caption's formula style), the rest as it is.
  */
 export function textRuns(text: string): { text: string; formula?: boolean }[] {
   const out: { text: string; formula?: boolean }[] = [];
@@ -524,15 +524,15 @@ export function textRuns(text: string): { text: string; formula?: boolean }[] {
   };
   for (const part of text.split(/(\s+|,|;)/)) {
     if (!part) continue;
-    push(part, isFormula(part));
+    push(part.replace(/[⁻⁺]$/, (x) => (x === '⁻' ? '-' : '+')), isFormula(part));
   }
   return out;
 }
 
 /** A word that is a formula: starts with an element or group, and has a digit after a letter or bracket (not 23, 1a, 4.0), or a charge at its end. */
 export function isFormula(w: string): boolean {
-  // (an ion: Cl-, OH-, Na+)
-  if (/[-+]$/.test(w) && uncharged(w.slice(0, -1))) return true;
+  // (an ion: Cl⁻, OH⁻, Na⁺; not Ph- or the NaOH+ of NaOH + HCl)
+  if (/[⁻⁺]$/.test(w) && uncharged(w.slice(0, -1))) return true;
   return /^\(?[A-Z][A-Za-z()[\]]*\d/.test(w) && /[A-Za-z)\]]\d/.test(w) && !/^\d/.test(w) && !/[°%]/.test(w);
 }
 

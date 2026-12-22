@@ -199,12 +199,12 @@ export function ownEntries(p: ParaStyle, shared: ReadonlySet<object>): ParaStyle
   return { ...p, ...(p.xe ? { xe: p.xe.map((x) => ({ ...x })) } : {}), ...(p.ta ? { ta: p.ta.map((x) => ({ ...x })) } : {}) };
 }
 
-/** The document without the marks that text cut from it left on the paragraph the rest became (cutting across two paragraphs leaves it the marks of both): that text is pasted now, and brings them. */
+/** The document without the marks that text cut from it left on the paragraph the rest became (cutting across two paragraphs leaves it the marks of both): that text is pasted now, and brings them. A paragraph deleted with Track Changes keeps its own, for when that is rejected. */
 export function withoutTaken(t: DocText, taken: ParaStyle[]): DocText {
   const held = marksOf(taken);
   if (!held.names.size && !held.entries.size) return t;
   const f = (p: ParaStyle): ParaStyle => (p ? withoutMarks(p, held) : p);
-  const paras = t.paras.map(f), objects = innerParas(t.objects, f);
+  const live = liveParas(t.runs), paras = t.paras.map((p, i) => (live.has(i) ? f(p) : p)), objects = innerParas(t.objects, f);
   return paras.some((p, i) => p !== t.paras[i]) || objects !== t.objects ? { ...t, paras, objects } : t;
 }
 
@@ -230,9 +230,20 @@ export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRu
   return paras.map((p) => copiedPara(p, have));
 }
 
-/** The objects a copy brought (`ids`), their paragraphs as pastedMarks has the text's. */
-export function pastedInnerMarks(t: DocText, objects: DocText['objects'], ids: ReadonlySet<number>): DocText['objects'] {
-  const have = new Set(bookmarksOf(t).map((b) => b.name.toLowerCase()));
+/** The objects a copy brought (`ids`), their paragraphs as pastedMarks has the text's. A bookmark in an object that the paste replaces (in `over`, the text it goes over) doesn't count. */
+export function pastedInnerMarks(t: DocText, objects: DocText['objects'], ids: ReadonlySet<number>, over: TextRun[] = []): DocText['objects'] {
+  const left = { ...t.objects };
+  const drop = (runs: TextRun[]): void => {
+    for (const { obj } of runs) {
+      const o = obj === undefined ? undefined : left[obj];
+      if (!o) continue;
+      delete left[obj!];
+      if (o.kind === 'textbox' || o.kind === 'note') drop(o.runs);
+      if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) drop(c.runs);
+    }
+  };
+  drop(over);
+  const have = new Set(bookmarksOf({ ...t, objects: left }).map((b) => b.name.toLowerCase()));
   return innerParas(objects, (p) => copiedPara(p, have), ids);
 }
 
@@ -242,7 +253,7 @@ function copiedPara(p: ParaStyle, have: ReadonlySet<string>): ParaStyle {
 }
 
 /** The paragraphs with text of their own, or none at all: not those whose text and line break are all deleted with Track Changes. */
-function liveParas(runs: TextRun[]): Set<number> {
+export function liveParas(runs: TextRun[]): Set<number> {
   const live = new Set<number>();
   let para = 0, gone = false;
   for (const r of runs) {
