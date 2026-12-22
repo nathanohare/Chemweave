@@ -5,7 +5,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 
-const KEYS = ['list', 'level', 'cont', 'soft', 'align', 'rtl', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'pageBreak', 'colBreak', 'firstLine', 'line', 'keepNext', 'keepLines', 'clear', 'frame', 'noWidow', 'indentRight', 'linePt', 'lineRule', 'section', 'noLineNumbers', 'noHyphen', 'marks', 'tabs', 'scheme', 'bullet', 'numType', 'startAt', 'restart', 'numLook', 'border', 'shade', 'xe', 'ta', 'cc', 'ppx', 'wpx'] as const;
+const KEYS = ['list', 'level', 'cont', 'soft', 'align', 'rtl', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'pageBreak', 'colBreak', 'firstLine', 'line', 'keepNext', 'keepLines', 'clear', 'frame', 'noWidow', 'indentRight', 'linePt', 'lineRule', 'section', 'noLineNumbers', 'noHyphen', 'marks', 'tabs', 'scheme', 'bullet', 'numType', 'startAt', 'restart', 'numLook', 'border', 'shade', 'xe', 'ta', 'cc', 'ppx', 'wpx', 'leftOut'] as const;
 
 /** A paragraph style with nothing unset or zero, so two styles compare simply. */
 export function cleanPara(p: ParaStyle | undefined): ParaStyle {
@@ -59,7 +59,7 @@ export interface LineJoinOptions {
  * What a paragraph looks like apart from what is only its own line's (its line, page or section break above, bookmarks,
  * index entries, Word's kept properties), and, with `numberless`, its item's number's (Start At, Restart Numbering).
  */
-const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, section: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
+const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, section: undefined, leftOut: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
 
 /**
  * Whether paragraph `ps` carries on the one before it (`prev`) after a line break (Shift+Enter,
@@ -167,6 +167,8 @@ export function carriedPara(base: ParaStyle): ParaStyle {
   delete p.pageBreak;
   delete p.colBreak;
   delete p.section;
+  // (nor are the pages left out before or after it left out again)
+  delete p.leftOut;
   // (and starting below the figures beside it)
   delete p.clear;
   // and so do bookmarks, index entries and marked citations
@@ -252,6 +254,7 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     if (base.pageBreak) keep.pageBreak = base.pageBreak;
     if (base.colBreak) keep.colBreak = base.colBreak;
     if (base.clear) keep.clear = base.clear;
+    if (base.leftOut) keep.leftOut = base.leftOut;
     if (base.marks || got.marks) keep.marks = [...(base.marks ?? []), ...(got.marks ?? [])];
     if (base.xe || got.xe) keep.xe = [...(base.xe ?? []), ...(got.xe ?? [])];
     if (base.ta || got.ta) keep.ta = [...(base.ta ?? []), ...(got.ta ?? [])];

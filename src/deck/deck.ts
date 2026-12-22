@@ -1411,7 +1411,7 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     for (const b of c.bonds) {
       const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
       const y = a1 !== undefined && a2 !== undefined ? d.bondBetween(a1, a2) : undefined;
-      if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2
+      if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2 && y.hybrid === b.hybrid
         && (y.a1 === a1 ? (y.beginAttach ?? 0) === (b.beginAttach ?? 0) && (y.endAttach ?? 0) === (b.endAttach ?? 0) : (y.beginAttach ?? 0) === (b.endAttach ?? 0) && (y.endAttach ?? 0) === (b.beginAttach ?? 0))
         && (y.a1 === a1 || (!isWedge(b.display) && b.display !== 'dative'))) {
         matchedBonds.add(y.id);

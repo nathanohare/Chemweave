@@ -9,8 +9,7 @@
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
 import { sideOf, torsion, type NewmanMol } from './newman';
-import { absoluteMolfile, putBackIons, withoutLoneIons } from './model3d-build';
-import { withDoubleBonds } from './model3d-rings';
+import { drawnMolecule, putBackIons, withoutLoneIons } from './model3d-build';
 
 export interface ScanPoint {
   /** The torsion a–b–c–d, degrees (0 to 360). */
@@ -57,7 +56,7 @@ function positionsKey(ff: ForceFieldMMFF94, m: Molecule): string | null {
 
 /** The molecule the conformer generator makes (with its hydrogens), at positions `xyz`. */
 export function moleculeAt(molblock: string, xyz: number[]): Molecule | null {
-  const mol = withDoubleBonds(Molecule.fromMolfile(absoluteMolfile(molblock)));
+  const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
   const gen = new ConformerGenerator(1);
