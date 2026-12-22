@@ -119,7 +119,7 @@ const MODES: Record<FontMode, ModeFont> = {
     },
     extra: [
       '<span class="rb-split"><button class="rb-sq rb-hl" data-tx="highlight" aria-pressed="false" title="Text Highlight Color: highlight the selected text in the color under the letters (choose it again to remove it)" aria-label="Text Highlight Color"><span class="hl-ab" aria-hidden="true">ab</span><span class="hl-bar"></span></button>'
-      + '<button class="rb-sq rb-drop" data-tx="highlight-menu" title="Highlight Colors" aria-label="Highlight Colors">▾</button></span>',
+      + '<button class="rb-sq rb-drop" data-tx="highlight-menu" aria-haspopup="menu" title="Highlight Colors" aria-label="Highlight Colors">▾</button></span>',
       '<select data-tx="spacing" title="Character spacing" aria-label="Character spacing"><option value="-3">Very Tight</option><option value="-1.5">Tight</option><option value="0">Normal</option><option value="3">Loose</option><option value="6">Very Loose</option><option value="more">More Spacing…</option><option value="" hidden>Other</option></select>',
     ],
     launcher: { attr: 'data-tx', value: 'font-box', tip: 'Font settings: Change Case, character spacing and kerning, and text effects (fill, outline, shadow)' },

@@ -2,8 +2,8 @@
 // text itself, as if the text had been selected and highlighted, or on the atoms and bonds of a
 // structure. A stroke mostly over nothing stays a freehand line.
 
-import type { Vec } from '../geom';
-import type { Doc } from '../model';
+import type { Rect, Vec } from '../geom';
+import type { Atom, Doc } from '../model';
 import { offsetInLine, type LaidLine, type TextLayout } from '../text/layout';
 import { lineNear, thinLine } from './ink';
 
@@ -84,7 +84,9 @@ export function textUnder(lay: TextLayout, stroke: Vec[], cell = false): InkText
   for (const part of parts) {
     const main = part.reduce((a, b) => (by.get(b)!.n > by.get(a)!.n ? b : a)), L = by.get(main)!;
     const all = part.reduce((n, i) => n + by.get(i)!.n, 0);
-    let start = offsetInLine(lay, main, L.from), end = offsetInLine(lay, main, L.to);
+    // (the lesser first: a line of Arabic or Hebrew begins at its right)
+    const [a, b] = [offsetInLine(lay, main, L.from), offsetInLine(lay, main, L.to)];
+    let start = Math.min(a, b), end = Math.max(a, b);
     if (L.n < all * 0.7) {
       const mine = seen.filter((q) => part.includes(q.i)), at = [mine[0], mine[mine.length - 1]].map((q) => offsetInLine(lay, q.i, q.x));
       start = Math.min(...at); end = Math.max(...at);
@@ -133,28 +135,53 @@ export function textsUnder<C extends InkPlace>(stroke: Vec[], at: (p: Vec) => C 
   return out.length && along * 2 >= stroke.length ? out : null;
 }
 
+const inRect = (b: Rect, p: Vec) => p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2;
+
+/** How much of a bond's length (0 to 1) the part of a stroke by it goes along. */
+function alongBond(stroke: Vec[], p: Vec, q: Vec, r: number): number {
+  const dx = q.x - p.x, dy = q.y - p.y, L = dx * dx + dy * dy || 1;
+  let from = 1, to = 0;
+  for (const s of stroke) {
+    const t = Math.max(0, Math.min(1, ((s.x - p.x) * dx + (s.y - p.y) * dy) / L));
+    if (Math.hypot(p.x + dx * t - s.x, p.y + dy * t - s.y) > r) continue;
+    from = Math.min(from, t);
+    to = Math.max(to, t);
+  }
+  return to - from;
+}
+
 /**
- * The atoms and bonds a stroke is over (`ok` leaves out hidden and locked ones): an atom it passes
- * over, and a bond it follows for more than half its length. null where less than half of the
- * stroke is by any of them.
+ * The atoms and bonds a stroke is over (`ok` leaves out hidden, locked and covered ones): an atom it
+ * passes over or whose label (`boxes`) it is on, and a bond it follows for more than half its length.
+ * null where less than half of the stroke is by any of them.
  */
-export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLength: number, ok: (atom: number) => boolean): { atoms: number[]; bonds: number[] } | null {
-  const near = bondLength * 0.12, r = near + width / 2;
+export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLength: number, ok: (atom: number) => boolean, boxes: (atom: Atom) => Rect[] = () => []): { atoms: number[]; bonds: number[] } | null {
+  // (how near is by the line's own breadth, or a little more for a thin one)
+  const near = Math.max(0, bondLength * 0.12 - width / 2), r = near + width / 2;
   // (its corners are enough for how near it comes, and some of its points for how much of it is by a structure: a long scribble over a large drawing is still quick)
-  const path = thinLine(stroke, near / 2), some = stroke.filter((_, i) => i % Math.ceil(stroke.length / 200) === 0);
+  const path = thinLine(stroke, bondLength * 0.06), some = stroke.filter((_, i) => i % Math.ceil(stroke.length / 200) === 0);
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
   for (const p of stroke) { x1 = Math.min(x1, p.x - r); y1 = Math.min(y1, p.y - r); x2 = Math.max(x2, p.x + r); y2 = Math.max(y2, p.y + r); }
   const over = (p: Vec) => p.x >= x1 && p.x <= x2 && p.y >= y1 && p.y <= y2 && lineNear(path, width, p, near);
-  const atoms: number[] = [], bonds: number[] = [], ends: [Vec, Vec][] = [];
-  for (const a of doc.atoms.values()) if (over(a) && ok(a.id)) { atoms.push(a.id); ends.push([a, a]); }
+  const atoms: number[] = [], bonds: number[] = [], ends: [Vec, Vec][] = [], labels: Rect[] = [];
+  for (const a of doc.atoms.values()) {
+    // (a long label, such as OCH2CH2CH3, reaches far from its atom)
+    if (a.x < x1 - 20 * bondLength || a.x > x2 + 20 * bondLength || a.y < y1 - 3 * bondLength || a.y > y2 + 3 * bondLength) continue;
+    const on = a.label || a.z !== 6 ? boxes(a).filter((b) => some.some((p) => inRect(b, p))) : [];
+    if ((!on.length && !over(a)) || !ok(a.id)) continue;
+    atoms.push(a.id);
+    ends.push([a, a]);
+    labels.push(...on);
+  }
   for (const b of doc.bonds.values()) {
     const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
     if (!p || !q || Math.max(p.x, q.x) < x1 || Math.min(p.x, q.x) > x2 || Math.max(p.y, q.y) < y1 || Math.min(p.y, q.y) > y2) continue;
     let n = 0;
     for (let k = 1; k < 10; k++) if (over({ x: p.x + ((q.x - p.x) * k) / 10, y: p.y + ((q.y - p.y) * k) / 10 })) n++;
-    if (n > 5 && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); ends.push([p, q]); }
+    // (along it, not only across it)
+    if (n > 5 && alongBond(stroke, p, q, r) > 0.5 && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); ends.push([p, q]); }
   }
   if (!ends.length) return null;
-  const by = some.filter((p) => ends.some((e) => lineNear(e, width, p, near))).length;
+  const by = some.filter((p) => ends.some((e) => lineNear(e, width, p, near)) || labels.some((b) => inRect(b, p))).length;
   return by * 2 >= some.length ? { atoms, bonds } : null;
 }

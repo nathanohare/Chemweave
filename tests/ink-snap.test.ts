@@ -16,7 +16,7 @@ import { readDocx, writeDocx } from '../src/io/docx';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { emptyTable, setPart } from '../src/table';
-import { layoutText } from '../src/text/layout';
+import { layoutText, offsetInLine } from '../src/text/layout';
 import { inkOptions } from '../src/ui/draw-tab';
 import { defaultInkLooks } from '../src/design/ink';
 import { parseSettings } from '../src/settings';
@@ -203,6 +203,34 @@ describe('Snap to Text on a drawing', () => {
     expect(structureUnder(d.doc, line(100, 300, 190, 300), 4, 30, () => false)).toBeNull();
   });
 
+  it('leaves what a picture or a filled shape hides, and still colors it under a see-through one', () => {
+    for (const [cover, colored] of [[{ kind: 'geo', geo: 'rect', filled: true, fillColor: '#ffffff' }, false], [{ kind: 'geo', geo: 'rect', filled: true, fillColor: '#ffffff', transparency: 0.5 }, true], [{ kind: 'geo', geo: 'rect' }, true]] as const) {
+      const d = drawing(), t = words(d, 'Reflux for 2 h');
+      const [a, b] = made(d, () => { const p = d.doc.addAtom(100, 300), q = d.doc.addAtom(130, 300); d.doc.addBond(p.id, q.id); return [p.id, q.id]; });
+      made(d, () => d.doc.addShape({ x1: 50, y1: 50, x2: 400, y2: 400, stack: 9e5, ...cover } as never));
+      d.stroke([{ x: t.x, y: t.y }, { x: t.x + t.w, y: t.y }]);
+      d.stroke([{ x: 100, y: 300 }, { x: 130, y: 300 }]);
+      const got = [lit(d.doc.captions.get(t.c.id)!.runs).length > 0, !!d.doc.atoms.get(a)!.highlight, !!d.doc.atoms.get(b)!.highlight];
+      expect([got, d.ink().length]).toEqual([[colored, colored, colored], colored ? 0 : 2]);
+    }
+  });
+
+  it('never splits an emoji or a math letter in two', () => {
+    const text = 'a\u{1D400}\u{1F600}b', l = layoutText({ runs: [{ text }], paras: [], justify: 'left' } as never, 10, measure);
+    for (let x = 0; x <= 30; x++) for (const n of [offsetInLine(l, 0, x), textUnder(l, line(0, l.lines[0].y - 3, x + 1, l.lines[0].y - 3))?.spans[0][1] ?? 0]) expect([2, 4]).not.toContain(n);
+  });
+
+  it('is on a bond only along it, at the usual sizes, and on a long label all the way', () => {
+    const d = drawing(), L = 14.4;
+    const [a, b] = made(d, () => [d.doc.addAtom(100, 300), d.doc.addAtom(100 + L, 300)]);
+    made(d, () => d.doc.addBond(a.id, b.id));
+    expect(structureUnder(d.doc, line(100 + L / 2, 293, 100 + L / 2, 307), 12, L, () => true)).toBeNull();
+    expect(structureUnder(d.doc, line(100, 301, 100 + L, 299), 12, L, () => true)).toEqual({ atoms: [a.id, b.id], bonds: [[...d.doc.bonds.keys()][0]] });
+    made(d, () => d.doc.updateAtom(b.id, { label: 'OCH2CH2CH3' }));
+    const box = { x1: 110, y1: 295, x2: 170, y2: 305 };
+    expect(structureUnder(d.doc, line(130, 300, 168, 300), 12, L, () => true, (x) => (x.id === b.id ? [box] : []))).toEqual({ atoms: [b.id], bonds: [] });
+  });
+
   it('is only the Highlighter\'s: the Pen draws over text', () => {
     const d = drawing(), t = words(d, 'Reflux for 2 h');
     d.ed.setTool('ink-pen');
@@ -238,6 +266,12 @@ describe('Snap to Text in a document', () => {
     const at = lay.objects.find((x) => x.id === 2)!, l = lay.boxes.get(2)!.lines[0], y = boxTextTop({}, at, lay.boxes.get(2)!) + l.y - 3;
     const inBox = highlightUnder(t, lay, line(at.x + 7.2 + l.x, y, at.x + 7.2 + l.x + 12, y), YELLOW, null)!.objects[2];
     expect(inBox.kind === 'textbox' && lit(inBox.runs)).toEqual([`In:${YELLOW}`]);
+  });
+
+  it('highlights the text of a footnote', () => {
+    const t = doc([{ text: 'Stirred' }, { text: '\uFFFC', obj: 1 }], { 1: { kind: 'note', note: 'foot', runs: [{ text: 'Under nitrogen' }] } }), l = layouter().layout(t), n = [...l.notes.values()][0], ln = n.lay.lines[0];
+    const got = highlightUnder(t, l, line(ln.x, ln.y - 3, ln.x + ln.width, ln.y - 3), YELLOW, null)!;
+    expect(lit((got.objects[1] as { runs: TextRun[] }).runs)).toEqual([`Under nitrogen:${YELLOW}`]);
   });
 
   it('draws on a picture, a chart or a drawing, in the text or over it', () => {
@@ -317,6 +351,25 @@ describe('Snap to Text on a sheet', () => {
     s.charts = [{ id: 1, kind: 'column', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 300, h: 200 } as never];
     expect(view.cellsUnder(line(4, y, 2 * W, y))).toEqual([]);
   });
+
+  it('is not misled by a hidden column, a turned shape\'s old box or the box of a slanted line', () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    const view = new SheetView(root, new Proxy({} as Partial<SheetViewHost>, { get: () => () => false }) as SheetViewHost);
+    const wb = new Workbook(), s = wb.sheets[0], W = DEFAULT_COL_W, H = DEFAULT_ROW_H;
+    s.setInput(1, 1, 'A long title that would run on over the columns beside it');
+    s.setInput(5, 0, 'Yield');
+    s.hiddenCols.set(1, true);
+    view.show(wb, null);
+    expect(view.cellsUnder(line(W + 4, 1.5 * H, 2 * W - 4, 1.5 * H))).toEqual([]);
+    const cell = [{ r1: 5, c1: 0, r2: 5, c2: 0 }], over = () => view.cellsUnder(line(4, 5.5 * H, 50, 5.5 * H));
+    // (a tall narrow bar beside the cell, turned a quarter to lie across it; and one lying across it, turned away)
+    const bar = (x: number, y: number, w: number, h: number, more: object) => s.setObjects([{ id: 1, kind: 'shape', geo: 'rect', at: { row: 0, col: 0, dx: x, dy: y }, w, h, ...more } as never]);
+    bar(25, 5.5 * H - 40, 10, 80, { rot: 90 });
+    expect(over()).toEqual([]);
+    bar(-10, 5.5 * H - 5, 80, 10, { rot: 90 });
+    expect(over()).toEqual(cell);
+  });
 });
 
 describe('the Snap to Text button', () => {
@@ -357,6 +410,13 @@ describe('Text Highlight Color in a presentation', () => {
     document.querySelector<HTMLButtonElement>('.hl-grid [aria-label="Turquoise"], .hl-grid [aria-label="Cyan"]')!.click();
     expect(asked).toEqual([expect.stringMatching(/^#/), undefined, '#00ffff']);
     expect(document.querySelector('.hl-grid')).toBeNull();
+    // typing on the page, or a shortcut to another tab, puts the menu away
+    for (const init of [{ key: 'a' }, { key: 'Tab', ctrlKey: true }]) {
+      root.querySelector<HTMLButtonElement>('[data-tx="highlight-menu"]')!.click();
+      expect(document.querySelector('.hl-grid')).not.toBeNull();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true }));
+      expect(document.querySelector('.hl-grid')).toBeNull();
+    }
     root.remove();
   });
 });

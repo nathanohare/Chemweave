@@ -1468,7 +1468,7 @@ html:not([data-density]) :is([data-doc-panel='home'], [data-sh-panel='home'], [d
 .ribbon button.ink-swatch:is([aria-pressed='true']), .ink-more.on { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ink-snap { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-width: 24px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); }
 .ribbon button.ink-snap { width: 24px; min-width: 24px; height: 18px; padding: 0; border-color: var(--line); }
-.ink-snap .hl-ab { padding: 0 2px; background: var(--hl); color: #111111; }
+.ink-snap .hl-ab { padding: 0 2px; background: var(--hl); color: var(--hl-text, #111111); }
 .ink-snap[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ink-more { width: 20px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); cursor: pointer; }
 .ink-field { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 20px; font-size: var(--fs-sm); color: var(--muted); }
