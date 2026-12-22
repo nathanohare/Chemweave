@@ -1,5 +1,5 @@
 // The reference positions a drawing offers for Hammett columns (its attachment points, named as
-// HAMMETT's third argument: "wavy", "star", "1"…), and where the o, m and p places of the ring
+// HAMMETT's third argument: "wavy", "star", "bead", "1"…), and where the o, m and p places of the ring
 // they sit on are, for the picture in Insert Property Columns. The values themselves come from
 // the chemistry worker (chem/hammett-match.ts); this only reads the drawing.
 
@@ -12,6 +12,7 @@ export function attachRef(a: Atom): string | null {
   if (!a.attach) return null;
   if (a.attach === 'Wavy') return 'wavy';
   if (a.attach === 'Star') return 'star';
+  if (a.attach === 'PolymerBead') return 'bead';
   return a.attachNum !== undefined ? String(a.attachNum) : 'numbered';
 }
 
@@ -19,6 +20,7 @@ export function attachRef(a: Atom): string | null {
 export function refLabel(ref: string): string {
   if (ref === 'wavy') return '〰 Wavy bond';
   if (ref === 'star') return '* Star';
+  if (ref === 'bead') return '● Polymer bead';
   if (ref === 'numbered') return '◆ Numbered';
   return `◆ Numbered ${ref}`;
 }

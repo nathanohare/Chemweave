@@ -1055,7 +1055,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
  * benzene ring, counted from its reference position (see src/sheet/hammett-fn.ts).
  */
 function hammett(argNodes: Node[], host: EvalHost): Value {
-  const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
+  const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star", "bead" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
   if (argNodes.length < 3 || argNodes.length > 4) return ERR.value(usage);
   const first = argNodes[0];
   let src: { sheet: string | undefined; row: number; col: number } | { smiles: string };

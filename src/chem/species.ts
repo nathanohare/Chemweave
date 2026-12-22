@@ -419,6 +419,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
       // set to Chemical, an element on its own is an atom of it (Cl, H)
       return { body, written: 0, charge: 0, graph: { atoms: [{ z, charge: 0, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, name: NOBLE_GASES.has(body) ? elementName(body) : `${elementName(body)} atom`, kind: 'atom' };
     }
+    // (a number too large to be a charge, C60− or O100−, counts atoms: on a label too, it is none)
+    if (Math.abs(written) > MAX_CHARGE) return null;
     return { body, written, charge: written, graph: { atoms: [{ z, charge: written, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, kind: 'ion' };
   }
   // adducts: BF3·OEt2, CuBr·SMe2, Pd2(dba)3·CHCl3

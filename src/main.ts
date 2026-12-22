@@ -5524,7 +5524,7 @@ function captionWarning(c: Caption): string | null {
     saltsLeft = { doc, version: doc.version, found: unbalancedIons(doc, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null) };
   }
   const q = saltsLeft.found.get(c.id);
-  return q ? unbalancedText(q) : null;
+  return q === undefined ? null : unbalancedText(q);
 }
 renderer.chemMarks = chemMark;
 renderer.holderHints = true;

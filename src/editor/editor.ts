@@ -9467,8 +9467,9 @@ export class Editor {
     this.labelByRule(id, text, asElement);
     const now = this.doc.atoms.get(id);
     // (a mass number is the element's own: a deuterium typed over with NH2 or HN is a plain N, not ²N, and
-    // a ¹³C a plain N, not ¹³N. Not one kept on a hydrogen by an older version, the 119 of an H3Sn)
-    if (was?.isotope && now?.isotope && was.z !== now.z && !(was.z === 1 && was.isotope > 3)) this.doc.updateAtom(id, { isotope: 0 });
+    // a ¹³C a plain N, not ¹³N. One kept on a hydrogen by an older version, the 119 of an H3Sn, is its tin's)
+    const head = (a: Atom) => (a.z === 1 && was!.isotope > 3 && a.label ? labelGraph(a.label)?.atoms[0]?.z ?? a.z : a.z);
+    if (was?.isotope && now?.isotope && head(was) !== head(now)) this.doc.updateAtom(id, { isotope: 0 });
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
   }
