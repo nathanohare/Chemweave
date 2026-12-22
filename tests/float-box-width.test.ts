@@ -18,9 +18,9 @@ const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector:
 
 describe('floating panes keep their contents inside their frame', () => {
   it('no style rule gives a pane\'s body a width of its own', () => {
-    const bodies = rules.filter((r) => r.selector.split(',').some((s) => /\.fb-body(?::[\w-]+(?:\([^)]*\))?)*$/.test(s.trim())));
+    const bodies = rules.filter((r) => r.selector.split(',').some((s) => /\.fb-body[^\s>+~]*$/.test(s.trim())));
     expect(bodies.length).toBeGreaterThan(3);
-    expect(bodies.filter((r) => /(?:^|[;\s])(?:min-)?width\s*:(?!\s*0)/.test(r.body)).map((r) => r.selector)).toEqual([]);
+    expect(bodies.filter((r) => /(?:^|[;\s])(?:(?:(?:min|max)-)?(?:width|inline-size)|flex-basis)\s*:(?!\s*0(?:px)?\s*(?:;|$))/.test(r.body)).map((r) => r.selector)).toEqual([]);
   });
 
   it('the Selection Pane is itself as wide as its list, with no empty strip beside it', () => {
@@ -59,5 +59,13 @@ describe('Insert ▸ All Charts says when it draws example numbers in the "i" by
 
   it('with numbers selected: the tip does not say the charts are examples', () => {
     expect(gallery(true).tip()).toMatch(/^These charts are drawn from the cells selected/);
+  });
+});
+
+describe('the Selection Pane\'s help is in the "i" by its title', () => {
+  it('its empty list says only that there are no floating figures', () => {
+    const src = readFileSync(join(__dirname, '../src/ui/doc-arrange-ui.ts'), 'utf8');
+    expect(src).toContain("none.textContent = 'No floating figures.'");
+    expect(src).toMatch(/addInfo\(this\.pane\.el\.querySelector\('\.fb-title'\), '[^']*Wrap Text/);
   });
 });
