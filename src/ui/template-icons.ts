@@ -8,7 +8,7 @@ import { Doc, enhancedText, outsideValence } from '../model';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
-import { inkCut, labelInk, placeInk, type Ink } from '../chem/label-ink';
+import { inkCut, ownInk, placeInk, type Ink } from '../chem/label-ink';
 import { ACS_1996 } from '../style';
 import { circleIn, ellipseAxes } from '../chem/aromatic';
 import { chainArc, chainOrder } from '../chem/hapto';
@@ -175,7 +175,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   // Bonds stop short of labels, with the drawing's clearance.
   const clear: Ink[][] = t.atoms.map((_, i) => {
     const lay = layouts[i], p = P(i);
-    return lay ? labelInk(lay).flatMap((r) => (r ? [placeInk(r, p, k)] : [])) : [];
+    return lay ? ownInk(lay).map((r) => placeInk(r, p, k)) : [];
   });
   const ends = (a: number, b: number) => {
     const p = P(a), q = P(b);

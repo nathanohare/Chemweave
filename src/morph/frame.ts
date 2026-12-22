@@ -296,6 +296,12 @@ function placeGlyphs(texts: TextPiece[], gs: Glyph[], at: Vec, color: RGB, alpha
   });
 }
 
+/** Two labels' outlines part way from one to the other (`t` 0 to 1), so a bond's end travels between them. */
+function blendInk(a: Ink[], b: Ink[], t: number): Ink[] {
+  if (!a.length || !b.length) return a.length ? a : b;
+  return [lerpInk(unionInk(a), unionInk(b), t)];
+}
+
 function unionRel(rs: Rect[]): Rect {
   return rs.reduce((u, r) => ({ x1: Math.min(u.x1, r.x1), y1: Math.min(u.y1, r.y1), x2: Math.max(u.x2, r.x2), y2: Math.max(u.y2, r.y2) }), { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity });
 }
@@ -561,7 +567,7 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     if (lb && la.shown === lb.shown && la.glyphs.length === lb.glyphs.length) {
       placeGlyphs(texts, la.glyphs, at, lerpC(la.color, lb.color, t), 1, lb.glyphs, t);
       const rects = la.boxes.length === lb.boxes.length ? la.boxes.map((r, i) => lerpR(r, lb.boxes[i], t)) : la.boxes;
-      const ink = la.ink.length === lb.ink.length ? la.ink.map((k, i) => lerpInk(k, lb.ink[i], t)) : la.ink;
+      const ink = blendInk(la.ink, lb.ink, t);
       box(ka(a), rects.map((r) => shiftR(r, at)), ink, lerp(la.margin, lb.margin, t), 1, at);
     } else if (lb && sameAttach(la, lb)) {
       // the atom keeps its place while what hangs off it changes: the glyph the bonds meet stays
@@ -574,14 +580,13 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       else { placeGlyphs(texts, ra, at, la.color, fadeOut); placeGlyphs(texts, rb, at, lb.color, fadeIn); }
       const ia = la.glyphs.findIndex((g) => g.attach), ib = lb.glyphs.findIndex((g) => g.attach);
       const rA = la.boxes[ia] ?? unionRel(la.boxes), rB = lb.boxes[ib] ?? rA;
-      const kA = la.ink[ia] ?? unionInk(la.ink), kB = lb.ink[ib] ?? kA;
-      box(ka(a), [shiftR(lerpR(rA, rB, t), at)], [lerpInk(kA, kB, t)], lerp(la.margin, lb.margin, t), 1, at);
+      box(ka(a), [shiftR(lerpR(rA, rB, t), at)], blendInk(la.ink, lb.ink, t), lerp(la.margin, lb.margin, t), 1, at);
     } else if (lb) {
       pushWhole(na, PA, ka(a), fadeOut);
       // the bond end travels between the two labels' boxes instead of popping
       const rA = unionRel(la.boxes), rB = unionRel(lb.boxes);
-      const ink = lerpInk(unionInk(la.ink), unionInk(lb.ink), t);
-      boxes.set(ka(a), { rects: [shiftR(lerpR(rA, rB, t), at)], ink: [placeInk(ink, at)], margin: lerp(la.margin, lb.margin, t), alpha: 1, at });
+      const ink = blendInk(la.ink, lb.ink, t);
+      boxes.set(ka(a), { rects: [shiftR(lerpR(rA, rB, t), at)], ink: ink.map((k) => placeInk(k, at)), margin: lerp(la.margin, lb.margin, t), alpha: 1, at });
     } else pushWhole(na, PA, ka(a), fadeOut);
   }
   for (const [b, nb] of B.nodes) {

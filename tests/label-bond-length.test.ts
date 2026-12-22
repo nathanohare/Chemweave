@@ -18,7 +18,7 @@ import type { Template } from '../src/chem/templates';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 const measure = (t: string, s: number) => arialWidth(t, s);
-const L = 14.4;
+const L = 14.4; // the bond length of ACS Document 1996, the drawing's default style
 const ANGLES = Array.from({ length: 72 }, (_, i) => i * 5);
 const at = (deg: number, l = L) => ({ x: l * Math.cos((deg * Math.PI) / 180), y: l * Math.sin((deg * Math.PI) / 180) });
 
@@ -68,6 +68,41 @@ describe('a bond to an atom label keeps its visible length as it turns', () => {
           const px = ink[i] - e.x, py = ink[i + 1] - e.y, along = px * v.x + py * v.y, across = py * v.x - px * v.y;
           if (Math.abs(across) < doc.style.marginWidth) expect(along).toBeGreaterThan(doc.style.marginWidth - 1e-6);
         }
+      }
+    }
+  }));
+
+  it('a mass number, a hydrogen or the far part of a label on the bond\'s line doesn\'t swallow the bond', () => withMeasure(measure, () => {
+    // carbon-13, nitrogen-15 and oxygen-18, bonded from every side
+    for (const [z, isotope] of [[6, 13], [7, 15], [8, 18]]) {
+      for (let d = 0; d < 360; d++) expect(drawn(d, z, { isotope }).length / L, `${isotope} at ${d}`).toBeGreaterThan(0.5);
+    }
+    // typed labels in the middle of a chain
+    for (const label of ['CO2', 'CH2CH2', 'SO2NH', 'NMe2', 'NH']) for (let d = 0; d < 360; d += 5) {
+      const doc = new Doc(), v = at(d);
+      const [x, ...cs] = doc.edit('Draw', () => {
+        const x = doc.addAtom(0, 0, 7, { label }), c = doc.addAtom(v.x, v.y), e = doc.addAtom(-v.x, -v.y);
+        doc.addBond(c.id, x.id, 1); doc.addBond(x.id, e.id, 1);
+        return [x, c, e];
+      });
+      const r = new Renderer(noCanvas, noCanvas);
+      for (const c of cs) { const [s, e] = r.bondEnds(doc, c, x); expect(Math.hypot(e.x - s.x, e.y - s.y) / L, `${label} at ${d}`).toBeGreaterThan(0.4); }
+    }
+  }));
+
+  it('keeps the corners of a bold bond and a wedge\'s wide end off the letters when the margin is narrow', () => withMeasure(measure, () => {
+    for (const display of ['bold', 'wedge', 'hashWedge'] as const) for (const d of ANGLES) {
+      const doc = new Doc(), v = at(d), u = at(d, 1);
+      const [c, x] = doc.edit('Draw', () => {
+        doc.style = { ...doc.style, marginWidth: 0.2, boldWidth: 4 };
+        const c = doc.addAtom(0, 0), x = doc.addAtom(v.x, v.y, 8);
+        doc.addBond(c.id, x.id, 1, display);
+        return [c, x];
+      });
+      const r = new Renderer(noCanvas, noCanvas), [, e] = r.bondEnds(doc, c, x), h = display === 'bold' ? 2 : 3;
+      for (const ink of r.atomInfo(doc, x).ink) for (let i = 0; i < ink.length; i += 2) {
+        const px = ink[i] - e.x, py = ink[i + 1] - e.y;
+        if (Math.abs(py * u.x - px * u.y) < h) expect(px * u.x + py * u.y).toBeGreaterThan(0.2 - 1e-6);
       }
     }
   }));

@@ -23,7 +23,7 @@ import { isGenericLabel } from '../chem/labels';
 import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
-import { inkCut, labelInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
+import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
 import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
@@ -76,8 +76,10 @@ interface AtomCache {
   layout: LabelLayout | null;
   /** Knock-out boxes in document coordinates, already grown by the margin. */
   boxes: Rect[];
-  /** The letters themselves (without the charge), in document coordinates: where bonds stop, `margin` short of them. */
+  /** The letters on the atom, in document coordinates: where bonds stop, `margin` short of them. */
   ink: Ink[];
+  /** All the label's letters (without the charge), for a bond that starts from a letter further along. */
+  allInk: Ink[];
   margin: number;
   /** The charge shown by the label: which of `boxes` it is, where a bond touches it, and where a bond touching it stops. */
   charge?: { index: number; hit: Rect[]; cut: Rect[] };
@@ -488,7 +490,7 @@ export class Renderer {
     const spec = a.attach || a.multi || (a.bare && !a.label && doc.degree(a.id) === 0) ? null : labelSpec(a.z, a.label, a.charge, a.isotope, bos, deg, !a.hideCharge, !!a.showCarbon);
     let layout: LabelLayout | null = null;
     const boxes: Rect[] = [];
-    const ink: Ink[] = [];
+    const ink: Ink[] = [], allInk: Ink[] = [];
     const margin = atomMargin(doc.style, a);
     const k = a.s ?? 1;
     const size = doc.style.labelSize * k;
@@ -500,7 +502,8 @@ export class Renderer {
       layout = layoutLabel(spec, labelBonds(doc, a), size, (t, s, l) => measureText(t, s, stack, [l?.italic && 'italic', (weight || l?.bold) && 'bold'].filter(Boolean).join(' ')), a.just);
       if (weight) layout.bold = true;
       const m = margin;
-      labelInk(layout).forEach((r, i) => { if (r && i !== layout!.charge) ink.push(placeInk(r, a)); });
+      labelInk(layout).forEach((r, i) => { if (r && i !== layout!.charge) allInk.push(placeInk(r, a)); });
+      for (const r of ownInk(layout)) ink.push(placeInk(r, a));
       for (const b of layout.boxes) boxes.push({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m });
     }
     // a star point of attachment: the bond stops short of its asterisk, as at a label
@@ -509,7 +512,7 @@ export class Renderer {
       ink.push(placeInk(roundInk(attachStarSize(size)), a));
       boxes.push({ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h });
     }
-    const c: AtomCache = { layout, boxes, ink, margin, stack };
+    const c: AtomCache = { layout, boxes, ink, allInk, margin, stack };
     if (layout?.charge !== undefined) {
       // a bond is cut short at the charge only where it would touch the sign itself
       const r = layout.runs[layout.charge];
@@ -1385,11 +1388,14 @@ export class Renderer {
   bondEnds(doc: Doc, p: Atom, q: Atom): [Vec, Vec] {
     const ip = this.atomInfo(doc, p), iq = this.atomInfo(doc, q);
     // a bond the file says meets another character of a label (ChemDraw's BeginAttach) aims at it
-    const b = (p.label && ip.layout) || (q.label && iq.layout) ? doc.bondBetween(p.id, q.id) : undefined;
+    const b = ip.ink.length || iq.ink.length || ip.layout || iq.layout ? doc.bondBetween(p.id, q.id) : undefined;
     const ps = b ? this.attachPoint(doc, p, p.id === b.a1 ? b.beginAttach : b.endAttach) : p;
     const qs = b ? this.attachPoint(doc, q, q.id === b.a1 ? b.beginAttach : b.endAttach) : q;
-    let t1 = Math.max(inkCut(ps, qs, ip.ink, ip.margin), chargeCut(ps, qs, ip.charge));
-    let t2 = Math.max(inkCut(qs, ps, iq.ink, iq.margin), chargeCut(qs, ps, iq.charge));
+    // (the corners of a bold bond's or a wedge's wide end clear the letters too)
+    const wide = (a: Atom) => (b?.display === 'bold' ? bondWidths(doc.style, b).boldWidth / 2 : b?.display === 'wedge' || b?.display === 'hashWedge' ? (a.id === b.a2 ? 0.75 * bondWidths(doc.style, b).boldWidth : 0) : 0);
+    // (from a letter off the atom it may cross the rest of the label on its way out)
+    let t1 = Math.max(inkCut(ps, qs, ps === p ? ip.ink : ip.allInk, ip.margin, Math.max(ip.margin, wide(p))), chargeCut(ps, qs, ip.charge));
+    let t2 = Math.max(inkCut(qs, ps, qs === q ? iq.ink : iq.allInk, iq.margin, Math.max(iq.margin, wide(q))), chargeCut(qs, ps, iq.charge));
     if (t1 + t2 >= 0.95) { t1 = Math.min(t1, 0.45); t2 = Math.min(t2, 0.45); }
     const d = sub(qs, ps);
     return [add(ps, mul(d, t1)), sub(qs, mul(d, t2))];
@@ -1927,7 +1933,7 @@ export class Renderer {
     const ip = this.atomInfo(doc, p), iq = this.atomInfo(doc, q);
     // (bondEnds has cleared the letters beside the bond's middle; here only what this line itself would touch)
     const half = doc.style.lineWidth * (doc.bondBetween(p.id, q.id)?.s ?? 1) / 2;
-    const t1 = inkCut(a, c, ip.ink, ip.margin, half), t2 = inkCut(c, a, iq.ink, iq.margin, half);
+    const t1 = inkCut(a, c, ip.allInk, ip.margin, half), t2 = inkCut(c, a, iq.allInk, iq.margin, half);
     if (t1 + t2 >= 0.95) return [a, c];
     const d = sub(c, a);
     return [add(a, mul(d, t1)), sub(c, mul(d, t2))];

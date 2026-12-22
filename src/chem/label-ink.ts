@@ -91,6 +91,20 @@ export function labelInk(layout: Pick<LabelLayout, 'runs' | 'boxes'>): (Ink | nu
   return layout.runs.map((r, i) => runInk(r, layout.boxes[i].x2 - layout.boxes[i].x1));
 }
 
+/**
+ * The ink a bond from the atom stops at: the piece of the label on the atom. The rest of the label is laid
+ * out clear of the bonds where it can be; where it can't (the 13 of a ¹³C with a bond from the left, a CO2
+ * between two bonds) a bond cut past all of it would all but disappear.
+ */
+export function ownInk(layout: LabelLayout): Ink[] {
+  const inks = labelInk(layout), out: Ink[] = [];
+  layout.boxes.forEach((b, i) => {
+    const ink = inks[i];
+    if (ink && i !== layout.charge && b.x1 <= 1e-6 && b.x2 >= -1e-6 && b.y1 <= 1e-6 && b.y2 >= -1e-6) out.push(ink);
+  });
+  return out;
+}
+
 /** A round mark of this radius on the atom (a star point of attachment). */
 export function roundInk(r: number): Ink {
   return polygon(new Array<number>(SIDES).fill(r));
@@ -111,6 +125,7 @@ export const lerpInk = (a: Ink, b: Ink, t: number): Ink => a.map((v, i) => v + (
  * unless said otherwise). 0 when there is no ink in its way.
  */
 export function inkCut(s: Vec, e: Vec, inks: readonly Ink[], margin: number, half = margin): number {
+  half = Math.max(half, 0);
   const l = Math.hypot(e.x - s.x, e.y - s.y);
   if (!inks.length || !(l > 1e-9)) return 0;
   const ux = (e.x - s.x) / l, uy = (e.y - s.y) / l;
