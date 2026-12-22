@@ -1001,7 +1001,7 @@ function ionAsWritten(label: string, charge: number, ext: number, bonded: boolea
   if (!charge || Math.abs(charge) > 4) return null;
   const g = (bonded ? null : loneIon(label, charge)) ?? chargedDiatomic(label, ext, charge) ?? atomLabelGraph({ label, charge }, ext);
   // (a charge typed in the label is its text's, not beside it)
-  return g && !labelCharge(label) && g.atoms.reduce((t, a) => t + a.charge, 0) === charge ? g : null;
+  return g && !labelCharge(label) && netCharge(g) === charge ? g : null;
 }
 
 /**

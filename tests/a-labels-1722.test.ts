@@ -56,6 +56,7 @@ const all = (label: string, charge: number, smiles: string) => {
 };
 
 describe('a − beside a label with an acid and an alcohol', () => {
+  // (no source needed: the label's own atoms on a methyl, the acid's O or S having given its hydrogen)
   it.each([
     ['CH(OH)CO2', 'CC(O)C(=O)[O-]'], ['CH(OH)CO2H', 'CC(O)C(=O)[O-]'], ['CH(OH)COOH', 'CC(O)C(=O)[O-]'], ['CH(OH)CH2CO2H', 'CC(O)CC(=O)[O-]'],
     ['CH(OH)CH2SO3H', 'CC(O)CS(=O)(=O)[O-]'], ['CH(OH)CH2SO3', 'CC(O)CS(=O)(=O)[O-]'], ['CH(OH)PO3H2', 'CC(O)P(=O)(O)[O-]'],
@@ -106,7 +107,7 @@ describe("a metal's oxo ion on its own", () => {
 });
 
 describe('a singly charged inorganic ion given as a label', () => {
-  // (Red Book 2005, table IX, by formula)
+  // (IUPAC Red Book 2005, ISBN 0-85404-438-8, table IX, by formula; no source needed: each formula's atoms, with one −)
   it.each([
     ['ClO4', '[O-][Cl+3]([O-])([O-])[O-]'], ['ClO3', '[O-][Cl+2]([O-])[O-]'], ['BrO3', '[O-][Br+2]([O-])[O-]'], ['IO4', '[O-][I+3]([O-])([O-])[O-]'],
     ['NO3', '[O-][N+](=O)[O-]'], ['NO2', 'O=N[O-]'], ['HSO4', 'OS(=O)(=O)[O-]'], ['H2PO4', 'OP(O)(=O)[O-]'], ['PF6', 'F[P-](F)(F)(F)(F)F'], ['SbF6', 'F[Sb-](F)(F)(F)(F)F'],
@@ -114,6 +115,7 @@ describe('a singly charged inorganic ion given as a label', () => {
     expect(paths(label, -1, true)).toEqual(all(label, -1, smiles));
   });
   it('sulfate with its 2− has no valence warning', () => {
+    // (no source needed: SO4 with two −)
     expect(paths('SO4', -2, true)).toEqual(all('SO4', -2, '[O-]S(=O)(=O)[O-]'));
   });
   it('S2, O2 and O3 with a − and the electron drawn too have one unpaired electron', () => {
@@ -136,6 +138,7 @@ it('Expand Label on a CBF3 with two bonds and a − keeps one minus', () => {
     doc.addBond(lab, doc.addAtom(40, 0, 6).id, 2, 'solid');
   });
   const before = engine(doc);
+  // (no source needed: as drawn, its one − on boron)
   expect(before).toBe(canon('CC(=C)[B-](F)(F)F'));
   const mb = RDKit.get_mol(inPlaceSmiles(doc, doc.atoms.get(lab)!)!).get_molblock();
   doc.edit('Expand Label', () => { expandInPlace(doc, lab, mb); });
@@ -154,9 +157,11 @@ describe('a phosphate with its 2− beside it in a numbered repeat', () => {
         const [l, r] = bracketsAround({ x1: 6, y1: -16, x2: 31, y2: 24 }, 'square');
         doc.addShape(l); doc.addShape({ ...r, repeat: '3' });
       });
+      // (no source needed: the repeat unit three times)
       const want = canon('CCC(OP(=O)([O-])[O-])CC(OP(=O)([O-])[O-])CC(OP(=O)([O-])[O-])C');
       expect(canon(writeMolFile(doc).text)).toBe(want);
       const again = sceneToDoc(readScene(fmt, write(doc))!, doc.style, null, { fromFile: true }).doc;
+      // (no source needed: the label and charge as drawn)
       if (fmt === 'mol') expect(labels(again)).toEqual([['OPO3', -2]]);
       expect(canon(writeMolFile(again).text)).toBe(want);
     });
