@@ -7,12 +7,14 @@
 
 import { isMetalAtom, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
-import { aromaticBondInRing } from './aromatic';
+import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
+import { diatomicBridge } from './diatomic-bridge';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { atomCharge } from '../label-charge';
+import { labelMarksGoTo } from './label-own-marks';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -157,15 +159,22 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   // a dative bond leaves both atoms' valences as they were (H3N→BF3); a bond to a metal may be
   // a lone pair the atom gives it (PPh3, a bridging Cl, a pyridine N), so it may go past the valence
   let toMetal = 0, partial = false;
+  // (the 1½ ring bonds of an atom with four bonds or more, as a sugar ring's in some old files, can only be
+  // single where the ring has no alternating double bonds: looked for only there, as a flat ring atom has three)
+  const drawn = (doc.adj.get(a.id) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!));
+  const single = drawn.length > 3 ? drawnAsSingle(doc, drawn.filter((bid) => doc.bonds.get(bid)!.order === 1.5)) : null;
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     if (b.order === PARTIAL) partial = true;
     if (outsideValence(b)) continue;
     // a 1½ bond in no ring can't be aromatic: it is drawn, and counts, as single
-    orders.push(b.order === 1.5 && !aromaticBondInRing(doc, bid) ? 1 : b.order);
+    orders.push(b.order === 1.5 && (single?.has(bid) || !aromaticBondInRing(doc, bid)) ? 1 : b.order);
     if (isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1))) toMetal++;
   }
-  const isotope = a.isotope && !isotopeOk(a.z, a.isotope) ? `There is no isotope ${a.isotope}${SYMBOLS[a.z] ?? ''}.` : null;
+  // (a mass number above hydrogen's on a label typed hydrogen first, ¹³C on HC or HOCH2, is its heavy atom's)
+  const headZ = a.z === 1 && a.isotope > 3 && a.label && !a.group ? labelGraph(a.label)?.atoms[0]?.z : undefined;
+  const isoZ = headZ !== undefined && labelMarksGoTo(a.z, headZ, a.label, a.isotope) ? headZ : a.z;
+  const isotope = a.isotope && !isotopeOk(isoZ, a.isotope) ? `There is no isotope ${a.isotope}${SYMBOLS[isoZ] ?? ''}.` : null;
   // an atom in a transition state is part way between its valences
   if (a.attach || a.multi || partial) { if (isotope) out.push(isotope); return out; }
   // metals: no valence check (how many ligands a metal holds varies too much)
@@ -187,6 +196,8 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   const ext = a.label && toMetal && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
   if (a.label) {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
+    // (N2 or O2 between two atoms, one bond on each of its atoms: within their valences)
+    else if (diatomicBridge(doc, a)) { /* nothing to say */ }
     else if (!atomLabelGraph(a, ext)) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
@@ -275,6 +286,99 @@ export function isLoneBond(doc: Doc, b: Bond): boolean {
 }
 
 const LONE_BOND = 'A single bond on its own reads as ethane. If it is meant as a line, draw it with the line tool.';
+const PART_AROMATIC = 'This aromatic bond counts as a single bond, because it is not in a complete aromatic ring. Make every bond of the ring aromatic, or draw double bonds.';
+const LONE_AROMATIC_RING = 'This ring is drawn aromatic but counts as single bonds, because its atoms can\'t each have a double bond. Give it its charge, or bond a metal to its middle.';
+const NOT_AROMATIC_RING = 'This ring is drawn aromatic but counts as single bonds, because its atoms can\'t each have a double bond. Draw its single and double bonds instead.';
+const LIGAND_ON_LINES = 'This ligand is drawn aromatic but counts as single bonds, so its hydrogens are wrong. Bond the metal to its middle instead of to its atoms.';
+/** The largest ring looked for through an aromatic bond that is in no aromatic ring: larger ones are too slow to look for in a big drawing. */
+const PART_RING_LIMIT = 24;
+
+/** Whether an aromatic bond is drawn as one line, with no circle in its ring to say what it is (a file's ring with one has both). */
+const looksPlain = (b: Bond) => !!b.plain && !b.circle;
+
+/**
+ * Those of these bonds that are drawn as aromatic but count as single in the formula, the mass and SMILES
+ * (aromaticAsSingle): the three double bonds of a pyridine made aromatic and the bonds between them not, say, which
+ * reads as piperidine. Not one drawn as a plain line, as some files have single bonds, nor one of a Cp ring or allyl a
+ * metal is bonded to the middle of, which is written with its metal, or to each atom of where that gives each its
+ * hydrogens (C5H5 and C3H5, not Cp* or an indenyl), nor one out of a true aromatic
+ * ring, as some files draw toluene's CH3, which can only be single. A ring aromatic all the way around that has no
+ * Kekulé structure (a Cp ring with no charge or metal yet) has one warning, on its first bond. Gives each bond's warning.
+ */
+function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
+  const drawn = [...bonds].filter((b) => b.order === 1.5 && !looksPlain(b));
+  const out = new Map<number, string>();
+  if (!drawn.length) return out;
+  // the bonds within an odd ring or chain with a metal on its middle, of the ring systems these bonds are in: the
+  // engine's file has them written out already (molfile.ts), and takes the rings fused to them on their own
+  const written = new Map<number, number>();
+  if (doc.centresOf.size) {
+    const seen = new Set(drawn.map((b) => b.id));
+    for (const id of seen) {
+      const b = doc.bonds.get(id)!;
+      for (const a of [b.a1, b.a2]) {
+        for (const n of doc.adj.get(a) ?? []) if (doc.bonds.get(n)!.order === 1.5) seen.add(n);
+        for (const c of doc.centresOf.get(a) ?? []) {
+          const p = doc.atoms.get(c);
+          if (!p?.multi || p.variable || p.multi.length % 2 === 0 || !doc.degree(c)) continue;
+          const o = b.a1 === a ? b.a2 : b.a1;
+          if (p.multi.includes(o)) written.set(id, 1);
+        }
+      }
+    }
+  }
+  // (with the 1½ bonds next to each: whether one out of a ring can only be single depends on the ring, which an edit
+  // near its far end alone doesn't bring in)
+  const near = drawn.flatMap((b) => [b.a1, b.a2].flatMap((a) => (doc.adj.get(a) ?? []).filter((n) => doc.bonds.get(n)!.order === 1.5)));
+  const single = aromaticAsSingle(doc, new Set([...drawn.map((b) => b.id), ...near].filter((id) => !written.has(id))), written);
+  // A ring or allyl drawn with a bond from the metal to each of its carbons: single bonds give a carbon its hydrogens where
+  // it has two other bonds at most (CH of C5H5), but one too many where it has a third, to a substituent or a fused ring.
+  const metals = (id: number) => doc.neighbors(id).filter((n) => isMetalAtom(n));
+  const onMetal = (b: Bond) => { const m = metals(b.a1); return m.length > 0 && metals(b.a2).some((x) => m.includes(x)); };
+  const rightOnMetal = (id: number) => {
+    const a = doc.atoms.get(id)!;
+    return a.z === 6 && !a.label && !a.charge && !a.radical && metals(id).length === 1 && doc.degree(id) <= 3;
+  };
+  // An atom of an aromatic ring, drawn with 1½ or alternating bonds: a bond out of the ring at it can only be single.
+  const ofAromatic = (id: number) => (doc.adj.get(id) ?? []).some((n) => {
+    const b = doc.bonds.get(n)!;
+    if (b.order === 2) return !!doc.ringThroughBond(n);
+    return b.order === 1.5 && (written.has(n) || (aromaticBondInRing(doc, n) && (onMetal(b) || !single.has(n))));
+  });
+  const covalent = (b: Bond) => !outsideValence(b) && !isMetalAtom(doc.atoms.get(b.a1)) && !isMetalAtom(doc.atoms.get(b.a2));
+  const seen = new Set<number>();
+  for (const b of drawn) {
+    if (!single.has(b.id) || written.has(b.id)) continue;
+    if (!aromaticBondInRing(doc, b.id)) {
+      if (onMetal(b) && rightOnMetal(b.a1) && rightOnMetal(b.a2)) continue;
+      // (one in a ring that is aromatic only part of the way around is warned about, beside a benzene ring too)
+      if ((!ofAromatic(b.a1) && !ofAromatic(b.a2)) || doc.ringThroughBond(b.id, PART_RING_LIMIT, covalent)) out.set(b.id, onMetal(b) ? LIGAND_ON_LINES : PART_AROMATIC);
+      continue;
+    }
+    if (seen.has(b.id)) continue;
+    // the ring system, whichever of its bonds is met first
+    const system = new Set([b.id]), atoms = new Set<number>();
+    for (const id of system) {
+      const x = doc.bonds.get(id)!;
+      for (const a of [x.a1, x.a2]) {
+        atoms.add(a);
+        for (const n of doc.adj.get(a) ?? []) if (single.has(n) && !written.has(n) && aromaticBondInRing(doc, n)) system.add(n);
+      }
+    }
+    for (const id of system) seen.add(id);
+    const lines = new Map<number, number>();
+    for (const a of atoms) for (const m of metals(a)) lines.set(m.id, (lines.get(m.id) ?? 0) + 1);
+    if ([...lines.values()].includes(atoms.size) && [...atoms].every(rightOnMetal)) continue;
+    let first = b.id;
+    for (const id of system) { const x = doc.bonds.get(id)!; if (id < first && !looksPlain(x)) first = id; }
+    // (one odd ring of atoms with room for a double bond, Cp or a tropylium ring: a charge or a metal is what it lacks)
+    const lacksCharge = system.size === atoms.size && atoms.size % 2 === 1
+      && [...atoms].every((a) => doc.degree(a) <= 3 && !(doc.adj.get(a) ?? []).some((n) => doc.bonds.get(n)!.order >= 2));
+    out.set(first, [...lines.values()].some((k) => k >= 2) ? LIGAND_ON_LINES : lacksCharge ? LONE_AROMATIC_RING : NOT_AROMATIC_RING);
+  }
+  return out;
+}
+
 const ON_ATOM = 'This atom is almost on top of another one, and the two are not joined.';
 const ON_BOND = 'This atom sits on a bond it is not part of.';
 
@@ -298,6 +402,8 @@ export class StructureChecks {
   private watch: AtomWatch;
   /** Atoms linked by closeness (either way round), so moving one re-checks the other. */
   private links = new Map<number, Set<number>>();
+  /** The atoms each multicenter point stood for when last looked at. */
+  private centres = new Map<number, number[]>();
 
   constructor(private doc: Doc) {
     this.watch = doc.watchAtoms();
@@ -321,8 +427,10 @@ export class StructureChecks {
       this.atoms.clear();
       this.bonds.clear();
       this.links.clear();
-      for (const a of doc.atoms.values()) this.checkAtom(a, null);
+      this.centres.clear();
+      for (const a of doc.atoms.values()) { this.checkAtom(a, null); if (a.multi) this.centres.set(a.id, a.multi); }
       for (const b of doc.bonds.values()) if (isLoneBond(doc, b)) this.bonds.set(b.id, [LONE_BOND]);
+      for (const [id, says] of partAromatic(doc, doc.bonds.values())) this.bonds.set(id, [says]);
       this.version++;
       return null;
     }
@@ -341,8 +449,12 @@ export class StructureChecks {
         add(o);
       }
       this.links.delete(id);
-      // and so do atoms that a changed atom's bonds now run over
       const a = doc.atoms.get(id);
+      // the ring a metal is, or was, on the middle of: whether its aromatic bonds count as single depends on it
+      for (const m of [...(this.centres.get(id) ?? []), ...(a?.multi ?? [])]) if (doc.atoms.has(m)) { aromatic.add(m); add(m); }
+      if (a?.multi) this.centres.set(id, a.multi);
+      else this.centres.delete(id);
+      // and so do atoms that a changed atom's bonds now run over
       if (!a) continue;
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
@@ -393,6 +505,9 @@ export class StructureChecks {
       }
     }
     const changed: number[] = [];
+    // (as checkAtom adds atoms only for closeness, the bonds to look at are those of the atoms queued now)
+    const part = partAromatic(doc, new Set(queue.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!))));
+    const looked = new Set(queue);
     for (let k = 0; k < queue.length; k++) {
       const id = queue[k];
       const a = doc.atoms.get(id);
@@ -405,11 +520,12 @@ export class StructureChecks {
       if (!sameList(before, this.atoms.get(id))) changed.push(id);
       for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
-        const had = this.bonds.has(bid);
-        const lone = isLoneBond(doc, b);
-        if (lone && !had) this.bonds.set(bid, [LONE_BOND]);
-        else if (!lone && had) this.bonds.delete(bid);
-        if (lone !== had) changed.push(b.a1, b.a2);
+        const had = this.bonds.get(bid)?.[0];
+        const says = isLoneBond(doc, b) ? LONE_BOND : part.get(bid);
+        if (says === had || (had && had !== LONE_BOND && !looked.has(id))) continue;
+        if (says) this.bonds.set(bid, [says]);
+        else this.bonds.delete(bid);
+        changed.push(b.a1, b.a2);
       }
     }
     // bonds that no longer exist

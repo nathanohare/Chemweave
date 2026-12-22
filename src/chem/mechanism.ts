@@ -12,7 +12,7 @@ import { bondWidths, doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, arcCenter, DEG, dist, distToSegment, dot, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { bezPathAt, bezPoints, chordLocal, chordPoint } from '../objects';
+import { bezPathAt, bezPoints, chordLocal, chordPoint, isElbow } from '../objects';
 import { makePin, shapeAxis } from './pins';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { throughPoints } from '../arrow-path';
@@ -44,6 +44,12 @@ export interface PushArrow {
 export interface PushOpts {
   /** +1 or −1: bend (the first bend, for an S) to the left or right of the line from start to end. */
   side?: number;
+  /**
+   * Where the pointer went on its way, from its press to where it is (when it swung out, and no
+   * `side` is given): bend to the side of the line from the arrow's tail to what it points at that
+   * the path's point farthest from the pointer's own line (its first point to its last) is on.
+   */
+  swungPath?: readonly Vec[];
   /** Draw it as an S (two bends); otherwise an S only where one curve can't keep clear. */
   s?: boolean;
   /** Never an S (a single curve, even through the structure). */
@@ -94,6 +100,8 @@ function stopAt(doc: Doc, m: Measure, id: number, d: Vec, end: 'start' | 'end' =
  * bond length.
  */
 export const arrowGaps: { start: number | null; end: number | null } = { start: null, end: null };
+/** The gap an automatic one leaves between an arrow's end and a label at this bond length, in points. */
+export const autoArrowGap = (bondLength: number): number => CLEAR * bondLength;
 /** The widest gap Settings allows between an arrow's end and what it starts or ends at, in points. */
 export const ARROW_GAP_MAX = 20;
 
@@ -191,8 +199,8 @@ function endPair(doc: Doc, e: PushEnd): [number, number] | null {
   return [b.a1, b.a2];
 }
 
-/** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line. */
-const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid';
+/** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line (not one drawn as a plain line, `plain`). */
+const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle && !b.plain)) && (b.display ?? 'solid') === 'solid';
 
 /** Which side a double bond's second line is on when the renderer isn't there to say: as set, else inside its ring, else centred. */
 function sideOf(doc: Doc, b: Bond): number {
@@ -328,7 +336,7 @@ export function pushArrow(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, opts
 function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOpts): PushArrow | null {
   // a shape to keep is drawn as given (through the S branch, which takes its controls)
   if (o.keep?.length) o = { ...o, s: true, arcOnly: false };
-  const side = o.side;
+  let side = o.side;
   const L = doc.style.bondLength;
   let c0 = centreOf(doc, from);
   const c1 = centreOf(doc, to);
@@ -365,6 +373,18 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   if (chord < 1e-6) return null;
   const u = norm(sub(c1, tail));
   const left = perp(u);
+  // (a swing of the pointer: where it swung out to is the path's point farthest from the pointer's
+  // own line, from where it was pressed to where it is, so a long bond end the arrow snaps to does
+  // not pick another point; the side is the side of this line, the one the arrow bends from, that
+  // point is on, so the two never disagree; coordinators #1174)
+  if (side === undefined && o.swungPath?.length) {
+    const path = o.swungPath, p0 = path[0], p1 = path[path.length - 1];
+    const along = Math.hypot(p1.x - p0.x, p1.y - p0.y) > 1e-6 ? perp(norm(sub(p1, p0))) : left;
+    let far: Vec | null = null, most = 0;
+    for (const q of path) { const v = Math.abs(dot(sub(q, p0), along)); if (v > most) { most = v; far = q; } }
+    const v = far ? dot(sub(far, tail), left) : 0;
+    if (Number.isFinite(v) && v !== 0) side = Math.sign(v);
+  }
 
   // which way it bends: as asked; else the way the lone pair points; else away from the structure
   let bend = side;
@@ -659,12 +679,12 @@ export function arrowPath(r: Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pi
 }
 
 /** Every arrow's line and head (worked out once for each version of the drawing). */
-const arrowLines = new WeakMap<Doc, { version: number; lines: { id: number; pts: Vec[]; head: Vec; heads: boolean }[] }>();
+const arrowLines = new WeakMap<Doc, { version: string; lines: { id: number; pts: Vec[]; head: Vec; heads: boolean }[] }>();
 function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: boolean }[] {
   const got = arrowLines.get(doc);
-  if (got && got.version === doc.version) return got.lines;
-  const lines = [...doc.arrows.values()].filter((r) => !r.elbow).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
-  arrowLines.set(doc, { version: doc.version, lines });
+  if (got && got.version === doc.stamp) return got.lines;
+  const lines = [...doc.arrows.values()].filter((r) => !isElbow(r)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
+  arrowLines.set(doc, { version: doc.stamp, lines });
   return lines;
 }
 

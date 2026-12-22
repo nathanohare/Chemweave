@@ -1,7 +1,7 @@
 // Small windows that ask for a value or two (Rotate…, Scale…). The desktop app can't rely on
 // the browser's own prompt boxes, so these are drawn by the page.
 
-import { bindNumericStep, keepInRange } from './num-range';
+import { bindNumericStep, keepInRange, setAutoNumber } from './num-range';
 import { previewSlot, showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 export interface Field {
@@ -25,6 +25,8 @@ export interface Field {
   max?: number;
   /** Increment for a number box's spinner and Up/Down arrows (Shift: ×5). */
   step?: number;
+  /** What a blank number box stands for when its placeholder is a word ("Automatic"): its first step goes from here. */
+  auto?: number;
   /** Visually indent a dependent sub-option under the setting above it. */
   indent?: boolean;
   /** Optional rich HTML example badge shown beside the control (e.g. `PdCl2 → <b>PdCl<sub>2</sub></b>`). */
@@ -169,6 +171,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         }
         inp.value = f.value;
         if (f.placeholder) inp.placeholder = f.placeholder;
+        if (f.auto !== undefined) setAutoNumber(inp, f.auto);
         if (f.suggestions) {
           const dl = document.createElement('datalist');
           dl.id = `ask-list-${f.name}-${Math.random().toString(36).slice(2, 8)}`;
@@ -404,6 +407,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       form.addEventListener('focusin', (e) => { focused = fieldOf(e.target); moved(); });
       form.addEventListener('focusout', (e) => { if (!fieldOf(e.relatedTarget)) { focused = undefined; moved(); } });
     }
+    // (a page of the Settings window takes no focus: src/ui/dialog-host.ts)
+    if (d.classList.contains('embedded')) return;
     const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color], :disabled), textarea:not(:disabled)');
     first?.focus();
     first?.select();
@@ -417,7 +422,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
  * have it), and more about it behind an "i" beside the title; resolves with the choice picked.
  * Escape, or closing the window, picks `dismiss`.
  */
-export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean }[], dismiss: T, info?: string): Promise<T> {
+export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean; /** Not pressed by the second click of a double-click that began on what was there before the window. */ careful?: boolean }[], dismiss: T, info?: string): Promise<T> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask';
@@ -442,13 +447,18 @@ export function askChoice<T extends string>(title: string, message: string, choi
     };
     let primary: HTMLButtonElement | null = null;
     let focused: HTMLButtonElement | null = null;
+    const shown = performance.now();
     for (const c of choices) {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = c.label;
       if (c.primary) { b.className = 'primary'; primary = b; }
       if (c.focus) focused = b;
-      b.addEventListener('click', () => done(c.value));
+      b.addEventListener('click', (e) => {
+        // (a key press has detail 0; some browsers count the clicks afresh on a new element, so the time counts too)
+        if (c.careful && (e.detail > 1 || (e.detail > 0 && performance.now() - shown < 500))) return;
+        done(c.value);
+      });
       buttons.append(b);
     }
     form.append(h, p, buttons);

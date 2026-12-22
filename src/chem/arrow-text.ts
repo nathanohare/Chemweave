@@ -8,12 +8,14 @@
 import type { Arrow, ArrowTextSide, Caption, Doc, Justify, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, mul } from '../geom';
+import { isElbow } from '../objects';
 import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
-import { atomsOf, moveItemShape, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { isNumberedList, STEP_MARK } from './step-list';
+import { moveItem, structureMover } from './move-structure';
 
 export { isNumberedList };
 import { alignFor, alignOn, fittedLength, justifyFor, labelsOf, lineStart, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
@@ -150,7 +152,7 @@ export function plainReactionArrow(r: Arrow, doc?: Doc): boolean {
 
 /** An arrow that can show text guides at all: straight, on its own (not a connector or a cycle's reagent arrow). */
 export function canShowGuides(r: Arrow): boolean {
-  return !r.sweep && !r.bez?.length && !r.from && !r.to && !r.elbow && r.reagentFor === undefined;
+  return !r.sweep && !r.bez?.length && !r.from && !r.to && !isElbow(r) && r.reagentFor === undefined;
 }
 
 /** Does this arrow show its text guides? As set for it, else only a plain reaction arrow. */
@@ -167,7 +169,7 @@ export function takesHelpers(r: Arrow, doc?: Doc): boolean {
  * The size new text beside arrows takes: the drawing style's (Drawing Style > Text above and below
  * arrows, and Results under arrows), else the captions'.
  */
-export const textSize = (doc: Doc, side: ArrowSide = 'above'): number => {
+export const textSize = (doc: Pick<Doc, 'style'>, side: ArrowSide = 'above'): number => {
   const ratioSize = doc.style.arrowTextSizeRatio !== undefined
     ? Math.min(72, Math.max(4, Math.round(doc.style.labelSize * doc.style.arrowTextSizeRatio * 10) / 10))
     : undefined;
@@ -176,7 +178,7 @@ export const textSize = (doc: Doc, side: ArrowSide = 'above'): number => {
 };
 
 /** Its font, where not the captions'. */
-export const textFont = (doc: Doc, side: ArrowSide = 'above'): string | undefined =>
+export const textFont = (doc: Pick<Doc, 'style'>, side: ArrowSide = 'above'): string | undefined =>
   (side === 'results' ? doc.style.resultsTextFont : undefined) ?? doc.style.arrowTextFont;
 
 /** How new text's lines line up, on one side of an arrow (`r`: that arrow's own choice first). */
@@ -199,6 +201,18 @@ export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
   const runs: TextRun[] = [];
   for (let i = 0; i < text.length; i++) runs.push({ ...look, text: text[i], ...(subs.has(i) ? { sub: true } : {}) });
   return rt.normalizeRuns(runs);
+}
+
+/**
+ * A caption's runs with their text changed to `text`, typed in a plain field: the start and end
+ * that stayed keep their formatting (the italic n of n-BuLi), and only what changed between them is
+ * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts.
+ */
+function retypedRuns(runs: TextRun[], text: string): TextRun[] {
+  const { start, end, tail } = rt.changedRange(plainText(runs), text);
+  const like = rt.lookOnly(rt.typingStyle(runs, start, end, {}));
+  const typed = rt.sliceRuns(textRuns(text, [like]), start, text.length - tail);
+  return rt.replaceRange(runs, start, end, typed);
 }
 
 /**
@@ -277,19 +291,14 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
     const together = atomsOf(moving);
-    for (const it of moving) moveItem(doc, it, d, together);
+    const move = structureMover(doc);
+    for (const it of moving) moveItem(doc, it, d, together, move);
   }
   lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }
 
 /** The captions of a list still in the drawing, as they are now. */
 const live = (doc: Doc, cs: Caption[]): Caption[] => cs.map((c) => doc.captions.get(c.id)).filter((c): c is Caption => !!c);
-
-function moveItem(doc: Doc, it: Item, d: Vec, together: ReadonlySet<number>): void {
-  if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
-  else if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-  else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
-}
 
 /** A caption just added beside an arrow: counted as its text, then the arrow fitted and the text lined up. */
 export function adoptSideCaption(doc: Doc, m: Measure, r0: Arrow, id: number, side: ArrowSide): void {
@@ -320,7 +329,7 @@ export function setSideText(doc: Doc, m: Measure, r: Arrow, side: ArrowSide, tex
   if (cur) {
     if (plainText(cur.runs) === t) return;
     if (!t.trim()) doc.removeCaption(cur.id);
-    else doc.updateCaption(cur.id, { runs: textRuns(t, cur.runs) });
+    else doc.updateCaption(cur.id, { runs: retypedRuns(cur.runs, t) });
     fitArrowToText(doc, m, r);
     return;
   }

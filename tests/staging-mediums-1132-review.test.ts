@@ -19,11 +19,17 @@ vi.mock('@tauri-apps/api/core', () => ({
     if (cmd === 'write_lock_file' || cmd === 'remove_lock_file') return;
     if (cmd === 'path_exists') return disk.has(a.path);
     if (cmd === 'file_held') return false;
+    // (the desktop app's own look at a path not written as a share's: none here is on one)
+    if (cmd === 'path_on_network') return false;
     if (cmd === 'file_stamp') return null;
     if (cmd === 'who_am_i') return { user: 'jdoe', host: 'EXAMPLE-PC' };
     throw new Error('unexpected ' + cmd);
   },
 }));
+
+// (the desktop app's question is drawn by the page: window.confirm gives a promise there, not an answer)
+const dialog = vi.hoisted(() => ({ ask: vi.fn(async (_title: string, _message: string) => 'cancel') }));
+vi.mock('../src/ui/ask', () => ({ ask: async () => null, askChoice: dialog.ask }));
 
 import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
@@ -65,12 +71,14 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
 
   it('asks first, and reads none of them on No', async () => {
     const text = setUp();
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const ask = dialog.ask.mockClear().mockResolvedValue('cancel');
     const { ws, flashes } = workspace();
     ws.fromLink = 1;
     await ws.openWorkspace(text, 'C:\\Work\\P.ciworkspace');
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(String(ask.mock.calls[0][0])).toContain(FAR);
+    expect(String(ask.mock.calls[0][1])).toContain(FAR);
+    expect(ask.mock.calls[0][0]).toBe('Open This File?');
+    expect(String(ask.mock.calls[0][1])).toMatch(/lists a file on[^]*Open it\?/);
     expect(reads).not.toContain(FAR);
     expect(reads).toContain('C:\\Work\\a.cdxml');
     expect(flashes.at(-1)).toMatch(/Not opened \(on another computer\)/);
@@ -78,7 +86,7 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
 
   it('opens them on Yes, and a workspace opened by the person asks nothing', async () => {
     const text = setUp();
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const ask = dialog.ask.mockClear().mockResolvedValue('open');
     const { ws } = workspace();
     ws.fromLink = 1;
     await ws.openWorkspace(text, 'C:\\Work\\P.ciworkspace');

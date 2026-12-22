@@ -1,13 +1,14 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
-import { Doc, applyBase, frozenStereo } from '../model';
+import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { fragSpans, fragAtomsIn } from './kept-refs';
+import { repeatBracketsOf } from '../chem/move-structure';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
@@ -44,6 +45,7 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
         copy.runs = applyBase(copy.runs, doc.textStyles?.[copy.ph]);
         delete copy.ph;
         delete copy.boxH;
+        delete copy.inBox;
       }
       out.addCaption(copy);
       seen(id);
@@ -93,7 +95,7 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
   // (the R/S and E/Z labels the chemistry engine worked out for what is copied, as they are now, and
   // whether only highlights are drawn: a picture made from the copy shows what the drawing shows.
   // Ids are the same in the copy)
-  out.stereo = frozenStereo(doc.stereo, out.atoms.keys(), out.bonds.keys());
+  carryStereo(out, doc.stereo);
   out.onlyHighlights = doc.onlyHighlights;
   return out;
 }
@@ -115,12 +117,15 @@ export function holdsRef(d: Doc, ref: string): boolean {
 /**
  * The ids of what extractDrawing copies of `sel` (everything when it is null): with what its
  * frames hold, a selected bond's atoms, the bonds between selected atoms, a ring's middle with its
- * atoms and the ring fills of rings copied whole. Cut watches these for changes while it copies
- * (editor/cut-guard.ts).
+ * atoms, the ring fills of rings copied whole and the repeat brackets of groups copied whole. Cut watches these for changes while it copies
+ * (editor/cut-guard.ts). The bonds left out (Selection.leftOut) stay named in it, so a copy made of
+ * these ids leaves them out too.
  */
 export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // (a compound object's parts as Delete takes them, a diagram's structures and their linked text
   // too, so a cut copies all it deletes; coordinators #796, from #350)
+  // (bonds Shift+clicked out of the selection, which Delete leaves: not copied, coordinators #1158)
+  const leftOut = sel?.leftOut;
   if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
@@ -135,11 +140,14 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
     const ca = doc.atoms.get(c);
     if (ca?.multi?.every((m) => atoms.has(m)) && doc.neighbors(c).some((n) => atoms.has(n.id))) atoms.add(c);
   }
-  if (sel) for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
+  if (sel) for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2) && !leftOut?.has(b.id)) bonds.add(b.id);
   // ring fills come along with their rings, picked or not
   const shapes = new Set<number>(sel ? sel.shapes : doc.shapes.keys());
   if (sel) for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring?.length && s.ring.every((a) => atoms.has(a))) shapes.add(s.id);
-  return { atoms, bonds, captions: new Set(sel ? sel.captions : doc.captions.keys()), arrows: new Set(sel ? sel.arrows : doc.arrows.keys()), shapes };
+  // so do the repeat brackets of groups copied whole, locked ones too: without them the copy is another
+  // compound (CH3-[CH2]4-CH3 would be propane)
+  if (sel) for (const id of repeatBracketsOf(doc)(atoms)) shapes.add(id);
+  return { atoms, bonds, captions: new Set(sel ? sel.captions : doc.captions.keys()), arrows: new Set(sel ? sel.arrows : doc.arrows.keys()), shapes, ...(leftOut?.size ? { leftOut } : {}) };
 }
 
 /**

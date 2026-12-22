@@ -3,10 +3,11 @@
 // the picture of a drawing shown to the assistant.
 
 import { readFile, stat } from 'node:fs/promises';
-import { OUT_FORMATS, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing, type PagedInput } from './ops';
+import { OUT_FORMATS, figureTransformNote, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing, type PagedInput } from './ops';
 import { picturePng, checkColor, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
+import { labelsReady } from './engine';
 
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 
@@ -57,15 +58,17 @@ export function previewBackground(p: Picture): string {
  */
 export async function view(d: Drawing, strict = false): Promise<Content[]> {
   try {
+    const labels = await labelsReady(d.doc);
     const p = recordPicture(d.doc, 4, undefined, cliMeasure);
     if (!p) return [];
     const side = Math.max(p.box.x2 - p.box.x1, p.box.y2 - p.box.y1, 1);
     // (150 dpi, or less so the longest side fits)
     const { png, dpi, notes } = await picturePng(p, { dpi: Math.min(150, (VIEW_SIDE / side) * 72), background: previewBackground(p) });
+    const turned = figureTransformNote(d, 'png').map((n) => `Picture: ${n.replace('written here', 'shown here')}.`);
     const small = dpi < READABLE_DPI ? [`The drawing is large, so this picture is only ${dpi} dpi and small text may not be readable; convert_file to PNG at a higher dpi shows it in detail.`] : [];
     return [
       { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' },
-      ...[...small, ...notes.map((n) => `Picture: ${n}.`)].map((text) => ({ type: 'text' as const, text })),
+      ...[...turned, ...small, ...labels, ...notes.map((n) => `Picture: ${n}.`)].map((text) => ({ type: 'text' as const, text })),
     ];
   } catch (e) {
     if (strict) throw new Error(`No picture could be made: ${(e as Error).message}`);

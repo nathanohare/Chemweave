@@ -4,8 +4,9 @@
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, metalFormula } from './elements';
+import { diatomicBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -24,6 +25,8 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
 export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boolean; look?: Bond } = {}): boolean {
   if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
   if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
+  // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R: diatomicBridge)
+  if (diatomicBridge(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + o.order, 0);
@@ -66,7 +69,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   if (!NICKNAMES[body]) body = metalFormula(body);
-  const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
+  const names = ligandTokens(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
   const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
   const starts = tokenStarts(g, body);
   const bonds = kekulize(g);
@@ -253,7 +256,7 @@ export function drawnComplex(g: MiniGraph, body: string, ext = 0): MiniGraph | u
   const find = (i: number): number => (part[i] === i ? i : (part[i] = find(part[i])));
   for (const b of d.bonds) if (b.order !== 9 && !metal(b.a) && !metal(b.b)) part[find(b.a)] = find(b.b);
   const names = new Map<string, string>();
-  for (const t of tokenize(body)) if (t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]) names.set(groupFormula(parseSmiles(NICKNAMES[t.text]), 0), t.text);
+  for (const t of ligandTokens(body)) if (t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]) names.set(groupFormula(parseSmiles(NICKNAMES[t.text]), 0), t.text);
   const sideOn = new Set<number>();
   for (const b of d.bonds) {
     if (b.order !== 9 || sideOn.has(find(b.a))) continue;
@@ -271,7 +274,7 @@ export function drawnComplex(g: MiniGraph, body: string, ext = 0): MiniGraph | u
   // (counted through the parentheses as tokenStarts reads them, so Pd(dppf)2 holds two Fe)
   const counts: Map<number, number>[] = [new Map()];
   const add = (into: Map<number, number>, z: number, n: number) => into.set(z, (into.get(z) ?? 0) + n);
-  for (const t of tokenize(body)) {
+  for (const t of ligandTokens(body)) {
     if (t.kind === 'other' && t.text === '(') { counts.push(new Map()); continue; }
     if (t.kind === 'other' && t.text === ')' && counts.length > 1) {
       const inner = counts.pop()!;
@@ -294,13 +297,19 @@ export function drawnComplex(g: MiniGraph, body: string, ext = 0): MiniGraph | u
 }
 
 /**
+ * A formula's tokens with the groups written out as formulas in it made one, as the label reader
+ * makes them: the (NCMe) or (NCCH3) of PdCl2(NCMe)2 is acetonitrile, which gives its metal a pair.
+ */
+const ligandTokens = (body: string) => formulaGroups(tokenize(body));
+
+/**
  * The written part (an element or an abbreviation) whose first atom each atom of a formula's graph is, when
  * the graph is the label read from left to right (every part's atoms one after another, a group
  * repeated as often as its count); null when the atoms don't add up to that.
  */
 function tokenStarts(g: MiniGraph, body: string): Map<number, { text: string; kind: string }> | null {
   const stack: { text: string; kind: string; atoms: number }[][] = [[]];
-  for (const t of tokenize(body)) {
+  for (const t of ligandTokens(body)) {
     if (t.kind === 'other' && t.text === '(') { stack.push([]); continue; }
     if (t.kind === 'other' && t.text === ')') {
       const inner = stack.pop();

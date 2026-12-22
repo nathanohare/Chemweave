@@ -104,6 +104,22 @@ describe('Document: moving and sizing objects with the mouse is one undo step', 
     checkUndo(dm, f, () => drag(dm, f, 1, 1, 40, 30));
   }, 60000);
 
+  it('moves a small shape dragged by its middle, and sizes it by its corner', async () => {
+    const small = { kind: 'textbox' as const, geo: 'rect', runs: [], w: 12, h: 9, float: { wrap: 'front' as const, x: 60, y: 30 } };
+    for (const [at, moved] of [[0.5, true], [1, false]] as const) {
+      const { dm, f } = await withObject(small), was = f.t.objects[1] as typeof small;
+      drag(dm, f, at, at, 40, 30);
+      const now = f.t.objects[1] as typeof small;
+      expect([now.w === was.w && now.h === was.h, now.float.x > was.float.x + 20]).toEqual([moved, moved]);
+    }
+  });
+
+  it('is found a little beside a very thin shape', async () => {
+    const { dm, f } = await withObject({ kind: 'textbox', geo: 'rect', runs: [], w: 100, h: 1.5, float: { wrap: 'front', x: 60, y: 60 } });
+    const o = placed(dm, f), v = view(dm), at = v.toScreen(o.x + 50, o.y + 3.5), found = (y: number) => (dm as never as { objectAt(x: number, y: number): number | null }).objectAt(at.x, at.y + y);
+    expect([found(0), found(20)]).toEqual([1, null]);
+  });
+
   it('a shape: sized by its corner', async () => {
     const { dm, f } = await withObject({ kind: 'textbox', geo: 'rect', runs: [{ text: '' }], w: 100, h: 60, float: { wrap: 'square', x: 60, y: 30 } });
     checkUndo(dm, f, () => drag(dm, f, 1, 1, 40, 30));

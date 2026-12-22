@@ -424,7 +424,7 @@ describe('Compound Library ▸ the look through a file saved or opened', () => {
     // (typed in after the save, before the app was idle: the scan would read what wasn't saved)
     expect(second()).toBe(false);
     const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8');
-    expect(main).toContain('const still = fileScans.start(t, () => changesStamp(t));');
+    expect(main).toContain('const still = fileScans.start(t, () => changesStamp(t), !t.dirty);');
     expect(main).toContain('!still()');
   });
 });

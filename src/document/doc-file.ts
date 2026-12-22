@@ -3,11 +3,12 @@
 // Undo history and place.
 
 import type { Measure, TextFrame } from '../text/layout';
-import { TextEditing, type ChangeKind } from '../text/editing';
+import { TextEditing, type ChangeKind, type EditMark, type RichText } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
+import { isInkObject } from './ink-objects';
 import { cellMargins } from './table-styles';
-import { DocLayouter, boxTextTop, movedLayout, type DocLayout } from './doc-layout';
-import { reviewAuthor, revisionDate, type ReviewView } from './revisions';
+import { DocLayouter, boxTextTop, movedLayout, showsPages, type DocLayout } from './doc-layout';
+import { goneInView, hasChangesAnywhere, reviewAuthor, revisionDate, type ReviewView } from './revisions';
 import { setPart } from '../table';
 import { FigurePictures } from './figures';
 import { BOX_PAD, newDocument, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
@@ -39,6 +40,18 @@ const INDENT = 36;
 export const paragraphPages = new WeakMap<DocText, string[]>();
 /** How many pages each document was last laid out in (for the number of pages a Word file's fields show). */
 export const pageTotals = new WeakMap<DocText, number>();
+/** The markup view each document was last laid out in. */
+const reviewViews = new WeakMap<DocText, ReviewView>();
+/**
+ * Which text the markup view a document was last laid out in leaves out, so a saved file's numbers are those shown: deleted text only.
+ * None when nothing is tracked, and none in Original: the file holds the insertions that view hides as live text, which needs numbers of its own.
+ */
+export function goneAsShown(t: DocText): ((r: TextRun) => boolean) | undefined {
+  const v = reviewViews.get(t);
+  return v && v.mode !== 'original' && hasChangesAnywhere(t) ? (r) => goneInView(r, v) : undefined;
+}
+/** Each endnote's page number as last laid out, by document (for the pages of the index entries and citations in it). */
+export const endnotePages = new WeakMap<DocText, Map<number, string>>();
 
 /**
  * A text box, note or table cell being typed into: its own editing, the object it makes of the
@@ -54,8 +67,14 @@ interface Box {
   /** The document with the box's text as `x` (null when the box has gone). */
   made: (x: { runs: TextRun[]; paras: ParaStyle[] }) => DocText | null;
   /** The box's text as the session started. */
-  start: unknown;
+  start: RichText;
+  /** The step of the document's Undo the last change went into, and the session's first one. */
   step?: object;
+  first?: object;
+  /** The box's text after the last change recorded. */
+  last?: RichText;
+  /** The next change goes in the step just made, whatever it is (joinBox). */
+  joining?: boolean;
   /** A header or footer: the document before it was typed into. */
   before?: DocText;
 }
@@ -75,6 +94,11 @@ export class DocFile {
   private memo: { frame: TextFrame; view: ScreenView; lay: DocLayout } | null = null;
   /** Print Layout's pages while another view shows (for printing, PDFs and the contents' page numbers). */
   private printer: { layouter: DocLayouter; memo: { t: DocText; lay: DocLayout } | null } | null = null;
+  /**
+   * Each paragraph's page number and the number of pages, as last laid out on pages, and the text
+   * they are of: what the views without pages show in a contents, an index or a page field.
+   */
+  private numbers: { t: DocText; numbers: string[]; count: number; ends: Map<number, string> } | null = null;
   /** Lays the pages out in another markup view than the screen's, for File > Print. */
   private markupPrinter: DocLayouter | null = null;
   /** How the document is shown (View > Views): Print Layout unless another view is chosen. */
@@ -97,13 +121,24 @@ export class DocFile {
     // Review > Track Changes: edits to the text are marked with who made them and when
     this.ed.track = () => (this.t.track ? { author: reviewAuthor() || 'Author', date: revisionDate() } : null);
     this.ed.indentStep = INDENT;
+    this.ed.isAnchor = (r) => r.obj !== undefined && isInkObject(this.t.objects[r.obj]);
     // Review > Restrict Editing: only the changes the protection allows
     this.ed.guard = (before, after) => allowedEdit(before as DocText, after as DocText);
     this.ed.refused = () => this.onRefused();
     this.ed.onChange = (kind) => {
-      if (kind === 'text') this.edits++;
+      // (a cell, box or note typed into may have moved, whatever changed)
+      if (kind === 'text') { if (!this.quiet) this.edits++; this.box?.ed.relayout(); }
       this.listener(kind);
     };
+  }
+
+  /** While set: a change that isn't the person's (quietly), so the document isn't marked as changed for it. */
+  private quiet = false;
+
+  /** Put a text in place without it counting as a change made: a header opened to type into, or closed as it was. */
+  private quietly(t: DocText, kind: string | null): void {
+    this.quiet = true;
+    try { this.ed.update(t, kind); } finally { this.quiet = false; }
   }
 
   /** How tracked changes show (Review > Display for Review), on the screen and when printed. */
@@ -113,8 +148,21 @@ export class DocFile {
   set review(v: ReviewView) {
     this.layouter.review = v;
     if (this.printer) { this.printer.layouter.review = v; this.printer.memo = null; }
+    this.numbers = null;
     this.memo = null;
+    this.relayoutEditing();
+  }
+
+  /** The text's layout forgotten, and that of the box, note or cell being typed into (its caret is where the page now has it). */
+  private relayoutEditing(): void {
     this.ed.relayout();
+    this.box?.ed.relayout();
+  }
+
+  /** Which text the markup view shown leaves out, for numbers given to people as the page shows them (none when nothing is tracked). */
+  get gone(): ((r: TextRun) => boolean) | undefined {
+    const v = this.review;
+    return hasChangesAnywhere(this.t) ? (r) => goneInView(r, v) : undefined;
   }
 
   /** Where typing and the text buttons go: the text box being typed into, or the document. */
@@ -141,7 +189,7 @@ export class DocFile {
     ed.layoutWith = (frame) => {
       const cur = this.t.objects[id];
       const docLay = this.layout();
-      const lay = this.layouter.boxText(this.t, frame.runs, frame.paras, cur?.kind === 'textbox' ? cur.w : o.w, docLay.fields, docLay.maths);
+      const lay = this.layouter.boxText(this.t, frame.runs, frame.paras, cur?.kind === 'textbox' ? cur.w : o.w, docLay.fields, docLay.maths, docLay.sizes);
       const at = docLay.objects.find((x) => x.id === id);
       // the same top as the painter: a shape's text sits in its middle (boxTextTop)
       return at ? movedLayout(lay, at.x + BOX_PAD.x, boxTextTop(cur?.kind === 'textbox' ? cur : o, at, lay)) : lay;
@@ -180,7 +228,7 @@ export class DocFile {
     ed.layoutWith = (frame) => {
       const lay = this.layout();
       const at = lay.notes.get(id);
-      const nl = this.layouter.noteText(this.t, frame.runs, frame.paras, lay.fields.get(id) ?? '', at?.w ?? lay.textW, lay.fields, lay.maths);
+      const nl = this.layouter.noteText(this.t, frame.runs, frame.paras, lay.fields.get(id) ?? '', at?.w ?? lay.textW, lay.fields, lay.maths, lay.sizes);
       return at ? movedLayout(nl, at.x, at.y - nl.box.y1) : nl;
     };
     // tracked like the document's own text, and protected with it
@@ -226,7 +274,8 @@ export class DocFile {
       const cl = this.layouter.cellNow(tab, r, c, frame.runs, frame.paras) ?? tb?.cells[r]?.[c];
       const at = tb?.rows[r];
       if (!cl) return this.layouter.boxText(this.t, frame.runs, frame.paras, 100, lay.fields, lay.maths);
-      const m = cellMargins(tab, r, c);
+      // (the margins the page draws it with: the row's top line adds its width)
+      const m = tb?.pads[r]?.[c] ?? cellMargins(tab, r, c);
       return at && tb ? movedLayout(cl, at.x + tb.xs[c] + m.left, at.y + m.top + (tb.drop[r]?.[c] ?? 0) - cl.box.y1) : cl;
     };
     // tracked like the document's own text, and protected with it
@@ -243,6 +292,31 @@ export class DocFile {
       this.listener(kind);
     };
     this.box = box;
+    return ed;
+  }
+
+  /** The document's text, steps of Undo and Redo and count of changes as they are now, for goBack. */
+  mark(): { ed: EditMark; edits: number } {
+    return { ed: this.ed.mark(), edits: this.edits };
+  }
+
+  /** Back to `m`, as if nothing had been done since: Redo and the unsaved mark too. */
+  goBack(m: { ed: EditMark; edits: number }): void {
+    // (going back is told as a change, which counts one)
+    this.edits = m.edits - 1;
+    this.ed.goBack(m.ed);
+  }
+
+  /**
+   * A cell's text to change on its own, by a command that changes several at once (the misspelled
+   * words of a table, the cells dragged across): edited as the cell typed into is, and tracked as it
+   * is, but put back in the document by the command.
+   */
+  apart(text: { runs: TextRun[]; paras: ParaStyle[] }): TextEditing {
+    const N = styleOf(this.t, {});
+    const ed = new TextEditing({ runs: text.runs, paras: text.paras, justify: 'left', wrap: 100 }, runStyleOf(N), docMeasure, N.size);
+    ed.track = this.ed.track;
+    ed.isAnchor = this.ed.isAnchor;
     return ed;
   }
 
@@ -271,13 +345,39 @@ export class DocFile {
     ed.refused = () => this.onRefused();
   }
 
-  /** A change typed into a text box, note, cell or header goes back into the document: the session's first as a step of Undo, the rest added to it. */
+  /**
+   * A change typed into a text box, note, cell or header goes back into the document: the session's
+   * first as a step of Undo, the rest added to it. After another step of the document (a figure
+   * resized, a chart changed) it is a step of its own again, so each is taken back by itself.
+   */
   private record(box: Box, t: DocText, label: string): void {
-    const was = this.t;
-    this.ed.update(t, box.recorded ? null : label);
-    if (box.recorded || this.t === was) return;
+    const was = this.t, before = this.ed.lastStep;
+    const joins = box.recorded && (!!box.joining || before === box.step);
+    this.ed.update(t, joins ? null : label);
+    if (this.t === was) return;
+    const last = box.last ?? box.start;
+    box.last = box.ed.t;
+    // (nothing changed after all: no step was made, and the one before is another command's)
+    if (!joins && this.ed.lastStep === before) return;
+    // the box's own Undo stops where this step starts: the one in between is the document's to take back
+    if (!joins && box.step && !box.hf) { box.ed.undoOnlyTo(last); box.start = last; }
     box.recorded = true;
     box.step = this.ed.lastStep;
+    box.first ??= box.step;
+  }
+
+  /** Change the box's text as part of the document's step just made (a figure put in the document, then its place in the box). */
+  joinBox(change: () => void): void {
+    const b = this.box;
+    if (!b) { change(); return; }
+    b.recorded = b.joining = true;
+    try { change(); } finally { b.joining = false; }
+  }
+
+  /** Another step of the document was made since the box's last change: Undo takes that one back first. */
+  get stepOverBox(): boolean {
+    const b = this.box;
+    return !!b?.step && !b.hf && (!b.recorded || this.ed.lastStep !== b.step);
   }
 
   /**
@@ -307,11 +407,11 @@ export class DocFile {
       const objects = { ...before.objects };
       let next = nextObjectId(before);
       body = zonesAsBody(before, sec.hf, key, textW, () => { const id = next++; objects[id] = { kind: 'field', code: 'page' }; return id; });
-      this.ed.update(changeSection({ ...before, objects }, section, { hf: { ...sec.hf, bodies: { ...sec.hf.bodies, [key]: body } } }), kind === 'header' ? 'Edit Header' : 'Edit Footer');
+      this.quietly(changeSection({ ...before, objects }, section, { hf: { ...sec.hf, bodies: { ...sec.hf.bodies, [key]: body } } }), kind === 'header' ? 'Edit Header' : 'Edit Footer');
       // refused (a protected document): no step was made, so there is nothing to type into
       if (this.t === before) return null;
     }
-    const look = plainLook(this.t);
+    const look = plainLook(this.t, sec.hf);
     const ed = new TextEditing({ runs: body.runs, paras: body.paras ?? [], justify: 'left', wrap: textW }, look, docMeasure, look.size ?? 10);
     ed.anchor = ed.focus = ed.text.length;
     // laid out as the page shows it (the document's own layout of it, so the caret is where the text is drawn)
@@ -324,7 +424,7 @@ export class DocFile {
       return changeSection(this.t, section, { hf: { ...cur, bodies: { ...cur.bodies, [key]: { runs: rt.normalizeRuns(x.runs), paras: storedParas(x.paras) } } } });
     };
     this.guardBox(ed, made);
-    const box: Box = { id: -1, hf: { page, kind, key, section }, ed, recorded: plain, made, start: ed.t, before, ...(plain ? { step: this.ed.lastStep } : {}) };
+    const box: Box = { id: -1, hf: { page, kind, key, section }, ed, recorded: plain, made, start: ed.t, before, ...(plain ? { step: this.ed.lastStep, first: this.ed.lastStep } : {}) };
     ed.onChange = (k) => {
       if (k === 'text') {
         const t = made(ed.t);
@@ -362,11 +462,11 @@ export class DocFile {
    * one never typed into is left to Redo as it was opened, so Redo opens it again.
    */
   private endHf(b: Box, at: HfPlace, forUndo = false): void {
-    if (b.recorded && b.before && b.ed.t === b.start && this.ed.lastStep === b.step) {
+    if (b.recorded && b.before && b.ed.t === b.start && this.ed.lastStep === b.first) {
       // (what was typed and undone there can still be brought back by Redo, as in Word)
       const ahead = b.ed.redoneText;
       const t = ahead ? b.made(ahead as { runs: TextRun[]; paras: ParaStyle[] }) : forUndo ? this.t : null;
-      this.ed.update(b.before, null);
+      this.quietly(b.before, null);
       this.ed.dropStep(b.step, () => true, t || undefined);
       return;
     }
@@ -393,9 +493,10 @@ export class DocFile {
     this.layouter.clear();
     this.printer?.layouter.clear();
     if (this.printer) this.printer.memo = null;
+    this.numbers = null;
     this.markupPrinter = null;
     this.memo = null;
-    this.ed.relayout();
+    this.relayoutEditing();
   }
 
   /** The view the document is shown in (View > Views). */
@@ -407,7 +508,7 @@ export class DocFile {
   set view(v: ScreenView) {
     if (v === this.shown) return;
     this.shown = v;
-    this.ed.relayout();
+    this.relayoutEditing();
   }
 
   /**
@@ -422,16 +523,61 @@ export class DocFile {
       return this.markupPrinter.layout(this.t);
     }
     if (!continuous(this.shown.kind)) return this.layout();
+    // (and what the screen shows is brought up to date with them)
+    this.freshNumbers();
+    return this.printed(this.t);
+  }
+
+  /** Text laid out on the pages it prints on, while a view without pages shows. */
+  private printed(t: DocText): DocLayout {
     this.printer ??= { layouter: new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) }), memo: null };
     this.printer.layouter.review = this.layouter.review;
-    const t = this.t;
+    reviewViews.set(t, this.layouter.review);
     if (this.printer.memo?.t !== t) {
       const lay = this.printer.layouter.layout(t);
       this.printer.memo = { t, lay };
-      paragraphPages.set(t, lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? ''));
-      pageTotals.set(t, lay.pages.length);
     }
+    if (this.numbers?.t !== t) this.keepNumbers(t, this.printer.memo.lay, this.printer.layouter);
     return this.printer.memo.lay;
+  }
+
+  /** Keep the page numbers of text laid out on its pages. */
+  private keepNumbers(t: DocText, lay: DocLayout, layouter: DocLayouter): void {
+    const numbers = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
+    paragraphPages.set(t, numbers);
+    pageTotals.set(t, lay.pages.length);
+    endnotePages.set(t, layouter.endPages(t, lay));
+    this.numbers = { t, numbers, count: lay.pages.length, ends: endnotePages.get(t)! };
+  }
+
+  /**
+   * The printed page numbers a view without pages shows. The pages aren't laid out again for every
+   * key typed: until freshNumbers does it, the last ones are shown, each still at its own paragraph.
+   */
+  private shownNumbers(t: DocText): { numbers: string[]; count: number; ends: Map<number, string> } {
+    if (!this.numbers) this.printed(t);
+    const { t: was, numbers, count, ends } = this.numbers!;
+    const more = was === t ? 0 : t.paras.length - numbers.length;
+    if (!more) return { numbers, count, ends };
+    // (paragraphs put in or taken out: the numbers after them move along)
+    const a = rt.plainText(was.runs), b = rt.plainText(t.runs);
+    let i = 0, p = 0;
+    for (; i < a.length && a[i] === b[i]; i++) if (a[i] === '\n') p++;
+    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count, ends };
+  }
+
+  /** The view shows page numbers from before the last changes to the text (freshNumbers brings them up to date). */
+  get numbersOld(): boolean {
+    return continuous(this.shown.kind) && !!this.numbers && this.numbers.t !== this.t && showsPages(this.t);
+  }
+
+  /** Bring the page numbers a view without pages shows up to date, once typing has stopped. */
+  freshNumbers(): void {
+    if (!this.numbersOld) return;
+    this.printed(this.t);
+    this.memo = null;
+    this.ed.relayout();
+    this.box?.ed.relayout();
   }
 
   /** Other text laid out on pages as this document's prints (File > Print > Print Selection), its own pages left as they are. */
@@ -445,11 +591,13 @@ export class DocFile {
     const v = this.shown;
     if (this.memo?.frame !== frame || this.memo.view !== v) {
       const t = frame as DocText;
+      reviewViews.set(t, this.layouter.review);
       let lay: DocLayout;
+      // (a contents, an index or a page field shows the printed pages' numbers in the views without pages too)
+      const printed = () => (showsPages(t) ? { printed: this.shownNumbers(t) } : {});
       if (!continuous(v.kind)) {
         lay = this.layouter.layout(t);
-        paragraphPages.set(t, lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? ''));
-        pageTotals.set(t, lay.pages.length);
+        this.keepNumbers(t, lay, this.layouter);
       } else if (v.kind === 'outline' && v.outline) {
         const hidden = hiddenParas(t, v.outline);
         let firstLine: Set<number> | undefined;
@@ -457,8 +605,8 @@ export class DocFile {
           firstLine = new Set();
           fitParas(t.paras, paraCount(rt.plainText(t.runs))).forEach((ps, p) => { if (!outlineLevel(t, ps)) firstLine!.add(p); });
         }
-        lay = this.layouter.layout(screenText(t, v), { hidden, firstLine, notesAtEnd: true });
-      } else lay = this.layouter.layout(screenText(t, v), { notesAtEnd: true });
+        lay = this.layouter.layout(screenText(t, v), { hidden, firstLine, notesAtEnd: true, ...printed() });
+      } else lay = this.layouter.layout(screenText(t, v), { notesAtEnd: true, ...printed() });
       this.memo = { frame, view: v, lay };
     }
     return this.memo.lay;

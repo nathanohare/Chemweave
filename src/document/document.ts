@@ -214,6 +214,8 @@ export interface HeaderFooter {
   start: number;
   /** Shown on the first page (often left off a cover or title page). */
   onFirst: boolean;
+  /** Its plain text is as large as Normal's, as a Word file has it; without this it is 10 pt at most. */
+  fullSize?: boolean;
   /** Different First Page (Word's titlePg): the section's first page has its own header and footer (`first`). */
   firstPage?: boolean;
   first?: HfZones;
@@ -270,6 +272,11 @@ export interface SectionBreak {
    * section before has it.
    */
   titlePg?: boolean;
+  /**
+   * The page number shown on its first page or not (Number the First Page), for a section whose
+   * header and footer are the section before's; left out, as `titlePg` and the section before have it.
+   */
+  firstNumber?: boolean;
   /** Its own page border (Word's pgBorders, which each section has for itself), or null for none; left out, the document's. */
   pageBorder?: PageBorder | null;
   /** Page numbers start again here, from this; left out, they carry on from the section before. */
@@ -522,7 +529,7 @@ export type DocObject =
    * A text box: text of its own (typed into in place), `w` wide; it grows to fit its text, and is
    * at least `h` tall when that is set. Always placed on the page. `fill` is its background.
    */
-  | { kind: 'textbox'; runs: TextRun[]; paras?: ParaStyle[]; w: number; h?: number; fill?: string; look?: FigureLook; float: Float; /** Word's gradient fill as the file had it (its a:gradFill), shown as `fill` (its first colour) and written back while that is unchanged. */ wfill?: string; /** A shape (Insert > Shapes): the library's outline (design/geo.ts) instead of a plain box, `w` × `h` (it doesn't grow down), its text in the middle; a click picks it and drags it, typing or a double-click goes into its text, as in PowerPoint. */ geo?: string }
+  | { kind: 'textbox'; runs: TextRun[]; paras?: ParaStyle[]; w: number; h?: number; fill?: string; look?: FigureLook; float: Float; /** Word's gradient fill as the file had it (its a:gradFill), shown as `fill` (its first colour) and written back while that is unchanged. */ wfill?: string; /** A shape (Insert > Shapes): the library's outline (design/geo.ts) instead of a plain box, `w` × `h` (it doesn't grow down), its text in the middle; a click picks it and drags it, typing or a double-click goes into its text, as in PowerPoint. */ geo?: string; /** A line of ink's transparency, 0 to 1 (its `geo` holds its points: ink-objects.ts). */ clear?: number }
   /**
    * A table in the text, typed into in place as in Word: its own paragraph, cells of text that
    * can hold structures and pictures (objects of the document, like those in the text), and
@@ -561,7 +568,7 @@ export type DocObject =
    * A footnote (or, with `end`, an endnote): its number in the text, and its own text, typed into
    * in place at the bottom of the page (or at the end of the document), as in Word.
    */
-  | { kind: 'note'; end?: boolean; runs: TextRun[]; paras?: ParaStyle[]; /** From a Word file: what came between its number and its text, when not the one space Word puts there ('' for nothing, a tab). */ lead?: string }
+  | { kind: 'note'; end?: boolean; runs: TextRun[]; paras?: ParaStyle[]; /** From a Word file: what came between its number and its text, when not the one space Word puts there ('' for nothing, a tab). */ lead?: string; /** From a Word file: the note's own mark (Custom mark: *), shown in place of a number; the note isn't counted. */ mark?: string }
   /** An equation, typed as LaTeX and shown laid out as maths (see math.ts); a Word equation in .docx files. */
   | { kind: 'math'; tex: string; /** Changed with Track Changes by several people (or at several times): each of its math runs' own change, in the order its runs are written to Word (an empty one takes its run's), so each keeps its own author and time. */ revs?: string[] }
   /** A field: the date, a document property, the file's name, a page number, a bookmark's text or page (see fields.ts). */
@@ -721,6 +728,39 @@ export function noteStyle(t: Pick<DocText, 'styles'>): NamedStyle {
 // ---------------------------------------------------------------- defaults
 
 /** Paper sizes in points. */
+/** The least and the most width and height of a page, in points (0.1 in and 22 in, Word's own limits). */
+export const MIN_PAPER = 7.2, MAX_PAPER = 1584;
+
+/** The least width and height of the text on a page: what the layout uses when the margins leave less. */
+export const MIN_TEXT = 36;
+
+/**
+ * Whether a page's new paper, margins and columns leave room for its text (each column of it), with
+ * its header and footer on the page. One that had less before (a file made elsewhere) can still be
+ * changed, as long as it doesn't get worse.
+ */
+export function pageFits(was: PageSetup, now: PageSetup): boolean {
+  return pageRefusal(was, now) === null;
+}
+
+/** Why pageFits refuses a page, to be shown; null when it doesn't. */
+export function pageRefusal(was: PageSetup, now: PageSetup): string | null {
+  const room = (p: PageSetup): number[] => {
+    const n = Math.max(1, Math.min(4, Math.round(p.cols ?? 1)));
+    const gaps = n > 1 ? Math.max(0, p.colGap ?? COL_GAP) * (n - 1) : 0;
+    return [(p.w - p.left - p.right - gaps) / n - MIN_TEXT, p.h - p.top - p.bottom - MIN_TEXT, p.h - p.header, p.h - p.footer];
+  };
+  const a = room(was), b = room(now);
+  const bad = b.findIndex((x, i) => x < Math.min(0, a[i]) - 0.01);
+  return bad < 0 ? null : bad < 2 ? PAGE_NO_ROOM : HF_OFF_PAGE;
+}
+
+/** Said when Page Setup refuses a page its header or footer would be off. */
+export const HF_OFF_PAGE = 'These settings put the header or footer off the page: its distance from the edge can be no more than the height of the page.';
+
+/** Said when Page Setup refuses a page with no room for its text. */
+export const PAGE_NO_ROOM = 'These settings leave no room for the text: leave at least 0.5 in between the margins, and for each column.';
+
 export const LETTER = { w: 612, h: 792 };
 export const A4 = { w: 595.3, h: 841.9 };
 export const INCH = 72;
@@ -841,7 +881,8 @@ function paraValue(p: ParaStyle, k: (typeof PARA_KEYS)[number]): unknown {
   }
 }
 
-const PARA_KEYS = ['align', 'spaceBefore', 'spaceAfter', 'line', 'indent', 'firstLine', 'keepNext', 'keepLines', 'noWidow', 'rtl'] as const;
+/** The settings of a paragraph that a style has too (its lines and shading aside). */
+export const PARA_KEYS = ['align', 'spaceBefore', 'spaceAfter', 'line', 'indent', 'firstLine', 'keepNext', 'keepLines', 'noWidow', 'rtl'] as const;
 
 /** A paragraph after its style changed from `from` to `to`: what looked like `from` now looks like `to`. */
 export function restylePara(p: ParaStyle, from: NamedStyle, to: NamedStyle): ParaStyle {
@@ -902,7 +943,7 @@ export function setParaStyles(t: DocText, pick: (para: number, ps: ParaStyle) =>
   return { ...t, runs, paras: paras.map((p, i) => { const s = to[i]; return s ? paraFromStyle(s, p, from[i]) : p; }) };
 }
 
-/** Change a named style: every paragraph in it changes too (except what was formatted by hand). */
+/** Change a named style: every paragraph in it changes too (except what was formatted by hand), in table cells, text boxes, notes, headers and footers as in the text. */
 export function modifyStyle(t: DocText, s: NamedStyle): DocText {
   const old = t.styles[s.id];
   const styles = { ...t.styles, [s.id]: s };
@@ -910,7 +951,91 @@ export function modifyStyle(t: DocText, s: NamedStyle): DocText {
   const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
   const mine = paras.map((p) => (p.style ?? 'Normal') === s.id);
   const runs = mapParagraphRuns(t.runs, (r, p) => (mine[p] ? restyleRun(r, old, s) : r));
-  return { ...t, styles, runs, paras: paras.map((p, i) => (mine[i] ? restylePara(p, old, s) : p)) };
+  const out: DocText = { ...t, styles, runs, paras: paras.map((p, i) => (mine[i] ? restylePara(p, old, s) : p)) };
+  // the text in table cells, text boxes, notes, headers and footers too
+  const wasNote = noteStyle(t), nowNote = noteStyle(out);
+  // (the notes' text follows Normal where the document has no style of its own for it)
+  const notes = t.styles.FootnoteText ? s.id === 'FootnoteText' : s.id === 'Normal';
+  return mapInnerTexts(out, (x, where) => {
+    const n = paraCount(rt.plainText(x.runs));
+    const ps = fitParas(x.paras, n);
+    const from = ps.map((p) => (where === 'note' && !p.style ? (notes ? wasNote : null) : (p.style ?? 'Normal') === s.id ? old : null));
+    if (!from.some(Boolean)) return x;
+    const to = (i: number) => (from[i] === wasNote ? nowNote : s);
+    const next = mapInnerRuns(x.runs, (r, i) => (from[i] ? restyleInnerRun(r, from[i]!, to(i), where === 'header' && !ps[i]?.style) : r));
+    const restyled = ps.map((p, i) => (from[i] ? restyleInnerPara(p, from[i]!, to(i), where) : p));
+    return { ...x, runs: next, ...(x.paras || restyled.some((p) => Object.keys(p).length) ? { paras: restyled } : {}) };
+  });
+}
+
+/** Where text inside a document's objects is: a table cell, a text box, a footnote or endnote, a header or footer. */
+type InnerPlace = 'cell' | 'box' | 'note' | 'header';
+interface InnerText { runs: TextRun[]; paras?: ParaStyle[] }
+
+/** The document with `f` made of each text its objects hold (table cells, text boxes, notes) and of its and its sections' formatted headers and footers. What `f` gives back as it was stays the same object. */
+function mapInnerTexts(t: DocText, f: <X extends InnerText>(x: X, where: InnerPlace) => X): DocText {
+  let changed = false;
+  const objects: DocText['objects'] = { ...t.objects };
+  for (const [k, o] of Object.entries(t.objects)) {
+    let next: DocObject = o;
+    if (o.kind === 'textbox') next = f(o, 'box');
+    else if (o.kind === 'note') next = f(o, 'note');
+    else if (o.kind === 'table') {
+      const rows = o.table.rows.map((row) => { const cells = row.map((c) => f(c, 'cell')); return cells.some((c, i) => c !== row[i]) ? cells : row; });
+      if (rows.some((row, i) => row !== o.table.rows[i])) next = { ...o, table: { ...o.table, rows } };
+    }
+    if (next !== o) { objects[Number(k)] = next; changed = true; }
+  }
+  const hfOf = (hf: HeaderFooter): HeaderFooter => {
+    const bodies = { ...hf.bodies };
+    let any = false;
+    for (const [k, b] of Object.entries(hf.bodies ?? {}) as [HfKey, HfBody | undefined][]) {
+      const next = b && f(b, 'header');
+      if (next !== b) { bodies[k] = next; any = true; }
+    }
+    return any ? { ...hf, bodies } : hf;
+  };
+  const hf = hfOf(t.hf);
+  let paras = t.paras;
+  t.paras.forEach((p, i) => {
+    const was = p?.section?.hf;
+    const now = was && hfOf(was);
+    if (now === was) return;
+    if (paras === t.paras) paras = [...t.paras];
+    paras[i] = { ...p, section: { ...p.section!, hf: now } };
+  });
+  return changed || hf !== t.hf || paras !== t.paras ? { ...t, objects: changed ? objects : t.objects, hf, paras } : t;
+}
+
+/** As mapParagraphRuns; an empty cell, box or note keeps its run with no text, which has the look typing starts in. */
+const mapInnerRuns = (runs: TextRun[], f: (r: TextRun, para: number) => TextRun): TextRun[] => (runs.some((r) => r.text) ? mapParagraphRuns(runs, f) : runs.map((r) => f(r, 0)));
+
+/**
+ * A run in a table cell, text box, note, header or footer after its paragraph's style changed, by
+ * the same rule as the body text (restyleRun). A font or size left out is the style's as it is
+ * drawn, so it stays left out.
+ * `header`: text as plain headers are drawn (Normal's font, 10 pt at most) stays that way.
+ */
+function restyleInnerRun(r: TextRun, from: NamedStyle, to: NamedStyle, header: boolean): TextRun {
+  const small = (s: NamedStyle) => Math.min(10, s.size);
+  const out = header && r.font === from.font && r.size === small(from) && !r.bold && !r.italic && !r.color
+    ? { ...r, font: to.font, size: small(to) }
+    : restyleRun(r, from, to);
+  if (r.font === undefined) delete out.font;
+  if (r.size === undefined) delete out.size;
+  return out;
+}
+
+/**
+ * A paragraph in a table cell, text box, note, header or footer after its style changed, by the
+ * same rule as the body text (restylePara). One with no spacing or indents of its own and no style
+ * named, as these texts start out, keeps none: it never had Normal's. In a cell, a paragraph with
+ * no alignment of its own keeps its column's.
+ */
+function restyleInnerPara(p: ParaStyle, from: NamedStyle, to: NamedStyle, where: InnerPlace): ParaStyle {
+  const align = p.align === undefined && where === 'cell' ? undefined : paraValue(p, 'align') === from.align ? to.align : p.align;
+  if (!p.style && !PARA_KEYS.some((k) => k !== 'align' && p[k] !== undefined)) return p.align === undefined || align === p.align ? p : cleanPara({ ...p, align });
+  return cleanPara({ ...restylePara(p, from, to), style: p.style, align: where !== 'cell' && align === 'left' ? undefined : align });
 }
 
 /** The standard paragraph styles' ids (they can be changed but not deleted). */
@@ -943,19 +1068,28 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
   const s: NamedStyle = {
     ...from, id, name: name.trim() || id, custom: true, outline: undefined, link: undefined, basedOn: undefined, wnum: undefined,
     font: look.font ?? from.font, size: look.size ?? from.size, bold: !!look.bold, italic: !!look.italic, color: look.color,
-    align: p.align ?? 'left', spaceBefore: p.spaceBefore ?? 0, spaceAfter: p.spaceAfter ?? 0, line: p.line ?? 1,
+    keepLines: p.keepLines, noWidow: p.noWidow, rtl: p.rtl, align: p.align ?? 'left', spaceBefore: p.spaceBefore ?? 0, spaceAfter: p.spaceAfter ?? 0, line: p.line ?? 1,
     indent: p.indent ?? 0, firstLine: p.firstLine ?? 0, keepNext: !!p.keepNext, next: undefined,
     // (the paragraph's lines and shading, as it shows)
     border: cleanBorders(p.border), shade: p.shade,
   };
-  const withIt = { ...t, styles: { ...t.styles, [id]: s } };
-  return { t: setParaStyle(withIt, para, para, id), id };
+  const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, para, para, id);
+  // (its right indent and its spacing in points, which a style here doesn't hold, stay its own)
+  const { indentRight, linePt, lineRule } = p;
+  return { t: { ...made, paras: made.paras.map((q, i) => (i === para ? cleanPara({ ...q, indentRight, linePt, lineRule }) : q)) }, id };
 }
 
 /** Delete a style made here: its paragraphs go back to Normal (and its text to the paragraph's look). */
 export function deleteStyle(t: DocText, id: string): DocText {
   if (t.styles[id] && !STANDARD_STYLES.has(id)) {
-    const out = setParaStyles(t, (_p, ps) => (ps.style === id ? 'Normal' : null));
+    const from = t.styles[id], N = styleOf(t, undefined);
+    const out = mapInnerTexts(setParaStyles(t, (_p, ps) => (ps.style === id ? 'Normal' : null)), (x, where) => {
+      if (!x.paras?.some((p) => p?.style === id)) return x;
+      const mine = x.paras.map((p) => p?.style === id);
+      // (text here that names no style is a note's, or Normal's, with no spacing, indents or lines of its own)
+      const to: NamedStyle = { ...(where === 'note' ? noteStyle(t) : N), id: 'Normal', align: 'left', spaceBefore: 0, spaceAfter: 0, line: 1, indent: 0, firstLine: 0, keepNext: false, keepLines: undefined, noWidow: undefined, border: undefined, shade: undefined };
+      return { ...x, runs: mapInnerRuns(x.runs, (r, i) => (mine[i] ? restyleInnerRun(r, from, to, false) : r)), paras: x.paras.map((p, i) => (mine[i] ? paraFromStyle(to, p, from) : p)) };
+    });
     const { [id]: _, ...rest } = out.styles;
     // (those based on it: on Normal)
     const styles = Object.fromEntries(Object.entries(rest).map(([k, s]) => [k, s.basedOn === id ? { ...s, basedOn: undefined } : s]));
@@ -964,7 +1098,8 @@ export function deleteStyle(t: DocText, id: string): DocText {
   const cs = t.charStyles?.[id];
   if (cs?.custom) {
     const { [id]: _, ...charStyles } = t.charStyles!;
-    return { ...clearCharStyle(t, 0, rt.plainText(t.runs).length, id), charStyles };
+    const out = clearCharStyle(t, 0, rt.plainText(t.runs).length, id);
+    return { ...mapInnerTexts(out, (x, where) => (x.runs.some((r) => r.cstyle === id) ? { ...x, runs: withoutCharStyle(t, x.runs, x.paras, 0, Infinity, id, where === 'note' ? noteStyle(t) : undefined) } : x)), charStyles };
   }
   return t;
 }
@@ -1009,17 +1144,22 @@ export function applyCharStyle(t: DocText, start: number, end: number, id: strin
  * goes back to the look of the paragraph's style.
  */
 export function clearCharStyle(t: DocText, start: number, end: number, id?: string): DocText {
+  return { ...t, runs: withoutCharStyle(t, t.runs, t.paras, start, end, id) };
+}
+
+/** The runs of the text, or of a text inside an object (`plain`: the look of its paragraphs that name no style), taken out of a character style between two offsets. */
+function withoutCharStyle(t: DocText, runs: TextRun[], ps: ParaStyle[] | undefined, start: number, end: number, id?: string, plain?: NamedStyle): TextRun[] {
   const all = charStylesOf(t);
-  const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+  const paras = fitParas(ps, paraCount(rt.plainText(runs)));
   let at = 0, p = 0;
   const out: TextRun[] = [];
-  for (const r of t.runs) {
+  for (const r of runs) {
     for (const piece of r.text.split(/(\n)/)) {
       if (!piece) continue;
       const a = Math.max(start, at), b = Math.min(end, at + piece.length);
       const cs = r.cstyle ? all[r.cstyle] : undefined;
       if (b > a && r.cstyle && (!id || r.cstyle === id)) {
-        const back = runStyleOf(styleOf(t, paras[p]));
+        const back = runStyleOf(plain && !paras[p]?.style ? plain : styleOf(t, paras[p]));
         const patch: Partial<rt.RunStyle> = { cstyle: undefined };
         for (const k of CHAR_KEYS) if (cs && cs[k] !== undefined) (patch as Record<string, unknown>)[k] = back[k];
         const fixed = rt.applyStyle([{ ...r, text: piece }], a - at, b - at, patch);
@@ -1029,7 +1169,7 @@ export function clearCharStyle(t: DocText, start: number, end: number, id?: stri
       at += piece.length;
     }
   }
-  return { ...t, runs: rt.normalizeRuns(out) };
+  return rt.normalizeRuns(out);
 }
 
 /** Change a character style: text in it changes too, where it still looked the way the style did. */
@@ -1037,7 +1177,7 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
   const old = charStylesOf(t)[s.id];
   const charStyles = { ...(t.charStyles ?? {}), [s.id]: s };
   if (!old) return { ...t, charStyles };
-  const runs = t.runs.map((r) => {
+  const styled = (runs: TextRun[]): TextRun[] => rt.normalizeRuns(runs.map((r) => {
     if (r.cstyle !== s.id) return r;
     const out: Record<string, unknown> = { ...r };
     for (const k of CHAR_KEYS) {
@@ -1046,8 +1186,8 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
       if (old[k] === undefined || (r[k] ?? undefined) === (old[k] || undefined)) out[k] = s[k] === false ? undefined : s[k];
     }
     return out as unknown as TextRun;
-  });
-  return { ...t, charStyles, runs: rt.normalizeRuns(runs) };
+  }));
+  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs) }, (x) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs) } : x));
 }
 
 /** Styles pane > New Style (character): a character style with the look of the selected text, given to it. */
@@ -1085,6 +1225,7 @@ export function clearFormatting(t: DocText, start: number, end: number, first: n
         const plain: TextRun = { ...runStyleOf(st), text: '' } as TextRun;
         // (and what the text is or belongs to: its field or citation, its content control, its language, a tracked format change)
         for (const k of ['obj', 'rev', 'fmt', 'cmt', 'link', 'formula', 'field', 'cite', 'cc', 'lang', 'noProof'] as const) if (r[k] !== undefined) (plain as unknown as Record<string, unknown>)[k] = r[k];
+        Object.assign(plain, rt.keptNotLook(r));
         // a link keeps its link look
         if (r.link) { plain.color = r.color; plain.underline = r.underline; }
         const lo = start === end ? 0 : a - at, hi = start === end ? piece.length : b - at;
@@ -1125,14 +1266,20 @@ export function equationRun(id: number, style: rt.RunStyle): TextRun {
 
 /**
  * The text with each table's cells' text after its character, cell by cell: the order the
- * objects come in, for numbering captions and compounds wherever they are.
+ * objects come in, for numbering captions and compounds wherever they are. Text the markup view
+ * leaves out (`gone`) is left out with all it holds, but for its paragraph breaks.
  */
-export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false): TextRun[] {
-  if (!Object.values(t.objects).some((o) => o.kind === 'table' || o.kind === 'textbox' || o.kind === 'note')) return t.runs;
+export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false, gone?: (r: TextRun) => boolean): TextRun[] {
+  if (!gone && !Object.values(t.objects).some((o) => o.kind === 'table' || o.kind === 'textbox' || o.kind === 'note')) return t.runs;
   const out: TextRun[] = [];
   const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
     for (const r of runs) {
+      if (gone?.(r)) {
+        const breaks = r.obj === undefined ? r.text.replace(/[^\n]/g, '') : '';
+        if (breaks) out.push({ ...r, text: breaks });
+        continue;
+      }
       out.push(r);
       const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
       // a table's cells (and those of any table inside them)
@@ -1191,6 +1338,11 @@ export function cellHolding(t: Pick<DocText, 'objects'>, id: number): { id: numb
     }
   }
   return null;
+}
+
+/** Whether an object is in the text of a text box, footnote or endnote. */
+export function inBoxOrNote(t: Pick<DocText, 'objects'>, id: number): boolean {
+  return Object.values(t.objects).some((o) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((x) => x.obj === id));
 }
 
 /** Every object the text uses, with those inside tables. */
@@ -1294,6 +1446,23 @@ export function pastedObjects(t: DocText, own: Record<number, DocObject>, sameDo
     ids.set(was, id);
     objects[id] = sameNumber(was, o) ? { kind: 'ref', target: was } : o;
   }
+  // figures copied as a group are a group of their own here, never part of one already in the document
+  const used = new Set<number | undefined>(Object.values(t.objects).map((o) => floatOf(o)?.group));
+  const groups = new Map<number, number[]>();
+  for (const id of ids.values()) {
+    const g = t.objects[id] ? undefined : floatOf(objects[id])?.group;
+    if (g !== undefined) groups.set(g, [...groups.get(g) ?? [], id]);
+  }
+  let free = 1;
+  for (const members of groups.values()) {
+    while (used.has(free)) free++;
+    // (one figure of a group, copied without the others, is in no group)
+    const g = members.length > 1 ? free++ : undefined;
+    for (const id of members) {
+      const { group: _g, ...fl } = floatOf(objects[id])!;
+      objects[id] = { ...objects[id], float: g === undefined ? fl : { ...fl, group: g } } as DocObject;
+    }
+  }
   // a reference copied from another document, to a caption or number that was not copied with it, points at nothing here (its number there is some other object's here)
   if (!sameDoc) for (const id of ids.values()) {
     const o = objects[id];
@@ -1385,18 +1554,18 @@ function romanValue(text: string): number | null {
  * "label and number" does: the caption's text from its start up to the number ("Figure S3").
  * A reference to a compound shows just its number. A citation shows the numbers of the
  * references it cites (in the order references are first cited).
+ * Text the markup view leaves out (`gone`: deleted text in No Markup) takes no number, and is given none here;
+ * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
 export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
-  const top = t.runs;
-  const resets = headingResets(t);
+  const top = t.runs, whole = t;
+  const resets = headingResets(t, gone);
   // numbers inside tables count in their place too
-  t = { ...t, runs: flatRuns(t) };
+  t = { ...t, runs: flatRuns(t, false, gone) };
   const order = objectsInText(t.runs);
-  // (a note in text the markup view leaves out, as deleted text in No Markup, takes no number)
-  const left = gone ? new Set(t.runs.filter((r) => r.obj !== undefined && gone(r)).map((r) => r.obj)) : null;
   let foot = 0, end = 0;
   // a compound number deleted while later mentions remain: the first of them is the number now
   const standIns = order.some((id) => t.objects[id]?.kind === 'ref') ? compoundStandIns(t, order) : null;
@@ -1411,7 +1580,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     }
     // footnotes and endnotes are numbered apart, each in its own format
     if (o?.kind === 'note') {
-      if (left?.has(id)) continue;
+      if (o.mark) { shown.set(id, o.mark); continue; }
       shown.set(id, o.end ? noteLabel(++end, t.notes?.end ?? END_FORMAT) : noteLabel(++foot, t.notes?.foot ?? FOOT_FORMAT));
       continue;
     }
@@ -1426,23 +1595,28 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     shown.set(id, o.hidden ? SEQ_HIDDEN_TEXT : o.text || String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
-    const lined = flatRuns({ runs: top, objects: t.objects }, true);
+    const lined = flatRuns({ runs: top, objects: t.objects }, true, gone);
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
+    let everything: Map<number, string> | null = null;
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
       // (a hidden caption number shows nothing, in a reference to it too: no invisible character in its text)
       if (standIns?.has(o.target)) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       const target = at.get(o.target);
-      if (target === undefined || !shown.has(o.target)) { shown.set(id, 'Error! Reference source not found.'); continue; }
+      if (target === undefined || !shown.has(o.target)) {
+        if (gone) everything ??= fieldTexts(whole);
+        shown.set(id, everything?.get(id) ?? 'Error! Reference source not found.');
+        continue;
+      }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).split(SEQ_HIDDEN_TEXT).join('').trim());
     }
   }
   // (citations in footnotes too, as note styles put them)
-  if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts(t)) shown.set(id, s);
+  if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
     const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props, gone, shown };
@@ -1456,16 +1630,46 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
 }
 
 /**
+ * What each field shows in a saved file: as fieldTexts in the view shown (`gone`), and for the fields
+ * that view leaves out, still in the file as tracked changes, what they show with everything counted.
+ */
+export function savedFieldTexts(t: Parameters<typeof fieldTexts>[0], pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+  const shown = fieldTexts(t, pages, pageCount, gone, numbers);
+  if (!gone) return shown;
+  const all = new Map<number, number>();
+  for (const [id, s] of fieldTexts(t, pages, pageCount, undefined, all)) if (!shown.has(id)) shown.set(id, s);
+  for (const [id, n] of all) if (numbers && !numbers.has(id)) numbers.set(id, n);
+  return shown;
+}
+
+/**
  * For caption numbers that start again at each heading of a level (SEQ's \s n: at Heading n, and so at the headings above it), whether one
  * comes after such a heading with no number of its name between: null when the text has no styles or no such caption number. Each caption
  * number is asked in the order of the text, once.
  */
-function headingResets(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'paras' | 'styles'>>): ((id: number, o: { name: string; switches?: string }) => boolean) | null {
+function headingResets(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'paras' | 'styles'>>, gone?: (r: TextRun) => boolean): ((id: number, o: { name: string; switches?: string }) => boolean) | null {
   const styles = t.styles;
   if (!styles || !Object.values(t.objects).some((o) => o.kind === 'seq' && o.switches !== undefined && /\\s\s*\d/i.test(o.switches))) return null;
   const at = objectParas(t);
   const paras = fitParas(t.paras ?? [], paraCount(rt.plainText(t.runs)));
   const levels = paras.map((ps) => styleOf({ styles }, ps).outline ?? 0);
+  if (gone) {
+    // (a heading the view leaves out starts nothing again; paragraphs joined by a mark it leaves out are one, in the style of the first with text shown, or the last)
+    const shows = levels.map(() => false), joined = levels.map(() => false);
+    let q = 0;
+    for (const r of t.runs) {
+      const off = gone(r);
+      r.text.split('\n').forEach((x, i) => { if (i) joined[q++] = off; if (x && !off) shows[q] = true; });
+    }
+    for (let a = 0; a < levels.length;) {
+      let b = a;
+      while (joined[b] && b + 1 < levels.length) b++;
+      let own = a;
+      while (own < b && !shows[own]) own++;
+      for (let p = a; p <= b; p++) if (p !== own) levels[p] = 0;
+      a = b + 1;
+    }
+  }
   // (each level's last heading at or before each paragraph, made when a caption number of that level is first met)
   const upTo = new Map<number, number[]>();
   const lastHead = (n: number, p: number): number => {

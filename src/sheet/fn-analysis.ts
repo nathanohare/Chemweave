@@ -3,7 +3,7 @@
 // differences (which moving-average and smoothing reports use for their standard errors) and
 // percent rank.
 
-import { Arg, FnDef, numArg, numbers, omitted, pairedValues, scalar } from './args';
+import { Arg, FnDef, numArg, numbers, omitted, meanOf, pairs, scalar } from './args';
 import { fCdf, fPdf, fTail, fInvTail } from './stats';
 import { kurtOf, modeOf, skewOf } from './analysis-tools';
 import { CellError, ERR, Value, isError, toBool } from './values';
@@ -17,20 +17,6 @@ function nums(args: Arg[], ...idx: number[]): number[] | CellError {
     out.push(x);
   }
   return out;
-}
-
-/** Matching pairs of numbers from two blocks the same size, skipping pairs where either isn't a number. */
-function pairs(a: Arg, b: Arg): { xs: number[]; ys: number[] } | CellError {
-  // (by each range's full size, not the part of it in use, #382)
-  const out = { xs: [] as number[], ys: [] as number[] };
-  let bad: CellError | null = null;
-  const same = pairedValues(a, b, (x, y) => {
-    if (isError(x) || isError(y)) { bad = (isError(x) ? x : y) as CellError; return false; }
-    if (typeof x === 'number' && typeof y === 'number') { out.xs.push(x); out.ys.push(y); }
-    return true;
-  });
-  if (!same) return ERR.na('The two ranges are different sizes');
-  return bad ?? out;
 }
 
 const dfs = (n: number[]): [number, number] | CellError => {
@@ -88,11 +74,11 @@ const covariance = (sample: boolean): FnDef => ({
   fn: (args) => {
     const p = pairs(args[0], args[1]);
     if (isError(p)) return p;
-    const n = p.xs.length;
+    const n = p.n;
     if (n < (sample ? 2 : 1)) return ERR.div0('Needs more pairs of numbers');
-    const mx = p.xs.reduce((s, x) => s + x, 0) / n, my = p.ys.reduce((s, y) => s + y, 0) / n;
+    const mx = meanOf(p.xs, p.ns), my = meanOf(p.ys, p.ns);
     let s = 0;
-    for (let i = 0; i < n; i++) s += (p.xs[i] - mx) * (p.ys[i] - my);
+    for (let i = 0; i < p.ns.length; i++) s += p.ns[i] * (p.xs[i] - mx) * (p.ys[i] - my);
     return s / (sample ? n - 1 : n);
   },
 });
@@ -103,7 +89,7 @@ const sumPairs = (f: (x: number, y: number) => number): FnDef => ({
     const p = pairs(args[0], args[1]);
     if (isError(p)) return p;
     let s = 0;
-    for (let i = 0; i < p.xs.length; i++) s += f(p.xs[i], p.ys[i]);
+    for (let i = 0; i < p.xs.length; i++) s += p.ns[i] * f(p.xs[i], p.ys[i]);
     return s;
   },
 });

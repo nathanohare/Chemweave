@@ -111,7 +111,7 @@ function turnScheme(els: number[], solid = false) {
 }
 const hooksFor = (doc: Doc) => ({
   doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
-  setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+  setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined,
 });
 
 describe('the pairing editor of Animate Reaction on a turn measured in 3-D', () => {

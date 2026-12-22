@@ -96,6 +96,8 @@ const ELEMENT: Record<string, string> = {
   Ge: 'Germanium', Sn: 'Tin', B: 'Boron', Se: 'Selenium', Te: 'Tellurium', Hg: 'Mercury', As: 'Arsenic', H: 'Hydrogen',
 };
 
+const HYPERVALENT: Record<string, string> = { F: 'Fluorine', Cl: 'Chlorine', Br: 'Bromine', I: 'Iodine' };
+
 /** The element that joins the ring, for the "Attached through" filter ("Fused ring (3,4-)" for a group joined at two places). */
 export function joinedBy(x: Hammett): string {
   if (!x.smiles) return (x.row !== null && JOINS_UNDRAWN[x.row]) || 'Carbon';
@@ -103,6 +105,8 @@ export function joinedBy(x: Hammett): string {
   // (a bond sign may come first: [*]/C=C/… for a double bond's geometry)
   const m = /^\[\*\][/\\=#-]?(?:\[([A-Za-z][a-z]?)|(Cl|Br|[BCNOSPFI]|[cnos]))/.exec(x.smiles);
   const el = m ? (m[1] ?? m[2]) : '';
+  // (a halogen that carries other atoms, IO₂ or I(OCOMe)₂, is not a halogen substituent like F, Cl, Br or I itself)
+  if (ELEMENT[el] === 'Halogen' && !/^\[\*\](?:F|Cl|Br|I)$/.test(x.smiles)) return HYPERVALENT[el];
   return ELEMENT[el.length === 1 ? el.toUpperCase() : el] ?? 'Other';
 }
 

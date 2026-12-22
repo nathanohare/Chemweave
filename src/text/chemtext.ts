@@ -4,6 +4,7 @@
 
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
+import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
 import { chargeDigitEdits, chargeNote } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
@@ -84,8 +85,6 @@ const DEUTERATED = guarded(new RegExp(`\\b(${NAMES_ANY_CASE})[-\u2010\u2011]d(\\
 // the same the other way round: "d6-DMSO"
 const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-\u2010\u2011](?=(?:${NAMES_ANY_CASE})\\b)`, 'g'), /[A-Za-z0-9]/);
 export const SOLVENT_FORMULAS = ['CDCl3', 'CD2Cl2', 'CD3OD', 'CD3CN', 'C6D6', 'D2O', 'CD3SOCD3'];
-// a nucleus only before "NMR" or a decoupling brace, so integrations ("2H") are left alone
-const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=\s*NMR\b|\{|\})/g, /[A-Za-z0-9]/);
 const RANGE_CHAIN = /\d[\d.]*(?:-\d[\d.]*)+/g;
 
 /** Units written after a number with a space (ACS: "1.2 mmol", "8.0 Hz", "25 °C"). */
@@ -143,9 +142,42 @@ export function formulaMatches(text: string, leave: ReadonlySet<string> = new Se
   return out;
 }
 
+/**
+ * The formulas in chemistry written at an arrow or on its own (K2CO3, 80-90 °C, H2), rather than in a
+ * paragraph: a word that is only H2, O2 or N2 is the gas, and a number before a formula (2 H2O, 2H2O,
+ * CuSO4·5H2O) counts it. One group counted in brackets, (COCl)2, and the d6 of DMSO-d6 are formulas too.
+ */
+export function drawnFormulas(text: string): Found[] {
+  const t = text.replace(/(^|[\s(·⋅•])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
+  const gases = [...t.matchAll(/(^|[\s(,/])([HDNOF]2)(?![^\s),;/])/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
+  // (a formula of its own: "(2)" and "(R)2" are none, and the 2 of (SO4)2- may be its charge)
+  const counted = [...t.matchAll(/(^|[\s,/·(["“).:\-–])(\((?:[A-Z][a-z]?\d*){2,}\)\d+)(?![A-Za-z0-9(]|[+\-−–](?![A-Za-z0-9]))/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
+  const labels = [...t.matchAll(DEUTERATED), ...t.matchAll(DEUTERATED_PREFIX)].flatMap((m) => {
+    const d = /d\d+/.exec(m[0]);
+    return d ? [{ start: m.index! + d.index, end: m.index! + d.index + d[0].length, text: d[0] }] : [];
+  });
+  const apart = (all: Found[]) => (g: Found) => !all.some((f) => f.start < g.end && g.start < f.end);
+  // (the longer of two at one place: (COCl)2 rather than its COCl, (NH4)2[PtCl6] rather than its (NH4)2)
+  const words = formulaMatches(t), groups = counted.filter((g) => !words.some((f) => f.start <= g.start && f.end >= g.end));
+  const found = [...groups, ...words.filter(apart(groups))];
+  return [...found, ...[...gases, ...labels].filter(apart(found))].sort((a, b) => a.start - b.start);
+}
+
 /** Is this word on its own a formula whose digits should be subscripts? */
 export function isFormula(word: string): boolean {
   return formulaMatches(word).some((m) => m.start === 0 && m.end === word.length);
+}
+
+/**
+ * Whether one part of a core@shell word (Fe3O4@SiO2, Au@CeO2) is a formula, or ends in one
+ * (γ-Fe2O3), closing brackets and punctuation after it apart; `elements`: or element symbols with
+ * no number (Au, CdS).
+ */
+export function formulaPart(part: string, elements = false): boolean {
+  const rest = (end: number): boolean => /^[.,;:!?)\]}"'”’»]*$/.test(part.slice(end));
+  if (formulaMatches(part).some((m) => rest(m.end))) return true;
+  const m = elements ? /^[([{]*((?:[A-Z][a-z]?)+)/.exec(part) : null;
+  return !!m && rest(m[0].length) && m[1].match(/[A-Z][a-z]?/g)!.every((el) => ELEMENTS.includes(el));
 }
 
 /**
@@ -362,15 +394,17 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     const digits = formulaDigits(upto, end, leave);
     const before = new Set(formulaMatches(upto.slice(0, wordStart), leave).map((m) => m.start));
     for (const m of formulaMatches(upto, leave)) {
+      // (a core and its shell are one word, Fe3O4@SiO2: the core goes with it, but not the name in an e-mail address)
+      if (m.start >= wordStart && upto[m.end] === '@' && !/^\S*\.\p{L}/u.test(text.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
       if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
     }
     for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
   }
-  // a nucleus in this word ("13C{1H}"), or just before an "NMR" typed now ("1H NMR")
+  // a nucleus in this word ("13C{1H}"), just before an "NMR" typed now ("1H NMR", "1H–NMR"), or before or in the braces typed now ("13C {1H}", "{1H, 19F}")
   if (rules?.nucleus !== false) {
     for (const m of text.slice(0, end + 1).matchAll(NUCLEUS)) {
       const nucEnd = m.index! + m[0].length;
-      if (nucEnd > end || !(m.index! >= wordStart || /^\s*NMR$/.test(text.slice(nucEnd, end)))) continue;
+      if (nucEnd > end || !(m.index! >= wordStart || AFTER_NUCLEUS.test(text.slice(nucEnd, end)))) continue;
       for (let i = m.index!; i < m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sup' });
     }
   }

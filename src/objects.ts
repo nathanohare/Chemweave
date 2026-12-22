@@ -5,12 +5,19 @@
 import type { Arrow, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
 import { Vec, Rect, add, sub, mul, perp, dist, dot, len, norm, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
-import { flatten, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
+import { inkLine, lineNear } from './design/ink';
+import { flatten, isInkId, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
 import { cropFraction } from './render/crop';
 
 // ------------------------------------------------------------------ arrows
 
-type Curve = Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'elbow' | 'from' | 'to' | 'bez'>>;
+type Curve = Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'elbow' | 'from' | 'to' | 'bez' | 'equilibrium' | 'shaftSpacing'>>;
+
+/**
+ * Is this arrow drawn with square bends? One of two lines (equilibrium, retrosynthetic) is drawn straight,
+ * whatever `elbow` says: a drawing saved before the Shafts list cleared it can have both.
+ */
+export const isElbow = (r: Partial<Pick<Arrow, 'elbow' | 'equilibrium' | 'shaftSpacing'>>): boolean => !!r.elbow && !r.equilibrium && !r.shaftSpacing;
 
 /** Is this a curved arrow: an arc, or Bézier curves (an S-shaped arrow)? */
 export const isCurved = (r: Pick<Arrow, 'sweep'> & Partial<Pick<Arrow, 'bez'>>): boolean => !!r.sweep || !!r.bez?.length;
@@ -327,9 +334,9 @@ export function polylineAt(pts: Vec[], t: number): { at: Vec; dir: Vec } {
 /** Which way out of a shape each connection point faces (top, right, bottom, left). */
 export const PORT_OUT: Vec[] = [{ x: 0, y: -1 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }];
 
-/** A shape's connection points (the middles of its sides), or null for lines and brackets. */
+/** A shape's connection points (the middles of its sides), or null for lines, brackets and ink. */
 export function shapePorts(s: Shape): Vec[] | null {
-  if (s.kind === 'line' || s.kind === 'bracket' || s.kind === 'symbol') return null;
+  if (s.kind === 'line' || s.kind === 'bracket' || s.kind === 'symbol' || (s.kind === 'geo' && isInkId(s.geo))) return null;
   const rot = shapeTurn(s);
   // the shape's own sides (not its shadow or frame, which bounds and repainting count)
   const ps = ports(Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2));
@@ -415,7 +422,7 @@ export function sweepThrough(tail: Vec, head: Vec, p: Vec): number {
 
 /** Points along an arrow's line (two for a straight arrow), for highlighting and bounds. */
 export function arrowPoints(r: Curve, steps = 24): Vec[] {
-  if (r.elbow) return elbowRoute(r);
+  if (isElbow(r)) return elbowRoute(r);
   const bz = bezPoints(r);
   if (bz) {
     const n = (bz.length - 1) / 3;
@@ -435,24 +442,25 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
 }
 
 export function arrowBox(r: Arrow): Rect {
-  const pad = Math.max(r.headWidth, shaftOffset(r)) + 1;
+  // (a bent double arrow's outer shaft and its head stick out past the curve by both)
+  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1;
   return padRect(boxOf(arrowPoints(r)), pad);
 }
 
 export function arrowHit(r: Arrow, p: Vec, tol: number): boolean {
-  if (r.elbow) {
+  if (isElbow(r)) {
     const pts = elbowRoute(r);
     for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
     return false;
   }
   if (r.bez?.length) {
     const pts = arrowPoints(r, 48);
-    for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
+    for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol + shaftOffset(r)) return true;
     return false;
   }
   if (!r.sweep) return distToSegment(p, r.tail, r.head) <= tol + shaftOffset(r);
   const { center, radius } = arcCenter(r.tail, r.head, r.sweep);
-  if (Math.abs(dist(p, center) - radius) > tol) return false;
+  if (Math.abs(dist(p, center) - radius) > tol + shaftOffset(r)) return false;
   const a0 = angleOf(sub(r.tail, center)), a = angleOf(sub(p, center));
   const along = r.sweep > 0 ? normAngle(a - a0) : normAngle(a0 - a);
   const slack = tol / Math.max(radius, 1e-6);
@@ -534,6 +542,15 @@ export function shapeCorners(s: Shape): Vec[] {
   return turnedCorners(r, shapeMid(s), shapeTurn(s));
 }
 
+/**
+ * A shape's own box (its corners, without a bracket's lips, a shadow or a frame) as it shows on
+ * the page: turned with it, so a turned picture or table takes the room it shows in. The same as
+ * its corners for one not turned.
+ */
+export function shapeRect(s: Shape): Rect {
+  return shapeTurn(s) ? boxOf(shapeCorners(s)) : { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
+}
+
 export function shapeBox(s: Shape): Rect {
   const rot = shapeTurn(s);
   const r = flatBox(s);
@@ -543,10 +560,11 @@ export function shapeBox(s: Shape): Rect {
 /**
  * Everything a shape paints, as it shows on the page: its box (a bracket's lips, and the other
  * half of a pair), its glow and shadow round it and its reflection below it (Shape Effects), all
- * turned with it. What is drawn where a tile or an edit reaches is found with this.
+ * turned with it. What is drawn where a tile or an edit reaches is found with this. `lineWidth`:
+ * the drawing's (Doc.style), which a box's or oval's shadow goes by when it has no size of its own.
  */
-export function paintedBox(s: Shape): Rect {
-  let r = flatBox(s);
+export function paintedBox(s: Shape, lineWidth: number): Rect {
+  let r = flatBox(s, lineWidth);
   if (s.kind === 'bracket' && s.pair) {
     // the other half mirrors this one, 0.6 of its length to the right of it (as drawn)
     const l = Math.hypot(s.x2 - s.x1, s.y2 - s.y1), reach = bracketReach(s);
@@ -564,11 +582,14 @@ export function paintedBox(s: Shape): Rect {
   return rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r;
 }
 
+/** How far a box's or an oval's shadow sticks out, as drawn: its own size, else four of the drawing's line widths (ChemDraw's). */
+export const boxShadow = (s: Pick<Shape, 'shadowSize'>, lineWidth: number): number => Math.max(0, s.shadowSize ?? 4 * lineWidth);
+
 /** A shape's box before it is turned (with its shadow and frame). */
-function flatBox(s: Shape): Rect {
+function flatBox(s: Shape, lineWidth = 0.6): Rect {
   const r = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
   if (s.kind === 'bracket') return padRect(r, bracketReach(s));
-  if ((s.kind === 'rect' || s.kind === 'oval') && s.shadow) return { ...r, x2: r.x2 + (s.shadowSize ?? 2.4), y2: r.y2 + (s.shadowSize ?? 2.4) };
+  if ((s.kind === 'rect' || s.kind === 'oval') && s.shadow) return { ...r, x2: r.x2 + boxShadow(s, lineWidth), y2: r.y2 + boxShadow(s, lineWidth) };
   if (s.kind === 'picture' && s.look) {
     // half the frame's line sits outside the picture; the shadow reaches down and right
     const f = (s.look.line ?? 0) / 2, sh = s.look.shadow ? PICTURE_SHADOWS[s.look.shadow] : null;
@@ -601,6 +622,12 @@ export function shapeHit(s: Shape, p: Vec, tol: number): boolean {
       return near && (!inside || edge <= tol);
     }
     case 'geo': {
+      // (a page of handwriting is hundreds of lines of ink: only those by the point are worked out)
+      if (isInkId(s.geo)) {
+        if (p.x < x1 - tol || p.x > x2 + tol || p.y < y1 - tol || p.y > y2 + tol) return false;
+        const line = inkLine(s)!;
+        return lineNear(line.pts, line.width, p, tol);
+      }
       // the outline itself, and inside it when filled (or when it has text)
       const out = shapeOutline(s, x2 - x1, y2 - y1);
       const polys = flatten(moveSteps(out.body, x1, y1));
@@ -626,8 +653,8 @@ export function shapeHit(s: Shape, p: Vec, tol: number): boolean {
 export type HandleId = 'tail' | 'head' | 'mid' | 'ea' | 'eb' | `b${number}` | 'p1' | 'p2' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 export interface Handle {
-  /** 'caption': a text box's corner or edge in Slides and Design (it resizes the box, as in PowerPoint). */
-  kind: 'arrow' | 'shape' | 'caption';
+  /** 'caption': a text box's corner or edge in Slides and Design (it resizes the box, as in PowerPoint). 'group': a whole group's (id: its number), which resizes every member. */
+  kind: 'arrow' | 'shape' | 'caption' | 'group';
   id: number;
   which: HandleId;
   at: Vec;
@@ -644,7 +671,7 @@ export function arrowHandles(r: Arrow): Handle[] {
   const bz = bezPoints(r);
   if (bz) return [h('tail', r.tail), h('head', r.head), ...bz.slice(1, -1).map((p, i) => h(`b${i}`, p))];
   // an elbow connector's bends follow its ends, so it has no middle handle
-  if (r.elbow) return [h('tail', r.tail), h('head', r.head)];
+  if (isElbow(r)) return [h('tail', r.tail), h('head', r.head)];
   // a curved arrow also gets the width diamond (its middle is already its height)
   const cf = r.sweep ? arcSpan(r) : null;
   return [h('tail', r.tail), h('head', r.head), h('mid', arrowMid(r)), ...(cf ? [h('ea', arcShoulder(cf))] : [])];
@@ -654,7 +681,8 @@ export function shapeHandles(s: Shape): Handle[] {
   const rot = shapeTurn(s), mid = shapeMid(s);
   const h = (which: HandleId, x: number, y: number): Handle => ({ kind: 'shape', id: s.id, which, at: turnAbout({ x, y }, mid, rot) });
   if (s.kind === 'line' || s.kind === 'bracket') return [h('p1', s.x1, s.y1), h('p2', s.x2, s.y2)];
-  if (s.kind === 'symbol' || s.kind === 'table' || s.picture || s.smart) return [];
+  // (a ring's fill follows its ring: the ring is what is resized)
+  if (s.kind === 'symbol' || s.kind === 'table' || s.picture || s.smart || (s.kind === 'ring' && s.ring)) return [];
   const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
   const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
   const corners = [h('nw', x1, y1), h('ne', x2, y1), h('se', x2, y2), h('sw', x1, y2)];

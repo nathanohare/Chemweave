@@ -149,7 +149,7 @@ describe('DiagramPane contextual quick-controls card', () => {
     expect(warnBox.hidden).toBe(true);
   });
 
-  it('renders a clean Outline Table for a selected Diagram without Layout/Colors/Mirror, and shows indent controls only when hierarchy matters', () => {
+  it('renders a clean Outline Table for a selected Diagram without Layout/Colors/Mirror, with indent controls', () => {
     const initial: DiagramData = newDiagram('process', 'Mix\nHeat\nQuench');
     const { doc, id, pane, getEditedStruct } = mountDoc((d) => putDiagram(d, POINTS, initial, { x: 100, y: 100 }));
 
@@ -160,8 +160,8 @@ describe('DiagramPane contextual quick-controls card', () => {
     expect(pane.el.querySelector('input[data-dp-field="shadow"]')).toBeNull();
     expect(pane.el.querySelector('[data-dp-act="mirror"]')).toBeNull();
 
-    // Linear `process` diagram: no indent/outdent buttons, 0px indent margin, Tab moves to next row input
-    expect(pane.el.querySelectorAll('.dp-indent-btns')).toHaveLength(0);
+    // A `process` draws the lines under an item too: each row has its indent and outdent buttons
+    expect(pane.el.querySelectorAll('.dp-indent-btns')).toHaveLength(3);
     const inputs = [...pane.el.querySelectorAll<HTMLInputElement>('.dp-outline-input')];
     expect(inputs.map((i) => i.value)).toEqual(['Mix', 'Heat', 'Quench']);
 
@@ -173,9 +173,19 @@ describe('DiagramPane contextual quick-controls card', () => {
     expect(document.activeElement).toBe(inputs[0]);
     expect(doc.shapes.get(id)!.diagram!.text).toBe('Combine\nHeat\nQuench');
 
-    // Tab moves smoothly to row 2's input instead of indenting
-    inputs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(inputs[1]);
+    // Tab indents row 2 and Shift+Tab brings it back; on row 1, which can go under nothing, it moves on
+    const tab = (i: number, shiftKey = false) => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      pane.el.querySelectorAll<HTMLInputElement>('.dp-outline-input')[i].dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(tab(0)).toBe(false);
+    expect(tab(0, true)).toBe(false);
+    expect(tab(1)).toBe(true);
+    expect(doc.shapes.get(id)!.diagram!.text).toBe('Combine\n\tHeat\nQuench');
+    expect(tab(1)).toBe(false);
+    expect(tab(1, true)).toBe(true);
+    expect(doc.shapes.get(id)!.diagram!.text).toBe('Combine\nHeat\nQuench');
 
     // Structure button shows `⎔+` when empty and `⎔✓` when a structure is held on `doc`
     const structBtns0 = [...pane.el.querySelectorAll<HTMLButtonElement>('.dp-struct-btn')];

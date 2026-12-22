@@ -339,6 +339,12 @@ function bonded(a: XAtomSite, b: XAtomSite, distance: number): boolean {
   return distance <= covalent(a.element) + covalent(b.element) + BOND_TOLERANCE;
 }
 
+/** A disorder part disordered about a special position (SHELXL's PART -1): it lies on top of its own symmetry copies, and bonds none of them. */
+const ownCopiesOnly = (a: XAtomSite, b: XAtomSite): boolean => a.part === b.part && a.part.startsWith('-') && a.part !== '-0';
+
+/** A cell and the 26 round it. */
+const AROUND: V3[] = [0, -1, 1].flatMap((a) => [0, -1, 1].flatMap((b) => [0, -1, 1].map((c) => [a, b, c] as V3)));
+
 /** The molecules of a structure: the asymmetric unit completed through bonds to its symmetry-related copies. */
 export function grow(s: Structure): Grown {
   const ops = s.symops;
@@ -354,13 +360,20 @@ export function grow(s: Structure): Grown {
   const where = new Map<string, number>();
   const key = (f: V3) => f.map((v) => Math.round(v * 2000)).join(',');
   const orthInv = inv3(s.orth);
+  // which copy of the asymmetric unit each placed atom belongs to (an atom on a special position, to several)
+  const copies: Set<string>[] = [];
+  const copyOf = (i: number, op: number, shift: V3): string => {
+    const own = mvec(ops[op][0], shiftOf[i] ?? [0, 0, 0]);
+    return `${op}|${shift.map((v, k) => Math.round(v - own[k])).join(',')}`;
+  };
   const add = (i: number, op: number, shift: V3): number | null => {
     const f = fracOf(i, op, shift);
     // (a place is one atom only for the same element and disorder part: two disordered sites on one place, such as Cl and Br, are both kept)
     const k = `${s.atoms[i].element}|${s.atoms[i].part}|${key(f)}`;
     const had = where.get(k);
-    if (had !== undefined) return had;
+    if (had !== undefined) { copies[had].add(copyOf(i, op, shift)); return had; }
     if (placed.length >= MAX_ATOMS) return null;
+    copies.push(new Set([copyOf(i, op, shift)]));
     const rc = mmul(mmul(s.orth, ops[op][0]), orthInv);
     const at = s.atoms[i];
     placed.push({ site: i, label: at.label, element: at.element, xyz: mvec(s.orth, f), u: mmul(mmul(rc, at.u), mT(rc)), anisotropic: at.anisotropic, part: at.part, occupancy: at.occupancy, molecule: 0, own: false });
@@ -403,11 +416,15 @@ export function grow(s: Structure): Grown {
       for (const j of nearSites(i)) {
         if (shiftOf[j]) continue;
         const fj = s.atoms[j].frac;
-        // the copy of j nearest to i (i where it now is)
-        // j moved as i was (as written, for most files), or else the copy of j nearest to i
-        const near: V3 = [0, 1, 2].map((k) => si[k] - Math.round(fj[k] - fi[k])) as V3;
+        // j moved as i was (as written, for most files), or else the copy of j nearest to i (i where it now is): by
+        // its distance, among the cells round the one nearest along each axis, which in a slanted cell is not always it
         const apart = (t: V3) => norm3(mvec(s.orth, [fj[0] + t[0] - fi[0] - si[0], fj[1] + t[1] - fi[1] - si[1], fj[2] + t[2] - fi[2] - si[2]]));
-        const t = [si, near].find((c) => bonded(s.atoms[i], s.atoms[j], apart(c)));
+        let t: V3 | null = bonded(s.atoms[i], s.atoms[j], apart(si)) ? si : null;
+        if (!t) {
+          const near: V3 = [0, 1, 2].map((k) => si[k] - Math.round(fj[k] - fi[k])) as V3;
+          let least = Infinity;
+          for (const c of AROUND) { const at: V3 = [near[0] + c[0], near[1] + c[1], near[2] + c[2]], d = apart(at); if (d < least && bonded(s.atoms[i], s.atoms[j], d)) { least = d; t = at; } }
+        }
         if (!t) continue;
         shiftOf[j] = [t[0], t[1], t[2]];
         todo.push(j);
@@ -429,20 +446,24 @@ export function grow(s: Structure): Grown {
   const seenImage = new Set<string>();
   images.forEach((f0, op) => f0.forEach((f, j) => {
     const k = `${j}:${f.map((v) => Math.round((v - Math.floor(v)) * 2000) % 2000).join(',')}`;
-    if (!seenImage.has(k)) { seenImage.add(k); tried.push([op, j]); }
+    // (but every one of a part that bonds within its own copy, which says which copy it is)
+    if (s.atoms[j].part.startsWith('-')) tried.push([op, j]);
+    else if (!seenImage.has(k)) { seenImage.add(k); tried.push([op, j]); }
   }));
-  const STEPS = [-1, 0, 1];
   const O = s.orth;
   // (a loop, not Math.max(...list), which overflows the stack past about 125,000 atoms)
   let largest = -Infinity;
   for (const a of s.atoms) largest = Math.max(largest, covalent(a.element));
   const reach = 2 * largest + BOND_TOLERANCE;
-  const reach2 = reach * reach;
+  const reach2 = reach * reach, nearly = reach + 1e-9;
   const spacing = orthInv.map((row) => 1 / Math.hypot(row[0], row[1], row[2]));
   const queue = placed.map((_, i) => i);
   const queued = new Set(queue);
+  // (an atom found to be in one more copy after it was looked at is looked at again: a part's own bonds go by its copies)
+  const looked = new Map<number, number>();
   for (let qi = 0; qi < queue.length; qi++) {
     const here = placed[queue[qi]];
+    looked.set(queue[qi], copies[queue[qi]].size);
     const hf = mvec(orthInv, here.xyz);
     const [hx, hy, hz] = here.xyz;
     for (const [op, j] of tried) {
@@ -451,20 +472,31 @@ export function grow(s: Structure): Grown {
       // a neighbouring cell along an axis is tried only when it can come within reach (an image
       // u cells along an axis is at least u × the spacing of the cell's faces across it away)
       const u0 = f[0] + n0 - hf[0], u1 = f[1] + n1 - hf[1], u2 = f[2] + n2 - hf[2];
-      const s0 = STEPS.filter((k) => Math.abs(u0 + k) * spacing[0] <= reach), s1 = STEPS.filter((k) => Math.abs(u1 + k) * spacing[1] <= reach), s2 = STEPS.filter((k) => Math.abs(u2 + k) * spacing[2] <= reach);
-      if (!s0.length || !s1.length || !s2.length) continue;
-      for (const a of s0) for (const b of s1) for (const e of s2) {
-        const t0 = n0 + a, t1 = n1 + b, t2 = n2 + e;
-        const dx = c[0] + O[0][0] * t0 + O[0][1] * t1 + O[0][2] * t2 - hx;
-        const dy = c[1] + O[1][0] * t0 + O[1][1] * t1 + O[1][2] * t2 - hy;
-        const dz = c[2] + O[2][0] * t0 + O[2][1] * t1 + O[2][2] * t2 - hz;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 > reach2) continue;
-        const d = Math.sqrt(d2);
-        if (!bonded(s.atoms[here.site], s.atoms[j], d)) continue;
-        const g = add(j, op, [t0, t1, t2]);
-        if (g === null) complete = false;
-        else if (!queued.has(g)) { queued.add(g); queue.push(g); }
+      // (u is at most half a cell, so when the image itself is out of reach along an axis, so is the
+      // one a cell either side of it: most images are passed over here. Rounding can leave u a hair
+      // over half, 0.5000000000000001, with the image on its other side within reach: hence the slack)
+      if (Math.abs(u0) * spacing[0] > nearly || Math.abs(u1) * spacing[1] > nearly || Math.abs(u2) * spacing[2] > nearly) continue;
+      for (let a = -1; a <= 1; a++) {
+        if (Math.abs(u0 + a) * spacing[0] > reach) continue;
+        for (let b = -1; b <= 1; b++) {
+          if (Math.abs(u1 + b) * spacing[1] > reach) continue;
+          for (let e = -1; e <= 1; e++) {
+            if (Math.abs(u2 + e) * spacing[2] > reach) continue;
+            const t0 = n0 + a, t1 = n1 + b, t2 = n2 + e;
+            const dx = c[0] + O[0][0] * t0 + O[0][1] * t1 + O[0][2] * t2 - hx;
+            const dy = c[1] + O[1][0] * t0 + O[1][1] * t1 + O[1][2] * t2 - hy;
+            const dz = c[2] + O[2][0] * t0 + O[2][1] * t1 + O[2][2] * t2 - hz;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > reach2) continue;
+            const d = Math.sqrt(d2);
+            if (!bonded(s.atoms[here.site], s.atoms[j], d)) continue;
+            if (ownCopiesOnly(s.atoms[here.site], s.atoms[j]) && !copies[queue[qi]].has(copyOf(j, op, [t0, t1, t2]))) continue;
+            const g = add(j, op, [t0, t1, t2]);
+            if (g === null) complete = false;
+            else if (!queued.has(g)) { queued.add(g); queue.push(g); }
+            else if (s.atoms[j].part.startsWith('-') && looked.has(g) && copies[g].size > looked.get(g)!) { looked.delete(g); queue.push(g); }
+          }
+        }
       }
     }
   }
@@ -487,7 +519,8 @@ export function grow(s: Structure): Grown {
     near.sort((p, q) => p - q);
     for (const j of near) {
       const d = norm3(sub3(placed[j].xyz, placed[i].xyz));
-      if (d <= reach && bonded(s.atoms[placed[i].site], s.atoms[placed[j].site], d)) bonds.push([i, j]);
+      const p = s.atoms[placed[i].site], q = s.atoms[placed[j].site];
+      if (d <= reach && bonded(p, q, d) && (!ownCopiesOnly(p, q) || [...copies[i]].some((c) => copies[j].has(c)))) bonds.push([i, j]);
     }
   }
   // molecules: connected pieces
@@ -515,10 +548,17 @@ export function spaceGroupMarked(text: string): string {
   // so is every underscore of a symbol written with them for spaces from its lattice letter on,
   // "P_4_2_2" or "P_43_21_2")
   const plain = cifPlain(text);
-  const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? n + m + (more ? ' ' : '') : all));
+  const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? `${n}\u2060${m}` + (more ? ' ' : '') : all));
   let parts = screws.replace(/_/g, ' ').split(/\s+/).filter(Boolean);
   if (parts.length === 4 && parts.filter((p) => p === '1').length === 2) parts = [parts[0], ...parts.slice(1).filter((p) => p !== '1')];
-  return parts.map((p) => p.replace(/-(\d)/g, '$1̅').replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), '$1_{$2}').replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
+  // (with its screw axes written with underscores, two other digits together are two rotation axes: the 22 of "P6_522",
+  // the 32 of "P4_332"; with none, two digits are a screw axis only where one n_m has m less than n: "P 65 2 2", not "F23")
+  // (nor on an R lattice, whose "R32" is R 3 2, also in its hexagonal setting, "H32"; nor the 31 of "P31m" and "P31c", P 3 1 m
+  // and P 3 1 c: no space group has a 3_1 axis with a mirror or glide after it. International Tables, vol. A, nos. 155, 157, 159)
+  // (a 21 beside an axis with an underscore, "P 4_3 21 2", is still 2_1: a fourfold axis has no 2 1 after it, as a threefold one has, "P3_121")
+  const marked = screws.includes('\u2060'), trigonal = /31\s*[mc]/i.test(plain), tetragonal = /4\u2060/.test(screws), rhombohedral = /^\s*[RH]/i.test(plain);
+  const axes = (p: string) => (marked ? p.replace(/(\d)\u2060(\d)/g, '$1_{$2}').replace(/^21(?=2?$)/, (axis) => (tetragonal ? '2_{1}' : axis)) : p.replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), (all, n: string, m: string) => (!rhombohedral && Number(m) < Number(n) && !(trigonal && n + m === '31') ? `${n}_{${m}}` : all)));
+  return parts.map((p) => axes(p.replace(/-(\d)/g, '$1̅')).replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
 }
 
 /**

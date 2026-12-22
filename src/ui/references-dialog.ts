@@ -14,6 +14,7 @@ import { addInfo, setInfo, withInfo } from './info-tip';
 import { addCloseX } from './window-x';
 import { parsePmids } from '../library/online';
 import type { DocText } from '../document/document';
+import type { TextRun } from '../model';
 import { CITE_PRESETS, changedOptions, knownStyle, citeFormat, preferredStyle, setPreferredStyle, type CiteFormat } from '../document/cite-styles';
 import {
   REF_TYPES, bibLabel, citeSuper, citeText, blankRef, citationNumbers, cleanRef, describe, fetchDoi, findDuplicate,
@@ -184,19 +185,31 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     const lookupNow = async () => {
       status.textContent = 'Looking the DOI up on Crossref…';
       fill.disabled = true;
+      // (the boxes stay open for typing: what is typed in one before Crossref answers is kept)
+      const before = new Map([...inputs].map(([k, i]) => [k, i.value]));
       try {
         const got = await lookup(doi.value);
+        // another DOI typed meanwhile: this answer is another paper's
+        if (doiKey(doi.value) !== doiKey(before.get('doi')!)) {
+          status.textContent = 'The DOI was changed while it was being looked up, so nothing was filled in. Click Fill in from Crossref to look up the new one.';
+          return;
+        }
+        let kept = false;
+        const put = (k: keyof Reference, v: string) => {
+          const i = inputs.get(k)!;
+          if (i.value === before.get(k)) i.value = v; else if (i.value !== v) kept = true;
+        };
         const from = doiKey(got.doi || doi.value);
         // (only when the boxes held another article's details: what was typed on a reference with no DOI is kept)
         const other = !!filledFrom && from !== filledFrom;
-        type.value = got.type;
-        authors.value = got.authors.join('\n');
+        put('type', got.type);
+        put('authors', got.authors.join('\n'));
         for (const k of ['title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'] as const) {
-          if (got[k]) inputs.get(k)!.value = got[k];
-          else if (other && k !== 'doi') inputs.get(k)!.value = '';
+          if (got[k]) put(k, got[k]);
+          else if (other && k !== 'doi') put(k, '');
         }
         filledFrom = from;
-        status.textContent = 'Filled in from Crossref: check the details, then click Save.';
+        status.textContent = `Filled in from Crossref${kept ? ', except what you typed meanwhile' : ''}: check the details, then click Save.`;
         sync();
       } catch (e) {
         status.textContent = e instanceof Error ? e.message : String(e);
@@ -217,8 +230,9 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
 /**
  * References > Insert Citation: tick one or more references (they become one citation, such as
  * 3,5–7). `manage` opens the reference list (to add one) and gives the list as it is after.
+ * `gone`: text the markup view leaves out, so the numbers listed are the page's.
  */
-export function chooseReferences(t: DocText, chosen: string[], manage: () => Promise<DocText | null>): Promise<string[] | null> {
+export function chooseReferences(t: DocText, chosen: string[], manage: () => Promise<DocText | null>, gone?: (r: TextRun) => boolean): Promise<string[] | null> {
   return modal<string[]>('cite-pick', (d, done) => {
     let doc = t;
     const ticked: string[] = chosen.filter((id) => doc.references?.some((r) => r.id === id));
@@ -233,7 +247,7 @@ export function chooseReferences(t: DocText, chosen: string[], manage: () => Pro
     const howTo = addInfo(empty, 'Use Manage References… to add one.')!;
     const fillList = () => {
       const q = search.value.trim().toLowerCase();
-      const numbers = citationNumbers(doc);
+      const numbers = citationNumbers(doc, gone);
       const refs = (doc.references ?? []).filter((r) => !q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q));
       list.replaceChildren(...refs.map((r) => {
         const box = el('input', { type: 'checkbox', checked: ticked.includes(r.id) });
@@ -559,7 +573,7 @@ export class ReferencesDialog {
     }
     this.group = group ?? this.host.current() ?? this.host.holders()[0]?.key ?? null;
     this.selected.clear();
-    if (select && this.group) this.selected.add(rowKey(this.group, select));
+    if (select && this.group) { this.folded.delete(this.group); this.selected.add(rowKey(this.group, select)); }
     this.anchor = [...this.selected][0] ?? null;
     const d = (this.d = el('dialog', { className: 'refs-dialog' }));
     d.setAttribute('aria-label', 'References');
@@ -684,16 +698,22 @@ export class ReferencesDialog {
     if (!this.d) return;
     const holders = this.host.holders();
     if (!holders.some((h) => h.key === this.group)) this.group = this.host.current() ?? holders[0]?.key ?? null;
-    const known = new Set(holders.flatMap((h) => h.refs().map((r) => rowKey(h.key, r.id))));
-    for (const k of [...this.selected]) if (!known.has(k)) this.selected.delete(k);
+    const q = this.search.value.trim().toLowerCase();
+    const listed = (g: RefHolder, r: Reference): boolean => (!q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q)) && (g.shows?.(r) ?? true);
+    // (a search opens every group)
+    const folded = (g: RefHolder): boolean => this.folded.has(g.key) && !q;
+    // (a row a collapsed group, the search or a collection or tag filter hides is let go: Delete, Copy To and Open PDF act only on rows that can be seen)
+    if (this.selected.size) {
+      const shown = new Set(holders.filter((h) => !folded(h)).flatMap((h) => h.refs().filter((r) => listed(h, r)).map((r) => rowKey(h.key, r.id))));
+      for (const k of [...this.selected]) if (!shown.has(k)) this.selected.delete(k);
+    }
     this.chrome(holders);
     const cur = this.host.current();
-    const q = this.search.value.trim().toLowerCase();
     const rows: HTMLTableRowElement[] = [];
     for (const g of holders) {
       const all = g.refs();
-      const refs = all.filter((r) => (!q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q)) && (g.shows?.(r) ?? true));
-      const fold = this.folded.has(g.key) && !q;
+      const refs = all.filter((r) => listed(g, r));
+      const fold = folded(g);
       const hidden = all.length - all.filter((r) => g.shows?.(r) ?? true).length;
       const head = el('tr', { className: 'refs-group' + (g.key === this.group ? ' current' : '') },
         el('th', { colSpan: 4, textContent: `${fold ? '▸' : '▾'} ${g.name}  ·  ${g.kind}${g.key === cur ? ' (showing)' : ''}  ·  ${all.length} reference${all.length === 1 ? '' : 's'}${hidden ? ` (${all.length - hidden} shown)` : ''}` }));
@@ -762,16 +782,22 @@ export class ReferencesDialog {
   /**
    * The rows picked, or the file picked, changed and nothing else: mark the rows in place instead of making
    * every row of every file again (and counting the uses again). This is also what keeps a row being dragged
-   * in the list when the drag starts on a row that was not picked.
+   * in the list when the drag starts on a row that was not picked. `reached`: the row the arrow keys went to,
+   * scrolled into view (a click is on a row already in view, and never moves the list).
    */
-  private showPicked(): void {
+  private showPicked(reached?: string): void {
     if (!this.d) return;
+    let row: HTMLElement | null = null;
     for (const tr of this.body.querySelectorAll<HTMLTableRowElement>('tr')) {
       if (tr.dataset.group !== undefined) tr.classList.toggle('current', tr.dataset.group === this.group);
-      else if (tr.dataset.holder && tr.dataset.id) tr.classList.toggle('picked', this.selected.has(rowKey(tr.dataset.holder, tr.dataset.id)));
+      else if (tr.dataset.holder && tr.dataset.id) {
+        const k = rowKey(tr.dataset.holder, tr.dataset.id);
+        tr.classList.toggle('picked', this.selected.has(k));
+        if (k === reached) row = tr;
+      }
     }
     this.chrome(this.host.holders());
-    this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
+    (row as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
   }
 
   /** A group's own controls, made the first time it is picked. */
@@ -781,7 +807,7 @@ export class ReferencesDialog {
       p = h.panel({
         // (only its own: the same reference picked in another group, as in a file and in My Library, isn't counted again)
         picked: () => (this.holder(h.key)?.refs() ?? []).filter((r) => this.selected.has(rowKey(h.key, r.id))),
-        select: (ids) => { this.group = h.key; this.selected = new Set(ids.map((id) => rowKey(h.key, id))); this.anchor = [...this.selected][0] ?? null; this.fill(); },
+        select: (ids) => { this.group = h.key; this.folded.delete(h.key); this.selected = new Set(ids.map((id) => rowKey(h.key, id))); this.anchor = [...this.selected][0] ?? null; this.fill(); },
         refresh: () => this.fill(),
         flash: (msg, ms) => this.host.flash(msg, ms),
       });
@@ -797,8 +823,8 @@ export class ReferencesDialog {
     this.fill();
   }
 
-  /** Pick a row: alone, added to the rows picked (Ctrl), or every row from the last one picked (Shift). */
-  private pick(k: string, add: boolean, range: boolean): void {
+  /** Pick a row: alone, added to the rows picked (Ctrl), or every row from the last one picked (Shift). `keys`: with the arrow keys. */
+  private pick(k: string, add: boolean, range: boolean, keys = false): void {
     const rows = [...this.body.querySelectorAll<HTMLTableRowElement>('tr[data-id]')].map((r) => rowKey(r.dataset.holder!, r.dataset.id!));
     if (range && this.anchor && rows.includes(this.anchor)) {
       const [a, b] = [rows.indexOf(this.anchor), rows.indexOf(k)].sort((x, y) => x - y);
@@ -812,7 +838,7 @@ export class ReferencesDialog {
       this.anchor = k;
     }
     this.group = splitKey(k).holder;
-    this.showPicked();
+    this.showPicked(keys ? k : undefined);
   }
 
   private pickAll(): void {
@@ -826,7 +852,7 @@ export class ReferencesDialog {
     if (!rows.length) return;
     const last = this.anchor && rows.includes(this.anchor) ? rows.indexOf(this.anchor) : -1;
     const next = rows[Math.max(0, Math.min(rows.length - 1, last < 0 ? 0 : last + dir))];
-    if (extend) { this.selected.add(next); this.anchor = next; this.group = splitKey(next).holder; this.showPicked(); } else this.pick(next, false, false);
+    if (extend) { this.selected.add(next); this.anchor = next; this.group = splitKey(next).holder; this.showPicked(next); } else this.pick(next, false, false, true);
   }
 
   /** The files the rows picked are in. */
@@ -888,6 +914,8 @@ export class ReferencesDialog {
     const list = h.refs();
     const dup = findDuplicate(list, r);
     this.group = h.key;
+    // (opened when collapsed, so the row picked can be seen)
+    this.folded.delete(h.key);
     if (dup) {
       this.selected = new Set([rowKey(h.key, dup.id)]);
       this.fill();
@@ -981,6 +1009,7 @@ export class ReferencesDialog {
     const list = h.refs();
     const added = newReferences(list, found);
     if (added.length) {
+      this.folded.delete(h.key);
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);
       this.setRefs(h, 'Add References from PubMed', [...list, ...added]);
@@ -1030,6 +1059,7 @@ export class ReferencesDialog {
     const list = h.refs();
     const added = newReferences(list, found);
     if (added.length) {
+      this.folded.delete(h.key);
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);
       this.setRefs(h, 'Import References', [...list, ...added]);

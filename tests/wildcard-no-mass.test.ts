@@ -11,7 +11,7 @@ import { molProps } from '../src/chem/props';
 import { DEFAULT_ANALYSIS } from '../src/chem/analysis-prefs';
 import { analysisHtml, analysisRuns, descriptorRuns, withLeftUnits, polymerHtml } from '../src/ui/analysis-panel';
 import { hasWildcard } from '../src/chem/formula';
-import { repeatGroups, expandNumbered } from '../src/chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts } from '../src/chem/polymer';
 import { bracketsAround } from '../src/objects';
 import { stoichRows } from '../src/chem/stoich-rows';
 import { rowMasses } from '../src/chem/rgroup';
@@ -52,7 +52,7 @@ describe('the Analysis panel and attached descriptors for a wildcard atom', () =
     const { r: r0, names } = analyzed(2, '*');
     expect(names).toEqual([]);
     // the panel's own run: no repeat groups left to count, so the engine's answer is kept as the core only
-    const w = await withLeftUnits(new Doc(), [], { molblock: '', map: [], left: [] }, r0, async () => []);
+    const w = await withLeftUnits(new Doc(), [], { molblock: '', map: [], bondAt: new Map(), left: [] }, r0, async () => []);
     const r = w!.r;
     expect(r.partial).toBe(true);
     const html = analysisHtml(r0, 0, '[M+H]+', { prefs: structuredClone(DEFAULT_ANALYSIS), ions: ['[M+H]+'], rGroups: names });
@@ -66,7 +66,7 @@ describe('the Analysis panel and attached descriptors for a wildcard atom', () =
 
   it('still give ethanol its masses', async () => {
     const { r: r0 } = analyzed(2, 'OH');
-    const w = await withLeftUnits(new Doc(), [], { molblock: '', map: [], left: [] }, r0, async () => []);
+    const w = await withLeftUnits(new Doc(), [], { molblock: '', map: [], bondAt: new Map(), left: [] }, r0, async () => []);
     expect(w!.r.partial).toBeFalsy();
     const html = analysisHtml(r0, 0, '[M+H]+', { prefs: structuredClone(DEFAULT_ANALYSIS), ions: ['[M+H]+'] });
     expect(html).toContain('Mol. wt.');
@@ -122,9 +122,7 @@ async function panelNumbers(doc: Doc) {
   const ids = [...doc.atoms.keys()];
   const x = expandNumbered(doc, ids, groups);
   const raw = x ? toMolfile(x.doc, x.ids) : toMolfile(doc, ids);
-  const at = new Map(raw.map.map((id, k) => [id, k]));
-  const moved = new Map<number, [number, number]>();
-  for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  const moved = movedCuts(x, raw);
   const ex = { ...raw, map: x ? raw.map.map((id) => (x.copies.has(id) ? -1 : id)) : raw.map, moved, left: x ? x.left : groups };
   const res = respond(RDKit, { type: 'analyze', id: 1, mols: [{ molblock: ex.molblock, map: ex.map }] });
   if (res.type !== 'analyze') throw new Error('no answer');

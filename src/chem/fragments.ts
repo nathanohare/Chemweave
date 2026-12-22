@@ -3,8 +3,10 @@
 // The masses come from the chemistry engine (massFragments in props.ts); this file works out
 // which bonds the line crosses and where the captions go.
 
-import type { Doc, TextRun } from '../model';
-import { toMolfile } from './molfile';
+import { outsideValence, type Doc, type TextRun } from '../model';
+import { haptoJoins, toMolfile, type MolExport } from './molfile';
+import { buildVariant, genericSites, placeGroups } from './markush';
+import { fragmentCuts } from './polymer';
 import type { Vec, Rect } from '../geom';
 
 /** Whether segments ab and cd cross (touching at an end doesn't count). */
@@ -47,7 +49,7 @@ export function fragmentRuns(formula: string, exact: number | null): TextRun[] {
 /**
  * Where each piece's caption goes: beyond the end of the line, on the piece's side of it, so the
  * two captions sit either side of the line like ChemDraw's, moved out along the line until they
- * clear the structure (`box`). `centres` are the pieces' middles and `widths` how wide each
+ * clear the structure (`box`) and the captions placed before them. `centres` are the pieces' middles and `widths` how wide each
  * caption is. Returns each caption's left baseline point.
  */
 export function captionPlaces(p: Vec, q: Vec, centres: Vec[], widths: number[], size: number, box?: Rect): Vec[] {
@@ -57,26 +59,29 @@ export function captionPlaces(p: Vec, q: Vec, centres: Vec[], widths: number[], 
   // the end of the line further down the page gets the captions (below a structure reads best)
   const end = q.y >= p.y ? q : p;
   const out = { x: end === q ? u.x : -u.x, y: end === q ? u.y : -u.y };
-  const used = new Map<number, number>();
+  // (the captions placed so far: with three or more pieces, two or more are on one side of the line)
+  const placed: Rect[] = [];
   return centres.map((c, i) => {
     const side = (c.x - p.x) * n.x + (c.y - p.y) * n.y >= 0 ? 1 : -1;
-    const k = used.get(side) ?? 0;
-    used.set(side, k + 1);
     // a caption on the left of the line ends at the line, so both captions face it
     const left = n.x * side < -1e-6;
     // a caption above the line sits with its last line by the line
     const up = n.y * side < -0.5 ? size * 2.4 : 0;
     const place = (t: number): Vec => {
       const at = { x: end.x + out.x * t + n.x * side * size * 0.6, y: end.y + out.y * t + n.y * side * size * 0.6 };
-      return { x: left ? at.x - widths[i] : at.x, y: at.y + size * 0.9 + k * size * 2.6 - up };
+      return { x: left ? at.x - widths[i] : at.x, y: at.y + size * 0.9 - up };
     };
+    const area = (at: Vec): Rect => ({ x1: at.x, y1: at.y - size, x2: at.x + widths[i], y2: at.y + size * 1.5 });
+    const clear = (a: Rect, b: Rect, gap: number) => a.x2 + gap < b.x1 || a.x1 - gap > b.x2 || a.y2 < b.y1 || a.y1 > b.y2;
     let t = size * 0.4;
-    for (let step = 0; box && step < 60; step++, t += size * 0.4) {
-      const at = place(t);
-      const r = { x1: at.x, y1: at.y - size, x2: at.x + widths[i], y2: at.y + size * 1.5 };
-      if (r.x2 < box.x1 || r.x1 > box.x2 || r.y2 < box.y1 || r.y1 > box.y2) break;
+    for (let step = 0; step < 500; step++, t += size * 0.4) { // bounded: 500 steps at most, whatever the size
+      const a = area(place(t));
+      // (captions side by side, off the end of a level line, keep a space between them)
+      if ((!box || clear(a, box, 0)) && placed.every((b) => clear(a, b, size * 0.5))) break;
     }
-    return place(t);
+    const at = place(t);
+    placed.push(area(at));
+    return at;
   });
 }
 
@@ -110,12 +115,79 @@ function withoutPlaces(molblock: string): string {
  * the same atoms in one piece with the atom `root`, written out as the same molfile (`molblock`)
  * but for the atoms' places. An element, charge or bond changed meanwhile keeps the atoms' ids but
  * not the molfile, so the pieces' formulas would be another structure's; an atom only moved keeps
- * the formulas, so the pieces are still labeled (where the atoms are now).
+ * the formulas, so the pieces are still labeled (where the atoms are now). `molblock` is
+ * fragmentSource's, with the groups on variable attachments in place (the drawing's own leaves out
+ * the bonds to their points, so a change to one wouldn't show), and `bondIds` the broken bonds.
  */
-export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<number>, molblock: string): boolean {
+export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<number>, molblock: string, bondIds: readonly number[] = []): boolean {
   if (!doc.atoms.has(root)) return false;
   for (const id of frag) if (!doc.atoms.has(id)) return false;
   const now = doc.fragmentOf(root);
   if (now.size !== frag.size || [...now].some((id) => !frag.has(id))) return false;
-  return withoutPlaces(toMolfile(doc, frag).molblock) === withoutPlaces(molblock);
+  const src = fragmentSource(doc, frag, bondIds);
+  return !src.refused && withoutPlaces(src.ex.molblock) === withoutPlaces(molblock);
+}
+
+/**
+ * What Mass Fragmentation weighs for a structure `frag` with the bonds `bondIds` broken: its
+ * molfile, with each group on a variable attachment bonded to one of its ring's atoms (the group's
+ * atoms and one hydrogen fewer on the ring are in the ring's piece wherever it goes), and the
+ * broken bonds as pairs of molfile atoms (a broken bond to the group's point is the group's bond
+ * to that ring atom); `broken` is how many of the bonds are among them. Refused (`refused: 'ring'`)
+ * when a line through the group's ring leaves its atoms in more than one piece: which piece the
+ * group is in then depends on where it is, which isn't drawn; and (`refused: 'hydrogen'`) when no atom of a group's ring has a hydrogen left for
+ * it, so the group would be weighed in no piece.
+ */
+export function fragmentSource(doc: Doc, frag: ReadonlySet<number>, bondIds: readonly number[]): { ex: MolExport; cuts: [number, number][]; broken: number; refused?: undefined } | { refused: 'ring' | 'hydrogen' } {
+  const sites = genericSites(doc, frag);
+  const broken = new Set(bondIds);
+  /** Each group's bond to its point, as its bond in the variant. */
+  const placed = new Map<number, number>();
+  let src = doc;
+  if (sites.some((s) => s.kind === 'position')) {
+    const atoms = [...frag].filter((id) => !doc.atoms.get(id)?.multi);
+    // (what holds pieces together with no bond in the engine's molfile: a hapto ring and its metal)
+    const held = new Map<number, number[]>();
+    for (const [i, j] of haptoJoins(doc, { map: atoms })) {
+      for (const [p, q] of [[atoms[i], atoms[j]], [atoms[j], atoms[i]]]) { const l = held.get(p); if (l) l.push(q); else held.set(p, [q]); }
+    }
+    // the pieces of the drawing with the broken bonds, the bonds to multicentre points and those
+    // the engine isn't given (dative, hydrogen, ionic, partial) left out
+    const piece = new Map<number, number>();
+    for (const start of atoms) {
+      if (piece.has(start)) continue;
+      piece.set(start, start);
+      const stack = [start];
+      while (stack.length) {
+        const at = stack.pop()!;
+        const near = [...(held.get(at) ?? [])];
+        for (const bid of doc.adj.get(at) ?? []) {
+          const b = doc.bonds.get(bid)!;
+          if (!broken.has(bid) && !outsideValence(b)) near.push(b.a1 === at ? b.a2 : b.a1);
+        }
+        for (const o of near) {
+          if (piece.has(o) || !frag.has(o) || doc.atoms.get(o)?.multi) continue;
+          piece.set(o, start);
+          stack.push(o);
+        }
+      }
+    }
+    for (const s of sites) if (s.kind === 'position' && new Set(s.ring.map((m) => piece.get(m))).size > 1) return { refused: 'ring' };
+    // (a group with no ring hydrogen left to take the place of would be in no piece: said, not left out)
+    const pick = placeGroups(sites);
+    if (!pick) return { refused: 'hydrogen' };
+    src = buildVariant(doc, frag, sites, pick);
+    // (a group's bond to its point is, in the variant, its bond to its ring atom: one point can carry two groups)
+    for (const [i, s] of sites.entries()) {
+      const b = s.kind === 'position' ? src.bondBetween(Number(pick[i]), s.sub) : null;
+      if (b && s.kind === 'position') placed.set(s.bond, b.id);
+    }
+  }
+  const ex = toMolfile(src, src === doc ? frag : [...frag].filter((id) => src.atoms.has(id)));
+  const index = new Map<number, number>();
+  ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
+  // (each cut where the bond was written, a later atom of a label too, the O of CH2CH2OH; one the
+  // molfile leaves out, a hydrogen, ionic or partial bond, only starts a piece at each end: fragmentCuts)
+  const each = bondIds.map((bid) => src.bonds.get(placed.get(bid) ?? bid)).map((b) => (b ? fragmentCuts([b], index, ex.bondAt) : []));
+  return { ex, cuts: each.flat(), broken: each.filter((c) => c.length).length };
 }

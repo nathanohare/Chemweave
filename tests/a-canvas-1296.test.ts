@@ -153,7 +153,7 @@ describe('hidden structures are left out of Show Stereo Labels and Check Structu
       checks: { list: () => list.map((w) => ({ ...w })) },
       labelWarnings: new Map<number, string>(),
       doc,
-      captionChemWarning: () => 'Its charge is missing.',
+      captionWarning: () => 'Its charge is missing.',
       editor: { measure: () => plainMeasure(doc) },
       dSplitChemWarning: () => null,
       shownProblems,
@@ -190,7 +190,7 @@ describe('atom lists are said or refused', () => {
       doc: new Doc(), Doc, addMolfile, queryNotes, queryNoteText, molfileOrSmiles,
       chem: { ready: true, smilesToMol: async () => null },
       is3D: () => false, flatten3D: async () => ({ molblock: '', failed: false }), flattenNote: () => '',
-      cxLeftOutNote: () => null, ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
+      cxLeftOutNote: () => '', ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
     });
   };
 
@@ -731,7 +731,7 @@ describe('outside review: what a reading says', () => {
     const src = `${mainBody('function addNamed(')}\nconst nameCallback = ${cb};`;
     const run = runnable<(name: string, closed: () => boolean) => Promise<unknown>>(src, 'nameCallback', {
       doc: d, Doc, addMolfile, queryNoteText, molfileOrSmiles, sameDrawing: () => ({ left: () => false }),
-      chem: { ready: true, smilesToMol: async () => null }, cxLeftOutNote: () => '', ownMolfile, nameToMolfile: async () => ({ error: 'no' }),
+      chem: { ready: true, smilesToMol: async () => null }, cxLeftOutNote: () => '', ownMolfile, is3D: () => false, nameToMolfile: async () => ({ error: 'no' }),
       pasteCentre: () => ({ x: 0, y: 0 }), editor: { sel: null, placeClear: () => {} }, placingPage: () => null, selectNewAtoms: () => {},
       flash: (m: string) => flashes.push(m),
     });

@@ -1,0 +1,50 @@
+// A drawing that is only text (a text box copied from a slide), as the cells its words go in.
+
+import type { Contents, TextRun as DrawnRun } from '../model';
+import { canHoldRuns, type RunLook, type TextRun } from './rich-text';
+import type { Cell, CellBlock } from './workbook';
+
+/** What a cell keeps of a text box's look: bold, italic, underlined, struck out, lowered and raised (its size, font and color stay the cell's). */
+function look(r: DrawnRun): RunLook {
+  return {
+    ...(r.bold ? { bold: true } : {}), ...(r.italic ? { italic: true } : {}), ...(r.underline ? { underline: true } : {}), ...(r.strike ? { strike: true } : {}),
+    ...(r.sub ? { pos: 'sub' as const } : r.sup ? { pos: 'sup' as const } : {}),
+  };
+}
+
+/** One line's runs as a cell (undefined for an empty line). */
+function lineCell(line: DrawnRun[]): Cell | undefined {
+  const input = line.map((r) => r.text).join('');
+  if (!input.trim()) return undefined;
+  const runs: TextRun[] = line.filter((r) => r.text).map((r) => ({ text: r.text, ...look(r) }));
+  return { input, ...(canHoldRuns(input) && runs.some((r) => Object.keys(r).length > 1) ? { runs } : {}) };
+}
+
+/**
+ * The words of a drawing that holds nothing but text, a line to a row as Excel pastes a text box's
+ * paragraphs (several text boxes from the top down); null when there is anything else in it (a
+ * structure, an arrow, a shape with an outline or a fill), or no words.
+ */
+export function textOfDrawing(c: Contents): CellBlock | null {
+  if (c.atoms.length || c.bonds.length || c.arrows.length) return null;
+  const boxes: { x: number; y: number; runs: DrawnRun[] }[] = c.captions.map((p) => ({ x: p.x, y: p.y, runs: p.runs }));
+  for (const s of c.shapes) {
+    if (!s.text?.runs.some((r) => r.text.trim()) || s.filled || s.fill || s.pattern || s.lineWidth !== 0) return null;
+    boxes.push({ x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), runs: s.text.runs });
+  }
+  boxes.sort((a, b) => a.y - b.y || a.x - b.x);
+  const cells: (Cell | undefined)[][] = [];
+  for (const b of boxes) {
+    let line: DrawnRun[] = [];
+    for (const r of b.runs) {
+      r.text.split(/\r\n?|[\n\v\u2028\u2029]/).forEach((t, i) => {
+        if (i) { cells.push([lineCell(line)]); line = []; }
+        line.push({ ...r, text: t });
+      });
+    }
+    cells.push([lineCell(line)]);
+  }
+  while (cells.length && !cells[cells.length - 1][0]) cells.pop();
+  while (cells.length && !cells[0][0]) cells.shift();
+  return cells.length ? { rows: cells.length, cols: 1, cells, origin: null, foreign: true } : null;
+}

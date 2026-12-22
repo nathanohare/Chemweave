@@ -151,7 +151,7 @@ describe('the Analysis panel with a repeat group it can\'t weigh unit by unit', 
     const g = { text: '3', count: 3, inner: [a], crossing: [], spines: [], poly: [] } as unknown as RepeatGroup;
     // (a made-up engine answer: the panel's own check is what is tested, not the numbers)
     const r = { formula: 'CH4', exact: 16, mw: 16, charge: 0, smiles: 'C', props: { counts: { C: 1, H: 4 } } } as unknown as FragmentResult;
-    const ex = { molblock: '', map: [a], left: [g] };
+    const ex = { molblock: '', map: [a], bondAt: new Map(), left: [g] };
     const w = await withLeftUnits(doc, [g], ex, r, async () => []);
     expect(w!.r.error).toMatch(/repeat group/);
     expect(w!.r.formula).toBe('');

@@ -77,6 +77,16 @@ export interface Session {
    * time; that it was offered is kept beside it, in offered.json).
    */
   rebuilt?: 'none' | 'unreadable';
+  /**
+   * Its copies that were offered at a start already, by file, when a copy found since is offered on its
+   * own (toOffer). Never written in its list.
+   */
+  asked?: string[];
+}
+
+/** What a start asks about: of a session offered before, only the copies found since. */
+export function toOffer(s: Session): Session {
+  return s.asked ? { ...s, tabs: s.tabs.filter((t) => !s.asked!.includes(t.file)) } : s;
 }
 
 /** A recovery copy's file in a session's folder, as Recovery.copy names it: tab-<id>.<ext>. */
@@ -85,14 +95,19 @@ const COPY_FILE = /^tab-(\d+)\.([a-z0-9]+)$/;
 /**
  * A session made up from what its folder holds, for one whose list of tabs can't be read: one tab
  * for each copy, named "Recovered 1.cdxml" and so on (its own name and file are in the list), or
- * null when it holds no copies.
+ * null when it holds no copies. `taken`: names its other tabs have (a list kept from an earlier
+ * start can hold a "Recovered 1" already), which no copy is given again.
  */
-export function rebuiltSession(session: string, files: { name: string; modified: number; folder: boolean }[], listThere: boolean): Session | null {
+export function rebuiltSession(session: string, files: { name: string; modified: number; folder: boolean }[], listThere: boolean, taken: string[] = []): Session | null {
   const copies = files.filter((f) => !f.folder && COPY_FILE.test(f.name)).sort((a, b) => a.modified - b.modified);
   if (!copies.length) return null;
-  const tabs: CopiedTab[] = copies.map((f, i) => {
+  const stem = (name: string) => name.replace(/\.[^.]*$/, '');
+  const used = new Set(taken.map(stem));
+  let k = 0;
+  const tabs: CopiedTab[] = copies.map((f) => {
     const [, id, ext] = COPY_FILE.exec(f.name)!;
-    return { id: Number(id), name: `Recovered ${i + 1}.${ext}`, mode: '', path: null, stamp: null, file: f.name, copied: f.modified };
+    do k++; while (used.has(`Recovered ${k}`)); // bounded: one step past each name in `used`
+    return { id: Number(id), name: `Recovered ${k}.${ext}`, mode: '', path: null, stamp: null, file: f.name, copied: f.modified };
   });
   const last = Math.max(...copies.map((f) => f.modified));
   return { session, started: Math.min(...copies.map((f) => f.modified)), beat: last, tabs, rebuilt: listThere ? 'unreadable' : 'none' };
@@ -131,13 +146,15 @@ export function parseSession(text: string | null): Session | null {
 const flagsOf = (t: { v3000?: boolean; ketJson?: boolean }): { v3000?: true; ketJson?: true } => ({ ...(t.v3000 ? { v3000: true as const } : {}), ...(t.ketJson ? { ketJson: true as const } : {}) });
 
 /** A session as its list is written (a made-up one's list then holds the names it was given). */
-const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, ...rest } = s; return rest; };
+const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, asked: _asked, ...rest } = s; return rest; };
 
 export class Recovery {
   private tabs = new Map<number, CopiedTab>();
   /** Each copied tab's token when it was copied. */
   private tokens = new Map<number, number>();
   private locks: string[] = [];
+  /** The tabs the last round of copies couldn't copy, and why (Keeper tells the person). */
+  failed: ReadonlyMap<number, unknown> = new Map();
   readonly started: number;
   private busy: Promise<unknown> = Promise.resolve();
   /**
@@ -180,12 +197,13 @@ export class Recovery {
       let n = 0;
       const live = new Set<number>();
       // one tab that can't be copied doesn't stop the others (its last copy, if any, stays)
-      let failed: unknown = null;
+      const failed = new Map<number, unknown>(), held = new Map<number, unknown>();
       for (const t of tabs) {
         if (!t.dirty) continue;
         live.add(t.id);
         // (read now, just before it is copied; what it holds when the copy starts is what the copy is of)
-        if (t.held) continue;
+        // (one that couldn't be copied before still couldn't)
+        if (t.held) { if (this.failed.has(t.id)) held.set(t.id, this.failed.get(t.id)); continue; }
         const token = t.token;
         const had = this.tabs.get(t.id);
         if (had && this.tokens.get(t.id) === token) {
@@ -208,9 +226,10 @@ export class Recovery {
           this.tokens.set(t.id, token);
           n++;
         } catch (e) {
-          failed ??= e;
+          failed.set(t.id, e);
         }
       }
+      this.failed = new Map([...held, ...failed]);
       for (const [id, c] of [...this.tabs]) {
         if (live.has(id)) continue;
         await this.store.remove(this.key(c.file));
@@ -219,7 +238,7 @@ export class Recovery {
       }
       await this.writeManifest();
       // (said after the others are copied and the list is written)
-      if (failed !== null) throw failed;
+      if (failed.size) throw failed.values().next().value;
       return n;
     });
   }
@@ -272,13 +291,17 @@ export class Recovery {
     return putText(this.store, this.key(MANIFEST), JSON.stringify(s));
   }
 
-  /** The app is closing normally: its copies aren't needed. */
-  end(): Promise<void> {
+  /**
+   * The app is closing normally (or recovery copies were switched off): its copies aren't needed.
+   * Lock files that are still there (`locks`) stay in its list, so a later start can take them away.
+   */
+  end(locks: string[] = []): Promise<void> {
     return this.serial(async () => {
       this.tabs.clear();
       this.tokens.clear();
-      this.locks = [];
+      this.locks = [...new Set(locks)].sort();
       await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);
+      if (this.locks.length) await this.writeManifest();
     });
   }
 
@@ -328,9 +351,21 @@ export class Recovery {
     return out;
   }
 
+  /** Lock files of a stopped session that are gone now: out of its list (leftOver takes away a list with nothing left in it). */
+  locksGone(session: string, paths: string[]): Promise<void> {
+    return this.serial(async () => {
+      const folder = `${FOLDER}/${keyPart(session)}`;
+      const s = parseSession(await getText(this.store, `${folder}/${MANIFEST}`));
+      if (!s?.locks) return;
+      s.locks = s.locks.filter((l) => !paths.includes(l));
+      await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(s));
+    });
+  }
+
   /**
    * Sessions that stopped without closing and left copies, newest first. Stopped sessions with
-   * nothing left in them, and any older than `days`, are deleted on the way.
+   * nothing left in them (no copies, and no lock files still to be taken away), and any older than
+   * `days`, are deleted on the way.
    */
   async leftOver(days: number): Promise<Session[]> {
     const out: Session[] = [];
@@ -348,8 +383,14 @@ export class Recovery {
       if (!s && this.alive({ session: e.name, beat: last }, now, held)) continue;
       if (s) {
         const named = new Set(s.tabs.map((t) => t.file));
-        const extra = rebuiltSession(e.name, inside.filter((f) => !named.has(f.name)), false);
+        // (a copy its tab's listed one took the place of, of another kind and written after it, which couldn't
+        // be deleted then: it is only an older state of that tab, so it isn't offered beside it)
+        const listed = new Map(s.tabs.map((t) => [Number(COPY_FILE.exec(t.file)?.[1] ?? NaN), inside.find((f) => !f.folder && f.name === t.file)?.modified]));
+        const replaced = (f: { name: string; modified: number }) => (listed.get(Number(COPY_FILE.exec(f.name)?.[1] ?? NaN)) ?? -Infinity) > f.modified;
+        const extra = rebuiltSession(e.name, inside.filter((f) => !named.has(f.name) && !replaced(f)), false, s.tabs.map((t) => t.name));
         if (extra) {
+          // (asked about once already: the start asks about the copies its list hasn't, not the declined ones again)
+          if (s.offered) s.asked = s.tabs.map((t) => t.file);
           s.tabs.push(...extra.tabs);
           s.beat = last = Math.max(last, extra.beat);
           s.offered = false;
@@ -364,6 +405,7 @@ export class Recovery {
         // (anything else in the folder, with no copy to offer, waits until it is `days` old)
         continue;
       }
+      if (s && !s.tabs.length && s.locks?.length && now - last <= days * 86_400_000) continue;
       if (!s || !s.tabs.length || now - last > days * 86_400_000) {
         await this.store.remove(`${FOLDER}/${e.name}`);
         continue;
@@ -387,21 +429,52 @@ export class Recovery {
     return this.store.get(`${FOLDER}/${keyPart(session)}/${keyPart(file)}`);
   }
 
-  /** Delete some of a left-over session's copies (all of them when `files` is left out). */
-  async forget(s: Session, files?: string[]): Promise<void> {
+  /**
+   * Delete some of a left-over session's copies (all of them when `files` is left out). An older copy of
+   * the same tab, which couldn't be deleted when the newer took its place and so isn't in the list
+   * (leftOver), goes with it; a newer one, or one of the same time, stays to be offered.
+   */
+  forget(s: Session, files?: string[]): Promise<void> {
+    return this.serial(() => this.forgetNow(s, files));
+  }
+
+  private async forgetNow(s: Session, files?: string[]): Promise<void> {
     const folder = `${FOLDER}/${keyPart(s.session)}`;
     const keep = files ? s.tabs.filter((t) => !files.includes(t.file)) : [];
-    if (!keep.length) { await this.store.remove(folder); return; }
-    for (const f of files ?? []) await this.store.remove(`${folder}/${keyPart(f)}`);
+    if (!keep.length) {
+      // (its lock files still to be taken away stay in its list, as it is now)
+      const now = s.locks?.length ? parseSession(await getText(this.store, `${folder}/${MANIFEST}`)) : null;
+      await this.store.remove(folder);
+      if (now?.locks?.length) await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify({ ...now, tabs: [] }));
+      return;
+    }
+    const inside = await this.store.list(folder).catch(() => []);
+    for (const f of files ?? []) {
+      const at = inside.find((x) => !x.folder && x.name === f)?.modified, id = COPY_FILE.exec(f)?.[1];
+      // (the older first: stopped half way, the newer one still hides it)
+      for (const x of inside) {
+        if (at === undefined || id === undefined || x.folder || COPY_FILE.exec(x.name)?.[1] !== id || !(x.modified < at) || s.tabs.some((t) => t.file === x.name)) continue;
+        await this.store.remove(`${folder}/${x.name}`).catch(() => {});
+      }
+      await this.store.remove(`${folder}/${keyPart(f)}`);
+    }
     s.tabs = keep;
-    if (s.rebuilt !== 'unreadable') { await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(withoutRebuilt(s))); return; }
+    // (the copies asked about at a start before stay marked so: those found since are left out of the list
+    // written, so they are found again and asked about on their own; with none of the first left, the list has the others)
+    const asked = keep.filter((t) => s.asked?.includes(t.file));
+    const listed: Session = asked.length ? { ...s, tabs: asked, offered: true } : s;
+    if (s.rebuilt !== 'unreadable') { await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(withoutRebuilt(listed))); return; }
     // (a list that couldn't be read isn't written over: once no copy is left beside it, the folder goes)
     const left = await this.store.list(folder).catch(() => null);
     if (left && !left.some((f) => !f.folder && COPY_FILE.test(f.name))) await this.store.remove(folder);
   }
 
   /** Don't ask about this session when the app starts again (File > Versions and Recovery > Recover Unsaved Work still has it). */
-  async markOffered(s: Session): Promise<void> {
+  markOffered(s: Session): Promise<void> {
+    return this.serial(() => this.markOfferedNow(s));
+  }
+
+  private async markOfferedNow(s: Session): Promise<void> {
     s.offered = true;
     // (a list that is there but couldn't be read is never written over: that it was offered is kept beside it)
     if (s.rebuilt === 'unreadable') { await putText(this.store, `${FOLDER}/${keyPart(s.session)}/${OFFERED}`, JSON.stringify({ offered: true })); return; }

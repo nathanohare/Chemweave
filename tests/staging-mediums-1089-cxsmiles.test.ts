@@ -16,8 +16,8 @@ describe('Structure from SMILES ▸ CXSMILES parts a drawing leaves out', () => 
     expect(cxSmilesLeftOut('a:1, LN:0:1.3')).toEqual(['link nodes']);
     const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
     // Structure from Name or SMILES, the name box of the drawing dialogs, the species box and the Energy Diagram's paste
-    expect(main.match(/cxLeftOutNote\(/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(main.match(/(?:cxLeftOutNote|drawnLeftOut)\(/g)?.length).toBeGreaterThanOrEqual(4);
     const ops = readFileSync(join(__dirname, '..', 'src/cli/ops.ts'), 'utf8');
-    expect(ops).toMatch(/const note = cxLeftOutNote\(t\); return \{ molblock: mb, smiles: t, warnings: note \? \[note\] : \[\]/);
+    expect(ops).toMatch(/return \{ molblock: mb, smiles: t, warnings: drawnLeftOut\(t, mb\)/);
   });
 });

@@ -7,7 +7,9 @@ import { radioGroup } from './radio-keys';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
-import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
+import { onAnotherComputer } from '../io/network-place';
+import { SHOW_TOOLS, describeLink, doiOf, filePath, keyOfLink, linkKind, normalizeLink, slideOfLink, type LinkKind, type LinkPlace } from '../links';
+import { askOpen, shownPath } from './confirm';
 import { BLANK_START, INVISIBLE_START } from '../text/invisible';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -29,6 +31,18 @@ export interface LinkHost {
 }
 
 let host: LinkHost = { goTo: () => false, flash: () => {} };
+
+/** What to call a place the window's list doesn't have: a slide or a slide's view by what it was, not its number inside the file. */
+function placeLabel(link: string, places: LinkPlace[]): string {
+  // (deleted only where the list has the slides: a document's or a spreadsheet's never does)
+  if (slideOfLink(link) !== null) return places.some((p) => slideOfLink(p.link) !== null) ? 'A deleted slide' : 'A slide';
+  if (keyOfLink(link) !== null) return 'A view on a Canvas slide';
+  // (a slide show's own places only where the list has its slides: in a document #grid is a bookmark)
+  return (places.some((p) => slideOfLink(p.link) !== null) ? SHOW_TOOLS[link] : undefined) ?? link.slice(1);
+}
+
+/** A place's label with where the link goes now said after it (in the label's own parentheses, where it ends in some). */
+const hereLabel = (label: string): string => (/ \([^()]*\)$/.test(label) ? `${label.slice(0, -1)}, where it links now)` : `${label} (where it links now)`);
 
 export function setLinkHost(h: LinkHost): void {
   host = h;
@@ -95,12 +109,13 @@ export async function followLink(given: string): Promise<void> {
     if (/^[a-z][a-z0-9+.-]+:/i.test(path.replace(BLANK_START, ''))) { refuse(); return; }
     // a path on another computer (\\server\share, //server/share) is read from that computer, which
     // asks this one to sign in to it: the person says yes first, before anything is read, here too
-    const network = networkPath(path);
-    if (network && !window.confirm(`Open ${path}?\n\nIt is on another computer on the network, and it may open in your computer's default app for this file type. Only open files you trust, from computers you trust.`)) return;
+    // (a mapped drive or a link to a share too, which only the desktop app can tell)
+    const network = networkPath(path) || (isTauri() && await onAnotherComputer(path));
+    if (network && !await askOpen('Open This File?', `Open ${shownPath(path)}?\n\nIt is on another computer on the network, and it may open in your computer's default app for this file type. Only open files you trust, from computers you trust.`)) return;
     if (host.openHere && await host.openHere(path).catch(() => false)) return;
     if (!isTauri()) { window.open(/^file:/i.test(link) ? link : `file:///${path.replace(/\\/g, '/')}`, '_blank', 'noopener'); return; }
     // a file could be a program: the person says yes first, as Word asks (once, for a network path)
-    if (!network && !window.confirm(`Open ${path}?\n\nIt opens in your computer's default app for this file type. Only open files you trust.`)) return;
+    if (!network && !await askOpen('Open This File?', `Open ${shownPath(path)}?\n\nIt opens in your computer's default app for this file type. Only open files you trust.`)) return;
     try {
       const { openPath } = await import('@tauri-apps/plugin-opener');
       await openPath(path);
@@ -269,7 +284,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const place = document.createElement('div');
     // a place the list doesn't show (a hidden bookmark Word made, _Ref or _Toc): kept, at the top,
     // so the link still goes there when only its text is changed
-    const shownPlaces = startKind === 'place' && start.length > 1 && !places.some((p) => p.link === start) ? [{ link: start, label: `${start.slice(1)} (where it links now)` }, ...places] : places;
+    const shownPlaces = startKind === 'place' && start.length > 1 && !places.some((p) => p.link === start) ? [{ link: start, label: hereLabel(placeLabel(start, places)) }, ...places] : places;
     const list = document.createElement('select');
     list.size = Math.min(10, Math.max(4, shownPlaces.length));
     list.className = 'link-places';

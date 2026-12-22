@@ -5,6 +5,8 @@
 // person's own changes are kept separately, as a small readable list in the settings file,
 // so new defaults in later versions still reach them.
 
+import { RETIRED_TOOLS } from '../retired';
+
 export type KeyContext = 'atom' | 'bond' | 'space' | 'command' | 'slides' | 'sheet' | 'document' | 'text';
 
 export const CONTEXTS: { id: KeyContext; canvas?: boolean; title: string; note: string }[] = [
@@ -31,12 +33,66 @@ export interface KeyPress {
 
 const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'Symbol', 'OS', 'Dead', 'Unidentified', 'Process', 'Compose']);
 
-/** Physical keys whose character is the same on most layouts, for Ctrl and Alt shortcuts. */
+/** The character a US keyboard has on each physical key, for Ctrl and Alt shortcuts. */
 const CODE_CHARS: Record<string, string> = {
   Equal: '=', Minus: '-', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'",
   Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Backquote: '`',
   NumpadAdd: '+', NumpadSubtract: '-', NumpadMultiply: '*', NumpadDivide: '/', NumpadDecimal: '.',
 };
+
+/**
+ * What each key of the keyboard layout in use types (by its code), where the browser says so
+ * (Chrome, Edge and the Windows app); null where it doesn't.
+ */
+let layout: ReadonlyMap<string, string> | null = null;
+export function setLayout(map: ReadonlyMap<string, string> | null): void { layout = map; }
+
+/** Ask the browser for the layout now, and again when the window comes back or Ctrl goes down (it may have been switched). */
+export function watchLayout(): void {
+  const keys = (navigator as Navigator & { keyboard?: { getLayoutMap?(): Promise<ReadonlyMap<string, string>> } }).keyboard;
+  if (!keys?.getLayoutMap) return;
+  const ask = () => { void Promise.resolve().then(() => keys.getLayoutMap!()).then(setLayout, () => setLayout(null)); };
+  ask();
+  window.addEventListener('focus', ask);
+  window.addEventListener('keydown', (e) => { if (!e.repeat && (e.key === 'Control' || e.key === 'Meta')) ask(); }, true);
+}
+
+/**
+ * Whether a mark typed by a key that has a letter or digit on a US keyboard is the key's name in a
+ * shortcut. On a layout for Latin letters it is (a comma on a French M key); on one for another
+ * alphabet the key keeps its US letter or digit, as its other letters do (Hebrew types / on the Q
+ * key, Bulgarian a comma, Thai - on the 3 key). The key press doesn't say which layout it is from: the
+ * browser's layout map does, where there is one that agrees with the press (for a layout without
+ * Latin letters, Chrome gives the map of the next one that has them). Without it, only the places
+ * the French, Belgian and Dvorak layouts use count.
+ */
+function latinMark(key: string, code: string): boolean {
+  if (key === '-' ? code === 'Digit6' : key === ',' && (code === 'KeyM' || code === 'KeyW')) return true;
+  return layout?.get(code) === key && [...layout.values()].filter((k) => /^[a-z]$/.test(k)).length >= 20;
+}
+
+/**
+ * The punctuation mark a key types on its own, when it is one the key map's Ctrl and Alt shortcuts
+ * use: a German keyboard has - where a US one has /, and + where it has ]; a French one has - on
+ * the 6 key. Null when the physical key is to be read instead:
+ * - with Shift held (Ctrl+Shift+= is the = key, whatever Shift makes of it);
+ * - on the number pad, whose decimal key types a comma in much of Europe;
+ * - for a mark other than - on a digit key, so Ctrl+1 stays Ctrl+1 on a Czech keyboard, whose 1 key types +;
+ * - on a letter or digit key of a layout for another alphabet (latinMark);
+ * - on a bracket key of a layout written right to left, whose ] and [ sit the other way round: the
+ *   Israeli standard SI-1452 and the Arabic, Persian and Jawi layouts of the X Keyboard Configuration
+ *   Database (freedesktop.org) have ] where a US keyboard has [. A Japanese or Brazilian keyboard
+ *   has [ where a US one has ] and no mirrored pair, so only the browser's layout map can tell;
+ *   without it the mark typed counts;
+ * - with Alt, for the brackets, slash and backquote, which Option types from digit keys on a Mac.
+ */
+function typedMark(key: string, code: string, shift: boolean, alt: boolean): string | null {
+  if (shift || key.length !== 1 || code.startsWith('Numpad')) return null;
+  if (code.startsWith('Digit') && key !== '-') return null;
+  if (!(alt ? '-+=,' : '-+=,/[]`').includes(key)) return null;
+  if (layout && code.startsWith('Bracket') && (key === '[' || key === ']') && !latinMark(key, code)) return null;
+  return /^(?:Key|Digit)/.test(code) && !latinMark(key, code) ? null : key;
+}
 
 /**
  * The name of a key press, as stored in the key map:
@@ -61,11 +117,13 @@ export function chordOf(e: KeyPress): string | null {
     // The letter or digit on the key, as the keyboard layout gives it (Ctrl+Z is Z on a German or
     // French keyboard too, wherever the key sits). Ctrl and Alt change the character on some
     // keyboards (Alt+K is ˚ on a Mac), and other alphabets have no A to Z, so then the physical
-    // key is read instead.
+    // key is read instead. A punctuation mark the shortcuts use is the one the key types too.
     const code = e.code ?? '';
     let base: string;
     const m = /^Key([A-Z])$/.exec(code) || /^(?:Digit|Numpad)(\d)$/.exec(code);
+    const mark = typedMark(key, code, shift, alt);
     if (/^[a-z0-9]$/i.test(key)) base = key.toUpperCase();
+    else if (mark) base = mark;
     else if (m) base = m[1];
     else if (CODE_CHARS[code]) base = CODE_CHARS[code];
     else if (printable) base = key.toUpperCase();
@@ -77,6 +135,19 @@ export function chordOf(e: KeyPress): string | null {
   if (e.code === 'NumpadAdd' || key === 'Add') return '+';
   if (printable) return key;
   return (shift ? 'Shift+' : '') + keyName(key);
+}
+
+/**
+ * What a key press was called before punctuation keys went by the mark they type (the - key of a
+ * German keyboard was Ctrl+/), or null when that is its name now. Not for a letter key: another key
+ * has that letter, and its shortcuts are that key's.
+ */
+function chordBefore(e: KeyPress, chord: string): string | null {
+  const code = e.code ?? '';
+  const base = /^Digit(\d)$/.exec(code)?.[1] ?? CODE_CHARS[code];
+  if (!base || e.shiftKey || !/^(?:Ctrl\+|Alt\+)/.test(chord) || typedMark(e.key, code, false, /(?:^|\+)Alt\+/.test(chord)) === null) return null;
+  const was = chord.slice(0, -1) + base;
+  return was === chord ? null : was;
 }
 
 function keyName(key: string): string {
@@ -158,6 +229,7 @@ const HOTSPOT_ACTIONS: Record<string, string> = {
 };
 
 export const COMMAND_NAMES: Record<string, string> = {
+  'ink-pen': 'Pen', 'ink-highlighter': 'Highlighter', 'ink-eraser': 'Ink Eraser', 'ink-snap': 'Snap to Text', 'ink-convert': 'Convert Ink with AI', 'pen-draws-ink': 'Pen Always Draws Ink',
   new: 'New Canvas', open: 'Open…', save: 'Save', 'save-as': 'Save As…', 'export-mol': 'Export Molfile…',
   undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste',
   'copy-smiles': 'Copy as SMILES', 'paste-smiles': 'Paste SMILES', 'copy-mol': 'Copy as Molfile', 'copy-cdxml': 'Copy as CDXML Text', 'copy-svg': 'Copy as SVG',
@@ -177,7 +249,7 @@ export const COMMAND_NAMES: Record<string, string> = {
   'turn-ccw-1': 'Rotate 1° Counterclockwise', 'turn-cw-1': 'Rotate 1° Clockwise',
   'turn-ccw-15': 'Rotate 15° Counterclockwise', 'turn-cw-15': 'Rotate 15° Clockwise',
   'rotate-dialog': 'Rotate by an Angle…', scale: 'Scale…',
-  'attach-wavy': 'Attachment Point: Wavy Bond', 'attach-star': 'Attachment Point: Star', 'attach-numbered': 'Attachment Point: Numbered', 'attach-remove': 'Remove Attachment Point',
+  'attach-wavy': 'Attachment Point: Wavy Bond', 'attach-star': 'Attachment Point: Star', 'attach-numbered': 'Attachment Point: Numbered', 'attach-bead': 'Attachment Point: Polymer Bead', 'h-dot': 'H-Dot', 'h-dash': 'H-Dash', 'attach-remove': 'Remove Attachment Point',
   'turn-3d': '3-D Rotation…', 'flatten-3d': 'Flatten (forget 3-D depth)', 'newman-projection': 'Newman Projection…', 'edit-newman': 'Edit Newman Projection…', 'unlink-newman': 'Unlink from Structure', 'torsion-chart': 'Torsional Energy Chart…', 'edit-torsion': 'Edit Torsional Energy Chart…', 'copy-torsion-data': 'Copy Chart Data',
   'depth-shading': 'Depth Shading', 'depth-shading-settings': 'Depth Shading Settings…',
   'reaction-right': 'Reaction: Arrow and Copy to the Right', 'reaction-left': 'Reaction: Arrow and Copy to the Left',
@@ -304,7 +376,7 @@ export function validAction(ctx: KeyContext, action: string): boolean {
   switch (ctx) {
     case 'atom': return verb === 'label' || (verb === 'atom' && arg in ATOM_ACTIONS) || (verb === 'hotspot' && arg in HOTSPOT_ACTIONS);
     case 'bond': return (verb === 'bond' && arg in BOND_ACTIONS) || (verb === 'fuse' && arg in FUSE_ACTIONS) || (verb === 'hotspot' && arg in HOTSPOT_ACTIONS);
-    case 'space': return verb === 'tool';
+    case 'space': return verb === 'tool' && !RETIRED_TOOLS.has(arg);
     case 'command': case 'slides': case 'sheet': case 'document': return verb === 'command' && arg in COMMAND_NAMES;
     case 'text': return verb === 'text' && arg in TEXT_ACTIONS;
   }
@@ -402,7 +474,10 @@ export const DEFAULT_KEYS: Record<KeyContext, Record<string, string>> = {
     'Ctrl+L': 'doc-align-left', 'Ctrl+E': 'doc-align-center', 'Ctrl+R': 'doc-align-right', 'Ctrl+J': 'doc-justify',
     'Ctrl+Alt+1': 'style-h1', 'Ctrl+Alt+2': 'style-h2', 'Ctrl+Alt+3': 'style-h3', 'Ctrl+Shift+N': 'style-normal',
     'Ctrl+Enter': 'page-break', 'Ctrl+Shift+Enter': 'col-break', 'Ctrl+1': 'line-single', 'Ctrl+5': 'line-1-5', 'Ctrl+2': 'line-double',
-    'Ctrl+]': 'font-bigger', 'Ctrl+[': 'font-smaller', 'Ctrl+Shift+L': 'doc-bullets',
+    // (Word's Ctrl+Shift+> and Ctrl+Shift+< too, as many keyboards have no ] key: the . and , keys with
+    // Shift, and the key that types < and > beside the left Shift of a German or French keyboard)
+    'Ctrl+]': 'font-bigger', 'Ctrl+[': 'font-smaller', 'Ctrl+Shift+.': 'font-bigger', 'Ctrl+Shift+,': 'font-smaller', 'Ctrl+Shift+>': 'font-bigger', 'Ctrl+<': 'font-smaller',
+    'Ctrl+Shift+L': 'doc-bullets',
     'Ctrl+F': 'find', 'Ctrl+H': 'replace', 'Ctrl+N': 'new-document', 'Ctrl+Shift+E': 'track-changes', 'Ctrl+Alt+M': 'new-comment', 'Alt+=': 'insert-equation',
     'Ctrl+Alt+F': 'insert-footnote', 'Ctrl+Alt+D': 'insert-endnote', 'Ctrl+K': 'insert-link', 'Ctrl+Shift+F5': 'insert-bookmark',
     'Ctrl+Alt+N': 'view-draft', 'Ctrl+Alt+S': 'view-split',
@@ -436,8 +511,17 @@ export class Keymap {
     this.setOverrides(overrides);
   }
 
-  /** The action a key does in a place, if any. */
-  lookup(ctx: KeyContext, chord: string): string | undefined {
+  /**
+   * The action a key does in a place, if any. With the key press `e`, a shortcut the person set
+   * themselves under the name the key had before (chordBefore) still works, unless they have since
+   * set one under its name now.
+   */
+  lookup(ctx: KeyContext, chord: string, e?: KeyPress): string | undefined {
+    const own = this.changes[ctx];
+    if (e && own && !(chord in own)) {
+      const was = chordBefore(e, chord);
+      if (was && own[was]) return own[was] ?? undefined;
+    }
     return this.maps[ctx].get(chord);
   }
 
@@ -455,13 +539,16 @@ export class Keymap {
 
   /**
    * Give a key an action in a place (null takes the key away). Returns the action the key did
-   * before, if it was something else, so the window can say that action lost its key.
+   * before, if it was something else, so the window can say that action lost its key. With the key
+   * press `e` it was recorded from, the key's default is written down too when a shortcut set under
+   * the key's old name would otherwise still come first (lookup).
    */
-  bind(ctx: KeyContext, chord: string, action: string | null): string | undefined {
-    const before = this.maps[ctx].get(chord);
+  bind(ctx: KeyContext, chord: string, action: string | null, e?: KeyPress): string | undefined {
+    const before = this.lookup(ctx, chord, e);
     const def = DEFAULT_KEYS[ctx][chord];
     const ch = (this.changes[ctx] ??= {});
-    if ((action ?? undefined) === def) delete ch[chord];
+    const was = e ? chordBefore(e, chord) : null;
+    if ((action ?? undefined) === def && !(was && ch[was])) delete ch[chord];
     else ch[chord] = action;
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
@@ -471,14 +558,15 @@ export class Keymap {
 
   /** Whether a key in a place is as ChemDraw has it. */
   isDefault(ctx: KeyContext, chord: string): boolean {
-    return !this.changes[ctx] || !(chord in this.changes[ctx]!);
+    const ch = this.changes[ctx];
+    return !ch || !(chord in ch) || ch[chord] === DEFAULT_KEYS[ctx][chord];
   }
 
   /** Whether an action's keys are as ChemDraw has them. */
   actionIsDefault(ctx: KeyContext, action: string): boolean {
     const ch = this.changes[ctx];
     if (!ch) return true;
-    for (const [k, a] of Object.entries(ch)) if (a === action || DEFAULT_KEYS[ctx][k] === action) return false;
+    for (const [k, a] of Object.entries(ch)) if (a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)) return false;
     return true;
   }
 
@@ -486,7 +574,7 @@ export class Keymap {
   resetAction(ctx: KeyContext, action: string): void {
     const ch = this.changes[ctx];
     if (!ch) return;
-    for (const [k, a] of Object.entries(ch)) if (a === action || DEFAULT_KEYS[ctx][k] === action) delete ch[k];
+    for (const [k, a] of Object.entries(ch)) if (a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)) delete ch[k];
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
     this.emit();

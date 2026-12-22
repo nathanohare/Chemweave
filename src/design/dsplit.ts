@@ -34,6 +34,13 @@ export interface DSplit {
   barycenter?: boolean;
   /** Flip the free ion and split levels horizontally (split levels on the left, free ion on the right). */
   mirrored?: boolean;
+  /**
+   * The sample complex's formula put as the middle title by picking it (DSPLIT_PRESETS): while the title
+   * is still this text it is automatic, and another ion or geometry changes it. Empty: the title is no
+   * sample's, so one typed by hand stays, even when it is a sample complex's formula. Not set: a diagram
+   * saved before there was a mark (see sampleOf).
+   */
+  presetTitle?: string;
 }
 
 /** One set of d orbitals in a field: its name (markup), how many orbitals, its energy in units of the splitting and where it is drawn (0 to 1). */
@@ -254,7 +261,7 @@ export function fromDSplit(ds: DSplit, shell = '3d'): MoSpec {
     { column: 'left', label: name, e: bary, n: 5, electrons: d, auto: true },
     ...g.sets.map((s, i): MoLevel => ({ column: 'middle', label: s.label, e: s.at, n: s.n, electrons: fill[i], from: name, auto: true, ...(s.lf !== undefined ? { lf: s.lf } : {}) })),
   ];
-  return { levels, titles: [`${ds.ion} free ion`, g.name, ''], axis: true, rich: true, relative: true, labelBack: 'white', dsplit: { ...ds, d } };
+  return { levels, titles: [`${ds.ion} free ion`, g.name, ''], axis: true, rich: true, relative: true, labelBack: 'white', dsplit: { ...ds, d, presetTitle: ds.presetTitle ?? '' } };
 }
 
 /** A new diagram: cobalt(III), octahedral and low spin, as [Co(NH₃)₆]³⁺ (d⁶ low spin: Miessler, Fischer and Tarr, 5th ed., Table 10.7). */
@@ -265,7 +272,25 @@ export function fromDSplitPreset(id: string): MoSpec | null {
   const p = DSPLIT_PRESETS.find((x) => x.id === id);
   if (!p) return null;
   const spec = fromDSplit({ geometry: p.geometry, ion: p.ion, d: p.d, spin: p.spin, label: dGeometry(p.geometry).delta, arrow: true, readouts: true });
-  return { ...spec, titles: [spec.titles[0], p.title, spec.titles[2]] };
+  return { ...spec, titles: [spec.titles[0], p.title, spec.titles[2]], dsplit: { ...spec.dsplit!, presetTitle: p.title } };
+}
+
+/**
+ * The sample complex whose formula is still the automatic middle title. A diagram saved before there was
+ * a mark (presetTitle not set) is taken as picked while its title, ion, geometry, d count and spin are all
+ * the sample's; undefined: the title is the geometry's name or typed by hand.
+ */
+export function sampleOf(spec: MoSpec): DSplitPreset | undefined {
+  const ds = spec.dsplit;
+  if (!ds || (ds.presetTitle !== undefined && ds.presetTitle !== spec.titles[1])) return undefined;
+  return DSPLIT_PRESETS.find((p) => p.title === spec.titles[1]
+    && (ds.presetTitle !== undefined || (p.geometry === ds.geometry && p.ion === ds.ion && p.d === ds.d && p.spin === ds.spin)));
+}
+
+/** The diagram with a column's title typed by hand (0 left, 1 middle, 2 right): the middle one is no longer a sample complex's, whatever is typed. */
+export function withTitle(spec: MoSpec, column: number, text: string): MoSpec {
+  const titles = spec.titles.map((t, i) => (i === column ? text : t)) as MoSpec['titles'];
+  return { ...spec, titles, ...(spec.dsplit && column === 1 ? { dsplit: { ...spec.dsplit, presetTitle: '' } } : {}) };
 }
 
 /**
@@ -299,12 +324,18 @@ export function setDSplit(spec: MoSpec, patch: Partial<DSplit>): MoSpec {
   next.d = Math.max(0, Math.min(10, Math.round(next.d)));
   const titles: MoSpec['titles'] = [...spec.titles];
   if (next.ion !== was.ion && titles[0] === `${was.ion} free ion`) titles[0] = `${next.ion} free ion`;
-  // a sample complex's formula (still the automatic title) names its own metal: another ion gives the geometry's name instead
-  if (next.ion !== was.ion && DSPLIT_PRESETS.some((p) => p.title === titles[1] && p.ion !== next.ion)) titles[1] = dGeometry(next.geometry).name;
+  // a sample complex's formula (still the automatic title, as picked) names its own metal: another ion gives the geometry's name instead
+  // (a title typed by hand is kept, even one that is a sample complex's formula: sampleOf)
+  const sample = sampleOf(spec);
+  next.presetTitle = sample?.title ?? '';
+  if (sample && next.ion !== was.ion && sample.ion !== next.ion) {
+    titles[1] = dGeometry(next.geometry).name;
+    next.presetTitle = '';
+  }
   if (next.geometry !== was.geometry) {
     const made = fromDSplit(next, freeIon(spec)?.label || '3d');
-    if (titles[1] === dGeometry(was.geometry).name || DSPLIT_PRESETS.some((p) => p.title === titles[1])) titles[1] = made.titles[1];
-    return { ...spec, levels: made.levels, titles, dsplit: made.dsplit };
+    if (titles[1] === dGeometry(was.geometry).name || sample) titles[1] = made.titles[1];
+    return { ...spec, levels: made.levels, titles, dsplit: { ...made.dsplit!, presetTitle: '' } };
   }
   let levels = spec.levels;
   if (next.ion !== was.ion) {
@@ -345,7 +376,8 @@ export function followDrawn(spec: MoSpec): MoSpec {
   if (!ds) return spec;
   const d = Math.max(0, Math.min(10, splitLevels(spec).reduce((t, l) => t + l.electrons, 0)));
   const levels = spec.levels.map((l) => (l.column === 'left' && l.auto ? { ...l, electrons: Math.min(2 * l.n, d) } : l));
-  return { ...spec, levels, dsplit: { ...ds, d } };
+  // (a diagram saved without the mark gets it here, while its d count is still the sample's)
+  return { ...spec, levels, dsplit: { ...ds, d, presetTitle: sampleOf(spec)?.title ?? '' } };
 }
 
 /** The levels with the d electrons put in again: all on the free ion, and in the split levels in the order they are now drawn. */
@@ -447,6 +479,7 @@ export function sanitizeDSplit(v: unknown): DSplit | null {
   };
   if (typeof o.barycenter === 'boolean') out.barycenter = o.barycenter;
   if (typeof o.mirrored === 'boolean' && o.mirrored) out.mirrored = true;
+  if (typeof o.presetTitle === 'string') out.presetTitle = o.presetTitle;
   return out;
 }
 

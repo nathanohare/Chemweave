@@ -80,7 +80,8 @@ export function readShowPr(root: Element | null): ShowSetup | undefined {
   const type: ShowType = kidsOf(pr, 'kiosk').length ? 'kiosk' : kidsOf(pr, 'browse').length ? 'window' : 'speaker';
   const out: ShowSetup = { type };
   if (yes(pr.getAttribute('loop'), false) && type !== 'kiosk') out.loop = true;
-  if (!yes(pr.getAttribute('showNarration'), true)) out.noNarration = true;
+  // (the defaults are CT_ShowProperties', ECMA-376 Part 1, 19.2.1.30 showPr: narration off, animations and timings on)
+  if (!yes(pr.getAttribute('showNarration'), false)) out.noNarration = true;
   if (!yes(pr.getAttribute('showAnimation'), true)) out.noAnimation = true;
   if (!yes(pr.getAttribute('useTimings'), true)) out.manual = true;
   const rg = kidsOf(pr, 'sldRg')[0];

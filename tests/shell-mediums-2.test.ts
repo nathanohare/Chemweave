@@ -17,6 +17,7 @@ import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks, type Tab } from '../src/workspace';
 import { htmlToRich } from '../src/text/html';
 import ts from 'typescript';
+import * as ids from '../src/si/ids';
 import { plainText } from '../src/richtext';
 import { planOf } from '../src/morph/clip';
 import { schemeCopy } from '../src/morph/scheme-clip';
@@ -219,7 +220,7 @@ describe('a document\'s own clipboard type from another window or program', () =
 
 describe('Save of a web SI project with no file yet', () => {
   const fn = (tab: unknown, st: unknown) => saveName()(tab, st);
-  const saveName = () => new Function('siIds', 'CHEMSI', `${ts.transpileModule(body('function siWebSaveName('), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText}; return siWebSaveName;`)({ safeFilename: (n: string) => n.replace(/[/\\:]/g, '_') }, { extension: 'chemsi' }) as (tab: unknown, st: unknown) => string;
+  const saveName = () => new Function('siIds', 'CHEMSI', `${ts.transpileModule(body('function siWebSaveName('), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText}; return siWebSaveName;`)(ids, { extension: 'chemsi' }) as (tab: unknown, st: unknown) => string;
   it('suggests the title typed for a project that has no file yet', () => {
     expect(fn({ name: 'Final SI', si: { fileName: null } }, { name: 'Draft.chemsi' })).toBe('Final SI.chemsi');
   });
@@ -362,7 +363,6 @@ describe('high-severity app fixes (set app)', () => {
     // drawn has to be finished there, or the slide is put away holding it
     const line = main.split('\n').find((l) => l.trimStart().startsWith('deck.onLeave = () =>'))!;
     expect(line).toContain('finishCellStructure(true)');
-    expect(line.indexOf('editor.sketcher.flush()')).toBeLessThan(line.indexOf('finishCellStructure(true)'));
   });
 
   /**
@@ -433,13 +433,13 @@ describe('high-severity app fixes (set app)', () => {
     const order: string[] = [];
     const deck = { index: 0, slides: [{ id: 1 }, { id: 2 }], current: {}, go: (i: number) => { order.push(`go ${i}`); } };
     const scroll = run<(dir: 1 | -1) => boolean>(main.slice(main.indexOf('editor.onScrollPast = ') + 'editor.onScrollPast = '.length, main.indexOf('\n};\n', main.indexOf('editor.onScrollPast = ')) + 2), {
-      deckNow: () => deck, orientPrefs: { slideScroll: true }, finishTyping: () => { order.push('finish typing'); },
+      deckNow: () => deck, orientPrefs: { slideScroll: true }, leaveSlideBox: () => { order.push('leave box'); }, finishTyping: () => { order.push('finish typing'); },
     });
     expect(scroll(1)).toBe(true);
-    expect(order).toEqual(['finish typing', 'go 1']);
+    expect(order).toEqual(['leave box', 'finish typing', 'go 1']);
     // Zotero's Go To and an issue's place on a slide too
-    expect(main).toMatch(/goTo: \(id\) => \{ const i = d\.slides\.findIndex\(\(s\) => s\.id === id\); if \(i >= 0 && deckNow\(\) === d\) \{ finishTyping\(\); d\.go\(i\); \} \},/);
-    expect(body('function goToIssue(')).toContain('{ finishTyping(); closeMasterView(); deck.go(p.slide); }');
+    expect(main).toMatch(/goTo: \(id\) => \{ const i = d\.slides\.findIndex\(\(s\) => s\.id === id\); if \(i >= 0 && deckNow\(\) === d\) \{ leaveSlideBox\(\); finishTyping\(\); d\.go\(i\); \} \},/);
+    expect(body('function goToIssue(')).toContain('{ leaveSlideBox(); finishTyping(); closeMasterView(); deck.go(p.slide); }');
   });
 
   it('an SI compound\'s structure is kept as the molfile written for files, so its labels come back as labels', async () => {

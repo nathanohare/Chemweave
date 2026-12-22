@@ -16,7 +16,7 @@ const ROOT = join(__dirname, '..');
 /** Spreads into push, unshift or splice per file when the check began. */
 export const KNOWN: Record<string, number> = {
   'src/io/cdxml-write.ts': 1,
-  'src/io/chem-formats.ts': 9,
+  'src/io/chem-formats.ts': 8,
   'src/io/clipboard.ts': 1,
   'src/io/docx-read.ts': 2,
   'src/io/docx-write.ts': 10,

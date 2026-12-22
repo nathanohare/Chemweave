@@ -674,6 +674,10 @@ describe('the MCP server\'s SI tools', () => {
     expect(again.isError).toBe(true);
     expect(again.text).toMatch(/Structure of 2b is drawn already/);
     expect((await tool('app_add_si_nmr', { compound: '2b', nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.45 (m, 2H).' })).text).toBe('In "Example SI.chemsi": 2b: filled the empty 1H report.');
+    // (the tool passes a label on, alone and in a list)
+    await tool('app_add_si_nmr', { compound: '2b', text: '1H NMR (400 MHz, CDCl3) δ 7.40 (m, 2H).', label: 'major rotamer' });
+    await tool('app_add_si_nmr', { reports: [{ compound: '2b', text: '1H NMR (400 MHz, CDCl3) δ 7.30 (m, 2H).', label: 'minor rotamer' }] });
+    expect((valuesOf(byPrinted(o, '2b')).nmr as Json[]).map((r) => r.label).filter(Boolean)).toEqual(['major rotamer', 'minor rotamer']);
     expect((await tool('app_flag_si_field', { compound: '2b', field: 'structure', comment: '[CHECK: layout generated]' })).text).toMatch(/^In "Example SI\.chemsi": Flagged Structure of 2b/);
     expect(o.j.history(false)).toBe('Flag (Claude Code)');
   }, 120_000);
@@ -683,7 +687,7 @@ describe('the MCP server\'s SI tools', () => {
     const tools = new Map(got.result.tools.map((t) => [t.name, t]));
     expect(Object.keys(tools.get('app_read_si')!.inputSchema.properties)).toEqual(['tab', 'compound', 'section', 'brief']);
     expect(tools.get('app_set_si_field')!.inputSchema.required).toEqual(['compound', 'field', 'value']);
-    expect(Object.keys(tools.get('app_add_si_nmr')!.inputSchema.properties)).toEqual(['tab', 'compound', 'nucleus', 'text', 'id', 'reports', 'replace']);
+    expect(Object.keys(tools.get('app_add_si_nmr')!.inputSchema.properties)).toEqual(['tab', 'compound', 'nucleus', 'text', 'label', 'id', 'reports', 'replace']);
     expect(Object.keys(tools.get('app_flag_si_field')!.inputSchema.properties)).toEqual(['tab', 'compound', 'field', 'comment', 'resolve', 'replace']);
     // (the guide for AI assistants names the same tools and arguments, and tells them to use them while the project is open)
     const guide = readFileSync(join(__dirname, '..', 'docs', 'guide', 'si-import-for-ai.md'), 'utf8');

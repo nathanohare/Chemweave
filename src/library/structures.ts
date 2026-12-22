@@ -3,7 +3,8 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
-import { PASSWORD_NOTE, passwordKind } from '../io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind } from '../io/ooxml';
+import { ODF_PASSWORD_NOTE } from '../io/sheet-sniff';
 import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
@@ -14,17 +15,17 @@ import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 export { numberedLeft } from '../chem/polymer';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
-import { cdxToCdxml, isCdx } from '../io/cdx';
+import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
-import { extensionOf, SLIDES_OPEN_ONLY } from '../io/files';
+import { extensionOf, SHEET_OPEN_ONLY, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
-import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
+import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, molNoteSentences, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
 import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
 import { colOf, rowOf } from '../sheet/refs';
 import { structureDoc } from '../sheet/structure-doc';
-import { ACS_1996 } from '../style';
+import { ACS_1996, type DocStyle } from '../style';
 import { isHidden } from '../live/visible';
 
 /** Where in a file a structure is. */
@@ -145,6 +146,16 @@ export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, f
   return forFile ? molfileToKeep(d, ids, species, owners, mols, repeatsToWrite(doc, s.atoms, x)) : toMolfile(d, ids, '', { species, enhanced: true, ...(owners ? { flagOwners: owners } : {}) }).molblock;
 }
 
+/** A structure as the Compound Library takes it: the molfile it keeps, the engine's (weighed, and the entry it is found by), and what the kept one can't hold. */
+export interface LibraryForms { molfile: string; engine: string; notes: string[] }
+
+/** One structure of a drawing (its atoms and the ions typed in its salt) as Add to Compound Library keeps and weighs it. */
+export function libraryForms(doc: Doc, s: { atoms: number[]; ions: Caption[] }, owners: Map<number, Shape> = flagOwnersOf(doc)): LibraryForms {
+  const mols: MolNoteSource[] = [];
+  const molfile = saltMolfile(doc, s, true, owners, mols);
+  return { molfile, engine: saltMolfile(doc, s, false, owners), notes: molNoteSentences(mols, { v3000: false }) };
+}
+
 /**
  * What a Compound Library entry keeps of a structure's drawing (taken with extractDrawing): its atoms
  * and bonds, the ions typed in its salt, its chiral flag (which its molfile has, so the structure put
@@ -201,16 +212,30 @@ export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'at
 export interface FileReaders {
   document(bytes: Uint8Array, name: string): Promise<DocText>;
   sheet(bytes: Uint8Array, name: string, query?: QueryCounts): Promise<Workbook>;
-  /** Each slide's drawing, in order. */
-  slides(bytes: Uint8Array): Promise<Contents[]>;
+  /** Each slide's drawing, in order, with the style it is drawn in (slideDrawings). */
+  slides(bytes: Uint8Array): Promise<SlideDrawing[]>;
+}
+
+/** What is on a slide, and the style it is drawn in (the deck's; ACS 1996 when not given). */
+export type SlideDrawing = Contents & { style?: DocStyle };
+
+/**
+ * The slides of a presentation read from a file, as Find Structure in Files reads them: each with the
+ * deck's drawing style, as the slide has when the deck is open. Structures on slides are drawn larger
+ * than on a page, and how far a compound number may be from its structure goes by the bond length.
+ */
+export function slideDrawings(deck: { slides: { contents: Contents }[]; master: { drawing: DocStyle } }): SlideDrawing[] {
+  return deck.slides.map((s) => ({ ...s.contents, style: deck.master.drawing }));
 }
 
 // (Word's and PowerPoint's macro files and templates: Word's old binary .doc is no ZIP, and isn't searched)
 const WORD_ZIPS = ['docx', ...DOC_OPEN_ONLY.filter((x) => x !== 'doc')];
 const SLIDE_ZIPS = ['pptx', ...SLIDES_OPEN_ONLY];
+// (Excel's templates too; its old binary .xls is no ZIP, and OpenDocument files aren't searched)
+const SHEET_ZIPS = ['xlsx', 'xlsm', ...SHEET_OPEN_ONLY.filter((x) => x !== 'xls' && x !== 'ods')];
 
 /** The kinds of file searched. */
-export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', ...WORD_ZIPS, ...SLIDE_ZIPS, 'xlsx', 'xlsm', 'sdf', 'sd', ...FOREIGN_EXTENSIONS];
+export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', ...WORD_ZIPS, ...SLIDE_ZIPS, ...SHEET_ZIPS, 'sdf', 'sd', ...FOREIGN_EXTENSIONS];
 
 // (a ZIP's whole signature, as opening a file checks: PK\x03\x04, or an empty one's PK\x05\x06)
 const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
@@ -246,8 +271,7 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     if (query && r.stats.elementLists) addQueryCounts(query, { queryElementLists: r.stats.elementLists });
     return foundIn(r.doc, { kind: 'drawing' });
   };
-  if (ext === 'cdx' || isCdx(bytes)) return chemdraw(readCdxml(cdxToCdxml(bytes)));
-  if (ext === 'cdxml') return chemdraw(readCdxml(new TextDecoder().decode(bytes)));
+  if (ext === 'cdx' || ext === 'cdxml' || isCdx(bytes)) return chemdraw(readCdxml(chemDrawText(bytes, ext)));
   // an SD file opens as a sheet, a structure to a row; the other chemistry files as a drawing
   if (ext === 'sdf' || ext === 'sd') return foundInWorkbook(await read.sheet(bytes, name, query));
   if (FOREIGN_EXTENSIONS.includes(ext)) {
@@ -260,11 +284,13 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
   // (one saved with a password is a compound file, not a zip: said so, not counted as one with no structures)
   if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
   if (!zip(bytes)) return [];
+  // (and an OpenDocument file saved with a password under an Office name, whatever reader its name picks: workspace.ts openBytes)
+  if (odfWithPassword(bytes)) throw new Error(ODF_PASSWORD_NOTE);
   if (WORD_ZIPS.includes(ext)) return foundInDocument(await read.document(bytes, name));
-  if (ext === 'xlsx' || ext === 'xlsm') return foundInWorkbook(await read.sheet(bytes, name));
+  if (SHEET_ZIPS.includes(ext)) return foundInWorkbook(await read.sheet(bytes, name));
   if (SLIDE_ZIPS.includes(ext)) {
     const slides = await read.slides(bytes);
-    return slides.flatMap((c, i) => foundInContents(c, { kind: 'slide', slide: i }));
+    return slides.flatMap((c, i) => foundInContents(c, { kind: 'slide', slide: i }, c.style));
   }
   return [];
 }

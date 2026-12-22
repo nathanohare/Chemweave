@@ -5,7 +5,7 @@
 import { CellError, Value, isError } from './values';
 import { roundTo } from './evaluate';
 import { unitOfFormat } from './units';
-import { serialParts } from './dates';
+import { readDateTime, serialParts } from './dates';
 
 export interface Shown {
   text: string;
@@ -37,6 +37,18 @@ export function generalNumber(n: number): string {
   let s = r.toFixed(dec);
   if (s.includes('.')) s = s.replace(/\.?0+$/, '');
   return s === '-0' ? '0' : s;
+}
+
+/**
+ * A number in a cell whose text is turned (`rotate` in degrees, 255 for stacked letters): as it is shown where the cell is
+ * long enough for it, else shortened (General) or ### as in a narrow column, so a sign or a digit is never cut off.
+ */
+export function turnedNumber(n: number, text: string, fmt: string | undefined, rotate: number, cell: { w: number; h: number; line: number }, widthOf: (text: string) => number): string {
+  const a = (rotate * Math.PI) / 180, stacked = rotate === 255;
+  const room = stacked ? cell.h : Math.min(cell.w / Math.max(1e-6, Math.abs(Math.cos(a))), cell.h / Math.max(1e-6, Math.abs(Math.sin(a))));
+  const long = (t: string) => (stacked ? t.length * cell.line : widthOf(t));
+  if (long(text) <= room) return text;
+  return (!fmt || /^general$/i.test(fmt) ? generalFitting(n, (t) => long(t) <= room) : null) ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, long('#')))));
 }
 
 /**
@@ -252,6 +264,26 @@ export function holdsDate(code: string | undefined, v: number): boolean {
   return k === 'date' || (k === 'time' && v >= DAYS_1900_TO_1904 + 1);
 }
 
+/**
+ * A date or time as it is edited (the formula bar, the box in the cell, Find), as Excel writes
+ * it: 1/5/2025, 2:30:00 PM or 1/5/2025 2:30:00 PM whatever its format, or, where its format puts
+ * the year first, 2025-01-05. Always text that typing reads back as the same date (`readDateTime`),
+ * to the second. Null for a format that shows no date, and a number that is no date.
+ */
+export function dateToEdit(v: number, code: string | undefined): string | null {
+  const kind = dateKind(code);
+  if (!kind || !(v >= 0)) return null;
+  const p = serialParts(v), n2 = (n: number) => String(n).padStart(2, '0');
+  const yearFirst = kind === 'date' && /^\s*y/i.test(code!.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''));
+  const h = Math.floor(p.secs / 3600), rest = `${n2(Math.floor(p.secs / 60) % 60)}:${n2(p.secs % 60)}`;
+  const time = yearFirst ? `${n2(h)}:${rest}` : `${h % 12 || 12}:${rest} ${h < 12 ? 'AM' : 'PM'}`;
+  const date = yearFirst ? `${p.y}-${n2(p.m)}-${n2(p.d)}` : `${p.m}/${p.d}/${p.y}`;
+  // (under one day there is a time and no date: Excel's 0 January 1900 can't be typed)
+  const text = v < 1 && p.d === 0 ? time : p.secs ? `${date} ${time}` : date;
+  const back = readDateTime(text, true);
+  return back && Math.abs(back.value - v) < 0.6 / 86400 ? text : null;
+}
+
 /** Show a value in a format. Undefined or "General" shows it as Excel's General does. */
 export function formatValue(v: Value, code?: string): Shown {
   if (v === null) return { text: '', align: 'left' };
@@ -410,7 +442,7 @@ function formatNumber(v: number, sec: Section): string {
       if (p.s.includes('%')) out += '%'.repeat((p.s.match(/%/g) ?? []).length);
       out += p.s.replace(/[0#?.,%Ee+-]/g, '');
     });
-    const neg = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
+    const neg = v < 0 && (sci ? x : r) !== 0;
     return (neg ? '-' : '') + out;
   }
   // put the number where its code was, literals around it
@@ -427,7 +459,8 @@ function formatNumber(v: number, sec: Section): string {
   }
   // (in scientific form any number but zero shows a nonzero mantissa, so it keeps its sign however small,
   // down to the smallest denormal, #376)
-  const negative = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
+  // (otherwise by the number as shown: percent and thousands taken in, then rounded)
+  const negative = v < 0 && (sci ? x : r) !== 0;
   return (negative ? '-' : '') + out;
 }
 
@@ -513,6 +546,8 @@ export function changeDecimals(code: string | undefined, delta: 1 | -1, shown = 
     const masked = sec.replace(/"[^"]*"|\[[^\]]*\]|\\.|[_*]./g, (q) => '\u0000'.repeat(q.length));
     const m = /([0#?](?:[0#?,]*))(\.([0#?]*))?/.exec(masked);
     if (!m) return sec;
+    // (only spaces kept for lining up, as the ?? after the "-" Excel's Accounting format shows for zero: no number is shown there)
+    if (m[2] === undefined && !/[0#]/.test(m[1])) return sec;
     const start = m.index, end = start + m[0].length;
     const ip = m[1], fp = m[3] ?? '';
     const nf = delta > 0 ? fp + '0' : fp.slice(0, -1);

@@ -19,6 +19,7 @@ import { parsePasted } from '../sheet/csv';
 import { parseRange, type Range } from '../sheet/refs';
 import { adjustFormula } from '../sheet/formula';
 import { dragPress } from './drag-press';
+import { copyWasRefused, nativeText, NO_TEXT_IN_DRAWING, pasteLacksText } from '../io/clipboard';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
 const KIND_ICONS: Record<ChartKind, string> = {
@@ -332,8 +333,9 @@ class ChartPane {
     el.addEventListener('keydown', (e) => this.keydown(e));
     this.gridEl.addEventListener('paste', (e) => {
       if (!this.view || this.view.editing) return;
+      if (copyWasRefused()) { e.preventDefault(); e.stopPropagation(); this.flash(NO_TEXT_IN_DRAWING); return; }
       const text = (e as ClipboardEvent).clipboardData?.getData('text/plain');
-      if (!text) return;
+      if (!text) { if (pasteLacksText((e as ClipboardEvent).clipboardData)) this.pasteNative(e); return; }
       e.preventDefault();
       e.stopPropagation();
       this.pasteText(text);
@@ -371,6 +373,18 @@ class ChartPane {
     if (this.bind && !this.bind.current()) this.hide();
   }
 
+  /** Undo or Redo on the page (a button, or the page's own keys): its type, data and settings are shown again as they are there. */
+  reload(): void {
+    const b = this.bind;
+    if (!b) return;
+    const now = b.current();
+    if (!now) { this.hide(); return; }
+    if (boxPrint(now) === this.committed) return;
+    // (nor is there a picture of the pane's own to make again: making one after an Undo would clear Redo)
+    this.rough = false;
+    this.checkPage();
+  }
+
   private hide(): void {
     this.release(false);
     this.el.hidden = true;
@@ -404,6 +418,7 @@ class ChartPane {
   private load(start: ChartBox): void {
     if (this.wb) this.wb.onChange = () => {};
     const wb = new Workbook([boxSheetName(start)]);
+    if (start.autoChem === false) wb.autoChem = false;
     const sheet = wb.sheet;
     // (the pane's chart isn't on its sheet, so the sheet doesn't move its references: it follows
     // rows and columns inserted or deleted here as a chart on a sheet does, so a name typed in stays
@@ -444,6 +459,8 @@ class ChartPane {
     this.charts = charts;
     // (what the page has, as the pane keeps it: opening and closing with no change changes nothing)
     this.committed = boxPrint(this.box()!);
+    // (nor is there a picture of the pane's own to make again: making one after an Undo here would clear Redo)
+    this.rough = false;
     this.paint(true);
   }
 
@@ -470,7 +487,7 @@ class ChartPane {
   private box(): ChartBox | null {
     if (!this.chart || !this.sheet) return null;
     const cells = sheetCells(this.sheet);
-    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.book ? { book: this.book } : {}) };
+    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.sheet.wb.autoChem ? {} : { autoChem: false as const }), ...(this.book ? { book: this.book } : {}) };
   }
 
   /** Something changed here: the panel is drawn again, and the page's chart follows a moment later. */
@@ -676,6 +693,23 @@ class ChartPane {
     return false;
   }
 
+  /**
+   * In the Windows app, a paste with no plain text: a drawing copied here as an object for Word has
+   * its SMILES only as "SMILES", read from the clipboard for the cell. With no text there either (a
+   * picture), the paste goes on to the page behind, as one the grid doesn't take does.
+   */
+  private pasteNative(e: Event): void {
+    e.preventDefault();
+    e.stopPropagation();
+    const { view, sheet, bind } = this;
+    void nativeText().catch(() => '').then((text) => {
+      // (the pane closed, or showing another chart by now)
+      if (this.view !== view || this.sheet !== sheet || this.bind !== bind) return;
+      if (text) { if (!view?.editing) this.pasteText(text); return; }
+      document.body.dispatchEvent(new Event('paste', { bubbles: true, cancelable: true }));
+    });
+  }
+
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
@@ -698,7 +732,7 @@ function thePane(flash: (msg: string, ms?: number) => void): ChartPane {
   if (!pane) {
     const made = new ChartPane(flash);
     pane = made;
-    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close(), check: () => made.checkGone() });
+    setChartPaneHandle({ flush: () => made.flush(true), close: () => made.close(), check: () => made.checkGone(), reload: () => made.reload() });
   }
   if (!pane.el.isConnected) (document.getElementById('work') ?? document.body).append(pane.el);
   return pane;

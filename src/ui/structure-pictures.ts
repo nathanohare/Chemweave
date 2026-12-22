@@ -3,8 +3,8 @@
 // step doesn't make them again, and the least recently used are let go.
 
 import type { Doc } from '../model';
-import type { DocStyle } from '../style';
-import type { Structure } from '../sheet/workbook';
+import { ACS_1996, type DocStyle } from '../style';
+import type { Sheet, Structure, Workbook } from '../sheet/workbook';
 import { structureDoc } from '../sheet/structure-doc';
 import { recordPicture, pictureCanvas, Picture } from '../render/picture';
 
@@ -20,10 +20,15 @@ const RECENT = 400;
 const STEP = 1.25;
 
 export class StructurePictures {
-  private recorded = new Map<number, { doc: Doc; pic: Picture | null }>();
+  private recorded = new Map<number, { doc: Doc; pic: Picture | null; labels: number }>();
   private bitmaps = new Map<string, { canvas: HTMLCanvasElement; used: number }>();
 
-  constructor(private style: () => DocStyle) {}
+  private style: () => DocStyle;
+
+  /** `style`: the drawing style now (none, as while no workbook shows: ACS 1996). */
+  constructor(style: () => DocStyle | null | undefined) {
+    this.style = () => style() ?? ACS_1996;
+  }
 
   /** The style the pictures were made in: when it changes (a new style, or one undone), they are made again. */
   private madeIn: DocStyle | null = null;
@@ -34,12 +39,14 @@ export class StructurePictures {
     this.madeIn = this.style();
   }
 
-  private record(s: Structure): { doc: Doc; pic: Picture | null } {
+  private record(s: Structure): { doc: Doc; pic: Picture | null; labels: number } {
     this.fresh();
     let r = this.recorded.get(s.id);
-    if (!r) {
+    // (made again once more of its R/S and E/Z labels are known: chem/off-screen-stereo.ts)
+    if (!r || r.labels !== (r.doc.stereo?.version ?? 0)) {
       const doc = structureDoc(s.contents, this.style());
-      r = { doc, pic: recordPicture(doc, 1.5) };
+      const labels = doc.stereo?.version ?? 0;
+      r = { doc, pic: recordPicture(doc, 1.5), labels };
       this.recorded.set(s.id, r);
       if (this.recorded.size > KEEP * 4) this.recorded.delete(this.recorded.keys().next().value as number);
     }
@@ -61,7 +68,10 @@ export class StructurePictures {
   bitmap(s: Structure, scale: number, make: boolean): HTMLCanvasElement | null {
     this.fresh();
     const step = Math.pow(STEP, Math.ceil(Math.log(Math.max(0.05, scale)) / Math.log(STEP)));
-    const key = `${s.id}@${step.toFixed(3)}`;
+    // (recorded first: the bitmap is kept under the labels it is drawn with)
+    if (!make && !this.recorded.has(s.id)) return null;
+    const r = this.record(s);
+    const key = `${s.id}@${step.toFixed(3)}@${r.labels}`;
     const got = this.bitmaps.get(key);
     if (got) {
       // used again: to the end of the queue
@@ -71,7 +81,6 @@ export class StructurePictures {
       return got.canvas;
     }
     if (!make) return null;
-    const r = this.record(s);
     if (!r.pic) return null;
     const { canvas } = pictureCanvas(r.doc, r.pic, step * 72);
     const now = Date.now();
@@ -102,4 +111,24 @@ export class StructurePictures {
     this.recorded.clear();
     this.bitmaps.clear();
   }
+}
+
+const filePictures = new WeakMap<DocStyle, StructurePictures>();
+
+/** Pictures of structures for files written (Excel's), drawn in the workbook's drawing style. */
+export function picturesFor(style: DocStyle): StructurePictures {
+  let p = filePictures.get(style);
+  if (!p) { p = new StructurePictures(() => style); filePictures.set(style, p); }
+  return p;
+}
+
+/** What measures the rows of a workbook that may not be the one showing (SheetView.autoHeightsIn). */
+type RowMeasurer = { autoHeightsIn(book: Workbook, s: Sheet, box: (st: Structure) => { w: number; h: number }): Map<number, number> };
+
+/**
+ * The row heights a file is written with, in the drawing style and theme of the workbook being written,
+ * which may not be the one showing: a recovery copy or AutoSave of a tab behind another.
+ */
+export function fileRowHeights(view: () => RowMeasurer | null | undefined): (s: Sheet, book: Workbook) => Map<number, number> {
+  return (s, book) => view()?.autoHeightsIn(book, s, (st) => picturesFor(book.drawingStyle).box(st)) ?? new Map<number, number>();
 }
