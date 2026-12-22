@@ -26,7 +26,7 @@
 // again, as Chem4Word writes only the attributes it knows.
 
 import type { Atom, Bond, Contents } from '../model';
-import { Doc, isMetalAtom, outsideValence, PARTIAL } from '../model';
+import { Doc, isMetalAtom, outsideValence, oxideBond, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
@@ -300,10 +300,17 @@ const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, hetero: 0, own: 
  * as the atom's next normal valence has room (PMe3 on a metal has no P–H, a bridging Cl no H).
  */
 function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
+  let around: Map<number, Bond[]> | undefined;
+  const bondsAt = (id: number) => {
+    if (!around) { around = new Map(); for (const b of bonds) for (const i of [b.a1, b.a2]) { const l = around.get(i); if (l) l.push(b); else around.set(i, [b]); } }
+    return around.get(id) ?? [];
+  };
   const at = new Map(atoms.map((a) => [a.id, a]));
   const acc = new Map<number, { own: number; toMetal: number; metalOne: number; drawn: number; aromatic: boolean; hetero: number; arom: number }>();
   const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, metalOne: 0, drawn: 0, aromatic: false, hetero: 0, arom: 0 }); return s; };
   for (const b of bonds) {
+    // (the O of an N-oxide drawn N→O is complete, as Doc.valenceSum counts it)
+    if (b.display === 'dative' && oxideBond(b, (id) => at.get(id), bondsAt)) get(b.a2).own += 2;
     for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
       const s = get(id), other = at.get(otherId);
       if (b.order === 1.5) { s.aromatic = true; if (other?.z === 7 || other?.z === 8 || other?.z === 16) s.hetero++; }

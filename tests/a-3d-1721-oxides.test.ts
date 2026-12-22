@@ -10,9 +10,12 @@ import { buildModel } from '../src/chem/model3d-build';
 import { implicitHydrogens } from '../src/chem/elements';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
+import { readScene, sceneToDoc, writeCmlFile } from '../src/io/chem-formats';
+import { writeCml } from '../src/io/cml';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc, type Atom } from '../src/model';
+import { ACS_1996 } from '../src/style';
 import { Viewer3d } from '../src/ui/viewer3d';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -35,6 +38,11 @@ const CASES: [string, () => ReturnType<typeof oxide>, string, number][] = [
   ['trimethylamine N-oxide', () => oxide(7, 3), 'C[N+](C)(C)[O-]', 9], ['dimethyl sulfoxide', () => oxide(16, 2), 'C[S+](C)[O-]', 6],
   ['trimethylphosphine oxide', () => oxide(15, 3), 'C[P+](C)(C)[O-]', 9], ['trimethylphosphine sulfide', () => oxide(15, 3, { z: 16 }), 'C[P+](C)(C)[S-]', 9],
   ['with the O typed', () => oxide(7, 3, { z: 8, label: 'O' }), 'C[N+](C)(C)[O-]', 9], ['triphenylphosphine oxide, PPh3 typed', () => oxide(15, 0, { z: 8 }, 'PPh3'), '[O-][P+](c1ccccc1)(c1ccccc1)c1ccccc1', 15],
+  // (labels on a carbon, as Ph3P typed on a carbon or PPh3 read back from a file)
+  ['Me3N typed on a carbon', () => oxide(6, 0, { z: 8 }, 'Me3N'), 'C[N+](C)(C)[O-]', 9], ['SMe2 on a carbon', () => oxide(6, 0, { z: 8 }, 'SMe2'), 'C[S+](C)[O-]', 6],
+  ['Ph3P typed on a carbon', () => oxide(6, 0, { z: 8 }, 'Ph3P'), '[O-][P+](c1ccccc1)(c1ccccc1)c1ccccc1', 15],
+  // (labels with bonds of their own to the drawing)
+  ['NH2 typed', () => oxide(7, 1, { z: 8 }, 'NH2'), 'C[NH2+][O-]', 5], ['N typed', () => oxide(7, 3, { z: 8 }, 'N'), 'C[N+](C)(C)[O-]', 9], ['S typed', () => oxide(16, 2, { z: 8 }, 'S'), 'C[S+](C)[O-]', 6],
 ];
 
 describe('an oxide drawn with a dative arrow', () => {
@@ -52,7 +60,7 @@ describe('an oxide drawn with a dative arrow', () => {
       const { doc } = make(), m = buildModel(toMolfile(doc, [...doc.atoms.keys()], '', { coordination: true }).molblock, 1, 1)!;
       expect([name, m.atoms.filter((a) => a.z === 1).length]).toEqual([name, h]);
       // no source needed: one piece has at least one bond fewer than atoms, plus one for each ring (three phenyls)
-      expect([name, m.bonds.length]).toEqual([name, m.atoms.length - 1 + (name.includes('PPh3') ? 3 : 0)]);
+      expect([name, m.bonds.length]).toEqual([name, m.atoms.length - 1 + (/Ph3/.test(name) ? 3 : 0)]);
     }
   });
 
@@ -60,6 +68,49 @@ describe('an oxide drawn with a dative arrow', () => {
     const { doc } = oxide(7, 3), again = readCdxml(writeCdxml(doc)).doc;
     expect([...again.bonds.values()].filter((b) => b.display === 'dative')).toHaveLength(1);
     expect(canon(toMolfile(again, [...again.atoms.keys()]).molblock)).toBe(canon('C[N+](C)(C)[O-]'));
+  });
+
+  it('is the same after a label, too, is written to a CDXML file and opened again', () => {
+    for (const [name, make, smiles] of CASES) {
+      const again = readCdxml(writeCdxml(make().doc)).doc;
+      expect([name, canon(toMolfile(again, [...again.atoms.keys()]).molblock)]).toEqual([name, canon(smiles)]);
+    }
+  });
+
+  it('is written with its charges in CML, which has no dative bond, and with no hydrogen on the O in a Word drawing', () => {
+    for (const [name, make, smiles] of CASES) {
+      const scene = readScene('cml', writeCmlFile(make().doc).text)!, again = sceneToDoc(scene, ACS_1996).doc;
+      expect([name, canon(toMolfile(again, [...again.atoms.keys()]).molblock)]).toEqual([name, canon(smiles)]);
+    }
+    const cml = writeCml(oxide(7, 3).doc.contents(), '{0}', undefined);
+    expect(/elementType="O"[^>]*hydrogenCount="(\d)"/.exec(cml)?.[1]).toBe('0');
+  });
+
+  it('gives a pair to a metal, or has a hydrogen bond, and is still an oxide', () => {
+    const more = (z: number, display: 'dative' | 'hydrogen') => {
+      const { doc, o } = oxide(15, 3);
+      doc.edit('d', () => doc.addBond(o, doc.addAtom(40, 0, z).id, 1, display));
+      return { h: implicitHydrogens(8, doc.valenceSum(o), 0), smiles: canon(toMolfile(doc, [...doc.atoms.keys()], '', { coordination: display === 'dative' }).molblock) };
+    };
+    // no source needed: trimethylphosphine oxide as above, its O bonded on to a zinc, or beside a water
+    expect(more(30, 'dative')).toEqual({ h: 0, smiles: canon('C[P+](C)(C)[O-]->[Zn]') });
+    expect(more(8, 'hydrogen')).toEqual({ h: 0, smiles: canon('C[P+](C)(C)[O-].O') });
+  });
+
+  it('takes no more pairs than the atom has: a sulfone two, an amine one, a phosphine oxide none', () => {
+    const two = (z: number, arms: number, label?: string) => {
+      const { doc, c } = oxide(z, arms, { z: 8 }, label);
+      doc.edit('d', () => doc.addBond(c, doc.addAtom(0, 20, 8).id, 1, 'dative'));
+      return canon(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+    };
+    // no source needed: dimethyl sulfone with both its S–O bonds as arrows
+    expect(two(16, 2)).toBe(canon('C[S+2](C)([O-])[O-]'));
+    // (one too many: each is left as it was, separate molecules the engine can still read)
+    for (const [z, arms] of [[7, 3], [15, 3], [16, 4]]) expect(two(z, arms), String(z)).not.toBeNull();
+    for (const label of ['NO2', 'NMe3+']) {
+      const { doc } = oxide(7, label === 'NO2' ? 1 : 0, { z: 8 }, label);
+      expect(canon(toMolfile(doc, [...doc.atoms.keys()]).molblock), label).not.toBeNull();
+    }
   });
 
   it('leaves other dative bonds as they were', () => {
@@ -86,5 +137,6 @@ describe('the 3-D Model window', () => {
     expect(note(78).textContent).toContain('approximate');
     expect(note(78).hidden).toBe(false);
     expect(note(6).hidden).toBe(true);
+    expect(note(11).hidden).toBe(true); // (a sodium salt has no cis or trans)
   });
 });
