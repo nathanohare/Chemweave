@@ -140,6 +140,8 @@ function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: Reado
   const ok = root.localName === 'x' && (attrs
     ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name)))
     : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) : !n.textContent?.trim())));
+  // (long ones, a picture's worth of gradient stops, are checked each time rather than all held on to)
+  if (key.length > 4000) return ok;
   if (checked.size > 2000) checked.clear();
   checked.set(key, ok);
   return ok;
@@ -296,7 +298,7 @@ export function paraKept(ps: ParaStyle, justify: string): { k: ParaKept | null; 
     const k = onlyFitting(got, PARA_XML);
     if (!wholeText(k.marL)) delete k.marL;
     if (!wholeText(k.indent)) delete k.indent;
-    if (!Number.isInteger(k.lvl)) delete k.lvl;
+    if (!Number.isInteger(k.lvl) || k.lvl! < 0 || k.lvl! > 8) delete k.lvl;
     return { k, same: sameSig(k.sig, paraSig(ps, justify)) };
   } catch { return { k: null, same: false }; }
 }
@@ -357,7 +359,8 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
   if (!pbox) return null;
   let k: FrameKept;
   try { k = JSON.parse(pbox) as FrameKept; } catch { return null; }
-  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(canonicalXfrm(k.xf ?? ''));
+  if (!k || typeof k.xf !== 'string') return null;
+  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(canonicalXfrm(k.xf));
   if (!m) return null;
   const [x, y, w, h] = m.slice(1).map((v) => Number(v) / 12700);
   return { x, y, w, h, tx: k.x, ty: k.y, wrap: k.wrap, boxH: k.boxH };
@@ -414,7 +417,7 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   let k: FrameKept;
   try { k = JSON.parse(c.pbox) as FrameKept; } catch { return null; }
   // (a damaged tag's frame, that can't be written back as it is: placed afresh)
-  if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp) return null;
+  if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp || !Number.isFinite(k.x) || !Number.isFinite(k.y)) return null;
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;

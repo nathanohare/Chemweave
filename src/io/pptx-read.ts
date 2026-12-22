@@ -239,6 +239,7 @@ function deepGroupShapes(group: Element): DeepShape[] {
 /** Whether an error is one of the reader's own refusals: the file is refused, never read in part. */
 const refusal = (e: unknown): boolean => !(e instanceof Error) || e instanceof PartRefused || e instanceof PackageError;
 const LAYOUT_WARNING = 'A slide layout could not be read and was left out; its slides use the nearest usual layout.';
+const MASTER_WARNING = 'Some of the slide master could not be read, so the usual title and text settings were used for the rest of it.';
 const THEME_WARNING = 'Some of the presentation\'s theme could not be read, so the usual colors and fonts were used for it.';
 const ART_WARNING = 'Some of the template\'s artwork could not be read, so it isn\'t shown here.';
 const ART_LOST_WARNING = 'Some of the template\'s artwork could not be read and was left out.';
@@ -667,13 +668,13 @@ class Reader {
     if (!master) throw new Error('This PowerPoint file has no slide master.');
     this.master = master;
     this.readTheme();
-    this.masterOut = this.orElse('Some of the slide master could not be read, so the usual title and text settings were used for the rest of it.',
+    this.masterOut = this.orElse(MASTER_WARNING,
       () => this.readMaster(slidePaths), () => ({ ...defaultMaster(), ...this.ourMaster, drawing: { ...(this.ourMaster ? defaultMaster().drawing : slideDrawingStyle()), ...(this.ourMaster?.drawing ?? {}) } }));
     this.readArt();
     if (!this.ourMaster) {
       // notes pages' and handouts' header and footer, as PowerPoint's masters have them
       const nm = this.r.relOfType(main, REL.notesMaster) ?? this.r.relOfType(main, REL.handoutMaster);
-      const hf = readMasterHF(nm ? this.r.xml(nm)?.documentElement : null);
+      const hf = this.orElse('The notes page\'s header and footer could not be read and were left out.', () => readMasterHF(nm ? this.r.xml(nm)?.documentElement : null), () => null);
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
     }
     this.slidePaths = slidePaths;
@@ -762,8 +763,7 @@ class Reader {
   private themeOf(masterPath: string): { theme: Theme; fills: Element | null; path: string | null; clrMap: Record<string, string> } {
     const had = this.themes.get(masterPath);
     if (had) return had;
-    const out = this.orElse(THEME_WARNING,
-      () => this.readThemeOf(masterPath), () => ({ theme: { colors: {}, major: 'Arial', minor: 'Arial' }, fills: null, path: this.r.relOfType(masterPath, REL.theme), clrMap: {} }));
+    const out = this.readThemeOf(masterPath);
     this.themes.set(masterPath, out);
     return out;
   }
@@ -781,24 +781,25 @@ class Reader {
     }
   }
 
+  /** A master's theme and color map, each part of it (color map, colors, fonts, effects) read on its own: one that can't be is the usual one. */
   private readThemeOf(masterPath: string): { theme: Theme; fills: Element | null; path: string | null; clrMap: Record<string, string> } {
-    const clrMap: Record<string, string> = {};
-    const map = kid(this.part(masterPath)?.doc.documentElement ?? null, 'clrMap');
-    if (map) for (const a of Array.from(map.attributes)) clrMap[a.name] = a.value;
-    const themePath = this.r.relOfType(masterPath, REL.theme);
-    const th = themePath ? this.r.xml(themePath) : null;
-    const el = kid(th?.documentElement, 'themeElements');
-    const theme: Theme = { colors: {}, major: 'Arial', minor: 'Arial' };
-    for (const c of kids(kid(el, 'clrScheme'))) {
+    const some = <T>(read: () => T, usual: T): T => this.orElse(THEME_WARNING, read, () => usual);
+    const clrMap = some(() => {
+      const map = kid(this.part(masterPath)?.doc.documentElement ?? null, 'clrMap');
+      return Object.fromEntries(Array.from(map?.attributes ?? []).map((a) => [a.name, a.value]));
+    }, {});
+    const path = this.r.relOfType(masterPath, REL.theme);
+    const el = some(() => kid((path ? this.r.xml(path) : null)?.documentElement, 'themeElements'), null);
+    const colors: Record<string, string> = {};
+    for (const c of some(() => kids(kid(el, 'clrScheme')), [])) {
       const v = kids(c)[0];
       if (!v) continue;
       // (a system color without the color it last was: the window's is white, the rest black, as colorIn reads one)
-      theme.colors[c.localName] = v.localName === 'sysClr' ? systemColorHex(v) : v.getAttribute('val') ?? '000000';
+      const hex = some(() => (v.localName === 'sysClr' ? systemColorHex(v) : v.getAttribute('val') ?? '000000'), USUAL_COLORS[c.localName] ?? '000000');
+      colors[c.localName] = hex;
     }
-    const fonts = kid(el, 'fontScheme');
-    theme.major = kid(fonts, 'majorFont', 'latin')?.getAttribute('typeface') || 'Arial';
-    theme.minor = kid(fonts, 'minorFont', 'latin')?.getAttribute('typeface') || 'Arial';
-    return { theme, fills: kid(el, 'fmtScheme'), path: themePath, clrMap };
+    const font = (which: string) => some(() => kid(kid(el, 'fontScheme'), which, 'latin')?.getAttribute('typeface') || 'Arial', 'Arial');
+    return { theme: { colors, major: font('majorFont'), minor: font('minorFont') }, fills: some(() => kid(el, 'fmtScheme'), null), path, clrMap };
   }
 
   /**
@@ -880,7 +881,7 @@ class Reader {
       // fonts and colors changed in PowerPoint since (the theme's fonts, the master's title color) win over the settings saved here
       const print = this.masterPrint;
       if (print) {
-        const now = this.masterLook();
+        const now: MasterPrint = this.orElse(MASTER_WARNING, () => this.masterLook(), () => ({}));
         for (const k of Object.keys(now) as (keyof MasterPrint)[]) {
           if (print[k] === undefined || now[k] === undefined || now[k] === print[k]) continue;
           (out as unknown as Record<string, unknown>)[k] = now[k];
@@ -895,7 +896,8 @@ class Reader {
       if (out.titleSlide && tfill && !isPlain(tfill)) out.titleSlide = { ...out.titleSlide, fill: tfill };
       return out;
     }
-    const look = this.masterLook();
+    // (settings that can't be read are the usual ones; the footer, numbers, date and logo still come in)
+    const look = this.orElse(MASTER_WARNING, () => this.masterLook(), () => ({}));
     for (const [k, v] of Object.entries(look)) if (v !== undefined) (m as unknown as Record<string, unknown>)[k] = v;
     const bg = this.background(this.master);
     if (bg && !isPlain(bg)) m.fill = bg;
@@ -1085,26 +1087,29 @@ class Reader {
     const rels = this.r.rels(this.master.path);
     for (const x of kids(kid(this.master.doc.documentElement, 'sldLayoutIdLst'), 'sldLayoutId')) {
       const part = this.part(rels.get(rAttr(x, 'id') ?? '')?.target ?? null);
-      if (!part || this.layoutOf.has(part.path)) continue;
-      const builtin = five[part.doc.documentElement.getAttribute('type') ?? ''];
-      if (builtin && !taken.has(builtin)) {
-        taken.add(builtin);
-        this.layoutOf.set(part.path, builtin);
-        // (its artwork, rather than another of its kind's that finishArt might find first)
-        if (this.art && !this.artFrom.has(builtin)) this.claimArt(builtin, part);
-        continue;
-      }
-      // (another layout of one of the five's kinds is a layout of its own, as artLayout makes one,
-      // saved as the kind it is)
-      let id = this.customLayout(part, !!builtin);
-      if (!id || id === 'blank') id = this.customLayout(part, true);
-      if (!id) continue;
-      const t = part.doc.documentElement.getAttribute('type') ?? '';
-      const def = this.masterOut.layouts?.find((l) => l.id === id);
-      if (def && !def.pptType && t && t !== 'cust' && /^[A-Za-z]+$/.test(t)) def.pptType = t;
-      this.layoutOf.set(part.path, id);
-      if (this.art && !this.artFrom.has(id)) this.claimArt(id, part);
+      if (part && !this.layoutOf.has(part.path)) this.orElse(LAYOUT_WARNING, () => this.unusedLayout(part, five, taken), () => undefined);
     }
+  }
+
+  private unusedLayout(part: Part, five: Record<string, LayoutId>, taken: Set<LayoutId>): void {
+    const builtin = five[part.doc.documentElement.getAttribute('type') ?? ''];
+    if (builtin && !taken.has(builtin)) {
+      taken.add(builtin);
+      this.layoutOf.set(part.path, builtin);
+      // (its artwork, rather than another of its kind's that finishArt might find first)
+      if (this.art && !this.artFrom.has(builtin)) this.claimArt(builtin, part);
+      return;
+    }
+    // (another layout of one of the five's kinds is a layout of its own, as artLayout makes one,
+    // saved as the kind it is)
+    let id = this.customLayout(part, !!builtin);
+    if (!id || id === 'blank') id = this.customLayout(part, true);
+    if (!id) return;
+    const t = part.doc.documentElement.getAttribute('type') ?? '';
+    const def = this.masterOut.layouts?.find((l) => l.id === id);
+    if (def && !def.pptType && t && t !== 'cust' && /^[A-Za-z]+$/.test(t)) def.pptType = t;
+    this.layoutOf.set(part.path, id);
+    if (this.art && !this.artFrom.has(id)) this.claimArt(id, part);
   }
 
   /** The deck's master gets the artwork read (and layouts no slide uses keep theirs, for slides added later). */
@@ -1115,9 +1120,11 @@ class Reader {
       const known: Record<string, LayoutId> = { title: 'title', obj: 'title-content', twoObj: 'two-content', titleOnly: 'title-only', blank: 'blank' };
       for (const rel of this.r.rels(this.master.path).values()) {
         const part = rel.type === REL.slideLayout ? this.part(rel.target) : null;
-        const id = part ? known[part.doc.documentElement.getAttribute('type') ?? ''] : undefined;
-        if (!part || !id || this.artFrom.has(id)) continue;
-        this.claimArt(id, part);
+        if (!part) continue;
+        this.orElse(LAYOUT_WARNING, () => {
+          const id = known[part.doc.documentElement.getAttribute('type') ?? ''];
+          if (id && !this.artFrom.has(id)) this.claimArt(id, part);
+        }, () => undefined);
       }
     }
     // the theme colors the slides use, saved as theme colors again while the theme is the file's
@@ -1159,17 +1166,21 @@ class Reader {
    */
   private layoutLayer(layout: Part): ArtLayer | null {
     if (this.layers.has(layout.path)) return this.layers.get(layout.path)!;
+    const out = this.orElse(ART_LOST_WARNING, () => this.readLayoutLayer(layout), () => null);
+    this.layers.set(layout.path, out);
+    return out;
+  }
+
+  private readLayoutLayer(layout: Part): ArtLayer | null {
     const hide = /^(0|false)$/.test(layout.doc.documentElement.getAttribute('showMasterSp') ?? '');
     const mp = this.r.relOfType(layout.path, REL.slideMaster);
     const other = mp && mp !== this.master.path ? this.part(mp) : null;
     const clrMap = this.overrideOf(layout);
     const shapes = [...(other && !hide ? this.artShapes(other, () => true) : []), ...this.artShapes(layout, () => true)];
     const layer = this.artLayer(shapes, clrMap ?? undefined);
-    const out = layer || hide || other || clrMap
+    return layer || hide || other || clrMap
       ? { ...(layer ?? { contents: emptyContents(), xml: [], rels: [] }), ...(hide || other ? { hideMaster: true } : {}), ...(clrMap ? { clrMap } : {}) }
       : null;
-    this.layers.set(layout.path, out);
-    return out;
   }
 
   /** The color map a slide shows its theme colors through: its own, else its layout's, else the master's. */
@@ -1652,6 +1663,8 @@ class Reader {
 
   /** PowerPoint's custom layouts read so far (by their part), as layouts of the deck's master. */
   private ownLayouts = new Map<string, LayoutId>();
+  /** Those that can't be read (said once, and not tried again for each slide on them). */
+  private badLayouts = new Set<string>();
 
   /**
    * One of PowerPoint's custom layouts as a layout of the master: its name and its title and text
@@ -1660,7 +1673,8 @@ class Reader {
   private customLayout(layout: Part, force = false): LayoutId | null {
     const got = this.ownLayouts.get(layout.path);
     if (got !== undefined && (!force || got !== 'blank')) return got;
-    return this.orElse(LAYOUT_WARNING, () => this.readCustomLayout(layout, force), () => null);
+    if (this.badLayouts.has(layout.path)) return null;
+    return this.orElse(LAYOUT_WARNING, () => this.readCustomLayout(layout, force), () => { this.badLayouts.add(layout.path); return null; });
   }
 
   private readCustomLayout(layout: Part, force: boolean): LayoutId | null {
@@ -4472,6 +4486,8 @@ export interface ArtIds { theme?: boolean; master?: number[]; layouts?: Record<s
 export interface MasterPrint { titleFont?: string; bodyFont?: string; titleSize?: number; bodySize?: number; titleBold?: boolean; titleColor?: string; textColor?: string; background?: string }
 
 /** PowerPoint's usual color map: light backgrounds, dark text. */
+/** Office's standard theme colors, for one of a theme's that can't be read. */
+const USUAL_COLORS: Record<string, string> = { dk1: '000000', lt1: 'FFFFFF', dk2: '44546A', lt2: 'E7E6E6', accent1: '4472C4', accent2: 'ED7D31', accent3: 'A5A5A5', accent4: 'FFC000', accent5: '5B9BD5', accent6: '70AD47', hlink: '0563C1', folHlink: '954F72' };
 const USUAL_CLRMAP: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2', accent1: 'accent1', accent2: 'accent2', accent3: 'accent3', accent4: 'accent4', accent5: 'accent5', accent6: 'accent6', hlink: 'hlink', folHlink: 'folHlink' };
 const sameMap = (a: Record<string, string>, b: Record<string, string>) => Object.keys({ ...a, ...b }).every((k) => (a[k] ?? k) === (b[k] ?? k));
 

@@ -105,6 +105,40 @@ describe('a layout, master or theme that can\'t be read', () => {
     }
   });
 
+  it('a theme whose fonts or one color can\'t be read keeps its other colors, and the shapes filled with them', () => {
+    const themed = box(3, 'Themed', '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>');
+    const colorOf = (s: { look?: unknown }) => JSON.stringify(s).toLowerCase();
+    for (const [attr, at] of [['typeface', (el: Element) => el.localName === 'latin'], ['val', (el: Element) => el.parentElement?.localName === 'accent1']] as const) {
+      const bytes = deck({ slide: slide + themed });
+      faultAt(attr, at);
+      const got = readPptx(bytes);
+      vi.restoreAllMocks();
+      expect(got.slides[0].contents.shapes, attr).toHaveLength(2);
+      expect(colorOf(got.slides[0].contents.shapes[1]), attr).toContain('4472c4');
+      expect(got.warnings.some((w) => /theme could not be read/.test(w)), attr).toBe(true);
+    }
+  });
+
+  it('a master whose title style can\'t be read still has the footer the slides show', () => {
+    const footer = '<p:sp><p:nvSpPr><p:cNvPr id="8" name="Footer"/><p:cNvSpPr/><p:nvPr><p:ph type="ftr"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example Lab</a:t></a:r></a:p></p:txBody></p:sp>';
+    const bytes = deck({ slide: slide + footer });
+    faultAt('sz', (el) => el.localName === 'defRPr');
+    expect(readPptx(bytes).master.footer).toBe('Example Lab');
+  });
+
+  it('a layout that fails at its kind or its Hide Background Graphics costs only itself', () => {
+    for (const attr of ['type', 'showMasterSp']) {
+      for (const name of ['Used Layout', 'Unused Layout']) {
+        const bytes = deck({ slide, layout: title(), unused: title(), master: box(6, 'Art', RED) });
+        faultAt(attr, (el) => el.localName === 'sldLayout' && !!el.getElementsByTagNameNS(NS.p, 'cSld')[0]?.attributes.getNamedItem('name')?.value.startsWith(name));
+        const got = readPptx(bytes);
+        vi.restoreAllMocks();
+        expect(got.slides, `${attr} ${name}`).toHaveLength(1);
+        expect(got.warnings.some((w) => /could not be read/.test(w)), `${attr} ${name}`).toBe(true);
+      }
+    }
+  });
+
   it('artwork that can\'t be drawn is still kept in the file, with the artwork beside it drawn', () => {
     const bytes = deck({ slide, master: box(5, 'Faulty', RED) + box(6, 'Fine', RED) });
     faultAt('prst', (el) => !!el.parentElement?.parentElement?.getElementsByTagName('p:cNvPr')[0]?.attributes.getNamedItem('name')?.value.startsWith('Faulty'));
@@ -207,6 +241,30 @@ describe('zooms and pictures drawn from an SVG', () => {
     }
   });
 
+  it('a zoom keeps its picture\'s crop, turn, alt text, border, shadow and effects, in PowerPoint\'s frame too', async () => {
+    const JPG = 'data:image/png;base64,' + btoa(String.fromCharCode(...PNG));
+    const set = { crop: { l: 0.25, t: 0.1, r: 0, b: 0 }, rot: 30, alt: 'Alt words', look: { line: 2, lineColor: '#ff0000', shadow: 'soft' as const }, fx: { sharpen: 0.5, bright: 0.2 } };
+    for (const src of [SVG, JPG]) for (const zoom of [{ back: true }, { summary: true, back: true }]) {
+      const d = Deck.design(new Doc(), { w: 720, h: 405 });
+      const [a, b] = [new Doc(), new Doc()];
+      a.bulk(() => a.addShape({ ...pic, ...set, src, link: '#slide=2', zoom }));
+      const baked = new Uint8Array([...PNG, 7]);
+      const bytes = await writePptx({ size: d.size, master: d.master, sections: [{ name: 'Summary', count: 1 }, { name: 'Examples', count: 1 }], slides: [a, b].map((doc, i) => ({ id: i + 1, doc, layout: 'blank', notes: '' })) }, { ...opts, async bakePicture() { return baked; } });
+      const files = unzipSync(bytes);
+      const xml = strFromU8(files['ppt/slides/slide1.xml']);
+      const frame = /<mc:Choice.*<\/mc:Choice>/s.exec(xml)![0];
+      expect(frame).toContain('<a:srcRect l="25000" t="10000" r="0" b="0"/>');
+      expect(frame).toMatch(/<a:ln w="25400"><a:solidFill><a:srgbClr val="ff0000"/i);
+      expect(frame).toContain('<a:outerShdw');
+      if (!zoom.summary) expect(frame).toContain('descr="Alt words"');
+      // PowerPoint shows the picture with its sharpening worked in
+      const shown = new PackageReader(bytes);
+      expect(shown.bytes(shown.rels('ppt/slides/slide1.xml').get(/r:embed="([^"]+)"/.exec(frame)![1])!.target)).toEqual(baked);
+      const got = readPptx(bytes).slides[0].contents.shapes[0];
+      expect(got).toMatchObject({ ...set, src, zoom });
+    }
+  });
+
   it('an SVG picture with its sharpening worked in is saved though it can\'t be drawn as a PNG', async () => {
     const doc = new Doc();
     const d = Deck.design(new Doc(), { w: 720, h: 405 });
@@ -254,15 +312,19 @@ describe('text settings kept in Chemweave\'s own tags, damaged', () => {
 
   it('a paragraph\'s and a text box\'s frame too', async () => {
     const sig = JSON.stringify(['bullet', 0, 0, false, '', '', 'left']);
-    for (const k of [{ a: ' x="' }, { bu: '<a:buClr>' }, { marL: '1" y="' }, { indent: '"' }, { lvl: '1"' }, { a: ' rtl="1"' }]) {
+    for (const k of [{ a: ' x="' }, { bu: '<a:buClr>' }, { marL: '1" y="' }, { indent: '"' }, { lvl: '1"' }, { lvl: 99 }, { a: ' rtl="1"' }]) {
       const xml = await saved((c) => { c.paras = [{ list: 'bullet', ppx: JSON.stringify({ sig, ...k }) }]; });
       expect(ok(xml), JSON.stringify(k)).toBe(true);
+      expect(xml).not.toContain('lvl="99"');
       if (k.a === ' rtl="1"') expect(xml).toContain('rtl="1"');
       const plain = await saved((c) => { c.paras = [{ ppx: JSON.stringify({ sig: sig.replace('bullet', ''), ...k }) }]; });
       expect(ok(plain), JSON.stringify(k)).toBe(true);
     }
     const frame = { x: 40, y: 40, wrap: null, boxH: null, fit: null, dir: null, rot: null };
     const xfrm = '<a:xfrm><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></a:xfrm>';
+    for (const at of [{ x: 'a' }, { y: undefined }]) {
+      expect(await saved((c) => { c.pbox = JSON.stringify({ ...frame, xf: xfrm, bp: '<a:bodyPr/>', ...at }); }), JSON.stringify(at)).not.toContain('NaN');
+    }
     for (const k of [{ xf: '<a:xfrm', bp: '<a:bodyPr/>' }, { xf: xfrm, bp: '<a:bodyPr>' }, { xf: xfrm }, null]) {
       expect(ok(await saved((c) => { c.pbox = JSON.stringify(k && { ...frame, ...k }); })), JSON.stringify(k)).toBe(true);
     }

@@ -618,6 +618,13 @@ describe('writers: converters that throw at once (not only reject) never abort a
     expect(called).toBeGreaterThan(0);
     expect(plain((await readDocx(out)).doc)).toContain('after');
   });
+  it('DOCX: an SVG picture with its sharpening worked in is saved though a plain copy of it can\'t be drawn', async () => {
+    const src = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>');
+    const warned: string[] = [];
+    const out = await writeDocx(docWith({ 1: { kind: 'picture', src, w: 40, h: 20, px: { w: 40, h: 20 }, fx: { sharpen: 0.5 } } as never }), { ...deps, svgToPng: sync, bakePicture: async () => PNG, warn: (w: string) => warned.push(w) } as never);
+    expect(Object.values((await readDocx(out)).doc.objects).filter((o) => o.kind === 'picture')).toHaveLength(1);
+    expect(warned).toEqual([]);
+  });
   describe('PowerPoint', () => {
     const write = (doc: Doc, opts: Partial<PptxOptions>) => {
       const notes: string[] = [];
