@@ -375,10 +375,11 @@ export class PrintScreen {
     this.printBtn.addEventListener('click', () => void this.print());
     act.append(this.printBtn);
     if (win) {
-      const copies = this.numberField('Copies', o.copies, { min: 1, max: 999, step: 1 }, (v) => { this.o.copies = Math.round(v); });
+      let copiesSet = o.copies;
+      const copies = this.numberField('Copies', o.copies, { min: 1, max: 999, step: 1 }, (v) => { copiesSet = this.o.copies = Math.round(v); });
       copies.classList.add('ps-copies');
-      // (Ctrl+P with the number just typed prints that many)
-      copies.querySelector('input')!.addEventListener('input', (e) => { const n = Math.round(Number((e.target as HTMLInputElement).value)); if (n >= 1 && n <= 999) this.o.copies = n; });
+      // (Ctrl+P with the number just typed prints that many; with the box emptied again, as many as it goes back to)
+      copies.querySelector('input')!.addEventListener('input', (e) => { const n = Math.round(Number((e.target as HTMLInputElement).value)); this.o.copies = n >= 1 && n <= 999 ? n : copiesSet; });
       act.append(copies);
     }
     els.push(act);
@@ -613,8 +614,8 @@ export class PrintScreen {
     const html = s.pages[at];
     // whether another page shows than did: with the same choices of pages, one from another place; with others (Odd Pages puts
     // another page in the same place, or leaves the first where it was), one that isn't the same page
-    const { which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat } = this.o;
-    const pick = JSON.stringify([which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat]);
+    const { which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, markup } = this.o;
+    const pick = JSON.stringify([which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, this.src.slides && markup]);
     const from = s.from[at], was = this.shown;
     const turned = !was || (was.pick === pick ? was.from.place !== from.place : was.from.page.html !== from.page.html);
     if (this.shown?.sheets !== s || this.shown.at !== at) {

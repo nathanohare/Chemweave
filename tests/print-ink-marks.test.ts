@@ -127,6 +127,15 @@ describe('bonds in Pure Black and White', () => {
     const p = printed(`${fill(box(0, 0, 200, 100), '#203060')}${fill(box(50, 0, 100, 100), '#ffee99')}${wedge(10, 40, 150, 50)}`);
     expect([25, 75, 125].map((x) => seen(p, x, 45))).toEqual([WHITE, BLACK, WHITE]);
   });
+  it('are white on a dark gradient, painted as thin bands, and not cut by the thin lines of a table', () => {
+    // a highlight 80 wide in 32 bands of 2.5, as pictures, copies and prints have a gradient
+    const bands = Array.from({ length: 32 }, (_, i) => fill(box(10 + i * 2.5, 20, 12.5 + i * 2.5, 70), i < 16 ? '#102040' : '#ffe0a0')).join('');
+    const p = printed(`${bands}${wedge(0, 40, 150, 50)}`);
+    expect([5, 11, 30, 48, 60, 120].map((x) => seen(p, x, 45))).toEqual([BLACK, WHITE, WHITE, WHITE, BLACK, BLACK]);
+    expect(seen(p, 30, 30)).toBe(BLACK);
+    const lines = [box(10, 0, 11, 90), box(10, 0, 190, 1), box(100, 0, 101, 90), box(10, 89, 190, 90)].map((d) => fill(d, '#000000')).join('');
+    expect(seen(printed(`${lines}${wedge(0, 40, 150, 50)}`), 100.5, 45)).toBe(BLACK);
+  });
   it('in white show on a black bond over a light color', () => {
     const p = printed(`${fill(box(0, 0, 200, 100), '#ffd070')}${wedge(0, 30, 100, 60, '#000000')}${wedge(20, 40, 150, 50, '#ffffff')}`);
     expect(seen(p, 50, 45)).toBe(WHITE);

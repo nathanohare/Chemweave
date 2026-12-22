@@ -214,7 +214,7 @@ export class SheetPage {
       { name: 'scale', label: 'Adjust to', value: String(ps.scale ?? 100), type: 'number', unit: '% of normal size' },
       { name: 'wide', label: 'Fit to: pages wide', value: String(ps.fit?.wide ?? 1), type: 'number', help: '0 uses as many pages as needed.' },
       { name: 'tall', label: 'Fit to: pages tall', value: String(ps.fit?.tall ?? 0), type: 'number' },
-      { name: 'firstPage', label: 'First page number', value: ps.firstPage ? String(ps.firstPage) : '', type: 'number', placeholder: 'Auto (1)' },
+      { name: 'firstPage', label: 'First page number', value: ps.firstPage ? String(ps.firstPage) : '', type: 'number', placeholder: 'Auto' },
       { name: 'top', label: 'Top margin', value: String(m.top), type: 'number', unit: 'in' },
       { name: 'bottom', label: 'Bottom margin', value: String(m.bottom), type: 'number', unit: 'in' },
       { name: 'left', label: 'Left margin', value: String(m.left), type: 'number', unit: 'in' },
@@ -254,7 +254,8 @@ export class SheetPage {
       orientation: got.orientation === 'landscape' ? 'landscape' : undefined,
       fit: fit && (fit.wide || fit.tall) ? fit : undefined,
       scale: fit || scale === 100 ? undefined : scale,
-      firstPage: first && first !== 1 ? first : undefined,
+      // (1 is a choice too: this sheet starts at 1 again, in place of going on from the one before)
+      firstPage: first,
       margins: sameMargins ? undefined : margins,
       centerH: got.centerH === 'true' || undefined, centerV: got.centerV === 'true' || undefined,
       printArea: area.length ? area : undefined,

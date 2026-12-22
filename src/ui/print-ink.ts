@@ -90,6 +90,22 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
     return v;
   };
   let order = 0;
+  // a gradient is painted as thin bands side by side, each a shape of its own: they count once what they make together is wide
+  // enough, and fills its box (the lines of a table meet too, with nothing between them)
+  let run: { last: Ground; box: InkBox; area: number; held: Ground[] } | null = null;
+  const addGround = (g: Ground) => {
+    if (g.mark || !g.fill) { run = null; if (g.mark || !isThin(g)) grounds.push(g); return; }
+    if (!run || run.last.fill !== g.fill || !meets(run.last, g)) run = { last: g, box: g, area: sizeOf(g), held: [g] };
+    else {
+      run.last = g;
+      run.box = around(run.box, g);
+      run.area += sizeOf(g);
+      run.held.push(g);
+    }
+    if (isThin(g) && (isThin(run.box) || run.area < sizeOf(run.box) / 2)) return;
+    for (const h of run.held) grounds.push(h);
+    run.held = [];
+  };
   for (const el of page.querySelectorAll<HTMLElement | SVGElement>('*')) {
     order++;
     const svg = el instanceof SVGElement;
@@ -116,7 +132,7 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
     if (ground && (ground.fill || ground.stroke || ground.tone)) {
       const b = boxed(), wide = ground.stroke ? ground.wide / 2 : 0;
       const g = { ...ground, view: viewOf(el), x1: b.x1 - wide, y1: b.y1 - wide, x2: b.x2 + wide, y2: b.y2 + wide };
-      if (mark || Math.min(g.x2 - g.x1, g.y2 - g.y1) >= THIN) grounds.push(g);
+      addGround(g);
     }
     if (mark && el instanceof SVGGeometryElement) {
       const byFill = inkOf(cs.fill), ink = byFill ?? inkOf(cs.stroke);
@@ -271,8 +287,7 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
     if ((compared -= grounds.length) < 0) break;
     const parent = run[0].el.parentElement, base = parent && matrixOf(parent);
     if (!base) continue;
-    const box = { ...run[0].box };
-    for (const { box: b } of run) { box.x1 = Math.min(box.x1, b.x1); box.y1 = Math.min(box.y1, b.y1); box.x2 = Math.max(box.x2, b.x2); box.y2 = Math.max(box.y2, b.y2); }
+    const box = run.reduce<InkBox>((b, m) => around(b, m.box), run[0].box);
     // (a mark counts under a white one, which shows on a black bond)
     const near = grounds.filter((g) => g.order < run[0].order && (!g.mark || white) && meets(g, box));
     const layers: Layer[] = [];
@@ -316,6 +331,9 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
   return add.length > 0;
 }
 
+const isThin = (b: InkBox) => Math.min(b.x2 - b.x1, b.y2 - b.y1) < THIN;
+const sizeOf = (b: InkBox) => Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1);
+const around = (a: InkBox, b: InkBox): InkBox => ({ x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) });
 const meets = (a: InkBox, b: InkBox) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1;
 /** Whether two boxes share more than an edge (rows of cells, one under another, don't). */
 const overlap = (a: InkBox, b: InkBox) => a.x1 + 0.05 < b.x2 && a.x2 - 0.05 > b.x1 && a.y1 + 0.05 < b.y2 && a.y2 - 0.05 > b.y1;

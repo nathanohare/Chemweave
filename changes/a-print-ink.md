@@ -8,4 +8,4 @@ Fixed: Spreadsheet: in Pure Black and White, an arrow over a dark data bar print
 Fixed: Print: joined bold bonds print as one shape, so no fine lines show between them.
 Fixed: Print: a drawing on many pages prints with only its own part on each page, so the printout is smaller and quicker to make.
 Fixed: Files: a see-through color written with eight digits (such as #ff000033) is saved in SVG files and printed as a color and its opacity, as other see-through colors are.
-Fixed: Print: the preview starts at the top when Odd/Even, Skip Blank Pages or Print Hidden Slides puts another page in the place of the one shown, and keeps its place when the same page still shows.
+Fixed: Print: the preview starts at the top when Odd/Even, Skip Blank Pages, Print Hidden Slides or Print Comments puts another page in the place of the one shown, and keeps its place when the same page still shows.

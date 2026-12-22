@@ -3,11 +3,12 @@
 // large or damaged settings.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: vi.fn(() => false), invoke: vi.fn() }));
 vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 HTMLDialogElement.prototype.showModal = function () { this.open = true; };
 HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
 
+const { isTauri, invoke } = await import('@tauri-apps/api/core');
 const { openPrintScreen, sheetsOf } = await import('../src/ui/print-screen');
 import type { PrintSource } from '../src/ui/print-screen';
 import { defaultOptions, placeOnSheet } from '../src/print-job';
@@ -25,6 +26,7 @@ import { documentMeasure } from '../src/text/font-measure';
 import { emptyTable } from '../src/table';
 import { Workbook } from '../src/sheet/workbook';
 import { printSheet, workbookNumbers } from '../src/ui/sheet-print';
+import { SheetPage } from '../src/ui/sheet-page-ui';
 import { rig, stubBrowser } from './review-batch12-harness';
 
 const page = (i: number, w = 612, h = 792) => ({ html: `<svg><text>Page ${i}</text></svg>`, w, h });
@@ -105,6 +107,23 @@ describe('the Print screen', () => {
       await wait();
       expect(print.mock.calls[0][0].pages[0]).toContain('scale(0.8)');
     }
+  });
+
+  it('prints as many copies as the box goes back to when it is emptied', async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Windows NT 10.0');
+    vi.mocked(invoke).mockResolvedValue({ names: ['Printer'], default: 'Printer' });
+    const print = vi.fn();
+    const s = openPrintScreen(source({ make: async () => ({ pages: [page(1)] }) }), { print, flash: vi.fn() });
+    await wait();
+    const copies = row(s, 'Copies').querySelector('input')!;
+    for (const typed of ['5', '']) { copies.value = typed; copies.dispatchEvent(new Event('input')); }
+    copies.dispatchEvent(new Event('change'));
+    expect(copies.value).toBe('1');
+    s.el.querySelector<HTMLButtonElement>('.ps-print')!.click();
+    await wait();
+    expect(JSON.stringify(print.mock.calls[0])).toContain('"copies":1');
+    vi.mocked(isTauri).mockReturnValue(false);
   });
 
   it('keeps several pages on one sheet apart, whatever the custom scale', () => {
@@ -251,6 +270,22 @@ describe('printing a spreadsheet', () => {
     wb.sheet.pageSetup = { printArea: [{ r1: 0, c1: 0, r2: 1, c2: 1 }], firstPage: 5, footer: { center: 'Page &P of &N' } } as never;
     expect(printSheet(wb, wb.sheet, deps, { file: 'a.xlsx', numbers: { from: 5, total: 9 } })!.page(0)).toContain('Page 5 of 9');
   });
+  it('keeps a sheet that starts at page 1 again when Page Setup is applied, and lets it go on when the box is emptied', async () => {
+    const wb = new Workbook(['One', 'Two']);
+    wb.sheet.pageSetup = { firstPage: 1 };
+    const ui = new SheetPage({ view: { wb, sheet: wb.sheet }, edit: (label: string, fn: (s: typeof wb.sheet) => void) => wb.edit(label, () => fn(wb.sheet)), flash: vi.fn() } as never);
+    const apply = async (typed?: string) => {
+      const done = ui.pageSetupWindow(), d = document.querySelector('dialog.ask')!;
+      if (typed !== undefined) d.querySelector<HTMLInputElement>('[data-field="firstPage"] input')!.value = typed;
+      d.querySelector<HTMLButtonElement>('button.primary')!.click();
+      await done;
+      return wb.sheet.pageSetup?.firstPage;
+    };
+    expect(await apply()).toBe(1);
+    expect(await apply('')).toBeUndefined();
+    expect(await apply('1')).toBe(1);
+  });
+
   it('says pages are scaled to the first one’s paper only when some of those picked are', () => {
     const pages = [page(1), page(2), page(3, 595, 842)], src = { sheet: {} as PrintSource['sheet'] };
     expect(sheetsOf({ pages }, defaultOptions('sheet'), src)).toMatchObject({ note: expect.stringMatching(/scaled to fit the first page’s paper$/) });

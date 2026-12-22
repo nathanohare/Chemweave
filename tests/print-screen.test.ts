@@ -100,6 +100,28 @@ describe('the Print screen', () => {
     s.close?.();
   });
 
+  it('starts the next slide at the top when Print Comments takes away the page shown', async () => {
+    const make = async (o: { markup: boolean }) => ({ pages: o.markup ? [page(1), page(100), page(2)] : [page(1), page(2)] });
+    const s = openPrintScreen(source({ mode: 'slides', slides: { count: 2, current: 0, hidden: 0, comments: 1 }, makeKey: (o) => String(o.markup), make }), { print: vi.fn(), flash: vi.fn() });
+    const top = vi.fn(), text = () => s.el.querySelector('.ps-paper')!.textContent;
+    s.el.querySelector<HTMLElement>('.ps-stage')!.scrollTo = top as never;
+    const comments = async (on: boolean) => {
+      const box = [...s.el.querySelectorAll('label')].find((l) => /Print Comments/.test(l.textContent ?? ''))!.querySelector('input')!;
+      if (box.checked !== on) { box.checked = on; box.dispatchEvent(new Event('change')); }
+      await wait();
+    };
+    await wait();
+    await comments(true);
+    s.el.querySelector<HTMLElement>('[title="Next Page"], [aria-label="Next Page"]')!.click();
+    await wait();
+    expect(text()).toBe('Page 100');
+    top.mockClear();
+    await comments(false);
+    expect(text()).toBe('Page 2');
+    expect(top).toHaveBeenCalledWith(0, 0);
+    s.close?.();
+  });
+
   it('opens on the current page and prints just what it previews', async () => {
     const print = vi.fn(), src = source();
     const s = openPrintScreen(src, { print, flash: vi.fn() });
