@@ -208,7 +208,7 @@ export async function readPicture(host: MakeEditableHost, pic: Picture, ds: DocS
   if (!parts.length) {
     // (an answer with more after its SMILES, as "CCO ethanol": that is why nothing was drawn)
     const extra = aiAnswer ? afterSmiles(closedSmiles(aiAnswer)) : '';
-    if (!quiet) host.flash(extra ? `The AI model's SMILES (${aiAnswer!.slice(0, 200)}) has a space in it, and what comes after it (${extra.slice(0, 80)}) can't be read, so nothing was drawn.`
+    if (!quiet) host.flash(extra ? `The AI model's answer (${aiAnswer!.slice(0, 200)}) has more text after its first part (${extra.slice(0, 80)}), so it can't be read as a structure and nothing was drawn.`
       : aiAnswer ? `The AI model's answer (${aiAnswer}) isn't a structure the chemistry engine can read.` : 'No structure was found in the picture.', 8000);
     return null;
   }

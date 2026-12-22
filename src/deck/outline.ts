@@ -100,8 +100,8 @@ function wholeFieldLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): (
 }
 
 /** The looks of an edited text's characters, in the order retextRuns writes them: text typed inside a citation or field goes after it, and its looks with it. */
-function movedLooks<L>(runs: TextRun[], text: string, looks: L[]): L[] {
-  const m = movedText(runs, text);
+function movedLooks<L>(runs: TextRun[], text: string, looks: L[], head?: number): L[] {
+  const m = movedText(runs, text, head);
   if (!m) return looks;
   const out = [...looks];
   out.splice(m.to, 0, ...out.splice(m.from, m.count));
@@ -168,14 +168,14 @@ const sameRuns = (a: TextRun[], b: TextRun[]) => JSON.stringify(normalizeRuns(a)
 export interface OutlineLooks { title?: OutlineLook[]; body?: (OutlineLook | undefined)[][] }
 
 /** The looks given to applyOutline, each with its character where that is written: text typed inside a citation goes after it. */
-function looksAsWritten(doc: Doc, title: string | null, body: OutlineLine[] | null, looks: OutlineLooks, kept?: TitleKept): OutlineLooks {
+function looksAsWritten(doc: Doc, title: string | null, body: OutlineLine[] | null, looks: OutlineLooks, kept?: TitleKept, bodyHead?: number): OutlineLooks {
   const t = titleOf(doc), b = bodyOf(doc);
   const out: OutlineLooks = { ...looks };
-  if (t && title && looks.title) out.title = movedLooks(t.runs, withBreaks(plain(t), title, kept), looks.title);
+  if (t && title && looks.title) out.title = movedLooks(t.runs, withBreaks(plain(t), title, kept), looks.title, kept?.head);
   if (b && body?.length && looks.body) {
     const text = body.map((l) => l.text).join('\n');
     // (only when text moved: then as one list, a line break having no look, since a break may have moved too)
-    if (movedText(b.runs, text)) out.body = [movedLooks(b.runs, text, looks.body.flatMap((l, i) => (i ? [undefined, ...l] : l)))];
+    if (movedText(b.runs, text, bodyHead)) out.body = [movedLooks(b.runs, text, looks.body.flatMap((l, i) => (i ? [undefined, ...l] : l)), bodyHead)];
   }
   return out;
 }
@@ -184,13 +184,14 @@ function looksAsWritten(doc: Doc, title: string | null, body: OutlineLine[] | nu
  * Write a title and body lines into a slide's placeholders (inside an edit of `doc`). Only what
  * changed is written, so a placeholder's own formatting stays when its text did not change.
  * `looks` (from Outline View) gives each character's bold, italic, underline and position, by
- * the title's characters and by each body line's. Returns whether anything changed.
+ * the title's characters and by each body line's; `titleKept` and `bodyHead` say where the edits
+ * were made, when known (`bodyHead`: how much of the body's text, its lines' levels left out, is before them). Returns whether anything changed.
  */
-export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[] | null, looks?: OutlineLooks, titleKept?: TitleKept): boolean {
+export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[] | null, looks?: OutlineLooks, titleKept?: TitleKept, bodyHead?: number): boolean {
   const was = slideOutline(doc);
   let changed = false;
   const t = titleOf(doc);
-  if (looks) looks = looksAsWritten(doc, title, body, looks, titleKept);
+  if (looks) looks = looksAsWritten(doc, title, body, looks, titleKept, bodyHead);
   if (t && title !== null) {
     // (the characters that stayed keep their own look: an italic word in a title stays italic)
     let runs = title !== was.title ? (title ? retextRuns(t.runs, withBreaks(plain(t), title, titleKept), t.runs[0] ? styleOf(t.runs[0]) : {}) : []) : t.runs;

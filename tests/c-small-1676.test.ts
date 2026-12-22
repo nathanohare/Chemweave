@@ -27,9 +27,9 @@ describe('Make Editable with an AI model\'s answer that has more after its SMILE
 
   it('names the text after the space as the reason', async () => {
     // no source needed: the messages repeat the answers given to them
-    expect(await said('CCO ethanol')).toBe('The AI model\'s SMILES (CCO ethanol) has a space in it, and what comes after it (ethanol) can\'t be read, so nothing was drawn.');
-    // no source needed: as above
-    expect(await said('CCO >> CC=O')).toContain('what comes after it (>> CC=O) can\'t be read');
+    expect(await said('CCO ethanol')).toBe('The AI model\'s answer (CCO ethanol) has more text after its first part (ethanol), so it can\'t be read as a structure and nothing was drawn.');
+    // no source needed: the message repeats the answer given to it
+    expect(await said('CCO >> CC=O')).toContain('has more text after its first part (>> CC=O)');
     // no source needed: an answer with no space is still the engine's to refuse
     expect(await said('C1CC')).toBe('The AI model\'s answer (C1CC) isn\'t a structure the chemistry engine can read.');
   });
@@ -37,12 +37,12 @@ describe('Make Editable with an AI model\'s answer that has more after its SMILE
 
 describe('a citation in Outline View', () => {
   const cited: TextRun[] = [{ text: 'Known ' }, { text: '[12]', cite: '12', sup: true }, { text: ' result' }];
-  function open(ph: 'title' | 'body') {
+  function open(ph: 'title' | 'body', runs = cited) {
     const d = Deck.blank(new Doc());
     d.attach();
     d.setLayout('title-content');
     const cap = () => [...d.docOf(0).captions.values()].find((c) => c.ph === ph)!;
-    d.docOf(0).edit('fill', () => d.docOf(0).updateCaption(cap().id, { runs: cited }));
+    d.docOf(0).edit('fill', () => d.docOf(0).updateCaption(cap().id, { runs }));
     const parent = document.createElement('div');
     document.body.append(parent);
     const view = new OutlineView(parent, { deck: () => d, go: () => undefined, focusSlide: () => undefined });
@@ -92,6 +92,44 @@ describe('a citation in Outline View', () => {
       expect(o.runs()).toEqual([{ text: 'Known ' }, { text: '[12]', cite: '12', sup: true }, { text: 'new', bold: true }, { text: ' result' }]);
       expect(o.box.textContent).toBe('Known [12]new result');
       o.close();
+      // the same digit typed beside its like: it is the typed one that is bold
+      const p = open(ph);
+      p.select(8, 8);
+      p.bold();
+      p.type(8, '2');
+      p.box.dispatchEvent(new Event('change'));
+      expect(p.runs()).toEqual([{ text: 'Known ' }, { text: '[12]', cite: '12', sup: true }, { text: '2', bold: true }, { text: ' result' }]);
+      p.close();
     }
+  });
+
+  it('leaves the box alone when nothing in a citation changed: its caret, Undo and line breaks', () => {
+    // four spaces typed before a line are its level: what is typed next goes where the caret is
+    const o = open('body', [{ text: 'one\ntwo\nthree' }]);
+    o.type(4, '    ');
+    o.box.dispatchEvent(new Event('change'));
+    const at = getSelection()!, before = document.createRange();
+    before.setStart(o.box, 0);
+    before.setEnd(at.focusNode!, at.focusOffset);
+    expect([o.box.textContent, before.toString()]).toEqual(['one\n    two\nthree', 'one\n    ']);
+    o.close();
+    // several lines: bold on, then off with the second press
+    const p = open('body', [{ text: 'one\ntwo' }]);
+    p.select(0, 7);
+    p.bold();
+    expect(p.runs().filter((r) => r.text.trim()).every((r) => r.bold)).toBe(true);
+    p.bold();
+    expect(p.runs()).toEqual([{ text: 'one\ntwo' }]);
+    p.close();
+    // a citation made bold: the box's own Undo takes it back
+    const q = open('body');
+    q.select(7, 9);
+    q.bold();
+    const z = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+    q.box.dispatchEvent(z);
+    q.box.dispatchEvent(new Event('change'));
+    expect(z.defaultPrevented).toBe(true);
+    expect(q.runs()).toEqual(cited);
+    q.close();
   });
 });

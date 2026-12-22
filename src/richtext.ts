@@ -154,13 +154,15 @@ export function typedRange(runs: TextRun[], start: number, end: number): [number
 /**
  * Text typed inside a citation or field that retextRuns puts after it: `count` characters typed at
  * `from` that go to `to` (where they start in the new text). Null when all of it stays where it was typed.
+ * `head`: where it was typed, when known: the text alone can't tell a 2 typed before a 2 from one typed after it.
  */
-export function movedText(runs: TextRun[], text: string): { from: number; to: number; count: number } | null {
-  const was = plainText(runs);
+export function movedText(runs: TextRun[], text: string, head?: number): { from: number; to: number; count: number } | null {
+  const was = plainText(runs), count = text.length - was.length;
   const { start, end } = changedRange(was, text);
-  if (start !== end || text.length <= was.length) return null;
-  const [to] = typedRange(runs, start, start);
-  return to > start ? { from: start, to, count: text.length - was.length } : null;
+  if (start !== end || count <= 0) return null;
+  const from = head !== undefined && head >= 0 && head < start && text.slice(0, head) + text.slice(head + count) === was ? head : start;
+  const [to] = typedRange(runs, from, from);
+  return to > from ? { from, to, count } : null;
 }
 
 /** The citation or field a run is, as text to compare; null for ordinary text. */
