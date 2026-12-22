@@ -119,13 +119,16 @@ function filled(td: Element, col?: Element): boolean {
   for (let e: Element | null = td; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
     if (e.hasAttribute('bgcolor') || styleDecl(e, 'background-color') || styleDecl(e, 'background')) return true;
   }
-  return !!col && (darkFill(col) || (col.parentElement?.tagName === 'COLGROUP' && darkFill(col.parentElement)));
+  return !!col && (fillOf(col) ?? (col.parentElement?.tagName === 'COLGROUP' ? fillOf(col.parentElement) : null)) === 'dark';
 }
 
-/** Has something a dark fill of its own? (A page's plain white, which much copied HTML sets, is none.) */
-function darkFill(e: Element): boolean {
-  const c = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? e.getAttribute('bgcolor') ?? '').trim();
-  return !!c && !/^(transparent|none|inherit|initial|unset)\b|^rgba\([^)]*,\s*0(\.0*)?\s*\)/i.test(c) && !paleColor(c);
+/** The fill something has of its own, dark or pale; null for none, a see-through one, or one whose color can't be read (a picture, a name not known here). */
+function fillOf(e: Element): 'dark' | 'pale' | null {
+  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? e.getAttribute('bgcolor') ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
+  const c = /#[0-9a-f]{3,8}(?![0-9a-z])|rgba?\([^)]*\)|(?:^|\s)(?:black|navy|blue|green|red|gray|grey|white)(?![\w-])/i.exec(css)?.[0].trim().toLowerCase();
+  if (!c || /^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$|^rgba?\([^)]*[,/]\s*0(?:\.0*)?%?\s*\)$/.test(c) && !/^rgb\([^/]*\)$/.test(c)) return null;
+  const solid = /^#[0-9a-f]{8}$/.test(c) ? c.slice(0, 7) : /^#[0-9a-f]{4}$/.test(c) ? c.slice(0, 4) : c === 'navy' ? '#000080' : c;
+  return paleColor(solid) ? 'pale' : 'dark';
 }
 
 /** The <col> or <colgroup> each column of a table is under, by column. */
@@ -163,8 +166,9 @@ export function parseHtmlTable(html: string): PastedRows | null {
   if (!table) return null;
   const rows: PastedRows = [];
   const cols = columnsOf(table);
-  let onDark = false;
-  for (let e = table.parentElement; e && !onDark; e = e.parentElement) onDark = darkFill(e);
+  // (the nearest fill round the table is the one behind it)
+  let behind: 'dark' | 'pale' | null = null;
+  for (let e = table.parentElement; e && !behind; e = e.parentElement) behind = fillOf(e);
   const allTrs = [...table.querySelectorAll('tr')].filter((tr) => tr.closest('table') === table);
   const trs = allTrs.slice(0, MAX_PASTE_ROWS);
   // (counted among this table's own rows only, not a table's inside a cell; review F603)
@@ -200,7 +204,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
       const rich = htmlToRich(cellHtml(td)) ?? { runs: [] };
-      const runs = plainRuns(onDark || filled(td, cols[c]) ? readable(rich.runs) : rich.runs);
+      const runs = plainRuns(behind === 'dark' || filled(td, cols[c]) ? readable(rich.runs) : rich.runs);
       row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
       for (let k = 1; k < span; k++) row.push({ runs: [], covered: true });
       for (let d = 1; d < down; d++) {

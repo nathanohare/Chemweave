@@ -34,7 +34,12 @@ describe('arrow text typed over', () => {
     expect(scripts('cat. 2', 'CH2Cl2')).toBe('CH|_2|Cl|_2');
   });
   it('and as a plain number when the old one was a subscript', () => {
-    expect(scripts('H2', 'cat. 2')).toBe('cat. 2');
+    expect(scripts('CO2', 'step 2')).toBe('step 2');
+  });
+  it('but leaves a number lowered by hand as it is', () => {
+    const low = (letters: string, digits: string) => (doc: Doc, id: number) => { doc.edit('sub', () => doc.updateCaption(id, { runs: [{ text: letters }, { text: digits, sub: true }] })); };
+    expect(scripts('H2', 'D2', low('H', '2'))).toBe('D|_2');
+    expect(scripts('t1/2', 'T1/2', low('t', '1/2'))).toBe('T|_1/2');
   });
   it('but leaves a number raised by hand as it is', () => {
     const got = scripts('Cu2+', 'Fe2+', (doc, id) => doc.edit('sup', () => doc.updateCaption(id, { runs: [{ text: 'Cu' }, { text: '2+', sup: true }] })));
@@ -75,7 +80,6 @@ describe('Page Setup, Custom Size chosen again', () => {
     set('way', 'landscape');
     set('paper', 'custom');
     expect([el('w').value, el('h').value, el('way').value]).toEqual(['7', '9', 'portrait']);
-    // (and a size never typed keeps the paper's own way up)
     d.querySelector('form')!.requestSubmit();
     await result;
   });
@@ -96,6 +100,25 @@ describe('a charge sign moved far from its atom', () => {
     expect(doc.shapes.get(sign)!.pin?.ref[0]).toBe(n);
     doc.edit('Delete', () => removeShapeAndCharge(doc, sign));
     expect([doc.atoms.get(n)!.charge, !!doc.atoms.get(n)!.hideCharge]).toEqual([0, false]);
+  });
+  it('moves with its atom without swinging round it', () => {
+    const { doc, n, sign } = nitrogen();
+    far(doc, sign);
+    const c = [...doc.atoms.keys()].find((x) => x !== n)!;
+    const at = () => doc.shapes.get(sign)!.x1;
+    const was = at();
+    doc.edit('Turn', () => doc.updateAtom(c, { x: 80, y: 80 }));
+    expect(at()).toBeCloseTo(was, 6);
+    doc.edit('Move', () => doc.updateAtom(n, { x: 90 }));
+    expect(at()).toBeCloseTo(was - 10, 6);
+  });
+  it('but a second sign the charge does not need comes loose, and deleting it leaves the charge', () => {
+    const { doc, n } = nitrogen();
+    const extra = doc.edit('a', () => doc.addShape({ kind: 'symbol', symbol: 'Plus', x1: 92, y1: 72, x2: 96, y2: 76 } as never).id) as number;
+    far(doc, extra);
+    expect(doc.shapes.get(extra)!.pin).toBeUndefined();
+    doc.edit('Delete', () => removeShapeAndCharge(doc, extra));
+    expect(doc.atoms.get(n)!.charge).toBe(1);
   });
 });
 
@@ -125,6 +148,11 @@ describe('a pasted table with pale text on a dark fill outside its cells', () =>
   });
   it('but keeps its color with no dark fill', () => {
     expect(first('<div style="background:#ffffff"><table><tr><td style="color:#ffff99">x</td></tr></table></div>')).toEqual(['#ffff99']);
+    const on = (background: string) => first(`<div style="background:${background}"><table><tr><td style="color:#ffff99">x</td></tr></table></div>`)[0];
+    for (const b of ['ivory', 'white none repeat scroll 0% 0%', '#00000000', 'rgba(0, 0, 0, 0)', 'url(a.png)', 'transparent', 'rgb(255, 255, 0)']) expect(on(b), b).toBe('#ffff99');
+    for (const b of ['none repeat scroll 0 0 #1f3864', 'black', 'rgb(0, 0, 0)', 'rgba(31, 56, 100, 1)']) expect(on(b), b).toBeUndefined();
+    // (the nearest fill is the one behind the table)
+    expect(first('<div style="background:#1f3864"><div style="background:#fff"><table><tr><td style="color:#ffff99">x</td></tr></table></div></div>')).toEqual(['#ffff99']);
     expect(plainText(parseHtmlTable('<table><tr><td>a</td></tr></table>')![0][0].runs)).toBe('a');
   });
 });
