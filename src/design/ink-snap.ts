@@ -4,6 +4,7 @@
 
 import type { Rect, Vec } from '../geom';
 import type { Atom, Doc } from '../model';
+import { pushAll } from '../io/min-max';
 import { drawnLines } from '../objects';
 import { ASCENT, DESCENT, offsetInLine, type LaidLine, type TextLayout } from '../text/layout';
 import { lineNear, thinLine } from './ink';
