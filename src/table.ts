@@ -298,7 +298,8 @@ export function drawTable(ctx: CanvasRenderingContext2D, t: TableData, lay: Tabl
   ctx.setLineDash([]);
   if (styled) {
     for (const l of styleRules(t, lay)) {
-      ctx.strokeStyle = l.color;
+      // (the table's own line color, Style panel ▸ Line color, over the style's)
+      ctx.strokeStyle = color ?? l.color;
       ctx.lineWidth = l.w;
       ctx.beginPath();
       ctx.moveTo(ox + l.x1, oy + l.y1);

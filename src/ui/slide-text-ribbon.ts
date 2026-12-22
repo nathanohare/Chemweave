@@ -34,7 +34,7 @@ export interface SlideTextHooks {
   say(msg: string): void;
   /** Text Direction, Columns or AutoFit on the picked text boxes; false when none is picked. */
   box(change: TextBoxChange): boolean;
-  boxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null;
+  boxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; gap?: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null;
 }
 
 const FORMATS: Record<string, TextFormat> = {
@@ -161,7 +161,7 @@ export class SlideTextRibbon {
       if (this.cols.value !== 'more') { boxRun({ kind: 'cols', cols: Number(this.cols.value) || 1 }); return; }
       const got = await ask('Columns', [
         { name: 'n', label: 'Number', value: String(hooks.boxLook()?.cols ?? 2), type: 'number' },
-        { name: 'gap', label: 'Spacing', value: '18', type: 'number', unit: 'pt' },
+        { name: 'gap', label: 'Spacing', value: String(hooks.boxLook()?.gap ?? 18), type: 'number', unit: 'pt' },
       ], { ok: 'Apply' });
       if (!got) { this.refresh(); return; }
       boxRun({ kind: 'cols', cols: Number(got.n) || 1, gap: Math.max(0, Number(got.gap) || 0) });
