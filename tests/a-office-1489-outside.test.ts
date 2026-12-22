@@ -14,7 +14,6 @@ vi.setConfig({ testTimeout: 30_000 });
 import { Doc } from '../src/model';
 import { atomStereoText, stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoRunner } from '../src/chem/live-stereo';
-import { askStereo, setStereoEngine, stereoReady } from '../src/chem/off-screen-stereo';
 import { extractDrawing } from '../src/io/clipboard';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Deck } from '../src/deck/deck';
@@ -23,8 +22,19 @@ import * as workspace from '../src/workspace';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
-beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 const run: StereoRunner = async (jobs) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip, undefined, j.generic));
+// (found rather than imported, so on code without it the tests fail on what they check: there the window's own engine
+// is all there is, and nothing is waited for)
+type Engine = typeof import('../src/chem/off-screen-stereo');
+const found = import.meta.glob('../src/chem/off-screen-stereo.ts');
+let engine: Engine | null = null, only: StereoRunner | null = null;
+const setStereoEngine = (f: StereoRunner | null) => { only = f; engine?.setStereoEngine(f); };
+const askStereo: StereoRunner = (jobs) => (engine ? engine.askStereo(jobs) : only!(jobs));
+const stereoReady = async (docs: Doc[]): Promise<boolean> => (engine ? engine.stereoReady(docs) : true);
+beforeAll(async () => {
+  RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+  engine = ((await Object.values(found)[0]?.()) as Engine | undefined) ?? null;
+}, 30000);
 beforeEach(() => setStereoEngine(run));
 afterEach(() => setStereoEngine(null));
 
