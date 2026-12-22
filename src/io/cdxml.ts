@@ -3297,7 +3297,7 @@ function savedHalfWay(el: Element, tail: number[], head: number[], angularSize: 
     const arc = ellipseArcBez(el, tail, head, angularSize, way);
     if (!arc) return NaN;
     const xs = [tail[0], head[0], ...arc.map((p) => p.x)], ys = [tail[1], head[1], ...arc.map((p) => p.y)];
-    return Math.hypot(Math.min(...xs) + Math.max(...xs) - saved[0] - saved[2], Math.min(...ys) + Math.max(...ys) - saved[1] - saved[3]) / 2;
+    return Math.hypot(minOf(xs) + maxOf(xs) - saved[0] - saved[2], minOf(ys) + maxOf(ys) - saved[1] - saved[3]) / 2;
   });
   return Math.abs(off[0] - off[1]) > 0.05 ? (off[0] < off[1] ? 1 : -1) : undefined;
 }
