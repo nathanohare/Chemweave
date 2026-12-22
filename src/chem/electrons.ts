@@ -52,7 +52,12 @@ export interface LigandCount {
   /** Its type as letters and digits (L, X, L2X, Z…; M–M for a metal–metal bond), and the type worked out from the drawing. */
   type: string;
   auto: string;
+  /** The type a hand-set one is kept by where that isn't `auto`: files saved when a contracted anion given by an arrow was still read as L. */
+  setBy?: string;
 }
+
+/** What a type set by hand for a ligand is kept by: its name and the type worked out for it. */
+export const ligandKey = (r: LigandCount): string => typeKey(r.name, r.setBy ?? r.auto);
 
 export interface MetalCount {
   metal: number;
@@ -586,6 +591,24 @@ export function genericMetalNotes(doc: Doc, atoms: Iterable<number>): string[] {
   return out;
 }
 
+/** The class a ligand's label stands for (acac LX), when its name is that ligand's: undefined for a name over some other group (countElectrons). */
+function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefined {
+  if (!a.label) return undefined;
+  const asClass = LABEL_CLASS[a.label];
+  const lib = asClass ? undefined : ligandByAbbr(a.label);
+  const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
+  return cls && (nameStandsForGroup(a) || (!cls.hapto && cls.l + cls.x > 1 && sameDonorAtoms(a))) ? cls : undefined;
+}
+
+/**
+ * The charge of the anion kept in a contracted ligand counted by its name (acac over [O-]C(C)=CC(C)=O), one for
+ * each bond it shares at most: the X it gives is that charge, so the metal's own + is not counted on top of it.
+ */
+function keptAnion(a: Atom): number {
+  const x = a.group ? knownClass(a)?.x ?? 0 : 0;
+  return x ? Math.max(-x, Math.min(0, ionCharge({ ...a, charge: 0 }))) : 0;
+}
+
 /**
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
@@ -616,7 +639,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const a = doc.atoms.get(m)!;
     return [m, unclearCharge(a) ? 0 : ionCharge(a.label ? { ...a, label: a.label.trim() } : a)];
   }));
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : a.charge || (a.label && bareLabelElement(a) !== null ? ionCharge(a) : 0)); };
+  const keptAnions = new Map([...frag].flatMap((id) => { const a = doc.atoms.get(id)!; return a.group && !isMetalId.has(id) ? [[id, keptAnion(a)] as const] : []; }));
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : (a.charge || (a.label && bareLabelElement(a) !== null ? ionCharge(a) : 0)) + (keptAnions.get(id) ?? 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -802,10 +826,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a contracted label is read by the group it keeps first: its name stands for a class only
       // when the group is that ligand, or, for a chelate, has the same donor atoms: an iPr pincer
       // under the label PNP is still the three-site pincer; Ind over a propyl group is a σ-alkyl)
-      const asClass = LABEL_CLASS[a.label];
-      const lib = asClass ? undefined : ligandByAbbr(a.label);
-      const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
-      const known = cls && (nameStandsForGroup(a) || (!cls.hapto && cls.l + cls.x > 1 && sameDonorAtoms(a))) ? cls : undefined;
+      const known = knownClass(a);
       if (known) {
         // A chelate of donors only (dppm, dppe) drawn to several metals gives its donors across them,
         // not all of them to each: L₂ over two metals is one L each (μ-dppm), over three one each as
@@ -1046,7 +1067,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       return true;
     })) {
       const e = electronsOf(0, 1);
-      Object.assign(p.row, { l: 0, x: 1, neutral: e.neutral, ionic: e.ionic, type: 'X', auto: 'X' });
+      Object.assign(p.row, { l: 0, x: 1, neutral: e.neutral, ionic: e.ionic, type: 'X', auto: 'X', ...(keptAnions.get(p.atom) && !doc.atoms.get(p.atom)!.charge ? { setBy: 'L' } : {}) });
       count(counted, p.metal, -1);
     }
   }
@@ -1130,9 +1151,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const settings = sanitizeEcount(a.ecount) ?? {};
     // an oxidation state above the group number would leave fewer than no d electrons: not used
     if (settings.ox !== undefined && settings.ox > group) delete settings.ox;
-    // a type set by hand for a ligand (by its name and the type worked out for it, typeKey) takes the place of the one worked out
+    // a type set by hand for a ligand (ligandKey) takes the place of the one worked out
     for (const r of rows.get(m)!) {
-      const own = r.mm ? null : settings.types?.[typeKey(r.name, r.auto)];
+      const own = r.mm ? null : settings.types?.[ligandKey(r)];
       const t = own ? parseType(own) : null;
       if (!t) continue;
       const e = electronsOf(t.l, t.x);
@@ -1150,7 +1171,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // the same ligand more than once goes on one row
     const merged: LigandCount[] = [];
     for (const r of rows.get(m)!) {
-      const same = merged.find((x) => x.name === r.name && x.auto === r.auto && x.type === r.type && x.l === r.l && x.x === r.x && x.z === r.z && x.mm === r.mm && x.hapto === r.hapto);
+      const same = merged.find((x) => x.name === r.name && x.auto === r.auto && x.setBy === r.setBy && x.type === r.type && x.l === r.l && x.x === r.x && x.z === r.z && x.mm === r.mm && x.hapto === r.hapto);
       if (same) same.count++;
       else merged.push({ ...r });
     }
@@ -1165,7 +1186,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const away = autoCharge - counted.get(m)!;
     const q = charge - away;
     // (not once the oxidation state or that atom's ligand type has been set by hand)
-    const plusBare = settings.ox === undefined ? (bareOnPlus.get(m) ?? []).filter((b) => !b.rows.some((r) => rows.get(m)!.includes(r) && settings.types?.[typeKey(r.name, r.auto)])) : [];
+    const plusBare = settings.ox === undefined ? (bareOnPlus.get(m) ?? []).filter((b) => !b.rows.some((r) => rows.get(m)!.includes(r) && settings.types?.[ligandKey(r)])) : [];
     for (const z of new Set(plusBare.map((b) => b.z))) {
       const el = SYMBOLS[z]!;
       notes.get(m)!.push(`${/^[AEFHILMNORSX]/.test(el) ? 'An' : 'A'} ${el} bonded only to metals is read as ${BARE_ION[z]}, though it is drawn with a smaller charge on a metal drawn with a + charge. If it is meant as a ligand with a charge of its own (a hydroxide drawn without its H, say), draw the rest of the ligand, or set its type by hand.`);

@@ -100,10 +100,11 @@ function stereoMark(st: Element | undefined, order: number): string {
   const text = st?.textContent?.trim() ?? '';
   if (text || !st) return text;
   const ref = /^cml:([WH])$/.exec(st.getAttribute('dictRef')?.trim() ?? '');
-  if (ref && order === 1) return ref[1];
+  const single = order === 1 || order === 1.5;
+  if (ref && single) return ref[1];
   if (st.getAttribute('convention') !== 'MDL') return '';
   const v = st.getAttribute('conventionValue')?.trim();
-  if (order === 1) return v === '1' ? 'W' : v === '6' ? 'H' : v === '4' ? 'S' : '';
+  if (single) return v === '1' ? 'W' : v === '6' ? 'H' : v === '4' ? 'S' : '';
   return order === 2 && v === '3' ? 'S' : '';
 }
 
