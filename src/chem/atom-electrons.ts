@@ -19,6 +19,30 @@ export const OCTET = new Set([5, 6, 7, 8, 9]);
 export interface Electrons { v: number; h: number; bonds: number; nb: number }
 
 /**
+ * The orders of the bonds an atom shares electrons in, and the electrons it has given to arrow bonds. Null with a bond
+ * that can't be counted: to a metal, or unless `apart`, a hydrogen, ionic or arrow bond.
+ */
+export function sharedOrders(doc: Doc, id: number, apart: boolean): { orders: number[]; given: number } | null {
+  const orders: number[] = [];
+  let given = 0;
+  for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (apart && (b.display === 'hydrogen' || b.display === 'ionic')) continue;
+    if (apart && b.display === 'dative') { if (b.a1 === id) given += 2; continue; }
+    if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) return null;
+    orders.push(b.order);
+  }
+  return { orders, given };
+}
+
+/**
+ * What to add to an atom's bonds in a ring drawn with a circle so that its `left` electrons pair up. valenceOfBonds
+ * already gives an atom that is no donor a double bond, so the other choice for it is one bond fewer.
+ */
+export const circledShift = (z: number, orders: readonly number[], left: number): number =>
+  !orders.includes(1.5) || Math.abs(left) % 2 !== 1 ? 0 : LONE_PAIR_DONORS.has(z) ? 1 : -1;
+
+/**
  * An atom's electrons as drawn: valence electrons, hydrogens, bonds and non-bonding electrons
  * (lone pairs and unpaired ones). Null where they can't be told simply: a label, a metal or an
  * atom bonded to one, a ring's middle, a point of attachment.
@@ -30,22 +54,11 @@ export function electronsOf(doc: Doc, id: number, apart = false): Electrons | nu
   if (!a || a.label || a.multi || a.attach || isMetalAtom(a)) return null;
   const v = valenceElectrons(a.z);
   if (v === null) return null;
-  const orders: number[] = [];
-  let given = 0;
-  for (const bid of doc.adj.get(id) ?? []) {
-    const b = doc.bonds.get(bid)!;
-    if (apart && (b.display === 'hydrogen' || b.display === 'ionic')) continue;
-    if (apart && b.display === 'dative') { if (b.a1 === id) given += 2; continue; }
-    if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) return null;
-    orders.push(b.order);
-  }
+  const held = sharedOrders(doc, id, apart);
+  if (!held) return null;
+  const { orders, given } = held;
   let bonds = valenceOfBonds(orders, a.z);
   const h = hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
-  // Pair the remaining electrons, apart from a radical's one. The default already includes
-  // a double bond for non-donors, so the alternative for those atoms is one fewer bond.
-  const unpaired = a.radical === 'doublet' ? 1 : 0;
-  if (orders.includes(1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) {
-    bonds += LONE_PAIR_DONORS.has(a.z) ? 1 : -1;
-  }
+  bonds += circledShift(a.z, orders, v - a.charge - bonds - h - (a.radical === 'doublet' ? 1 : 0));
   return { v, h, bonds, nb: v - a.charge - bonds - h - given };
 }

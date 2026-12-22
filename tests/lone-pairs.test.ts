@@ -382,6 +382,32 @@ describe('what the last reviews found', () => {
     }
   });
 
+  it('counts the pairs of a labeled group with a hydrogen, ionic or arrow bond, and of N–H in a ring drawn with a circle', () => {
+    for (const [z, label, display, n] of [[8, 'OMe', 'hydrogen', 2], [8, 'OMe', 'ionic', 2], [7, 'NMe2', 'hydrogen', 1], [7, 'NMe2', 'ionic', 1], [8, 'OMe', 'dative', 1]] as const) {
+      const x = center(z, [90], { label });
+      x.doc.edit('t', () => { x.doc.addBond(x.id, x.doc.addAtom(200, 200 - 1.5 * L, 5).id, 1, display); });
+      expect(pairCount(x.doc, x.id), `${label} ${display}`).toBe(n);
+    }
+    // pyrrole's N–H, whose pair is in the ring, written as a label or not, and pyridine's N
+    for (const [label, n] of [['NH', 1], [null, 1]] as const) {
+      const doc = new Doc(), id = doc.edit('t', () => {
+        const ring = [0, 1, 2, 3, 4].map((i) => doc.addAtom(200 + L * Math.cos(i * 72 * DEG), 200 + L * Math.sin(i * 72 * DEG), i ? 6 : 7, i ? {} : { label }).id);
+        ring.forEach((a, i) => doc.addBond(a, ring[(i + 1) % 5], 1.5));
+        return ring[0];
+      });
+      expect(pairCount(doc, id), String(label)).toBe(n);
+    }
+  });
+
+  it('leaves no radical dot when a lone pair pairs up a radical cation\'s electron', () => {
+    const x = center(7, [30, 150, 270], { charge: 1, radical: 'doublet', hideCharge: true });
+    x.doc.edit('t', () => { const s = x.doc.addShape({ kind: 'symbol', symbol: 'RadicalCation', x1: 206, y1: 194, x2: 210, y2: 190 } as never); x.doc.updateShape(s.id, { pin: makePin(x.doc, 'atom', [x.id], { x: 208, y: 192 })! }); });
+    click(x);
+    const a = x.doc.atoms.get(x.id)!;
+    expect([a.charge, a.radical, a.hideCharge]).toEqual([0, undefined, undefined]);
+    expect([...x.doc.shapes.values()].map((s) => s.symbol)).toEqual(['LonePair']);
+  });
+
   it('counts the hydrogens a label leaves unsaid: no pairs on Me, Et, Bn, iPr or CHO', () => {
     for (const label of ['Me', 'Et', 'Bn', 'iPr', 'Bu', 'tBu', 'CHO', 'CF3']) for (const at of [[90], [30, 150]]) expect(pairCount(center(6, at, { label }).doc, center(6, at, { label }).id), `${label} ${at.length}`).toBe(0);
     for (const [z, label, n] of [[8, 'OMe', 2], [7, 'NMe2', 1], [16, 'SMe', 2], [7, 'NO2', 0]] as const) { const x = center(z, [90], { label }); expect(pairCount(x.doc, x.id), label).toBe(n); }
