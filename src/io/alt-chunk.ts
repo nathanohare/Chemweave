@@ -13,7 +13,8 @@ import { plainText } from '../richtext';
 import { pushAll } from './min-max';
 import { readRtf } from './rtf';
 
-export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'>;
+/** Embedded text, with what its fields need to show their text (a citation's references and style). */
+export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'> & Partial<DocText>;
 
 const ELEMENTS = new Set('html head body title meta style p div span br hr h1 h2 h3 h4 h5 h6 a b i u s em strong strike big tt del ins mark sub sup small font center abbr cite q kbd samp var code pre label ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th img svg picture figure figcaption blockquote address section article aside main nav header footer details summary form'.split(' '));
 /** The elements whose start tag alone, with nothing in it, says a web page. */
@@ -31,6 +32,9 @@ function hasHtml(text: string): boolean {
   }
   return false;
 }
+
+/** The most tags an embedded web page is read with (some 5 MB of markup). */
+const MAX_TAGS = 500_000;
 
 /** An embedded part's text by what it holds (its name and stated type are often wrong), or null for a format not read here. */
 export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void): ChunkText | null {
@@ -52,6 +56,9 @@ export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, w
     const runs = [{ text: text.replace(/\r\n?/g, '\n') }];
     return { runs, paras: fitParas(undefined, paraCount(runs[0].text)), objects: {} };
   }
+  // (more markup than could be put in: not read at all, as reading it is what takes long)
+  let tags = 0;
+  for (let i = text.indexOf('<'); i >= 0; i = text.indexOf('<', i + 1)) if (++tags > MAX_TAGS) return null;
   if (/<(?:img|svg)[\s/>]/i.test(text)) partial?.('pictures');
   if (/<table[\s/>]/i.test(text)) partial?.('tables');
   const rich = htmlToRich(text, { keepFonts: true });
@@ -124,7 +131,23 @@ function bibliographyAsText(t: DocText): ChunkText {
       paras.push({ ...t.paras[i] });
     }
   });
-  return { runs, paras, objects: t.objects };
+  return { ...t, runs, paras };
+}
+
+/** How many pieces embedded text is made of: its runs, paragraphs and cells, and those of its objects. Each costs the reader, the page and a save far more than its letters do. */
+export function chunkPieces(t: ChunkText): number {
+  // (a paragraph counts twice: a line of its own to lay out, as well as its style)
+  let n = t.paras.length;
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== 'object' || ArrayBuffer.isView(v)) return;
+    if (Array.isArray(v)) { for (const x of v) walk(x); return; }
+    n++;
+    for (const x of Object.values(v)) walk(x);
+  };
+  walk(t.runs);
+  walk(t.paras);
+  for (const o of Object.values(t.objects)) walk(o);
+  return n;
 }
 
 /** The objects that come with embedded text; any other (a citation, a contents list) comes as the text it shows, and a cross-reference too when its caption doesn't come with it. */

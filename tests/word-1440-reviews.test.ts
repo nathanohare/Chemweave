@@ -158,7 +158,40 @@ describe('parts of another format embedded in a Word file (w:altChunk, ECMA-376 
     expect(lines[2]).toMatch(/1.*Example J/);
     expect(lines[3]).toMatch(/2.*Example J/);
     expect(lines[4]).toBe('End');
+    // (the citations in it as the numbers they show, not as ones whose reference is missing)
+    expect(lines[0]).toBe('One1 two2');
   });
+  it('a citation in an embedded Word file comes as the text it shows, in a footnote as well', async () => {
+    const d = newDocument();
+    const ref = { ...blankRef(), id: 'a', type: 'article', authors: ['Doe, J.'], title: 'First', journal: 'Example J.', year: '2020', volume: '1', pages: '2' };
+    const inner = { ...d, runs: [{ text: 'Text' }, { obj: 1, text: '\ufffc' }, { text: '.' }, { obj: 2, text: '\ufffc' }, { text: '\n' }, { obj: 4, text: '\ufffc' }], paras: [{}, {}], references: [ref],
+      objects: { 1: { kind: 'cite', refs: ['a'] }, 2: { kind: 'note', runs: [{ text: 'See ' }, { obj: 3, text: '\ufffc' }] }, 3: { kind: 'cite', refs: ['a'] }, 4: { kind: 'bib' } } } as unknown as DocText;
+    const { doc } = await embedWord(inner);
+    expect(JSON.stringify([doc.runs, doc.objects])).not.toContain('[?]');
+    expect(shown(doc)).toMatch(/^Text1\./);
+    expect(rt.plainText(notesOf(doc)[0].runs)).toMatch(/^See .*\d/);
+  });
+  it('a small part of many short runs embedded many times takes time in step with its runs, and no more than a limit', async () => {
+    const open = async (times: number, k = 300) => {
+      const start = performance.now();
+      const { doc, warnings } = await readDocx(wordFile('<w:p><w:r><w:t>Before</w:t></w:r></w:p>' + '<w:altChunk r:id="rIdA"/>'.repeat(times), { 'word/a.html': `<p>${'<b>x</b><i>y</i>'.repeat(k)}</p>` }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="a.html"/>`));
+      return { ms: performance.now() - start, runs: doc.runs.length, lost: warnings.some((w) => /could not be read here/.test(w)) };
+    };
+    await open(10);
+    const some = await open(50), more = await open(250), most = await open(1500, 1500);
+    expect([some.lost, more.lost, most.lost]).toEqual([false, false, true]);
+    expect(more.runs).toBeGreaterThan(4.9 * some.runs);
+    expect(most.runs).toBeLessThan(210_000);
+    // (5 times the runs: 25 times as long if it grew with their square)
+    expect(more.ms).toBeLessThan(15 * Math.max(some.ms, 50));
+    expect(most.ms).toBeLessThan(15_000);
+  }, 60_000);
+  it('a web page of more markup than can be put in is left out, not read', async () => {
+    const start = performance.now();
+    const { warnings } = await embed('a.html', `<p>${'<b>x</b><i>y</i>'.repeat(1_000_000)}</p>`);
+    expect(warnings.some((w) => /could not be read here/.test(w))).toBe(true);
+    expect(performance.now() - start).toBeLessThan(10_000);
+  }, 60_000);
   it('a small part of blank lines embedded many times is refused quickly', async () => {
     const start = performance.now();
     const { doc, warnings } = await readDocx(wordFile('<w:p><w:r><w:t>Before</w:t></w:r></w:p>' + '<w:altChunk r:id="rIdA"/>'.repeat(1500), { 'word/a.txt': '\n'.repeat(20000) }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="a.txt"/>`));

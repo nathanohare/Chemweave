@@ -82,7 +82,7 @@ import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { linePoints } from '../text/line-spacing';
 import { MAX_NOTE_MARK } from './doc-build';
-import { chunkCopy, chunkText, type ChunkText } from './alt-chunk';
+import { chunkCopy, chunkPieces, chunkText, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
   /**
@@ -1811,9 +1811,10 @@ class DocxReader {
   /** The embedded parts read, by path, and how much more of them is put in (a part can be embedded any number of times). */
   private chunks = new Map<string, ChunkText | null>();
   private chunkCost = new Map<ChunkText, number>();
+  private chunkSize = new Map<ChunkText, number>();
   private chunkRoom = 20_000_000;
-  /** How many more paragraphs of them are put in: a blank line costs the reader and the page far more than its size. */
-  private chunkParas = 100_000;
+  /** How many more pieces of them (chunkPieces) are put in: a blank line or a run of one letter costs the reader and the page far more than its size. */
+  private chunkLeft = 200_000;
 
   /** Content embedded from another format (w:altChunk, ECMA-376 Part 1, 17.17.2.1): its paragraphs, in its place. */
   private altChunk(el: Element): void {
@@ -1833,12 +1834,18 @@ class DocxReader {
       } catch { t = null; }
       this.chunkRoom -= bytes?.length ?? 0;
       this.chunks.set(path, t);
+      // (reading one costs too, put in or not: a few of the largest and no more are read)
+      if (t) {
+        const n = Math.max(1, chunkPieces(t));
+        this.chunkSize.set(t, n);
+        this.chunkRoom -= 20 * n;
+      }
     }
     if (!t) { this.warn('embeddedLost'); return; }
     // (both counted before the copy is made; what it came to the first time says what it comes to again)
-    const paras = Math.max(1, t.paras.length);
-    if (paras > this.chunkParas || (this.chunkCost.get(t) ?? 0) > this.chunkRoom) { this.warn('embeddedLost'); return; }
-    this.chunkParas -= paras;
+    const pieces = this.chunkSize.get(t)!;
+    if (pieces > this.chunkLeft || (this.chunkCost.get(t) ?? 0) > this.chunkRoom) { this.warn('embeddedLost'); return; }
+    this.chunkLeft -= pieces;
     const got = chunkCopy(t, this.nextId);
     this.chunkCost.set(t, got.cost);
     this.chunkRoom -= got.cost;
