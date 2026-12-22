@@ -512,14 +512,23 @@ function fitLine(ys: number[]): { a: number; b: number } {
 export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
   const along = o.by === 'rows';
   const lineCount = along ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
-  const selected = along ? R.c2 - R.c1 + 1 : R.r2 - R.r1 + 1;
+  let selected = along ? R.c2 - R.c1 + 1 : R.r2 - R.r1 + 1;
   let len = selected;
   // a single cell with a stop value: the series runs on until it passes it, or to the edge of the sheet
   const openEnded = len === 1 && o.stop !== undefined && o.type !== 'auto';
   if (openEnded) len = along ? MAX_COLS - R.c1 : MAX_ROWS - R.r1;
   let filled = 0;
+  // (records the filter hides are passed over, as Fill Down passes over them)
+  const out = s.filteredOut();
+  const shown: number[] = [];
+  const rowAt = (i: number): number => {
+    for (let r = shown.length ? shown[shown.length - 1] + 1 : R.r1; shown.length <= i; r++) if (r >= MAX_ROWS || !out(r)) shown.push(r);
+    return shown[i];
+  };
+  if (!along) { let hid = 0; for (let r = R.r1; r <= R.r2; r++) if (out(r)) hid++; selected -= hid; if (!openEnded) len = selected; }
   for (let l = 0; l < lineCount; l++) {
-    const at = (i: number): [number, number] => (along ? [R.r1 + l, R.c1 + i] : [R.r1 + i, R.c1 + l]);
+    if (along && out(R.r1 + l)) continue;
+    const at = (i: number): [number, number] => (along ? [R.r1 + l, R.c1 + i] : [rowAt(i), R.c1 + l]);
     const num = (i: number): number | null => {
       const [r, c] = at(i);
       const v = s.values.get(keyOf(r, c));
@@ -538,7 +547,7 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
     const [r0, c0] = at(0);
     const style: CellStyle | undefined = s.cell(r0, c0)?.style;
     if (o.type === 'auto') {
-      const src: Range = along ? { r1: R.r1 + l, c1: R.c1, r2: R.r1 + l, c2: R.c1 + known - 1 } : { r1: R.r1, c1: R.c1 + l, r2: R.r1 + known - 1, c2: R.c1 + l };
+      const src: Range = along ? { r1: R.r1 + l, c1: R.c1, r2: R.r1 + l, c2: R.c1 + known - 1 } : { r1: R.r1, c1: R.c1 + l, r2: rowAt(known - 1), c2: R.c1 + l };
       const dst: Range = along ? { ...src, c2: R.c2 } : { ...src, r2: R.r2 };
       if ((along ? dst.c2 : dst.r2) > (along ? src.c2 : src.r2)) { s.fill(src, dst, true); filled += (along ? dst.c2 - src.c2 : dst.r2 - src.r2); }
       continue;

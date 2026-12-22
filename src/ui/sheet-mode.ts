@@ -13,7 +13,7 @@ import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
 import { printedCells } from '../sheet/print-range';
-import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, rangeName, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -43,6 +43,7 @@ import { addInfo, infoIcon } from './info-tip';
 import { SheetFormatting } from './sheet-format-ui';
 import { ChartGallery } from './chart-gallery';
 import { SheetCharts } from './sheet-chart-ui';
+import { pickedCells } from './picked-cells';
 import { DASH_CHART_KINDS } from './dashboard-ui';
 import { SheetNotes } from './sheet-notes-ui';
 import { SheetValidation } from './sheet-validation-ui';
@@ -1385,7 +1386,7 @@ export class SheetMode {
   private findSelectMenu(x: number, y: number): void {
     const special = (kind: SpecialKind) => () => {
       const v = this.view;
-      const got = goToSpecial(v.sheet!, v.sel.range, v.sel.active, { kind });
+      const got = goToSpecial(v.sheet!, pickedCells(v.sheet!, v.sel.range), v.sel.active, { kind });
       if (got) v.selectAreas(got);
       else this.host.flash('No cells were found.');
     };
@@ -2822,7 +2823,22 @@ export class SheetMode {
       this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
       return;
     }
+    // several cells pasted over a merged block: what would sit unseen under it is shown by unmerging it, as
+    // Excel does (Paste Values changes no cells' layout: it says why it can't)
+    const holds = (r: number, c: number) => { const x = b.cells[(r - top) % b.rows]?.[(c - left) % b.cols]; return !!x?.input || !!x?.structure; };
+    const covers = (m: Range): boolean => {
+      for (let r = Math.max(m.r1, top); r <= Math.min(m.r2, target.r2); r++) for (let c = Math.max(m.c1, left); c <= Math.min(m.c2, target.c2); c++) if ((r !== m.r1 || c !== m.c1) && holds(r, c)) return true;
+      return false;
+    };
+    const covered = cut || what === 'formats' || b.rows * b.cols === 1 ? [] : s.merges.filter((m) => rangesOverlap(m, target) && covers(m));
+    if (covered.length && what === 'values') {
+      this.host.flash(`${rangeName(covered[0])} is merged, so values pasted there would be hidden. Unmerge it first (Home, Merge & Center, Unmerge Cells), or use Paste.`, 7000);
+      return;
+    }
+    // (one cell pasted over a filtered list goes in the records that show)
+    const out = b.rows === 1 && timesR > 1 ? s.filteredOut() : () => false;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
+      if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {
         // moving: the old place is emptied first (where it doesn't overlap the new one)
         cut.sheet.moveTo(cut.range, sh, { row: top, col: left });
@@ -2833,6 +2849,7 @@ export class SheetMode {
       const merges = b.rows === 1 && b.cols === 1 && timesR * timesC > 1 ? sh.merges.filter((x) => x.r1 <= target.r2 && x.r2 >= target.r1 && x.c1 <= target.c2 && x.c2 >= target.c1) : [];
       const under = (r: number, c: number) => merges.some((x) => inRange(x, r, c) && (x.r1 !== r || x.c1 !== c));
       for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) {
+        if (out(top + i)) continue;
         const hidden = merges.length > 0 && under(top + i, left + j);
         if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what);
       }

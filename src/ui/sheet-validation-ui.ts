@@ -87,9 +87,10 @@ export class SheetValidation {
     }
     const now = s.shownText(r, c);
     // (from a block of cells, the cell's own value; from a typed list, the item's text read as typing)
-    const cells = fromRule ? listSourceCells(rule!, s, wb.validationHost(s), r, c) : new Map<string, { sheet: Sheet; row: number; col: number }>();
-    const m = popupMenu(at.x, at.y, items.map((t) => [t, () => {
-      const src = cells.get(t);
+    const cells = fromRule ? listSourceCells(rule!, s, wb.validationHost(s), r, c) : [];
+    const m = popupMenu(at.x, at.y, items.map((t, i) => [t, () => {
+      // (two cells can show the same: 121.93 and 121.94 as 121.9)
+      const src = cells[i]?.text === t ? cells[i] : cells.find((x) => x.text === t);
       const input = src ? valueInput(src.sheet.value(src.row, src.col)) : asInput(t);
       this.host.edit('Pick From Drop-down List', (sh) => sh.setTyped(r, c, input));
       this.host.view.focus();
@@ -97,7 +98,8 @@ export class SheetValidation {
     m.classList.add('sh-drop');
     m.style.minWidth = `${Math.max(80, (this.host.view.screenRect(r, c)?.width ?? 80))}px`;
     // the cell's own value starts picked
-    const cur = [...m.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === now);
+    const own = [...m.querySelectorAll<HTMLButtonElement>('button')], v = s.value(r, c);
+    const cur = own.find((b, i) => b.textContent === now && !!cells[i] && cells[i].sheet.value(cells[i].row, cells[i].col) === v) ?? own.find((b) => b.textContent === now);
     if (cur) { cur.classList.add('picked'); cur.focus(); cur.scrollIntoView({ block: 'nearest' }); }
   }
 

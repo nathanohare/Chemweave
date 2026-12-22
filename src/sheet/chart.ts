@@ -730,8 +730,9 @@ export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind, keep?: (
     kind,
     ...(series.length === 1 && header && !isXY(kind) ? { title: String(sheet.value(r.r1, yCol) ?? '') } : {}),
     series,
-    x: { ...(xTitle ? { title: xTitle } : {}), grid: false },
-    y: { ...(yTitle ? { title: yTitle } : {}), grid: kind !== 'pie' },
+    // (across the values: a bar chart's run along its x axis)
+    x: { ...(xTitle ? { title: xTitle } : {}), grid: kind === 'bar' },
+    y: { ...(yTitle ? { title: yTitle } : {}), grid: kind !== 'pie' && kind !== 'bar' },
     legend: (series.length > 1 && kind !== 'combo') || kind === 'pie' ? 'right' : kind === 'combo' && series.length > 1 ? 'bottom' : 'none',
     at: { row: r.r1, col: r.c2 + 2, dx: 0, dy: 0 },
     w: 480,

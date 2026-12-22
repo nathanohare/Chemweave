@@ -748,7 +748,9 @@ function turnedAxes(c: Chart, k: ChartKind): Chart {
   const { min: _min, max: _max, step: _step, log: _log, ...categories } = bars ? c.x : c.y;
   const was = bars ? c.y : c.x;
   // (gridlines nobody set: drawn across the values, not between the categories)
-  const values = { ...was, grid: was.grid !== false }, names = { ...categories, grid: !!categories.grid };
+  // (bars made here before had them set the wrong way round, as a column chart's: nobody's choice)
+  const swapped = !bars && c.x.grid === false && c.y.grid === true;
+  const values = { ...was, grid: swapped || was.grid !== false }, names = { ...categories, grid: !swapped && !!categories.grid };
   return { ...c, kind: k, x: bars ? values : names, y: bars ? names : values };
 }
 

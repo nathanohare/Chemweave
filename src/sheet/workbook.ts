@@ -2324,6 +2324,9 @@ export class Sheet {
     const after = vertical ? run(src.r2 + 1, dst.r2) : run(src.c2 + 1, dst.c2);
     const srcLen = from.length;
     if (!srcLen) return;
+    // (the hidden cells under a merged block take nothing: it would sit there unseen)
+    const merges = this.merges.filter((m) => rangesOverlap(m, dst));
+    const under = (r: number, c: number) => merges.some((m) => inRange(m, r, c) && (m.r1 !== r || m.c1 !== c));
     for (let l = 0; l < lines; l++) {
       if (!vertical && out(src.r1 + l)) continue;
       // the source cells of this column (or row), in order
@@ -2340,6 +2343,7 @@ export class Sheet {
       const targets: [number, number][] = [...before.map((x, i): [number, number] => [x, i - before.length]), ...after.map((x, i): [number, number] => [x, srcLen + i])];
       for (const [x, pos] of targets) {
         const [r, c] = vertical ? [x, src.c1 + l] : [src.r1 + l, x];
+        if (merges.length && under(r, c)) continue;
         const idx = ((pos % srcLen) + srcLen) % srcLen;
         const s = srcCells[idx];
         let input = s.input;
@@ -2837,10 +2841,25 @@ export class Sheet {
     return { r1: F.r1 + 1, r2: Math.max(F.r2, Math.min(this.lastDataRow, ...below)) };
   }
 
-  /** Tells whether a row is hidden by the filter: commands that work on what is shown pass over it, as Excel's do. (Rows hidden by hand are not.) */
+  /**
+   * Tells whether a row is hidden in the filtered list: commands that work on what is shown pass over it, as Excel's
+   * do. (With a filter on, a row of its list hidden by hand is taken for one the filter hides, as a file says only that a
+   * row is hidden: also for a filter from a file that isn't read here, Top 10 say. Rows of no list are not passed over.)
+   */
   filteredOut(): (row: number) => boolean {
-    const rows = this.hiddenRows.size && this.filter && Object.keys(this.filter.conditions).length ? this.filterRows() : null;
+    const rows = this.hiddenRows.size && this.filter ? this.filterRows() : null;
     return rows ? (row) => row >= rows.r1 && row <= rows.r2 && this.hiddenRows.has(row) : () => false;
+  }
+
+  /** The parts of a block that a filter doesn't hide rows between (the whole block when it hides none there). */
+  shownParts(r: Range): Range[] {
+    const out = this.filteredOut();
+    const hid = [...this.hiddenRows.keys()].filter((row) => row >= r.r1 && row <= r.r2 && out(row)).sort((a, b) => a - b);
+    const parts: Range[] = [];
+    let from = r.r1;
+    for (const row of hid) { if (row > from) parts.push({ ...r, r1: from, r2: row - 1 }); from = row + 1; }
+    if (from <= r.r2) parts.push({ ...r, r1: from });
+    return parts;
   }
 
   /** Hide the rows that fail the filter's conditions and show the rest (as Excel, once, not as cells change). */

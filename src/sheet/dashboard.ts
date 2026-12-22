@@ -209,14 +209,12 @@ export function slicerWords(wb: Workbook, t: SlicerTile): string[] {
 
 /**
  * Add rows left out to a mask, for the columns of the data they are rows of: a table beside it on the sheet keeps its
- * own. A block that is part of a table, or that holds one, takes in the table's columns: its rows are the table's.
+ * own. A block that is part of a table, or that holds one, takes in the table's columns: its rows are the table's
+ * (dataAround).
  */
 function leaveOut(mask: RowMask, s: Sheet, span: Range, rows: Set<number>): void {
   if (!rows.size) return;
-  let { c1, c2 } = span;
-  for (const { range: t } of s.tables) {
-    if (t.r1 <= span.r2 && t.r2 >= span.r1 && t.c1 <= span.c2 && t.c2 >= span.c1) { c1 = Math.min(c1, t.c1); c2 = Math.max(c2, t.c2); }
-  }
+  const { c1, c2 } = dataAround(s, span);
   const list = mask.get(s) ?? [];
   mask.set(s, list);
   const same = list.find((x) => x.c1 === c1 && x.c2 === c2);
@@ -225,19 +223,19 @@ function leaveOut(mask: RowMask, s: Sheet, span: Range, rows: Set<number>): void
 }
 
 /**
- * The block of cells a chart's labels are rows of: their table, or, for cells in no table, the columns on either side
- * up to a blank one or a table.
+ * The block of cells some columns are part of: with the tables they are in or hold, and the filled columns
+ * on either side up to a blank one or another table (a column worked out beside a table goes with it).
  */
-function dataAround(s: Sheet, r1: number, r2: number, col: number): Range {
+function dataAround(s: Sheet, { r1, r2, c1: from, c2: to }: Range): Range {
   const near = s.tables.map((t) => t.range).filter((t) => t.r1 <= r2 && t.r2 >= r1);
-  const own = near.find((t) => col >= t.c1 && col <= t.c2);
-  if (own) return own;
+  const own = near.filter((t) => from <= t.c2 && to >= t.c1);
+  const others = near.filter((t) => !own.includes(t));
   const filled = (c: number): boolean => {
-    if (c < 0 || c > s.lastCol || near.some((t) => c >= t.c1 && c <= t.c2)) return false;
+    if (c < 0 || c > s.lastCol || others.some((t) => c >= t.c1 && c <= t.c2)) return false;
     for (let r = Math.max(0, r1 - 1); r <= r2; r++) if ((s.value(r, c) ?? '') !== '' || s.cell(r, c)?.structure) return true;
     return false;
   };
-  let c1 = col, c2 = col;
+  let c1 = Math.min(from, ...own.map((t) => t.c1)), c2 = Math.max(to, ...own.map((t) => t.c2));
   while (filled(c1 - 1)) c1--;
   while (filled(c2 + 1)) c2++;
   return { r1, c1, r2, c2 };
@@ -281,11 +279,32 @@ export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?
         const rows = new Set<number>();
         const end = Math.min(at.range.r2, Math.max(at.range.r1, at.sheet.lastRow));
         for (let r = at.range.r1; r <= end; r++) if (cellLabel(at.sheet.value(r, at.range.c1)) !== value) rows.add(r);
-        if (rows.size) leaveOut(out, at.sheet, dataAround(at.sheet, at.range.r1, end, at.range.c1), rows);
+        if (rows.size) leaveOut(out, at.sheet, pickedData(wb, d, t, at.sheet, { ...at.range, r2: end }), rows);
       }
     }
   }
   return out;
+}
+
+/**
+ * The columns a pick's rows are rows of: the label column's, with the chart's other cells beside those rows, and
+ * the source of any tile that takes both in (a block with a blank column in it is one source).
+ */
+function pickedData(wb: Workbook, d: Dashboard, t: ChartTile, s: Sheet, labels: Range): Range {
+  let { c1, c2 } = labels;
+  const add = (r: Range) => { c1 = Math.min(c1, r.c1); c2 = Math.max(c2, r.c2); };
+  for (const text of new Set(t.chart.series.flatMap((x) => [x.x, x.y, x.size]))) {
+    for (const part of unionParts(text) ?? [text]) {
+      const at = readRef(wb, part, wb.sheet);
+      if (at?.sheet === s && at.range.r1 <= labels.r2 && at.range.r2 >= labels.r1) add(at.range);
+    }
+  }
+  for (const tile of d.tiles) {
+    const source = 'source' in tile ? tile.source : undefined;
+    const res = source ? resolveSource(wb, source) : null;
+    if (res?.sheet === s && res.range.r1 <= labels.r2 && res.range.r2 >= labels.r1 && res.range.c1 <= labels.c1 && res.range.c2 >= labels.c1) add(res.range);
+  }
+  return { ...labels, c1, c2 };
 }
 
 /**

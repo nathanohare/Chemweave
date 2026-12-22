@@ -40,6 +40,8 @@ interface Drag {
   id: number; how: 'move' | 'size'; x0: number; y0: number; orig: Tile; pointer: number; moved: boolean; el: HTMLElement;
   /** What the press began on (a chart's canvas, for a click on it). */
   downOn: EventTarget | null;
+  /** The tile picked before the press. */
+  was: number | null;
 }
 
 /** New structure pictures made in one frame at most. */
@@ -499,9 +501,10 @@ export class DashboardView {
     if ((e.target as HTMLElement).closest('button, th, input, select')) { this.pick(t.id); return; }
     e.preventDefault();
     this.el.focus({ preventScroll: true });
+    const was = this.picked;
     this.pick(t.id);
     el.setPointerCapture(e.pointerId);
-    this.drag = { id: t.id, how, x0: e.clientX, y0: e.clientY, orig: t, pointer: e.pointerId, moved: false, el, downOn: e.target };
+    this.drag = { id: t.id, how, x0: e.clientX, y0: e.clientY, orig: t, pointer: e.pointerId, moved: false, el, downOn: e.target, was };
   }
 
   /** Where a dragged tile would land, in grid squares. */
@@ -544,7 +547,10 @@ export class DashboardView {
     const d = this.drag;
     if (!d || e.pointerId !== d.pointer) return;
     this.drag = null;
-    if (d.moved) this.render();
+    // (only this tile, and no other pick: drawn anew, the list being scrolled would be gone from under the finger,
+    // and a tile picked by scrolling would move with the next scroll)
+    if (d.moved) { this.place(d.el, d.orig, this.grid(this.dashboard!)); d.el.classList.remove('dragging'); }
+    if (this.picked === d.id) this.pick(d.was);
   }
 
   private onKey(e: KeyboardEvent): void {

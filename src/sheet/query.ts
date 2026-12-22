@@ -646,11 +646,13 @@ function pick(t: QTable, keep: number[]): QTable {
 
 /** The source described in a line, for the Queries & Connections list. */
 export function sourceText(src: QuerySource): string {
+  // (an address without its name and password, and what follows its ?, where keys are)
+  const web = (url: string) => { const [, start, rest, more] = /^([a-z]+:\/\/)?(?:[^/?#@]*@)?([^?#]*)([?#]?)/i.exec(url)!; return `${start ?? ''}${rest}${more ? '?…' : ''}`; };
   const file = (f: string) => f.replace(/^.*[\\/]/, '');
   switch (src.kind) {
-    case 'text': return `Text/CSV: ${file(src.file)}`;
-    case 'json': return `JSON: ${src.url ?? file(src.file ?? '')}${src.path ? ` (${src.path})` : ''}`;
-    case 'web': return `Web: ${src.url} (table ${src.table + 1})`;
+    case 'text': return `Text/CSV: ${/^https?:/i.test(src.file) ? web(src.file) : file(src.file)}`;
+    case 'json': return `JSON: ${src.url ? web(src.url) : file(src.file ?? '')}${src.path ? ` (${src.path})` : ''}`;
+    case 'web': return `Web: ${web(src.url)} (table ${src.table + 1})`;
     case 'workbook': return `Workbook: ${file(src.file)} (${src.item})`;
   }
 }

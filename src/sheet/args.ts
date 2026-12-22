@@ -133,6 +133,21 @@ export function at(b: Block, i: number, j: number): Value {
   return row?.[j] ?? null;
 }
 
+/**
+ * The values past the ones a block holds, with how many of each, for an array worked out from whole
+ * columns or rows (--(A:A="") is 1 for every empty row to the foot of the sheet): down each column
+ * (and along each row) they are all worked out from empty cells, so one stands for the rest.
+ * `rows` and `cols`: from there on (the block's own held size when not given).
+ */
+export function pastHeld(b: Block, rows = b.block.length, cols = maxOf(b.block.map((r) => r.length), 0)): { i: number; j: number; n: number }[] {
+  if (!b.beyond) return [];
+  const down = b.h - rows, across = b.w - cols, out: { i: number; j: number; n: number }[] = [];
+  if (down > 0) for (let j = 0; j < cols; j++) out.push({ i: rows, j, n: down });
+  if (across > 0) for (let i = 0; i < rows; i++) out.push({ i, j: cols, n: across });
+  if (down > 0 && across > 0) out.push({ i: rows, j: cols, n: down * across });
+  return out;
+}
+
 /** A block used where one value is wanted: a single cell gives its value, a worked-out array its first, a larger block of cells #VALUE!. */
 export function scalar(a: Arg): Value {
   if (!isBlock(a)) return a;
@@ -179,6 +194,12 @@ export function pairedValues(a: Arg, b: Arg, each: (x: Value, y: Value) => boole
     const rows = Math.min(a.h, Math.max(a.block.length, b.block.length));
     const cols = Math.min(a.w, Math.max(maxOf(a.block.map((r) => r.length), 0), maxOf(b.block.map((r) => r.length), 0)));
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) if (each(at(a, i, j), at(b, i, j)) === false) return true;
+    // (past them, where one is worked out from whole columns)
+    for (const { i, j, n } of pastHeld(a.beyond ? a : b, rows, cols)) {
+      const x = at(a, i, j), y = at(b, i, j);
+      if (n > MAX_ARRAY) return true;
+      for (let k = 0; k < n; k++) if (each(x, y) === false) return true;
+    }
     return true;
   }
   const held = (x: Arg) => (isBlock(x) ? Math.min(x.h, x.block.length) * x.w : 1);
@@ -201,6 +222,13 @@ export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
       for (const row of a.block) for (const v of row) {
         if (typeof v === 'number') out.push(v);
         else if (isError(v) && !skipErrors) return v;
+      }
+      for (const { i: r, j, n } of pastHeld(a)) {
+        const v = at(a, r, j);
+        if (isError(v) && !skipErrors) return v;
+        if (typeof v !== 'number') continue;
+        if (out.length + n > MAX_ARRAY) return ERR.num('The array would be too large');
+        for (let k = 0; k < n; k++) out.push(v);
       }
     } else {
       if (a === null) continue;

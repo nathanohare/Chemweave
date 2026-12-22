@@ -29,7 +29,7 @@ const nameOf = (R: Range): string => `${R.r1}:${R.c1}:${R.r2}:${R.c2}`;
 export class BlockCache<S extends object> {
   private kept = new Map<S, Map<string, KeptBlock>>();
   private cells = 0;
-  /** Blocks asked for once: a block is kept the second time, so ranges each used by one formula (A$2:A2, A$2:A3…) never are. */
+  /** Blocks asked for once since the last clear(): a block is kept the second time, so ranges each used by one formula (A$2:A2, A$2:A3…) never are. */
   private asked = new Map<S, Set<string>>();
   private askedCount = 0;
 
@@ -61,10 +61,12 @@ export class BlockCache<S extends object> {
     this.cells += sizeOf(b.R);
   }
 
-  /** Forget every block. */
+  /** Forget every block, and which were asked for (counted within one recalculation: over several, every range is asked for again). */
   clear(): void {
     this.kept.clear();
     this.cells = 0;
+    this.asked.clear();
+    this.askedCount = 0;
   }
 
   /** Forget the blocks holding any cell of R. */

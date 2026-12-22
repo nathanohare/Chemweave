@@ -437,10 +437,12 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
     // (beside the largest limit of the model, a limit of 1e9 would hide one of 5 that is missed by 2)
     const y = new Array<number>(W).fill(0);
     for (let i = 0; i < m; i++) y[basis[i]] = T[i][W];
+    // (nor one that is rounding of the whole model's numbers: a limit of 0 on cells that come out 0 has no size of its own)
+    const big = 1e-12 * Math.max(...y.map(Math.abs), ...rows.map((q) => Math.abs(q.b)));
     for (let k = nv + nSlack; k < W; k++) {
       const r = rows[artRow[k - nv - nSlack]];
       const size = r.a.reduce((s, a, j) => s + Math.abs(a * y[j]), Math.abs(r.b));
-      if (y[k] > 1e-7 * size) return { status: 'infeasible', x: [], value: NaN };
+      if (y[k] > Math.max(1e-7 * size, big * Math.max(...r.a.map(Math.abs)))) return { status: 'infeasible', x: [], value: NaN };
     }
     // artificials left in the basis at zero: pivot them out where a real column can take their place
     for (let i = 0; i < m; i++) {

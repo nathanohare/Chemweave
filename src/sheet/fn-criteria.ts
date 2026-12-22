@@ -239,6 +239,14 @@ function compares(op: string, c: number): boolean {
   }
 }
 
+/** The longest row of each block read: kept, as thousands of formulas count in one (its rows are never changed). */
+const widths = new WeakMap<Value[][], number>();
+function widthOf(rows: Value[][]): number {
+  let w = widths.get(rows);
+  if (w === undefined) widths.set(rows, (w = maxOf(rows.map((row) => row.length), 0)));
+  return w;
+}
+
 /**
  * The cells (row, column within the blocks) where every condition holds, for ranges the same
  * size. `blankRest` counts the cells past what any block holds (all empty) when the conditions
@@ -250,7 +258,7 @@ function matching(ranges: Block[], conditions: Value[], target: Block | null = n
   // the part held by any range or by the cells to total (a condition on empty cells picks numbers
   // there past the end of an empty condition column, #382)
   const all = target ? [...ranges, target] : ranges;
-  const hr = Math.min(h, Math.max(...all.map((r) => r.block.length))), wr = Math.min(w, Math.max(...all.map((r) => maxOf(r.block.map((row) => row.length), 0))));
+  const hr = Math.min(h, Math.max(...all.map((r) => r.block.length))), wr = Math.min(w, Math.max(...all.map((r) => widthOf(r.block))));
   const cells: [number, number][] = [];
   // a condition that asks for one value ("Pd", 7): only the cells holding it are gone through, by the shortest such list
   let few: readonly number[] | undefined;

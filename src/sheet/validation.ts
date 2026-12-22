@@ -272,12 +272,15 @@ function compare(op: ValidationOp, x0: number, a0: number | null, b0: number | n
   }
 }
 
+/** An item of a list whose source is cells: what it shows, and the cell holding it. */
+export interface ListCell { text: string; sheet: Sheet; row: number; col: number }
+
 /**
- * For a list whose source is a block of cells: what each item shows, and the cell holding it (its sheet and place), so a pick can
+ * For a list whose source is a block of cells: each item, in listItems' order, and the cell holding it, so a pick can
  * take the cell's own value (00123 the text, 12.5 the number) instead of reading the text shown again. Empty for any other source.
  */
-export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHost, row?: number, col?: number): Map<string, { sheet: Sheet; row: number; col: number }> {
-  const out = new Map<string, { sheet: Sheet; row: number; col: number }>();
+export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHost, row?: number, col?: number): ListCell[] {
+  const out: ListCell[] = [];
   const src = (v.value1 ?? '').trim();
   if (!src.startsWith('=')) return out;
   const home = homeOf(v);
@@ -292,7 +295,7 @@ export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHos
       const w = Math.min(extent(got).w, Math.max(0, s.lastCol - got.at.c + 1));
       for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
         const t = s.shownText(got.at.r + i, got.at.c + j);
-        if (t !== '' && !out.has(t)) out.set(t, { sheet: s, row: got.at.r + i, col: got.at.c + j });
+        if (t !== '') out.push({ text: t, sheet: s, row: got.at.r + i, col: got.at.c + j });
       }
     }
     return out;
@@ -302,7 +305,7 @@ export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHos
   for (let r = ref.range.r1; r <= Math.min(ref.range.r2, s.lastRow); r++) {
     for (let c = ref.range.c1; c <= Math.min(ref.range.c2, s.lastCol); c++) {
       const t = s.shownText(r, c);
-      if (t !== '' && !out.has(t)) out.set(t, { sheet: s, row: r, col: c });
+      if (t !== '') out.push({ text: t, sheet: s, row: r, col: c });
     }
   }
   return out;

@@ -677,12 +677,11 @@ export class SheetQueries {
           stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
           // (the settings as they are now, not as they were when this button was drawn)
-          // (remembers whether the steps are still the first ones, for an Item chosen next)
-          untouched();
+          // (steps nobody changed are made again for the new file: its columns may have other names)
+          const auto = untouched();
           q.source = { ...q.source, file } as QuerySource;
-          reparse();
+          reparseWith(auto);
           renderSettings();
-          render();
         });
         settings.append(b);
       }

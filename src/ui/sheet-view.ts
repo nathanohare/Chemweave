@@ -2215,6 +2215,19 @@ export class SheetView {
 
   /** How wide a cell's text is on one line, with the space at its sides, in pixels at 100% (printing: how far it runs on). */
   runningWidth(r: number, c: number): number {
+    const s = this.sheet!, cell = s.cell(r, c);
+    if (!cell) return this.measureRunning(r, c);
+    // (every row's last text is measured for the page breaks, after every edit: kept by the cell, which an edit replaces)
+    const text = s.shownText(r, c), style = s.shownStyleAt(r, c), kept = this.runningWidths.get(cell);
+    if (kept && kept.text === text && kept.zoom === this.zoom && (kept.style === style || JSON.stringify(kept.style) === JSON.stringify(style))) return kept.w;
+    const w = this.measureRunning(r, c);
+    this.runningWidths.set(cell, { text, style, zoom: this.zoom, w });
+    return w;
+  }
+
+  private runningWidths = new WeakMap<object, { text: string; style: CellStyle | undefined; zoom: number; w: number }>();
+
+  private measureRunning(r: number, c: number): number {
     const s = this.sheet!, v = s.values.get(keyOf(r, c)) ?? null;
     const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined;
     const style = this.chemLook(s.shownStyleAt(r, c), v, runs);
@@ -3056,6 +3069,8 @@ export class SheetView {
         if (allSelected) {
           // the same typing in every selected cell, in every block (formulas move with each cell)
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
+          // (records the filter hides are left as they are, as in Excel)
+          const out = s.filteredOut();
           for (const { sel, lastR, lastC } of filled) {
             // (only the merged blocks that reach this block are looked at, not every merge for every cell)
             const merges = s.merges.filter((m) => m.r1 <= lastR && m.r2 >= sel.r1 && m.c1 <= lastC && m.c2 >= sel.c1);
@@ -3063,6 +3078,7 @@ export class SheetView {
               // (unchanged typing leaves the cell it was typed in as it is: retyping it would rebuild it,
               // losing a Data Types card or turning 1.2 in a percent cell into 1.2%)
               if (!changed && r === e.r && c === e.c) continue;
+              if (r !== e.r && out(r)) continue;
               // (the hidden cells inside a merged block are left alone, as in Excel)
               if (merges.some((m) => r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2 && (m.r1 !== r || m.c1 !== c))) continue;
               // (unchanged typing taken from a calculated column leaves the cells that already calculate it as they are)
@@ -3400,7 +3416,7 @@ export class SheetView {
     const wb = this.wb!;
     const s = wb.sheet;
     const areas = this.areas();
-    wb.edit('Clear', () => { for (const r of areas) s.clear(r, 'contents'); }, this.place());
+    wb.edit('Clear', () => { for (const r of areas) for (const part of s.shownParts(r)) s.clear(part, 'contents'); }, this.place());
     this.copied = null;
     this.host.cancelCopy?.(true);
     this.metricsKey = '';

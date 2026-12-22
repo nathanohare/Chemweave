@@ -224,7 +224,7 @@ export function runSolver(wb: Workbook, s: Sheet, m: SolverModel): SolverRun | s
   const started = Date.now();
   const result = solve(built.problem, m.engine);
   const ms = Date.now() - started;
-  const ok = result.status === 'optimal' || result.status === 'converged' || result.status === 'limit';
+  const ok = result.status === 'optimal' || result.status === 'converged' || (result.status === 'limit' && Number.isFinite(result.f));
   return { built, result, before, ok, message: result.message ?? STATUS_TEXT[result.status], ms };
 }
 
