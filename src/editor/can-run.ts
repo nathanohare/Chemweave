@@ -224,6 +224,7 @@ export const NEEDS: Record<string, [Need, Why]> = {
   'check-arrows': [(p) => p.drawnArrows > 0 && p.drawnAtoms > 0, 'checkArrows'],
   'clean-up': [(p) => p.drawnAtoms > 0, 'cleanUp'],
   'clean-up-reaction': [(p) => p.drawnArrows > 0, 'noStep'],
+  'resonance-structures': [(p) => p.drawnAtoms > 0, 'structure'], 'draw-resonance': [(p) => p.drawnAtoms > 0, 'structure'], 'practice-resonance': [(p) => p.drawnAtoms > 0, 'structure'],
   'aromatic-circles': [(p) => p.drawnAtoms > 0, 'aromatic'],
   'stereo-labels': [(p) => p.drawnAtoms > 0, 'stereo'],
   'save-format-favorite': [any, 'favorite'],
