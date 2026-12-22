@@ -21,13 +21,22 @@ describe('an address made of two formulas', () => {
     return ed;
   };
   it('is on the line once it is a link, in the same step of Undo', () => {
-    const ed = typed('Fe3O4@SiO2.com ');
+    const ed = typed('Fe3O4@SiO2.example.org ');
     const link = ed.t.runs.filter((r) => r.link);
-    expect(rt.plainText(link)).toBe('Fe3O4@SiO2.com');
+    expect(rt.plainText(link)).toBe('Fe3O4@SiO2.example.org');
     expect(link.some((r) => r.sub || r.sup || r.formula)).toBe(false);
     ed.undo();
     expect(ed.t.runs.some((r) => r.link)).toBe(false);
-    expect(ed.text).toBe('Fe3O4@SiO2.com ');
+    expect(ed.text).toBe('Fe3O4@SiO2.example.org ');
+  });
+  it('is on the line in formula style too', () => {
+    const ed = typed(' ', [{ text: 'www.h2o.example.org', formula: true }]);
+    expect(ed.t.runs[0]).toMatchObject({ text: 'www.h2o.example.org', link: expect.any(String) });
+    expect(ed.t.runs[0].formula).toBeUndefined();
+  });
+  it('keeps a reference mark raised against an address', () => {
+    const ed = typed(' ', [{ text: 'www.example.org' }, { text: '1', sup: true }]);
+    expect(ed.t.runs.find((r) => r.text === '1')?.sup).toBe(true);
   });
   it('keeps an address raised as a whole raised', () => {
     const ed = typed(' ', [{ text: 'www.example.org', sup: true }]);
@@ -50,6 +59,13 @@ describe('text effects kept from Word and PowerPoint, painted', () => {
   it('are put in the order of the file beside what the text has', () => {
     const own: TextRun = { text: 'x', wrx: JSON.stringify({ g: RTL }) };
     expect(paintRuns([own], 0, 1, runLook(word))[0].wrx).toBe(JSON.stringify({ e: BORDER, g: RTL + DOT }));
+  });
+  it('go with the theme color, theme font and shading pattern they came with, and leave a fitted width behind', () => {
+    const theme = { shd: 'pct15', thc: 'w:themeColor="accent2"', thcv: '#ed7d31', thf: 'w:asciiTheme="majorHAnsi"', thfv: 'Calibri Light' };
+    const run: TextRun = { text: 'abc', color: '#ed7d31', font: 'Calibri Light', wrx: JSON.stringify({ f: '<w:fitText w:val="500"/>', ...theme }) };
+    expect(JSON.parse(paintRuns([{ text: 'x' }], 0, 1, runLook(run))[0].wrx!)).toEqual(theme);
+    // (its own look painted on it changes nothing)
+    expect(JSON.parse(paintRuns([run], 0, 3, runLook(run))[0].wrx!)).toEqual(JSON.parse(run.wrx!));
   });
   it('do the same on slides', () => {
     const fill = '<a:gradFill/>';
@@ -103,9 +119,11 @@ describe('a word with a superscript reference number', () => {
     expect(wrong('the reacton^1,2^, the')).toEqual(['reacton']);
     expect(wrong('the reacton.^3^ the')).toEqual(['reacton']);
     expect(wrong('the reacton¹')).toEqual(['reacton']);
+    for (const mark of ['^1–3^', '^1-3^', '¹⁻³', '^[1]^', '^1, 2^', '\ufffc']) expect([mark, wrong(`the reacton${mark} the`)]).toEqual([mark, ['reacton']]);
+    expect(wrong('teh^1^')).toEqual(['teh']);
     expect(wrong('the reaction^12^ the reaction^1^-based')).toEqual([]);
   });
   it('leaves units, hybridization, charges and names with figures alone', () => {
-    for (const s of ['xqz^3^', 'Csp^3^', 'qwertz^2+^', 'qwertz2', 'qwertz^2^x', 'qwertz^−1^']) expect([s, wrong(s)]).toEqual([s, []]);
+    for (const s of ['xq^3^', 'Csp^3^', 'qwertz^2+^', 'qwertz^2-^', 'qwertz⁻¹', 'qwertz2', 'qwertz^2^x', 'qwertz^−1^']) expect([s, wrong(s)]).toEqual([s, []]);
   });
 });

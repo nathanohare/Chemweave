@@ -315,15 +315,17 @@ function readKept(json: string | undefined): Record<string, unknown> {
   } catch { return {}; }
 }
 
+const pickKept = (o: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+
 /** The part of a run's look kept as Word and PowerPoint wrote it: its effects, borders and fills, without what keptNotLook says is not look. */
 export function keptLook(s: RunStyle): Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> {
   const out: Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> = {};
   if (s.wfx) out.wfx = s.wfx;
   const p = readKept(s.pfx), w = readKept(s.wrx);
-  // (pl: that a link had no color of its own, which says something of a link only)
-  for (const k of ['a', 'end', 'pl']) delete p[k];
-  if (['kern', 'bl', 'fill', 'fx', 'ul', 'lat', 'cs', 'ea', 'sym'].some((k) => p[k] !== undefined)) out.pfx = JSON.stringify(p);
-  delete w.c;
+  for (const k of ['a', 'end']) delete p[k];
+  if (['kern', 'bl', 'fill', 'fx', 'ul', 'lat', 'cs', 'ea', 'sym', 'pl'].some((k) => p[k] !== undefined)) out.pfx = JSON.stringify(p);
+  // (c, b and f: hidden on the web, the page's grid, and a width this text alone is fitted to)
+  for (const k of ['b', 'c', 'f']) delete w[k];
   if (typeof w.g === 'string') w.g = (w.g.match(/<w:em\b[^>]*>/g) ?? []).join('');
   if (typeof w.h === 'string') w.h = (w.h.match(/<w:eastAsianLayout\b[^>]*>/g) ?? []).join('');
   const word = Object.fromEntries(Object.entries(w).filter(([, v]) => v));
@@ -337,9 +339,11 @@ export function relookKept(s: RunStyle, look: Pick<RunStyle, 'wfx' | 'wrx' | 'pf
   const pfx = { ...readKept(look.pfx), ...readKept(own.pfx) };
   if (Object.keys(pfx).length) out.pfx = JSON.stringify(pfx);
   // (by their place in w:rPr, in its order; in place g the direction comes before the emphasis mark, in h the layout before the separator)
-  const a = readKept(look.wrx), b = readKept(own.wrx);
+  const a = readKept(look.wrx), b = { ...readKept(own.wrx), ...pickKept(readKept(s.wrx), ['b', 'f']) };
   const text = (v: unknown) => (typeof v === 'string' ? v : '');
-  const wrx = Object.fromEntries([...'abcdefgh'].map((k) => [k, k === 'g' ? text(b[k]) + text(a[k]) : text(a[k]) + text(b[k])]).filter(([, v]) => v));
+  // (the look's other keys are its theme color, theme font and shading pattern, which go as they are)
+  const wrx = { ...a, ...Object.fromEntries([...'abcdefgh'].map((k) => [k, k === 'g' ? text(b[k]) + text(a[k]) : text(a[k]) + text(b[k])])) };
+  for (const k of Object.keys(wrx)) if (!wrx[k]) delete wrx[k];
   if (Object.keys(wrx).length) out.wrx = JSON.stringify(wrx);
   return out;
 }

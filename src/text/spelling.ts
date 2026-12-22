@@ -110,7 +110,8 @@ export function isSystematic(word: string): boolean {
 const CHUNK = /[^\s/–—]+/g;
 const URL = /^(?:https?:|www\.|doi[:.]|10\.\d)|:\/\/|@/i;
 const LEAD = '([{"\'“‘«*';
-const TRAIL = ')]}"\'”’».,;:!?…*';
+// (￼: a footnote's mark, or a figure right after the word)
+const TRAIL = ')]}"\'”’».,;:!?…*\ufffc';
 const LATIN = /^[A-Za-zÀ-ɏ'’-]+$/;
 
 function worthChecking(word: string): boolean {
@@ -125,21 +126,25 @@ function worthChecking(word: string): boolean {
   return !isAbbreviation(core); // MeCN, EtOAc
 }
 
-/** Characters a reference mark after a word is made of (text¹, text¹,², text*). */
-const MARK = /[\d,*†‡§¶⁰¹²³⁴-⁹]/;
-/** The letters a word has before its mark: a shorter one is a unit, a hybridization or a symbol with its power (cm3, Csp3). */
-const MARKED_WORD = 4;
+/** A reference mark after a word: figures and note signs, with ranges and brackets (1; 1,2; 1–3; [4]; *). A charge or a power ends or starts with its sign instead. */
+const MARK = /^(?![-–⁻])[\d,*†‡§¶⁰¹²³⁴-⁹⁻–\-[\]() ]+$/;
+const RAISED_SIGN = /[⁰¹²³⁴-⁹⁻]/;
+
+/** Is a word long enough to be checked with figures against it? A shorter one is a unit, a hybridization or a symbol with its power (cm3, Csp3). */
+const markedWord = (w: string) => w.length > 3 || (w.length === 3 && w === w.toLowerCase());
 
 /** The text with a reference mark against the end of a word or its punctuation (superscript figures) as spaces, so the word before it is checked as if it stood alone. */
 function withoutMarks(text: string, raised?: (i: number) => boolean): string {
+  const up = (i: number) => !!raised?.(i) || RAISED_SIGN.test(text[i]);
   let out = '', from = 0;
-  for (const m of text.matchAll(/\p{L}+[.,;:!?)”’"]*/gu)) {
+  for (const m of text.matchAll(/(\p{L}+)[.,;:!?)”’"]*/gu)) {
     const at = m.index! + m[0].length;
-    if (/^\p{L}*/u.exec(m[0])![0].length < MARKED_WORD) continue;
+    if (at >= text.length || !up(at) || !markedWord(m[1]) || up(at - 1)) continue;
     let end = at;
-    while (end < text.length && MARK.test(text[end]) && (raised?.(end) || text[end] > '\u007f' && /[⁰¹²³⁴-⁹]/.test(text[end]))) end++;
+    while (end < text.length && up(end)) end++;
+    const mark = text.slice(at, end);
     // (a charge, a unit's power or more of a name after the figures: not a mark)
-    if (end === at || raised?.(at - 1) || (end < text.length && (raised?.(end) || /[\p{L}\p{N}⁺⁻]/u.test(text[end])))) continue;
+    if (!MARK.test(mark) || /[-–⁻]$/.test(mark) || /^[\p{L}\p{N}]/u.test(text.slice(end, end + 2))) continue;
     out += text.slice(from, at) + ' '.repeat(end - at);
     from = end;
   }
