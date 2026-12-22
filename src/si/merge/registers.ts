@@ -16,9 +16,8 @@
 // Paragraphs, rows, columns and entries without an ID get one when they are first saved, and
 // keep it: which one is which is never worked out again from what they say.
 
-import { atKey, dec, decPath, fileKeyOf, isContent, isListId, isPiece, jsonValue, ownerOf, pathOf, type Items, type Kind } from './items';
+import { atKey, fileKeyOf, hashOf, isContent, isListId, isPiece, jsonValue, ownerOf, pathOf, type Items, type Kind } from './items';
 import { isFloat, markFloat, dumpPyJson, parsePyJson } from '../pyjson';
-import { hashOf } from './items';
 
 export const TREE = ':project.json#/section_tree';
 export const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -172,4 +171,3 @@ export function listsIn(items: Items): { list: Map<string, string>; orders: Map<
   if (tree?.kind === 'tree') walk(jsonValue(tree.value).v, '');
   return { list, orders, nodes };
 }
-export const decName = (item: string): string => { const f = decPath(fileKeyOf(item).slice(ownerOf(item).length + 1)); return dec(f.slice(f.lastIndexOf('/') + 1)); };

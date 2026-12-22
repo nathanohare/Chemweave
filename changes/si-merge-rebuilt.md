@@ -1,0 +1,1 @@
+Under the hood: SI Project: the engine that will put several people's changes to one project together was rebuilt, so that nothing anyone typed can be lost when two people change the same thing, and it checks every merge itself (not used by the app yet).

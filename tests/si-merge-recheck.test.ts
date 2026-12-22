@@ -306,3 +306,37 @@ describe('files and histories of any content', () => {
     expect(textIn(b.files)).toContain('two399');
   }, 120_000);
 });
+
+describe('a history made to do harm', () => {
+  // Every text in it that names something, replaced by one that names nothing or something outside
+  // the project: it is refused, or its files are all inside. And it never takes long.
+  const BAD = ['', '.', '..', '../../evil', '/evil', '..\\evil', '~1..~1evil', '~4', '~5', '~6', 'a//b', '__proto__', 's-1:../x', ':../evil', ':../../evil|-', ':trash/../../evil|-', '@at', '#', '|', 'x'.repeat(5000)];
+  const sure = (path: string): boolean => !!path && !path.startsWith('/') && !path.split(/[\\/]/).some((x) => !x || x === '.' || x === '..');
+  const p = new Person('a', fixture()), q = new Person('b', fixture());
+  y('80')(p); type(['e', 'E'])(p); p.json('references.json', (o) => { o.push({ id: 'r-aaaaaaaa', title: 'T' }); }); table((o) => { o.rows.push(['x', 'y', 'z'].map((text) => ({ text }))); })(p); p.save(); trash(C2)(p); p.save();
+  y('70')(q); q.save(); p.get(q); p.decide(p.open[0], 'accept');
+  const files = reopen(p), path = 'chemweave-history.json', text = dec(files.get(path));
+  /** Every place of a text (also a name) in the entries. */
+  const places: ((h: any, bad: string) => void)[] = [];
+  const walk = (v: any, at: (string | number)[]): void => {
+    if (typeof v === 'string') places.push((h, bad) => { let o = h; for (const k of at.slice(0, -1)) o = o[k]; o[at.at(-1)!] = bad; });
+    else if (v && typeof v === 'object') for (const k of Object.keys(v)) {
+      walk(v[k], [...at, Array.isArray(v) ? Number(k) : k]);
+      if (!Array.isArray(v)) places.push((h, bad) => { let o = h; for (const x of at) o = o[x]; const was = o[k]; delete o[k]; Object.defineProperty(o, bad, { value: was, enumerable: true, configurable: true, writable: true }); });
+    }
+  };
+  walk(JSON.parse(text).entries, ['entries']);
+  it.each(BAD.map((b) => [b.slice(0, 20), b]))('with "%s" anywhere in its entries', (_, bad) => {
+    // (each kind of place; the same ones of other changes are alike)
+    const step = Math.max(1, Math.floor(places.length / 60));
+    for (let i = BAD.indexOf(bad) % step; i < places.length; i += step) {
+      const h = JSON.parse(text); places[i](h, bad);
+      const crafted = new Map(files); crafted.set(path, enc(JSON.stringify(h)));
+      const from = performance.now();
+      let out: string[] = [];
+      try { const got = openHistory(crafted); out = [...filesOf(got.history.state.items, got.blobs, new Map()).files.keys()]; } catch (e) { expect((e as Error).message).toMatch(/history/); }
+      expect(out.filter((x) => !sure(x)), `place ${i}`).toEqual([]);
+      expect(performance.now() - from, `place ${i}`).toBeLessThan(5000);
+    }
+  }, 60_000);
+});
