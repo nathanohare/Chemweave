@@ -18,6 +18,7 @@ import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSen
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
+import { picturesDecoded, rasterPng } from '../render/images';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -239,8 +240,16 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   // (pictures with effects still loading would go into a picture plain)
   if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
-    case 'cdxml': return writeCdxml(d, { notes });
-    case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
+    case 'cdxml': case 'cdx': {
+      // (an SVG or WebP picture goes in as a PNG of it, made once it has loaded, as Save As waits for it; one that can't be made is said)
+      await picturesDecoded([...d.shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
+      let unmade = 0;
+      const raster = (src: string, w: number, h: number) => { const png = rasterPng(src, w, h, '#ffffff'); if (!png) unmade++; return png; };
+      const xml = writeCdxml(d, { ...(format === 'cdx' ? { cdx: true } : { notes }), raster });
+      const data = format === 'cdx' ? cdxmlToCdx(xml, notes) : xml;
+      if (unmade) missed?.(unmade);
+      return data;
+    }
     // (as Save As MOL writes it)
     case 'mol': {
       // (a drawing whose chemistry is only in its captions, as Export Molfile writes it)
