@@ -640,12 +640,13 @@ export class SheetPivots {
   /**
    * Has the source changed since the report was written, so that body line `i` and column `j` are now
    * for other items than the sheet shows (-1: no line, or no column, to compare)? (The headings down to that line and across to that column
-   * are compared, with those of the report as it would be written now.)
+   * are compared, and with `filters` what its filters say they show, with those of the report as it would be written now.)
    */
-  private behind(s: Sheet, pt: PivotTable, rep: PivotReport, i: number, j: number): boolean {
+  private behind(s: Sheet, pt: PivotTable, rep: PivotReport, i: number, j: number, filters = false): boolean {
     const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
     const same = (r: number, c: number) => text(s.value(pt.at.row + r, pt.at.col + c)) === text(rep.cells[r]?.[c]);
     const { row, col } = rep.body;
+    if (filters) for (let r = 0; r < rep.filterRows; r++) for (let c = 0; c < 2; c++) if (!same(r, c)) return true;
     for (let r = row; r <= row + i; r++) for (let c = 0; c < col; c++) if (!same(r, c)) return true;
     for (let c = col; c <= col + j; c++) for (let r = rep.filterRows; r < row; r++) if (!same(r, c)) return true;
     return false;
@@ -688,7 +689,7 @@ export class SheetPivots {
     // (the records add up to the number clicked: more or fewer for the same items change it)
     const { r, c } = this.view.sel.active, was = b.sheet.value(r, c), now = rep.cells[rep.body.row + b.i]?.[rep.body.col + b.j] ?? null;
     const differs = typeof was === 'number' && typeof now === 'number' ? Math.abs(was - now) > 1e-9 * Math.max(Math.abs(was), Math.abs(now)) : typeof was === 'number' || typeof now === 'number';
-    if (differs || this.behind(b.sheet, b.pt, rep, b.i, b.j)) { this.refreshFirst(); return; }
+    if (differs || this.behind(b.sheet, b.pt, rep, b.i, b.j, true)) { this.refreshFirst(); return; }
     const rows = detailRecords(b.pt, src, rep, b.i, b.j);
     if (!rows) return;
     if (rows.length > MAX_ROWS || (rows[0]?.length ?? 0) > MAX_COLS) { this.host.flash('The detail records do not fit on a sheet.', 6000); return; }

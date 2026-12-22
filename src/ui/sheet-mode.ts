@@ -619,7 +619,8 @@ export class SheetMode {
   /** Typing in the cell changed (null: it ended). */
   private typing(text: string | null): void {
     if (text === null) { this.showActive(); return; }
-    if (document.activeElement !== this.bar) {
+    // (also while the bar has the focus, when a cell clicked put its address in: what was typed in the bar is the same text)
+    if (this.bar.value !== text) {
       this.bar.value = text;
       this.fitBar();
     }
