@@ -1,0 +1,1 @@
+Fixed: Pure Black and White printing keeps the bonds, arrows and charges of drawings on pages, slides and documents. Wedge and bold bonds in a light color no longer disappear, nor do bonds drawn on a dark or colored shape, or the heads of light arrows in a spreadsheet.

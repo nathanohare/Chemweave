@@ -188,6 +188,14 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   return { text, size, at: { x: a.x + away.x * size * 0.8, y: a.y + away.y * size * 0.8 } };
 }
 
+/** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
+function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
+  if (!('ink' in ctx)) return false;
+  const c = ctx as { ink: boolean }, was = c.ink;
+  c.ink = on;
+  return was;
+}
+
 export class Renderer {
   view: View = { scale: 2, ox: 40, oy: 40 };
   dpr = 1;
@@ -985,7 +993,10 @@ export class Renderer {
       const mapLook = docMapLook(doc.style);
       // (the box is measured at the weight the number is drawn in: the number's own bold face, or the bold of your own box format)
       const bold = !!(own?.face && own.face & 1) || (mapLook.look === 'custom' && mapLook.custom.bold);
+      // (its box is a background, for the number on it)
+      const inkWas = markInk(ctx, false);
       const look = paintMapBox(ctx, mapBox(p, measureText(a.atomNumber!, p.size, FONT_STACK, bold ? 'bold' : '')), a.mapNo!, doc.style.lineWidth, mapLook.look, mapLook.custom);
+      markInk(ctx, inkWas);
       ink = look.ink;
       // (not twice: a font with the weight written twice is no font, and the canvas keeps the one before)
       if (look.bold && !(own?.face && own.face & 1)) f = `bold ${f}`;
@@ -1131,7 +1142,11 @@ export class Renderer {
       // (all it paints: a tall shape's reflection reaches tiles far below its box)
       const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s);
       if (b.x2 < vis.x1 || b.x1 > vis.x2 || b.y2 < vis.y1 || b.y1 > vis.y2) continue;
+      // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
+      const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
+      if (ink) markInk(ctx, true);
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
+      if (ink) markInk(ctx, false);
     }
   }
 
@@ -1149,6 +1164,7 @@ export class Renderer {
     // Highlights behind the structures: broad bands under bonds and discs under atoms
     this.drawHighlights(ctx, doc, atoms, bondSet, layer);
     if (doc.onlyHighlights) return false;
+    markInk(ctx, true);
 
     // Bonds, batched by how they are stroked (and by size, for resized structures).
     const batches = new Map<number, BondBatch>();
@@ -1231,6 +1247,7 @@ export class Renderer {
     }
     curFont = this.drawStereoLabels(ctx, doc, atoms, bondSet, curFont);
     ctx.fillStyle = '#000';
+    markInk(ctx, false);
 
     return true;
   }
@@ -1239,6 +1256,7 @@ export class Renderer {
     const st = doc.style;
     // (an arrow of a hidden energy diagram, Newman projection or torsional energy chart goes with it)
     const held = figureHeld(doc).hidden.arrows;
+    markInk(ctx, true);
     for (const r of list) {
       if (r.ole?.hidden || held.has(r.id)) continue;
       const lo = Math.min(r.tail.x, r.head.x), hi = Math.max(r.tail.x, r.head.x);
@@ -1263,6 +1281,7 @@ export class Renderer {
       }
       this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth);
     }
+    markInk(ctx, false);
   }
 
   private drawCaptionList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
