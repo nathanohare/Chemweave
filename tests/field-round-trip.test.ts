@@ -652,6 +652,7 @@ const CANT_CARRY: Partial<Record<Column, Record<string, string>>> = {
     'TextRun.smallCaps': "Document text only (src/model.ts \"Documents:\"); drawings' captions never have it, and Word files keep it",
     'TextRun.wfx': "Document text only (src/model.ts \"Documents:\"); drawings' captions never have it, and Word files keep it",
     'Caption.pbox': "a PowerPoint text box's frame as the file had it (src/model.ts \"Slides:\"): slides are saved as PowerPoint",
+    'Caption.inBox': "where text sits in a PowerPoint box (src/model.ts \"Slides:\"): slides are saved as PowerPoint",
     'TableCell.borders': "Documents only (src/model.ts \"Documents:\"): a Word table's cell borders",
     'TableCell.pad': "Documents only (src/model.ts \"Documents:\"): a Word table's cell margins",
     'TableCell.valign': "Documents only (src/model.ts \"Documents:\"): a Word table's text up and down in a cell",

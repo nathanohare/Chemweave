@@ -168,6 +168,7 @@ const caption = {
   ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,
   wrap: 0, paras: [para], ph: oneOf('title', 'subtitle', 'body'), boxH: 0, refsBox: true, attach: attachment, ignoreWarnings: true, results: true,
   chem: true, rot: 0, name: '', hidden: true, cols: 0, colGap: 0, fit: oneOf('shrink', 'fixed'), dir: oneOf('vert', 'vert270'), pbox: '',
+  inBox: { l: 0, t: 0, r: 0, b: 0, dy: 0, anchor: oneOf('ctr', 'b') },
 } satisfies Record<keyof Caption, Spec>;
 const arrowHead = oneOf('none', 'full', 'halfLeft', 'halfRight');
 const arrow = {

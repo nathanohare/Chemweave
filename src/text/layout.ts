@@ -91,6 +91,8 @@ export interface TextFrame {
   colGap?: number;
   /** A text box of fixed height (from the top of its first line): columns fill to it, and shrink-to-fit fits the text in it. */
   boxH?: number;
+  /** The margins at the top and bottom of that box, where it has them (InBox): the text has the room between them. */
+  inBox?: { t: number; b: number };
   /** AutoFit: 'shrink' makes the text smaller until it fits in boxH; otherwise it doesn't change size. */
   fit?: 'shrink' | 'fixed';
   /** Automatic hyphenation (documents): words that don't fit are broken where the hyphenation patterns allow. */
@@ -245,6 +247,8 @@ export const SINGLE = 1.15;
  * on slides (TextFrame.single); Word's line spacing is its own.
  */
 export const PPT_SINGLE = 1.2;
+/** Fraction of the text size PowerPoint puts above a first line's baseline (Arial's ascent). */
+export const PPT_ASCENT = 0.905;
 
 /**
  * ChemDraw's variable line spacing, measured from its own drawings (Arial and Times New Roman,
@@ -429,6 +433,7 @@ const SHY = '\u00ad';
 const unshy = (t: string): string => (t.includes(SHY) ? t.split(SHY).join('') : t);
 
 export function layoutText(f: TextFrame, defaultSize: number, measure: Measure): TextLayout {
+  if (f.inBox && f.boxH) return layoutText({ ...f, inBox: undefined, boxH: Math.max(1, f.boxH - f.inBox.t - f.inBox.b) }, defaultSize, measure);
   if (f.fit === 'shrink' && f.boxH && f.boxH > 0) return shrunk(f, defaultSize, measure);
   if (f.cols && f.cols > 1 && f.wrap !== undefined) return inColumns(f, defaultSize, measure);
   return layoutPlain(f, defaultSize, measure);

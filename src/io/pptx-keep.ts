@@ -272,7 +272,13 @@ interface FrameKept {
   /** The text's columns and the space between them as read (left out in frames kept before they were). */
   cols?: number | null;
   colGap?: number | null;
+  /** How far down its box the text started, and the box's margins and anchor as read (InBox; left out in frames kept before they were). */
+  d?: number;
+  in?: string;
 }
+
+/** The margins and anchor of a caption's box, to tell when they changed. */
+const inBoxSig = (b: Caption['inBox']): string | undefined => b && JSON.stringify([b.l, b.t, b.r, b.b, b.anchor ?? 't']);
 
 /**
  * What a text box's size depends on in its text: each stretch of characters with one size, font,
@@ -333,7 +339,7 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
   const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
   const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
   // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
-  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null };
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : {}) };
   return JSON.stringify(k);
 }
 
@@ -365,6 +371,13 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;
+  // (its layout's margins or anchor since, not the frame's own: placed afresh; one kept before these were is as it was)
+  if (inBoxSig(c.inBox) !== k.in) return null;
+  if (c.inBox && k.d !== undefined && Math.abs(c.inBox.dy - k.d) > 1e-6) {
+    // (its text put further down or up in its box since it was read: the box hasn't moved by that)
+    const a = ((c.rot ?? 0) * Math.PI) / 180, by = c.inBox.dy - k.d;
+    c = { ...c, x: c.x + by * Math.sin(a), y: c.y - by * Math.cos(a) };
+  }
   // (a move under a hundredth of a point is the rounding of where the text was saved, read back: none)
   const still = (d: number) => (Math.abs(d) < 0.01 ? 0 : d);
   const dx = still(c.x - k.x), dy = still(c.y - k.y);
