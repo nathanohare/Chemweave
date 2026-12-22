@@ -2,6 +2,7 @@
 // text itself, as if the text had been selected and highlighted, or on the atoms and bonds of a
 // structure. A stroke mostly over nothing stays a freehand line.
 
+import { pushAll } from '../io/min-max';
 import type { Rect, Vec } from '../geom';
 import type { Atom, Doc } from '../model';
 import { drawnLines } from '../objects';
@@ -192,7 +193,7 @@ export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLengt
       // (along it, not only across it)
       return n > 5 && alongBond(stroke, p, q, r) > 0.5;
     });
-    if (on.length && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); ends.push(...on); }
+    if (on.length && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); pushAll(ends, on); }
   }
   if (!ends.length) return null;
   const by = some.filter((p) => ends.some((e) => lineNear(e, width, p, near)) || labels.some((b) => inRect(b, p))).length;
