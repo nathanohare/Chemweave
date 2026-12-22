@@ -14,7 +14,7 @@ import {
   BORDER_PICKS, BORDER_STYLES, BORDER_WIDTHS, DEFAULT_MARGINS, TABLE_STYLES, applyBorders, cellMargins, clearBorders, lookOfTable, resolveTable, strokeOf,
   type BorderPick, type CellBlock, type TableStyleDef,
 } from '../document/table-styles';
-import { SEPARATOR_NAMES, guessSeparator, splitTable, tableToText, textToTable, type Separator } from '../document/table-convert';
+import { MAX_COLUMNS, SEPARATOR_NAMES, guessSeparator, splitTable, tableToText, textToTable, type Separator } from '../document/table-convert';
 import { ask } from './ask';
 import { popupMenu } from './sheet-view';
 import { parseLength, showLength } from './doc-panel';
@@ -197,7 +197,7 @@ export class DocTablesUI {
       ] : []),
     ], { ok: 'Apply', note: `Room between each cell's edge and its text, for every cell of the table (Word's default cell margins). Any unit can be typed (${unit === 'cm' ? '0.2 cm' : '0.1 in'}, 2 mm, 4 pt).` });
     this.host.focus();
-    if (!got) return;
+    if (!got || this.host.file() !== f) return;
     const t = this.host.target();
     if (!t || t.id !== tg.id) return;
     // (a box left as it was shown keeps the exact value it came from: what is shown is rounded to a hundredth of an inch)
@@ -236,7 +236,7 @@ export class DocTablesUI {
     const text = rt.plainText(f.t.runs);
     const lines = text.split('\n').slice(a, b + 1);
     const guess = guessSeparator(lines);
-    const counts = (sep: string) => Math.max(1, ...lines.map((l) => l.split(sep).length));
+    const counts = (sep: string) => Math.min(MAX_COLUMNS, lines.reduce((most, l) => Math.max(most, l.split(sep).length), 1));
     const got = await ask('Convert Text to Table', [
       { name: 'sep', label: 'Separate text at', value: typeof guess === 'string' ? guess : 'other', options: SEPARATOR_NAMES.map(([value, label]) => ({ value, label })) },
       { name: 'other', label: 'Other character', value: '-', help: 'Used when "Other" is chosen.' },
@@ -246,7 +246,7 @@ export class DocTablesUI {
     this.host.focus();
     if (!got || this.host.file() !== f) return;
     const sep: Separator = got.sep === 'other' ? { other: got.other || '-' } : got.sep as Separator;
-    const cols = Math.max(1, Math.min(63, Math.round(Number(got.cols) || 1)));
+    const cols = Math.max(1, Math.min(MAX_COLUMNS, Math.round(Number(got.cols) || 1)));
     const looks = got.style === 'grid' || got.style === 'acs' || got.style === 'none';
     const r = textToTable(f.t, a, b, { sep, cols, width: this.host.textW(), lines: looks ? got.style as TableData['lines'] : 'none', style: looks ? undefined : got.style });
     const at = paraRange(text, a).start;

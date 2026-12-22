@@ -7,7 +7,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
-import { continuesLine, fitParas, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
+import { continuesLine, fitParas, lineGroups, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
 import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { parseRev } from './revisions';
@@ -183,7 +183,10 @@ export const TOF_NAMES = ['Figure', 'Scheme', 'Table', 'Chart', ''] as const;
 export function tofEntries(t: DocText, name: string, shown: Map<number, string> = fieldTexts(t)): TocEntry[] {
   const runs = splitParagraphs(t.runs);
   const out: TocEntry[] = [];
-  runs.forEach((pr, p) => {
+  // (a caption's line after a line break, Shift+Enter, is one paragraph with it, as in the contents: one entry, a space between)
+  lineGroups(fitParas(t.paras, runs.length)).forEach((lines) => {
+    const p = lines[0];
+    let pr = lines.length === 1 ? runs[p] : lines.flatMap((k, i): TextRun[] => (i ? [{ text: ' ' }, ...runs[k]] : runs[k]));
     // (text marked deleted left out, as for the contents: the caption as it will read)
     pr = pr.filter((r) => parseRev(r.rev)?.kind !== 'del');
     const seq = pr.find((r) => {
