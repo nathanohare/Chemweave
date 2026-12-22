@@ -31,6 +31,6 @@ describe('paste and 3-D Model keep to their drawing and say what the engine said
     const b = body('pasteText');
     expect(b).toMatch(/if \(chem\.ready\) \{ if \(await pasteChemistry\(text, true\)\) \{[^}]*return;\s*\} \}/);
     // (why the engine can't read it: still loading, or its own words once it has failed, engineDownText)
-    expect(b).toContain("flash(`Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000)");
+    expect(b).toContain("flash(note = `Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000)");
   });
 });
