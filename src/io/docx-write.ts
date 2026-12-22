@@ -2468,6 +2468,9 @@ class DocxWriter {
     return !!tag && objs.some((id) => { if (id === undefined || !this.unlinked.has(id)) return false; const o = this.t.objects[id]; return o?.kind === 'drawing' && o.c4w?.guid === tag; });
   }
 
+  /** The header and footer part last written of each type ("header first"): what a section with no reference of that type shows. */
+  private lastHfPart = new Map<string, string>();
+
   /**
    * A section's properties: how it starts, its paper, margins, columns, page numbering and line
    * numbers, and its own header and footer (a section linked to the one before has none, and
@@ -2506,6 +2509,10 @@ class DocxWriter {
       // it is blank (docx-read reads it so), not a first page without its number
       if (!xmlText && (sec.index > 0 || (type === 'first' && !!hf.firstPage))) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
       if (!xmlText) return;
+      // (the same first or even page part as the one before's, with nothing of its own it points to: Word shows that one here with no reference, 17.10.5)
+      const last = `${kind} ${type}`, alone = !/ r:[a-z]+="/i.test(xmlText);
+      if (type !== 'default' && !sec.linked && alone && this.lastHfPart.get(last) === xmlText) return;
+      this.lastHfPart.set(last, xmlText);
       this.hfParts[kind]++;
       this.pkg.add(`word/${name}`, xmlText, kind === 'header' ? DOCX_CT.header : DOCX_CT.footer);
       const rid = this.pkg.relate(main, kind === 'header' ? DOCX_REL.header : DOCX_REL.footer, name);

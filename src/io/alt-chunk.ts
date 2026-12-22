@@ -13,14 +13,16 @@ import { readRtf } from './rtf';
 
 export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'>;
 
+const ELEMENTS = 'html|head|body|title|meta|style|p|div|span|br|hr|h[1-6]|a|b|i|u|s|em|strong|strike|big|tt|del|ins|mark|sub|sup|small|font|center|abbr|cite|q|kbd|samp|var|code|pre|label|ul|ol|li|dl|dt|dd|table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|img|svg|picture|figure|figcaption|blockquote|address|section|article|aside|main|nav|header|footer|details|summary|form';
 /**
- * A tag HTML has, as it is written: its name alone, or with attributes given a value. Plain text can have other
- * things in angle brackets (a placeholder such as <name>, an address, a comparison), which are its text.
+ * What only a web page has: a DOCTYPE or a comment, an end tag, a tag that needs none, or a tag with an attribute given
+ * a value. Plain text can have other things in angle brackets (a placeholder such as <name>, an address, a comparison,
+ * "press <b> for bold"), which are its text.
  */
-const HTML_TAG = /<!doctype\s+html|<!--|<\/?(?:html|head|body|title|meta|style|p|div|span|br|hr|h[1-6]|a|b|i|u|s|em|strong|sub|sup|small|font|center|ul|ol|li|dl|dt|dd|table|thead|tbody|tr|td|th|img|pre|code|blockquote|section|article)(?:\s+[\w:-]{1,60}\s{0,9}=[^<>]{0,2000}|\s{0,9}\/?)>/i;
+const HTML_TAG = new RegExp(`<!doctype\\s+html|<!--|</(?:${ELEMENTS})\\s{0,9}>|<(?:html|body|p|div|br|hr|li|td|tr)\\s{0,9}/?>|<(?:${ELEMENTS})\\s+[\\w:-]{1,60}\\s{0,9}=[^<>]{0,2000}>`, 'i');
 
 /** An embedded part's text by what it holds (its name and stated type are often wrong), or null for a format not read here. */
-export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: () => void): ChunkText | null {
+export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void): ChunkText | null {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) return docx(bytes);
   const head = byteText(bytes.subarray(0, 2048)).replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
   if (head.startsWith('{\\rtf')) {
@@ -39,7 +41,8 @@ export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, w
     const runs = [{ text: text.replace(/\r\n?/g, '\n') }];
     return { runs, paras: fitParas(undefined, paraCount(runs[0].text)), objects: {} };
   }
-  if (/<(?:img|table|svg|picture)[\s/>]/i.test(text)) partial?.();
+  if (/<(?:img|svg)[\s/>]/i.test(text)) partial?.('pictures');
+  if (/<table[\s/>]/i.test(text)) partial?.('tables');
   const rich = htmlToRich(text, { keepFonts: true });
   return rich ? { runs: rich.runs, paras: fitParas(rich.paras, paraCount(plainText(rich.runs))), objects: {} } : { runs: [], paras: [], objects: {} };
 }

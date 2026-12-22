@@ -882,7 +882,7 @@ function omml(n: MathNode): string {
       let out = '';
       for (let i = 0; i < n.kids.length; i++) {
         const k = n.kids[i];
-        // (with any spaces before it: they are no argument of their own)
+        // (with any spaces before it, which alone are not what it acts on)
         let to = i + 1;
         if (k.t === 'big' || (k.t === 'sym' && FUNCTIONS.has(k.s))) while (n.kids[to]?.t === 'space' && to < n.kids.length - 1) to++;
         const next: MathNode | undefined = to > i + 1 ? { t: 'row', kids: n.kids.slice(i + 1, to + 1) } : n.kids[to];
@@ -1090,7 +1090,8 @@ function texElAt(e: Element, marks: boolean): string {
     }
     case 'acc': {
       const chr = val(childOf(e, 'accPr'), 'chr') ?? '̂';
-      return `\\${ACCENT_OF.get(chr) ?? 'hat'}{${part('e')}}`;
+      const accent = ACCENT_OF.get(chr) ?? 'hat';
+      return `\\${accent === 'under' ? 'underline' : accent}{${part('e')}}`;
     }
     // (its place, m:pos, is the bottom when the file gives none: ECMA-376 Part 1, 22.1.2.7)
     case 'bar': return `\\${val(childOf(e, 'barPr'), 'pos') === 'top' ? 'overline' : 'underline'}{${part('e')}}`;

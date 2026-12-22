@@ -9,6 +9,7 @@ import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readOdt, writeOdt } from '../src/io/odt';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { fieldTexts, newDocument, type DocObject, type DocText } from '../src/document/document';
+import { ommlToTex } from '../src/document/math';
 import * as rt from '../src/richtext';
 
 const NSS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -68,6 +69,19 @@ describe('a note with a mark of its own', () => {
     expect(rt.plainText(notesOf(none)[0].runs)).toBe('13C data');
     expect(shown(none)).toBe('Valuea1');
   });
+  it.each(formats)('is kept in %s when the note starts with raised text of its own', async (_n, again) => {
+    const d = noted(note('', { mark: '*', runs: [{ text: '13', sup: true }, { text: 'C data' }] }));
+    const back = await again(d);
+    expect(shown(back)).toBe('First*');
+    expect(notesOf(back)[0]).toMatchObject({ mark: '*' });
+    expect(rt.plainText(notesOf(back)[0].runs)).toBe('13C data');
+  });
+  it('is not taken from raised text where the number is only before the note', () => {
+    const d = readRtf(u8('{\\rtf1\\ansi x{\\super 2}{\\super\\chftn}{\\footnote\\pard\\plain {\\super 2}H data}\\par}')).doc;
+    expect(shown(d)).toBe('x21');
+    expect(notesOf(d)[0].mark).toBeUndefined();
+    expect(rt.plainText(notesOf(d)[0].runs)).toBe('2H data');
+  });
   it('is read from a Rich Text table cell', () => {
     const d = readRtf(u8('{\\rtf1\\ansi\\trowd\\cellx3000\\pard\\intbl Yield{\\super *}{\\footnote\\pard\\plain{\\super *} Isolated}\\cell\\row\\pard After\\par}')).doc;
     const table = Object.values(d.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }>;
@@ -100,17 +114,17 @@ it('reads the mark of a note deleted with Track Changes on (w:delText), and save
 
 describe('parts of another format embedded in a Word file (w:altChunk, ECMA-376 part 1, 17.17.2.1)', () => {
   const embed = (path: string, data: string) => readDocx(wordFile('<w:altChunk r:id="rIdA"/><w:p><w:r><w:t>After</w:t></w:r></w:p>', { [`word/${path}`]: data }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="${path}"/>`));
-  it.each(['Send to <name> by 5 <Friday>', 'if a <b and c> d', 'See <https://example.org/a>', 'x <y> z'])('reads plain text with angle brackets as it is: %s', async (text) => {
+  it.each(['Send to <name> by 5 <Friday>', 'if a <b and c> d', 'See <https://example.org/a>', 'x <y> z', 'Press <b> for bold', 'Use <code> tags', 'if (a<b) { c = d>e; } // <i>'])('reads plain text with angle brackets as it is: %s', async (text) => {
     expect(rt.plainText((await embed('a.txt', text)).doc.runs)).toBe(`${text}\nAfter`);
   });
-  it.each(['<b>Bold</b> text', '<p class="x">Bold text</p>', '<!DOCTYPE html><html><body>Bold text</body></html>', 'Bold<br/> text'])('still reads a piece of a web page: %s', async (html) => {
+  it.each(['<b>Bold</b> text', '<p class="x">Bold text</p>', '<!DOCTYPE html><html><body>Bold text</body></html>', 'Bold<br/> text', '<main>Bold text</main>', '<strike>Bold</strike> text', '<figure>Bold text</figure>'])('still reads a piece of a web page: %s', async (html) => {
     expect(rt.plainText((await embed('a.html', html)).doc.runs).replace(/\s+/g, ' ')).toBe('Bold text After');
   });
-  it('says when its pictures were left out and its tables came as text', async () => {
-    const said = async (html: string) => (await embed('a.html', html)).warnings.some((w) => w.startsWith('Pictures in a web page embedded'));
-    expect(await said('<p>One<img src="a.png"></p>')).toBe(true);
-    expect(await said('<table><tr><td>One</td></tr></table>')).toBe(true);
-    expect(await said('<p>One</p>')).toBe(false);
+  it('says when its pictures were left out, and when its tables came as text', async () => {
+    const said = async (html: string) => (await embed('a.html', html)).warnings.flatMap((w) => /^(Pictures|Tables) in a web page embedded/.exec(w)?.[1] ?? []);
+    expect(await said('<p>One<img src="a.png"></p>')).toEqual(['Pictures']);
+    expect(await said('<table><tr><td>One</td></tr></table>')).toEqual(['Tables']);
+    expect(await said('<p>One</p>')).toEqual([]);
   });
   it('keeps the kind of a line round an embedded Word file\'s paragraph', async () => {
     const inner = wordFile('<w:p><w:pPr><w:pBdr><w:top w:val="double" w:sz="8" w:space="1" w:color="FF0000"/></w:pBdr></w:pPr><w:r><w:t>Lined</w:t></w:r></w:p>');
@@ -120,4 +134,49 @@ describe('parts of another format embedded in a Word file (w:altChunk, ECMA-376 
     expect(xml).toContain('w:val="double"');
     expect(xml).not.toContain('undefined');
   });
+});
+
+// ---------------------------------------------------------------- page numbers and headers
+
+describe('a page number with a format of its own (PAGE \\* roman)', () => {
+  /** A roman page number in the header, a plain one (and the number of pages, in letters) in the footer. */
+  const paged = (): DocText => {
+    const d = newDocument();
+    return { ...d, runs: [{ text: 'Text' }], paras: [{}],
+      objects: { 1: { kind: 'field', code: 'page', instr: 'PAGE \\* roman' }, 2: { kind: 'field', code: 'page' }, 3: { kind: 'field', code: 'numpages', instr: 'NUMPAGES \\* ALPHABETIC' } },
+      hf: { ...d.hf, numbers: 'none', bodies: { header: { runs: [{ text: 'Page ' }, { obj: 1, text: '\ufffc' }] }, footer: { runs: [{ text: 'Sheet ' }, { obj: 2, text: '\ufffc' }, { text: ' of ' }, { obj: 3, text: '\ufffc' }] } } } };
+  };
+  it.each(formats)('stays that field\'s alone in %s', async (_n, again) => {
+    let d = paged();
+    for (let i = 0; i < 2; i++) {
+      d = await again(d);
+      expect(d.numFormat ?? 'decimal').toBe('decimal');
+      const fields = (k: 'header' | 'footer') => (d.hf.bodies?.[k]?.runs ?? []).flatMap((r) => { const o = r.obj !== undefined ? d.objects[r.obj] : undefined; return o?.kind === 'field' ? [[o.code, o.instr?.trim().replace(/\s+/g, ' ')]] : []; });
+      expect(fields('header')).toEqual([['page', 'PAGE \\* roman']]);
+      expect(fields('footer')).toEqual([['page', undefined], ['numpages', 'NUMPAGES \\* ALPHABETIC']]);
+    }
+  });
+});
+
+it('writes a first page header that later sections share once (ECMA-376 part 1, 17.10.5)', async () => {
+  const hdr = (text: string) => `<?xml version="1.0"?><w:hdr ${NSS}><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>${text}</w:t></w:r></w:p></w:hdr>`;
+  const n = 20, refs = (i: number) => `<w:sectPr><w:headerReference w:type="default" r:id="h${i}"/>${i === 0 ? '<w:headerReference w:type="first" r:id="hf"/>' : ''}<w:titlePg/></w:sectPr>`;
+  const sections = Array.from({ length: n }, (_, i) => `<w:p>${i < n - 1 ? `<w:pPr>${refs(i)}</w:pPr>` : ''}<w:r><w:t>Part ${i}</w:t></w:r></w:p>`).join('');
+  const files = unzipSync(wordFile(sections, { 'word/hf.xml': hdr('First page'), ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`word/h${i}.xml`, hdr(`Header ${i}`)])) },
+    [`<Relationship Id="hf" Type="${R}header" Target="hf.xml"/>`, ...Array.from({ length: n }, (_, i) => `<Relationship Id="h${i}" Type="${R}header" Target="h${i}.xml"/>`)].join('')));
+  files['word/document.xml'] = u8(strFromU8(files['word/document.xml']).replace('<w:sectPr/>', refs(n - 1)));
+  const { doc } = await readDocx(new Uint8Array(zipSync(files)));
+  const out = await writeDocx(doc, deps);
+  const firsts = strFromU8(unzipSync(out)['word/document.xml']).match(/<w:headerReference w:type="first"/g) ?? [];
+  expect(firsts).toHaveLength(1);
+  // (and every section still shows it)
+  const back = (await readDocx(out)).doc;
+  const heads = back.paras.flatMap((p) => (p.section?.hf ? [rt.plainText(p.section.hf.bodies?.firstHeader?.runs ?? [])] : []));
+  expect(heads).toHaveLength(n - 1);
+  expect(new Set(heads)).toEqual(new Set(['First page']));
+});
+
+it('reads a line under a letter given as an accent (U+0332) as \\underline', () => {
+  const el = new DOMParser().parseFromString('<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:acc><m:accPr><m:chr m:val="\u0332"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc></m:oMath>', 'application/xml').documentElement;
+  expect(ommlToTex(el)).toBe('\\underline{x}');
 });

@@ -215,7 +215,8 @@ const WARN = {
   moves: 'Text moved while changes were tracked, without a name for the move, shows as a deletion and an insertion.',
   propChanges: 'Tracked changes to paragraph, section and table formatting were accepted (changes to text and its formatting are kept).',
   embedded: 'Text embedded in this file from another format (a web page, Rich Text or another Word file) was read into the document. Its headers, footers, comments and page setup were left out.',
-  embeddedHtml: 'Pictures in a web page embedded in this file were left out, and its tables were read as lines of text.',
+  embeddedPictures: 'Pictures in a web page embedded in this file were left out.',
+  embeddedTables: 'Tables in a web page embedded in this file were read as lines of text.',
   embeddedLost: 'Content embedded in this file from another format could not be read here, so it was left out.',
   rowControls: 'Content controls around whole table rows or cells were left out. The rows and cells in them were kept.',
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
@@ -1817,7 +1818,7 @@ class DocxReader {
           const got = inner.read();
           for (const w of got.warnings) this.warnings.add(w);
           return got.doc;
-        }, (w) => this.warnings.add(w), () => this.warn('embeddedHtml'));
+        }, (w) => this.warnings.add(w), (what) => this.warn(what === 'tables' ? 'embeddedTables' : 'embeddedPictures'));
       } catch { t = null; }
       this.chunkRoom -= bytes?.length ?? 0;
       this.chunks.set(path, t);

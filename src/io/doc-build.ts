@@ -26,7 +26,7 @@ export function styleIdOf(name: string | undefined): string | undefined {
 /** Take up to `count` characters off the end of `runs`, in place, stopping at an object or a paragraph's end; how many were. */
 export function cutRunsEnd(runs: TextRun[], count: number): number {
   let left = count;
-  while (left > 0 && runs.length) {
+  while (left > 0 && runs.length) { // bounded: each pass takes at least one character, or the last run
     const last = runs[runs.length - 1];
     if (last.obj !== undefined || last.text.endsWith('\n')) break;
     const n = Math.min(left, last.text.length);

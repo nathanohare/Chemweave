@@ -398,7 +398,9 @@ const OTHER_SCHEME = /^[a-z][\w+.-]+:/i;
 export function officeTarget(link: string): string {
   // (a web or e-mail address as the file gives it back: the characters XML can't hold are left out when it is written, and a tab or line break in an attribute is read as a space)
   // (another program's address, zotero: or onenote:, too: linkFromTarget gives it back as written, so encoding it here would encode it again at every save; one letter is a drive)
-  if (linkKind(link) !== 'file' || OTHER_SCHEME.test(link)) return asReadBack(link);
+  if (linkKind(link) !== 'file') return asReadBack(link);
+  // (a space, which no address has, as one is written)
+  if (OTHER_SCHEME.test(link)) return asReadBack(link).replace(/ /g, '%20');
   // (a lone surrogate half, from a damaged file, has no UTF-8 form: encodeURI throws on it, so it is read as the replacement character)
   const enc = (p: string) => encodeURI(wellFormed(p.replace(/\\/g, '/'))).replace(/#/g, '%23');
   if (/^[a-z]:[\\/]/i.test(link)) return `file:///${enc(link)}`;

@@ -18,7 +18,7 @@ import { chartPictureNow } from '../render/chart-box-paint';
 import { stackOrder, turnOf } from '../document/arrange';
 import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { fieldText, pageSwitchFormat } from '../document/fields';
+import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -281,6 +281,21 @@ function schemeOfStyle(levels: Map<number, OdLevel>): string | undefined {
 /** A style's look with what it inherits. `own` is its text's look without the paragraphs' default style. */
 interface Resolved { text: TextProps; own: TextProps; para: ParaProps; heading?: string; list?: string; master?: string }
 
+/**
+ * How a document's page numbers are written: 1, 2, 3 where any page number has no format of its own (style:num-format)
+ * or that one, else as the first one is; undefined with no page number at all.
+ */
+function pageFormatOf(docs: (Document | null)[]): PageNumFormat | undefined {
+  let first: PageNumFormat | undefined;
+  for (const d of docs) for (const e of Array.from(d?.getElementsByTagNameNS(NS.text, 'page-number') ?? [])) {
+    const fmt = attr(e, 'style', 'num-format');
+    const format = fmt === null || fmt === '1' ? 'decimal' : PAGE_FORMATS.get(fmt);
+    if (format === 'decimal') return format;
+    first ??= format;
+  }
+  return first;
+}
+
 class OdtReader {
   private b = new DocBuilder();
   private styles = new Map<string, OdStyle>();
@@ -345,6 +360,7 @@ class OdtReader {
     if (settings && /config:name="TabsRelativeToIndent"[^>]*>\s*false/.test(strFromU8(settings))) this.tabsFromIndent = false;
     if (stylesDoc) this.readPage(stylesDoc, this.startMaster(stylesDoc, content, body));
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
+    this.pageFormat = pageFormatOf([content, stylesDoc]);
     this.blocks(kids(body), { list: null });
     // (frames anchored to the page after the last paragraph: in a paragraph of their own)
     if (this.pageFrames.length) {
@@ -496,7 +512,7 @@ class OdtReader {
       if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
       if (r.obj !== undefined) {
         const o = this.b.objects[r.obj];
-        if (o?.kind !== 'field' || o.code !== 'page' || page) return null;
+        if (o?.kind !== 'field' || o.code !== 'page' || o.instr || page) return null;
         const m = /(\S*)$/.exec(texts[zone]);
         page = { zone, prefix: m ? m[1] : '' };
         texts[zone] = texts[zone].slice(0, texts[zone].length - page.prefix.length);
@@ -1073,14 +1089,17 @@ class OdtReader {
           // the page number and the number of pages (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7): live fields,
           // not the numbers they showed where they were saved. These show the text they had: a fixed one (text:fixed), the
           // number of the page before or after, one moved on by text:page-adjust, one in a table's title or notes, and one in
-          // a number format that isn't the document's (the first one met sets how page numbers are written, style:num-format)
+          // a number format that isn't the document's (pageFormatOf) and that this program can't show one field in
           const at = attr(c, 'text', 'select-page'), by = Number(attr(c, 'text', 'page-adjust') ?? '0');
           const fmt = attr(c, 'style', 'num-format');
           const format = fmt === null || fmt === '1' ? 'decimal' : PAGE_FORMATS.get(fmt);
           const kept = attr(c, 'text', 'fixed') === 'true' || this.inCaption || !format || (c.localName === 'page-number' && ((at && at !== 'current') || (by && Number.isFinite(by))));
           if (!kept && this.pageFormat === undefined) this.pageFormat = format;
-          if (kept || this.pageFormat !== format) { this.inline(c, look, out, link, cell); break; }
-          this.holdObject({ kind: 'field', code: c.localName === 'page-number' ? 'page' : 'numpages' }, out, look, cell, link);
+          // (one in a format of its own among numbers written 1, 2, 3 is shown so, as Word's PAGE \\* roman is)
+          const own = !kept && this.pageFormat === 'decimal' && format !== 'decimal';
+          if (kept || (this.pageFormat !== format && !own)) { this.inline(c, look, out, link, cell); break; }
+          const code = c.localName === 'page-number' ? 'page' as const : 'numpages' as const;
+          this.holdObject({ kind: 'field', code, ...(own ? { instr: `${code === 'page' ? 'PAGE' : 'NUMPAGES'} \\* ${PAGE_SWITCHES[format!]}` } : {}) }, out, look, cell, link);
           break;
         }
         // a bookmark (text:bookmark, or where one starts: ODF 1.3 Part 3, 6.2.1) is a bookmark of its paragraph, where links to it (#name) go
@@ -1980,7 +1999,9 @@ class OdtWriter {
         // (in the document's page number format, when it isn't 1, 2, 3: style:num-format, as the cached number is shown)
         // (one from Word with a format of its own, PAGE \* roman: in that)
         const doc = this.t.numFormat && this.t.numFormat !== 'decimal' ? this.t.numFormat : null;
-        const fmt = (o.instr ? pageSwitchFormat(o.instr) : undefined) ?? doc;
+        // (1, 2, 3 of its own among i, ii, iii is shown as the document's: pageNumberAs)
+        const own = o.instr ? pageSwitchFormat(o.instr) : undefined;
+        const fmt = own && own !== 'decimal' ? own : doc;
         const numFmt = fmt ? ` style:num-format="${NUM_FORMAT_OF[fmt]}"` : '';
         const text = fmt && /^\d+$/.test(shown) ? formatNumber(Number(shown), fmt) : shown;
         const tag = o.code === 'page' ? 'page-number' : 'page-count';

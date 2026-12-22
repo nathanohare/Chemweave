@@ -10,6 +10,6 @@ Fixed: Document: a Word cross-reference to a heading's number, such as "see Sect
 Fixed: Document: a Word shape filled with a lighter or darker shade of a color shows that shade, not the plain color.
 Fixed: Document: alt text on embedded objects and older pictures in a Word file is kept.
 Fixed: Document: vertical text in a Word table's cells stays vertical in the file when it is saved here, and a note says that it is shown across the cell.
-Fixed: Document: a Word file with hundreds of sections, each with its own header, opens faster.
 Fixed: Document: a Word header with one right tab stop keeps its text at the right instead of moving it to the center.
 Fixed: Document: a Word table style that shades rows or columns two or more at a time is drawn and saved that way.
+Changed: Document: a Word file with hundreds of sections, each with its own header, opens faster.

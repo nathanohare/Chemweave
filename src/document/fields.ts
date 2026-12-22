@@ -125,6 +125,9 @@ export function seqShowsOther(switches: string): boolean {
   return [...switches.matchAll(/\\\*\s*(\w+)/g)].some((m) => !/^(arabic|charformat|mergeformat)$/i.test(m[1]));
 }
 
+/** A page number format as a PAGE field's switch says it (\* roman: ECMA-376 Part 1, 17.16.4.3.1). */
+export const PAGE_SWITCHES: Record<PageNumFormat, string> = { decimal: 'Arabic', upperRoman: 'ROMAN', lowerRoman: 'roman', upperLetter: 'ALPHABETIC', lowerLetter: 'alphabetic' };
+
 /** The page number format a field's \* switch gives (Word's field reference: \* ROMAN, \* roman, \* ALPHABETIC, \* alphabetic, \* Arabic), its case telling capitals. */
 export function pageSwitchFormat(instr: string): PageNumFormat | undefined {
   for (const m of instr.matchAll(/\\\*\s*(\w+)/g)) {

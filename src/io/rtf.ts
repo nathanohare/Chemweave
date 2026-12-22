@@ -39,7 +39,7 @@ import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfK
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
 import { keepDirectBorders } from './docx-table-styles';
-import { pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
+import { PAGE_SWITCHES, pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
 import { linePoints } from '../text/line-spacing';
 
@@ -54,9 +54,6 @@ const PGN_FORMATS: Record<string, PageNumFormat> = { pgndec: 'decimal', pgnucrm:
 const PGN_WORDS: Record<PageNumFormat, string> = { decimal: 'pgndec', upperRoman: 'pgnucrm', lowerRoman: 'pgnlcrm', upperLetter: 'pgnucltr', lowerLetter: 'pgnlcltr' };
 /** The bookmark round a caption number that a cross-reference points at (docx-write.ts names it the same way). */
 const refMark = (id: number): string => `_Ref${100000000 + id}`;
-
-/** A PAGE field's format switch as Word's field reference gives them (\\* ROMAN, \\* roman, \\* ALPHABETIC, \\* alphabetic, \\* Arabic), its case telling capitals. */
-const PAGE_SWITCHES: Record<PageNumFormat, string> = { decimal: 'Arabic', upperRoman: 'ROMAN', lowerRoman: 'roman', upperLetter: 'ALPHABETIC', lowerLetter: 'alphabetic' };
 
 // ---------------------------------------------------------------- reading
 
@@ -231,7 +228,7 @@ interface Field {
   /** In the instruction of another field (or in that field's result): what it shows belongs to that instruction, not to the text. */
   inCode?: boolean;
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
-  page?: { code: 'page' | 'numpages'; placed: boolean };
+  page?: { code: 'page' | 'numpages'; placed: boolean; /** Its code, when it has a number format of its own. */ instr?: string };
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
   seq?: { name: string; placed: boolean; /** Counted but shown as nothing (a \\h field, or one whose result is hidden text). */ hid?: boolean; /** The number the hidden result cached, which a later \\s or \\r reads. */ cache?: string; /** The switches as written. */ switches: string; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
@@ -654,7 +651,7 @@ class RtfReader {
       if (!this.field.shown) this.symbolField(this.field.inst);
       if (this.field.shown && this.field.outer) this.field.outer.shown = true;
       // (a page number field with no result text: in the look round it)
-      if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
+      if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code, this.field.page.instr);
       // (a caption number with no result text: in the look round it)
       if (this.field.seq && !this.field.seq.placed) this.place(this.seqObject(this.field.seq, !!this.st.hidden), this.look());
       // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its paragraph, a cell's too (the index
@@ -853,9 +850,10 @@ class RtfReader {
     if (this.st.hidden) { const hs = this.field?.seq; if (hs) { hs.hid = true; hs.cache = (hs.cache ?? '') + t; } return; }
     if (!mapped) t = this.unSymbol(t);
     if (t) this.nestEnded = false;
+    if (t.trim()) this.numberMet = false;
     if (t.trim() || (t && this.field)) this.showed();
     const pg = this.field?.page;
-    if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code); } return; }
+    if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code, pg.instr); } return; }
     const sq = this.field?.seq;
     if (sq) {
       // (a hidden \\h field's result isn't shown: it is put in at the field's end, as a count only)
@@ -1235,8 +1233,11 @@ class RtfReader {
         if (pg) {
           this.field!.page = { code: pg[1].toUpperCase() === 'PAGE' ? 'page' : 'numpages', placed: false };
           // (its number format, \\* roman and the like: the document's when the section gives none)
-          const fmt = pg[1].toUpperCase() === 'PAGE' ? pageSwitchFormat(this.field!.inst) : undefined;
-          if (fmt) this.sec.pageSwitch ??= fmt;
+          // (another than the section's is the field's own, as Word has it: only that field is shown so)
+          const fmt = pageSwitchFormat(this.field!.inst);
+          const known = this.sec.pgnFormat ?? this.sec.pageSwitch;
+          if (fmt && (known !== undefined || pg[1].toUpperCase() !== 'PAGE')) { if (fmt !== (known ?? 'decimal')) this.field!.page!.instr = this.field!.inst.trim(); }
+          else if (fmt) this.sec.pageSwitch = fmt;
           return;
         }
         if (this.field) this.field.link = hyperlinkOf(this.field.inst) ?? this.field.outer?.link;
@@ -1308,7 +1309,8 @@ class RtfReader {
         // (one deep inside others: its text is theirs)
         if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); st.dest = 'text'; st.flatNote = true; return; }
         // the note's text, kept apart; its mark (\chftn) is already in the text
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], body: this.leaveBody() });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], body: this.leaveBody(), ...(this.numberMet ? { numbered: true } : {}) });
+        this.numberMet = false;
         // (the note's own paragraphs: nothing carried in from the one its mark is in)
         this.ps = {};
         this.soft = false;
@@ -1316,7 +1318,8 @@ class RtfReader {
         return;
       }
       // an endnote, which RTF writes as a footnote marked \ftnalt
-      case 'chftn': if (this.note) this.note.numbered = true; return;
+      // (one in the text just before the note, with none at the note's own start, says the same)
+      case 'chftn': if (this.note && !this.note.box && !this.note.hf) this.note.numbered = true; else this.numberMet = true; return;
       case 'ftnalt': if (this.note && !st.flatNote) this.note.end = true; return;
       case 'deff': this.defaultFont = n ?? 0; return;
       case 'ansicpg': this.cp = n ?? 1252; return;
@@ -1779,11 +1782,11 @@ class RtfReader {
   }
 
   /** A page number or number-of-pages field in the header or footer being read. */
-  private pageField(code: 'page' | 'numpages'): void {
-    const id = this.b.reserve({ kind: 'field', code } satisfies FieldObj);
+  private pageField(code: 'page' | 'numpages', instr?: string): void {
+    const id = this.b.reserve({ kind: 'field', code, ...(instr ? { instr } : {}) } satisfies FieldObj);
     if (this.hfCell()) this.cell.runs.push({ ...this.look(), obj: id, text: '￼' });
     else { this.flushHfTable(); this.note?.runs.push({ ...this.look(), obj: id, text: '￼' }); }
-    if (code === 'page') this.pageFields.add(id);
+    if (code === 'page' && !instr) this.pageFields.add(id);
   }
 
   /** A header or footer read: its paragraphs, kept for the document's (the first of each kind). */
@@ -1936,6 +1939,9 @@ class RtfReader {
     return hf;
   }
 
+  /** A note's number (\\chftn) has just been read, with no text after it. */
+  private numberMet = false;
+
   /**
    * A note's own mark (Custom mark), which RTF has as plain superscript text both before the note and at
    * its start, where a numbered one has \\chftn: it is taken out of the text before the note. '' for none.
@@ -1943,7 +1949,8 @@ class RtfReader {
   private ownMark(runs: TextRun[], intbl: boolean): string {
     let own = '';
     for (const r of runs) {
-      if (r.obj !== undefined || (r.text.trim() && !r.sup)) break;
+      // (up to the space after it: text raised after that, a mass number's ¹³, is the note's own)
+      if (r.obj !== undefined || (!r.sup && (r.text.trim() || own.trim()))) break;
       own += r.text;
     }
     own = own.trim();
@@ -3265,7 +3272,9 @@ class RtfWriter {
     this.sectFormat = null;
     const { groups, titlepg } = await this.hfGroups(hf, t.page);
     const start = Number.isFinite(hf.start) && hf.start !== 1 ? `\\pgnstarts${Math.round(hf.start)}\\pgnrestart` : '';
-    const fmt = t.numFormat && t.numFormat !== 'decimal' ? `\\${PGN_WORDS[t.numFormat]}` : '';
+    // (1, 2, 3 is said too where a field has a format of its own, or a reader could take that one for the document's)
+    const ownFormat = Object.values(t.objects).some((o) => o.kind === 'field' && o.code === 'page' && !!o.instr);
+    const fmt = t.numFormat && t.numFormat !== 'decimal' ? `\\${PGN_WORDS[t.numFormat]}` : ownFormat ? '\\pgndec' : '';
     // (Different Odd & Even Pages is the document's in RTF: on when any section has it)
     const facing = hf.oddEven || t.paras.some((p) => p.section?.hf?.oddEven);
     return `${facing ? '\\facingp' : ''}\\sectd\\headery${twip(t.page.header ?? 36)}\\footery${twip(t.page.footer ?? 36)}${start}${fmt}${titlepg ? '\\titlepg' : ''}${groups.length ? '\n' : ''}${groups.join('\n')}`;
@@ -3288,6 +3297,7 @@ class RtfWriter {
     out.push(`\\headery${twip(page.header ?? 36)}\\footery${twip(page.footer ?? 36)}`);
     out.push(s.restart !== undefined && Number.isFinite(s.restart) ? `\\pgnrestart\\pgnstarts${Math.max(0, Math.round(s.restart))}` : '\\pgncont');
     if (s.format && s.format !== 'decimal') out.push(`\\${PGN_WORDS[s.format]}`);
+    else if (Object.values(this.t.objects).some((o) => o.kind === 'field' && o.code === 'page' && !!o.instr)) out.push('\\pgndec');
     // (its page number fields, in its headers and footers and its text, in its own format)
     this.sectFormat = s.format;
     let groups: string[] = [];
