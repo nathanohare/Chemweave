@@ -39,7 +39,7 @@ import { TableDef, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
-import { adjustRule, adjustTemplate, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove } from './rule-moves';
+import { adjustRule, adjustTemplate, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind } from './rule-moves';
 import { PageSetup, shiftSetup } from './page-setup';
 import { DataTable, dataTableCell } from './what-if';
 import { PivotTable } from './pivot';
@@ -427,6 +427,28 @@ interface Change {
 }
 
 /** Where the selection was, so undo and redo can show what changed. */
+/** Where a block of cells is after rows or columns go in or out: stretched, shrunk or moved with its cells (null: none left). */
+function rangeAfter(r: Range, { axis, at, count }: SheetChange): Range | null {
+  const edge = axis === 'row' ? MAX_ROWS : MAX_COLS;
+  const lo = axis === 'row' ? r.r1 : r.c1, hi = axis === 'row' ? r.r2 : r.c2;
+  let nlo = lo, nhi = hi;
+  if (count > 0) {
+    if (lo >= at) { nlo += count; nhi += count; } else if (hi >= at) nhi += count;
+    // (a block that starts past the last row or column is gone; one that reaches it stops there)
+    if (nlo >= edge) return null;
+    nhi = Math.min(nhi, edge - 1);
+  } else {
+    const n = -count, end = at + n - 1;
+    if (lo > end) { nlo -= n; nhi -= n; }
+    else if (hi >= at) {
+      nlo = lo < at ? lo : at;
+      nhi = hi > end ? hi - n : at - 1;
+      if (nhi < nlo) return null;
+    }
+  }
+  return axis === 'row' ? { ...r, r1: nlo, r2: nhi } : { ...r, c1: nlo, c2: nhi };
+}
+
 export interface Place { sheet: Sheet; sel: Range }
 
 interface Entry {
@@ -2351,10 +2373,6 @@ export class Sheet {
       const s = m.span(r.r1, r.r2);
       return !s ? null : s[0] === r.r1 && s[1] === r.r2 ? r : { ...r, r1: s[0], r2: s[1] };
     };
-    const blocks = <T extends { ranges: Range[] }>(x: T): T | null => {
-      const ranges = moveList(x.ranges, block);
-      return ranges === x.ranges ? x : ranges.length ? { ...x, ranges } : null;
-    };
     const cornerOf = <T extends { at: { row: number; col: number } }>(x: T): T => {
       const r = m.corner(x.at.row);
       return r === x.at.row ? x : { ...x, at: { ...x.at, row: r } };
@@ -2365,10 +2383,8 @@ export class Sheet {
     };
     change(this.merges, (r) => { const n = block(r); return n && n.r1 === n.r2 && n.c1 === n.c2 ? null : n; }, (l) => this.setMerges(l));
     change(this.extracts, block, (l) => this.setExtracts(l));
-    change(this.condFormats, blocks, (l) => this.setCondFormats(l));
     change(this.rangeStyles, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setRangeStyles(l));
     change(this.tables, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setTables(l));
-    change(this.validations, blocks, (l) => this.setValidations(l));
     change(this.charts, cornerOf, (l) => this.setCharts(l));
     change(this.objects, (o) => (o.placement === 'absolute' ? o : cornerOf(o)), (l) => this.setObjects(l));
     change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? { ...x, ref } : null; }, (l) => this.setDataTables(l));
@@ -2380,8 +2396,15 @@ export class Sheet {
       const items = moveList(g.items, (it) => { const r = m.row(it.row); return r === null ? null : r === it.row ? it : { ...it, row: r }; });
       return items === g.items ? g : items.length ? { ...g, items } : null;
     }, (l) => this.setSparklines(l));
-    // objects kept from Excel and the page setup move a step at a time
+    // rules, frozen panes, objects kept from Excel and the page setup move a step at a time, as shiftAxis moves them
     const steps = m.steps();
+    const chs = steps.map((st): SheetChange => ({ sheet: this.name, axis: 'row', at: st.at, count: st.count }));
+    for (const ch of chs) this.moveFreeze(ch);
+    const ruled = <T extends CondFormat | Validation>(kind: Kind<T>, list: T[]) => list.flatMap((x) => chs.reduce<T | null>((y, ch) => y && adjustRule(kind, y, this.name, ch, (q) => rangeAfter(q, ch)), x) ?? []);
+    const cfs = ruled(CONDITIONAL, this.condFormats), vs = ruled(VALIDATION, this.validations);
+    if (JSON.stringify(cfs) !== JSON.stringify(this.condFormats)) this.setCondFormats(cfs);
+    if (JSON.stringify(vs) !== JSON.stringify(this.validations)) this.setValidations(vs);
+    this.wb.adjustOtherRules(chs);
     if (this.ole?.length) this.assign('ole', moveList(this.ole, (o) => steps.reduce((x, st) => shiftOle(x, 'row', st.at, st.count), o)));
     if (this.pageSetup) {
       const ps = steps.reduce((x, st) => shiftSetup(x, 'row', st.at, st.count), this.pageSetup);
@@ -2398,7 +2421,18 @@ export class Sheet {
       const firstRow = m.row(first) ?? d.firstRow, formula = m.formula(shiftFormula(d.formula, first - d.firstRow, 0), this.name, this.name);
       if (firstRow !== d.firstRow || formula !== d.formula) this.setColDef(col, { ...d, firstRow, formula });
     }
-    this.wb.rewriteAllFormulas((f, home) => m.formula(f, home, this.name), (s) => s === this);
+    this.wb.rewriteAllFormulas((f, home) => m.formula(f, home, this.name), { colDefs: (s) => s === this, rules: true });
+  }
+
+  /** Frozen panes: rows or columns put in above the freeze line, or taken out, move the line with the cells beside it. */
+  private moveFreeze({ axis, at, count }: SheetChange): void {
+    const edge = axis === 'row' ? MAX_ROWS : MAX_COLS;
+    const line = (n: number) => (count > 0 ? (at < n ? Math.min(n + count, edge - 1) : n) : n - Math.max(0, Math.min(n, at - count) - at));
+    const F = this.frozen, { rows, cols, top = 0, left = 0 } = F;
+    if (axis === 'row' ? rows && line(rows) !== rows : cols && line(cols) !== cols) {
+      if (axis === 'row') this.setFrozen(line(rows), cols, line(top), left);
+      else this.setFrozen(rows, line(cols), top, line(left));
+    }
   }
 
   private shiftAxis(axis: 'row' | 'col', at: number, count: number): void {
@@ -2457,34 +2491,8 @@ export class Sheet {
     shiftMap('rowFolded', this.rowFolded, axis === 'row');
     shiftMap('colFolded', this.colFolded, axis === 'col');
     // blocks: merged cells and the filter
-    const moveRange = (r: Range): Range | null => {
-      const lo = axis === 'row' ? r.r1 : r.c1, hi = axis === 'row' ? r.r2 : r.c2;
-      let nlo = lo, nhi = hi;
-      if (count > 0) {
-        if (lo >= at) { nlo += count; nhi += count; } else if (hi >= at) nhi += count;
-        // (a block that starts past the last row or column is gone; one that reaches it stops there)
-        if (nlo >= edge) return null;
-        nhi = Math.min(nhi, edge - 1);
-      } else {
-        const n = -count, end = at + n - 1;
-        if (lo > end) { nlo -= n; nhi -= n; }
-        else if (hi >= at) {
-          nlo = lo < at ? lo : at;
-          nhi = hi > end ? hi - n : at - 1;
-          if (nhi < nlo) return null;
-        }
-      }
-      return axis === 'row' ? { ...r, r1: nlo, r2: nhi } : { ...r, c1: nlo, c2: nhi };
-    };
-    // frozen panes: rows or columns put in above the freeze line, or taken out, move the line with the cells beside it
-    {
-      const line = (n: number) => (count > 0 ? (at < n ? Math.min(n + count, edge - 1) : n) : n - Math.max(0, Math.min(n, at - count) - at));
-      const F = this.frozen, { rows, cols, top = 0, left = 0 } = F;
-      if (axis === 'row' ? rows && line(rows) !== rows : cols && line(cols) !== cols) {
-        if (axis === 'row') this.setFrozen(line(rows), cols, line(top), left);
-        else this.setFrozen(rows, line(cols), top, line(left));
-      }
-    }
+    const moveRange = (r: Range): Range | null => rangeAfter(r, ch);
+    this.moveFreeze(ch);
     const oldFilterRows = this.filter && Object.keys(this.filter.conditions).length ? this.filterRows() : null;
     const merges = this.merges.map(moveRange).filter((r): r is Range => !!r && !(r.r1 === r.r2 && r.c1 === r.c2));
     if (JSON.stringify(merges) !== JSON.stringify(this.merges)) this.setMerges(merges);
@@ -3450,12 +3458,16 @@ export class Workbook {
   adjustAllFormulas(ch: SheetChange): void {
     // (the changed sheet's property columns are done with its rows)
     this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), { colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true });
-    // the rules on other sheets that read the changed one (its own are done with their ranges)
+    this.adjustOtherRules([ch]);
+  }
+
+  /** The rules on other sheets that read the changed one, after its rows or columns moved (its own are done with their ranges). */
+  adjustOtherRules(chs: SheetChange[]): void {
     for (const s of this.sheets) {
-      if (s.name === ch.sheet) continue;
-      const cfs = s.condFormats.map((cf) => adjustRule(CONDITIONAL, cf, s.name, ch, null)!);
+      if (s.name === chs[0]?.sheet) continue;
+      const cfs = s.condFormats.map((cf) => chs.reduce((x, ch) => adjustRule(CONDITIONAL, x, s.name, ch, null)!, cf));
       if (JSON.stringify(cfs) !== JSON.stringify(s.condFormats)) s.setCondFormats(cfs);
-      const vs = s.validations.map((v) => adjustRule(VALIDATION, v, s.name, ch, null)!);
+      const vs = s.validations.map((v) => chs.reduce((x, ch) => adjustRule(VALIDATION, x, s.name, ch, null)!, v));
       if (JSON.stringify(vs) !== JSON.stringify(s.validations)) s.setValidations(vs);
     }
   }

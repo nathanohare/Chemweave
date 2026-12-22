@@ -64,7 +64,7 @@ export function followIn(text: string, follows: Set<number>, mv: BlockMove, from
 // ---------------------------------------------------------------- rules on ranges
 
 /** What the two kinds of rules differ in: where their formulas are written for, and which they have. */
-interface Kind<T extends { ranges: Range[] }> {
+export interface Kind<T extends { ranges: Range[] }> {
   home(ranges: Range[]): Place;
   /** The rule with each of its formulas (each starting with =) passed through `fn`. */
   map(rule: T, fn: (f: string) => string): T;

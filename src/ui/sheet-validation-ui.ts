@@ -7,7 +7,7 @@ import { addInfo, setInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
-import { Range, cellName, rangesOverlap } from '../sheet/refs';
+import { Range, cellName, rangesOverlap, rangeMinus as subtract } from '../sheet/refs';
 import { CellError, readTyped } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
 import { valueInput } from '../sheet/workbook';
