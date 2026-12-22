@@ -2914,7 +2914,7 @@ export class DocumentMode {
   /** Takes the selected text out once it is copied (keepOwnCopy): the copy is that text itself, until it is pasted or the cut undone. */
   private cutText(ed: TextEditing): void {
     const last = ed.start > 0 && ed.text[ed.start - 1] !== '\n' ? ed.selected().paras.at(-1) : undefined, gone = !ed.track?.();
-    ed.replaceSelection([], undefined, 'cut');
+    if (!ed.replaceSelection([], undefined, 'cut')) return;
     if (this.clip) this.clip.moved = { gone, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last } } : {}) };
   }
 

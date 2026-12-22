@@ -272,6 +272,46 @@ const between = (x1: number, x2: number, h: number) => (x2 - x1 - 1 < 0.3 * h ? 
 /** Whether a mark is a short level line. */
 const isDash = (m: Mark) => m.x2 - m.x1 + 1 >= 2 * (m.y2 - m.y1 + 1);
 
+/** Whether a mark is a small plus sign: about as wide as high, all of it in two bars through its middle. */
+function isPlus(m: Mark, width: number): boolean {
+  const w = m.x2 - m.x1 + 1, h = m.y2 - m.y1 + 1;
+  if (w < 3 || h < 3 || Math.abs(w - h) > 0.35 * Math.max(w, h)) return false;
+  const mx = (m.x1 + m.x2) / 2, my = (m.y1 + m.y2) / 2, by = Math.max(0.5, 0.2 * Math.max(w, h));
+  let across = 0, down = 0;
+  for (const k of m.pixels) {
+    const x = k % width, y = (k - x) / width, a = Math.abs(y - my) <= by, d = Math.abs(x - mx) <= by;
+    if (!a && !d) return false;
+    if (a && !d) across++;
+    if (d && !a) down++;
+  }
+  return across > 0 && down > 0;
+}
+/** A formula with no charge read: Cl, OH, BF4, PPh3, (NH4). */
+const UNCHARGED = /^(?:[A-Z][a-z]?\d*|[()[\]]\d*)+$/;
+
+/**
+ * The charge after a formula, which the reader gives no word for or reads as another sign (Cl⁻ as cl, Cl~ or Cl"): a small
+ * raised minus or plus of its own, right after the last letter. The word with its charge, and the charge's mark.
+ */
+function chargeAfter(w: { t: string; box: [number, number, number, number] }, others: { box: [number, number, number, number] }[], marks: Mark[], width: number): { t: string; mark: Mark } | null {
+  const said = chemWord(w.t.replace(/[-−–—~'"`´’”^°*¯_+]{1,2}$/, '')).replace(/^(?:cl|br)$/, (x) => x[0].toUpperCase() + x[1]);
+  if (!UNCHARGED.test(said)) return null;
+  const [x1, y1, x2, y2] = w.box, h = y2 - y1 + 1;
+  const mid = (m: Mark): [number, number] => [(m.x1 + m.x2) / 2, (m.y1 + m.y2) / 2];
+  const within = (b: [number, number, number, number], [x, y]: [number, number]) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+  // (raised: a dash at half the letters' height is one between two words)
+  const raised = marks.filter((m) => {
+    const [, y] = mid(m), wide = m.x2 - m.x1 + 1;
+    return m.x1 > x1 && m.x1 - x2 <= 0.5 * h && wide >= 0.15 * h && wide <= 0.8 * h && y >= y1 - 0.5 * h && y <= y1 + 0.35 * h && (isDash(m) || isPlus(m, width)) && !others.some((o) => within(o.box, mid(m)));
+  });
+  if (raised.length !== 1) return null;
+  const [mark] = raised;
+  // the last of the word: after all its letters
+  const letters = marks.filter((m) => m !== mark && within(w.box, mid(m)));
+  if (!letters.length || letters.some((m) => m.x2 >= mark.x1)) return null;
+  return { t: said + (isDash(mark) ? '-' : '+'), mark };
+}
+
 /**
  * Captions from the lines read: words far apart on a line are captions of their own (compound
  * numbers under two structures); lines just under one another, overlapping, are one caption
@@ -283,7 +323,7 @@ const isDash = (m: Mark) => m.x2 - m.x1 + 1 >= 2 * (m.y2 - m.y1 + 1);
  */
 export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): FoundText[] {
   type WordBox = [number, number, number, number];
-  interface Piece { x1: number; y1: number; x2: number; y2: number; base: number; words: string[]; h: number; boxes: WordBox[]; cut?: boolean }
+  interface Piece { x1: number; y1: number; x2: number; y2: number; base: number; words: string[]; h: number; boxes: WordBox[]; cut?: boolean; /** The charges after its words. */ charges?: Mark[] }
   const pieces: Piece[] = [];
   const unread: WordBox[] = [];
   /** Whether a mark's middle is in a word's box, or within `by` of it. */
@@ -311,6 +351,13 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
       if (!twin) words.splice(i, 0, { t: '-', box: [m.x1, m.y1, m.x2, m.y2], c: 100 });
       else if (!words.some((w) => holds(w.box, twin))) words.splice(i, 0, { t: '=', box: [Math.min(m.x1, twin.x1), Math.min(m.y1, twin.y1), Math.max(m.x2, twin.x2), Math.max(m.y2, twin.y2)], c: 100 });
     }
+    const charge = new Map<object, Mark>();
+    words.forEach((w, i) => {
+      const got = /[A-Za-z]/.test(w.t) && sure(w) ? chargeAfter(w, words.filter((o) => o !== w), marks, p.width) : null;
+      if (!got) return;
+      words[i] = { ...w, t: got.t, box: [w.box[0], w.box[1], Math.max(w.box[2], got.mark.x2), w.box[3]] };
+      charge.set(words[i], got.mark);
+    });
     let cur: Piece | null = null;
     // signs read since the last word: the caption's when another word follows them, or they belong to a word beside them
     let signs: typeof words = [];
@@ -357,6 +404,8 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
         unsure = false;
         pieces.push(cur);
       }
+      const raised = charge.get(w);
+      if (raised) (cur.charges ??= []).push(raised);
     });
     signsLeft();
   }
@@ -374,8 +423,9 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
   return groups.map((g) => {
     const x1 = Math.min(...g.map((q) => q.x1)), x2 = Math.max(...g.map((q) => q.x2)), y1 = Math.min(...g.map((q) => q.y1)), y2 = Math.max(...g.map((q) => q.y2));
     const boxes = g.flatMap((q) => q.boxes);
-    const inside = marks.filter((m) => m.x1 >= x1 - 2 && m.x2 <= x2 + 2 && m.y1 >= y1 - 2 && m.y2 <= y2 + 2
-      && (boxes.some((b) => holds(b, m)) || (boxes.some((b) => holds(b, m, 2)) && !unread.some((b) => holds(b, m)))));
+    const charges = new Set(g.flatMap((q) => q.charges ?? []));
+    const inside = marks.filter((m) => charges.has(m) || (m.x1 >= x1 - 2 && m.x2 <= x2 + 2 && m.y1 >= y1 - 2 && m.y2 <= y2 + 2
+      && (boxes.some((b) => holds(b, m)) || (boxes.some((b) => holds(b, m, 2)) && !unread.some((b) => holds(b, m))))));
     // how big: from the capitals and digits (the line from the top of the tallest to the baseline)
     const first = g[0];
     const cap = Math.max(1, first.base - first.y1 + 1);
@@ -469,8 +519,10 @@ export function textRuns(text: string): { text: string; formula?: boolean }[] {
   return out;
 }
 
-/** A word that is a formula: starts with an element or group, and has a digit after a letter or bracket (not 23, 1a, 4.0). */
+/** A word that is a formula: starts with an element or group, and has a digit after a letter or bracket (not 23, 1a, 4.0), or a charge at its end. */
 export function isFormula(w: string): boolean {
+  // (an ion: Cl-, OH-, Na+)
+  if (/^(?:[A-Z][a-z]?\d*|[()[\]]\d*)+[-+]$/.test(w)) return true;
   return /^\(?[A-Z][A-Za-z()[\]]*\d/.test(w) && /[A-Za-z)\]]\d/.test(w) && !/^\d/.test(w) && !/[°%]/.test(w);
 }
 

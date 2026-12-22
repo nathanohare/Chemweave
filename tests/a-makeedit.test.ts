@@ -12,7 +12,7 @@ import { inkBox, whitePaper } from '../src/recognise/picture';
 import { findDrawings } from '../src/recognise/find';
 import { schemeParts } from '../src/recognise/leftover';
 import { findFrames } from '../src/recognise/frames';
-import { captionsFrom, marksOf, type ReadLine } from '../src/recognise/scheme-extras';
+import { captionsFrom, marksOf, textRuns, type ReadLine } from '../src/recognise/scheme-extras';
 import { editableFromParts } from '../src/recognise/editable';
 import { makeEditable, restyle, type MakeEditableHost } from '../src/ui/doc-make-editable';
 import { ACS_1996 } from '../src/style';
@@ -298,6 +298,30 @@ describe('signs and unsure words in a line of conditions', () => {
     expect(text(caps)).toEqual(['NaBH4,methanolandwater', '80', '12h', 'thenworkup']);
     expect(caps.map((c) => c.center)).toEqual([false, false, false, false]);
     expect(caps.map((c) => c.x)).toEqual([10, 10, 75, 10]);
+  });
+
+  it('keeps the charge of an ion, which the reader leaves out or reads as another sign', () => {
+    const cases: [string, 'minus' | 'plus', string][] = [['cl', 'minus', 'Cl-'], ['OH', 'minus', 'OH-'], ['CI~', 'minus', 'Cl-'], ['Na', 'plus', 'Na+'], ['Br"', 'minus', 'Br-']];
+    for (const [read1, sign, want] of cases) for (const boxed of [false, true]) {
+      const p = blank(200, 50), a = word(p, 10, 20, 2);
+      fill(p, 24, 21, 27, 21);
+      if (sign === 'plus') { fill(p, 24, 21, 28, 21); fill(p, 26, 19, 26, 23); }
+      const next = word(p, 38, 20, 3);
+      const caps = read(p, [{ t: read1, box: boxed ? [a[0], a[1] - 1, 28, a[3]] : a, c: 95 }, { t: 'aq.', box: next, c: 95 }]);
+      expect(text(caps), read1).toEqual([`${want} aq.`]);
+      // its mark is the caption's: none of it is left in the picture
+      expect(caps[0].marks).toHaveLength(6);
+      expect(textRuns(caps[0].lines[0])).toEqual([{ text: want, formula: true }, { text: ' aq.' }]);
+    }
+  });
+
+  it('takes no other dash for a charge: one between words, one after a word that is no formula', () => {
+    const p = blank(200, 50), a = word(p, 10, 20, 2);
+    fill(p, 24, 24, 27, 24);
+    expect(text(read(p, [{ t: 'OH', box: a, c: 95 }]))).toEqual(['OH']);
+    const q = blank(200, 50), b = word(q, 10, 20, 4);
+    fill(q, 38, 21, 41, 21);
+    expect(text(read(q, [{ t: 'then', box: b, c: 95 }]))).toEqual(['then']);
   });
 
   it('a sign with no word after it stays in the picture', () => {
