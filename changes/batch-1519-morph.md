@@ -22,4 +22,3 @@ Fixed: Animate Reaction: a bond no longer runs through the charge beside an atom
 Fixed: Animate Reaction: a ligand bonded to a metal face on shows its ring's circle, or a line to each of its atoms, as drawn.
 Fixed: Animate Reaction: an allyl or a longer open chain bonded to a metal as one shows its arc, as drawn.
 Fixed: Animate Reaction: Whole Scheme no longer cuts off a long atom label at the edge of the picture.
-Fixed: Animate Reaction: a line that moves from a double bond to the bond beside it starts and ends where the drawing has it, and no longer runs into an atom's label.
