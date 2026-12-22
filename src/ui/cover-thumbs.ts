@@ -8,6 +8,7 @@ import { nextObjectId } from '../document/document';
 import { drawParaBorders, drawParaShading } from '../document/para-borders';
 import { COVER_PAGES, insertCover } from '../document/quick-parts';
 import * as rt from '../richtext';
+import { canvasPngUrl } from '../render/canvas-url';
 import { drawLayout } from '../text/draw';
 
 /** The sample text a cover page picture shows in the document's properties' places. */
@@ -49,7 +50,9 @@ export function coverThumb(id: string, accent: string, w = COVER_THUMB_W): strin
   drawParaShading(ctx, lay.frames, p.index);
   drawLayout(ctx, lay.text, 0, 0, p.first, p.end);
   drawParaBorders(ctx, lay.frames, p.index);
-  const url = canvas.toDataURL('image/png');
+  const url = canvasPngUrl(canvas);
+  // (not kept: tried again next time)
+  if (!url) return '';
   made.set(key, url);
   return url;
 }

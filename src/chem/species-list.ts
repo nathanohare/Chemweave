@@ -26,6 +26,8 @@ export interface SpeciesEntry {
    * but are seldom what is meant, or whose charge is worth a second look.
    */
   caution?: string;
+  /** A note on its equivalents, put on its Equiv cell in a Stoichiometry Table: for a salt weighed as a whole that holds more than one of its active part. */
+  equivNote?: string;
 }
 
 const ARF = 'c1cc(C(F)(F)F)cc(C(F)(F)F)c1';
@@ -306,7 +308,7 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['K2OsO4'], smiles: '[K+].[K+].[O-][Os](=O)(=O)[O-]', name: 'potassium osmate', kind: 'reagent' },
   { names: ['NaBO3'], smiles: '[Na+].[O-]OB=O', name: 'sodium perborate', kind: 'reagent' },
   { names: ['KHSO5'], smiles: '[K+].OOS(=O)(=O)[O-]', name: 'potassium peroxymonosulfate', kind: 'reagent' },
-  { names: ['Oxone'], smiles: '[K+].[K+].[K+].[K+].[K+].OOS(=O)(=O)[O-].OOS(=O)(=O)[O-].OS(=O)(=O)[O-].[O-]S(=O)(=O)[O-]', name: 'Oxone (2KHSO₅·KHSO₄·K₂SO₄)', kind: 'reagent' },
+  { names: ['Oxone', 'oxone', 'OXONE'], smiles: '[K+].[K+].[K+].[K+].[K+].OOS(=O)(=O)[O-].OOS(=O)(=O)[O-].OS(=O)(=O)[O-].[O-]S(=O)(=O)[O-]', name: 'Oxone (2KHSO₅·KHSO₄·K₂SO₄)', kind: 'reagent', equivNote: 'Oxone is weighed as the triple salt 2KHSO₅·KHSO₄·K₂SO₄, which holds two KHSO₅ (the oxidant): 1 equiv of Oxone is 2 equiv of KHSO₅. If your procedure counts equivalents of KHSO₅, type half of them here.' },
   { names: ['K2S2O8'], smiles: '[K+].[K+].[O-]S(=O)(=O)OOS(=O)(=O)[O-]', name: 'potassium persulfate', kind: 'reagent' },
   { names: ['(NH4)2S2O8'], smiles: '[NH4+].[NH4+].[O-]S(=O)(=O)OOS(=O)(=O)[O-]', name: 'ammonium persulfate', kind: 'reagent' },
   { names: ['NaHSO3'], smiles: '[Na+].OS([O-])=O', name: 'sodium bisulfite', kind: 'reagent' },

@@ -3,7 +3,8 @@
 // Checks that the items left open on the high-severity batch (coordinators #795) stay fixed on
 // staging, where no test held them yet: a cyclohexane chair or boat whose cis or trans the
 // drawing doesn't give gets none at any Turn in 3-D angle (#393, reported at about 70°); a chair
-// saved as CDX gives another program the wedges its shape shows, as CDXML does (#388); a
+// saved as CDX is drawn as it is here, and one an earlier version gave wedges (#388) keeps them
+// through CDX, so its configuration is read (coordinators #1629); a
 // norbornane's bridgeheads are not read as possible stereocentres (#393).
 //
 // Sources of the molecules (all written here as SMILES):
@@ -27,6 +28,7 @@ import { sheetTurn } from '../src/editor/perspective';
 import { possibleStereocentres } from '../src/chem/stereo';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { wedgedChairCdxml } from './chair-wedge-files';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 
 window.requestAnimationFrame = () => 0;
@@ -75,7 +77,7 @@ describe('Turn in 3-D of a chair or boat gives no cis or trans the drawing didn\
   }
 });
 
-describe('a chair saved as CDX gives another program its wedges (#795, from #388)', () => {
+describe('a chair saved as CDX (#795, from #388; coordinators #1629)', () => {
   /** The structure as another program reads the file: places, elements, bonds and wedges only. */
   function otherProgram(xml: string): string {
     const d = new DOMParser().parseFromString(xml, 'text/xml');
@@ -104,8 +106,9 @@ describe('a chair saved as CDX gives another program its wedges (#795, from #388
     it(`${id}, saved as CDX and read as CDXML`, () => {
       const doc = new Doc();
       doc.bulk(() => placeTemplate(doc, templateById(id)!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)));
-      const xml = cdxToCdxml(cdxmlToCdx(writeCdxml(doc, { cdx: true })));
-      expect(otherProgram(xml)).toBe(canonical(smi));
+      expect(cdxToCdxml(cdxmlToCdx(writeCdxml(doc, { cdx: true })))).not.toMatch(/Display="(Wedge|WedgedHash)/);
+      const old = cdxToCdxml(cdxmlToCdx(wedgedChairCdxml(doc)));
+      expect(otherProgram(old)).toBe(canonical(smi));
     });
   }
 });

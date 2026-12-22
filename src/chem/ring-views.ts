@@ -242,7 +242,16 @@ function fitPoints(model: Vec[], drawn: Vec[]): { misfit: number; turn: number; 
 const ORDERS: number[][] = [];
 for (const dir of [1, -1]) for (let k = 0; k < 6; k++) ORDERS.push([0, 1, 2, 3, 4, 5].map((i) => (((k + dir * i) % 6) + 6) % 6));
 
-const score = (f: { misfit: number; turn: number }) => f.misfit + 0.05 * Math.abs(f.turn) / Math.PI;
+/**
+ * How far a reading turns its shape. Near a quarter turn the negative way counts for 14.7° more: a chair
+ * turned a quarter turn is as far from upright as its mirror image turned the other way, so the
+ * rounding of a file's coordinates or of a scaled drawing, a thousandth of a degree, must not choose
+ * between the two (#321 on #1550). The reading changes at 97.35° instead: between two tenths of a degree, so no angle turned by
+ * steps or typed in tenths, halves or quarters is as near to one reading as to the other.
+ */
+const NEAR_QUARTER = (7.35 * Math.PI) / 180;
+const turnCost = (turn: number) => Math.abs(turn) + (turn < 0 && Math.abs(-turn - Math.PI / 2) < NEAR_QUARTER ? 2 * NEAR_QUARTER : 0);
+const score = (f: { misfit: number; turn: number }) => f.misfit + 0.05 * turnCost(f.turn) / Math.PI;
 /**
  * Whether fit f reads the drawing better than fit b: by score, and where the two score the same (a
  * chair turned exactly a quarter turn, which its mirror image turned a quarter turn the other way
@@ -509,8 +518,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     const shown = vr.subs.some((x) => {
       if (x.at !== at || (faces.get(x.first) ?? 0) === 0) return false;
       const sb = doc.bonds.get(x.bond)!;
-      // (on a chair or boat the shape shows the =O's face, which the depths keep, and a saved file
-      // wedges a single bond of the atom for it as for any centre, drawnDepthWedges: the ring bond's
+      // (on a chair or boat the shape shows the =O's face, which the depths keep, and a file saved
+      // flat wedges a single bond of the atom for it as for any centre, drawnDepthWedges: the ring bond's
       // stereo bond, drawn for the flat ring, can read the other way at the shape's places, a boat's
       // bow S-oxide; coordinators #1172)
       return (sb.order === 1 || (fromShape && !sb.faceGuessed) || (view !== 'flat' && !sb.faceGuessed)) && !outsideValence(sb);
@@ -1327,11 +1336,57 @@ export function depthCentres(doc: Doc, atoms: Set<number>): Set<number> {
   return out;
 }
 
+/**
+ * Whether these atoms have a fused or bridged ring drawn in perspective with a stereocentre nothing in
+ * the drawing shows: no depths (another program left them out) and no wedge at it. A single ring is
+ * read from its shape on the page; fused ones can't be, so a file with them is noted when it opens
+ * (#321 on #1550).
+ */
+export function unreadShapedRing(doc: Doc, atoms: Set<number>): boolean {
+  if (onHexGrid(doc, atoms)) return false;
+  // The atoms that could be such a centre by their bonds alone: possibleStereocentres' centres have three
+  // or four neighbours, or two and a label (CHD). Only the rings through one are looked for, as going
+  // through every ring made a large file open a quarter slower (npm run bench, open CDXML).
+  const bondsOf = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!));
+  const other = (bid: number, id: number) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; };
+  const maybe = [...atoms].filter((id) => {
+    const a = doc.atoms.get(id)!;
+    const n = a.multi ? 0 : bondsOf(id).filter((bid) => { const o = other(bid, id); return atoms.has(o) && !doc.atoms.get(o)!.multi; }).length;
+    return (n === 3 || n === 4 || (n === 2 && !!a.label)) && !a.hDot && !(doc.adj.get(id) ?? []).some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === id);
+  });
+  if (!maybe.length) return false;
+  // (an atom of a six-membered ring is at most three bonds from any other)
+  const near = new Set(maybe);
+  let edge = maybe;
+  for (let k = 0; k < 3; k++) {
+    const next: number[] = [];
+    for (const id of edge) for (const bid of bondsOf(id)) {
+      const o = other(bid, id);
+      if (atoms.has(o) && !near.has(o)) { near.add(o); next.push(o); }
+    }
+    edge = next;
+  }
+  const could = new Set(maybe);
+  let centres: Set<number> | null = null;
+  for (const r of perspectiveRings(doc, near)) {
+    if (!r.some((id) => could.has(id)) || r.some((id) => doc.atoms.get(id)!.depth !== undefined)) continue;
+    // (fused or bridged: a bond leaving the ring is in a small ring too)
+    const own = new Set(ringBonds(doc, r));
+    if (!r.some((id) => (doc.adj.get(id) ?? []).some((bid) => !own.has(bid) && !outsideValence(doc.bonds.get(bid)!) && ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e)).length > 0))) continue;
+    centres ??= possibleStereocentres(doc, atoms);
+    if (r.some((id) => could.has(id) && centres!.has(id))) return true;
+  }
+  return false;
+}
+
 /** The six-membered rings of single bonds among these atoms drawn as a chair or boat. */
 function perspectiveRings(doc: Doc, atoms: Set<number>): number[][] {
   const rings: number[][] = [];
-  const done = new Set<string>();
+  const done = new Set<string>(), looked = new Set<number>();
   for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
+    // (each bond once, not again from its other end)
+    if (looked.has(bid)) continue;
+    looked.add(bid);
     if (doc.bonds.get(bid)!.order !== 1 || outsideValence(doc.bonds.get(bid)!)) continue;
     for (const r of ringsThroughBond(doc, bid, 6, (e) => !outsideValence(e))) {
       const key = [...r].sort((x, y) => x - y).join(',');
@@ -1415,11 +1470,11 @@ export function depthsFromWedges(doc: Doc, atoms: Set<number>, want: Map<number,
 
 /**
  * A file's wedges that stand for plain bonds of rings drawn in perspective (`want`, by bond id, from
- * their narrow end `a1`; written for other programs by drawnDepthWedges), put on a drawing read with
+ * their narrow end `a1`; written for other programs by earlier versions, or noted in Chem4Word's CML), put on a drawing read with
  * those bonds plain: they stay plain where the drawing, as read, still shows that configuration (its
  * depths back, or its chair's shape), and where a chair whose depths were dropped reads as its mirror
  * image it gets the depths the wedges show; where neither can be done (the structure changed in
- * another program, or fused rings whose depths the file doesn't keep), the file's wedge is drawn, so
+ * another program, or fused rings whose depths the file doesn't have), the file's wedge is drawn, so
  * the configuration is not lost (#321 on #1148). A damaged structure the reading fails on keeps every wedge.
  */
 export function keepShapeWedges(doc: Doc, want: ReadonlyMap<number, { display: BondDisplay; a1: number }>): void {
@@ -1463,8 +1518,9 @@ export function keepShapeWedges(doc: Doc, want: ReadonlyMap<number, { display: B
 
 /**
  * Wedges, at the atoms' drawn places, that show the configuration a chair, boat or other ring
- * drawn in perspective shows by its shape (its atoms' depths): what a file for another program
- * carries, as other programs read a configuration only from wedges and hashes (coordinators #388).
+ * drawn in perspective shows by its shape (its atoms' depths). They tell whether a file read here
+ * still shows the configuration it was saved with: CDXML saved before coordinators #1629 has them as
+ * wedges, and a Chem4Word structure has them noted (cml.ts, shapeMark).
  * Empty for structures with no ring drawn in perspective.
  */
 export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { display: BondDisplay; a1: number; a2: number }> {
