@@ -685,6 +685,8 @@ export interface NewmanConformer {
   population?: number;
   /** Which of the model's conformers it is. */
   index: number;
+  /** The model's shapes could not be relaxed (its method is NOT_RELAXED, conformer-rank.ts). */
+  unrelaxed?: true;
 }
 
 /**

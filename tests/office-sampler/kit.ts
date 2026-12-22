@@ -16,7 +16,7 @@
  *              falls back cleanly).
  * A `check` reads the item back from a file. It must hold on the sampler as built (so the check
  * itself is right); tests/office-sampler/harness.ts then requires it to hold after Chemweave's open
- * and save for supported and kept items, and reports whether it does for loss items.
+ * and save for supported and kept items, and requires that it no longer does for loss items.
  */
 import { zipSync, strToU8, strFromU8, unzipSync } from 'fflate';
 import { deflateSync } from 'node:zlib';

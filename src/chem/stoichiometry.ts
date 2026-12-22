@@ -27,6 +27,8 @@ export interface StoichRow {
   mw?: number;
   /** Equivalents written with it on the drawing, as "NaH (1.2 equiv)" (else 1). */
   equiv?: number;
+  /** A note for its Equiv cell (SpeciesEntry.equivNote). */
+  equivNote?: string;
   /** A solution's concentration written with it, as "n-BuLi (2.5 M in hexanes)" (mol/L). */
   conc?: number;
   /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
@@ -207,6 +209,7 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       sh.setInput(y, 1, r.role);
       if (r.formula) sh.setInput(y, 2, valueInput(r.formula));
       if (r.conc) sh.setInput(y, 9, String(r.conc));
+      if (r.equivNote) sh.setNote(y, 4, { kind: 'note', author: '', date: '', text: r.equivNote, noAuthorLine: true });
       const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
       // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)

@@ -28,6 +28,18 @@ function reading(doc: Doc, g: RepeatGroup): string {
   return [[...g.inner].sort((x, y) => x - y).join(), ...[a, b].sort(), neither].join('|');
 }
 
+/** What every numbered pair of repeat brackets holds, an empty pair too, by its labeled bracket: to tell whether a move changed any of it (sameRepeats). */
+export function repeatReadings(doc: Doc): Map<number, string> {
+  const out = new Map<number, string>();
+  if ([...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) for (const g of repeatGroups(doc)) out.set(g.label.id, `${g.other.id}:${reading(doc, g)}`);
+  return out;
+}
+/** Whether every pair holds what it held at `was` (repeatReadings). */
+export function sameRepeats(doc: Doc, was: ReadonlyMap<number, string>): boolean {
+  const now = was.size ? repeatReadings(doc) : was;
+  return now.size === was.size && [...was].every(([id, text]) => now.get(id) === text);
+}
+
 /** A bracket's spine with its middle at c, h to each side, its lips pointing along v. */
 const spineAt = (c: Vec, h: number, v: Vec): Spine => { const d = { x: v.y * h, y: -v.x * h }; return [sub(c, d), add(c, d)]; };
 
@@ -77,7 +89,8 @@ export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { 
   const none = { layouts, brackets: new Map<number, Ends>(), left: 0 };
   if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return none;
   // (the innermost first: a bracket round another group goes round its brackets too)
-  const all = repeatGroups(doc).filter((g) => g.inner.length).sort((a, b) => a.inner.length - b.inner.length);
+  // (an empty pair too: it stays, and an atom that came inside it would be repeated)
+  const all = repeatGroups(doc).sort((a, b) => a.inner.length - b.inner.length);
   const L = doc.style.bondLength;
   let use = layouts;
   // bounded: every turn drops at least one layout, and it ends with none left

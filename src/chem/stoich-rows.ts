@@ -47,6 +47,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
         const sp = w.cap?.chem === false ? null : readSpecies(bare);
         if (!sp) { rows.push(row); continue; }
+        if (sp.equivNote) row.equivNote = sp.equivNote;
         read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
       }
       continue;
@@ -70,7 +71,10 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f), f);
       continue;
     }
-    read({ role: w.role, name }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
+    // (read as the step's members are, a list number left off: "1. Oxone")
+    const pieces = reagentPieces(name), one = pieces.length === 1 ? pieces[0].name : name;
+    const equivNote = w.cap && w.cap.chem !== false ? readSpecies(withoutPhase(one))?.equivNote : undefined;
+    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
   const res = mols.length ? await analyze(mols).catch(() => null) : null;
