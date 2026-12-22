@@ -237,16 +237,30 @@ describe('what was read, placed', () => {
     doc.edit('c', () => drawThings(doc, [words('Fe3+ salt', box(0, 0)), words('K2CO3', box(0, 200))]));
     expect([...doc.captions.values()].map((c) => c.runs.map((r) => [r.text, !!r.sup, !!r.formula]))).toEqual([[['Fe', false, false], ['3+', true, false], [' salt', false, false]], [['K2CO3', false, true]]]);
   });
-  it('sets only formulas as formulas: ranges, times, yields, dates and compound numbers are plain', () => {
-    // (each text as it shows: _n lowered, ^n raised; digits of a formula are lowered by the formula style)
-    const shown = (t: string) => {
-      const doc = new Doc();
-      doc.edit('c', () => drawThings(doc, [words(t, box(0, 0))]));
-      return [...doc.captions.values()][0].runs.map((r) => (r.sup ? `^${r.text}` : r.formula ? `{${r.text}}` : r.text)).join('');
-    };
-    for (const t of ['80-90 °C', '80–90 °C', '2-3 h', '85-90%', '85–90% yield', '10/22/2026', '2026-10-22', '1a-c', '1-2', 'C8-12', '12-', '0.1 M', 'THF, rt, 12 h', 'SN2', '-78 °C', '9:1 dr']) expect(shown(t), t).toBe(t);
-    // no source needed: which characters of a formula are its counts and its charge, not a value
-    expect(['K2CO3 (2 equiv), 80-90 °C', 'Pd(PPh3)4', 'H2, Pd/C', 'CuSO4·5H2O', '2 H2O', 'NH4+', 'SO42-', 'Na+ Cl-', 'CH2Cl2, 2-3 h'].map(shown)).toEqual(['{K2CO3} (2 equiv), 80-90 °C', '{Pd(PPh3)4}', '{H2}, Pd/C', '{CuSO4}·5{H2O}', '2 {H2O}', '{NH4}^+', '{SO4}^2-', 'Na^+ Cl^-', '{CH2Cl2}, 2-3 h']);
+  // (each text as it shows: {…} set as a formula, which lowers its digits; ^n raised, _n lowered, /x/ italic)
+  const shown = (t: string) => {
+    const doc = new Doc();
+    doc.edit('c', () => drawThings(doc, [words(t, box(0, 0))]));
+    return [...doc.captions.values()][0].runs.map((r) => (r.sup ? `^${r.text}` : r.sub ? `_${r.text}` : r.italic ? `/${r.text}/` : r.formula ? `{${r.text}}` : r.text)).join('');
+  };
+  // Every change to how converted text is styled is held to all of this: what must stay as written,
+  // and what must be styled (narrowing one rule has lost the other side's cases before).
+  const PLAIN = ['80-90 °C', '80–90 °C', '-78 °C', '-78 °C to rt', '2-3 h', '12 h', '85-90%', '85–90% yield', '10/22/2026', '2026-10-22', '1a-c', '1-2', 'C8-12', '12-', '0.1 M', '1.5 equiv', 'THF, rt, 12 h', 'SN2', '9:1 dr', 'cat. (5 mol%)', 'n-BuLi', 'Pd/C', 'N-Boc', 'C(sp3)-H', '18-crown-6', '4-DMAP', '2,6-lutidine', 'C18', '1H',
+    '(2)', '(R)', '(S)-BINAP', 'E/Z- mixture', 'R/S- forms', 'N- and O-', 'Pd/C-', 'Ph-', 'Me-', 'TBS- ether', 'Ar-', 'then +', 'A + B'];
+  // no source needed: which characters of a formula are its counts and its charge, not a value
+  const STYLED: Record<string, string> = {
+    'K2CO3 (2 equiv), 80-90 °C': '{K2CO3} (2 equiv), 80-90 °C', 'CH2Cl2, 2-3 h': '{CH2Cl2}, 2-3 h', 'Pd(PPh3)4': '{Pd(PPh3)4}', 'H2, Pd/C': '{H2}, Pd/C', 'CuSO4·5H2O': '{CuSO4}·5{H2O}', '2 H2O': '2 {H2O}', 'K2CO3-mediated': '{K2CO3}-mediated',
+    '(COCl)2, DMSO-d6': '{(COCl)2}, DMSO-/d/_6', '[(COCl)2]': '[{(COCl)2}]', '(COCl)2-mediated': '{(COCl)2}-mediated', '1)(COCl)2': '1){(COCl)2}', '1.(COCl)2': '1.{(COCl)2}', '(NH4)2SO4': '{(NH4)2SO4}', '(NH4)2[PtCl6]': '{(NH4)2[PtCl6]}', '(NH4)4[Fe(CN)6]': '{(NH4)4[Fe(CN)6]}',
+    'd6-DMSO': '/d/_6-DMSO', 'acetone-d6': 'acetone-/d/_6',
+    'Fe3+ salt': 'Fe^3+ salt', 'NH4+': '{NH4}^+', 'BF4-': '{BF4}^-', 'SO42-': '{SO4}^2-', '(SO4)2-': '({SO4})2-', 'Hg22+': '{Hg2}^2+', 'O22-': '{O2}^2-',
+    'Na+ Cl-': 'Na^+ Cl^-', 'Na+/K+': 'Na^+/K^+', 'Na+/K+-ATPase': 'Na^+/K^+-ATPase', 'H+/OH-': 'H^+/OH^-', 'TfO-': 'TfO^-', 'Cp-': 'Cp^-', 'Li+ TFSI-': 'Li^+ TFSI^-', 'TFA-': 'TFA^-', 'HMDS-': 'HMDS^-', 'BArF-': 'BArF^-', 'Nu-': 'Nu^-', 'tBuO-': 'tBuO^-', 't-BuO-': 't-BuO^-', 'CO32-': '{CO3}^2-', '[Fe(CN)6]4-': '{[Fe(CN)6]}^4-',
+    'CH3-(CH2)4-CH3': '{CH3}-{(CH2)4}-{CH3}', 'Cl-(CH2)3-Cl': 'Cl-{(CH2)3}-Cl', 'HO-(CH2)2-OH': 'HO-{(CH2)2}-OH', 'TBS-(CH2)3-OH': 'TBS-{(CH2)3}-OH',
+  };
+  it('lowers the count of one group in brackets, of a deuterated solvent and before a charge, and raises both of two ions', () => {
+    // (a formula style on letters alone changes nothing that shows)
+    const seen = (t: string) => shown(t).replace(/\{([A-Za-z]+)\}/g, '$1');
+    expect(Object.fromEntries(PLAIN.map((t) => [t, seen(t)]))).toEqual(Object.fromEntries(PLAIN.map((t) => [t, t])));
+    expect(Object.fromEntries(Object.keys(STYLED).map((t) => [t, seen(t)]))).toEqual(STYLED);
   });
   it('gives an arrow the size the drawing\'s style gives arrows', () => {
     const doc = new Doc();
