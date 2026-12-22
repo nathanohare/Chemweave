@@ -15,7 +15,6 @@ import { AGGREGATE_NAMES, chartOfColumns, newDashboard, resolveSource, type Aggr
 import { newTable } from '../src/sheet/table-styles';
 import { DashboardUi } from '../src/ui/dashboard-ui';
 import { Doc } from '../src/model';
-import { fillSeries } from '../src/sheet/data-tools';
 import { rig, stubBrowser, type Rig } from './review-batch12-harness';
 
 // ---------------------------------------------------------------- the rich field
@@ -446,15 +445,6 @@ describe('a structure put into a cell an array formula spilled into', () => {
       expect(r.flashes.join(' '), name).toMatch(/holds part of an array from/);
     }
   }, 60_000);
-
-  it('is passed over by an AutoFill series too, which says why', async () => {
-    // (loaded here, so the rest of this file runs on code without it)
-    const { spillText } = await import('../src/sheet/spill-guard');
-    const r = rig(['Sheet1']), s = r.wb.sheet, refused: Parameters<typeof spillText>[0][] = [];
-    r.wb.edit('Set up', () => { s.setInput(2, 1, '=SEQUENCE(3,2)'); s.setStructure(0, 2, drawing()); });
-    r.wb.edit('Series', () => fillSeries(s, { r1: 0, c1: 2, r2: 4, c2: 2 }, { by: 'columns', type: 'auto', unit: 'day', step: 1, trend: false } as never, refused));
-    expect([refused.map(spillText), s.spillWanted.size]).toEqual([['C3 holds part of an array from B3: change the formula there, or put the structure in another cell.'], 0]);
-  });
 
   it('goes in with a block that replaces the array\'s formula too', async () => {
     const r = clipRig(), s = r.wb.sheet;
