@@ -236,7 +236,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     }
     return null;
   };
-  const wedge = Math.max(1.6, 0.12 * k);
+  const wedge = Math.max(1.6, 0.12 * k), boldWidth = Math.max(2.4, 0.14 * k);
   // a highlighted bond's lines go in a group of their own color (its fill is for the solid wedge: a
   // shape left open says fill="none" itself)
   const hl = t.highlight;
@@ -246,8 +246,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     drawBond(bd);
     if (hl && hlBonds.has(bi)) parts.splice(start, parts.length - start, `<g stroke="${esc(hl.color)}" fill="${esc(hl.color)}">${parts.slice(start).join('').replace(/ fill="currentColor"/g, '')}</g>`);
   });
-  function drawBond([a, b, o, disp]: Template['bonds'][number]): void {
-    const [p, q] = ends(a, b);
+  /** One line of a bond from p to q, in the bond's style (its only line, or a multiple bond's main one). */
+  function drawLine(disp: Template['bonds'][number][3], p: { x: number; y: number }, q: { x: number; y: number }): void {
     const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
     const nx = -dy / d, ny = dx / d;
     if (disp === 'wedge' || disp === 'hashWedge') {
@@ -270,7 +270,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       parts.push(`<path d="${path}" fill="none" stroke-width="1"/>`);
       return;
     }
-    if (disp === 'bold') { line(p, q, Math.max(2.4, 0.14 * k)); return; }
+    if (disp === 'bold') { line(p, q, boldWidth); return; }
     if (disp === 'dash' || disp === 'hash' || disp === 'ionic') { line(p, q, 1, true); return; }
     if (disp === 'hydrogen') {
       // round dots spread evenly end to end, as the drawing shows a hydrogen bond
@@ -286,20 +286,42 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       parts.push(`<polygon points="${f(q.x)},${f(q.y)} ${f(back.x + nx * head * 0.45)},${f(back.y + ny * head * 0.45)} ${f(back.x - nx * head * 0.45)},${f(back.y - ny * head * 0.45)}" fill="currentColor" stroke="none"/>`);
       return;
     }
+    line(p, q);
+  }
+  /**
+   * A bond as the drawing shows it (renderer.ts, bondPaths): the style is a single bond's whole line and a
+   * double bond's main line, beside a plain one; a triple bond is bold in its middle line or plain, and a
+   * quadruple one is always plain.
+   */
+  function drawBond([a, b, o, disp]: Template['bonds'][number]): void {
+    const [p, q] = ends(a, b);
+    if (o < 2 || disp === 'dative') { drawLine(disp, p, q); return; }
+    const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
+    const nx = -dy / d, ny = dx / d;
     if (o === 4) {
       // a metal–metal quadruple bond: four lines
       for (const u of [-1.5, -0.5, 0.5, 1.5]) line({ x: p.x + nx * off * u, y: p.y + ny * off * u }, { x: q.x + nx * off * u, y: q.y + ny * off * u });
       return;
     }
-    if (onArc.has(key(a, b))) { line(p, q); return; }
-    if (o === 2 && !nbrs[a].some((i) => i !== b) !== !nbrs[b].some((i) => i !== a)) {
-      // C=O and the like: two lines either side of the bond line, as in a drawing
-      line({ x: p.x + (nx * off) / 2, y: p.y + (ny * off) / 2 }, { x: q.x + (nx * off) / 2, y: q.y + (ny * off) / 2 });
-      line({ x: p.x - (nx * off) / 2, y: p.y - (ny * off) / 2 }, { x: q.x - (nx * off) / 2, y: q.y - (ny * off) / 2 });
+    // (a style no double or triple bond is drawn in is plain; so is a triple bond's middle line, unless bold)
+    const main = disp === 'bold' || (o === 2 && disp !== 'hydrogen' && disp !== 'ionic') ? disp : undefined;
+    if (onArc.has(key(a, b))) { drawLine(main, p, q); return; }
+    // (the lines beside a bold one stand clear of its width)
+    const gap = off + (disp === 'bold' ? (boldWidth - 1) / 2 : 0);
+    if (o === 2 && disp === 'wavy') {
+      // Double (Either): two lines that cross
+      line({ x: p.x + (nx * gap) / 2, y: p.y + (ny * gap) / 2 }, { x: q.x - (nx * gap) / 2, y: q.y - (ny * gap) / 2 });
+      line({ x: p.x - (nx * gap) / 2, y: p.y - (ny * gap) / 2 }, { x: q.x + (nx * gap) / 2, y: q.y + (ny * gap) / 2 });
       return;
     }
-    line(p, q);
-    if (o < 2) return;
+    if (o === 2 && !nbrs[a].some((i) => i !== b) !== !nbrs[b].some((i) => i !== a)) {
+      // C=O and the like: two lines either side of the bond line, as in a drawing
+      drawLine(main, { x: p.x + (nx * gap) / 2, y: p.y + (ny * gap) / 2 }, { x: q.x + (nx * gap) / 2, y: q.y + (ny * gap) / 2 });
+      line({ x: p.x - (nx * gap) / 2, y: p.y - (ny * gap) / 2 }, { x: q.x - (nx * gap) / 2, y: q.y - (ny * gap) / 2 });
+      return;
+    }
+    // (a hollow or wavy wedge with its second line beside it is a plain line, as in a drawing)
+    drawLine(main === 'hollowWedge' || main === 'wavyWedge' ? undefined : main, p, q);
     // the second line goes inside its ring, else on the side where the neighbours are
     const others = [...nbrs[a], ...nbrs[b]].filter((i) => i !== a && i !== b);
     const ring = ringThrough(a, b);
@@ -307,12 +329,12 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     for (const i of ring ?? others) { const r = P(i); side += (r.x - p.x) * nx + (r.y - p.y) * ny; }
     const sgn = side >= 0 ? 1 : -1;
     if (o === 3 || !others.length) {
-      line({ x: p.x + nx * off, y: p.y + ny * off }, { x: q.x + nx * off, y: q.y + ny * off });
-      if (o === 3) line({ x: p.x - nx * off, y: p.y - ny * off }, { x: q.x - nx * off, y: q.y - ny * off });
+      line({ x: p.x + nx * gap, y: p.y + ny * gap }, { x: q.x + nx * gap, y: q.y + ny * gap });
+      if (o === 3) line({ x: p.x - nx * gap, y: p.y - ny * gap }, { x: q.x - nx * gap, y: q.y - ny * gap });
     } else {
       // inner line shortened at ring atoms (not at a labelled end, which is already cut back)
       const sa = clear[a].length ? 0 : 0.16, sb = clear[b].length ? 0 : 0.16;
-      line({ x: p.x + dx * sa + nx * off * sgn, y: p.y + dy * sa + ny * off * sgn }, { x: q.x - dx * sb + nx * off * sgn, y: q.y - dy * sb + ny * off * sgn });
+      line({ x: p.x + dx * sa + nx * gap * sgn, y: p.y + dy * sa + ny * gap * sgn }, { x: q.x - dx * sb + nx * gap * sgn, y: q.y - dy * sb + ny * gap * sgn });
     }
   }
   // attachment points: a wavy line across the bond, where the group joins the molecule

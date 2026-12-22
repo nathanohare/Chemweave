@@ -305,6 +305,53 @@ pub fn ole_register(on: bool) -> Result<(), String> {
     }
 }
 
+/// At start, when the object type is registered: point it at this copy of the app again (an update
+/// or a move may have changed where it is), unless it is another copy's to keep (`takes_registration`).
+#[tauri::command]
+pub fn ole_refresh() -> Result<(), String> {
+    crate::test_copy::refuse("Word")?;
+    #[cfg(windows)]
+    {
+        win::refresh()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
+/// The program a LocalServer32 command line starts (`"C:\...\Chemweave.exe" /x`): what is in the
+/// quotes, or, when it has none, all up to the ".exe" that ends a word (`C:\...\Chemweave.exe -Embedding`).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn server_exe(command: &str) -> &str {
+    let c = command.trim();
+    match c.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(rest),
+        None => {
+            // (capitals changed in ASCII only, so the places are the same in both)
+            let lower = c.to_ascii_lowercase();
+            let end = lower.match_indices(".exe").map(|(i, m)| i + m.len()).find(|&i| c[i..].chars().next().is_none_or(char::is_whitespace));
+            &c[..end.unwrap_or(c.len())]
+        }
+    }
+}
+
+/// Whether the copy of the app at `exe` writes itself into the registration at start. An installed
+/// copy always does. A portable copy leaves the computer as it is: it does so only when the
+/// registration (`command`, its LocalServer32) is its own already, or names a program that is no
+/// longer there (this copy before its folder was moved, or an app since removed), never when it is
+/// the installed app's: Word could not open a drawing once the portable copy's drive was unplugged.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn takes_registration(portable: bool, command: Option<&str>, exe: &str, is_there: impl Fn(&str) -> bool) -> bool {
+    if !portable {
+        return true;
+    }
+    let Some(theirs) = command.map(server_exe).filter(|t| !t.is_empty()) else { return false };
+    // (Windows reads a path the same in capitals, and with either slash)
+    let same = |p: &str| p.replace('/', "\\").to_lowercase();
+    same(theirs) == same(exe) || !is_there(theirs)
+}
+
 /// At start (Windows): run the object server, so Word can reach this app whether or not it
 /// started the app itself.
 pub fn start(app: &tauri::AppHandle) {
@@ -337,7 +384,7 @@ fn hand_over(app: &tauri::AppHandle, edit: Edit) {
 pub(crate) mod win {
     use super::{hand_over, Edit};
     use crate::ole_pres;
-    use crate::file_types::win::{delete_tree, exists, set_string};
+    use crate::file_types::win::{delete_tree, exists, read_string, set_string};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::mem::ManuallyDrop;
@@ -394,6 +441,17 @@ pub(crate) mod win {
 
     pub fn registered() -> bool {
         exists(&format!(r"{}\LocalServer32", class_key()), None)
+    }
+
+    pub fn refresh() -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| format!("Could not find the app: {e}"))?;
+        let command = read_string(&format!(r"{}\LocalServer32", class_key()), None);
+        // (one that can't be looked at, not merely missing, is left alone)
+        let there = |p: &str| std::path::Path::new(p).try_exists().unwrap_or(true);
+        if super::takes_registration(crate::portable::is_portable(), command.as_deref(), &exe.to_string_lossy(), there) {
+            register()?;
+        }
+        Ok(())
     }
 
     pub fn register() -> Result<(), String> {
@@ -1221,5 +1279,42 @@ pub(crate) mod win {
             }
             read_stream(&stg).ok().map(String::into_bytes)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{server_exe, takes_registration};
+
+    #[test]
+    fn reads_the_program_out_of_a_registration() {
+        assert_eq!(server_exe(r#""C:\Program Files\Chemweave\Chemweave.exe""#), r"C:\Program Files\Chemweave\Chemweave.exe");
+        assert_eq!(server_exe(r#" "C:\a b\Chemweave.exe" -Embedding"#), r"C:\a b\Chemweave.exe");
+        assert_eq!(server_exe(r"C:\Apps\Chemweave.exe"), r"C:\Apps\Chemweave.exe");
+        assert_eq!(server_exe(""), "");
+        // unquoted, with arguments (and a folder with .exe in its name)
+        assert_eq!(server_exe(r"C:\Program Files\Chemweave\Chemweave.EXE -Embedding"), r"C:\Program Files\Chemweave\Chemweave.EXE");
+        assert_eq!(server_exe(r"C:\my.exe.files\Chemweave.exe /x"), r"C:\my.exe.files\Chemweave.exe");
+        assert_eq!(server_exe(r"C:\Apps\Chemweave /x"), r"C:\Apps\Chemweave /x");
+    }
+
+    #[test]
+    fn a_portable_copy_leaves_the_installed_apps_registration_alone() {
+        let installed = r#""C:\Program Files\Chemweave\Chemweave.exe""#;
+        let own = r"E:\Chemweave\Chemweave.exe";
+        let there = |_: &str| true;
+        let gone = |_: &str| false;
+        // an installed copy points it at itself, whatever it says
+        assert!(takes_registration(false, Some(r#""E:\Chemweave\Chemweave.exe""#), r"C:\Program Files\Chemweave\Chemweave.exe", there));
+        // a portable one: not the installed app's
+        assert!(!takes_registration(true, Some(installed), own, there));
+        assert!(!takes_registration(true, Some(r"C:\Program Files\Chemweave\Chemweave.exe -Embedding"), own, |p| p == r"C:\Program Files\Chemweave\Chemweave.exe"));
+        // its own, however it is written
+        assert!(takes_registration(true, Some(r#""e:/chemweave/CHEMWEAVE.EXE""#), own, there));
+        // one whose program has gone (this copy, from before its folder was moved)
+        assert!(takes_registration(true, Some(r#""F:\Chemweave\Chemweave.exe""#), own, gone));
+        // nothing it can read: left alone
+        assert!(!takes_registration(true, None, own, gone));
+        assert!(!takes_registration(true, Some("\"\""), own, gone));
     }
 }

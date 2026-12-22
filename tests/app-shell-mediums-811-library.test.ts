@@ -64,7 +64,7 @@ describe('Sync with Zotero', () => {
   });
 
   it('a collection saved before the library was recorded, with no reference in it, is kept when another library is linked', async () => {
-    const { applyZotero } = await import('../src/library/online');
+    const { applyZotero, UNKNOWN_LIBRARY } = await import('../src/library/online');
     const { emptyLibrary } = await import('../src/library/library');
     const mine = { library: 'users/1', key: 'k', version: 0 };
     const first = applyZotero(emptyLibrary(), { collections: [col('AAA', 'Reading')], items: [] }, mine).lib;
@@ -73,15 +73,18 @@ describe('Sync with Zotero', () => {
     const other = applyZotero(old, { collections: [], items: [] }, { library: 'groups/2', key: 'k', version: 0 }, Date.now(), 'users/1').lib;
     expect(other.collections.map((c) => c.id)).toEqual(['z-AAA']);
     expect(other.deleted['z-AAA']).toBeUndefined();
-    // (recorded as the first library's, so the second library's next sync keeps it too)
-    expect(other.collections[0].zotero).toBe('users/1');
+    // (recorded as no known library's, so the second library's next sync keeps it too)
+    expect(other.collections[0].zotero).toBe(UNKNOWN_LIBRARY);
     const next = applyZotero(other, { collections: [], items: [] }, { library: 'groups/2', key: 'k', version: 4 }).lib;
     expect(next.collections.map((c) => c.id)).toEqual(['z-AAA']);
-    // (a later sync of the library it came from records it as that library's, and deletes it once Zotero has it no more)
+    // (a sync that brings it in again records it as that library's, and a later one deletes it once Zotero has it no more)
     const again = applyZotero(old, { collections: [col('AAA', 'Reading')], items: [] }, { ...mine, version: 3 }).lib;
     expect(again.collections[0].zotero).toBe('users/1');
-    const gone = applyZotero(old, { collections: [], items: [] }, { ...mine, version: 3 }).lib;
+    const gone = applyZotero(again, { collections: [], items: [] }, { ...mine, version: 3 }).lib;
     expect(gone.collections).toEqual([]);
+    // (nothing says it is this library's: never deleted on a guess)
+    const unsure = applyZotero(old, { collections: [], items: [] }, { ...mine, version: 3 }).lib;
+    expect(unsure.collections.map((c) => c.id)).toEqual(['z-AAA']);
   });
 
   it('a collection saved before the library was recorded is kept after Disconnect Zotero and linking another library', async () => {

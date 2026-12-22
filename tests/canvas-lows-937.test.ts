@@ -180,7 +180,7 @@ describe('Newman projection of the drawing as drawn', () => {
     const drawn = runnable<{ drawn(rev: boolean): Promise<unknown> }>(src.replace(/Promise<NewmanConformer \| string>/, 'Promise<unknown>'), 'o', {
       model3d: { pose: async () => ({ pose: { z: [6, 7], bonds: [[0, 1]], pts: [[0, 0, 0], [1.5, 0, 0]] } }) },
       depthCues: () => [], srcDoc: { style: { bondLength: 14.4 } }, ex: { molblock: mb }, stereoReady: Promise.resolve(),
-      readMolfile, poseMol, sameAtomOrder: () => true, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1],
+      readMolfile, poseMol, sameAtomOrder: () => true, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], conformerRuns: { want: () => {} },
       newmanView: (m: { atoms: { charge: number }[] }) => { seen = m; return {}; }, drawn: () => null,
     }).drawn;
     await drawn(false);
@@ -189,7 +189,7 @@ describe('Newman projection of the drawing as drawn', () => {
     const refused = runnable<{ drawn(rev: boolean): Promise<unknown> }>(src.replace(/Promise<NewmanConformer \| string>/, 'Promise<unknown>'), 'o', {
       model3d: { pose: async () => ({ pose: { z: [6, 7], bonds: [[0, 1]], pts: [[0, 0, 0], [1.5, 0, 0]] } }) },
       depthCues: () => [], srcDoc: { style: {} }, ex: { molblock: mb }, stereoReady: Promise.resolve(),
-      readMolfile, poseMol, sameAtomOrder: () => false, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], newmanView: () => ({}), drawn: () => null,
+      readMolfile, poseMol, sameAtomOrder: () => false, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], conformerRuns: { want: () => {} }, newmanView: () => ({}), drawn: () => null,
     }).drawn;
     expect(await refused(false)).toBe('mismatch');
   });

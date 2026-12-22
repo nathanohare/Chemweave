@@ -76,6 +76,13 @@ export interface FileHandle {
   name: string;
   getFile(): Promise<File>;
   createWritable(): Promise<{ write(data: string | Uint8Array): Promise<void>; close(): Promise<void> }>;
+  isSameEntry?(other: FileHandle): Promise<boolean>;
+}
+
+/** Whether two of the browser's file handles are for one file (false where it can't tell). */
+export async function sameFile(a: FileHandle, b: FileHandle): Promise<boolean> {
+  if (a === b) return true;
+  try { return (await a.isSameEntry?.(b)) === true; } catch { return false; }
 }
 interface PickerOptions {
   multiple?: boolean;
@@ -305,15 +312,17 @@ export async function saveFileDialog(suggestedName: string, type: FileType | Fil
   return { name: suggestedName, ref: { kind: 'none' } };
 }
 
-/** Write text or bytes to a file chosen earlier (or download it when the browser cannot write files). */
-export async function writeFile(ref: FileRef, name: string, data: string | Uint8Array, type: FileType, opts: { createNew?: boolean } = {}): Promise<void> {
+/**
+ * Write text or bytes to a file chosen earlier (or download it when the browser cannot write files).
+ * `own`: the app named the file itself (in a folder chosen, or one of its own), so it is written in its own place. `createNew`: only as a new file.
+ */
+export async function writeFile(ref: FileRef, name: string, data: string | Uint8Array, type: FileType, o: { own?: boolean; createNew?: boolean } = {}): Promise<void> {
   // (text goes to the desktop app as JSON, which can't carry half a surrogate pair)
   if (typeof data === 'string') data = wellFormed(data);
   if (ref.kind === 'path') {
     // (createNew: only as a new file, the file system's own test; fails with FILE_THERE_ALREADY when one is there)
-    const fresh = !!opts.createNew;
-    if (typeof data === 'string') await invoke('write_text_file', fresh ? { path: ref.path, contents: data, createNew: true } : { path: ref.path, contents: data });
-    else await invoke('write_binary_file', data, { headers: fresh ? { path: encodeURIComponent(ref.path), 'create-new': '1' } : { path: encodeURIComponent(ref.path) } });
+    if (typeof data === 'string') await invoke('write_text_file', { path: ref.path, contents: data, chosen: !o.own, ...(o.createNew ? { createNew: true } : {}) });
+    else await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(ref.path), ...(o.own ? {} : { chosen: '1' }), ...(o.createNew ? { 'create-new': '1' } : {}) } });
   } else if (ref.kind === 'embedded') {
     if (!embeddedWriter) throw new Error('drawings in other programs can only be edited in the Windows app');
     await embeddedWriter(ref, typeof data === 'string' ? data : new TextDecoder().decode(data));

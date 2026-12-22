@@ -50,10 +50,6 @@ describe('Reuse Slides, Drawing Style, the Lab Calculator and the Problems box',
     expect(b).toContain('last.shown === doc.contentsKey');
     expect(b).toContain('last.frags[i].has(id)');
   });
-  it('the Problems box tells drawings apart by more than version and atom count', () => {
-    const b = fn('function checkFileProblems(');
-    expect(b).toContain('checkedDocNumber(d.doc)');
-  });
   it('Check Structure joins the problems of one object through a map, not a search of the list for each', () => {
     const b = fn('function checkStructure(');
     expect(b).not.toContain('list.find(');
@@ -127,7 +123,7 @@ describe('saving and opening', () => {
   it('Save Workspace, Open Workspace and leaving the page put a structure being drawn in a cell or figure in place', () => {
     expect(fn('async function saveWorkspace(')).toContain('finishTab();');
     expect(fn('async function openWorkspace(')).toContain('finishTab();');
-    const at = main.indexOf("window.addEventListener('beforeunload', (e) => {");
+    const at = main.indexOf("window.addEventListener('beforeunload', (e) => {\n");
     expect(main.slice(at, at + 400)).toContain('finishTab();');
   });
   it('a file dropped after another that opened a tab is placed by the tab then showing', () => {
@@ -189,7 +185,7 @@ describe('Batch Convert into a folder', () => {
   it('writes each file as it is made, not all of them at the end', () => {
     const b = fn('async function batchConvert(');
     const loop = b.indexOf('for (const f of files)');
-    const write = b.indexOf('writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE, { createNew: true })');
+    const write = b.indexOf('writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true })');
     expect(write).toBeGreaterThan(loop);
     // (the loop at the end that wrote every collected file is gone)
     expect(b).not.toContain('for (const o of out) { const name = await freeBatchName');

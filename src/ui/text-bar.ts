@@ -10,6 +10,7 @@ import type { Justify } from '../model';
 import * as rt from '../richtext';
 import type { TextFormat } from '../text/format';
 import { FONT_LOOK, FONT_SIZE_LIST } from './font-group';
+import { isModal } from './popup-host';
 import { chargeNote } from '../text/charge-digits';
 import { FIRST_HIGHLIGHT, HIGHLIGHT_LOOK, showHighlightMenu } from './highlight-menu';
 
@@ -208,7 +209,6 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   // a drop-down whose button goes out of view (another ribbon tab, the File page) or under a window
   // closes with it, so it neither stays over them nor takes the Esc meant for the window
   // (modal-guard marks every window opened with showModal(); a tool window opened with show() is not one)
-  const isModal = (x: Element) => { if (x.classList.contains('is-modal')) return true; try { return x.matches(':modal'); } catch { return false; } };
   const covered = (): boolean => {
     const id = !symbols.hidden ? 'symbols' : !spacing.hidden ? 'spacing' : null;
     const b = id ? buttons.get(id) : undefined;
@@ -223,13 +223,21 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   };
   function watchCover(): void {
     if (cover || typeof MutationObserver === 'undefined') return;
+    // (a ribbon collapsed already drops its buttons down over the work and puts them away again as one is
+    // used, Symbol's too: only collapsing it with the drop-down open closes that)
+    const folded = () => d.body.classList.contains('ribbon-collapsed');
+    let was = folded();
     // (only changes on a button's ribbon or around it, or a window opening, are looked at)
     cover = new MutationObserver((records) => {
       if (symbols.hidden && spacing.hidden) { cover?.disconnect(); cover = null; return; }
+      const now = folded();
+      if (!was && now) { shutPanels(); return; }
+      was = now;
       const mine = [...buttons.values()];
       if (records.some((r) => r.target instanceof HTMLDialogElement || mine.some((b) => r.target.contains(b))) && covered()) shutPanels();
     });
     cover.observe(d.documentElement, { subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'open'] });
+    cover.observe(d.body, { attributes: true, attributeFilter: ['class'] });
   }
 
   // the Font group's controls, in the order and with the pictures every mode has (font-group.ts, G5-26):

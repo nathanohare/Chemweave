@@ -180,12 +180,13 @@ const CX_KNOWN = /^(?:a|&\d+|o\d+|r|\^\d|C|H|wU|wD|w|c|t|ctu|m|Sg|SgD|SgH|LN|LO|
 /**
  * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES
  * link nodes were left out, ..."); empty when nothing is. Every path that draws a SMILES says it, as
- * pasting one does.
+ * pasting one does. `before`: said before it is drawn (the Assistant's card), as what will be left out.
  */
-export function cxLeftOutNote(text: string): string {
+export function cxLeftOutNote(text: string, before = false): string {
   const cx = cxSmiles(text.trim());
   const out = cx ? cxSmilesLeftOut(cx.extras) : [];
   const one = out.length === 1 && out[0].startsWith('field ');
+  if (before) return out.length ? `Its CXSMILES ${out.join(', ')} will be left out, as a drawing cannot show ${one ? 'it' : 'them'}.` : '';
   return out.length ? `Its CXSMILES ${out.join(', ')} ${one ? 'was' : 'were'} left out, as a drawing cannot show ${one ? 'it' : 'them'}, so check that the structure drawn is the one meant.` : '';
 }
 
