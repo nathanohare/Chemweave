@@ -189,8 +189,9 @@ function keptPlace(e: Element, root: Element): boolean {
   return false;
 }
 
-/** The attributes of an embedded object that hold its picture, as ChemDraw reads them. */
-const PICTURE_FORMATS = ['WindowsMetafile', 'EnhancedMetafile', 'PNG', 'GIF', 'JPEG', 'TIFF', 'BMP', 'OLEObject', 'MacPICT', 'CompressedWindowsMetafile', 'CompressedEnhancedMetafile', 'CompressedOLEObject'];
+/** The attributes of an embedded object that hold a picture Chemweave can show, and all that can hold one. */
+const SHOWN_FORMATS = ['PNG', 'JPEG', 'GIF', 'BMP', 'EnhancedMetafile', 'WindowsMetafile', 'CompressedEnhancedMetafile', 'CompressedWindowsMetafile'];
+const PICTURE_FORMATS = [...SHOWN_FORMATS, 'TIFF', 'OLEObject', 'MacPICT', 'CompressedOLEObject'];
 
 class CdxmlWriter {
   private x!: XMLDocument;
@@ -3092,7 +3093,7 @@ class CdxmlWriter {
         png = !!made && put(made);
       }
       png ||= emf;
-    } else png = exact = ['PNG', 'JPEG', 'GIF', 'BMP', 'EnhancedMetafile', 'WindowsMetafile', 'CompressedEnhancedMetafile', 'CompressedWindowsMetafile'].some((k) => e.hasAttribute(k));
+    } else png = exact = SHOWN_FORMATS.some((k) => e.hasAttribute(k));
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && [CHART_TAG, MATH_TAG, PICTURE_FX_TAG, ALT_TAG, PLATE_TAG, PICTURE_TAG].includes(c.getAttribute('Name') ?? '')) e.removeChild(c);
     // its frame look, see-through amount, name, hidden, locked and link, and what picture was
     // written (G1-10, G1-14)
