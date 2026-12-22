@@ -60,10 +60,23 @@ export class RichInput {
       // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, while the box still has the focus)
       else if (pasteLacksText(e.clipboardData)) void nativeText().catch(() => '').then((s) => { if (s && document.activeElement === el) this.insert(s.replace(/\r\n?/g, '\n')); });
     });
+    // text dropped here goes in where it is let go; the box's own text, dragged, moves there (with
+    // Ctrl, or Option on a Mac, it is copied), its looks with it
+    let own: { start: number; end: number } | null = null;
+    el.addEventListener('dragstart', () => { this.keepSelection(); own = this.sel.end > this.sel.start ? { ...this.sel } : null; });
+    el.addEventListener('dragend', () => { own = null; });
     el.addEventListener('drop', (e) => {
       e.preventDefault();
+      const from = own;
+      own = null;
       const t = e.dataTransfer?.getData('text/plain');
-      if (t) this.insert(t.replace(/\r\n?/g, '\n'));
+      if (!t) return;
+      const at = this.placeAt(e.clientX, e.clientY);
+      if (from) this.dropOwn(from, at ?? from.end, e.ctrlKey || e.altKey);
+      else {
+        if (at !== null) this.setSelectionRange(at, at);
+        this.insert(t.replace(/\r\n?/g, '\n'));
+      }
     });
     // (only while the box has the focus: boxes made and dropped, as Outline View's are, leave nothing behind)
     const onSel = () => this.keepSelection();
@@ -292,6 +305,39 @@ export class RichInput {
     this.el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  /** The place in the text under a point on the screen, or null when the point is not over the text. */
+  private placeAt(x: number, y: number): number | null {
+    const doc = this.el.ownerDocument as Document & {
+      caretPositionFromPoint?(x: number, y: number): { offsetNode: Node; offset: number } | null;
+      caretRangeFromPoint?(x: number, y: number): Range | null;
+    };
+    const p = doc.caretPositionFromPoint?.(x, y);
+    const r = p ? null : doc.caretRangeFromPoint?.(x, y);
+    const node = p?.offsetNode ?? r?.startContainer, offset = p?.offset ?? r?.startOffset ?? 0;
+    return node && this.el.contains(node) ? Math.min(offsetIn(this.el, node, offset), this.text.length) : null;
+  }
+
+  /** Part of the box's own text dropped at another place in it: moved there (or copied), as one step of its Undo. */
+  private dropOwn(from: { start: number; end: number }, at: number, copy: boolean): void {
+    const { start, end } = from;
+    // let go on itself: nothing moves
+    if (!copy && at >= start && at <= end) { this.setSelectionRange(start, end); return; }
+    const t = this.text.slice(start, end), l = this.looks.slice(start, end);
+    let text = this.text, looks = this.looks, to = at;
+    if (!copy) {
+      text = text.slice(0, start) + text.slice(end);
+      looks = [...looks.slice(0, start), ...looks.slice(end)];
+      if (at > end) to -= end - start;
+    }
+    this.text = text.slice(0, to) + t + text.slice(to);
+    this.looks = [...looks.slice(0, to), ...l.map((x) => ({ ...x })), ...looks.slice(to)];
+    this.typing = null;
+    this.render();
+    this.setSelectionRange(to, to + t.length);
+    this.remember(true);
+    this.el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   /** The browser changed the text: the looks follow, and the box is drawn again in its own markup. */
   private read(): void {
     if (this.composing) return;
@@ -300,9 +346,10 @@ export class RichInput {
     const caret = this.domSelection();
     const typed = this.typing;
     this.looks = spliceLooks(this.text, after, this.looks, typed && caret && caret.end > typed.at ? typed.look : null, caret?.end);
+    // (the look pressed for what is typed next is used up by typing, and dropped by any other change, a
+    // Backspace too; an input method's word given up changes nothing and leaves it)
+    if (typed && after !== this.text) this.typing = null;
     this.text = after;
-    // (the look pressed for what is typed next is used up by typing, and dropped by any other change, a Backspace too)
-    if (typed) this.typing = null;
     this.render();
     if (caret) { this.sel = caret; this.place(caret.start, caret.end); }
   }
@@ -353,7 +400,8 @@ export class RichInput {
     const got = this.domSelection();
     if (got && (got.start !== this.sel.start || got.end !== this.sel.end)) {
       this.sel = got;
-      if (this.typing && this.typing.at !== got.start) this.typing = null;
+      // (an input method moves the caret along the word being written: the look waits for the word)
+      if (this.typing && !this.composing && this.typing.at !== got.start) this.typing = null;
     }
   }
 

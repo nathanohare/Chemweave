@@ -13,7 +13,7 @@
 //   in its column (a structure's SMILES, a property column's numbers).
 
 import { Sheet, Filter, Condition, makeStructure, type CellStyle } from '../sheet/workbook';
-import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, mapRefs, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { mapChartRefs } from '../sheet/chart';
@@ -329,18 +329,6 @@ function crossMap(pairs: Map<number, number | null>, max: number): (i: number) =
     const to = i + lo[1] - lo[0];
     return to < 0 || to >= max ? null : to;
   };
-}
-
-/** A name's areas, split at the commas outside a sheet's quoted name (in one pass: the name may be a damaged file's, of any length). */
-function splitAreas(text: string): string[] {
-  const out: string[] = [];
-  let from = 0, quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "'") quoted = !quoted;
-    else if (text[i] === ',' && !quoted) { out.push(text.slice(from, i)); from = i + 1; }
-  }
-  out.push(text.slice(from));
-  return out;
 }
 
 /**

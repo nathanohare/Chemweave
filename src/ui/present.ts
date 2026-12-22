@@ -20,6 +20,7 @@ import type { Deck } from '../deck/deck';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 import { Player } from '../deck/playback';
 import { onImageReady } from '../render/images';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
 import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowGrid } from './show-grid';
@@ -140,6 +141,7 @@ export class Presenter {
   constructor() {
     // (not painted over a black or white screen: the next paint shows the new pictures)
     onImageReady(() => { if (this.root) { this.player?.forget(); this.paint(); } });
+    onStereoWorkedOut(() => { if (this.root) this.player?.labelsCame(); });
   }
 
   get running(): boolean {
